@@ -26,7 +26,7 @@ root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).reso
 sys.path.insert(0, str(root / 'tests/live'))
 import ticket_put  # noqa: E402
 
-HELLO = struct.pack('>IB', 17, 165) + b'EFSP' + struct.pack('=IQ',27,0)
+HELLO = struct.pack('>IB', 25, 165) + b'EFSP' + struct.pack('=IQQ',27,2,0)
 
 
 def exact(sock, n):
@@ -42,7 +42,7 @@ def put_reply(port, body):
     with socket.create_connection(('127.0.0.1', port), timeout=10) as sock:
         sock.sendall(HELLO)
         n = struct.unpack('>I', exact(sock, 4))[0]
-        assert n == 9 and exact(sock, n)[0] == 166
+        assert n == 17 and exact(sock, n)[0] == 166
         sock.sendall(struct.pack('>IB', len(body) + 1, ticket_put.PUT_CHUNK) + body)
         return exact(sock, struct.unpack('>I', exact(sock, 4))[0])
 

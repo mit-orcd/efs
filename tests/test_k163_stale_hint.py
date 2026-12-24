@@ -127,7 +127,7 @@ class Seed:
                 n, typ = struct.unpack('>IB', head)
                 req = exact(conn, n - 1)
                 if typ == CLIENT_HELLO:
-                    body, rt = struct.pack('=iI', 0, VERSION), CLIENT_HELLO_REPLY
+                    body, rt = struct.pack('=iIQ', 0, VERSION, 0), CLIENT_HELLO_REPLY
                 elif typ == LIST_NODES:
                     self.lists += 1
                     if self.list_limit is not None and self.lists > self.list_limit:

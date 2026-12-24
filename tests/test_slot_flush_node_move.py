@@ -251,7 +251,7 @@ int efs_client_rpc_getattr(uint32_t ex, efs_ino_t ino, struct efs_inode *out)
         newer_commit(); /* after the unlocked committed test, before the relock */
     return EFS_OK;
 }
-''' + function('dcache_keep_on_drop') + function('dcache_drop_locked') + \
+''' + function('dcache_keep_on_drop') + function('dcache_drop_held') + function('dcache_drop_locked') + \
         (function('dcache_chain_has') if 'dcache_chain_has(' in write else '') + \
     function('dcache_snapshot_done_locked') + function('dcache_snapshot_committed_after') + \
     function('dcache_retire_gone') + function('dcache_cut_at_lost') + function('dcache_full_overwrite') + \

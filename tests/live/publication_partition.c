@@ -11,6 +11,7 @@
 #include <unistd.h>
 int main(int argc,char **argv)
 {
+    efs_declare_admin();
     assert(argc==5);
     struct efs_msg_publication req={0};
     req.rec.ino=strtoull(argv[3],NULL,10);assert(req.rec.ino>1);

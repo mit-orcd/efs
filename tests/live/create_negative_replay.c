@@ -44,6 +44,7 @@ static struct efs_msg_inode_reply call(unsigned type, const void *req,
 }
 int main(int argc, char **argv)
 {
+    efs_declare_admin();
     assert(argc == 3); base = port = atoi(argv[1]);
     { /* K5: the identity names a session that exists on its owner. */
         uint8_t uuid[16] = {0}; memcpy(uuid, "W58-negative", 12);

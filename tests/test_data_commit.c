@@ -734,6 +734,9 @@ int main(int argc, char **argv)
     assert(put(13, 2, 1, 2, 3, 7) == EFS_OK);
     down[3] = 1;
     reset(); assert(efs_client_data_commit(13) == EFS_OK);
+    /* K524: also what fsync() does when the client refuses a member it has recorded full (conn_get() NULL): the
+     * other two commit, the stripe is marked for rebuild, success. */
+    assert(commits[1] == 1 && commits[2] == 1 && !commits[3]);
     assert(marks == 1 && mark_ino == 13 && mark_ci == 2 && mark_fi == 2 && mark_node == 3 && !live());
     heal();
     /* A member that dies during COMMIT (request sent, no reply). */

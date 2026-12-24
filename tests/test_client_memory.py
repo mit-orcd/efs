@@ -100,7 +100,7 @@ source += '\n'+function(w,'efs_client_ino_written_end')
 source += '\n'+function(w,'efs_dcache_trim_metadata')
 source += '\n'+block(w, 'struct dcache_init {')
 source += '\nstatic void put_win_failed(efs_ino_t ino, uint32_t ci); /* K249: stubbed below */'
-for name in ['dcache_add_range','dcache_apply_init','dcache_store_owned_locked','dcache_uncount_extra','dcache_drop_locked','dcache_body_to_rdcache','dcache_install_image','dcache_flush_keep']:
+for name in ['dcache_add_range','dcache_apply_init','dcache_store_owned_locked','dcache_uncount_extra','dcache_drop_held','dcache_drop_locked','dcache_body_to_rdcache','dcache_install_image','dcache_flush_keep']:
     source += '\n'+function(w,name)
 source += '\n'+block(w, 'struct put_batch {')+'\n'+block(w, 'struct chunk_put_job {')+'\n'+block(w, 'struct flush_pipe {')
 source += r'''

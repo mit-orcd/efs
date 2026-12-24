@@ -1993,6 +1993,18 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D203 (Dec 23, 2026): K501's smaller fix goes into 1.0.1
+
+The user, typed in the coordinator's session: "yes to all four", with a list of four items. This one: "Smaller K501 fix in 1.0.1." The rest is [K527](../status/k/K527.md), 1.2, with a line in the notes ([D200](#d200-dec-23-2026-101-ships-with-the-narrow-window-that-k501s-fix-leaves-and-its-notes-say-so)).
+
+### D202 (Dec 23, 2026): K489 moves to 1.2
+
+The user, typed in the coordinator's session: "yes to all four", with a list of four items. This one: "Move K489 to 1.2." 1.0.1 gets a line in its notes with the measured times; [K489](../status/k/K489.md) with [K536](../status/k/K536.md) is the first client piece of 1.2.
+
+### D201 (Dec 23, 2026): the bounded fix for K531 goes into 1.0.1
+
+The user, typed in the coordinator's session: "yes to all four", with a list of four items. This one: "K531 fix into 1.0.1." The question named the condition: it lands only if its remaining tests pass; otherwise 1.0.1 gets a line in the notes and the user is told. A second way into the same state stays for 1.2 ([K531](../status/k/K531.md)). Whether users of 1.0 are warned is a question of its own, asked after a run on a 1.0 build.
+
 ### D200 (Dec 23, 2026): 1.0.1 ships with the narrow window that K501's fix leaves, and its notes say so
 
 The user, typed in the coordinator's session: "Yes, note it", to the question "Ship 1.0.1 with this gap, and describe it in the release notes?" The gap is [K527](../status/k/K527.md): older bytes of one mount over another mount's newer saved bytes, only with two uploads of the same 128 KiB part under way. Not seen on a mount; the released 1.0 has the wider form. The full fix is 1.2.

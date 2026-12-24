@@ -51,6 +51,7 @@ static struct efs_msg_raft_mkfs_reply next(int expected)
 }
 int main(int argc,char **argv)
 {
+    efs_declare_admin();
     assert(argc==17);port=(unsigned)strtoul(argv[2],NULL,10);assert(strlen(argv[3])==32);
     for(unsigned i=0;i<16;i++){unsigned b;assert(sscanf(argv[3]+2*i,"%2x",&b)==1);uuid[i]=(uint8_t)b;}
     uint64_t inos[13];for(unsigned i=0;i<13;i++)inos[i]=strtoull(argv[4+i],NULL,10);

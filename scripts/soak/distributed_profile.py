@@ -58,6 +58,8 @@ def main():
  try:
   for i,h in enumerate(HOSTS):
    cmd=[R+'/bin/efsd']+([] if i==0 else ['--join',IP['efs1']+':'+str(PORT),'--listen'])+[IP[h]+':'+str(PORT),R+'/store','--quota','2G','--writers','2','--discovery-port','0']
+   if i==0: # K498: the seed founds its cluster once, only without an identity
+    ssh(h,shlex.join(['sudo','-n','-u','efs','sh','-c',f'test -e {R}/store/mdraft/identity.bin || {R}/bin/efsd --init-cluster {IP[h]}:{PORT} {R}/store']))
    unit(h,'node',cmd,'512M')
   ready=False
   for attempt in range(30):

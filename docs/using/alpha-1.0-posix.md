@@ -106,7 +106,9 @@ known gaps below; a coverage claim is not fresh execution on this audit base.
   ordinary reads and writes; passes on the recorded hosts (`opt_copy_file_range`).
 - **`statfs`:** sane values (`statfs_sane`); see `df` below.
 - **Private mmap:** `MAP_PRIVATE` mappings work and never dirty the file
-  (`mmap_private_not_visible`).
+  (`mmap_private_not_visible`). From 1.0.1, after a cluster is re-formatted under a mount that stays up, a
+  `MAP_PRIVATE` page resident before the mount was fenced may still show the old bytes; a page read after it raises
+  SIGBUS ([K398](../status/k/K398.md)).
 - **Concurrency on one mount:** creates, appends (one and two processes),
   disjoint and overlapping writes, create/unlink, readdir under writes
   (`concurrent_*`, `create_excl_two_proc`).

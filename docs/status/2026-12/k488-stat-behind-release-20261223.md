@@ -45,7 +45,7 @@ Repeat until a `stat` in `ops.jsonl` exceeds 10 s (1 in 3 at 20 s, 1 in 15 at 60
 The exchange inside the release: a mount line when a release step waits over 5 s, or the mount's thread stacks
 (node9900 has `ptrace_scope=2`; fcstor006 has 0).
 
-## Observed, and fixed (`4eb8c2c5b5d3`; on `claude/k488-alone` with the `STALE` mark fix, without `K465`)
+## Observed, and fixed (`4eb8c2c5b5d3`)
 
 A private diagnostic build of `afccb6613` (never merged) printed each `DELEGATE` step over 2 s. To hit the window on
 purpose a second private build pauses 2 s between the release's delegation read and its `SURRENDER`; member 3, leader
@@ -102,6 +102,11 @@ member was silent (no `node-waiter-cut`; 5 lost receives in all seven mounts). T
 | K109 stalled member (`k109_stalled_member_unmount.py --runs 20`) | 60 of 60 | 60 of 60 |
 | one member killed, plain / leader | 0 failed calls or writes in 6 of 6; longest 0.09 / 2.36 s | 0 failed in 6 of 6; longest 0.05 / 1.56 s |
 | one member frozen, plain / leader (chmod, chown, utime beside writes) | 0 failed in 6 of 6; longest 0.05 / 5.59 s | 0 failed in 6 of 6; longest 0.04 / 20.02 s |
+
+Arm 3 of the `flock` cell (`test_k106_flock_guards.py 3`, expected to fail), logs
+`~/orcd/scratch/efs/k488a/keep-flockg3/`: on both `406d747d0d09` and `44936348edbd` the waiting `flock(LOCK_EX)` (line 88)
+raised `BlockingIOError: [Errno 11] Resource temporarily unavailable`, and the harness then printed `UNMOUNT FAILED` for
+its `holder` and `waiter` mounts (still used by the test itself). Nothing else in the logs is needed.
 
 `tests/test_make_test_recipe.py` on fcstor004 with its Python 3.9.25, `6eb99e46f455`: pass.
 

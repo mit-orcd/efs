@@ -103,6 +103,10 @@ s=socket.socket();s.bind(('0.0.0.0',19433));s.close()
             ssh(host,'sudo -n -u efs python3 -',code.encode())
 
     def start(self, host, name):
+        if host=='efs1' and name=='node': # K498: the seed founds its cluster once, only without an identity
+            r=self.m['remote_root']
+            ssh(host,shlex.join(['sudo','-n','-u','efs','sh','-c',
+                f'test -e {r}/store/mdraft/identity.bin || {r}/bin/efsd --init-cluster {IP[host]}:19433 {r}/store']))
         ssh(host,shlex.join(command(self.m,host,name)))
 
     def ready(self, phase):

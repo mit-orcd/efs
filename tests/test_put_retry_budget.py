@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Actual outer PUT retry loop: no sleeps, reprobes or retries past ownership budget.
 K171: in a wait scope a BUSY member does not use up the 128 attempts; the PUT ends
-EFS_WAIT_B_MS after its own last acknowledgement (stepped clock, real progress.c)."""
+EFS_WAIT_B_MS after its own last acknowledgement (stepped clock, real progress.c).
+K387, scenarios red until write.c waits for a member that is only halted or full (argument: two_stopped,
+two_stopped_flapping, flapping_forever, one_killed, writer_killed). The wait is a STUB of efs_client_nodes_wait_answer's contract
+(1: a member answered; 0: none left to wait for, or the budget ran out; EFS_ERR_BUSY: the writer was killed), so
+these prove what write.c does with it, not the helper (tests/test_node_probe_exchange.py wait_answer)."""
 from pathlib import Path
 import os,subprocess,sys,tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parent))
@@ -49,13 +53,31 @@ static void efs_client_put_release(uint64_t seq,int landed){assert(seq==admits&&
 /* K34: down_third marks member 3 down in this client; reprobe_ok says
  * whether it answers a probe. */
 static int down_third,reprobe_ok;static unsigned probes;
+/* K387: members 2 and 3 as bits. stopped: halted, marked silent, may answer; gone: refused. */
+static uint64_t heldcap;static int soft_once;static uint64_t atcap,stopped,gone,cont_at,kill_at,kill_bits,cancel_at;static int flaps;static unsigned waits;
+static struct efs_wait_scope *writer;
+#define NO_TWO_ACKS (((stopped|gone)&12)==12)
+__attribute__((unused)) int efs_client_nodes_wait_answer(const efs_node_id_t *nodes,int n,struct efs_wait *w)
+{(void)nodes;(void)n;waits++;
+ for(;;){
+  if(cancel_at&&stepped>=cancel_at){cancel_at=0;efs_wait_cancel(&writer->own);}
+  if(efs_wait_cancelled())return EFS_ERR_BUSY;
+  if(kill_at&&stepped>=kill_at){kill_at=0;stopped&=~kill_bits;gone|=kill_bits;}
+  if(!stopped&&!atcap)return 0;
+  if(cont_at&&stepped>=cont_at){stopped=0;atcap=0;cont_at=0;return 1;}
+  if((deadline&&efs_wait_now_ms()>=deadline)||(efs_wait_current()&&efs_wait_now_ms()>=efs_wait_until(w,NULL)))return 0;
+  stepped+=50;
+ }
+}
 /* K106: the per-operation silent-declaration mark (the real one is node_cache.c's, tested in test_node_waiter_cut.py). */
 static __thread int op_mark3;
 static void efs_client_op_silent_mark(efs_node_id_t n){if(n==3)op_mark3=1;}
 static int efs_client_op_silent(efs_node_id_t n){return n==3&&op_mark3;}
 static void efs_client_op_silent_clear(void){op_mark3=0;}
 static int silent_dial,mark_once;static unsigned dials3;
-static int efs_client_node_is_down(efs_node_id_t n){return (down_third && n==3)||!!(blocked_down&(1ull<<n));}
+static int efs_client_node_is_down(efs_node_id_t n){return (down_third && n==3)||((stopped|gone)&(1ull<<n))||!!(blocked_down&(1ull<<n));}
+/* K387: atcap members (bits) are not down and give no connection */
+__attribute__((unused)) static int efs_client_node_full_unheld(efs_node_id_t n){return !!((atcap&~heldcap)&(1ull<<n));}
 static int efs_client_node_reprobe(efs_node_id_t n){assert(n==3);probes++;if(reprobe_ok)down_third=0;return reprobe_ok;}
 static int two_full;
 static void node_note_full(efs_node_id_t n){assert(n==3||(two_full&&n==2));fulls++;}
@@ -99,6 +121,9 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *t,const uint
  if(flap){unsigned bad=t->nodes[2]==3&&(calls==1||flap==2);if(calls==1)down_third=1;
   for(unsigned i=0;i<3;i++){failed[i]=bad&&i==2;if(!failed[i]){acked[i]=1;seq[i]=calls*3+i+1;epoch[i]=9;}}return EFS_OK;}
  if(stepped)stepped+=attempt_ms;
+ if(flaps&&!(stopped|gone)){flaps--;stopped=12;cont_at=stepped+1000;}
+ if(soft_once){soft_once=0;acked[0]=1;seq[0]=calls*3+1;epoch[0]=9;failed[1]=failed[2]=1;return EFS_ERR_NO_QUORUM;}
+ if(NO_TWO_ACKS||(((atcap&~heldcap)|stopped|gone)&12)==12){usleep(5000);if(!acked[0]){acked[0]=1;seq[0]=calls*3+1;epoch[0]=9;}failed[1]=failed[2]=1;return EFS_ERR_NO_QUORUM;}
  if((degrade_hard||busy_third||mark_once)&&t->nodes[2]==3){dials3++;if(silent_dial)efs_client_op_silent_mark(3);}for(unsigned i=0;i<3;i++)failed[i]=hard_fail||(degrade_hard&&i==2&&t->nodes[2]==3)?1:2;usleep(5000);
  int rc=recover_busy && calls>2 ? EFS_OK : terminal;
  if(ack_at && calls==ack_at){acked[0]=1;seq[0]=calls*3+1;epoch[0]=9;acked_ms=report_clock_ms();}
@@ -112,9 +137,56 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *t,const uint
  return rc;}
 '''+fn('report_retry_pause')+fn('static int degraded_record')+fn('put_quota_has_spares')+(fn('own_wait_expired') if 'own_wait_expired(' in s else '')+fn('put_fragments_parallel_run')+fn('put_fragments_parallel_body')+fn('efs_client_put_fragments_parallel')+r'''
 #define PUT(t) efs_client_put_fragments_parallel(1,0,nodes,fragments,1,checksums,0,0,t)
-int main(void){
+/* K387: one PUT from a fresh stepped clock inside a wait scope (or, scoped==0, under a 30 s deadline). */
+static int k387(int scoped,uint64_t st,uint64_t go,unsigned cont_ms,unsigned kill_ms,uint64_t kill,unsigned cancel_ms,uint64_t *took)
+{
+ efs_node_id_t nodes[3]={1,2,3};const uint8_t *fragments[3]={0};const uint8_t checksums[3][EFS_SUM_SIZE]={{0}};struct efs_put_ticket t;
+ struct efs_wait_scope scope;stepped+=1000000;uint64_t from=stepped;
+ stopped=st;gone=go;cont_at=cont_ms?from+cont_ms:0;kill_at=kill_ms?from+kill_ms:0;kill_bits=kill;cancel_at=cancel_ms?from+cancel_ms:0;
+ terminal=EFS_OK;calls=0;waits=0;deadline=scoped?0:from+EFS_WAIT_B_MS;
+ if(scoped){efs_wait_scope_enter(&scope,0);writer=&scope;}
+ int rc=PUT(&t);
+ if(scoped)efs_wait_scope_leave(&scope);
+ *took=stepped-from;stopped=gone=0;deadline=0;
+ printf("K387 unit: rc=%d after %llu ms, attempts=%u, waits=%u\n",rc,(unsigned long long)*took,calls,waits);fflush(stdout);
+ return rc;
+}
+int main(int argc,char **argv){
  efs_node_id_t nodes[3]={1,2,3};const uint8_t *fragments[3]={0};const uint8_t checksums[3][EFS_SUM_SIZE]={{0}};struct efs_put_ticket t;
  for(unsigned i=0;i<5;i++)g_client.nodes[i].id=i+1;
+ if(argc>1){uint64_t took;g_client.node_count=3;
+  if(!strcmp(argv[1],"two_stopped")){
+   for(int scoped=1;scoped>=0;scoped--){int rc=k387(scoped,12,0,20000,0,0,0,&took);
+    assert(rc==EFS_OK&&took>=20000&&took<21000&&"two members halted, continued at 20 s: the put waits and succeeds");}
+  }else if(!strcmp(argv[1],"two_full")){
+   atcap=12;int rc=k387(1,0,0,20000,0,0,0,&took);
+   assert(rc==EFS_OK&&took>=20000&&took<21000&&calls==2&&"two members at their cap, one answers at 20 s: the put waits and succeeds");
+  }else if(!strcmp(argv[1],"two_full_held")){
+   /* at their cap but both held: one reply lost is retried at once, not waited out */
+   atcap=heldcap=12;soft_once=1;int rc=k387(1,0,0,0,0,0,0,&took);
+   assert(rc==EFS_OK&&calls==2&&waits==0&&took<1000&&"two members at their cap with held connections: no wait");
+  }else if(!strcmp(argv[1],"one_down_one_full")){
+   /* one marked down, one at its cap with nothing held, one fine: one usable, wait for the full one and store */
+   atcap=8;int rc=k387(1,0,4,20000,0,0,0,&took);atcap=0;
+   assert(rc==EFS_OK&&took>=20000&&took<21000&&calls==2&&waits==1&&"one down, one full: the put waits for the full one");
+  }else if(!strcmp(argv[1],"two_stopped_flapping")){
+   flaps=6;int rc=k387(1,12,0,1000,0,0,0,&took);
+   assert(rc==EFS_OK&&calls>=8&&"answers that do not yet complete the stripe are not counted attempts");
+  }else if(!strcmp(argv[1],"flapping_forever")){
+   /* it answers every probe and acknowledges no fragment: one budget, not one per answer */
+   flaps=1000000;int rc=k387(1,12,0,1000,0,0,0,&took);flaps=0;
+   assert(rc==EFS_ERR_NO_QUORUM&&took>=EFS_WAIT_B_MS&&took<EFS_WAIT_B_MS+1100&&"a flapping member ends after one budget");
+  }else if(!strcmp(argv[1],"one_killed")){
+   int rc=k387(1,4,8,0,5000,4,0,&took);
+   assert(rc==EFS_ERR_NO_QUORUM&&took>=5000&&took<6100&&"the last member waited for is killed: EIO soon after");
+   degrade=1;rc=k387(1,12,0,20000,5000,8,0,&took);degrade=0;
+   assert(rc==EFS_OK&&took>=20000&&took<21000&&"one of two halted members killed: the put still waits for the other");
+  }else if(!strcmp(argv[1],"writer_killed")){
+   unsigned r0=reprobes;int rc=k387(1,12,0,0,0,0,5000,&took);
+   assert(rc==EFS_ERR_BUSY&&took>=5000&&took<5100&&calls==1&&reprobes==r0&&"a killed writer leaves at once, with no further attempt");
+  }else return 2;
+  return 0;
+ }
  g_client.node_count=3;assert(!put_quota_has_spares(nodes,4));
  g_client.node_count=4;assert(put_quota_has_spares(nodes,4)&&!put_quota_has_spares(nodes,3));
  g_client.node_count=5;assert(put_quota_has_spares(nodes,3));
@@ -396,6 +468,9 @@ int main(void){
   assert(PUT(&t)==EFS_ERR_BUSY&&stepped-from>=1000&&stepped-from<1100);
   efs_wait_scope_leave(&scope);
  }
+ /* K387, green today and must stay: two members refused: NO_QUORUM after one forced reprobe, no wait. */
+ {uint64_t took;unsigned r0=reprobes;int rc=k387(1,0,12,0,0,0,0,&took);
+  assert(rc==EFS_ERR_NO_QUORUM&&calls==2&&reprobes==r0+1&&took==10);}
  return 0;
 }
 '''
@@ -405,5 +480,6 @@ assert 'rc = put_fragments_parallel_once(ticket, fragments, failed, acked, quota
 with tempfile.TemporaryDirectory(prefix='efs-put-retry-') as d:
  p=Path(d)/'t.c';p.write_text(code)
  subprocess.run(['cc',*sanitize_env.cflags(),'-std=gnu11','-D_GNU_SOURCE','-pthread','-Wall','-Wextra','-Werror','-DEFS_WAIT_HOOKS','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),str(root/'src/client/progress.c'),'-o',str(p.with_suffix(''))],check=True)
- subprocess.run(sanitize_env.wrap()+[str(p.with_suffix(''))],check=True,timeout=sanitize_env.timeout(5))
+ subprocess.run(sanitize_env.wrap()+[str(p.with_suffix(''))]+sys.argv[1:],check=True,timeout=sanitize_env.timeout(5))
+if sys.argv[1:]:print('K387 put scenario',sys.argv[1],'PASS');sys.exit(0)
 print('PUT retry: admission inside the budget, one ticket per object across retries, inherited backoff, no expired sends/reprobes, terminal STALE/QUOTA/NET release the ticket, a full member is placed around or ENOSPC, full resends paced until the verdict or the deadline, a BUSY PUT on a full cluster ENOSPC (K176), a BUSY third member completed or the write failed, never degraded, a down-marked third member probed once (K34) and its whole stripe not recorded degraded (K385), an unreachable one resent once, then placed around where a spare exists (K35) PASS')

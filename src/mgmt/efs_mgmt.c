@@ -4214,6 +4214,7 @@ static int cmd_raft_getchunks(int argc, char **argv)
 
 int main(int argc, char **argv)
 {
+    efs_declare_admin();
     efs_version_check_argv("efs-mgmt", argc, argv);
 
     /* Removed commands are refused by name, with or without --help: one

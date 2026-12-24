@@ -40,6 +40,7 @@ static struct efs_msg_inode_reply call(unsigned type,const void *request,unsigne
 }
 int main(int argc,char **argv)
 {
+    efs_declare_admin();
     assert(argc==5);port=atoi(argv[1]);efs_ino_t parent=strtoull(argv[2],NULL,10);
     owner=strtoull(argv[3],NULL,10);efs_ino_t expected=strtoull(argv[4],NULL,10);
     assert(parent && owner);

@@ -4,8 +4,10 @@
 cell.py populate | copy NAME [FROM] | control | a | c2 | b | d | snap | rev | finish CELL | down
 cell.py mpopulate | copy {mclean,mkill,mid} mbase | mclean [CELL [COMMIT]] | mkill | mstat CELL COMMIT [KILLED-CELL] | mid       (three storage roots per member)
 Trees: ~/orcd/scratch/efs/<commit>-compat101, built by build.sh. Every line names the build in use.
+Servers on three hosts: CELL_HOSTS, CELL_ADDRS, CELL_TRANSPORT=tcp|rdma, CELL_RPC and one `cell.py agent INDEX` per host (gate.sh
+starts them). Then only populate, copy, dnew, kill9, refuse, joiner and redcheck run, and each checks build ids and transport.
 Contents are judged against a local mirror that took the same calls; stat fields against 1.0's own remount."""
-import errno, hashlib, json, os, random, shutil, subprocess, sys, threading, time
+import errno, glob, hashlib, json, os, random, re, shutil, socket, subprocess, sys, threading, time
 from multiprocessing import get_context
 
 OLD, NEW = 'd6c2a095ec2a', os.environ.get('CELL_NEW', 'a3cb44c19')   # the first seven cells ran with 5d9f52c40
@@ -17,9 +19,52 @@ MNT = os.environ.get('CELL_MNT', '/tmp/efs/mounts/compat101')
 ADDR, PORTS = os.environ.get('CELL_ADDR', '10.1.223.57'), (23601, 23602, 23603)
 MIR = RUN + '/mirror'
 MAN = W + '/manifest.json'
-ENV = dict(os.environ, EFS_TRANSPORT='tcp')
+HOSTS = [h for h in os.environ.get('CELL_HOSTS', '').split(',') if h]   # server hosts; empty: all three members here
+ADDRS = os.environ['CELL_ADDRS'].split(',') if HOSTS else [ADDR] * 3
+TRANSPORT = os.environ.get('CELL_TRANSPORT', 'tcp')
+assert TRANSPORT in ('tcp', 'rdma') and (not HOSTS or len(HOSTS) == len(ADDRS) == 3)
+RPC = os.environ.get('CELL_RPC', W + '/rpc')                              # on the shared disk; the hosts cannot ssh to each other
+OLDTREE = os.environ.get('CELL_OLD_TREE', '%s/%s-%s' % (HOME, OLD, SUF))
+ENV = dict(os.environ, EFS_TRANSPORT=TRANSPORT)
 T0 = time.time()
-bad = []
+bad, served = [], []                                                      # served: logs of the mounts that came up
+AGENT = sys.argv[1:2] == ['agent']
+
+
+def ap(i=0):
+    return '%s:%d' % (ADDRS[i], PORTS[i])
+
+
+def send(i, verb, *args):
+    """One request to member i's host; returns the reply's path."""
+    send.n = getattr(send, 'n', 0) + 1
+    req = '%s/%d/%d-%04d' % (RPC, i, os.getpid(), send.n)
+    with open(req + '.tmp', 'w') as f:
+        json.dump([verb, args], f)
+    os.rename(req + '.tmp', req + '.req')
+    return req + '.rep'
+
+
+def reply(rep, secs=240):
+    t = time.time()
+    while time.time() - t < secs:
+        try:
+            with open(rep) as f:
+                ok, value = json.load(f)
+            if not ok:
+                raise RuntimeError('agent: %s' % value)
+            return value
+        except FileNotFoundError:
+            os.listdir(os.path.dirname(rep))                               # NFS: look at the directory again
+            time.sleep(0.1)
+    raise RuntimeError('no reply from the agent in %d s: %s' % (secs, rep))
+
+
+def member(i, verb, *args):
+    """Run m_<verb>(i, ...) where member i's stores are."""
+    if HOSTS and not AGENT:
+        return reply(send(i, verb, *args))
+    return globals()['m_' + verb](i, *args)
 
 
 def say(*a):
@@ -34,7 +79,7 @@ def check(ok, what):
 
 
 def sh(ver, *cmd, timeout=150, env=None):
-    p = subprocess.run(cmd, cwd='%s/%s-%s' % (HOME, ver, SUF), env=env or ENV, stdin=subprocess.DEVNULL, timeout=timeout,
+    p = subprocess.run(cmd, cwd=OLDTREE if ver == OLD else '%s/%s-%s' % (HOME, ver, SUF), env=env or ENV, stdin=subprocess.DEVNULL, timeout=timeout,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, start_new_session=True)
     return p.returncode, p.stdout
 
@@ -45,24 +90,32 @@ def roots(cell, i):
     return ['%s/r%d' % (s, k) for k in (1, 2, 3)] if cell.startswith('m') else [s]
 
 
-def server(ver, cell, i, join=False):
-    args = ['./scripts/server.sh', '%s:%d' % (ADDR, PORTS[i]), ','.join(roots(cell, i)) + ':500G']
+def m_server(i, ver, cell, join):
+    args = ['./scripts/server.sh', ap(i), ','.join(roots(cell, i)) + ':500G']
     if join:
-        args.append('%s:%d' % (ADDR, PORTS[0]))
-    rc, out = sh(ver, *args, '--discovery-port', '0')
+        args.append(ap(0))
+    return sh(ver, *args, '--discovery-port', '0')
+
+
+def server(ver, cell, i, join=False):
+    rc, out = member(i, 'server', ver, cell, join)
     say('[%s] start s%d rc=%d' % (ver, i + 1, rc), '' if rc == 0 else out[-1500:])
     return rc
 
 
+def m_stop(i, ver, cell):
+    return sh(ver, './scripts/server.sh', 'stop', roots(cell, i)[0])
+
+
 def stop_server(ver, cell, i):
-    rc, out = sh(ver, './scripts/server.sh', 'stop', roots(cell, i)[0])
+    rc, out = member(i, 'stop', ver, cell)
     say('[%s] stop s%d rc=%d %s' % (ver, i + 1, rc, out.strip().splitlines()[-1:]))
     return rc
 
 
 def status(ver, i=0):
     try:
-        return sh(ver, './efs-mgmt', 'status', '%s:%d' % (ADDR, PORTS[i]), timeout=20)[1]
+        return sh(ver, './efs-mgmt', 'status', ap(i), timeout=20)[1]
     except subprocess.TimeoutExpired:
         return 'status: no answer in 20 s'
 
@@ -80,7 +133,20 @@ def wait_ok(ver, secs=60):
 
 def up(ver, cell, fresh=False):
     ok = all([server(ver, cell, i, fresh and i > 0) == 0 for i in range(3)])
-    return check(ok, '[%s] all three servers start on %s' % (ver, cell)) and wait_ok(ver)
+    if not (check(ok, '[%s] all three servers start on %s' % (ver, cell)) and wait_ok(ver)):
+        return False
+    if HOSTS:
+        for i in range(3):
+            build_check(ver, member(i, 'log', cell), 's%d' % (i + 1))
+    return True
+
+
+def build_check(ver, log, who):
+    """The build the running process says it is, from its own log; another one stops the step."""
+    got = re.findall(r'build=([0-9a-f]+)', log)[-1:]
+    want = os.environ.get('CELL_FORCE_BUILD', ver)                        # set only to see this stop happen
+    if not check(got == [want], '[%s] %s runs build %s, expected %s' % (ver, who, got, want)):
+        raise RuntimeError('build ids differ')
 
 
 def down(ver, cell):
@@ -88,10 +154,12 @@ def down(ver, cell):
 
 
 def mount(ver, name='m', cell=''):
-    m = '%s/%s' % (MNT, name)
-    rc, out = sh(ver, './scripts/client.sh', '%s:%d' % (ADDR, PORTS[0]), m,
-                 env=dict(ENV, EFS_FUSE_LOG='%s/fuse-%s-%s-%s.log' % (W, cell, name, ver)))
+    m, log = '%s/%s' % (MNT, name), '%s/fuse-%s-%s-%s.log' % (W, cell, name, ver)
+    rc, out = sh(ver, './scripts/client.sh', ap(0), m, env=dict(ENV, EFS_FUSE_LOG=log))
     check(rc == 0, '[%s] mount %s' % (ver, name)) or say(out[-2000:])
+    if rc == 0 and HOSTS:
+        served.append(log)
+        build_check(ver, open(log, errors='replace').read(), 'the mount ' + name)
     return m if rc == 0 else None
 
 
@@ -217,7 +285,7 @@ def patch(m, rels, seed):
 
 def packed(ver):
     try:
-        return ' '.join(sh(ver, './efs-mgmt', 'pack-compact', '%s:%d' % (ADDR, PORTS[0]), '0', timeout=30)[1].split())[:700]
+        return ' '.join(sh(ver, './efs-mgmt', 'pack-compact', ap(0), '0', timeout=30)[1].split())[:700]
     except subprocess.TimeoutExpired:
         return 'no answer'
 
@@ -268,17 +336,21 @@ def populate(base='base'):
     down(OLD, base)
 
 
+def m_copy(i, name, src):
+    dst, frm = '%s/%s/s%d' % (RUN, name, i + 1), '%s/%s/s%d' % (RUN, src, i + 1)
+    if os.path.exists(dst):
+        return '%s is not new' % dst
+    os.makedirs(dst)                                       # not the source's log/: the copy's logs start empty, with no pid
+    ps = [subprocess.Popen(['cp', '-a', '%s/%s' % (frm, x), dst + '/']) for x in os.listdir(frm) if x != 'log']
+    return '' if all([p.wait() == 0 for p in ps]) else 'cp failed'
+
+
 def copy(name, src='base'):
-    check(not os.path.exists('%s/%s' % (RUN, name)), 'copy target %s is new' % name)
-    if bad:
-        return
-    os.mkdir('%s/%s' % (RUN, name))
-    ps = []                                                # not the source's log/: the copy's logs start empty, with no pid
-    for i in (1, 2, 3):
-        os.mkdir('%s/%s/s%d' % (RUN, name, i))
-        ps += [subprocess.Popen(['cp', '-a', '%s/%s/s%d/%s' % (RUN, src, i, x), '%s/%s/s%d/' % (RUN, name, i)])
-               for x in os.listdir('%s/%s/s%d' % (RUN, src, i)) if x != 'log']
-    check(all([p.wait() == 0 for p in ps]), 'stores of %s copied to %s' % (src, name))
+    if HOSTS:
+        got = [reply(r, 600) for r in [send(i, 'copy', name, src) for i in range(3)]]
+    else:
+        got = [m_copy(i, name, src) for i in range(3)]
+    check(not any(got), 'stores of %s copied to %s %s' % (src, name, [x for x in got if x]))
 
 
 def opened(ver, client, cell):
@@ -512,7 +584,7 @@ def cell_finish(cell, links=0):
     def rows():
         out = []
         for k in range(3):
-            o = sh(NEW, './efs-mgmt', 'raft-status', '%s:%d' % (ADDR, PORTS[k]), timeout=20)[1]
+            o = sh(NEW, './efs-mgmt', 'raft-status', ap(k), timeout=20)[1]
             out += [' '.join(x.split()[:9]) for x in o.splitlines() if x.strip().startswith('group 0')]
         return out
     if not up(NEW, cell):
@@ -533,7 +605,7 @@ def cell_finish(cell, links=0):
     umount(NEW)
     for g in ('0', '2'):                                   # no mount: compare the key spaces at one applied index
         for _ in range(15):
-            d = [sh(NEW, './efs-mgmt', 'kvdigest', '%s:%d' % (ADDR, p), g, timeout=30)[1].strip() for p in PORTS]
+            d = [sh(NEW, './efs-mgmt', 'kvdigest', ap(k), g, timeout=30)[1].strip() for k in range(3)]
             if len({x.split(' keys=')[0] for x in d}) == 1:
                 break
             time.sleep(1)
@@ -547,8 +619,110 @@ def all_down():
             down(NEW, cell)
 
 
-def pids(cell, name='efsd'):
+def m_pids(i, cell, name='efsd'):
+    """Member i's server processes on this host, by their storage argument."""
+    return [p for p in pids(cell, name, True) if any(x == roots(cell, i)[0] or x.startswith((roots(cell, i)[0] + ':', roots(cell, i)[0] + '/'))
+                                                     for x in open('/proc/%d/cmdline' % p, 'rb').read().decode(errors='replace').split('\0'))]
+
+
+def m_kill9(i, cell, at):
+    ps = m_pids(i, cell)
+    time.sleep(max(0, at - time.time()))
+    t = time.time()
+    [os.kill(p, 9) for p in ps]
+    return len(ps), t, time.time()
+
+
+def m_log(i, cell):
+    return open(roots(cell, i)[0] + '/log/efsd.log', errors='replace').read()
+
+
+def m_hello(i):
+    base = os.path.dirname(RUN)
+    assert os.path.ismount(base) and os.access(base, os.W_OK), '%s is not a writable data slot' % base
+    with socket.socket() as k:
+        k.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)          # a just stopped member's port; a listener still refuses
+        k.bind((ADDRS[i], PORTS[i]))                       # the member's address is this host's and its port is free
+    for ver in (OLD, NEW):
+        assert sh(ver, './efsd', '--help')[0] not in (126, 127), '%s efsd does not start here' % ver
+    os.makedirs(RUN, exist_ok=True)
+    return [socket.gethostname().split('.')[0], TRANSPORT]
+
+
+def agent(i):
+    """Serve member i's requests from RPC/i until RPC/done, or 30 idle minutes."""
+    d, last = '%s/%s' % (RPC, i), time.time()
+    while not os.path.exists(RPC + '/done') and time.time() - last < 1800:
+        for x in sorted(os.listdir(d)):
+            if not x.endswith('.req'):
+                continue
+            req, last = '%s/%s' % (d, x[:-4]), time.time()
+            with open(req + '.req') as f:
+                verb, args = json.load(f)
+            os.rename(req + '.req', req + '.taken')
+            try:
+                assert verb in ('server', 'stop', 'copy', 'pids', 'kill9', 'log', 'logs', 'stores', 'hello'), verb
+                out = [True, member(int(i), verb, *args)]
+            except Exception as e:
+                out = [False, '%s %s: %r' % (socket.gethostname(), verb, e)]
+            with open(req + '.tmp', 'w') as f:
+                json.dump(out, f)
+            os.rename(req + '.tmp', req + '.rep')
+        time.sleep(0.1)
+
+
+def transport_check(cell, members=True):
+    """Every server and mount log of this step: the chosen transport came up, and nothing shows the other."""
+    want = os.environ.get('CELL_CHECK_TRANSPORT', TRANSPORT)              # set only to see the check fail
+    logs = [(p, open(p, errors='replace').read(), 3 if p in served else 0)
+            for p in glob.glob(W + '/fuse-*.log') if os.path.getmtime(p) >= T0]
+    if members:
+        logs += [('s%d %s' % (i + 1, cell), member(i, 'log', cell), 2) for i in range(3)]
+    check(len(logs) >= (3 if members else 1), '%d server and mount logs to check for transport %s' % (len(logs), want))
+    for who, text, links in logs:
+        ups = text.count('RDMA transport up')
+        said = re.findall(r'transport (?:tcp \(EFS_TRANSPORT=tcp\)|auto: .*|rdma: rdma on \S+)', text)
+        if want == 'tcp':
+            ok = bool(said) and all(x.startswith('transport tcp') for x in said) and not ups
+        else:
+            ok = bool(said) and all(x.startswith('transport rdma') for x in said) and ups >= links
+        check(ok and 'uses tcp' not in text, 'transport %s: %s: said %s, %d RDMA connections up' % (want, os.path.basename(who), sorted(set(said)), ups))
+
+
+def cell_kill9(cell):
+    """kill -9 of all three 1.0 servers and the mount under writes; devel takes over; the operator's fence."""
+    if not up(OLD, cell) or not mount(OLD, cell=cell):
+        return
+    m = MNT + '/m'
+    os.mkdir(m + '/live')
+    logs = ['%s/live-%s-%02d.log' % (W, cell, w) for w in range(12)]
+    ws = [get_context('fork').Process(target=live_writer, args=(m, w, logs[w])) for w in range(12)]
+    [w.start() for w in ws]
+    time.sleep(12)
+    at = time.time() + 5
+    got = [reply(r) for r in [send(i, 'kill9', cell, at) for i in range(3)]]
+    check([g[0] for g in got] == [1, 1, 1], 'kill -9 of one server on each host, within %.0f ms by the hosts\' own clocks'
+          % (1000 * (max(g[2] for g in got) - min(g[1] for g in got))))
+    os.kill(int(open(served[-1], errors='replace').read().split('daemon pid=')[-1].split()[0]), 9)
+    subprocess.call(['fusermount3', '-uz', m])
+    for w in ws:
+        w.join(20)
+        w.is_alive() and w.kill()
+    if not up(NEW, cell) or not mount(NEW, cell=cell):
+        return
+    compare('[%s] entries 1.0 made, content and stat' % NEW, {k: v for k, v in json.load(open(MAN)).items() if k != '.'},
+            {k: v for k, v in manifest(m).items() if k != '.' and k != 'live' and not k.startswith('live/')}, CONTENT)
+    fence(cell, NEW)                                       # first: until then a file the dead mount held may answer EIO (P25)
+    live_check(m, logs)
+    unlink_live(m)
+    umount(NEW)
+    down(NEW, cell)
+
+
+def pids(cell, name='efsd', here=False):
     """This cell's own server processes by their storage argument."""
+    if HOSTS and not here:
+        return [p for i in range(3) for p in member(i, 'pids', cell, name)]
     out = []
     for d in os.listdir('/proc'):
         try:
@@ -564,7 +738,7 @@ def pids(cell, name='efsd'):
 def raft(ver, k):
     """{group: (applied, commit, last)} of member k."""
     out = {}
-    for x in sh(ver, './efs-mgmt', 'raft-status', '%s:%d' % (ADDR, PORTS[k]), timeout=20)[1].splitlines():
+    for x in sh(ver, './efs-mgmt', 'raft-status', ap(k), timeout=20)[1].splitlines():
         w = x.split()
         if w[:1] == ['group'] and 'hosted=1' in w:
             kv = dict(y.split('=', 1) for y in w[2:] if '=' in y)
@@ -653,7 +827,7 @@ def fence(cell, ver):
     log = open('%s/fuse-%s-m-%s.log' % (W, cell, OLD), errors='replace').read()
     uuid = log.split('session uuid=')[-1].split()[0]
     for k in range(3):
-        rc, out = sh(ver, './efs-mgmt', 'raft-session', '%s:%d' % (ADDR, PORTS[k]), 'fence', uuid, timeout=60)
+        rc, out = sh(ver, './efs-mgmt', 'raft-session', ap(k), 'fence', uuid, timeout=60)
         say('fence of the killed 1.0 mount\'s session %s, asked of s%d: rc=%s %s' % (uuid, k + 1, rc, ' | '.join(out.splitlines())[:300]))
         if rc == 0:
             break
@@ -1044,20 +1218,21 @@ def cell_mid(cell='mid'):
 
 # --- the refusals the 1.0.1 cut asks for, and a 1.0 cluster taken over whole -------------------------------------------
 
+def m_stores(i, cell):
+    root, f = roots(cell, i)[0], {}
+    for d, _, fs in os.walk(root):
+        for x in fs:
+            try:
+                st = os.lstat(os.path.join(d, x))
+                f[os.path.relpath(os.path.join(d, x), root)] = [st.st_size, st.st_mtime_ns]
+            except OSError:
+                pass
+    return f
+
+
 def stores(cell):
     """{member: {file: (size, mtime_ns)}} of the cell's three stores, server logs included."""
-    out = {}
-    for i in range(3):
-        root, f = roots(cell, i)[0], {}
-        for d, _, fs in os.walk(root):
-            for x in fs:
-                try:
-                    st = os.lstat(os.path.join(d, x))
-                    f[os.path.relpath(os.path.join(d, x), root)] = (st.st_size, st.st_mtime_ns)
-                except OSError:
-                    pass
-        out[i] = f
-    return out
+    return {i: member(i, 'stores', cell) for i in range(3)}
 
 
 def changes(what, a, b, members=(0, 1, 2)):
@@ -1074,26 +1249,57 @@ def changes(what, a, b, members=(0, 1, 2)):
     return total
 
 
+def m_logs(i, cell, at):
+    """{log file: (size, the lines written since at[file])}; without at, sizes only."""
+    out = {}
+    for d, _, fs in os.walk(roots(cell, i)[0] + '/log'):
+        for x in fs:
+            p = os.path.join(d, x)
+            with open(p, errors='replace') as f:
+                f.seek(at.get(p, 0) if at is not None else os.path.getsize(p))
+                out[p] = [os.path.getsize(p), f.read().splitlines()]
+    return out
+
+
 def loglines(cell, at=None):
     """Sizes of every server log, or with them the lines written since."""
+    got = {p: v for i in range(3) for p, v in member(i, 'logs', cell, at).items()}
     if at is None:
-        return {os.path.join(d, x): os.path.getsize(os.path.join(d, x)) for i in range(3)
-                for d, _, fs in os.walk(roots(cell, i)[0] + '/log') for x in fs}
-    for p, n in sorted(loglines(cell).items()):
-        with open(p, errors='replace') as f:
-            f.seek(at.get(p, 0))
-            new = f.read().splitlines()
+        return {p: n for p, (n, _) in got.items()}
+    refused = {}                                           # {member's s<N>: refusal lines its server log gained}
+    for p, (_, new) in sorted(got.items()):
+        if p.endswith('/efsd.log'):
+            who = p.split('/')[-3]
+            refused[who] = refused.get(who, 0) + sum('refused declaration of protocol' in x for x in new)
         hit = [x for x in new if 'refus' in x or 'declar' in x or 'protocol' in x]
         say('   log %s: %d new lines, %d about the declaration' % (os.path.relpath(p, RUN), len(new), len(hit)))
         for x in hit[:3]:
             say('      ', x[:400])
+    return refused
 
 
 def state(ver, members=(0, 1, 2)):
     r = {'s%d' % (k + 1): raft(ver, k) for k in members}
     for g in ('0', '2'):
-        r['kvdigest %s' % g] = [sh(ver, './efs-mgmt', 'kvdigest', '%s:%d' % (ADDR, PORTS[k]), g, timeout=30)[1].strip()[:200] for k in members]
+        r['kvdigest %s' % g] = [sh(ver, './efs-mgmt', 'kvdigest', ap(k), g, timeout=30)[1].strip() for k in members]
     return r
+
+
+def quiet(cell, ver, members=(0, 1, 2)):
+    """Wait out the servers' own work (packing starts 60 s after a write) so that a later change has one cause."""
+    time.sleep(90)
+    def look():
+        s = stores(cell)
+        return ({i: {k: v for k, v in s[i].items() if not k.startswith('log/')} for i in members},
+                [raft(ver, k) for k in members])
+    t, was = time.time(), look()
+    while time.time() - t < 600:
+        time.sleep(30)
+        now = look()
+        if now == was:
+            return check(True, '[%s] stores and raft indices stood still for 30 s' % ver)
+        was = now
+    return check(False, '[%s] the servers never stood still in 600 s' % ver)
 
 
 def refused_mount(cli, name, cell):
@@ -1101,7 +1307,7 @@ def refused_mount(cli, name, cell):
     m = '%s/%s' % (MNT, name)
     os.makedirs(m, exist_ok=True)
     try:
-        rc, out = sh(cli, './efs-fuse', '%s:%d' % (ADDR, PORTS[0]), m, '-f', timeout=90)
+        rc, out = sh(cli, './efs-fuse', ap(0), m, '-f', timeout=90)
     except subprocess.TimeoutExpired:
         rc, out = None, 'still running after 90 s'
     return rc, out, os.path.ismount(m)
@@ -1111,7 +1317,8 @@ def cell_refuse(cell, srv, cli):
     """Ten mounts by a cli binary on srv servers, on a copy of the 1.0-made stores."""
     if not up(srv, cell):
         return
-    time.sleep(30)
+    if not quiet(cell, srv):
+        return
     s0, st0 = stores(cell), state(srv)
     time.sleep(20)
     s1, at = stores(cell), loglines(cell)
@@ -1121,13 +1328,14 @@ def cell_refuse(cell, srv, cli):
     print('----- what efs-fuse printed, attempt 1\n%s-----' % got[0][1], flush=True)
     check(all(g[0] not in (0, None) and not g[2] for g in got), 'every attempt failed and nothing is mounted')
     changes('control, 20 s without a mount:', s0, s1)
-    changes('the %.0f s of the ten attempts:' % secs, s1, s2)
-    loglines(cell, at)
+    check(changes('the %.0f s of the ten attempts:' % secs, s1, s2) == 0, 'the refused mounts changed no file outside log/')
+    n = loglines(cell, at)
+    check(n.get('s1', 0) > 0, 'the server asked (s1) logged the refusal of the declaration: %s' % n)
     st1 = state(srv)
-    say('raft and kvdigest before:', st0)
-    say('raft and kvdigest after: ', st1)
+    say('raft and kvdigest before:', {k: str(v)[:300] for k, v in st0.items()})
+    check(st0 == st1, 'raft indices and the whole kvdigest text of every member are the same before and after')
     m = '%s/sh' % MNT
-    rc, out = sh(cli, './scripts/client.sh', '%s:%d' % (ADDR, PORTS[0]), m, env=dict(ENV, EFS_FUSE_LOG='%s/fuse-%s-sh.log' % (W, cell)))
+    rc, out = sh(cli, './scripts/client.sh', ap(0), m, env=dict(ENV, EFS_FUSE_LOG='%s/fuse-%s-sh.log' % (W, cell)))
     say('client.sh exit code %d, mounted %s' % (rc, os.path.ismount(m)))
     print('----- what client.sh printed\n%s-----' % out[-3000:], flush=True)
     check(rc != 0 and not os.path.ismount(m), 'client.sh fails and nothing is mounted')
@@ -1143,13 +1351,14 @@ def cell_joiner(cell):
     if not m:
         return
     put(m, 'finish-mix-first', b'z' * 5000, sync=True)
+    if not quiet(cell, NEW, (0, 1)):
+        return
     s0 = stores(cell)
     time.sleep(20)
     s1, at = stores(cell), loglines(cell)
     changes('control, 20 s with two members and an idle mount:', s0, s1, (0, 1, 2))
-    rc, out = sh(OLD, './scripts/server.sh', '%s:%d' % (ADDR, PORTS[2]), roots(cell, 2)[0] + ':500G', '--discovery-port', '0')
-    mine = lambda: [p for p in pids(cell) if ('%s/s3\0' % cell).encode() in open('/proc/%d/cmdline' % p, 'rb').read()
-                    or ('%s/s3:' % cell).encode() in open('/proc/%d/cmdline' % p, 'rb').read()]
+    rc, out = member(2, 'server', OLD, cell, False)
+    mine = lambda: member(2, 'pids', cell)
     say('[%s] server.sh start of s3: exit code %d, s3 efsd alive: %d' % (OLD, rc, len(mine())))
     print('----- what server.sh printed\n%s-----' % out, flush=True)
     r0 = raft(OLD, 2) if mine() else None
@@ -1157,16 +1366,24 @@ def cell_joiner(cell):
     s2 = stores(cell)
     say('30 s later s3 efsd alive: %d; s3 raft at start %s, 30 s later %s' % (len(mine()), r0, raft(OLD, 2) if mine() else None))
     changes('30 s with the 1.0 member:', s1, s2, (0, 1, 2))
-    loglines(cell, at)
-    say('s1/s2:', state(NEW, (0, 1)))
+    n = loglines(cell, at)
+    check(all(n.get(x, 0) > 0 for x in ('s1', 's2', 's3')), 'both sides logged a refused declaration: %s' % n)
+    check(r0 is not None and mine() and raft(OLD, 2) == r0, 'the 1.0 member\'s applied index did not move in 30 s: %s' % (r0,))
+    check(not [k for k in s2[2] if k.startswith('data/') and s2[2][k] != s1[2].get(k)], 'the 1.0 member got no fragment: nothing changed under data/')
+    check(all(s1[i].keys() - s2[i].keys() == set() and not [k for k in s2[i] if not k.startswith('log/') and s2[i][k] != s1[i].get(k)]
+              for i in (0, 1)), 'the two new members changed no file outside log/')
+    say('s1/s2:', {k: str(v)[:300] for k, v in state(NEW, (0, 1)).items()})
     say('s3 status from its own build:', raft(OLD, 2) if mine() else None)
     for n in range(20):
         put(m, 'finish-mix-%d' % n, b'z' * 5000, sync=True)
     check(all(open('%s/finish-mix-%d' % (m, n), 'rb').read() == b'z' * 5000 for n in range(20)), 'a mount made before the 1.0 member started writes, fsyncs and reads')
     s3 = stores(cell)
     changes('s3 while s1 and s2 took 20 files:', s2, s3, (2,))
+    check(not [k for k in s3[2] if k.startswith('data/') and s3[2][k] != s2[2].get(k)] and raft(OLD, 2) == r0,
+          'the 1.0 member got no fragment and no entry from the 20 writes')
     rc, out, up_ = refused_mount(NEW, 'joiner', cell)
-    say('a mount STARTED while the 1.0 member is up: exit code %s, mounted %s' % (rc, up_))
+    check(rc not in (0, None) and not up_ and 'refused protocol' in out,
+          'a mount STARTED while the 1.0 member is up fails and names the refusal: exit code %s, mounted %s' % (rc, up_))
     print('----- what it printed\n%s-----' % out[-3000:], flush=True)
     if up_:
         umount(NEW, 'joiner')
@@ -1206,12 +1423,23 @@ def cell_dnew(cell):
 
 
 step, args = sys.argv[1], sys.argv[2:]
+if AGENT:
+    agent(args[0])
+    sys.exit()
+assert HOSTS or step != 'kill9', 'kill9 is for servers on three hosts; on one host use mkill'
+if HOSTS:
+    assert step in ('populate', 'copy', 'dnew', 'kill9', 'refuse', 'joiner', 'redcheck'), '%s runs on one host only' % step
+    for i in range(3):
+        h, t = reply(send(i, 'hello'), 120)
+        assert (h, t) == (HOSTS[i], TRANSPORT), 'agent %d is %s %s' % (i, h, t)
 if step.startswith('m') or args[:1] and args[0].startswith('m'):
     MIR, MAN, NSMALL = RUN + '/mirror-m', W + '/manifest-m.json', 120
 try:
     {'populate': populate, 'mpopulate': lambda: populate('mbase'), 'mclean': lambda: cell_mclean(*args), 'mkill': lambda: cell_mkill(*args), 'mstat': lambda: cell_mstat(*args), 'mid': lambda: cell_mid(*args), 'copy': lambda: copy(*args), 'a': cell_a, 'b': cell_b, 'c2': cell_c2, 'd': cell_d, 'snap': cell_snap, 'rev': cell_rev, 'finish': lambda: cell_finish(*args), 'down': all_down,
      'refuse': lambda: cell_refuse(args[0], {'old': OLD, 'new': NEW}[args[1]], {'old': OLD, 'new': NEW}[args[2]]),
-     'joiner': lambda: cell_joiner(*args), 'alone': lambda: cell_alone(*args), 'dnew': lambda: cell_dnew(*args), 'control': lambda: (opened(OLD, OLD, 'control') and umount(OLD), down(OLD, 'control'))}[step]()
+     'joiner': lambda: cell_joiner(*args), 'kill9': lambda: cell_kill9(*args), 'redcheck': lambda: transport_check(*args), 'alone': lambda: cell_alone(*args), 'dnew': lambda: cell_dnew(*args), 'control': lambda: (opened(OLD, OLD, 'control') and umount(OLD), down(OLD, 'control'))}[step]()
+    if HOSTS and step not in ('copy', 'redcheck'):
+        transport_check(args[0] if args else 'base')
 except Exception as e:
     import traceback
     traceback.print_exc()
@@ -1219,7 +1447,7 @@ except Exception as e:
 if bad and step != 'copy':                                 # leave nothing running for the next cell; stores and logs stay
     if os.path.ismount(MNT + '/m'):
         umount(NEW)
-    for c in sorted(os.listdir(RUN)):
-        if pids(c):
+    for c in (args[:1] or ['base']) if HOSTS else sorted(os.listdir(RUN)):   # the stores are on the other hosts
+        if (HOSTS or not c.startswith('mirror')) and pids(c):
             down(NEW, c)
 say('STEP %s %s' % (step, 'FAIL: %s' % bad if bad else 'PASS'))

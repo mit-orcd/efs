@@ -5,29 +5,22 @@ a later release, or a line in the notes; a finding that loses data goes to the u
 
 ## On devel already
 
-[K474](../k/K474.md), [K475](../k/K475.md), [K488](../k/K488.md), [K494](../k/K494.md) and [K498](../k/K498.md),
-[K500](../k/K500.md) and [K514](../k/K514.md), [K503](../k/K503.md), [K399](../k/K399.md)'s step-down.
+[K474](../k/K474.md), [K475](../k/K475.md), [K488](../k/K488.md), [K494](../k/K494.md), [K498](../k/K498.md), [K500](../k/K500.md) with
+[K514](../k/K514.md), [K503](../k/K503.md), [K399](../k/K399.md)'s step-down, [K508](../k/K508.md). Since wave 1901 (devel b7029ebb11):
+[K491](../k/K491.md), [K398](../k/K398.md), [K497](../k/K497.md), [K465](../k/K465.md) with [K518](../k/K518.md) and [K470](../k/K470.md),
+[K387](../k/K387.md) with [K484](../k/K484.md) and the first half of [K502](../k/K502.md); the scripts of the gate.
 
-## Still to land, in this order
+## Still to land, in this order (evening of Dec 23)
 
 | # | Rows | Branch and commit | Owed before it lands |
 |---|---|---|---|
-| 1 | [K508](../k/K508.md) | `claude/k508-landing` 725779400 | on devel since wave 1892. Its cut line lands apart (`claude/k508-cut-line`) |
-| 1b | [K491](../k/K491.md) | `claude/k491-landing` ed8887ca82 | next; a row in tests/budgets.tsv, make -i test again with the list of failing lines; fable's go on the new head |
-| 2 | [K501](../k/K501.md) | `claude/k501-landing`, being made | piece 2 only (wave 1890); the deciding unit, then the user's word on the scope; the cell on two mounts; lists |
-| 3 | [K465](../k/K465.md) with [K518](../k/K518.md) | `claude/pair-k465-k518` | the load pairs over RDMA; one slower kill to explain; lists are clean |
-| 4 | [K485](../k/K485.md) step 1, with [K482](../k/K482.md) and [K511](../k/K511.md) | `claude/k485-step1-landing` ac2fd847f | its gate (running) |
-| 5 | [K497](../k/K497.md) | `claude/k497-landing` 090d3684f | fable's go is given; one test's red explained; may land first |
-| 6 | [K470](../k/K470.md) | `claude/k465-k470` 2af15e9cf | two points; lists on 3 |
-| 7 | [K387](../k/K387.md) with [K484](../k/K484.md) and the first half of [K502](../k/K502.md) | `claude/trial-k387-k484-k500` 434bd8121 | lists and member cells (running); 12 mounts at one connection; the restart measure |
-| 8 | [K485](../k/K485.md) step 2 | `claude/k485-step2` 8f5c70c64 | the floor raised only when a row left; the run with counters; lists |
-| 9 | [K473](../k/K473.md) | `claude/k473-on-step2` 8be68b9da | on hold: the mounted run hung, cause not known |
-| 10 | [K489](../k/K489.md) | `claude/k489-queue-expiry` 6f759d554 | the rebase on 5; lists; in only if green when 9 lands, at any place after 5, never after 9; else 1.2 |
-| beside | [K398](../k/K398.md) (server) | `claude/k398-landing` 4b5722542 | lists and cells beside devel (running); it lands when they are clean |
-| beside, if small (D199) | [K520](../k/K520.md), an unlock is never refused | `claude/fix-k520` | one condition, it fits; the cell with several unlocks; make -i test; fable's go |
-| beside, if shown | [K516](../k/K516.md), no second send | `claude/k516-no-resend` 3eefad6e9 | decided Dec 23: not taken, the limit is still reached; only a line in the notes |
+| 1 | [K501](../k/K501.md) | `coord/land-k501`, from `claude/k501-on-join` e2d8044216 | gated, fable's go is given; the user's word for the merge |
+| 2 | [K485](../k/K485.md) steps 1 and 2, with [K482](../k/K482.md) and [K511](../k/K511.md) | `claude/k485-on-join` a355efddd9 | its gate (running) |
+| 3 | [K473](../k/K473.md) | `claude/k473-on-join` | shown: 35 of 40 reads EIO on the base, 0 of 84,218 with it; units, lists, member cells |
+| 4 | [K531](../k/K531.md) (D201) | `claude/k531-bounded` 0161371fef | its conditions, on the head of 2; else a line in the notes |
+| beside, if small (D199) | [K520](../k/K520.md) | `claude/fix-k520` c2ff3dce7a | fable's go; the merge onto devel |
 
-The long way is 4, 8, 9: step 2 and K473 have code since Dec 23, not tested on Linux. The others can land while they are built.
+[K489](../k/K489.md) went to 1.2 ([D202](../decisions.md)). [K508](../k/K508.md)'s gate cell runs on the VM efs4.
 
 ## Decided on Dec 23
 
@@ -71,5 +64,6 @@ Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix
 - Known reds that are named, not cleared: `test_k211_turn_content.py` ([K388](../k/K388.md), wrong bytes when one mount appends beside another's write(); a limit of 1.0 too),
   and `k106_accept_starved` under ThreadSanitizer until K387 is in; then it must be green ten times of ten.
 - `k171_progress` under AddressSanitizer was the test's fault (it needed two writers to meet by chance); repaired on devel since wave 1877.
-- The placeholder groups `K387C` and `K398C` in `scripts/candidate_groups.tsv` get their real commands when the fixes land.
+- A red of `tests/test_put_retry_budget.py` without an assert line and with a run time near 5 s is its harness's limit (a whole run takes about 4 s on the Mac): run it alone again. The limit is not raised; a shorter sweep is 1.2.
+- With `GATE_RELEASE` set, no part starts while a row of `scripts/evidence/gate101/part7-rows.tsv` names a commit that is not in the release head.
 - Then the notes, the tag and the push, each on the user's word.

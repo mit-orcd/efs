@@ -29,6 +29,7 @@ def sources():
 
 
 HEAD = r'''
+#define LL_REPLACED(req, ino) do { } while (0)
 #include "efs/protocol.h"
 #include "efs/lock.h"
 #include <assert.h>

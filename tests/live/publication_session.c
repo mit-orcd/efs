@@ -74,6 +74,7 @@ static struct efs_msg_publication_reply request(const struct efs_msg_publication
 }
 int main(int argc,char **argv)
 {
+    efs_declare_admin();
     if(argc!=5 && argc!=6){fprintf(stderr,"usage: %s host port disposable-ino efs-mgmt-path [same|cross]\n",argv[0]);return 2;}
     host=argv[1];port=(uint16_t)strtoul(argv[2],NULL,10);mgmt=argv[4];
     snprintf(address,sizeof(address),"%s:%u",host,port);
