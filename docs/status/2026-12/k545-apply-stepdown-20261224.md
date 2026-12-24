@@ -200,11 +200,11 @@ PASS for the change. Lane 2's cell, `scripts/evidence/k543/unreadable_block_cell
 | | base `03dab82519` | `ee5d32a709` |
 |---|---|---|
 | `write`, `fsync`, `unlink` after the failed compaction | `EIO` after 30.00 s | ok, 0.02 s |
-| held 190 s, leader placed on the damaged member | write, fsync, create, unlink `EIO` at 30 s, read at 30 to 60 s | all ok at 0.0 s for 191 s |
-| the damaged member | keeps leading, applies nothing | `apply-failed` step-down in both groups 2 ms after the failed compaction; group 0 had its next leader 0.8 s later; it follows, applies nothing, and its `applied` falls behind `commit` |
+| held 190 s, after asking for the lead to move to the damaged member (the script's line says `leader placed at node 1`; on the branch the move was refused) | write, fsync, create, unlink `EIO` at 30 s, read at 30 to 60 s | all ok at 0.0 s for 191 s |
+| the damaged member | keeps leading, applies nothing | `apply-failed` step-down in both groups 2 ms after the failed compaction; both groups had member 2 as next leader 0.8 s later; it follows, applies nothing, and its `applied` falls behind `commit` |
 | made to lead again | leads, calls `EIO` | "could not be made to lead" (expected: it does not campaign) |
 
-The branch's run made 20,000 more files with no error (longest 1.51 s). Not covered by this cell: a member that leads only one of the two groups, and the all-members case.
+The branch's run made 20,000 more files with no error (longest 1.51 s); the compaction failed and the member stepped down during that run of creates. New mounts `by2` and `by3` failed with `resource busy` after the restart on the branch, `by1` on the base; not looked into.
 
 To reproduce, per tree on a mount host: `git archive <commit>` into a new directory, the same of `48857f94d413 scripts/evidence/k543` over it, `make -j8 all tests/faults/efsd`, then `K543_AT=middle K543_LEAD=1 python3 scripts/evidence/k543/unreadable_block_cell.py` with `EFS_STORE_ROOT`, `TMPDIR` and `EFS_MOUNT_ROOT` set to owned directories and `EFS_FUSE_PREFIX` to the private libfuse.
 
@@ -212,10 +212,19 @@ To reproduce, per tree on a mount host: `git archive <commit>` into a new direct
 
 The "installed over a failing store" line (`src/raft/raft.c`) names `efsd --rebuild-kv`. That flag does not exist yet (not on devel, not joined with K507): it is K548's. K545 should land with or after K548, or the words come out until then. K507's side of an import finishing on a damaged store is fixed there (`claude/k507-devel` `d3357dcaeb`, `test_k507_import_halt`; reported by that session, not run here).
 
+## The group-hold cells and the fault units
+
+| cells (`fcstor004`) | base `03dab82519` | `e11f12f3e0` (hook answers `IO`) | `8e74e46207` (hook answers `BUSY` late) | `ee5d32a709` |
+|---|---|---|---|---|
+| K329 lag | pass | fail | fail | pass |
+| K329 busy, signal, silent | pass | pass | pass | pass |
+| K149, K136 | pass | pass | fail | pass |
+
+`make test-fault-units` at `bb2dd2edfc`: 36 harnesses run, 0 failed. ASan+UBSan and TSan of `test_raft` and the K545 units ran at `8e74e46207`, before the hook moved (the move is inside `#if EFS_FAULTS`).
+
 ## Not covered
 
-(Written before the runs above; the sanitizers, the slice tests and one member cell have run since.)
-
-- The fault build's `host_apply` returns `EFS_ERR_IO` on purpose (a held group, `EFS_FAULT_TXN_APPLY_FILE`): with this change a leader in such a cell steps down and the member refuses reads. Those cells need a run.
-- Owed before a landing form, on hosts when the gate leaves them: `test_raft` under both sanitizers, the slice tests that need `libefs.a` (7 cannot run on the Mac, before and after), the member cells on both trees, a mounted case showing calls resume after the damaged leader gives up, and the all-members case.
+- All members unable to apply: NOTRUN, no cell written for it.
+- A damaged member that leads only one of the two groups: NOTRUN, lane 2's cell places both.
+- Rename across a step-down (the new identity, above): not exercised by the cell; for a ruling.
 - The count of refused REPORT records in `raft-status`: not done.
