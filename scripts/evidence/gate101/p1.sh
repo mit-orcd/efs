@@ -15,12 +15,11 @@ body() {
         python3 tests/test_make_test_recipe.py
         return
     fi
-    # its exit status says nothing the judge does not read: 3 is any NOTRUN, K234's rerun included
+    # its exit status says nothing the judge does not read from summary.txt: 3 is any NOTRUN, K234's included
     EFS_TEST_JOBS=8 EFS_TEST_TARGET=test-all bash scripts/make_test_summary.sh || echo "make_test_summary rc $?"
     local rc=0
     python3 $D/p1_judge.py . $D > $D/judge.out 2>&1 || rc=$?
     cat $D/judge.out
-    [ $rc -eq 3 ] && grep '^COUNT p1-notrun: ' $D/judge.out > $D/notrun.txt
     return $rc
 }
 # HOST: the second argument (COMMIT HOST [--small]); the default is the host the part was measured on

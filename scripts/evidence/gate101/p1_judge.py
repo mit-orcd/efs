@@ -3,8 +3,9 @@
 
 usage: p1_judge.py TREE OUTDIR
 K62 and K234 are judged by name; K234's test runs again while its trigger is not reached, ten tries in all. Every other
-NOTRUN is printed as `COUNT p1-notrun: <command>` for the collector to compare with parts 1b, 1c and the committed list.
-Exit 0 passed, 1 failed, 3 passed except for the NOTRUN commands printed."""
+NOTRUN is printed as `COUNT p1-notrun: <command>` for the collector to compare with parts 1b, 1c and the committed list,
+and their number is left in OUTDIR/tocover.txt, so the RESULT line says "passed, N NOTRUN to be covered", never a plain
+"passed". Exit 0 passed, 1 failed. make_test_summary.sh's exit 3 is no failure by itself."""
 import subprocess
 import sys
 
@@ -24,8 +25,9 @@ def commands(text):
 
 
 def judge(summary, cmds_text, rerun):
-    """(lines to print, exit code). rerun(n) runs K234's test alone and returns (rc, output)."""
+    """(lines to print, exit code, NOTRUN commands left to cover). rerun(n) runs K234's test alone and returns (rc, output)."""
     cmds, lines, bad, failed, notrun = commands(cmds_text), [], [], set(), set()
+    over, host = False, []
     rows = summary.split('\n')
     head = rows[0] if rows else ''
     lines.append(f'COUNT p1: {head or "no summary"}')
@@ -33,6 +35,9 @@ def judge(summary, cmds_text, rerun):
         f = row.split('\t')
         if f[0] == 'NOTRUN' and len(f) > 1:
             notrun.add(int(f[1]))
+            host.append(f[-1] == 'host limit')
+        elif f[0] == 'OVERBUDGET':
+            over = True
         elif f[0].isdigit() and len(f) > 2:
             failed.add(int(f[0]))
             bad.append(f'failed: {f[2]}')
@@ -40,6 +45,9 @@ def judge(summary, cmds_text, rerun):
         bad.append('no full run: ' + (head or 'no summary.txt'))
     elif 'STATUS FAIL' in head and not failed:
         bad.append('the run failed with no failed command: ' + head)
+
+    if over and host and all(host):   # as before: over budget keeps a run with only host limits from COMPLETE
+        bad.append('over budget, and every NOTRUN is a host limit: the run is INCOMPLETE')
 
     def at(name):
         return {i for i, c in enumerate(cmds) if name in c}
@@ -67,7 +75,7 @@ def judge(summary, cmds_text, rerun):
     others = sorted(notrun - k62 - k234)
     lines += [f'COUNT p1-notrun: {cmds[i] if i < len(cmds) else "index %d not in cmds.txt" % i}' for i in others]
     lines += [f'p1 judge: {b}' for b in bad]
-    return lines, 1 if bad else 3 if others else 0
+    return lines, 1 if bad else 0, len(others)
 
 
 def main(tree, outdir):
@@ -85,8 +93,11 @@ def main(tree, outdir):
                 rc = 124
         return rc, open(f'{outdir}/k234-{n}.out', errors='replace').read()
 
-    lines, code = judge(read('summary.txt'), read('cmds.txt'), rerun)
+    lines, code, left = judge(read('summary.txt'), read('cmds.txt'), rerun)
     print('\n'.join(lines))
+    if left and not code:
+        with open(f'{outdir}/tocover.txt', 'w') as f:
+            f.write(f'{left}\n')
     return code
 
 
