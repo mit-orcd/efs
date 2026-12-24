@@ -12,9 +12,12 @@ Real code from src/client/write.c, in two translation units:
   report_fill_owned() (the stubs of tests/test_k38_stale_span_replay.py, made eight slots wide here).
 Modelled: the run's preamble (marks taken, first records), the member (its masked-base rule, with the product's fence
 functions), the eight finished PUTs (state set by hand), dcache_put_now (it takes the record's epoch from the fetched
-view, as the product does) and the delegation view. Another mount's read() is the product's efs_fence_view_build() and
-efs_fence_materialize() over the row's object. v1.0.0-alpha is no control: it sends a whole write()'s record
-unconditional (before K500), which the masked-base rule does not refuse, so this state does not arise there.
+view, as the product does) and the delegation view. rows[] is both the mount's table and the member's rows. Another
+mount's read() is modelled with efs_fence_view_build() and efs_fence_materialize() over the row's object (the client's
+own zero fill of a masked part is read.c, fetch_mapping); the file size it sees is not modelled. No thread is started.
+Chunk 7 is written in two pieces, so its record is the one n1 refused (conditional base, fresh object, no epoch): a
+single whole-chunk write() makes the entry unconditional and its PUT captures an epoch. v1.0.0-alpha: green on that
+tag's write.c too (K38_WRITE_SOURCE).
 
 Arms: applied     fsync() returns BUSY; close() replays chunk 7, sends all eight and returns 0; another mount reads the
                   new bytes of all eight; the next run meets the mark the replay's PUT left and sends no chunk
@@ -102,7 +105,7 @@ int b_fill(efs_ino_t i,uint32_t c,struct efs_chunk_rec *r,uint64_t *s,const efs_
 uint64_t b_base(efs_ino_t i,uint32_t c){return dcache_base_gen_of(i,c,0);}
 void b_note(efs_ino_t i,uint32_t c,uint64_t b,uint64_t g,uint64_t s){(void)dcache_note_committed(i,c,b,g,s);}
 void b_drop(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){putid_drop_snapshot(i,c,g,s);}
-int b_abandon(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){return dcache_identity_abandon(i,c,g,s);}
+int b_abandon(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){ABANDON}
 void b_table(uint32_t ci,struct efs_chunk_entry *ce){*ce=rows[ci];memcpy(ce->fragment_nodes,nodes,sizeof(nodes));}
 unsigned b_marked(uint32_t ci){unsigned m=marked[ci];marked[ci]=0;return m;}
 void b_mark(uint32_t ci){marked[ci]=1;}
@@ -152,20 +155,22 @@ void b_written(void)
   struct dcache_ent *e=&slots[ci];
   uint64_t old=ci==CI?OLD_BASE:0x500+ci;
   rows[ci].generation=old;epoch_of[ci]=EPOCH-1;
-  e->ino=INO;e->ci=ci;e->len=e->wend=LEN;e->data=malloc(LEN);memcpy(e->data,c,LEN);e->have_base=1;e->base_gen=old;
-  uint64_t object=++next_object,seq=dcache_seq_next(e);keep(object,c);
-  struct efs_put_ticket t={.object=object,.id={.seq=object},.inode_gen=1,.fragment_len=LEN/2,.member_mask=7};
+  e->ino=INO;e->ci=ci;e->len=LEN;e->data=calloc(1,LEN);e->have_base=1;e->base_gen=old;
+  /* Chunk 7 arrives in two pieces (own ranges, the base stays conditional), the product's order: write, then PUT. */
+  if(ci==CI){assert(dcache_patch(INO,ci,0,c,LEN/2)==0&&dcache_patch(INO,ci,LEN/2,c,LEN/2)==0);}
+  else{memcpy(e->data,c,LEN);e->wend=LEN;}
+  uint64_t seq=dcache_seq_next(e);e->dirty=0; /* its flush takes the bytes */
   struct efs_chunk_entry seen;memset(&seen,0,sizeof(seen));seen.read_view.count=1;seen.read_view.fence_epoch=EPOCH;
-  putid_note(INO,ci,object,seq,nodes,cks,0,0,0,0,ci==CI?NULL:&seen,old,&t);
-  e->object_gen=object;e->object_seq=seq;e->object_put_seq=object;e->object_file_generation=1;
-  e->object_publish_flags=EFS_CHUNK_REC_F_FRESH_OBJECT;e->object_span_base_gen=old;
-  marked[ci]=1;
+  assert(e->base_gen==old&&dcache_put_now(INO,ci,e->data,LEN,old,seq,LEN,0,0,ci==CI?NULL:&seen)==EFS_OK);
  }
- assert(dcache_patch_full(INO,CI,c,LEN)==0); /* the whole write() owns every byte of chunk 7 */
- slots[CI].object_seq=slots[CI].snap_seq;slots[CI].dirty=0; /* its flush took the bytes */
- putid_find(INO,CI)->seq=slots[CI].snap_seq;
+ nput=0;
+ /* the logged record (n1, 10a): conditional base, flags 4 (fresh object, nothing captured), epoch 0 */
+ struct efs_chunk_rec r;uint64_t s;memset(&r,0,sizeof(r));r.ino=INO;r.chunk_index=CI;r.base_gen=slots[CI].base_gen; /* as the run's preamble starts a record */
+ assert(report_fill_owned(INO,CI,&r,&s,nodes)&&r.base_gen==OLD_BASE&&r.publish_flags==4&&!r.publish_epoch);
 }
 '''
+code = code.replace('{ABANDON}', '{dcache_identity_abandon(i,c,g,s);return 1;}' if 'static void dcache_identity_abandon(' in src
+                    else '{return dcache_identity_abandon(i,c,g,s);}')
 replay_tu = '#define BODY_LABEL(e,g) %s\n' % ns['LABEL'] + code
 
 ns2 = borrow('test_k122_report_loop.py', 'with tempfile.TemporaryDirectory(', env='K122_WRITE_SOURCE')
@@ -298,4 +303,4 @@ with tempfile.TemporaryDirectory(prefix='efs-k558-') as tmp:
     red = subprocess.run(wrap() + [bad, 'applied'], capture_output=True, text=True)
     print('mutant (chunk 7 left out of the rebuilt report): rc=%d' % red.returncode)
     print(red.stdout + red.stderr[-300:], end='')
-    sys.exit(1 if failed or red.returncode == 0 else 0)
+    sys.exit(1 if failed or red.returncode == 0 or 'close rc=0' not in red.stdout or 'mask 7f' not in red.stdout else 0)
