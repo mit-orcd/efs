@@ -1,21 +1,25 @@
 #!/usr/bin/env python3
-"""Two mounts, three members: what chmod, utimensat and chown return for a file another mount holds, and the cost
-of a parked fcntl(F_SETLKW) waiter on the leader.
+"""Fable's cell: what a second mount's chmod, chown, utimensat and truncate return for a file the first mount holds.
 
-Mount A writes a file and keeps it open in its own process (its delegation stays with A). Mount B then calls chmod(),
-utimensat() and chown() on the same file, ten rounds: per call the errno, the seconds, and whether the change
-showed on B. Then CPU: the three members' utime+stime over 10 s with no waiter, with one process parked in
-fcntl(F_SETLKW) on a range A holds, and with ten parked waiters.
+Mount A opens the file and writes it for the whole round, in its own process, so it holds the exclusive delegation.
+Mount B runs chmod, chown, utimensat and truncate on the same path in a loop for the round. Per call: the return, the
+errno, whether the attribute changed, and whether an immediate retry succeeded. Ten rounds with A writing; then ten
+rounds with A idle and the file still open. A's log lines about recalls and delegations are counted per round.
 
-Run on a mount host from a built tree (the tree's tests/k33_daemons.py drives the members and mounts):
+Lock arm: one process holds an exclusive lock on the file on mount A; 0, 1 and then 10 processes wait for it on mount B
+(fcntl F_SETLKW), each window 10 s. Per window: the three members' CPU, and the raft-status and io-stats text before and
+after (the read-index rounds and follower messages are counted from those counters by the reader).
+
+Run on a mount host from a built tree (its tests/k33_daemons.py drives the members and mounts):
   EFS_STORE_ROOT=/data1/NN/<run>/store TMPDIR=/tmp/efs/mounts/<run> EFS_EVIDENCE_PORTS=21000-21999 \
       python3 scripts/evidence/setattr-stale/cell.py <run>
-Exit 0 when every arm ran; the readings are printed for the report (the verdict is the report's, not the exit code)."""
+"""
 import errno
 import os
 import subprocess
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -23,19 +27,27 @@ sys.path.insert(0, str(ROOT / 'tests'))
 import k33_daemons as k  # noqa: E402
 
 ROUNDS = 10
+ROUND_SECONDS = 2.0
 CPU_SECONDS = 10
 TICKS = os.sysconf('SC_CLK_TCK')
 
-WRITER = r'''
+HOLDER = r'''
 import os, sys, time
 fd = os.open(sys.argv[1], os.O_RDWR)
-for n in range(3):  # several writes and reads: a mount asks for its cache rights (the delegation) at the third use
-    os.pwrite(fd, b"x" * 4096, n * 4096)
-    os.pread(fd, 4096, n * 4096)
-os.fsync(fd)
-time.sleep(1.0)
+ctl = sys.argv[2]
+buf = b"y" * 4096
 print("ready", flush=True)
-time.sleep(float(sys.argv[2]))
+i = 0
+while True:
+    try:
+        mode = open(ctl).read().strip()
+    except OSError:
+        mode = "idle"
+    if mode == "write":
+        os.pwrite(fd, buf, (i % 16) * 4096)
+        i += 1
+    else:
+        time.sleep(0.02)
 '''
 
 LOCKER = r'''
@@ -65,58 +77,98 @@ def start_members(work):
     return c
 
 
-def call(fn):
-    t0 = time.time()
+def name(e):
+    return errno.errorcode.get(e, str(e)) if e else 'OK'
+
+
+def call_once(fn):
     try:
         fn()
-        e = 0
+        return 0
     except OSError as x:
-        e = x.errno
-    return e, time.time() - t0
+        return x.errno
 
 
-def rights(c, ino):
-    out = []
-    for i in (1, 2, 3):
-        r = subprocess.run([str(k.MGMT), 'raft-rights-holder', c.ep(i), str(ino)], capture_output=True, text=True)
-        out.append(' '.join((r.stdout + r.stderr).split())[:160])
-    return out
+def b_calls(path_b, k_idx):
+    """The four calls, each with the target it aims for (for the 'attribute changed' check)."""
+    mode = 0o600 if k_idx % 2 else 0o640
+    size = 4096 * (1 + k_idx % 4)
+    mt = 1600000000 + k_idx
+    return [
+        ('chmod', lambda: os.chmod(path_b, mode), lambda st: (st.st_mode & 0o7777) == mode),
+        ('chown', lambda: os.chown(path_b, -1, os.getgid()), lambda st: True),
+        ('utimensat', lambda: os.utime(path_b, (mt, mt)), lambda st: int(st.st_mtime) == mt),
+        ('truncate', lambda: os.truncate(path_b, size), lambda st: st.st_size == size),
+    ]
 
 
-def rounds(c, path_a, path_b):
-    print('-- arm 1: chmod, utimensat, chown from mount B on a file mount A holds open (A writes, keeps the file open)', flush=True)
-    ino = os.stat(path_a).st_ino
+def a_log_hits(a):
+    text = a.logp.read_text(errors='replace') if a.logp.exists() else ''
+    return [ln for ln in text.splitlines() if 'recall' in ln.lower() or 'deleg' in ln.lower() or 'exclusive' in ln.lower()]
+
+
+def write_phase(path_b, a, ctl, label, mode_value):
+    ctl.write_text(mode_value)
+    hits_before = len(a_log_hits(a))
+    stats = {op: Counter() for op in ('chmod', 'chown', 'utimensat', 'truncate')}
     for r in range(ROUNDS):
-        mode = 0o600 if r % 2 else 0o640
-        before = os.stat(path_b)
-        for i, text in enumerate(rights(c, ino), 1):
-            print(f'  rights holder via member {i} (ino {ino}): {text}', flush=True)
-        e1, t1 = call(lambda: os.chmod(path_b, mode))
-        mode_now = os.stat(path_b).st_mode & 0o7777
-        e2, t2 = call(lambda: os.utime(path_b, (1600000000 + r, 1600000000 + r)))
-        mtime_now = os.stat(path_b).st_mtime
-        e3, t3 = call(lambda: os.chown(path_b, -1, os.getgid()))
-        print(f'round {r:2d}  chmod {errno.errorcode.get(e1, e1)} {t1:.2f}s mode_changed={int(mode_now != (before.st_mode & 0o7777))}'
-              f'  utimensat {errno.errorcode.get(e2, e2)} {t2:.2f}s mtime_changed={int(mtime_now != before.st_mtime)}'
-              f'  chown {errno.errorcode.get(e3, e3)} {t3:.2f}s', flush=True)
+        ctl.write_text(mode_value)
+        end = time.time() + ROUND_SECONDS
+        k_idx = 0
+        while time.time() < end:
+            for op, fn, effect in b_calls(path_b, k_idx):
+                t0 = time.time()
+                e = call_once(fn)
+                st = os.stat(path_b)
+                ok_effect = effect(st)
+                retry = None
+                if e:
+                    retry = call_once(fn)
+                dt = time.time() - t0
+                s = stats[op]
+                s['calls'] += 1
+                s[f'errno {name(e)}'] += 1
+                s['effect ok' if ok_effect else 'effect not seen'] += 1
+                if e:
+                    s[f'retry {name(retry)}'] += 1
+                s['max s'] = max(s['max s'], round(dt, 2))
+            k_idx += 1
+        hits = a_log_hits(a)
+        new = hits[hits_before:]
+        hits_before = len(hits)
+        print(f'{label} round {r:2d}: A log lines new={len(new)}' + (f' first: {new[0][:150]}' if new else ''), flush=True)
+    for op in stats:
+        print(f'{label} summary {op}: ' + ', '.join(f'{k2}={v}' for k2, v in sorted(stats[op].items())), flush=True)
 
 
-def cpu_ticks(c):
-    total = 0
-    for i in (1, 2, 3):
-        pid = c.procs[i].pid
-        f = open(f'/proc/{pid}/stat').read().rsplit(')', 1)[1].split()
-        total += int(f[11]) + int(f[12])
-    return total
+def member_text(c, i, cmd):
+    r = subprocess.run([str(k.MGMT), cmd, c.ep(i)], capture_output=True, text=True)
+    return ' '.join((r.stdout + r.stderr).split())
 
 
-def cpu_arm(c, label, procs_fn, path_a, path_b):
+def cpu_ticks(c, i):
+    pid = c.procs[i].pid
+    f = open(f'/proc/{pid}/stat').read().rsplit(')', 1)[1].split()
+    return int(f[11]) + int(f[12])
+
+
+def lock_window(c, label, procs_fn):
     procs = procs_fn()
     time.sleep(1.0)
-    t0 = cpu_ticks(c)
+    before = {i: cpu_ticks(c, i) for i in (1, 2, 3)}
+    st_before = {i: member_text(c, i, 'io-stats') for i in (1, 2, 3)}
+    rs_before = {i: member_text(c, i, 'raft-status') for i in (1, 2, 3)}
     time.sleep(CPU_SECONDS)
-    t1 = cpu_ticks(c)
-    print(f'CPU {label}: members used {(t1 - t0) / TICKS:.2f} s CPU in {CPU_SECONDS} s (utime+stime, three members)', flush=True)
+    after = {i: cpu_ticks(c, i) for i in (1, 2, 3)}
+    st_after = {i: member_text(c, i, 'io-stats') for i in (1, 2, 3)}
+    rs_after = {i: member_text(c, i, 'raft-status') for i in (1, 2, 3)}
+    per = ', '.join(f'member {i} {(after[i] - before[i]) / TICKS:.2f} s' for i in (1, 2, 3))
+    print(f'LOCK {label}: CPU in {CPU_SECONDS} s: {per}; total {sum(after[i] - before[i] for i in (1, 2, 3)) / TICKS:.2f} s', flush=True)
+    for i in (1, 2, 3):
+        print(f'LOCK {label} member {i} io-stats before: {st_before[i][:600]}', flush=True)
+        print(f'LOCK {label} member {i} io-stats after:  {st_after[i][:600]}', flush=True)
+        print(f'LOCK {label} member {i} raft-status before: {rs_before[i][:400]}', flush=True)
+        print(f'LOCK {label} member {i} raft-status after:  {rs_after[i][:400]}', flush=True)
     for p in procs:
         p.kill()
         p.wait()
@@ -138,25 +190,27 @@ def main(run):
         a = k.Mount(c, 1, 'a')
         b = k.Mount(c, 2, 'b')
         path_a, path_b = a.path / 'f', b.path / 'f'
-        path_a.write_bytes(b'x' * 4096)
-        writer = subprocess.Popen([sys.executable, '-c', WRITER, str(path_a), '600'], stdout=subprocess.PIPE, text=True)
-        holders.append(writer)
-        assert writer.stdout.readline().strip() == 'ready'
-        rounds(c, path_a, path_b)
-        writer.kill()
-        writer.wait()
-        holders.remove(writer)
+        path_a.write_bytes(b'x' * 65536)
+        ctl = mounts_root / f'{run}.mode'
+        holder = subprocess.Popen([sys.executable, '-c', HOLDER, str(path_a), str(ctl)], stdout=subprocess.PIPE, text=True)
+        holders.append(holder)
+        assert holder.stdout.readline().strip() == 'ready'
+        write_phase(path_b, a, ctl, 'A-writing', 'write')
+        write_phase(path_b, a, ctl, 'A-idle', 'idle')
+        holder.kill()
+        holder.wait()
+        holders.remove(holder)
 
         locker = subprocess.Popen([sys.executable, '-c', LOCKER, str(path_a), '600'], stdout=subprocess.PIPE, text=True)
         holders.append(locker)
         assert locker.stdout.readline().strip() == 'ready'
-        cpu_arm(c, 'no waiter', lambda: [], path_a, path_b)
+        lock_window(c, '0 waiters', lambda: [])
 
         def one():
             p = subprocess.Popen([sys.executable, '-c', WAITER, str(path_b)], stdout=subprocess.PIPE, text=True)
             p.stdout.readline()
             return [p]
-        cpu_arm(c, '1 parked waiter', one, path_a, path_b)
+        lock_window(c, '1 waiter', one)
 
         def ten():
             ps = []
@@ -165,7 +219,7 @@ def main(run):
                 p.stdout.readline()
                 ps.append(p)
             return ps
-        cpu_arm(c, '10 parked waiters', ten, path_a, path_b)
+        lock_window(c, '10 waiters', ten)
         locker.kill()
         locker.wait()
         holders.remove(locker)
