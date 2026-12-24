@@ -23,7 +23,7 @@ body() {
         if [ -n "@LINES@" ] && [[ " @LINES@ " != *" $line "* ]]; then echo "LINE $line NOTRUN: not asked in this run"; skip=1; continue; fi
         case $tree in
             plain|base) dir=$D/plain; [ -x $dir/efsd ] || mk $dir $full all efsd efs-fuse efs-mgmt tests/faults/efsd;;
-            fault) dir=$D/fault; [ -x $dir/efsd ] || mk $dir $full EFS_FAULTS=1 all efsd efs-fuse efs-mgmt tests/faults/efsd;;
+            fault) dir=$D/fault; [ -x $dir/efsd ] || mk $dir $full EFS_FAULTS=1 all efsd efs-fuse efs-mgmt tests/faults/efsd tests/faults/fullwait-client;;
             copy)  dir=$D/copy-$line; mk $dir $full;;
         esac && { [ $tree != base ] || [ -x $D/base/tests/faults/efsd ] || mk $D/base d6c2a095ec2a all tests/faults/efsd; } \
             || { echo "LINE $line failed: build (see $dir.build.log)"; bad=1; continue; }
