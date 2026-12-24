@@ -242,8 +242,24 @@ static void split_stream(void){
  for(unsigned i=0;i<64;i++){uint64_t o=(uint64_t)i*8*CS;do_read(0,o,8*CS-16);do_read(0,o+8*CS-16,16);}
  verdict("sequential 1 MiB as two READs",128,fetched>=512&&fetched<=528&&demand<=136,"at most 136 demand");
 }
+/* EFS_K401_TABLE: one line of counts per pattern, for comparing forms (scripts/evidence/k401/forms.py); no verdict. */
+static void row(const char*name){printf("%s %lu %lu\n",name,fetched,demand);}
+static void table(void){
+ static const unsigned k[3]={9,12,20},n[4]={4,5,8,9};char name[32];
+ for(int i=0;i<3;i++){fresh(1u<<20);for(unsigned r=0;r<256;r++)do_read(0,(uint64_t)r*k[i]*CS,CS);
+  snprintf(name,sizeof(name),"stride-%u",k[i]);row(name);}
+ for(int i=0;i<4;i++){fresh(1u<<20);for(unsigned r=0;r<64;r++)for(unsigned s=0;s<n[i];s++)do_read(0,(s*1024+r)*(uint64_t)CS,CS);
+  snprintf(name,sizeof(name),"streams-%u",n[i]);row(name);}
+ fresh(1u<<20);for(unsigned r=0;r<64;r++)for(unsigned s=0;s<9;s++)do_read(0,(s*1024+s*s*7+r)*(uint64_t)CS,CS);
+ row("streams-9-uneven");
+ fresh(1u<<20);for(unsigned r=0;r<256;r++)for(unsigned s=0;s<2;s++)do_read(0,(s*65536+(uint64_t)r*12)*CS,CS);
+ row("two-stride-12");
+ rng=401;random_reads("#",8192,CS,1,0);row("random-128k");
+ rng=401;random_reads("#",8192,8*CS,1,0);row("random-1m");
+}
 int main(void){
  pthread_mutex_init(&g_client.idx_mu,NULL);
+ if(getenv("EFS_K401_TABLE")){table();return 0;}
  random_reads("random 128 KiB, aligned, 1 GiB file",8192,CS,1,0);
  random_reads("random 128 KiB, aligned, 128 GiB file",1u<<20,CS,1,0);
  random_reads("random 128 KiB, unaligned, 128 GiB file",1u<<20,CS,0,0);
