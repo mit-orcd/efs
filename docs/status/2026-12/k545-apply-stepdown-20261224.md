@@ -76,7 +76,7 @@ K507 (`claude/k507-devel` `4334eeea85`) makes a failed block read during apply `
 - `reconcile` asks the delegation view; with no voter connection `delegation_query` returns `EFS_ERR_NET` without sending (`src/client/inode_rpc.c:5613`).
 - `reconcile` treats it as an election (`delegation.c:441`, `:628`) and retries until 30 s without progress. Nothing on the path looks at `session_fenced`.
 
-Measured: 33.95 s ([the mount evidence page](mount-close-exit-evidence-20261224.md), branch `claude/mount-exit-evidence`).
+Measured: 33.95 s (page `docs/status/2026-12/mount-close-exit-evidence-20261224.md` on branch `claude/mount-exit-evidence`).
 
 ## If every member is in that state
 
