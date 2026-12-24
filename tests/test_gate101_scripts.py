@@ -54,6 +54,22 @@ with tempfile.TemporaryDirectory() as tmp:
     r = subprocess.run(['bash', '-c', release, 'release', tmp, str(gate)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     if r.returncode:
         sys.exit('common.sh release branch: rc %d\n%s' % (r.returncode, r.stdout))
+# gate_sun_check's limit, and the two parts whose cell has its own TMPDIR below the store: nothing is booked or started
+paths = r"""
+set -e; cd "$1"; . "$2/common.sh"
+gate_sun_check /$(printf '%72s' | tr ' ' x) | grep -q ' 107 bytes' || { echo "107 refused"; exit 1; }
+! gate_sun_check /$(printf '%73s' | tr ' ' x) > out || { echo "108 passed"; cat out; exit 1; }
+printf '%s\n' '#!/bin/sh' "echo '[{\"name\":\"node9900\",\"store_root\":\"/data1/efs/runs/<run>\"},{\"name\":\"fcstor006\",\"store_root\":\"/data1/NN\"}]'" > curl
+chmod +x curl; export PATH=$1:$PATH CLAUDE_CODE_HOST_SESSION_ID=t GATE_SEND=/dev/null GATE_CHECKOUT=/dev/null GATE_ORCD=/dev/null GATE_SLOT=09 GATE_DRY=$1/run.sh
+repo=$2; part() { rm -f run.sh; GATE_HOST=$2 bash "$repo/$1.sh" HEAD > out 2>&1; }
+! part p6b node9900 && grep -q 'would be 111 bytes' out && [ ! -e run.sh ] || { echo "6b on a /data1/efs/runs store not refused"; cat out; exit 1; }
+part p6b fcstor006 && grep -q 'control socket path 105 bytes' out || { echo "6b on a slot store refused"; cat out; exit 1; }
+part p6a node9900 && grep -q 'control socket path 107 bytes' out || { echo "6a on a /data1/efs/runs store refused"; cat out; exit 1; }
+"""
+with tempfile.TemporaryDirectory() as tmp:
+    r = subprocess.run(['bash', '-c', paths, 'paths', tmp, str(gate)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if r.returncode:
+        sys.exit('gate_sun_check: rc %d\n%s' % (r.returncode, r.stdout))
 # p6d.sh's count of the K109 cell's outcome lines: the four forms as the cell prints them pass; a missing, repeated or
 # not-ok line, or a total that differs, does not
 count = re.search(r'^gate_count_k109\(\) \{\n.*?\n\}\n', (gate / 'p6d.sh').read_text(), re.M | re.S)[0]
@@ -71,4 +87,4 @@ with tempfile.TemporaryDirectory() as tmp:
             r = subprocess.run(['bash', '-c', count + 'gate_count_k109 "$1" "$2"', 'k109', tmp + '/out', form], stdout=subprocess.PIPE, text=True)
             if (r.returncode == 0) != (case == 0):
                 sys.exit('p6d count [%s] case %d: rc %d %s' % (form, case, r.returncode, r.stdout))
-print('PASS: gate101 readers check themselves (%d)' % (len(checks) + 2))
+print('PASS: gate101 readers check themselves (%d)' % (len(checks) + 3))

@@ -148,7 +148,9 @@ h=h[0]; print(h.get('store_root') or ''); print(h.get('mount_root') or ''); prin
     esac
     MROOT=${mroot_tpl/<run>/$run}
     case "$STORE" in /data1/[0-9][0-9]/m[12]*|/data1/[0-9][0-9]/m[12]) gate_fail "refused: $STORE is an m1 or m2 store";; esac
-    gate_sun_check "$STORE/tmp" || gate_fail "control socket would not fit sun_path under $STORE/tmp"
+    # a part whose cell gets a TMPDIR of its own below $STORE/tmp (run_cmds.sh) names the cell in GATE_CELL: that one is checked
+    local celltmp="$STORE/tmp${GATE_CELL:+/efs-x6-$GATE_CELL-XXXXXX}"
+    gate_sun_check "$celltmp" || gate_fail "control socket would not fit sun_path under $celltmp"
 
     echo "gate101 $part on $host: commit $C12 ($full), smallest case: $([ $SMALL = 1 ] && echo yes || echo no)"
     echo "purpose: $purpose"

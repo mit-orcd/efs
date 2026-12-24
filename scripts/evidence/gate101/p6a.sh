@@ -15,5 +15,6 @@ body() {
     return $rc
 }
 # HOST: the second argument (COMMIT HOST [--small]); the default is the host the part was measured on
+GATE_CELL=k22-leader-admission   # the cell label run_cmds.sh puts in TMPDIR
 case "${2:-}" in ""|--small) HOST_ARG=fcstor005;; *) HOST_ARG=$2; set -- "$1" "${@:3}";; esac
 gate_main p6a "$HOST_ARG" cluster 2 "1.0.1 gate part 6a: SIT row k22-leader-admission" body "$@"
