@@ -9,7 +9,10 @@ body() {
     # candidate_run needs a plain tree with the test helpers and a fault tree, one libfuse each
     make -j16 all $(sed -n 's/^TEST_SPECIAL_BINS = //p' Makefile) > $D/build.log 2>&1 || return 1
     gate_faults
-    make -j16 -C "$FAULTS" fault-gate-bins > $D/faults-build.log 2>&1 || return 1
+    # the copy holds plain objects newer than their sources, so make would keep the plain client: build from clean
+    make -C "$FAULTS" clean > $D/faults-build.log 2>&1 || return 1
+    make -j16 -C "$FAULTS" fault-gate-bins >> $D/faults-build.log 2>&1 || return 1
+    grep -q test-create-retry $FAULTS/efs-fuse || { echo "the fault tree's client has no fault hooks"; return 1; }
     # short paths (control sockets are Unix sockets); a numbered slot mounts under /tmp/efs/mounts
     export TMPDIR=$(dirname $STORE)/t$RUNID; mkdir -p $TMPDIR
     case $STORE in /data1/[0-9][0-9]/*) export EFS_MOUNT_ROOT=/tmp/efs/mounts/p$RUNID; mkdir -p $EFS_MOUNT_ROOT;; esac
