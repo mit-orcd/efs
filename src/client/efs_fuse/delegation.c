@@ -2063,7 +2063,7 @@ int efs_metadata_end(struct efs_metadata_barrier *b)
         if (held != EFS_OK)
             return held;
 #endif
-        int rc = efs_client_delegation_view_retry(b->ino, b->generation, &b->id, &v);
+        int rc = efs_client_delegation_view(b->ino, b->generation, &b->id, &v);
         if (rc != EFS_OK)
             return rc;
         return observable_view(&v) && v.revision == b->shared_revision ?

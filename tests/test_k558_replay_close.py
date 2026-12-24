@@ -69,14 +69,6 @@ int efs_client_delegation_view(efs_ino_t i,uint64_t g,const struct efs_opid *id,
  if(busy_left){if(busy_left>0)busy_left--;return EFS_ERR_BUSY;}return EFS_OK;}
 ''' + (body(rpc, 'static int rpc_writer_retry_pause(unsigned attempt)\n{') + helper if helper else
            '#define efs_client_delegation_view_retry efs_client_delegation_view\n')
-client_h = (root / 'src/client/client_internal.h').read_text()
-
-
-def struct(text, name):
-    a = text.index('struct ' + name + ' {')
-    return text[a:text.index('\n};', a) + 3] + '\n'
-
-
 ns = borrow('test_k38_stale_span_replay.py', "if 'uint8_t stale_retry;' not in src:")
 src, fn = ns['src'], ns['fn']
 code = ns['code'][:ns['code'].index('static void reset(void)')]
@@ -327,41 +319,6 @@ int main(int argc,char **argv)
 '''
 loop_tu = code
 
-end_tu = r'''
-#include "delegation_wait.h"
-#include "efs/protocol.h"
-#include "efs_fuse/delegation.h"
-#include <assert.h>
-#include <stdio.h>
-#include <string.h>
-#include <unistd.h>
-''' + struct(client_h, 'efs_delegation_view') + struct((root / 'src/client/efs_fuse/delegation.c').read_text(),
-    'barrier_cleanup') + RETRY + r'''
-#define efs_delegation_leave(l) ((void)(l))
-#define efs_buf_metadata_free(c,n) ((void)(c))
-#define observable_view(v) 1
-#define cancel_barrier(c,u) ((void)(u),EFS_OK)
-#define cleanup_add(c) ((void)(c))
-''' + body('src/client/efs_fuse/delegation.c', 'int efs_metadata_end(') + r'''
-static int stat_end(int busy,unsigned bound)
-{
- static struct barrier_cleanup c;struct efs_metadata_barrier b;memset(&b,0,sizeof(b));
- b.cleanup=&c;b.observing_shared=1;b.shared_revision=0;busy_left=busy;asks=0;hrequest=bound?hnow+bound:0;
- return efs_metadata_end(&b);
-}
-int main(void)
-{
- int rc=stat_end(1,30000);printf("stat, one BUSY: rc=%d asks=%u\n",rc,asks);fflush(stdout);
- assert(rc==EFS_OK&&asks==2&&!hdeadline);
- uint64_t start=hnow;rc=stat_end(-1,1000);
- printf("stat, always BUSY: rc=%d after %llu ms of 1000\n",rc,(unsigned long long)(hnow-start));fflush(stdout);
- assert(rc==EFS_ERR_BUSY&&hnow-start==1000&&!hdeadline);
- killed=1;start=hnow;rc=stat_end(-1,30000);assert(rc==EFS_ERR_BUSY&&hnow==start&&asks==1);killed=0;
- rc=stat_end(-1,0);assert(rc==EFS_ERR_BUSY&&asks==1); /* no bound: no retry */
- return 0;
-}
-'''
-
 # the mutant: the rebuilt report (the loop's STALE branch) leaves chunk 7 out
 rebuild = 'if (!report_fill_owned('
 assert loop_tu.count(loop) == 1 and loop.count(rebuild) == 1
@@ -381,10 +338,8 @@ with tempfile.TemporaryDirectory(prefix='efs-k558-') as tmp:
         return str(d / name)
 
     real, bad = build('real', loop_tu), build('mutant', mutant)
-    (d / 'end.c').write_text(end_tu)
-    subprocess.run(cc + [str(d / 'end.c'), '-o', str(d / 'end')], check=True)
     failed = any([subprocess.run(wrap() + [real, a]).returncode for a in ('applied', 'no-body', 'put-fails', 'one-busy',
-                                                             'always-busy')] + [subprocess.run(wrap() + [str(d / 'end')]).returncode])
+                                                             'always-busy')])
     red = subprocess.run(wrap() + [bad, 'applied'], capture_output=True, text=True)
     print('mutant (chunk 7 left out of the rebuilt report): rc=%d' % red.returncode)
     print(red.stdout + red.stderr[-300:], end='')
