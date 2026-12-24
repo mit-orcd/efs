@@ -107,3 +107,21 @@ Paths: `K<n>:line` is `docs/status/k/K<n>.md`; `compat` is `docs/status/2026-12/
 ## Not checked
 
 K508 branch-only pages; most test sources; K387 dispositions beyond those with figures or limits; `gate.sh`.
+
+## Second pass, devel 196b13c64f
+
+The rows named by the notes that changed since 2612fb06cf, and every number in the notes searched for in its row (all
+found, except those of the upgrade steps and the K531 fragment figures, which are in
+[the cost page](k531-bound-cost-20261223.md), mib cell). No test or host run.
+
+| Sentence | Source line | Holds or corrected |
+|---|---|---|
+| K520: unlock refused | K520 State lines, wave 1922 | corrected: landed, so moved above K473's mark; NOT RUN added (the row owes the gate run) |
+| K520: the 17th flock() gets EAGAIN | K520 Owed | holds |
+| K473: a writer that never pauses was not run | K473 wave 1920 | corrected: "with the fix"; the first tests on devel used one (claude/k473-eio-hunt, k473_load.c) |
+| K527: small test, not seen on a mount | K527 Blocks alpha note | holds |
+| K531 A and B | K531 waves 1916, 1924 | holds: the dropped forms are in no sentence |
+| K475, K489, K512 | rows, waves 1917 to 1925 | holds |
+
+Not in the notes, for the writer to decide: [K537](../k/K537.md) case 2 (`--stop` under a second mount on the same path
+stops the hidden mount).
