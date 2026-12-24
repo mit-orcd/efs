@@ -29,10 +29,14 @@ reach its state within the floor on these hosts is decided row by row, as it com
 - **K488 (final, the tech lead's):** nine runs; 0 failed operations, and each run's longest `stat()` at most 10 s (the red
   was 14.4 and 14.9 s; one change of leader is about 6 s). The comparison beside 1.0 is dropped.
 - **K520:** `stuck.py wait` three times, and `waiters.py --rounds 3` (42 rows; 15 and 16 waiters all granted).
+- **K501 (tech lead and fable):** the row passes by its units, `test_k501_after_answer.py` and
+  `test_k497_superseded_stale.py`. The mounted cell stays as a second line: wrong bytes, a failed `pwrite()` or a failed
+  unmount fail the part; "state not reached" is printed as its own COUNT and is not a pass. The notes keep "small test".
+- **K473:** three rounds of each role, judged by the script's `VERDICT` line.
 - **Left to part 1:** K491, K494, K498, K502, K511, K514 and K474 (`test_k474_base_lost.py` is in `test-long`, mounted
   on node9901).
-- **K473** (landed Dec 24): two lines in `p7d`, `killed_member.py LOAD nopause` (no `read()`, `close()` or `fsync()` EIO line in the
-  mount log, no reader error) and `killed_member.py LOAD leader` (reads met the killed member, no error). Neither has run here.
+- **K473** (landed Dec 24): two lines in `p7d`, `killed_member.py LOAD nopause` and `LOAD leader`, three rounds each; pass is
+  three `VERDICT ... PASS` lines. Neither has run here.
 - **K531 and K489** have rows with no line: `check_rows.py` stops a release on them until they land or are ruled out.
 - **K508:** `p7.sh e` prints NOTRUN: it needs efs4, which is asked of the tracker (the tech lead: it answered on Dec 24). Its runner is not written.
 
@@ -109,7 +113,7 @@ The freeze page's host plan runs parts 7 and 9 after the first parts are done, s
 | Row | Command | Floor, and what passes | min |
 |---|---|---|---|
 | K488 | `K106_META=1 K106_QUOTA=16G python3 tests/test_k106_halt_fsync_live.py`, plain | nine runs (fable: the red came 1 of 9): 9 of 9 "K106 halt fsync: N ops" lines with N > 0. Pass: 0 errors in all | 7 |
-| K501 | `python3 tests/test_k501_mounted.py --tries 10`, and again with `--alone`, fault | 10 of 10 "try" lines each (a line is printed only after the member held the REPORT, which is asserted; its True/False says whether the second call waited). Pass: "0 of 10 tries with wrong bytes", twice | 3 |
+| K501 | units `python3 tests/test_k501_after_answer.py` and `python3 tests/test_k497_superseded_stale.py`, plain; then `python3 tests/test_k501_mounted.py --tries 10`, and again with `--alone`, fault | Row: both units print their PASS line. Mounted line: wrong bytes, a failed `pwrite()` or unmount, or a hang fail the part; "state not reached" is counted, not a pass | 3 |
 | K485, K482 | `gcc -O2 -pthread -o {D}/k473_load scripts/evidence/k473/k473_load.c && python3 scripts/evidence/k485/mounted_loops.py . gate {D}/k473_load scripts/evidence/k485`, plain | 4 own-cut, 6 two-mount and 18 "of 200 reads" lines, 4 `k473_load` lines, `LOOPS_DONE`. Pass: every PASS, "0 of 200 reads wrong" 18 times, `serve_cond rc=0`, loader `"zeros":0` in all three classes with `reads` above 0 (the script exits 0 with wrong reads) | 5 |
 | K497 seed | `python3 -u scripts/evidence/k497/seed_cell.py`, plain | both ARM seed lines and 16 "file n step: ok" lines in them. Pass: "K497 seed cell PASS" | 4 |
 | K497 mkdir | `python3 -u scripts/evidence/k497/mkdir_cell.py`, plain | 6 "mkdir n: ok" lines. Pass: "K497 mkdir cell PASS" | 3 |
@@ -164,7 +168,8 @@ Three withdrawals are agreed by the tech lead and fable; K488's time is not with
 | K399, the mounted face | withdrawn from 1.0.1 (tech lead and fable): no hook cuts a member off from its followers; it stays owed on the row for 1.2 |
 | K465 with K518 | p7b |
 | K470 | p7d |
-| K473, K531 (not landed) | a line when it lands; none until then |
+| K531 (not landed) | a line when it lands; none until then |
+| K473 | p7d |
 | K475, take-over | part 9, when its script lands after its trial |
 | K475, live cell | p7d |
 | K482, K485 | p7c |

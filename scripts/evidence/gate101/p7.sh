@@ -39,7 +39,13 @@ body() {
         rc=$?
         why=$(python3 $T/scripts/evidence/gate101/p7_judge.py $tbl $line $D/$line.out); j=$?
         echo "LINE $line $why (cell rc $rc, not read for the verdict; output $D/$line.out)"
-        case $j in 0) ;; 3) skip=1;; *) bad=1;; esac
+        case $j,$line in
+            0,*) ;;
+            3,k501-mounted) [ $rc -lt 124 ] || bad=1   # a cell killed at its time limit is a hang, not "not reached"
+                echo "COUNT K501 mounted: state not reached (not a pass; the row passes by its units)";;
+            3,*) skip=1;;
+            *) bad=1;;
+        esac
     done < <(tail -n +2 $tbl)
     [ $bad = 0 ] || return 1
     [ $skip = 0 ] || { echo "lines NOTRUN: see the LINE lines in log.txt" > $D/notrun.txt; return 3; }
