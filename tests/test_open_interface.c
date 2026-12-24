@@ -259,7 +259,8 @@ int efs_client_rpc_getchunks_fileid(efs_export_id_t ex, efs_ino_t ino, uint64_t 
     return EFS_OK;
 }
 uint64_t efs_client_map_clock(void) { return 1; }
-void efs_client_map_install(efs_ino_t i, const struct efs_chunk_rec *r, uint32_t n, uint64_t u) { (void)i; (void)r; (void)n; (void)u; }
+void efs_client_map_install(efs_ino_t i, const struct efs_chunk_rec *r, uint32_t n, uint64_t u, uint64_t a) { (void)i; (void)r; (void)n; (void)u; (void)a; }
+uint64_t efs_client_seq_next(void) { return 1; } /* K485 */
 void efs_client_prefetch_open(efs_ino_t i, uint64_t s) { (void)i; (void)s; }
 int efs_client_read(efs_ino_t ino, uint64_t off, size_t size, char *buf, size_t *out) { (void)ino; (void)off; (void)size; (void)buf; *out = 0; return EFS_OK; }
 int efs_client_read_open(efs_ino_t ino, uint64_t off, size_t size, char *buf, size_t *out) { (void)ino; (void)off; (void)size; (void)buf; *out = 0; return EFS_OK; }

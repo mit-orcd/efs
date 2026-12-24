@@ -32,6 +32,7 @@ static void efs_setting_u64(const char *n, unsigned long long v) { (void)n; (voi
 #include <unistd.h>
 #include <pthread.h>
 #include "client_internal.h"
+void efs_client_row_committed(efs_ino_t i,uint32_t c){(void)i;(void)c;} /* K485 */
 static int write_accept_begin(efs_ino_t ino){(void)ino;return 0;}
 static void write_accept_end(int slot){(void)slot;}
 static uint64_t g_puts_done;
@@ -235,7 +236,7 @@ int main(void) {
         assert(!dcache_store_owned(1,ci,p,EFS_CHUNK_SIZE,SPARSE));
     }
     assert(g_live==parts*PART);
-    assert(!efs_buf_alloc(EFS_CHUNK_SIZE));
+    assert(!efs_buf_alloc(PART)); /* K501: no room for another part with its record */
     assert(dirty_bytes==parts*(uint64_t)EFS_CHUNK_SIZE);
     assert(efs_dcache_pressure_ino(0)==1 && !efs_dcache_pressure_ino(1));
     flush_error=EFS_ERR_IO;

@@ -15,7 +15,11 @@ HELD = ('dcache_own_new', 'dcache_own_unused', 'dcache_own_drop', 'dcache_own_gi
 SET = r'''
 __attribute__((unused)) static void own_add(struct dcache_ent *e, uint32_t off, uint32_t len) {
     if (!e->own) e->own = efs_buf_record_alloc(DCACHE_OWN_BYTES);
-    dcache_own_mark(e->own, off, len, 1); }
+    dcache_own_mark(e->own, off, len, 1);
+#ifdef DCACHE_OWN_SINCE /* K501: a written range is in both maps */
+    dcache_own_mark(DCACHE_OWN_SINCE(e->own), off, len, 1);
+#endif
+}
 __attribute__((unused)) static void own_zap(struct dcache_ent *e) { if (e->own) efs_buf_record_free(e->own, DCACHE_OWN_BYTES); e->own = NULL; }
 __attribute__((unused)) static void own_set(struct dcache_ent *e, uint32_t off, uint32_t len) { own_zap(e); own_add(e, off, len); }
 __attribute__((unused)) static uint32_t own_runs(const struct dcache_ent *e) {

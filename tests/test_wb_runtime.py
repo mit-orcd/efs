@@ -48,6 +48,7 @@ static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
 static uint32_t dcache_slot(efs_ino_t ino,uint32_t ci) {(void)ino;return ci%4;}
 static pthread_mutex_t *dcache_mu(uint32_t s) {(void)s;return &mu;}
 static void dcache_ensure(void) {}
+static void efs_client_row_committed(efs_ino_t i,uint32_t c) {(void)i;(void)c;} /* K485 */
 static struct dcache_ent *dcache_find_meta(uint32_t s,efs_ino_t ino,uint32_t ci) {
     return slots[s].ino==ino&&slots[s].ci==ci?&slots[s]:NULL;
 }

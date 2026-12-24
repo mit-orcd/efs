@@ -605,10 +605,10 @@ Historical October 22 legend (retained):
 | K479 | a chunk with one copy missing since its publication and a second one damaged cannot hold a second mark; fsync() counts the damaged copy as good | metadata and client, durability | OPEN | no | [K479](k/K479.md) |
 | K480 | a member's limit of 4,096 connections is a constant: an operator can neither raise it nor see that it is near | Server, operator's view, scale | OPEN | no | [K480](k/K480.md) |
 | K481 | fsync() on a full store waits 30 s and returns EIO to most callers, where ENOSPC is owed at once | client, error numbers and waits at a full quota | OPEN | no | [K481](k/K481.md) |
-| K482 | after ftruncate(), read() of a part this mount has just written again returns zeros for up to about 100 ms, with no error | client, read path; read after write | OPEN | yes | [K482](k/K482.md) |
+| K482 | after ftruncate(), read() of a part this mount has just written again returns zeros for up to about 100 ms, with no error | client, read path; read after write | FIXED | yes | [K482](k/K482.md) |
 | K483 | a mount that gets SIGTERM while calls are in flight prints nothing until they have ended, for a minute and more | client, unmount, diagnostics | OPEN | no | [K483](k/K483.md) |
 | K484 | a new mount fails at once when the members are at their connection limit, and may tell the operator to upgrade | client, mount start-up, operator's view | FIXED | no | [K484](k/K484.md) |
-| K485 | read() returns the version before a write() that had returned 30 and 77 ms earlier on the same mount | client, read path; read after write | OPEN | yes | [K485](k/K485.md) |
+| K485 | read() returns the version before a write() that had returned 30 and 77 ms earlier on the same mount | client, read path; read after write | FIXED | yes | [K485](k/K485.md) |
 | K486 | after a member has found one of its copies missing, nothing checks its other copies | server, durability, operator's view | OPEN | no | [K486](k/K486.md) |
 | K487 | with every member near its connection limit, the metadata leaders are handed on hundreds of times within minutes | server, leadership under overload | OPEN | no | [K487](k/K487.md) |
 | K488 | one stat() takes 14 to 15 s while a member is frozen; the others take at most 7 s | client or metadata leader change; latency with a member down | FIXED | no | [K488](k/K488.md) |
@@ -624,7 +624,7 @@ Historical October 22 legend (retained):
 | K498 | a server that lost its log votes in the old cluster: the first server, started on an empty data directory, grants a pre-vote under its old number | metadata, raft | FIXED | yes | [K498](k/K498.md) |
 | K499 | every removed file leaves its two rows of cache rights in the metadata store for good, about 180 bytes | metadata leak | OPEN | no | [K499](k/K499.md) |
 | K500 | a flush moves the cached part's base before its upload: read() can return old bytes after another mount's close(), and a report can name a base its object was not built on | wrong data | FIXED | yes | [K500](k/K500.md) |
-| K501 | a mount stores bytes it already had accepted once more, over another mount's newer write; every call returns 0 | wrong data, silent loss | OPEN | yes | [K501](k/K501.md) |
+| K501 | a mount stores bytes it already had accepted once more, over another mount's newer write; every call returns 0 | wrong data, silent loss | FIXED | yes | [K501](k/K501.md) |
 | K502 | new mounts are refused for as long as busy mounts hold all of a member's connections; nothing gives any back | client connection pool, scale | OPEN | no | [K502](k/K502.md) |
 | K503 | writing a metadata image takes about 1 MiB of memory per metadata segment at once, so it grows with the store | metadata store, memory | FIXED | no | [K503](k/K503.md) |
 | K504 | an I/O error on a server's first data drive makes that server refuse every upload, though its other drives are healthy | storage member, drive failure | OPEN | no | [K504](k/K504.md) |
@@ -634,7 +634,7 @@ Historical October 22 legend (retained):
 | K508 | a full-chunk write() over existing data leaves zeros in the file when an earlier write() of the same file was given up | client, write-back after an error | FIXED | no | [K508](k/K508.md) |
 | K509 | with two members bad at once and a third free, an upload never tries the free one: fsync() returns EIO after about 60 s | client, error although a good member is free | OPEN | no | [K509](k/K509.md) |
 | K510 | truncate(), open(O_TRUNC) and an extending fallocate() return EIO after 8 s although the members are alive and answer | client, false error under load | OPEN | no | [K510](k/K510.md) |
-| K511 | after a failed upload retry, a given-up older write leaves no mark: fsync() returns EIO once, later calls 0, although older bytes stand there | client, lost write reported only once | OPEN | no | [K511](k/K511.md) |
+| K511 | after a failed upload retry, a given-up older write leaves no mark: fsync() returns EIO once, later calls 0, although older bytes stand there | client, lost write reported only once | FIXED | no | [K511](k/K511.md) |
 | K512 | an upload that ends while a retry of the same part is under way is thrown away; if the retry fails and an older upload is given up, bytes are lost with one EIO | client, lost write reported only once, several faults at once | OPEN | no | [K512](k/K512.md) |
 | K513 | two thread races reported by ThreadSanitizer: the transaction finisher's stop flag in the server, the member count in the client | server and client, thread safety | OPEN | no | [K513](k/K513.md) |
 | K514 | fsync() returns EIO for a write() that a retry would have stored, when another mount writes the same 128 KiB part | client, write-back after a refusal | FIXED | no | [K514](k/K514.md) |
@@ -654,14 +654,15 @@ Historical October 22 legend (retained):
 | K528 | an upload whose report was never answered holds its whole ticket stream: later flush, fsync() and write() of files in that stream get no place | hang or honest error after 30 s; no wrong data seen | OPEN | no | [K528](k/K528.md) |
 | K529 | an upload ticket that reaches the server after 4,096 later ones of its stream, and is given up, closes that stream until the mount is restarted | EIO until the mount is restarted; no wrong data seen | OPEN | no | [K529](k/K529.md) |
 | K530 | two options of test_qualify_driver.py call functions that devel does not have | test only | OPEN | no | [K530](k/K530.md) |
-| K531 | after writers rewrote the same part of a file without a pause, a mount may no longer be able to store it: close() returns EIO, and calls on another file can stand | accepted write()s not stored, reported by EIO at close(); what the file holds then is not read yet | OPEN | no | [K531](k/K531.md) |
+| K531 | after a program rewrote the same part of a file without a pause, a mount may no longer be able to store it: close() returns EIO, and calls on another file can stand | accepted write()s not stored, reported by EIO at close(); what the file holds then is not read yet | OPEN | no | [K531](k/K531.md) |
 | K532 | the stop gate and control_mu are taken in both orders in the client | possible hang; by reading only | OPEN | no | [K532](k/K532.md) |
 | K533 | one close() can store a copy of its own that is a piece, and two pieces seen at one moment carry the same number | client, order of a mount's own uploads; by source | OPEN | no | [K533](k/K533.md) |
 | K534 | the unit test of telemetry events fails when the reporter pauses: it sends more than there is room for | test only | OPEN | no | [K534](k/K534.md) |
 | K535 | two efs-fuse starts on one mount point at the same moment: the one that is refused can unmount the other's mount | client, start and unmount | OPEN | no | [K535](k/K535.md) |
 | K536 | one call can use several waits of its own in a row: write() and fsync() of up to 103 s with a refusing store | client, waits on a full or refusing store (D64) | OPEN | no | [K536](k/K536.md) |
+| K537 | efs-fuse --stop with a path through a symlink does not find the mount and blames TMPDIR | command refused with a wrong reason; nothing lost | OPEN | no | [K537](k/K537.md) |
 
-Current counts: 63 FIXED / 254 VERIFIED / 22 VERIFY / 17 CLOSED / 9 DECIDED / 171 OPEN (536 rows).
+Current counts: 67 FIXED / 254 VERIFIED / 22 VERIFY / 17 CLOSED / 9 DECIDED / 168 OPEN (537 rows).
 <!-- K-REGISTER:END -->
 
 

@@ -170,6 +170,7 @@ put_window_callers_nomem|tests/test_put_window_callers.py nomem
 put_window_callers_fetch|tests/test_put_window_callers.py fetch
 put_window_callers_fetch_retired|tests/test_put_window_callers.py fetch_retired
 put_window_callers_exits|tests/test_put_window_callers.py exits
+put_window_callers_recall|tests/test_put_window_callers.py recall
 # K250: the slot flush's failed PUT where its cache node moved or was dropped (real flush and drop code).
 slot_flush_node_move|tests/test_slot_flush_node_move.py
 slot_flush_node_move_third|tests/test_slot_flush_node_move.py moved_third
@@ -319,6 +320,8 @@ k005_fence|tests/test_k005_fenced_mutations.py
 snap_import_host|tests/test_snap_import_host
 snap_import_pump|tests/test_snap_import_pump
 k500_base_label|tests/test_k500_base_label.py
+# K485: a reader's pull beside this mount's commit, both on the row floors.
+k485_row_floor|tests/test_k485_late_row.py floor-race
 LEOF
 }
 
@@ -457,6 +460,7 @@ put_window_callers_nomem|tests/test_put_window_callers.py nomem
 put_window_callers_fetch|tests/test_put_window_callers.py fetch
 put_window_callers_fetch_retired|tests/test_put_window_callers.py fetch_retired
 put_window_callers_exits|tests/test_put_window_callers.py exits
+put_window_callers_recall|tests/test_put_window_callers.py recall
 # K250: the slot flush's failed PUT where its cache node moved or was dropped (real flush and drop code).
 slot_flush_node_move|tests/test_slot_flush_node_move.py
 slot_flush_node_move_third|tests/test_slot_flush_node_move.py moved_third
