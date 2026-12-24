@@ -42,7 +42,7 @@ reach its state within the floor on these hosts is decided row by row, as it com
 - **K473** (landed Dec 24): two lines in `p7d`, `killed_member.py LOAD nopause` and `LOAD leader`, three rounds each; pass is
   three `VERDICT ... PASS` lines. Neither has run here.
 - **K531 and K489** have rows with no line: `check_rows.py` stops a release on them until they land or are ruled out.
-- **K508:** `p7.sh e` prints NOTRUN: it needs efs4, which is asked of the tracker (the tech lead: it answered on Dec 24). Its runner is not written.
+- **K508:** `p7.sh e` runs `p7e.sh` from the Mac: it holds efs4 at the tracker, builds the commit there and runs both forms in a screen.
 
 ## Trial, Dec 24 (not the gate)
 
@@ -137,12 +137,10 @@ The freeze page's host plan runs parts 7 and 9 after the first parts are done, s
 
 ### K508: efs4, its own line (p7e), from the Mac. Needs the VM efs4
 
-The tracker says whether efs4 is up; only if it is off is Mike asked. Until the cell runs, the line is NOTRUN with that reason,
-never silently.
-
-`K508_ROOM=stop K508_AFTER=0 python3 scripts/evidence/k508/plain_full_disk.py . {D} 192.168.2.17 0.3 0.3 0.3 1 1 1 2 2 5 5`,
-then `K508_ROOM=delete` with a new `{D}`. Floor: reached above 0 in each form. Pass: `wrong=0`; exit 77 is NOTRUN.
-About 6 min. efs4 is not reached through the ORCD helper, so `p7e` is its own script run from the Mac, like `p8.sh`.
+`scripts/evidence/gate101/p7e.sh COMMIT` (also `p7.sh e`). efs4 not free or not up is a refused hold: nothing starts.
+It needs 4 GiB free on `/data1` and on `/data2` before the run (the cell then fills the small disk under one member, by
+design). Command: the `k508` line of `part7-rows.tsv`, both forms (`K508_ROOM=stop`, then `delete`), ten delays each.
+Floor: reached above 0 in each form. Pass: `wrong=0` in both and no `WRONG` line. About 6 min.
 
 ## Rows where units and cluster tests are enough (tech lead): no part 7 line
 
@@ -183,7 +181,7 @@ Three withdrawals are agreed by the tech lead and fable; K488's time is not with
 | K497, K501 | p7c |
 | K500 | p7b |
 | K503, rate, compaction, memory | p7a; snapshot test in parts 1 and 6b |
-| K508 | p7e: **needs the VM efs4** (ask the tracker) |
+| K508 | p7e: `p7e.sh`, on efs4 |
 | K520 | p7d |
 
 Parts 8 and 8b (the stale `gate.sh`, the status lines, the old server's address) are with `local_a5dcbd9c`; part 9's
