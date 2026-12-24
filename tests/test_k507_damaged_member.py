@@ -22,6 +22,8 @@ LIVE = sys.argv[1:] == ['live']
 work = Path(tempfile.mkdtemp(prefix='efs-k507-', dir=os.environ.get('TMPDIR')))
 env = dict(os.environ)
 env['EFS_TRANSPORT'] = run_transport(env)
+# the harness efsd is the fault build: a 1 MiB memtable writes segments after far fewer files (setup only)
+env['EFS_FAULT_MEMTABLE_BYTES'] = str(1 << 20)
 c = m = None
 try:
     assert fuse_ok(), 'NOTRUN: no FUSE (/dev/fuse, fusermount3 or efs-fuse missing)'
@@ -37,7 +39,7 @@ try:
     n = 0
     segments = []
     while n < FILES:
-        for _ in range(1000):
+        for _ in range(250):
             os.close(os.open(d / f'f{n:06d}', os.O_WRONLY | os.O_CREAT, 0o644))
             n += 1
         segments = sorted((c.dir / 'n3').rglob('*.sst'))
