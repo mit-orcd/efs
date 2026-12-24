@@ -801,6 +801,13 @@ void server_handle_conn(struct efs_conn *conn)
             efs_conn_send_msg(conn,EFS_MSG_STORAGE_SESSION_FENCE_REPLY,&reply,sizeof(reply));
             break;
         }
+        case EFS_MSG_INODE_ROW_READ: {
+            struct efs_msg_inode_row_read_reply rep = {.rc = EFS_ERR_INVAL};
+            if (payload_len == sizeof(struct efs_msg_inode_row_read))
+                server_raft_host_inode_row_serve(payload, &rep);
+            efs_conn_send_msg(conn, EFS_MSG_INODE_ROW_READ_REPLY, &rep, sizeof(rep));
+            break;
+        }
         case EFS_MSG_PACK_OBJECT_READ: {
             struct efs_msg_pack_object_read_reply *rep = calloc(1, sizeof(*rep));
             if (!rep) { close_conn = 1; break; }

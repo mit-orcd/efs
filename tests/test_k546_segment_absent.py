@@ -37,7 +37,7 @@ static int host_hosts(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; re
 static int host_read_index(struct efs_raft_host *h, uint8_t g, int *hint) { (void)h; (void)g; (void)hint; return EFS_OK; }
 static int host_pack_object_remote(struct efs_raft_host *h, uint32_t g, uint64_t id, uint64_t gen,
                                    struct efs_pack_object *o, uint32_t *d)
-{ (void)h; (void)g; (void)id; (void)gen; (void)o; (void)d; return peer_has_object ? EFS_OK : EFS_ERR_NOT_FOUND; }
+{ (void)h; (void)g; (void)id; (void)gen; (void)d; o->ledger.phase = EFS_PACK_ACTIVE; return peer_has_object ? EFS_OK : EFS_ERR_NOT_FOUND; }
 /* the fix passes how many absent answers this member already counts as its own */
 #define host_pack_object_remote(h, g, id, gen, o, d, ...) host_pack_object_remote(h, g, id, gen, o, d)
 __attribute__((unused)) static uint32_t host_route_voters(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 7u; }

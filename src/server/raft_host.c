@@ -7621,7 +7621,7 @@ static int host_inode_resendable(uint8_t req_type, uint32_t reqlen)
     switch (req_type) {
     case EFS_MSG_INODE_GETATTR: case EFS_MSG_INODE_LOOKUP: case EFS_MSG_INODE_LOOKUP_PATH:
     case EFS_MSG_INODE_READLINK: case EFS_MSG_INODE_READDIR: case EFS_MSG_INODE_GETCHUNKS:
-    case EFS_MSG_INODE_APPEND_HOLDERS:
+    case EFS_MSG_INODE_APPEND_HOLDERS: case EFS_MSG_INODE_ROW_READ:
         return 1;
     case EFS_MSG_INODE_HOLD: return reqlen == sizeof(struct efs_msg_inode_hold) + EFS_OPID_WIRE_LEN;
     /* the nonblocking lock; the longer, retained form is not covered */
@@ -20352,10 +20352,53 @@ uint32_t server_member_filter(struct efs_node *nodes, uint32_t count)
     return kept;
 }
 
+static int host_inode_rpc_peer(struct efs_raft_host *h, int rid, uint8_t req_type,
+                               const void *req, uint32_t reqlen,
+                               uint8_t reply_type, void *out, uint32_t outlen);
+
+/* K546: another voter's answer for an inode row: 1 present, 0 absent, -1 no answer. */
+static int host_peer_inode_answer(struct efs_raft_host *h, int rid, efs_ino_t ino)
+{
+    struct efs_msg_inode_row_read q = {.ino = ino};
+    struct efs_msg_inode_row_read_reply r = {0};
+    if (host_inode_rpc_peer(h, rid, EFS_MSG_INODE_ROW_READ, &q, sizeof(q),
+                            EFS_MSG_INODE_ROW_READ_REPLY, &r, sizeof(r)) != 0 || r.ino != ino)
+        return -1;
+    return r.rc == EFS_OK ? 1 : r.rc == EFS_ERR_NOT_FOUND ? 0 : -1;
+}
+
+void server_raft_host_inode_row_serve(const struct efs_msg_inode_row_read *q,
+                                      struct efs_msg_inode_row_read_reply *r)
+{
+    struct efs_raft_host *h = g_host;
+    struct efs_meta_row row;
+    uint8_t key[EFS_KV_KEY_MAX];
+    uint32_t kl = 0;
+    int hint = -1, rc;
+    r->ino = q->ino;
+    r->rc = EFS_ERR_NOT_PRIMARY;
+    if (!h || !host_accepting(h) || !h->kv || q->ino <= EFS_ROOT_INO) return;
+    uint8_t group = efs_raft_shard_group(efs_kv_inode_shard(q->ino));
+    if (!host_hosts(h, group)) return; /* never forward: only this member's own read counts */
+    rc = host_read_index(h, group, &hint);
+    if (rc == EFS_OK) rc = efs_meta_apply_get_inode(h->kv, q->ino, &row);
+    if (rc == EFS_ERR_NOT_FOUND) {
+        int busy = efs_kv_key_inode(efs_kv_inode_shard(q->ino), q->ino, key, &kl);
+        if (busy == EFS_OK) busy = efs_txn_key_busy(h->kv, key, kl);
+        if (busy != EFS_OK) rc = busy;
+    }
+    r->rc = rc;
+}
+
 /* W124 fail-closed recovery: *dead = 1 only on proof that ino was deleted.
  * A linearizable read (ReadIndex on the inode's group, then the local
  * replica) must show the row absent while the key carries transaction
  * history (inode numbers are never reallocated) and no pending intent.
+ * K546: this member's store can lack a row by itself, so the group's other
+ * voters are asked: any that has the row wins, and dead needs a majority of
+ * the voters (this member counted) to say absent.
+ * shortcut: one request per inode and per voter, recovery paths only; batch
+ * it if a rebuild after many deletes shows it.
  * Any doubt is an error, so the caller never fences a live file: INVAL when
  * the inode's group is not hosted here, otherwise retryable. */
 int server_raft_host_inode_reaped(efs_ino_t ino, int *dead)
@@ -20380,7 +20423,23 @@ int server_raft_host_inode_reaped(efs_ino_t ino, int *dead)
     if (rc != EFS_OK) return rc;
     rc = efs_txn_ver_get(h->kv, key, kl, &version);
     if (rc != EFS_OK) return rc;
-    *dead = version > 0;
+    if (!version) return EFS_OK;
+    uint32_t voters = host_route_voters(h, group);
+    int have = 0, absent = hosts_group(h->raft_id, voters);
+    for (int i = 0; i < EFS_RAFT_MAX_PEERS; i++)
+        have += hosts_group(i, voters);
+    for (int rid = 0; rid < EFS_RAFT_MAX_PEERS; rid++) {
+        if (rid == h->raft_id || !hosts_group(rid, voters)) continue;
+        int a = host_peer_inode_answer(h, rid, ino);
+        if (a == 1) {
+            efs_telemetry_log(0, "reclaim: ino=%llu: this member's store lacks an inode row that member %d has: "
+                              "kept\n", (unsigned long long)ino, rid + 1);
+            return EFS_OK;
+        }
+        absent += a == 0;
+    }
+    if (absent <= have / 2) return EFS_ERR_BUSY;
+    *dead = 1;
     return EFS_OK;
 }
 
@@ -20391,8 +20450,9 @@ _Static_assert(EFS_PACK_OBJECT_READ_BYTES == EFS_PACK_OBJECT_MAX_BYTES,
  * replica of the segment's group, so PUT_SEGMENT admission and segment
  * reclaim there read the object from a voter: the routed leader first,
  * then every other voter of the routing view. Only a hosting voter's
- * answer after its ReadIndex counts (EFS_OK with the object, or NOT_FOUND:
- * absent at a linearizable point). Transport errors, refusals, a wrong
+ * answer after its ReadIndex counts: any that has the object wins (EFS_OK);
+ * NOT_FOUND needs a majority of the voters to say absent (K546), `absent`
+ * of them already counted by the caller. Transport errors, refusals, a wrong
  * echo or an undecodable object never prove anything: they try the next
  * voter and end in EFS_ERR_BUSY, so the PUT is refused and the reclaim
  * stays BUSY. */
@@ -20408,7 +20468,8 @@ static uint32_t host_pack_degraded_mask(struct efs_raft_host *h, uint32_t group,
 }
 
 static int host_pack_object_remote(struct efs_raft_host *h, uint32_t group, uint64_t id,
-                                   uint64_t gen, struct efs_pack_object *out, uint32_t *degraded)
+                                   uint64_t gen, struct efs_pack_object *out, uint32_t *degraded,
+                                   int absent)
 {
     struct efs_msg_pack_object_read q = {.group = group, .id = id, .generation = gen};
     struct efs_msg_pack_object_read_reply *r = calloc(1, sizeof(*r));
@@ -20427,7 +20488,7 @@ static int host_pack_object_remote(struct efs_raft_host *h, uint32_t group, uint
             continue;
         if (r->group != group || r->id != id || r->generation != gen)
             continue;
-        if (r->rc == EFS_ERR_NOT_FOUND) { rc = EFS_ERR_NOT_FOUND; break; }
+        if (r->rc == EFS_ERR_NOT_FOUND) { absent++; continue; }
         if (r->rc != EFS_OK || !r->len || r->len > sizeof(r->object) ||
             efs_pack_object_decode(r->object, r->len, out) != EFS_OK ||
             out->ledger.segment_id != id || out->ledger.segment_generation != gen ||
@@ -20438,6 +20499,11 @@ static int host_pack_object_remote(struct efs_raft_host *h, uint32_t group, uint
         break;
     }
     free(r);
+    int have = 0;
+    for (int i = 0; i < EFS_RAFT_MAX_PEERS; i++)
+        have += hosts_group(i, voters);
+    if (rc != EFS_OK && absent > have / 2)
+        rc = EFS_ERR_NOT_FOUND;
     return rc;
 }
 
@@ -20476,7 +20542,7 @@ int server_raft_host_pack_state(uint32_t group, uint64_t id, uint64_t gen,
     if (!h || !host_accepting(h) || !h->kv) return EFS_ERR_NOT_PRIMARY;
     if (!efs_pack_group_anchor(group)) return EFS_ERR_INVAL;
     if (!host_hosts(h, (uint8_t)group))
-        return host_pack_object_remote(h, group, id, gen, out, degraded);
+        return host_pack_object_remote(h, group, id, gen, out, degraded, 0);
     int rc = host_read_index(h, (uint8_t)group, &hint);
     /* A hosting storage follower may lag its applied prefix under pressure.
      * An explicit failed local proof is not an absent/cancelled object. Ask
@@ -20484,9 +20550,12 @@ int server_raft_host_pack_state(uint32_t group, uint64_t id, uint64_t gen,
      * data-only node does. The serving RPC never forwards, validates the full
      * identity and still requires ReadIndex; fatal local errors stay fatal. */
     if (rc == EFS_ERR_BUSY || rc == EFS_ERR_NOT_PRIMARY)
-        return host_pack_object_remote(h, group, id, gen, out, degraded);
+        return host_pack_object_remote(h, group, id, gen, out, degraded, 0);
     if (rc != EFS_OK) return rc;
     rc = efs_pack_object_get(h->kv, group, id, gen, out);
+    if (rc == EFS_ERR_NOT_FOUND) /* K546: this store's own absence is one answer, not proof */
+        return host_pack_object_remote(h, group, id, gen, out, degraded,
+                                       hosts_group(h->raft_id, host_route_voters(h, (uint8_t)group)));
     if (rc == EFS_OK && degraded) *degraded = host_pack_degraded_mask(h, group, id, gen);
     return rc;
 }
