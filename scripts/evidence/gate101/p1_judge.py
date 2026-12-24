@@ -6,7 +6,8 @@ K62 and K234 are judged by name; K234's test runs again while its trigger is not
 NOTRUN is printed as `COUNT p1-notrun: <command>` for the collector to compare with parts 1b, 1c and the committed list,
 and OUTDIR/tocover.txt holds what the RESULT line says after "passed, " (M NOTRUN to be covered), so it is never a plain
 "passed". K388's command alone may be red, with K388's assertion lines and no other text in its log. It is never counted among the
-passes: RESULT then reads "N passed, 1 known red K388, M NOTRUN to be covered".
+passes: RESULT then reads "N passed, 1 known red K388, M NOTRUN to be covered". K535's `race 20` is the second such
+command, red only with its one outcome: a round with no start left alive, and the restart after it refused.
 On a host named fcstor*, test_k122_same_chunk.py over its 1.00 s bound alone, content and replicas PASS and no call
 failed, is a reading (K213): printed, named in RESULT, never counted among the passes.
 Exit 0 passed, 1 failed. make_test_summary.sh's exit 3 is no failure by itself."""
@@ -51,6 +52,25 @@ def k388(log):
     return (shape, what) == ('past', 'bad file') and bool(entries) and all(known(e) for e in entries)
 
 
+K535 = 'python3 tests/test_k432_k425_mounted.py race 20'   # known red (fable, Dec 24): in 1.0 too, repair after the cut
+
+
+def k535(log):
+    """The log's one failure is K535's: both starts of a round ended and the path they left does not mount again."""
+    rows = log.strip().split('\n')
+    while rows and rows[-1].startswith('kept store '):
+        rows.pop()
+    return (rows[:2] == ['$ ' + K535, '# exit 1'] and len(rows) > 6
+            and bool(re.fullmatch(r'FAIL round \d+: want one mounted and one refused: alive \[\], dead rc \[(0, 1|1, 0)\]', rows[2]))
+            and bool(re.search(r'test_k432_k425_mounted\.py", line \d+, in cell_race$', rows[-3]))
+            and rows[-2:] == ['    assert up(p, mnt)', 'AssertionError']
+            and sum('FAIL' in r for r in rows) == 1 and log.count('Traceback') == 1
+            and not any(x in log for x in ('Sanitizer', 'runtime error:', 'core dumped', 'NOTRUN')))
+
+
+KNOWN = {K388: ('K388', k388), K535: ('K535', k535)}
+
+
 def k122(log):
     """The longest call in seconds, when the 1.00 s bound is the log's only failure and the run is whole; else None."""
     rows = log.split('\n')
@@ -78,9 +98,10 @@ def judge(summary, cmds_text, rerun, read_log=lambda path: '', host_name=''):
             over = True
         elif f[0].isdigit() and len(f) > 2:
             failed.add(int(f[0]))
-            if f[2] == K388 and f[1] == '1' and k388(read_log(f[-1])):
-                lines.append(f'COUNT p1-known-red: K388 {K388}')
-                red.add(int(f[0]))
+            row_id, known = KNOWN.get(f[2], (None, None))
+            if known and f[1] == '1' and known(read_log(f[-1])):
+                lines.append(f'COUNT p1-known-red: {row_id} {f[2]}')
+                red.add((int(f[0]), row_id))
             elif (host_name.startswith('fcstor') and 'tests/test_k122_same_chunk.py' in f[2] and f[1] == '1'
                   and (took := k122(read_log(f[-1])))):
                 lines.append(f'COUNT p1-reading: k122 reading on {host_name}: longest call {took} s, bound 1.00 s, '
@@ -125,7 +146,7 @@ def judge(summary, cmds_text, rerun, read_log=lambda path: '', host_name=''):
     phrase = f'{len(others)} NOTRUN to be covered' if others else ''
     if (red or readings) and not bad:   # the summary's head was checked above: TOTAL N ...
         passed = int(head.split()[1]) - len(failed) - len(notrun) + reran
-        named = [f'{len(red)} known red K388'] if red else []
+        named = [f'{sum(r == row_id for _, r in red)} known red {row_id}' for row_id in sorted({r for _, r in red})]
         named += [f'{len(readings)} K122 reading'] if readings else []
         phrase = ', '.join([f'{passed} passed', *named, f'{len(others)} NOTRUN to be covered'])
     if phrase and not bad:
