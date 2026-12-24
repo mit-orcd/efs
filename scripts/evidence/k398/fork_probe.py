@@ -1,69 +1,92 @@
 #!/usr/bin/env python3
 """fork_probe.py [--file PATH]: is a wrong read() of an open EFS file the kernel's fork() limit (P2, K010) or EFS's own?
 
-One thread reads the file with preadv() into a fresh private anonymous mapping filled with 0xAA, at an offset off page alignment, while the main thread
-forks (os.fork, then subprocess.Popen), and then 100 times as many reads with no fork. A wrong read that still holds
-0xAA was never written by the file system; one with zeros was. --file PATH runs the same loops on a plain local file
-(the control). Three members and one mount otherwise. Exit 10 when any read is wrong."""
-import json, mmap, os, subprocess, sys, tempfile, threading, time
+One thread reads the file again and again; the main thread starts children. 0xAA in a wrong read = nobody wrote it;
+zeros = the file system did. Buffers:  map: preadv() into an own anonymous mapping filled with 0xAA, off page
+alignment, one byte of whose page the main thread stores after every child;  heap: os.pread() in a fresh thread that
+has just filled and freed blocks of 0xAA.  Children:  fork (os.fork, _exit) inheriting the file's descriptor;
+fork-nofd (the reader has its own descriptor table, so no child inherits it: no flush at its exit);  spawn
+(os.posix_spawn);  none.  Then W121's gate, tests/live/orcd_raft_kv/fork_repro.py, as the positive control.
+--file PATH runs the same on a plain local file. PROBE_READS (100000 map, a tenth of it heap). Exit 10 on a wrong read."""
+import ctypes, json, mmap, os, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
 
 OLD = b'old cluster\n'
-OFF = 100
-N = int(os.environ.get('PROBE_READS', '2000'))
+N = int(os.environ.get('PROBE_READS', '100000'))
+OFF, CLONE_FILES = 100, 0x400
 
 
-def phase(name, path, reads, forker):
-    fd = os.open(path, os.O_RDONLY)
-    forks, wrong, done = [], [], threading.Event()
+def phase(path, buf, child):
+    reads = N if buf == 'map' else N // 10
+    wrong, current, done, ready = [], [None], threading.Event(), threading.Event()
 
-    def reader():
-        for _ in range(reads):
+    def one(fd):
+        if buf == 'map':
             m = mmap.mmap(-1, 8192, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS)
             m[:] = b'\xaa' * 8192
-            # off page alignment: P2 touches only a partial page (or one written during the call)
-            buf = memoryview(m)[OFF:OFF + 4096]
-            t0 = time.time()
-            n = os.preadv(fd, [buf], 0)
-            t1 = time.time()
-            got = bytes(buf[:len(OLD)])
-            if n != len(OLD) or got != OLD:
-                kind = 'UNTOUCHED' if got == b'\xaa' * len(got) else 'ZERO' if not got.strip(b'\0') else 'OTHER'
-                wrong.append((kind, t0, t1, n, got))
-            buf.release()
-            m.close()
-        done.set()
+            view = memoryview(m)[OFF:OFF + 4096]
+            current[0] = m
+            n = os.preadv(fd, [view], 0)
+            got = bytes(view[:len(OLD)])
+            view.release()
+        else:
+            def fresh():
+                junk = [b'\xaa' * s for s in (4096, 4129, 5000, 6000, 8192) for _ in range(4)]
+                del junk
+                out.append(os.pread(fd, 4096, 0))
+            out = []
+            t = threading.Thread(target=fresh)
+            t.start()
+            t.join()
+            got = out[0]
+            n = len(got)
+        if n != len(OLD) or got != OLD:
+            wrong.append((n, got[:len(OLD)]))
+
+    def reader():
+        try:
+            if child == 'fork-nofd':
+                assert ctypes.CDLL(None, use_errno=True).unshare(CLONE_FILES) == 0, ctypes.get_errno()
+            fd = os.open(path, os.O_RDONLY)
+            ready.set()
+            for _ in range(reads):
+                one(fd)
+            os.close(fd)
+        finally:
+            ready.set()
+            done.set()
 
     th = threading.Thread(target=reader, daemon=True)
     th.start()
-    while forker and not done.is_set():
-        t0 = time.time()
-        forker()
-        forks.append((t0, time.time()))
+    ready.wait()
+    children = 0
+    while child != 'none' and not done.is_set():
+        if child == 'spawn':
+            pid = os.posix_spawn('/bin/true', ['/bin/true'], os.environ)
+        else:
+            pid = os.fork()
+            if not pid:
+                os._exit(0)
+        m = current[0]
+        if m is not None:
+            try:
+                m[0] = 0x55
+            except ValueError:
+                pass
+        os.waitpid(pid, 0)
+        children += 1
     th.join()
-    os.close(fd)
-    kinds = [w[0] for w in wrong]
-    print('PHASE %s reads=%d forks=%d wrong=%d untouched=%d zero=%d other=%d' % (
-        name, reads, len(forks), len(wrong), kinds.count('UNTOUCHED'), kinds.count('ZERO'), kinds.count('OTHER')), flush=True)
-    for kind, t0, t1, n, got in wrong[:20]:
-        during = ['%.6f-%.6f' % f for f in forks if f[0] <= t1 and f[1] >= t0]
-        print('WRONG %s %s read %.6f-%.6f n=%d got %r forks %s' % (name, kind, t0, t1, n, got, during[:3]), flush=True)
+    kinds = ['aa' if not g.strip(b'\xaa') else 'zero' if not g.strip(b'\0') else 'other' for _, g in wrong]
+    print('PHASE %s %s reads=%d children=%d wrong=%d aa=%d zero=%d other=%d first=%r' % (
+        buf, child, reads, children, len(wrong), kinds.count('aa'), kinds.count('zero'), kinds.count('other'),
+        wrong[:2]), flush=True)
     return len(wrong)
-
-
-def fork():
-    pid = os.fork()
-    if not pid:
-        os._exit(0)
-    os.waitpid(pid, 0)
 
 
 def phases(path):
     print('kernel %s' % os.uname().release, flush=True)
-    bad = phase('fork', path, N, fork)
-    bad += phase('popen', path, N, lambda: subprocess.Popen(['/bin/true']).wait())
-    return bad + phase('nofork', path, 100 * N, None)
+    return sum(phase(path, buf, child) for buf in ('map', 'heap') for child in ('fork', 'fork-nofd', 'spawn', 'none'))
 
 
 if '--file' in sys.argv:
@@ -86,7 +109,6 @@ try:
         f.flush()
         os.fsync(f.fileno())
     bad = phases(mount.path / 'f')
-    # the positive control: W121's gate (heap buffers filled with '?', 3f = never written, 00 = zeros)
     repro = Path(__file__).resolve().parents[3] / 'tests/live/orcd_raft_kv/fork_repro.py'
     for mode in ('fork', 'spawn', 'none'):
         r = subprocess.run([sys.executable, str(repro), str(mount.path / ('r-' + mode)), mode], stdout=subprocess.PIPE, text=True)
