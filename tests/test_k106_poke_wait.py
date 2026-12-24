@@ -36,7 +36,7 @@ def run(log, on_dial, **kw):
         if not cond():
             raise AssertionError(what)
 
-    ns = {'socket': type('S', (), {'socket': Sock}), 'os': os, 'time': time, 'wait': wait, 'c': type('C', (), {'ports': {3: 1}}),
+    ns = {'socket': type('S', (), {'socket': Sock}), 'os': os, 'time': time, 'math': __import__('math'), 'wait': wait, 'c': type('C', (), {'ports': {3: 1}}),
           'count': lambda i, pat: len(re.findall(pat, text[0]))}
     exec(compile(ast.Module([fn], []), 'poke', 'exec'), ns)
     try:
@@ -46,12 +46,12 @@ def run(log, on_dial, **kw):
     return True
 
 
-assert run(SET + CLEARED, SET + CLEARED), 'raised and cleared by the dial: missed'
+assert run(SET + CLEARED, SET + CLEARED, since=1), 'raised and cleared by the dial: missed'
 assert run(SET + CLEARED, SET), 'raised by the dial and still up'
 assert run(SET, ''), 'already up before the dial'
-assert not run(SET + CLEARED, ''), 'an old, cleared flag is not this dial\'s'
-if 'since' in [a.arg for a in fn.args.args]:
-    assert run(SET + CLEARED, '', since=0), 'raised and cleared before the dial, counted from before the cause'
+assert not run(SET + CLEARED, '', since=1), 'an old, cleared flag is not this dial\'s'
+assert not run(SET + CLEARED, SET + CLEARED), 'with a flag file the wait asks only whether it is up'
+assert run(SET + CLEARED, '', since=0), 'raised and cleared before the dial, counted from before the cause'
 
 # The prlimit step's own two waits, run as written: lines of earlier scenarios are not this limit's.
 block = next(n.body for n in ast.walk(ast.parse(src)) if isinstance(n, ast.If) and ast.unparse(n.test) == "s == 'prlimit'")
