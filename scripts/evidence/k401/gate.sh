@@ -5,7 +5,8 @@
 # in OUT/runs.jsonl: client CPU seconds per delivered GiB, fragment GETs per delivered GiB, member disk bytes.
 # Round 0 is a discarded warm pass (members' page cache cannot be dropped). The cell order rotates by round.
 # In pieces, so the client host can be given back between them: FIRST=r runs rounds r..ROUNDS, KEEP=1 uses the
-# cluster and file an earlier piece left (no mkfs, no fill), ONLY="cell ..." picks cells.
+# cluster and file an earlier piece left (no mkfs, no fill), ONLY="cell ..." picks cells. MOUNTS=n: n mounts read
+# at once, each running the cell; bytes and reads are their sum, the times their mean (max: the largest).
 set -euo pipefail
 export EFS_TRANSPORT=rdma EFS_RDMA_DEV=${RDEV:-mlx5_2} # node9900: RDEV=mlx5_0 MROOT=/data1/efs/mounts
 OUT=$1 ROUNDS=$2 SECS=$3
@@ -30,12 +31,13 @@ mnt() { # tree
     return 1
 }
 unmnt() { fusermount3 -u $MNT; wait $FUSE_PID; FUSE_PID=; }
-trap '[ -z "$FUSE_PID" ] || { fusermount3 -u $MNT 2>/dev/null || kill $FUSE_PID; }' EXIT
+trap 'for m in $MNT $MNT-*; do ! mountpoint -q $m || fusermount3 -u $m || true; done' EXIT
 counters() { # fragment GETs and disk read bytes, summed over the members
     for m in "${M[@]}"; do "$BASE/efs-mgmt" io-stats "$m"; done |
         awk '$1=="get_chunk"{split($2,a,"=");g+=a[2]} $1=="disk_read"{split($3,a,"=");d+=a[2]} END{printf "%.0f %.0f\n",g,d}'
 }
 ticks() { awk '{print $14+$15}' /proc/$FUSE_PID/stat; }
+all_ticks() { local p t=0; for p; do t=$((t + $(FUSE_PID=$p; ticks))); done; echo $t; }
 
 if [ -z "${KEEP:-}" ]; then
 formed=
@@ -57,19 +59,41 @@ CELLS=(
     "abandon-r32 abandon 32 0"
     "stride-2 stride 1 2" "stride-4 stride 1 4" "stride-8 stride 1 8" "stride-12 stride 1 12" "stride-20 stride 1 20" "stride2-12 stride2 1 12"
     "rand-r1-128k rand 1 0" "rand-r32-128k rand 32 0" "rand1m-malloc-r8 rand1m 8 0"
-    "streams2-1fd streams 1 2" "streams4-1fd streams 1 4" "streams5-1fd streams 1 5" "streams8-1fd streams 1 8" "streams9-1fd streams 1 9"
+    "streams2-1fd streams 1 2" "streams4-1fd streams 1 4" "streams5-1fd streams 1 5" "streams8-1fd streams 1 8" "streams9-1fd streams 1 9" "streams17-1fd streams 1 17"
+    "stride-12h stridekib 1 1600" "slow21 sparse 1 21"
     "seq-r1-1m seq 1 1048576" "seq-r8-1m seq 8 1048576" "seq-r16-1m seq 16 1048576" "seq-r32-1m seq 32 1048576"
     "seq-r16-1m-8g seq 16 1048576 8192" "reread-64m seq 1 1048576 64"
 )
 cell() { # round tree-name tree name mode readers arg span-MiB
     local g0 d0 c0 g1 d1 c1 out
-    mnt "$3"
+    local n=${MOUNTS:-1} i pids=() base=$MNT fpids=()
+    for i in $(seq $n); do
+        [ $n = 1 ] || MNT=$base-$i
+        mkdir -p $MNT; mnt "$3"; fpids[i]=$FUSE_PID
+    done
+    MNT=$base
     read -r g0 d0 <<<"$(counters)"
-    c0=$(ticks)
-    out=$("$OUT/cells" "$5" $MNT/big $((${8:-$((SPAN >> 20))} << 20)) "$SECS" "$6" $([ "$7" = 0 ] || echo "$7"))
-    c1=$(ticks)
+    c0=$(all_ticks "${fpids[@]}")
+    for i in $(seq $n); do
+        [ $n = 1 ] || MNT=$base-$i
+        "$OUT/cells" "$5" $MNT/big $((${8:-$((SPAN >> 20))} << 20)) "$SECS" "$6" $([ "$7" = 0 ] || echo "$7") >$W/cells-$i.json &
+        pids+=($!)
+    done
+    MNT=$base
+    for i in "${pids[@]}"; do wait $i; done
+    out=$(python3 -c '
+import json,sys
+a=[json.load(open(f)) for f in sys.argv[1:]]
+j={k:sum(x[k] for x in a) for k in ("bytes","reads","gib_s","stream_reads")}
+j.update({k:sum(x[k] for x in a)/len(a) for k in ("seconds","p50_ms","p99_ms","stream_ms")},max_ms=max(x["max_ms"] for x in a),mounts=len(a))
+print(json.dumps(j))' $(for i in $(seq $n); do echo $W/cells-$i.json; done))
+    c1=$(all_ticks "${fpids[@]}")
     read -r g1 d1 <<<"$(counters)"
-    unmnt
+    for i in $(seq $n); do
+        [ $n = 1 ] || MNT=$base-$i
+        FUSE_PID=${fpids[i]}; unmnt
+    done
+    MNT=$base
     python3 -c '
 import json,sys
 j=json.loads(sys.argv[1]); r,tree,cell=sys.argv[2:5]; g0,g1,d0,d1,c0,c1,clk=map(float,sys.argv[5:12])
