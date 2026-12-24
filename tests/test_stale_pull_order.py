@@ -18,9 +18,9 @@ rights_given_back=1 adds the open stamp a mount puts on the file when it returns
 (efs_client_map_opened, delegation.c:388) between the old request and the rewrite; without it no stamp is modelled.
 A first control run switches off read()'s own look and must serve the old bytes.
 
-RED on devel b2e704eded and v1.0.0-alpha d6c2a095ec only in "inside truncate=0 strict=0 slow=0 rights_given_back=0":
-the old bytes with no error. With the stamp that arm returns the new bytes. A non-strict read needs cached rights and
-another mount publishes only after they are returned, so no mount order that gives the red has been shown.
+  late: a whole-chunk read, released after read()'s freshness check and before its worker copies the row
+RED on devel b2e704eded (no truncate): "inside ... slow=0 rights_given_back=0" and every "late truncate=0" arm, the open
+stamp and a hold past 200 ms included: the old bytes with no error. Not seen on a mount.
 """
 from pathlib import Path
 import platform
@@ -62,6 +62,7 @@ static int held, released, pulls_sent;
 static __thread int hold_me;
 static pthread_t holder;
 static int hook_armed, hook_fired, hook_in_fetch;
+static int after_check; /* "late": the whole-chunk read, released after its freshness check */
 
 static uint64_t seq;
 uint64_t efs_client_seq_next(void) { return __atomic_add_fetch(&seq, 1, __ATOMIC_ACQ_REL); }
@@ -126,6 +127,13 @@ static void release_old_reply(void)
     assert(!pthread_join(holder, NULL));
 }
 
+static void late_point(void)
+{
+    if (after_check) {
+        after_check = 0, hook_fired++;
+        release_old_reply();
+    }
+}
 static void fill(efs_ino_t ino, struct efs_inode *r)
 {
     memset(r, 0, sizeof(*r));
@@ -190,7 +198,9 @@ uint64_t efs_dcache_discards(void) { return 0; }
 void efs_dcache_yield_extra(efs_ino_t i, uint32_t c) { (void)i; (void)c; }
 /* v1.0.0-alpha names the reader's window wait so; its windows are empty here too */
 int efs_dcache_put_win_wait(efs_ino_t i, uint32_t cs, uint64_t o, uint64_t n) { (void)i; (void)cs; (void)o; (void)n; return 0; }
-uint64_t put_win_mark(void) { return 0; }
+static void late_point(void);
+/* client_read_run takes this after efs_client_map_fresh and before its workers copy the row. */
+uint64_t put_win_mark(void) { late_point(); return 0; }
 int put_win_open_in(efs_ino_t i, uint32_t a, uint32_t b) { (void)i; (void)a; (void)b; return 0; }
 int put_win_opened_since(efs_ino_t i, uint32_t c, uint64_t m) { (void)i; (void)c; (void)m; return 0; }
 int put_win_wait_ci_mark(efs_ino_t i, uint32_t c, uint64_t m, unsigned ms) { (void)i; (void)c; (void)m; (void)ms; return 0; }
@@ -214,16 +224,17 @@ uint64_t efs_wait_now_ms(void)
 }
 struct efs_metric_scope efs_metric_begin(enum efs_metric id) { struct efs_metric_scope s = {id, 0, 0}; return s; }
 void efs_metric_end(struct efs_metric_scope *s) { (void)s; }
-static uint8_t out[4096];
+static uint8_t out[CS];
+static size_t want = 4096;
 static int last_rc;
 static char first_byte(int strict)
 {
     size_t got = 0;
     efs_client_strict_ino = strict ? INO : 0;
-    int rc = efs_client_read_open(INO, 0, sizeof(out), (char *)out, &got);
+    int rc = efs_client_read_open(INO, 0, want, (char *)out, &got);
     efs_client_strict_ino = 0;
     last_rc = rc;
-    if (rc != EFS_OK || got != sizeof(out))
+    if (rc != EFS_OK || got != want)
         return 'E';
     for (size_t k = 1; k < got; k++)
         assert(out[k] == out[0]);
@@ -245,7 +256,7 @@ static void rewrite(int truncate)
 int main(int argc, char **argv)
 {
     assert(argc == 7);
-    int inside = !strcmp(argv[1], "inside"), truncate = atoi(argv[2]), strict = atoi(argv[3]);
+    int late = !strcmp(argv[1], "late"), inside = late || !strcmp(argv[1], "inside"), truncate = atoi(argv[2]), strict = atoi(argv[3]);
     int slow = atoi(argv[4]); /* hold past the 200 ms freshness window */
     int reads_first = atoi(argv[5]); /* "between": a read() between the rewrite and the late reply */
     int stamped = atoi(argv[6]); /* the mount gave its rights back after the old request left (delegation.c:388) */
@@ -276,11 +287,14 @@ int main(int argc, char **argv)
 
     char got;
     if (inside) {
-        hook_armed = 1, hook_in_fetch = strict; /* a pool thread fetches: not the thread-local mark */
+        if (late)
+            want = CS, after_check = 1;
+        else
+            hook_armed = 1, hook_in_fetch = strict; /* a pool thread fetches: not the thread-local mark */
         got = first_byte(strict);
         if (!hook_fired)
             release_old_reply();
-        printf("inside truncate=%d strict=%d slow=%d rights_given_back=%d: read()=%s row=%llu hook=%d\n", truncate, strict, slow, stamped,
+        printf("%s truncate=%d strict=%d slow=%d rights_given_back=%d: read()=%s row=%llu hook=%d\n", argv[1], truncate, strict, slow, stamped,
                got == 'O' ? "OLD" : got == 'N' ? "new" : "error", (unsigned long long)row_gen(), hook_fired);
         if (!hook_fired)
             return 3; /* the arm did not test what it names */
@@ -353,7 +367,8 @@ def build(d, blind=False):
 
 
 ARMS = [('between', t, s, slow, rf, 0) for t in (0, 1) for s in (0, 1) for slow in (0, 1) for rf in (0, 1)] + \
-       [('inside', t, s, slow, 0, g) for t in (0, 1) for s in (0, 1) for slow in (0, 1) for g in (0, 1)]
+       [('inside', t, s, slow, 0, g) for t in (0, 1) for s in (0, 1) for slow in (0, 1) for g in (0, 1)] + \
+       [('late', t, 0, slow, 0, g) for t in (0, 1) for slow in (0, 1) for g in (0, 1)]
 
 with tempfile.TemporaryDirectory(prefix='efs-stale-pull-') as tmp:
     exe = build(Path(tmp))
