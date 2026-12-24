@@ -38,7 +38,7 @@ struct reader {
     long long first_err_at_ms;
     double first_err_at_s;
     double max_read_s, max_gone_s;
-    uint64_t gone_reads, gone_errs, mixed, old;
+    uint64_t gone_reads, gone_errs, mixed, old, bad;
 };
 
 static double now_s(void) {
@@ -109,8 +109,16 @@ static void *reader_main(void *arg) {
                 fprintf(stderr, "failed read at_s=%.1f gone=%d rc=%zd errno=%d len=%u ms=%.0f\n",
                         began - g_t0, gone, n, n < 0 ? err : 0, g_bytes, took * 1e3);
         } else if (check) {
-            uint64_t v, w;
+            uint64_t v, w, last = g_last + 1; /* + 1: the pwrite() still under way */
             memcpy(&v, buf, 8);
+            /* every word, mixed or not, must be from the last returned pwrite() before the read, or a later one */
+            for (unsigned o = 0; o < g_bytes; o += 8) {
+                memcpy(&w, buf + o, 8);
+                if (w >= done && w <= last) continue;
+                if (rd->bad++ < 10) fprintf(stderr, "bad at_s=%.1f gone=%d off=%u got=%llu done=%llu last=%llu\n",
+                                            began - g_t0, gone, o, (unsigned long long)w, (unsigned long long)done, (unsigned long long)last);
+                break;
+            }
             unsigned k = 8;
             for (; k < g_bytes; k += 8) { memcpy(&w, buf + k, 8); if (w != v) break; }
             if (k < g_bytes) {
@@ -289,9 +297,9 @@ int main(int argc, char **argv) {
             printf("%s\"%d\":%llu", f ? "" : ",", e, (unsigned long long)r->errno_hist[e]);
             f = 0;
         }
-        printf("},\"gone_reads\":%llu,\"gone_failed\":%llu,\"max_gone_ms\":%.1f,\"mixed\":%llu,\"old\":%llu",
+        printf("},\"gone_reads\":%llu,\"gone_failed\":%llu,\"max_gone_ms\":%.1f,\"mixed\":%llu,\"old\":%llu,\"bad\":%llu",
                (unsigned long long)r->gone_reads, (unsigned long long)r->gone_errs, r->max_gone_s * 1e3,
-               (unsigned long long)r->mixed, (unsigned long long)r->old);
+               (unsigned long long)r->mixed, (unsigned long long)r->old, (unsigned long long)r->bad);
         printf(",\"first_error_after_writes\":%lld,\"first_error_at_s\":%.3f,\"max_read_ms\":%.1f}",
                r->first_err_after_writes, r->first_err_at_s, r->max_read_s * 1e3);
     }
