@@ -59,9 +59,12 @@ B's create puts B's open on the right number on sound members, and on the live n
 So A's apply check holds on sound members whoever leads. B's proposer check does not: with the damaged member
 leading both groups it passes. In the K543 cells the writes landed after that member was stopped.
 
-**Recommended: B**, on the judgement that a damaged member still leading is K543's own case, fixed at its source,
-and that C puts a write on every open. The row's invariant says what a sound member applies; read strictly it
-needs C. Fable's call.
+**Chosen (fable, Dec 24): B for 1.0.2.** C, a raft entry per open, is not taken for its cost on every healthy open.
+
+**What B leaves open.** The other group's lanes are checked by the proposer only. A damaged member that still
+leads both groups answers the check from its own table, which shows the stranger's open, and sound members apply
+the publication on an already active lane of the other group. With [K545](../k/K545.md) (a member that cannot
+apply steps down), B's gap needs damage that has not yet been noticed.
 
 **A writer whose grant was recalled** still has the file open, so it publishes with grant 0 and passes. A record
 that carries the old grant is refused -36, as today. **Release order** (release.c): the lease CLOSE runs whatever
