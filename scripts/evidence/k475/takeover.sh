@@ -23,6 +23,7 @@ OUT=${TAKEOVER_OUT:-$(mktemp -d "${TMPDIR:-/tmp}/k475-takeover.XXXXXX")}
 RUNID=$(date +%Y%m%d-%H%M%S)
 TAG=$C12-takeover-$RUNID
 SESSION=${SESSION:-${CLAUDE_CODE_HOST_SESSION_ID:-}}
+STARTED=$(date +%H:%M)
 if [ "$DRY" = --dry ]; then
   SESSION=dry; STATE=$OUT/state; SEND=true; CHECKOUT=true
   ORCD=$OUT/orcd-stub; DRYLOG=$OUT/remote-scripts.sh; : > "$DRYLOG"
@@ -228,12 +229,26 @@ result() {
 [ -f $RSHARE/result.json ] && cat $RSHARE/result.json
 BODY
 }
+# report RC REASON [JUDGE-LOG]: the line the gate's collector reads, on the shared home while the holds are ours
+report() {
+  local v; case $1 in 0) v=passed ;; 3) v=NOTRUN ;; *) v=failed ;; esac
+  local d="\$HOME/orcd/scratch/efs/gate101/$C12/p9/$CL"
+  local line="RESULT p9 $C12 $v${2:+ $2} (rc $1, $(date +%H:%M))"
+  rscript "$CLIENT" "CL=$CL" <<BODY || echo "result.txt not written"
+# STEP:report
+mkdir -p $d && { echo "gate101 p9 tests commit $C12 ($STARTED) host $CLIENT members ${M_HOST[*]}"; cat <<'LOG'; } > $d/log.txt
+$([ -z "${3:-}" ] || cat "$3")
+LOG
+echo "$line log $d" > $d/result.txt
+BODY
+  echo "$line"
+}
 n=0; : > "$OUT/result.json"
 while [ "$n" -lt 80 ]; do
   result > "$OUT/result.json" 2>/dev/null && break
   n=$((n+1)); sleep 5
 done
-[ -s "$OUT/result.json" ] || { echo "K475 take-over: NOTRUN (no result file after 400 s)"; exit 3; }
+[ -s "$OUT/result.json" ] || { report 3 "no result file after 400 s"; exit 3; }
 
 # 5. what only the member and client hosts know
 get() { python3 -c 'import json,sys; v=json.load(open(sys.argv[1])).get(sys.argv[2]); print("" if v is None else v)' "$OUT/result.json" "$1"; }
@@ -279,10 +294,10 @@ o, hosts, client, pid, stuck, again, proofs, epid = sys.argv[1:]
 json.dump({'member_hosts': hosts.split(), 'client_host': client, 'efsd_pid': int(pid), 'entered_pid': int(epid), 'log_stuck': int(stuck),
            'log_again': int(again), 'proofs': [l for l in proofs.splitlines() if l]}, open(o, 'w'))
 PY
+rc=0; python3 "$HERE/takeover_cell.py" judge "$OUT/result.json" "$OUT/extra.json" > "$OUT/judge.log" 2>&1 || rc=$?
+cat "$OUT/judge.log"
+report "$rc" "" "$OUT/judge.log"
 cleanup
 echo "commit $C; run $CL; result and extra: $OUT"
 echo "kept on the hosts: ~/orcd/scratch/efs/$C12-takeover-<host>, ~/orcd/scratch/efs/k475-takeover/$TAG, <bin_dir>-takeover, /data1/$SLOT/$CL on the three members"
-rc=0; python3 "$HERE/takeover_cell.py" judge "$OUT/result.json" "$OUT/extra.json" || rc=$?
-case $rc in 0) v=passed ;; 3) v=NOTRUN ;; *) v=failed ;; esac
-echo "RESULT p9 $C12 $v (run $CL)"
 exit $rc

@@ -1,10 +1,33 @@
-# K475: the take-over on distinct hosts with hardware RDMA (1.0.1 gate, part 9), prepared
+# K475: the take-over on distinct hosts with hardware RDMA (1.0.1 gate, part 9)
 
 **Limit:** the members run a fault build and the hang is a held persist thread, not a drive whose fsync() does not return.
 
-**NOTRUN.** Script and judge only; no host was held or touched. Item: [K475](../k/K475.md). The user's word for running
-part 9 over RDMA is recorded in the gate table of [the freeze page](alpha-1.0.1-freeze-20261223.md). Part 9 is this
-cell; the 1.0 store take-over (`compat101/gate.sh 9`) is part 8b and another session's.
+**Trial on devel: PASS, 9 of 9 arms** (Dec 24, about 01:14 to 01:20). A trial, not the gate's part 9. Devel
+`b2532dce338a`, script from `claude/k475-takeover-run` at `413f32991a`, run `k475-20261224-011401`: members
+fcstor008, fcstor009, fcstor010, mount fcstor006, RDMA `mlx5_2` on all four, port 18620, stores
+`/data1/12/k475-20261224-011401/store`. 3 healthy polls, 60 polls with the drive held and 4 sparse ones, 391 files
+fsync()ed under the hold with 0 errors, log lines "stores nothing" 2 and "stores again" 2. Afterwards the mount was
+gone, the members had stopped by pid and the holds were released. The run directories are kept.
+
+```
+PASS distinct-hosts: fcstor008 fcstor009 fcstor010
+PASS rdma: ok member 1 rdma mlx5_2; ok member 2 rdma mlx5_2; ok member 3 rdma mlx5_2; ok client rdma mlx5_2
+PASS reached: held pid 491074, efsd pid 491074 on fcstor009; leader sees node 2 match standing while commit moves: {0: (121, 181, 989), 2: (220, 420, 3118)}
+PASS healthy: bad=0
+PASS idle: bad polls=0
+PASS named: polls=56 after 4 s, first naming at 3.0 s, misses at []
+PASS named-sparse: 4 of 4
+PASS writes: 391 files fsync()ed under the hold, 0 errors []
+PASS return: log lines stores nothing=2 stores again=2
+K475 take-over: PASS (9 of 9 arms passed)
+```
+
+The collector's `result.txt` for this trial was written afterwards from the kept result
+(`gate101/b2532dce338a/p9/k475-20261224-011401` on the shared scratch) and reads `p9 passed, rc 0`; the script now
+writes it itself (changed after the trial: the report only; judge and arms are the same). Item:
+[K475](../k/K475.md). The user's word for running part 9 over RDMA is recorded in the gate table of
+[the freeze page](alpha-1.0.1-freeze-20261223.md). Part 9 is this cell; the 1.0 store take-over
+(`compat101/gate.sh 9`) is part 8b and another session's.
 
 ```bash
 SESSION=<session id> scripts/evidence/k475/takeover.sh <commit>     # the head that becomes 1.0.1
