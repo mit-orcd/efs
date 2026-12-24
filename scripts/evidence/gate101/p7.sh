@@ -9,7 +9,7 @@ case $L in a) H=fcstor005; A=performance; M=40;; b) H=fstor007; A=performance; M
     e)  # no runner until efs4 is up; a result directory all the same, so the collector shows the line and its reason
         c=$(git -C "$GATE_ROOT" rev-parse --short=12 "${1:?commit}^{commit}") || gate_fail "no commit $1"
         d=$(mktemp -d -t gate101-p7e); echo "gate101 p7e tests commit $c ($(date +%H:%M)) host efs4" > $d/log.txt
-        echo "RESULT p7e $c NOTRUN needs the VM, asked of Mike (K508) (rc 3, $(date +%H:%M))" | tee $d/result.txt; echo "result dir $d"; exit 3;;
+        echo "RESULT p7e $c NOTRUN needs the VM efs4 (K508): ask the tracker; the runner is not written (rc 3, $(date +%H:%M))" | tee $d/result.txt; echo "result dir $d"; exit 3;;
     *) gate_fail "unknown part letter $L";; esac
 body() {
     local tbl=$T/scripts/evidence/gate101/part7-rows.tsv src=$HOME/orcd/scratch/efs/efs-src.git bad=0 skip=0
@@ -26,7 +26,7 @@ body() {
         if [ -n "@LINES@" ] && [[ " @LINES@ " != *" $line "* ]]; then echo "LINE $line NOTRUN: not asked in this run"; skip=1; continue; fi
         case $tree in
             plain|base) dir=$D/plain; [ -x $dir/efsd ] || mk $dir $full all efsd efs-fuse efs-mgmt tests/faults/efsd;;
-            fault) dir=$D/fault; [ -x $dir/efsd ] || mk $dir $full EFS_FAULTS=1 all efsd efs-fuse efs-mgmt tests/faults/efsd tests/faults/fullwait-client;;
+            fault) dir=$D/fault; [ -x $dir/efsd ] || mk $dir $full EFS_FAULTS=1 all efsd efs-fuse efs-mgmt tests/faults/efsd fault-gate-bins;;
             copy)  dir=$D/copy-$line; mk $dir $full;;
         esac && { [ $tree != base ] || [ -x $D/base/tests/faults/efsd ] || mk $D/base d6c2a095ec2a all tests/faults/efsd; } \
             || { echo "LINE $line failed: build (see $dir.build.log)"; bad=1; continue; }

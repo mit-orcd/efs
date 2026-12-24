@@ -1,27 +1,28 @@
 #!/usr/bin/env python3
-"""Head against base, for part 7's speed lines. No tolerance (tech lead): five alternating rounds; a figure the head
-has worse in all five gets five more, and worse in nine or ten of ten is printed LOWER and goes to fable and the lead.
+"""Head against base, for part 7's speed lines: five alternating rounds. A line passes when the head's median rate is at
+least 0.95 of the base's and its times at most 1.1; worse in all five rounds is also reported (tech lead, fable).
 Usage: p7_ab.py rate HEAD BASE [FILES] | compact HEAD BASE WORK | p99 RESULTS.tsv | --self-check"""
 import os, re, statistics as st, subprocess, sys
 from pathlib import Path
 
 
+RATE_FLOOR, TIME_CEIL = 0.95, 1.1        # head's median against 1.0's (fable, committed before the run)
+
+
 def judge_rounds(name, head, base, higher_is_better):
     worse = sum((h < b) if higher_is_better else (h > b) for h, b in zip(head, base))
-    low = len(head) >= 10 and worse >= 9
+    ratio = st.median(head) / st.median(base) if st.median(base) else 1.0
+    ok = ratio >= RATE_FLOOR if higher_is_better else ratio <= TIME_CEIL
     print(f'AB {name}: rounds {len(head)}, head worse in {worse}; head median {st.median(head):g} '
-          f'({min(head):g}..{max(head):g}), base median {st.median(base):g} ({min(base):g}..{max(base):g}) '
-          f'verdict={"LOWER" if low else "ok"}', flush=True)
-    return len(head) == 5 and worse == 5        # five more rounds
+          f'({min(head):g}..{max(head):g}), base median {st.median(base):g} ({min(base):g}..{max(base):g}), '
+          f'ratio {ratio:.3f} verdict={"ok" if ok else "FAILED"}', flush=True)
+    if worse == len(head):
+        print(f'REPORT {name}: head worse in all {worse} rounds: to fable and the tech lead, whatever the verdict', flush=True)
 
 
 def collect(one_round):
     got = {}                                    # (name, higher_is_better) -> {'head': [...], 'base': [...]}
-    for k in range(10):
-        if k == 5:
-            more = [n for n, v in got.items() if judge_rounds(n[0], v['head'], v['base'], n[1])]
-            if not more:
-                return
+    for k in range(5):
         for side in (('base', 'head') if k % 2 == 0 else ('head', 'base')):
             for name, val in one_round(side).items():
                 got.setdefault(name, {'head': [], 'base': []})[side].append(val)
@@ -32,13 +33,13 @@ def collect(one_round):
 def main():
     mode = sys.argv[1]
     if mode == '--self-check':
-        rounds = {'head': iter([1] * 10), 'base': iter([2] * 10)}
-        seen = []
-        collect(lambda s: (seen.append(s), {('x', True): next(rounds[s])})[1])
-        assert len(seen) == 20
-        seen.clear()
-        collect(lambda s: (seen.append(s), {('x', True): 1})[1])
-        assert len(seen) == 10
+        import contextlib, io
+        for head, base, up, want in ((96, 100, True, 'ok'), (94, 100, True, 'FAILED'),
+                                     (109, 100, False, 'ok'), (112, 100, False, 'FAILED')):
+            out, seen = io.StringIO(), []
+            with contextlib.redirect_stdout(out):
+                collect(lambda side: (seen.append(side), {('x', up): head if side == 'head' else base})[1])
+            assert len(seen) == 10 and f'verdict={want}' in out.getvalue() and 'REPORT x' in out.getvalue(), out.getvalue()
         print('SELF-CHECK PASS')
     elif mode == 'rate':
         head, base = sys.argv[2:4]
