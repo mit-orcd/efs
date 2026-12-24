@@ -14,7 +14,7 @@ fstor007.
 | 7c and part 5 at the head | both have a whole trial at `177b41f64a` (below); the final run repeats them at `H` |
 | part 9 has no whole trial of a landed script (its 05:59 pass was built from the unmerged `ea3e51233f`) | its repair landed at `40bb0c416065`; one whole run by the plain `p9.sh` at the `claude/gate101-8b-servers` head (`82ff6a06fe64`), after 6b |
 | 7b: its 08:20 pass does not stand at today's scripts (`p7_judge.py` changed, table below); 7d and 7f passed whole at `656a9a2849` today | 7b's whole trial, ordered from the part-7 session, on fcstor003 |
-| 1 (AVX-512 build, fstor007), 1b, 8b, 10a: whole trial owed (table below; 1c ran at `656a9a2849`) | the AVX-512 row of part 1 runs on fstor007 (the part-5 session, devel `ef639163c7a2`); 1b's run on node9901 is void (drive reserve), its repeat on fstor007 is ordered after it; 8, 8b, 9 and 10a after 6b, on fcstor006 |
+| 1b, 8b, 10a: whole trial owed (table below; 1c ran at `656a9a2849`; part 1's AVX-512 row passed, `p1/130819`) | 1b's run on node9901 is void (drive reserve); its repeat runs on fstor007 at `b79b111ba6` (`p1b.sh`, plain); 8, 8b, 9 and 10a after 6b, on fcstor006 |
 | the K475 print stall | the user's answer; a `src` change would move the head, and then 6a to 6e, 7c, 4 and 5 run once more |
 
 ## Newest whole trial per part
@@ -28,6 +28,7 @@ characters; 7e is on efs4 under `/data1/efs/runs/`). `†`: the trial is named *
 | 1 | `0effc12e35` | node9901 | fstor007 | `p1/052754` | passed 05:48; one FAIL, the known red [K388](../k/K388.md); 22 NOTRUN (below) | `TOTAL 1267 FAIL 1 NOTRUN 22` |
 | 1, again | `05914b7589` | fcstor004 | fcstor004 | `p1/073323` | passed 07:57; one FAIL, the known red [K388](../k/K388.md); 14 NOTRUN (below) | `TOTAL 1267 FAIL 1 NOTRUN 14` |
 | 1, with the K543 units | `656a9a2849` | fcstor004 | fcstor004 | `p1/122553` | passed 12:50; one FAIL, the known red [K388](../k/K388.md); 14 NOTRUN, by name the 14 below; both K543 units exit 0 (`p2 --small` of ours ran beside it 12:28-12:33) | `TOTAL 1271 FAIL 1 NOTRUN 14` |
+| 1, AVX-512 | `ef639163c7` | fstor007 | fstor007 | `p1/130819` | passed 13:30; one FAIL, the known red [K388](../k/K388.md); 14 NOTRUN; `OVERBUDGET 13 HOSTLIMIT 2` (load 65 at start); both K543 units exit 0; `blake3_avx512` in `build.log` | `TOTAL 1271 FAIL 1 NOTRUN 14` |
 | 1b | `f6af3d6335` | fcstor003 | fstor007 | `p1b/055148` | passed 06:26 | `TOTAL 55 PASS=55 FAIL=0 NOTRUN=0` |
 | 1c † | `656a9a2849` | fstor007 | fstor007 | `p1c/124816` | passed 12:50; about 2 minutes (also 05:50-05:52 at `a0512862ad`) | `p1c: 21 of 21 passed; failed 0; NOTRUN none` |
 | 2 | `815a4bc7ca` | fcstor005 | fcstor005 | `p2/104518` | passed 11:01 | `VERDICT: PASS (183 run, 0 failed, 844s)` |
@@ -124,7 +125,7 @@ builds it.
 
 | Part | Newest commit touching its files | Newest whole trial (start, Dec 24) | Files changed since; then what can alter the run | Whole trial | Skip-if-present blocks | Did the kept trial run them |
 |---|---|---|---|---|---|---|
-| 1 | `f2fbaf0516` 12:25 | `656a9a2849` 12:25 | newer | **owed, on fstor007** (the AVX-512 build); the fcstor004 row: no (`p1/122553`) | only on its own new run directory | yes, as every run does |
+| 1 | `f2fbaf0516` 12:25 | `ef639163c7` (fstor007), `656a9a2849` 12:25 | newer | no (`p1/130819`; fcstor004: `p1/122553`) | only on its own new run directory | yes, as every run does |
 | 1b | `f2fbaf0516` 12:25 | `f6af3d6335` 05:51 | OLDER: `Makefile`, `common.sh`, `k33_daemons.py`, `test_fault_linked.py`, `test_make_test_recipe.py`, `test_startup_signal.py`. Can alter: `tests/k33_daemons.py` (how a cluster takes its ports), `test_startup_signal.py` | **owed** | only on its own new run directory | yes, as every run does |
 | 1c | `68decf2c21` 12:25 | `656a9a2849` 12:48 | newer | no (`p1c/124816`) | only on its own new run directory | yes, as every run does |
 | 2, 3 | `68decf2c21` 12:25 | `815a4bc7ca` 10:45, 11:02 | 2: OLDER: `Makefile`, `common.sh`, `p2.sh`. 3: OLDER: `Makefile`, `common.sh`, `p3.sh`. Can alter: the build only: two more programs under each sanitizer; the mount-root line was already in both `run.sh` | no (`--small` at `656a9a2849` built both programs: `p2/122848` on fcstor004, `p3/122841` on node9900) | only on its own new run directory | yes, as every run does |
@@ -159,6 +160,7 @@ Both lie on ORCD's shared scratch, under `/home/erbmi1/orcd/scratch/efs/`; do no
 **The final run depends on both directories: do not remove, rename or copy over them.**
 
 **The kept 1.0 binaries of 8 and 8b** (`-march=znver2`, linked Dec 23 16:15; build host name not recorded). sha256:
+The 1.0 side loads the same private `~/efs/libfuse/3.18.3` as the new side; no sum is checked for it (fable).
 
 ```
 1f5d86486f2320767ec73b8d916ebbc9c9e02f731165b7c57061e74417faaf2c  efsd
@@ -234,6 +236,12 @@ Before any part starts: every branch or sha a row of `part7-rows.tsv` names is i
    fcstor004 trial. Part 1 on fstor007 at devel's head runs it.
 2. Part 9's plain run, on its default mount fcstor006, is the first on that mount host (its earlier whole pass had the
    mount on fcstor005). That is what the owed trial is for.
+3. At `H` the start check measures the cells' deeper TMPDIR for 6b (105 of 107 bytes), 5 (103) and 6a (107, margin 0)
+   for the first time by the script itself: it came with `9fb4f6b8eb` (12:00), and those trials started earlier (6b 11:50,
+   5 11:25, 6a 11:14; their commits have no `GATE_DEEPEST`). The figures are this page's author's, computed by the
+   script's formula (store path + `GATE_DEEPEST` + 34). Part 4's `p4/131140` (103, started 13:11 from a tree with the
+   line) took that form, inferred from its commit: the check's printout stays on the launcher. 10c's line came with the
+   same commit; 10c has no row on this page.
 
 ### Disk room: a hand step before `H`
 
@@ -291,9 +299,9 @@ marked as derived. After the cut: the gate records the typed line, variables inc
 
 | Part | Line at `H` | Host | Trial it repeats | Socket (margin) | Room | Hold | Min | Owed |
 |---|---|---|---|---|---|---|---|---|
-| 1 (AVX-512) | `p1.sh H fstor007` | fstor007 | running at `ef639163c7` | 80 (27) | 23% | shared | 20 | until it passes |
+| 1 (AVX-512) | `p1.sh H fstor007` | fstor007 | `p1/130819` | 80 (27) | 23% | shared | 20 | no |
 | 1, again | `GATE_SLOT=09 p1.sh H fcstor004` | fcstor004 | `p1/122553` | 74 (33) | 13% at most | shared | 24 | no |
-| 1b | `p1b.sh H` | fstor007 | **none yet**: ordered after part 1 there (node9901 run void: drive reserve) | 80 (27) | 23% | shared | 34 | **yes** |
+| 1b | `p1b.sh H` | fstor007 | **running** at `b79b111ba6`, after part 1 there (node9901 run void: drive reserve) | 80 (27) | 23% | shared | 34 | until it passes |
 | 1c | `p1c.sh H` | fstor007 | `p1c/124816` | 72 (35) | 23% | shared | 2 | no |
 | 2 | `GATE_SLOT=07 p2.sh H fcstor005` | fcstor005 | `p2/104518` | 77 (30) | 5% at most | shared | 16 | no |
 | 3 | `GATE_SLOT=07 p3.sh H fcstor005` | fcstor005 | `p3/110247` | 77 (30) | 5% at most | shared | 30 | no |
