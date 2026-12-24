@@ -843,7 +843,8 @@ static void test_k344_prove(void)
     struct efsd_server *s=calloc(1,sizeof(*s));assert(s);assert(!pthread_mutex_init(&s->lock,NULL));
     s->storage_path_count=1;strcpy(s->storage_paths[0],root);s->node_count=1;s->nodes[0].id=s->id=1;
     struct efs_export ex={.id=1};const uint32_t L=server_frag_len(&ex,500);assert(L==65536);
-    uint8_t *data;assert(!posix_memalign((void **)&data,4096,L));memset(data,0x5c,L);
+    /* L+4096: the wrong-length case below hashes that many bytes of it. */
+    uint8_t *data;assert(!posix_memalign((void **)&data,4096,L+4096));memset(data,0x5c,L+4096);
     uint8_t *other=malloc(L);assert(other);memset(other,0x6d,L);
     struct server_prove_item it[6];
     /* Good fragments, a missing one, a flipped byte, a truncated file, another generation under the name. */
