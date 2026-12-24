@@ -259,7 +259,8 @@ static int open_wait_start(struct efs_open_ref *r,struct efs_open_wait **owned,
         if(count>=EFS_LOCK_CAP)return EFS_ERR_NOLCK;
     }
     pthread_mutex_lock(&g_open_mu);
-    if(g_open_wait_nodes>=EFS_OPID_REPLY_CACHE) {
+    /* K520: an unlock is never refused a place: only the waiters it would free could give one back. */
+    if(g_open_wait_nodes>=EFS_OPID_REPLY_CACHE && !(op&EFS_FLOCK_UN)) {
         pthread_mutex_unlock(&g_open_mu);return EFS_ERR_BUSY;
     }
     g_open_wait_nodes++;pthread_mutex_unlock(&g_open_mu);
