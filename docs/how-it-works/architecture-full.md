@@ -1993,6 +1993,22 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D214 (Dec 24, 2026): the stale-read repair joins 1.0.1 if it is ready in time
+
+The user: "Yes, if ready", to the question whether the repair of [K560](../status/k/K560.md) (`read()` can return old bytes after another client's
+in-place rewrite) goes into 1.0.1 as well. It joins if it has passed review when [K558](../status/k/K558.md)'s repair has. If not, 1.0.1 does not
+wait and its notes get a line.
+
+### D213 (Dec 24, 2026): the K475 stall and K558 are repaired in 1.0.1 before the final gate run
+
+The user: "Both repairs first: the K475 stall repair and the K558 fsync() repair go into 1.0.1 before the final gate run." The stall repair
+([K475](../status/k/K475.md)) is merged at fc76d414e1eb. After [K558](../status/k/K558.md)'s repair every gate part that builds the product runs again; part 10a accepts no
+known failure.
+
+### D212 (Dec 24, 2026): the startup line for stores damaged by K543 enters 1.0.1
+
+The user: "Yes, into 1.0.1". A server whose store carries [K543](../status/k/K543.md)'s damage says so at its start. The line repairs nothing.
+
 ### D211 (Dec 24, 2026): a 1.0.2 release; K507 is fixed there, without a warning in the 1.0.1 notes
 
 The user: "Yes to a 1.0.2 release with K543's open parts, K507, K550, K531, K527 and K490, with a design for K506 first. K507 is
