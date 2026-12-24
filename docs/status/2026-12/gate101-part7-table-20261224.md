@@ -198,9 +198,41 @@ the two lock kinds 17 of 19 rounds are counted: rounds 11 and 17 are missed.
 ### Trials of the 1.0 lines (Dec 24, `fcstor006` held alone; trials, not the gate)
 
 The 1.0 tree sent as a commit without parents builds; its tree is that of `v1.0.0-alpha` and its three binaries pass the
-hook check. `k503-compact` passed 4 of 4 (`c7333666cd`). `k503-rate` needs about 23 minutes (20 measurements of 63 s),
+hook check. `k503-compact` passed 4 of 4 (`c7333666cd`). `k503-rate` needs about 23 minutes (below),
 so its limit went from 20 to 30; then passed (`fbf431ec95`): create rate 1.006 of 1.0 in both layouts.
 `k465-pairs` has not run: it needs `fstor007`, `node9900` or `node9901` held alone.
+
+The row on today's build (`d62e0822e3`, `fcstor006` held alone, 20 threads, trial; `ops.jsonl` of the five runs kept in
+`/data1/10/gp7b-d62e08-054903/k518-frozen/`): `LINE k518-frozen passed: reached 5 of 3, passed 5 of 3`.
+
+| run | counted | ok | failed |
+|---|---|---|---|
+| 1 | 11 | 11 | 0 |
+| 2 | 19 | 19 | 0 |
+| 3 | 11 | 11 | 0 |
+| 4 | 29 | 29 | 0 |
+| 5 | 4 | 4 | 0 |
+
+Fewer than 3 runs that reach it is NOTRUN, never a pass; a failed counted call, a strict failure or a traceback is red.
+Rounds 11 and 17 of the old build, where no counted call failed, both print `strict failure` (`F_SETLK` errno 11;
+`chmod()` errno 16) and a traceback, so the line is red on them by that rule.
+
+### `k503-rate`: the time limit (20 minutes, now 30)
+
+The 20 minutes was a guess made before the line had ever run. The finished line took about 23 minutes (05:59 to 06:22,
+`d62e0822e3`, `fcstor006`): 20 measurements of about 70 s each, of which the creates (`seconds=`, 10,000 files) are
+62.4 to 64.7 s, 1270.5 s in all, and cluster start, mount and stop the remaining 6 s or so. So the creates are the
+greater part: 154 to 160 `creat()` a second, the same on 1.0 in every round:
+
+| round | 1.0 plain | head plain | 1.0 hashed | head hashed |
+|---|---|---|---|---|
+| 1 | 155 | 156 | 159 | 159 |
+| 2 | 156 | 156 | 159 | 160 |
+| 3 | 155 | 156 | 159 | 160 |
+| 4 | 154 | 157 | 159 | 160 |
+| 5 | 155 | 156 | 159 | 160 |
+
+`LINE k503-rate passed: reached 2 of 2, passed 2 of 2` (ratio of medians 1.006 in both layouts).
 
 ## Rows where units and cluster tests are enough (tech lead): no part 7 line
 
