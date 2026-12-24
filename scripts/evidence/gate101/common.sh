@@ -81,6 +81,10 @@ gate_main() {
     local part=$1 host=${GATE_HOST:-$2} act=$3 minutes=$4 purpose=$5 bodyfn=$6; shift 6   # GATE_HOST: a proof run may name another host
     local commit=$1; shift || true
     SMALL=0
+    # before any part starts: with GATE_RELEASE set, every row of part7-rows.tsv must name heads on the release head
+    if [ -n "${GATE_RELEASE:-}" ]; then
+        python3 "$GATE_DIR/check_rows.py" --release "$GATE_RELEASE" --repo "$GATE_ROOT" || gate_fail "part 7 rows are not ready for the release head $GATE_RELEASE (see the STOP lines above); no part started"
+    fi
     for a in "$@"; do case "$a" in --small) SMALL=1;; *) gate_fail "unknown argument $a";; esac; done
     [ -n "$commit" ] || gate_fail "usage: $part.sh COMMIT [--small]"
     C12=$(git -C "$GATE_ROOT" rev-parse --verify --short=12 "$commit^{commit}" 2>/dev/null) || gate_fail "no commit $commit"

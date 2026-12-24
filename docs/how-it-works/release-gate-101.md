@@ -95,3 +95,14 @@ evidence is in the handover; a row with no command is NOTRUN with the reason "no
 The K111 driver (`scripts/evidence/k111/second_kill.py`) is not changed. A round counts as reached when a put is in flight at the kill (`first_put_seen`), the member is killed and the write returns ok. Each arm runs the driver until 60 rounds have reached the state, with at most 75 rounds in all; when a call ends short, the next call asks the driver for the rounds still missing, with the same settings. Every round, reached or not, counts for failures: a `VERDICT K111 FAIL`, a non-zero exit, or a missing verdict fails the part. A count still short at the cap is NOTRUN. The RESULT line reports `reached N of M run` per arm. Short rounds stay in the output with their reason.
 
 Measured on devel `73b3bbaf1ece` before this rule: both verdicts PASS (60 rounds each, 120 rows, no EIO left at fsync, no readback mismatch). Reached: 3 members 60 of 60; 5 members 56 of 60. Under the earlier rule that was NOTRUN. The arithmetic of the new rule was checked on dry outputs (target 3, cap 4, one round short, a second call asking for the missing round, a failing round in a short call, and a cap reached short exits NOTRUN); no full run has been made on the new commit. The release head runs the part.
+
+## Before any part starts: the part 7 rows
+
+With `GATE_RELEASE` set to the release head, `scripts/evidence/gate101/common.sh` runs `scripts/evidence/gate101/check_rows.py` before a part starts. It reads `part7-rows.tsv` and stops, naming each row, when a row is PLACEHOLDER or OPEN (in its status or its text), when a row has no cell (status `none`), when a row names no branch, sha or devel, or when a branch or sha it names is not an ancestor of the release head (`git merge-base --is-ancestor`). A row that runs on devel names devel. `check_rows.py --self-check` runs one good row and one bad row.
+
+## Guide notes for the gate reader
+
+- `tests/test_k106_halt_fsync_live.py` is in no Makefile list. Only the gate runs it (part 6c and part 7's K488).
+- Part 6e: the count that qualifies is the rounds with a put in flight at the stop (`first_put_seen`). The counter also requires the kill (`t_kill_M`) and a write that returned ok; a round missing either is not counted as reached.
+- Part 6b: nothing of ours may be in the mount before the unmount. A second red there (a process of ours still in the mount at teardown) is a finding, not a retry.
+- The result of the compat cell on saved data (C1b, parts 8 and 9) goes to Mike as a question before it is recorded as a gate result.
