@@ -3,7 +3,7 @@
 # About 79 min (the dry run's 4,746 s). --small: the qualify gate identity only.
 . "$(dirname "$0")/common.sh"
 body() {
-    make -j16 all efsd efs-fuse efs-mgmt > $D/build.log 2>&1 || return 1
+    make -j16 all efsd efs-fuse efs-mgmt tests/faults/efsd > $D/build.log 2>&1 || return 1
     local only=""
     [ "$SMALL" = 1 ] && only="--gates identity"
     local rc=0
