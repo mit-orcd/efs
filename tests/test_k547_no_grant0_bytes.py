@@ -100,7 +100,7 @@ int main(void)
     file.handles = 0;              /* last close; the drain failed, so no set_mode() gave the rights back */
     file_put(&file);
     assert(files[8193 % DELEG_BUCKETS] == &file && grant_of(8193, 1) == 1);
-    puts("K547 B: left bytes of an exclusive holder still carry its grant after the last close PASS");
+    puts("K547 B: an exclusive holder's entry and grant outlive the last close PASS");
     return 0;
 }
 '''
