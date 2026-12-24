@@ -82,7 +82,8 @@ int main(void)
 node=(root/'src/client/node_cache.c').read_text();a=node.index('struct efs_conn *efs_client_conn_get(')
 checkout=node[a:node.index('\n}',a)+2].replace('+ EFS_NODE_ADMISSION_MS','+ 50')
 h=node.index('static int node_cut_slot_locked(');q=node.index('static int node_reply_queued(')
-checkout=node[h:node.index('enum { NODE_EX_FAILED')]+node[q:node.index('\n}',q)+3]+checkout # the checkout's silent mark and cut
+x=node.index('static void node_full_ended_locked(')
+checkout=node[h:node.index('enum { NODE_EX_FAILED')]+node[x:node.index('\n}\n',node.index('static int node_full_unheld_locked('))+3]+node[q:node.index('\n}',q)+3]+checkout # the checkout's silent mark and cut
 ci=node.index('static void cv_init_monotonic(');checkout=node[ci:node.index('\n}',ci)+3]+checkout # conn_cv as the product builds it
 stubs=r'''
 struct efs_client g_client;
@@ -112,6 +113,7 @@ void efs_client_op_silent_mark(efs_node_id_t n) {(void)n;}
 #define EFS_NODE_DOWN_FAILS 4
 #define EFS_NODE_DOWN_MS 30000
 static int node_refused[EFS_MAX_NODES]; /* K387 */
+#define EFS_NODE_PROBE_MS 1000
 #define EFS_NODE_ADMISSION_MS 5000
 '''
 code=code.replace('#include <assert.h>','#include "client_internal.h"\n#include "efs/rdma.h"\n#include <assert.h>',1)

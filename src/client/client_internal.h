@@ -216,6 +216,9 @@ struct efs_client {
     /* K106: a hello went unanswered while the member's replies on other conns kept arriving (a server out of file
      * descriptors): checkouts take or queue for the conns held and open none, until a hello is answered. */
     int node_noaccept[EFS_MAX_NODES];
+    /* K387: the current full state: when it began, when it was last said, closed probes since */
+    int64_t node_full_since_ms[EFS_MAX_NODES], node_full_said_ms[EFS_MAX_NODES];
+    uint32_t node_full_probes[EFS_MAX_NODES];
     int64_t node_reply_ms[EFS_MAX_NODES]; /* when a reply from the member was last accepted (atomic) */
 /* A hello silent since `since` while a reply was accepted since then says the member takes no new connection, not that
  * it is gone. A reply still unread does not count: it may be older than the hello. */
@@ -406,7 +409,10 @@ int efs_client_delegation_view(efs_ino_t, uint64_t, const struct efs_opid *, str
 int efs_client_delegation_read_attrs(efs_ino_t, uint64_t, const struct efs_opid *, struct efs_inode *);
 int efs_client_delegation_report_quota(efs_ino_t, uint64_t, const struct efs_opid *, uint64_t,
                                        const struct efs_inode *);
-int efs_client_delegation_next(uint32_t, const struct efs_opid *, efs_ino_t *, uint64_t *);
+int efs_client_delegation_next(uint32_t, const struct efs_opid *, efs_ino_t *, uint64_t *, int *unparked);
+/* K387: may this poll park on a conn to the member; 1 owes the give */
+int efs_client_conn_park_take(efs_node_id_t nid);
+void efs_client_conn_park_give(efs_node_id_t nid);
 void efs_client_delegation_unpark(const struct efs_opid *);
 int efs_client_delegation_apply(efs_ino_t, uint64_t, const struct efs_opid *, unsigned,
                                 uint64_t expected, uint64_t detail);
@@ -1111,6 +1117,11 @@ void efs_client_view_counters(uint64_t *installs, uint64_t *refusals);
 /* Borrow a live conn for node_id (1-based). Blocks until a pool slot is
  * free. Caller must efs_client_conn_release(node_id, conn) or _drop(...). */
 struct efs_conn *efs_client_conn_get(efs_node_id_t node_id);
+/* node_noaccept: the member takes no new conn. SILENT (K106): a dial or exchange stayed unanswered while the member
+ * answered elsewhere. FULL (K387): it closed or reset a dial before a reply byte, as a member at its connection cap
+ * does; never a down mark, never a count. An answered hello ends both; refused or silent ends FULL. */
+#define NOACCEPT_SILENT 1
+#define NOACCEPT_FULL 2
 
 /* Return a healthy connection to the pool. */
 void efs_client_conn_release(efs_node_id_t node_id, struct efs_conn *conn);
@@ -1137,6 +1148,8 @@ void efs_client_node_note_fail(efs_node_id_t node_id);
 void efs_client_node_note_reply(efs_node_id_t node_id);
 /* True while the peer is in the short connect-skip cooldown. */
 int efs_client_node_is_down(efs_node_id_t node_id);
+int efs_client_node_full_unheld(efs_node_id_t node_id);
+efs_node_id_t efs_client_hold_members(uint64_t end_ms);
 void efs_client_node_mark_mute(efs_node_id_t node_id);
 /* K106: per-operation (thread-local) mark of a member whose declaration was silent for the whole bound. */
 void efs_client_op_silent_mark(efs_node_id_t node_id);
