@@ -152,7 +152,7 @@ h=h[0]; print(h.get('store_root') or ''); print(h.get('mount_root') or ''); prin
         echo "rc=0; (cd \$T && $bodyfn) >> \$D/log.txt 2>&1 || rc=\$?"
         echo "gate_build_check >> \$D/log.txt 2>&1 || { [ \$rc -eq 0 ] && rc=1; }   # a build id that differs fails the part"
         echo 'case $rc in 0) st="passed$([ -s $D/allowed.txt ] && echo " $(cat $D/allowed.txt)")";; 3) st="NOTRUN $(cat $D/notrun.txt 2>/dev/null)";; *) st=failed;; esac'
-        echo '[ $rc -eq 0 ] && [ -s $D/tocover.txt ] && st="passed, $(cat $D/tocover.txt) NOTRUN to be covered"'
+        echo '[ $rc -eq 0 ] && [ -s $D/tocover.txt ] && st="passed, $(cat $D/tocover.txt)"'
         echo "echo \"RESULT \$PART \$C \$st$TAG (rc \$rc, \$(date +%H:%M)) log \$D\" | tee -a \$D/result.txt"
         echo 'exit $rc'
     } > "$rs"

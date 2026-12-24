@@ -4,12 +4,17 @@
 usage: p1_judge.py TREE OUTDIR
 K62 and K234 are judged by name; K234's test runs again while its trigger is not reached, ten tries in all. Every other
 NOTRUN is printed as `COUNT p1-notrun: <command>` for the collector to compare with parts 1b, 1c and the committed list,
-and their number is left in OUTDIR/tocover.txt, so the RESULT line says "passed, N NOTRUN to be covered", never a plain
-"passed". Exit 0 passed, 1 failed. make_test_summary.sh's exit 3 is no failure by itself."""
+and OUTDIR/tocover.txt holds what the RESULT line says after "passed, " (M NOTRUN to be covered), so it is never a plain
+"passed". K388's command alone may be red, with K388's assertion lines and no other text in its log. It is never counted among the
+passes: RESULT then reads "N passed, 1 known red K388, M NOTRUN to be covered".
+Exit 0 passed, 1 failed. make_test_summary.sh's exit 3 is no failure by itself."""
+import ast
+import re
 import subprocess
 import sys
 
 K62, K234, TRIES = 'tests/test_k062_shrink_regrow.py', 'tests/test_k190_unmount_hold.py', 10
+K388 = 'python3 tests/test_k211_turn_content.py'   # known red (freeze page, wave 1954)
 
 
 def commands(text):
@@ -24,10 +29,29 @@ def commands(text):
     return out
 
 
-def judge(summary, cmds_text, rerun):
+def k388(log):
+    """The log's one failure is K388's: bytes of B short, or A's bytes differing, in the `past` shape's files."""
+    rows = log.strip().split('\n')
+    if (rows[:3] != ['$ ' + K388, '# exit 1', 'Traceback (most recent call last):'] or not rows[-1].startswith('AssertionError: (')
+            or not all(r.startswith(' ') for r in rows[3:-1])):
+        return False
+    try:
+        shape, what, listed = ast.literal_eval(rows[-1][len('AssertionError: '):])
+        entries = ast.literal_eval(listed)
+    except (ValueError, SyntaxError, TypeError):
+        return False
+
+    def known(e):
+        m = re.fullmatch(r'f\d+: (\d+) bytes of B for (\d+), 0 unknown', e)
+        return int(m[1]) < int(m[2]) if m else bool(re.fullmatch(r"f\d+: A's bytes at \d+ differ", e))
+
+    return (shape, what) == ('past', 'bad file') and bool(entries) and all(known(e) for e in entries)
+
+
+def judge(summary, cmds_text, rerun, read_log=lambda path: ''):
     """(lines to print, exit code, NOTRUN commands left to cover). rerun(n) runs K234's test alone and returns (rc, output)."""
     cmds, lines, bad, failed, notrun = commands(cmds_text), [], [], set(), set()
-    over, host = False, []
+    over, host, red = False, [], set()
     rows = summary.split('\n')
     head = rows[0] if rows else ''
     lines.append(f'COUNT p1: {head or "no summary"}')
@@ -40,7 +64,11 @@ def judge(summary, cmds_text, rerun):
             over = True
         elif f[0].isdigit() and len(f) > 2:
             failed.add(int(f[0]))
-            bad.append(f'failed: {f[2]}')
+            if f[2] == K388 and f[1] == '1' and k388(read_log(f[-1])):
+                lines.append(f'COUNT p1-known-red: K388 {K388}')
+                red.add(int(f[0]))
+            else:
+                bad.append(f'failed: {f[2]}')
     if not head.startswith('TOTAL ') or head.startswith('TOTAL 0 ') or not cmds:
         bad.append('no full run: ' + (head or 'no summary.txt'))
     elif 'STATUS FAIL' in head and not failed:
@@ -57,7 +85,7 @@ def judge(summary, cmds_text, rerun):
     lines.append(f'COUNT K62 {v} ({K62})')
     if v == 'FAIL':
         bad.append('K62')
-    v, n = 'PASS', 1
+    v, n, reran = 'PASS', 1, 0
     if not k234 or k234 & failed:
         v = 'FAIL'
     elif k234 & notrun:
@@ -68,14 +96,20 @@ def judge(summary, cmds_text, rerun):
             if rc not in (0, 77):
                 v = 'FAIL'
             elif rc == 0 and 'NOTRUN' not in out:
-                v = 'PASS'
+                v, reran = 'PASS', 1
     lines.append(f'COUNT K234 {v} (try {n} of at most {TRIES}; {K234})')
     if v != 'PASS':
         bad.append('K234')
     others = sorted(notrun - k62 - k234)
     lines += [f'COUNT p1-notrun: {cmds[i] if i < len(cmds) else "index %d not in cmds.txt" % i}' for i in others]
     lines += [f'p1 judge: {b}' for b in bad]
-    return lines, 1 if bad else 0, len(others)
+    phrase = f'{len(others)} NOTRUN to be covered' if others else ''
+    if red and not bad:   # the summary's head was checked above: TOTAL N ...
+        passed = int(head.split()[1]) - len(failed) - len(notrun) + reran
+        phrase = f'{passed} passed, {len(red)} known red K388, {len(others)} NOTRUN to be covered'
+    if phrase and not bad:
+        lines.append(f'COUNT p1-result: {phrase}')
+    return lines, 1 if bad else 0, '' if bad else phrase
 
 
 def main(tree, outdir):
@@ -93,11 +127,11 @@ def main(tree, outdir):
                 rc = 124
         return rc, open(f'{outdir}/k234-{n}.out', errors='replace').read()
 
-    lines, code, left = judge(read('summary.txt'), read('cmds.txt'), rerun)
+    lines, code, phrase = judge(read('summary.txt'), read('cmds.txt'), rerun, read)
     print('\n'.join(lines))
-    if left and not code:
+    if phrase:
         with open(f'{outdir}/tocover.txt', 'w') as f:
-            f.write(f'{left}\n')
+            f.write(phrase + '\n')
     return code
 
 

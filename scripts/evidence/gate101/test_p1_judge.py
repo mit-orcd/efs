@@ -11,20 +11,20 @@ def summary(*rows, status='INCOMPLETE'):
     return '\n'.join([f'TOTAL 4 FAIL 0 NOTRUN {len(rows)} STATUS {status} (9s) BUILD 1s', *rows, ''])
 
 
-def run(text, results=(), cmds=CMDS):
+def run(text, results=(), cmds=CMDS, log=''):
     tries = iter(results)
-    return judge(text, cmds, lambda n: next(tries))
+    return judge(text, cmds, lambda n: next(tries), lambda path: log)
 
 
 HELD, OK, AGAIN = summary(NR % 1), (0, 'PASS'), (0, 'NOTRUN (no hold)')
 lines, rc, n = run(summary(status='PASS'))                  # the summary's exit 0
-assert (rc, n) == (0, 0), lines
+assert (rc, n) == (0, ''), lines
 lines, rc, n = run(HELD, [AGAIN, OK])                       # its exit 3 with only K234, reached on try 3: nothing to cover
-assert (rc, n) == (0, 0) and 'COUNT K234 PASS (try 3' in '\n'.join(lines) and not any('p1-notrun' in x for x in lines), lines
+assert (rc, n) == (0, '') and 'COUNT K234 PASS (try 3' in '\n'.join(lines) and not any('p1-notrun' in x for x in lines), lines
 lines, rc, n = run(summary(NR % 3))                         # its exit 3 with another command: one to cover, printed whole
-assert (rc, n) == (0, 1) and 'COUNT p1-notrun: EFS_X=1 python3 tests/a.py --long' in lines, lines
+assert (rc, n) == (0, '1 NOTRUN to be covered') and 'COUNT p1-notrun: EFS_X=1 python3 tests/a.py --long' in lines, lines
 lines, rc, n = run(summary(NR % 1, NR % 3), [OK])
-assert (rc, n) == (0, 1) and sum('p1-notrun' in x for x in lines) == 1, lines
+assert (rc, n) == (0, '1 NOTRUN to be covered') and sum('p1-notrun' in x for x in lines) == 1, lines
 assert run(summary('1\t1\tpython3 tests/test_k190_unmount_hold.py\tboom\ttmp/fail-1.log', status='FAIL'))[1] == 1   # exit 1
 assert run(summary(status='FAIL') + 'PREFLIGHT_ERROR store-scratch.log\n')[1] == 1                                   # probe error
 assert run(HELD, [AGAIN] * 9)[1] == 1                       # ten tries, never reached
@@ -35,4 +35,25 @@ limit, budget = NR % 3 + '\thost limit', 'OVERBUDGET\t0\t9.0\t5\t./tests/test_ra
 assert run(summary(limit, budget))[1] == 1 and run(summary(NR % 3, budget))[1] == 0
 assert run('TOTAL 0 FAIL 1 NOTRUN 0 STATUS FAIL (build or command enumeration failed)\n')[1] == 1
 assert run('', cmds='')[1] == 1                             # no summary.txt
+# K388's known red: its command and its lines only
+def red(cmd='python3 tests/test_k211_turn_content.py'):
+    return summary('0\t1\t%s\tAssertionError\ttmp/fail-0.log' % cmd, status='FAIL')
+
+
+def log(*entries, shape='past'):
+    return '$ python3 tests/test_k211_turn_content.py\n# exit 1\nTraceback (most recent call last):\n  ...\nAssertionError: %r\n' % ((shape, 'bad file', repr(list(entries))),)
+
+
+KNOWN = log("f1: A's bytes at 4198400 differ", 'f1: 58896 bytes of B for 65536, 0 unknown')
+lines, rc, n = run(red(), log=KNOWN)
+assert (rc, n) == (0, '3 passed, 1 known red K388, 0 NOTRUN to be covered'), (n, lines)   # never among the passes
+assert any(x.startswith('COUNT p1-known-red: K388') for x in lines) and 'COUNT p1-result: ' + n in lines, lines
+for other in (log('a writer had not returned after 130 s on f1'), log('f1: 65536 bytes of B for 65536, 4 unknown'),
+              log('f1: 69632 bytes of B for 65536, 0 unknown'), log("f1: A's bytes at 1 differ", shape='below'), log(),
+              KNOWN + 'Traceback (most recent call last):\nOSError: x\n', KNOWN.replace('# exit 1\n', '# exit 1\nanother line\n'),
+              KNOWN.replace('  ...\n', '  ...\nanother line\n'), ''):
+    assert run(red(), log=other)[1] == 1, other
+assert run(red('python3 tests/test_other.py'), log=KNOWN)[1] == 1          # another command with those lines
+lines, rc, n = run(summary(status='PASS'), log=KNOWN)                       # k211 green: nothing named
+assert rc == 0 and not any('known-red' in x for x in lines)
 print('p1 judge: PASS')

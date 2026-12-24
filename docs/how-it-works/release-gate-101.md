@@ -125,6 +125,14 @@ At most two lines may stay NOTRUN; any other NOTRUN fails the part. A NOTRUN is 
 | `tests/test_cluster_stop.py` | 1 | the cluster scripts (`EFS_CLUSTER_SCRIPTS`, `~/git/cluster`) on every allowed host; it uses stand-ins only and is run on the coordinator's Mac, again on the release head | Mac, devel `1856fe2cf2`, cluster scripts `5d96864`, Dec 24, both Pythons |
 | `tsan_tsd_destructor` (TSan entry) | 3 | gcc 11.5 does not show the case ([K343](../status/k/K343.md)); no host allowed until Jan 10 has a toolchain that does | amd, devel `49b127718951` (K343 settled Dec 11, 2026; its amd row: gcc 15.2.0, libtsan2 16); the commit of the amd run itself is not written on the K343 page |
 
+One known red is allowed, by name, and is not one of the two lines above. It is never counted among the passes: part 1's RESULT and COUNT read "N passed, 1 known red K388, M NOTRUN to be covered".
+
+| command | part | row | assertion lines (no other text in its log) | 1.0's gate |
+|---|---|---|---|---|
+| `python3 tests/test_k211_turn_content.py` | 1 | [K388](../status/k/K388.md) | `AssertionError: ('past', 'bad file', [...])` where each entry is "N bytes of B for M, 0 unknown" with N below M, or "A's bytes at N differ" | red in 1.0's gate too (fable's ruling of Dec 19, wave 1184) |
+
+Any other text from that test fails the part (`scripts/evidence/gate101/p1_judge.py`).
+
 The gate report writes `TSan 175 passed, 1 NOTRUN by the committed list`, never `176 of 176`. Part 3's acceptance of that one entry is in `p3.sh` (another session's change).
 
 `rdma_memcheck` is not on this list: it runs as the eleventh item of part 1c under the private valgrind 3.28.0 in `$HOME/.local/valgrind-3.28.0` (PATH and CPATH for that command only). A missing directory fails the item.
