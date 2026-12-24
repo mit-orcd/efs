@@ -24,8 +24,9 @@ arm_run() {
     return $crc
 }
 body() {
-    gate_faults
+    gate_faults || return 1
     make -j16 EFS_FAULTS=1 -C "$T" all efsd efs-fuse efs-mgmt tests/faults/efsd tests/faults/fullwait-client > $D/build.log 2>&1 || return 1
+    gate_hooks faults $T/efs-fuse $T/efsd $T/tests/faults/efsd || return 1
     local t=60 cap=75 first=60 rc3=0 rc5=0
     if [ "$SMALL" = 1 ]; then t=1; cap=1; first=1; fi
     arm_run 3 19600 $t $cap $first || rc3=$?

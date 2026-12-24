@@ -40,7 +40,9 @@ gate_fail() { echo "gate101: $*" >&2; exit 2; }
 
 # Helpers for the parts, sent to the host with the body (run on the host).
 # gate_faults: the fault-build copy of the source tree, built by the group commands that use {FAULTS}.
-gate_faults() { [ -d "$D/faults" ] || cp -a "$T" "$D/faults"; FAULTS="$D/faults"; }
+# cleaned once when copied: objects built plain are newer than their sources, so make EFS_FAULTS=1 would keep them.
+gate_faults() { [ -d "$D/faults" ] || { cp -a "$T" "$D/faults" && make -s -C "$D/faults" clean >/dev/null; } || return 1; FAULTS="$D/faults"; }
+. "$GATE_DIR/gate_hooks.sh"
 # gate_sun_check TMPDIR: the daemon's safe-stop socket is $TMPDIR/efs-control-<16 hex>.sock (34 bytes after TMPDIR's
 # path) and must fit sockaddr_un.sun_path (107 bytes). Prints the length and returns 1 when it does not fit, so a run
 # stops before it starts instead of failing at 3 s with "cannot establish safe-stop control channel".
@@ -147,7 +149,7 @@ h=h[0]; print(h.get('store_root') or ''); print(h.get('mount_root') or ''); prin
         echo "git -C \$HOME/orcd/scratch/efs/efs-src.git cat-file -e $full^{commit} || { echo \"RESULT \$PART \$C failed no source on this host\" | tee -a \$D/result.txt; exit 1; }"
         echo "rm -rf \$T && mkdir -p \$T && git -C \$HOME/orcd/scratch/efs/efs-src.git archive $full | tar -x -C \$T"
         echo "echo \"gate101 \$PART tests commit \$C (\$(date +%H:%M)) host \$(hostname -s) store \$STORE\" | tee -a \$D/log.txt"
-        declare -f gate_faults gate_group gate_sun_check gate_count_sit gate_count_k106 gate_count_qualify gate_count_k111 "$bodyfn"
+        declare -f gate_faults gate_hooks gate_group gate_sun_check gate_count_sit gate_count_k106 gate_count_qualify gate_count_k111 "$bodyfn"
         echo 'FAULTS=""'
         echo "rc=0; (cd \$T && $bodyfn) >> \$D/log.txt 2>&1 || rc=\$?"
         echo "gate_build_check >> \$D/log.txt 2>&1 || { [ \$rc -eq 0 ] && rc=1; }   # a build id that differs fails the part"

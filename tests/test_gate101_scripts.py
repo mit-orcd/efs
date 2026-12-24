@@ -4,5 +4,6 @@ import subprocess, sys
 from pathlib import Path
 
 gate = Path(__file__).resolve().parents[1] / 'scripts/evidence/gate101'
-for script in ('collect_results.py', 'p7_judge.py', 'p7_ab.py'):
+for script in ('collect_results.py', 'p7_judge.py', 'p7_ab.py', 'k508_blocks.py'):
     subprocess.run([sys.executable, str(gate / script), '--self-check'], check=True)
+subprocess.run(['bash', str(gate / 'test_gate_hooks.sh')], check=True)

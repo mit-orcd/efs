@@ -9,8 +9,11 @@ body() {
     [ -n "$RDMA_DEV" ] && [ -n "$RDMA_IP" ] || { echo "no RDMA device or address on this host" > $D/notrun.txt; return 3; }
     # candidate_run needs a plain tree with the test helpers and a fault tree, one libfuse each
     make -j16 all $(sed -n 's/^TEST_SPECIAL_BINS = //p' Makefile) > $D/build.log 2>&1 || return 1
-    gate_faults
+    gate_faults || return 1
     make -j16 -C "$FAULTS" fault-gate-bins > $D/faults-build.log 2>&1 || return 1
+    # the clean removed the special test helpers fault-gate-bins does not build (RH, RN need one)
+    make -j16 -C "$FAULTS" EFS_FAULTS=1 $(sed -n 's/^TEST_SPECIAL_BINS = //p' Makefile) >> $D/faults-build.log 2>&1 || return 1
+    gate_hooks faults $FAULTS/efs-fuse $FAULTS/efsd $FAULTS/tests/faults/efsd || return 1
     # short paths (control sockets are Unix sockets); a numbered slot mounts under /tmp/efs/mounts
     export TMPDIR=$(dirname $STORE)/t$RUNID; mkdir -p $TMPDIR
     case $STORE in /data1/[0-9][0-9]/*) export EFS_MOUNT_ROOT=/tmp/efs/mounts/p$RUNID; mkdir -p $EFS_MOUNT_ROOT;; esac

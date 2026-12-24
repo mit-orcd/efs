@@ -81,7 +81,17 @@ def real_lines(root):
     arm = 'plain-0 PASS python3 tests/test_two.py --recovery | \n'
     assert judge(['python3 tests/test_two.py --concurrent'], form, cc=arm)['status'] == 'failed'
     assert judge(['python3 tests/test_cluster_stop.py --other'], form)['status'] == 'failed'
-    assert judge(['EFS_X=1 /usr/bin/python3 tests/test_two.py'], form, cc=cl)['status'] == 'passed'
+    # an assignment changes what runs: only FREE_ENV's may differ, and such a pair is printed
+    for var in ('EFS_TRANSPORT=rdma', 'EFS_FAULT_X=1', 'EFS_X=1'):
+        assert judge([f'{var} {two}'], form, cc=cl)['status'] == 'failed', var
+        assert judge([two], form, cc=cl.replace('PASS ', f'PASS env {var} '))['status'] == 'failed', var
+        assert judge([f'{var} {two}'], form, cc=cl.replace('PASS ', f'PASS env {var} '))['status'] == 'passed', var
+    assert judge(['EFS_TRANSPORT=tcp ' + lst], form)['status'] == 'failed'   # the list's line has no transport
+    rows = [part(root, 'p1', form.format(1), 0, f'COUNT p1-notrun: TMPDIR=/a {two}\n'),
+            part(root, 'p1c', 'passed', 0, files={'p1c-summary.txt': cl.replace('PASS ', 'PASS TMPDIR=/b ')})]
+    said = []
+    assert c.cover(rows, notes=said)[0]['status'] == 'passed' and said and 'TMPDIR=/b' in said[0], said
+    assert judge([f'/usr/bin/python3 tests/test_two.py'], form, cc=cl)['status'] == 'passed'
     gate_rules(root)
 
 def whole(root, **change):

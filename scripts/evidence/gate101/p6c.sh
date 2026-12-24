@@ -4,8 +4,9 @@
 # --small: one run of the same test (the 30-run group is the full form).
 . "$(dirname "$0")/common.sh"
 body() {
-    gate_faults
+    gate_faults || return 1
     make -j16 EFS_FAULTS=1 -C "$T" all efsd efs-fuse efs-mgmt tests/faults/efsd tests/faults/fullwait-client > $D/build.log 2>&1 || return 1
+    gate_hooks faults $T/efs-fuse $T/efsd $T/tests/faults/efsd || return 1
     export K106_TRUNC=1 K106_QUOTA=16G
     if [ "$SMALL" = 1 ]; then
         ( cd "$T" && python3 tests/test_k106_halt_fsync_live.py ) > $D/k106-small.out 2>&1

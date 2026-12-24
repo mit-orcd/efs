@@ -1,19 +1,18 @@
 #!/bin/bash
 # Part 7 of the 1.0.1 gate: the cells of the 1.0.1 rows. Every command, floor and host is in part7-rows.tsv; a line
 # passes by p7_judge.py on its own output, never by its exit code.
-#   p7.sh LETTER COMMIT [--small]     LETTER a..d runs the lines of p7a..p7d; e is K508, which needs the VM.
+#   p7.sh LETTER COMMIT [HOST] [--small]  LETTER a..d runs the lines of p7a..p7d; e is K508 on the VM efs4 (p7e.sh).
 #   P7_LINES="k398 k484" p7.sh ...    only those lines (a trial). The others are NOTRUN and the part does not pass.
 . "$(dirname "$0")/common.sh"
 L=${1:?usage: p7.sh a|b|c|d|e COMMIT}; shift
 case $L in a) H=fcstor005; A=performance; M=40;; b) H=fstor007; A=performance; M=60;; c) H=fcstor004; A=cluster; M=20;; d) H=fcstor006; A=cluster; M=20;;
-    e)  # no runner until efs4 is up; a result directory all the same, so the collector shows the line and its reason
-        c=$(git -C "$GATE_ROOT" rev-parse --short=12 "${1:?commit}^{commit}") || gate_fail "no commit $1"
-        d=$(mktemp -d -t gate101-p7e); echo "gate101 p7e tests commit $c ($(date +%H:%M)) host efs4" > $d/log.txt
-        echo "RESULT p7e $c NOTRUN needs the VM efs4 (K508): ask the tracker; the runner is not written (rc 3, $(date +%H:%M))" | tee $d/result.txt; echo "result dir $d"; exit 3;;
+    e) exec bash "$(dirname "$0")/p7e.sh" "$@";;   # K508, on the VM efs4
     *) gate_fail "unknown part letter $L";; esac
+# HOST: the second argument, as in p1.sh; the default is the host the part was measured on
+case "${2:-}" in ""|--small) ;; *) H=$2; set -- "$1" "${@:3}";; esac
 body() {
     local tbl=$T/scripts/evidence/gate101/part7-rows.tsv src=$HOME/orcd/scratch/efs/efs-src.git bad=0 skip=0
-    local row status where cmd line part tree mins rest dir ld rc why j full
+    local row status where cmd line part tree mins rest dir ld rc why j full checked=" "
     mk() {  # mk DIR COMMIT MAKE-ARGS...: a tree of its own, built unless there are no arguments
         local d=$1 c=$2; shift 2
         mkdir -p $d && git -C $src archive $c | tar -x -C $d || return 1
@@ -26,10 +25,20 @@ body() {
         if [ -n "@LINES@" ] && [[ " @LINES@ " != *" $line "* ]]; then echo "LINE $line NOTRUN: not asked in this run"; skip=1; continue; fi
         case $tree in
             plain|base) dir=$D/plain; [ -x $dir/efsd ] || mk $dir $full all efsd efs-fuse efs-mgmt tests/faults/efsd;;
-            fault) dir=$D/fault; [ -x $dir/efsd ] || mk $dir $full EFS_FAULTS=1 all efsd efs-fuse efs-mgmt tests/faults/efsd fault-gate-bins;;
+            fault) dir=$D/fault; [ -x $dir/efsd ] || mk $dir $full fault-gate-bins;;
             copy)  dir=$D/copy-$line; mk $dir $full;;
         esac && { [ $tree != base ] || [ -x $D/base/tests/faults/efsd ] || mk $D/base d6c2a095ec2a all tests/faults/efsd; } \
             || { echo "LINE $line failed: build (see $dir.build.log)"; bad=1; continue; }
+        # what a line of this tree starts, checked once per tree; a mismatch stops the part
+        case "$checked" in *" $tree "*) ;; *)
+            case $tree in
+                plain|base) gate_hooks plain $dir/efs-fuse $dir/efsd && gate_hooks faults $dir/tests/faults/efsd || return 1
+                    [ $tree != base ] || gate_hooks faults $D/base/tests/faults/efsd || return 1;;
+                fault) gate_hooks faults $dir/efs-fuse $dir/efsd $dir/tests/faults/efsd || return 1;;
+            esac
+            [ $tree = copy ] || checked="$checked$tree ";;
+        esac
+        [ $tree != copy ] || echo "HOOKS not checked for $line: its command builds its own tree"
         ld=$STORE/$line; mkdir -p $ld/t
         cmd=${cmd//\{SRC\}/$dir}; cmd=${cmd//\{BASE\}/$D\/base}; cmd=${cmd//\{D\}/$ld}
         cmd=${cmd//\{C\}/$full}; cmd=${cmd//\{RUNID\}/$RUNID}
