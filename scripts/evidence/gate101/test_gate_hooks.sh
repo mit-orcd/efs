@@ -32,4 +32,16 @@ P='BUILD p7a h efsd aa id=111111111111 tree=plain'; B='BUILD p7a h efsd bb id=d6
 cb 0 "$P\n$B" "plain and base"; cb 1 "$B" "base only"; cb 1 "$P\nBUILD p7a h efsd cc id=222222222222 tree=faults" "another id"
 cb 1 "$P\nBUILD-MISMATCH p7a efsd does not carry d6c2a095ec2a tree=base" "base mismatch"
 rm -f $R
+# common.sh: the run script a part sends to its host holds every function the part script defines, or the host answers
+# "command not found" (6e, arm_run)
+G=$(cd "$(dirname "$0")" && pwd); W=$(mktemp -d) || exit 1; mkdir $W/api
+echo '[{"name": "h", "store_root": "/tmp/s/<run>", "mount_root": "/tmp/m/<run>"}]' > $W/api/host; echo 'exit 0' > $W/ok
+printf '#!/bin/sh\necho 1111111111111111111111111111111111111111\n' > $W/git; chmod +x $W/git   # the hosts' trees have no .git
+for p in $(grep -l '^gate_main p' $G/p*.sh | grep -v '/p7.sh$'); do
+    PATH=$W:$PATH GATE_COORD=$W GATE_RELEASE= GATE_HOST=h GATE_TRACKER=file://$W GATE_SEND=$W/ok GATE_CHECKOUT=$W/ok GATE_DRY=$W/run CLAUDE_CODE_HOST_SESSION_ID=x \
+        bash $p HEAD > $W/out 2>&1 && bash -n $W/run || { echo "FAIL no run script from $p: $(tail -2 $W/out)"; bad=1; continue; }
+    for f in $(sed -n 's/^\([a-z_0-9]*\)() .*/\1/p' $p); do grep -q "^$f ()" $W/run || { echo "FAIL $p: $f is not in the run script"; bad=1; }; done
+    rm -f $W/run
+done
+rm -f $W/api/host $W/ok $W/git $W/out; rmdir $W/api $W
 [ $bad = 0 ] && echo "test_gate_hooks PASS"; exit $bad
