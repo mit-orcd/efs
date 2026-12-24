@@ -10493,7 +10493,8 @@ static void host_silent_log(struct efs_raft_host *h, int i)
                 continue;
             *was[k] ^= bit;
             int image = k == 1 && now[k] && pp.image >= 2;
-            fprintf(stderr, "raft-host: group %u: voter node %d%s %s\n", h->g[i].group, p + 1, image ? ":" : "",
+            /* queued for the log reporter, never written here: host_pump holds h->mu, stderr may be a full pipe */
+            efs_telemetry_log(0, "raft-host: group %u: voter node %d%s %s\n", h->g[i].group, p + 1, image ? ":" : "",
                     image ? image_msg[pp.image - 2] : msg[k][now[k]]);
         }
     }
