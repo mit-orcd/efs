@@ -1,14 +1,14 @@
 #!/bin/bash
-# K475 take-over on distinct hosts with hardware RDMA, on the standing cluster orcd-medium1 (1.0.1 gate, part 9).
+# K475 take-over on distinct hosts with hardware RDMA (1.0.1 gate, part 9).
 #   SESSION=<session id> scripts/evidence/k475/takeover.sh COMMIT          run it (about 30 min with the builds)
 #   scripts/evidence/k475/takeover.sh COMMIT --dry                         no host, no tracker: every step stubbed
 #
-# Members fcstor007, fcstor008, fcstor009, port 18200, one store each at /data1/14/m1; mount on fstor007. The cluster
-# definition, its guards and the remote functions are scripts/standing_cluster.sh's (--lib).
-# WIPES, and nothing else: fcstor007:/data1/14/m1, fcstor008:/data1/14/m1, fcstor009:/data1/14/m1 (user's rule, Dec 19).
-# Members run tests/faults/efsd of COMMIT (the fault build: the hang needs EFS_FAULT_RECV_PERSIST_FILE); efs-fuse and
-# efs-mgmt are plain. Stops what it started, releases its holds; trees and bin dirs stay and are listed at the end.
-# Exit: 0 passed, 1 failed, 3 NOTRUN.
+# A cluster of its own, no standing cluster and nothing wiped: one member on each of three server hosts, store
+# /data1/$SLOT/<run>/store, port 18620; the mount on a fourth host. The remote functions are
+# scripts/standing_cluster.sh's (--lib). env: TAKEOVER_MEMBERS, TAKEOVER_MOUNT, TAKEOVER_SLOT (not 14, and a slot
+# with no m1 or m2). Members run tests/faults/efsd of COMMIT (the fault build: the hang needs
+# EFS_FAULT_RECV_PERSIST_FILE); efs-fuse and efs-mgmt are plain. Stops what it started and releases its holds; the
+# run directories, trees and bin dirs stay and are listed at the end. Exit: 0 passed, 1 failed, 3 NOTRUN.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
@@ -22,6 +22,7 @@ SEND=$COORD/send-src.sh
 OUT=${TAKEOVER_OUT:-$(mktemp -d "${TMPDIR:-/tmp}/k475-takeover.XXXXXX")}
 RUNID=$(date +%Y%m%d-%H%M%S)
 TAG=$C12-takeover-$RUNID
+SESSION=${SESSION:-${CLAUDE_CODE_HOST_SESSION_ID:-}}
 if [ "$DRY" = --dry ]; then
   SESSION=dry; STATE=$OUT/state; SEND=true; CHECKOUT=true
   ORCD=$OUT/orcd-stub; DRYLOG=$OUT/remote-scripts.sh; : > "$DRYLOG"
@@ -45,14 +46,9 @@ STUB
     case "$*" in
       *api/host\?name=fstor007*) echo '[{"tcp_addr":"10.1.4.127","rdma_dev":"mlx5_0","bin_dir":"/data1/efs/bin/<commit>","mount_root":"/data1/efs/mounts/<run>","log_dir":"/data1/efs/logs/<commit>/<run>","source_dir":"/data1/efs/src/<commit>"}]' ;;
       *api/host\?name=*) echo '[{"tcp_addr":"10.1.223.61","rdma_dev":"mlx5_2","bin_dir":"/tmp/efs/bin/<commit>","log_dir":"/tmp/efs/logs/<commit>/<run>","source_dir":"~/efs/src/<commit>"}]' ;;
-      *api/cluster\?name=*) echo '[{"state":"down"}]' ;;
-      *api/session_use*) echo '[]' ;;
-      *-X\ PATCH*) echo 200 ;;
-      *) printf '{}\nHTTP 200' ;;
+      *) echo '{}' ;;
     esac
   }
-  tracker_state() { cat "$OUT/tracker-state" 2>/dev/null || echo down; }
-  tracker_patch() { case "$1" in *'"up"'*) echo up > "$OUT/tracker-state" ;; *) echo down > "$OUT/tracker-state" ;; esac; }
   sleep() { :; }
   /usr/bin/python3 - "$OUT/canned.json" <<'PY'
 import json, sys
@@ -71,27 +67,21 @@ PY
 fi
 [ -n "${SESSION:-}" ] || die "SESSION is not set: the session id that takes the holds"
 
-conf medium1
-[ "$TRANSPORT" = rdma ] || die "medium1 is not rdma any more"
+SLOT=${TAKEOVER_SLOT:-12}
+[[ $SLOT =~ ^(0[1-9]|1[0-3])$ ]] || die "slot $SLOT: 01 to 13"
+CL=k475-$RUNID; RUN=$CL; TRANSPORT=rdma
+M_HOST=(${TAKEOVER_MEMBERS:-fcstor008 fcstor009 fcstor010})
+M_PORT=(18620 18620 18620); RANGE_LO=18620; RANGE_HI=18629; ports_ok || die "ports"
+M_STORE=(/data1/$SLOT/$CL/store /data1/$SLOT/$CL/store /data1/$SLOT/$CL/store)
+CLIENT=${TAKEOVER_MOUNT:-fcstor006}; MOUNT_NAMES=$CL
+QUOTA_GIB=20; NEIGHBOURS_OK=0; WIPE_RE=""; WIPE_HOSTS=""
+[ "${#M_HOST[@]}" = 3 ] && [ "$(printf '%s\n' "${M_HOST[@]}" "$CLIENT" | sort -u | grep -c .)" = 4 ] \
+  || die "three member hosts and a fourth for the mount"
 RSHARE="\$HOME/orcd/scratch/efs/k475-takeover/$TAG"   # on the shared home: the hold files and the result
 MNT=$(mounts_of "$CLIENT" | awk '{print $1}')
 FBIN_LINE='BIN="$BIN-takeover"'                       # our own bin dir: fault efsd on members
 
-lock
-
-# 1. the tracker: nobody else uses this cluster, and it is down
-[ "$(tracker_state)" = down ] || die "$TRACKER_NAME is not down: somebody uses it"
-curl -s "$TRACKER/api/session_use" | python3 -c '
-import json,sys
-me, cl, hosts = sys.argv[1], sys.argv[2], sys.argv[3].split()
-rows = [r for r in json.load(sys.stdin) if not r.get("ended_at") and r.get("session_id") != me]
-for r in rows:
-    if r.get("cluster_name") == cl or r.get("host_name") in hosts:
-        print("open hold: %s %s %s %s" % (r.get("host_name"), r.get("session_id"), r.get("activity"), r.get("purpose")))
-sys.exit(1 if any(r.get("cluster_name") == cl for r in rows) else 0)' "$SESSION" "$TRACKER_NAME" "${M_HOST[*]} $CLIENT" \
-  || die "another session holds $TRACKER_NAME"
-
-HELD=0; UP=0; CLEANED=0
+HELD=""; UP=0; CLEANED=0
 cleanup() {
   [ "$CLEANED" = 0 ] || return 0; CLEANED=1
   if [ "$UP" = 1 ]; then
@@ -100,7 +90,7 @@ cleanup() {
 # STEP:stop-client
 $FBIN_LINE
 screen -S "k475-takeover-$RUNID" -X quit >/dev/null 2>&1; sleep 2   # our own poller and writer, if still running
-for f in $RSHARE/hold-fcstor00?; do [ -f "\$f" ] && : > "\$f"; done
+for f in $RSHARE/hold-*; do case "\$f" in *.entered) ;; *) [ -f "\$f" ] && : > "\$f" ;; esac; done
 mnt_down "\$MNTP"
 BODY
     mnt=$?
@@ -116,21 +106,28 @@ BODY
       done
     else stuck=1; fi
     set -e
-    [ "$stuck" = 0 ] && set_state down || echo "standing: something did not stop (not forced); tracker row stays up, holds kept"
-    [ "$stuck" = 0 ] || return 0
+    [ "$stuck" = 0 ] || { echo "something did not stop (not forced): holds kept"; return 0; }
   fi
-  [ "$HELD" = 1 ] && release_holds
-  rm -f "$L/pid"; rmdir "$L" 2>/dev/null || true
+  for H in $HELD; do
+    curl -s -H 'Content-Type: application/json' -d "{\"session_id\":\"$SESSION\",\"host\":\"$H\"}" "$TRACKER/api/release"; echo
+  done
 }
 trap cleanup EXIT
 
-hold_cluster "K475 take-over $C12"; HELD=1
-"$CHECKOUT" "$SESSION" "K475 take-over" "client for $TRACKER_NAME, K475 take-over $C12" "$CLIENT" cluster >/dev/null || die "client hold refused on $CLIENT"
+for H in "${M_HOST[@]}" "$CLIENT"; do   # every hold first: nothing touches a host before all four are granted
+  "$CHECKOUT" "$SESSION" "K475 take-over" "gate part 9, K475 take-over $C12" "$H" cluster >/dev/null || die "hold refused on $H"
+  HELD="$HELD $H"
+done
 pre_client
 i=0
 while [ "$i" -lt 3 ]; do
   H=${M_HOST[$i]}
-  # standing's pre_member: host name, port free, no member running, only the allowed store path, space
+  rscript "$H" "CL=$CL" "SLOT=$SLOT" <<'BODY' || die "slot refused on $H"
+# STEP:slot
+findmnt -n "/data1/$SLOT" >/dev/null || { echo "/data1/$SLOT is not mounted"; exit 5; }
+[ ! -e "/data1/$SLOT/m1" ] && [ ! -e "/data1/$SLOT/m2" ] || { echo "/data1/$SLOT holds a standing store"; exit 7; }
+BODY
+  # standing's pre_member: host name, port free, a new store, space
   (pre_member "$i") >"$OUT/pre-$H.log" 2>&1 || { cat "$OUT/pre-$H.log"; exit 3; }
   i=$((i+1))
 done
@@ -158,27 +155,17 @@ cd "\$BIN" && ./efsd --version | grep -F \$C && ./efs-fuse --version | grep -F \
 BODY
 done
 
-# 3. empty stores, then the cluster: init, three members, format, mount
+# 3. new stores, then the cluster: init, three members, format, mount
 for i in 0 1 2; do
-  H=${M_HOST[$i]}; S=${M_STORE[$i]}
-  wipe_ok "$H" "$S" || die "$H:$S is not an allowed store"
-  rscript "$H" "CL=$CL" "STORE=$S" "WIPE_RE=$WIPE_RE" "EXPECT_HOST=$H" "PORT=${M_PORT[$i]}" <<BODY || die "wipe refused on $H"
-# STEP:wipe
-[ "\$(hostname -s)" = "\$EXPECT_HOST" ] || { echo "refuse: host is \$(hostname -s)"; exit 5; }
-if [ -e "\$STORE" ]; then
-  [[ "\$STORE" =~ \$WIPE_RE ]] || { echo "refuse to wipe \$STORE"; exit 7; }
-  ss -ltn | awk '{print \$4}' | grep -q ":\$PORT\\\$" && { echo "refuse: port \$PORT busy"; exit 3; }
-  [ -z "\$(find /proc -maxdepth 3 -path '/proc/[0-9]*/fd/*' -lname "\$STORE/*" 2>/dev/null | head -n 1)" ] || { echo "refuse: files open under \$STORE"; exit 12; }
-  [ -x "\$HOME/bin/edelete" ] || { echo "refuse: no ~/bin/edelete"; exit 8; }
-  echo "removing \$STORE"; "\$HOME/bin/edelete" --force --delete "\$STORE" || exit 9
-fi
+  H=${M_HOST[$i]}
+  rscript "$H" "CL=$CL" "STORE=${M_STORE[$i]}" <<BODY || die "store refused on $H"
+# STEP:store
+[ ! -e "\$STORE" ] || { echo "store \$STORE exists"; exit 7; }
 mkdir -p "\$STORE" $RSHARE && echo "store ready: \$STORE"
 BODY
 done
-# the stores now belong to this run's commit: standing's "start" must not run an older deploy's binaries on them
-rm -f "$STATE/$CL.commit"; tracker_patch "{\"build_commit\": \"$C12\"}" || die "tracker row not updated"
 set_hosts
-UP=1; set_state up
+UP=1
 rscript "${M_HOST[0]}" "CL=$CL" "ADDR=$(host_field "${M_HOST[0]}" tcp_addr)" "PORT=${M_PORT[0]}" "STORE=${M_STORE[0]}" <<BODY || die "init refused"
 # STEP:init
 $FBIN_LINE
@@ -293,8 +280,9 @@ json.dump({'member_hosts': hosts.split(), 'client_host': client, 'efsd_pid': int
            'log_again': int(again), 'proofs': [l for l in proofs.splitlines() if l]}, open(o, 'w'))
 PY
 cleanup
-echo "medium1 now holds a cluster of $C12: redeploy it before any other use"
-echo "commit $C; cluster $TRACKER_NAME; result and extra: $OUT"
-echo "kept on the hosts: ~/orcd/scratch/efs/$C12-takeover-<host>, ~/orcd/scratch/efs/k475-takeover/$TAG, <bin_dir>-takeover, the three stores"
+echo "commit $C; run $CL; result and extra: $OUT"
+echo "kept on the hosts: ~/orcd/scratch/efs/$C12-takeover-<host>, ~/orcd/scratch/efs/k475-takeover/$TAG, <bin_dir>-takeover, /data1/$SLOT/$CL on the three members"
 rc=0; python3 "$HERE/takeover_cell.py" judge "$OUT/result.json" "$OUT/extra.json" || rc=$?
+case $rc in 0) v=passed ;; 3) v=NOTRUN ;; *) v=failed ;; esac
+echo "RESULT p9 $C12 $v (run $CL)"
 exit $rc

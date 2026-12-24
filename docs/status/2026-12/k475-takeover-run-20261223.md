@@ -1,10 +1,8 @@
 # K475: the take-over on distinct hosts with hardware RDMA (1.0.1 gate, part 9), prepared
 
-This is read as K475's own case, the drive that hangs. The same word is also used for 1.0.1 taking over 1.0's stores
-(`scripts/evidence/compat101/gate.sh 9`, [the compatibility page](compat-1.0-to-1.0.1-20261223.md)); this page is not that.
-
 **NOTRUN.** Script and judge only; no host was held or touched. Item: [K475](../k/K475.md). The user's word for running
-part 9 over RDMA is recorded in the gate table of [the freeze page](alpha-1.0.1-freeze-20261223.md).
+part 9 over RDMA is recorded in the gate table of [the freeze page](alpha-1.0.1-freeze-20261223.md). Part 9 is this
+cell; the 1.0 store take-over (`compat101/gate.sh 9`) is part 8b and another session's.
 
 ```bash
 SESSION=<session id> scripts/evidence/k475/takeover.sh <commit>     # the head that becomes 1.0.1
@@ -12,20 +10,20 @@ scripts/evidence/k475/takeover.sh <commit> --dry                    # no host, n
 /usr/bin/python3 scripts/evidence/k475/takeover_cell.py selfcheck
 ```
 
-## Which cluster
+## Hosts, stores and ports
 
-`orcd-medium1`, as `scripts/standing_cluster.sh` defines it (the script loads that file with `--lib`):
+No standing cluster, no tracker cluster row, nothing wiped or removed.
 
-| | |
-| --- | --- |
-| members | fcstor007, fcstor008, fcstor009, one each, port 18200 (range 18200 to 18209), RDMA `mlx5_2` |
-| stores | `/data1/14/m1` on each: **all three are wiped**, and nothing else is (user's rule of Dec 19) |
-| mount | fstor007, `/data1/efs/mounts/medium1`, RDMA `mlx5_0` |
+| | default | env |
+| --- | --- | --- |
+| members | fcstor008, fcstor009, fcstor010 (server only), RDMA `mlx5_2`, one each | `TAKEOVER_MEMBERS` |
+| mount | fcstor006, `/tmp/efs/mounts/<run>`, RDMA `mlx5_2` | `TAKEOVER_MOUNT` |
+| stores | `/data1/12/<run>/store` on each member; slot 01 to 13, refused when it holds `m1` or `m2` | `TAKEOVER_SLOT` |
+| port | 18620 on each member | — |
 
-- The tracker row of `orcd-medium1` says 4 nodes; the definition has 3 members (fcstor010 is not used).
-- `orcd-medium2` is not usable for this: it is TCP, and the tracker has fcstor013 as down.
-- Before anything: the tracker row must read `down`, no other session may hold the cluster, the cluster hold is taken,
-  and standing's own checks refuse a busy port, a running member or a store other than the allowed path.
+The run takes a `cluster` hold on all four hosts before touching any and releases them at the end. It refuses a slot
+that is not mounted, a busy port, an existing store and under 70 GiB free. The run directories stay until the tech lead
+removes them.
 
 ## How the drive hangs, without root
 
@@ -36,10 +34,6 @@ answer on. **Limit:** this is a fault build and a held thread, not a drive whose
 substitute: it gives a member that is DOWN, which is another case.
 
 The hold goes to a member that leads no group. The poller runs in a screen on fstor007, so every time is one clock.
-
-**After the run** `/data1/14/m1` on the three members holds this run's cluster. The script stops it, sets the
-tracker's `build_commit` to its commit and removes standing's record of the last deploy, so `medium1 start` refuses
-until a new `deploy`.
 
 ## What counts as pass
 
@@ -62,3 +56,5 @@ seed, the slow image import and install.
 moves, a wrong pid, a proof line missing, one host twice, a write error, a missing return line; and the polling code with
 `efs-mgmt` stubbed) and `--dry` (every step of the driver with the hosts and the tracker stubbed, each remote script
 syntax-checked). Neither runs a remote script's commands: the first real run is their first execution.
+
+The first real run is a trial on the devel of that day, when the hosts are free; the run that counts is on the final head.
