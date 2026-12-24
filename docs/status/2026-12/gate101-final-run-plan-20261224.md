@@ -12,9 +12,9 @@ fstor007.
 |---|---|
 | part 6b: passed whole at `e8898b7b5c` (13:31, `p6b/115007`, 100 minutes; started with `GATE_HOST=fcstor006`) | done; its line repeats at `H` |
 | 7c and part 5 at the head | both have a whole trial at `177b41f64a` (below); the final run repeats them at `H` |
-| part 9 has no whole trial of a landed script (its 05:59 pass was built from the unmerged `ea3e51233f`) | its repair landed at `40bb0c416065`; one whole run by the plain `p9.sh` at the `claude/gate101-8b-servers` head (`82ff6a06fe64`), after 6b |
+| parts 8, 8b, 9: passed whole and plain at `82ff6a06fe` (13:55, 14:03, 13:37; table below) | done; they land with `claude/gate101-8b-servers` |
 | part 7b: passed whole at `9a7c37b3e9` (13:50, `p7b/134558`, fcstor003 alone); 7d and 7f passed whole at `656a9a2849` | done |
-| 1b, 8b, 10a: whole trial owed (table below; 1c ran at `656a9a2849`; part 1's AVX-512 row passed, `p1/130819`) | 1b's run on node9901 is void (drive reserve); its repeat runs on fstor007 at `b79b111ba6` (`p1b.sh`, plain); 8, 8b, 9 and 10a after 6b, on fcstor006 |
+| 1b, 10a: whole trial owed (table below) | 1b runs on fstor007 at `b79b111ba6` (node9901 run void: drive reserve); 10a runs on fcstor005 at `3bb04d3209` (`p10a/140442`) |
 | the K475 print stall | the user's answer; a `src` change would move the head, and then 6a to 6e, 7c, 4 and 5 run once more |
 
 ## Newest whole trial per part
@@ -46,9 +46,9 @@ characters; 7e is on efs4 under `/data1/efs/runs/`). `†`: the trial is named *
 | 7d | `656a9a2849` | fcstor005 | fcstor005 | `p7d/123804` | passed 13:10 | 8 lines, all passed (`k475` 12 of 12 reached, `k520-waiters` 42 of 42) |
 | 7e † | `ec738a6110` | efs4 | efs4 | `gp7e-ec738a-105250` | passed 10:56 | `k508 passed: reached 2 of 2, passed 2 of 2`; `stop` reached in 4 of 10 tries, `delete` in 3 of 10, wrong 0 |
 | 7f | `656a9a2849` | node9900 | node9900 | `p7f/123757` | passed 13:08 | line `k465-pairs` reached 10 of 10, passed 5 of 5 |
-| 8 | `2360246108` | fcstor004 | fcstor006 | `p8/g101p8-23602461-050933` | passed 05:27 | `p8: steps asked 11, passed 11` |
-| 8b | `9802662a07` | fcstor004 | fcstor006 | `p9/g101p9-9802662a-043531` | passed 04:42 | `p8b: steps asked 5, passed 5` |
-| 9 | `f6af3d6335` | fcstor005 | fcstor006 | `p9/k475-20261224-055209` | passed 05:59 | `K475 take-over: PASS (9 of 9 arms passed)` |
+| 8 | `82ff6a06fe` | fcstor006 | fcstor006 | `p8/g101p8-82ff6a06-133814` | passed 13:55 | `COUNT p8: steps asked 11, passed 11`; the three 1.0 sums OK |
+| 8b | `82ff6a06fe` | fcstor006 | fcstor006 | `p9/g101p9-82ff6a06-135606` | passed 14:03 | `COUNT p8b: steps asked 5, passed 5`; the three 1.0 sums OK |
+| 9 | `82ff6a06fe` | fcstor006 | fcstor006 | `p9/k475-20261224-133142` | passed 13:37 | `K475 take-over: PASS (9 of 9 arms passed)`; mount and members defaulted |
 | 10a | `f6af3d6335` | fcstor005 | fcstor005 | `p10a/054832` | passed 06:22 | `p10: 41 items, PASS 41, FAIL 0, NOTRUN 0` |
 
 **Which parts are owed because of their host** is in "Final-run hosts" below; "Host in the final run" follows it.
@@ -136,9 +136,9 @@ builds it.
 | 6d | `68decf2c21` 12:25 | `177b41f64a` 11:45 (launched with `p6d.sh` of `b251880880`) | OLDER: `Makefile`, `common.sh`, `p6d.sh`. Can alter: none | no | only on its own new run directory | yes, as every run does |
 | 7a, 7c, 7e | `68decf2c21` 12:25 | `ec738a6110` 10:51, `177b41f64a` 11:26, `ec738a6110` 10:52 | 7a, 7e: OLDER: `Makefile`, `common.sh`, `p7e.sh`. 7c: OLDER: `Makefile`, `common.sh`. Can alter: none (`p7e.sh`: a release run's refusal only; 7a does not run it) | no | 7a, 7c: only on the run directory. 7e: `p7e.sh` copies the source to `/data1/efs/src/<commit>-k508plain` only if absent and builds in it | 7a, 7c: yes. 7e: yes, built fresh (290 compile lines) |
 | 7b | `68decf2c21` 12:25 | `9a7c37b3e9` 13:45 | the trial is at devel's head `9a7c37b3e9` | no (`p7b/134558`) | 7b, 7d: only on the run directory. 7f: `pair_load.sh` extracts `t-<sha>` under a shared `pairload/` only if absent; `build_arm.sh` runs `make libfuse` and `make` in it | 7b, 7d: yes. 7f: libfuse installed and both trees compiled whole (344 and 310 lines); the 1.0 tree's extraction was skipped (earlier runs had made it) |
-| 8 | `2360246108` 05:07 | `2360246108` 05:09 | newer | no | the 1.0 tree is a fixed, already built directory that `gate.sh` never builds | reused (binaries of Dec 23 16:15), as every run will |
-| 8b | `2360246108` 05:07 | `9802662a07` 04:35 | OLDER: `compat101/cell.py`. Can alter: `compat101/cell.py` (which server the status check wants DOWN) | **owed** | as part 8 | reused, as every run will |
-| 9 | `9f4ead0934` 04:23 | `f6af3d6335` 05:52 | newer by files, but the build check cannot pass on a fresh build (`takeover.sh` exports the 40-character id and greps the 12-character one) | **owed**: no whole trial of a landed script, the 05:59 pass ran an unmerged fix (`ea3e51233f`); the repair landed at `40bb0c416065` and runs once more by the plain command at the `claude/gate101-8b-servers` head | `takeover.sh` builds only if `$BIN/built` is missing (per host and commit) | built fresh: the four trees' `build.log` are of 05:53 to 05:55, after the 05:52 start |
+| 8 | `2360246108` 05:07 | `82ff6a06fe` (13:55) | the trial is at the `claude/gate101-8b-servers` head | no (`p8/g101p8-82ff6a06-133814`) | the 1.0 tree is a fixed, already built directory that `gate.sh` never builds | reused (binaries of Dec 23 16:15), as every run will |
+| 8b | `2360246108` 05:07 | `82ff6a06fe` (14:03) | the trial is at the `claude/gate101-8b-servers` head | no (`p9/g101p9-82ff6a06-135606`) | as part 8 | reused, as every run will |
+| 9 | `9f4ead0934` 04:23 | `82ff6a06fe` (13:37) | the trial is at the `claude/gate101-8b-servers` head | no (`p9/k475-20261224-133142`) | `takeover.sh` builds only if `$BIN/built` is missing (per host and commit) | built fresh: the four trees' `build.log` are of 05:53 to 05:55, after the 05:52 start |
 | 10a | `68decf2c21` 12:25 | `f6af3d6335` 05:48 | OLDER: `Makefile`, `common.sh`, `qualify.py`, `k33_daemons.py`, `test_k398_reformat.py`, `test_k484_mount_full.py`. Can alter: `k33_daemons.py`, `test_k398_reformat.py`, `test_k484_mount_full.py`, `qualify.py` | **owed** | only on its own new run directory | yes, as every run does |
 
 These trials exercise each part's scripts and tests as they now are, so that the final run is no part's first run of its
@@ -200,6 +200,20 @@ Recording it is an after-the-cut item, with the typed line.
 them (`git grep setattr-stale` over `scripts`, `tests`, `src` and the `Makefile` finds nothing outside that directory).
 Static unit tests that scan `scripts/` or the K pages do read them; those run in part 1, at the final head.
 
+**The rest of Dec 24 (fable's ruling).** Until `H`, devel moves only by `docs/` and by scripts no part runs; each landing
+names the scanning units run on its merge. `H` then differs from the trials' heads by a known list, and the final run's
+part 1 is the first whole pass over it. Part 1 is not owed again for that list; one static pass stands for it.
+
+**Static pass at `3bb04d3209`** (fcstor005, 10a's host, Python 3.9.25, 14:06 to 14:07, shared hold, no daemon, no mount):
+rc 0 each for `tests/test_` `candidate_run`, `cli_docs`, `declaration_gate_handler`, `env_inventory`, `gate101_scripts`,
+`k_register`, `live_protocol_version`, `live_ticketed_put`, `make_test_recipe`, `status_index_bounds`, `tests_for`,
+`tmpdir_hygiene` (`.py`), and for `make docs-check`. **How the list was found:** every `tests/test_*.py` and
+`tests/faults/test_*.py` (1015 files) was searched for `listdir`, `iterdir`, `scandir`, `glob`, `rglob`, `walk`,
+`git ls-files`, `ls-tree`, `find` and the names of the doc checkers, keeping those that also name `scripts` or `docs`, plus
+the units that run an enumerating script under `scripts/`; the hits were read and those that only list their own
+temporary or mount directories dropped. Not run: `test_code_graph.py` (developer-only, needs graphify, not in
+`make test`) and `test_env_removed.py` (starts `efsd` and `efs-fuse`). The `Makefile` has no static group by name.
+
 ## How each part runs in the final run
 
 Commands are under `scripts/evidence/gate101/`, each with `GATE_RELEASE=H` and the session's own id; on fcstor hosts
@@ -245,8 +259,7 @@ Before any part starts: every branch or sha a row of `part7-rows.tsv` names is i
 1. The final run's part 1 on fcstor004 runs the 12-line-longer unit in `tests/test_gate101_scripts.py` for the first
    time on that host. It is green on the Mac and has no host dependence; fable accepts it as a known first, with no second
    fcstor004 trial. Part 1 on fstor007 at devel's head runs it.
-2. Part 9's plain run, on its default mount fcstor006, is the first on that mount host (its earlier whole pass had the
-   mount on fcstor005). That is what the owed trial is for.
+2. (No longer a first: part 9's plain run on its default mount passed at 13:37.)
 3. At `H` the start check measures the cells' deeper TMPDIR for 6b (105 of 107 bytes), 5 (103) and 6a (107, margin 0)
    for the first time by the script itself: it came with `9fb4f6b8eb` (12:00), and those trials started earlier (6b 11:50,
    5 11:25, 6a 11:14; their commits have no `GATE_DEEPEST`). The figures are
@@ -356,9 +369,9 @@ marked as derived. After the cut: the gate records the typed line, variables inc
 | 7d | `GATE_SLOT=10 p7.sh d H fcstor005` | fcstor005 | `p7d/123804` | 77 (30) | 2% | shared | 32 | no |
 | 7e | `p7.sh e H` | efs4 | `gp7e-ec738a-105250` | 75 (32) | 37% (13 of 20 GB free, 13:27) | shared | 4 | no |
 | 7f | `p7.sh f H` | node9900 | `p7f/123757` | 81 (26) | 32% | alone | 31 | no |
-| 8 | `p8.sh H` | fcstor006 | **none yet**: after 6b | not computed; names unchanged | 6% at most | shared | 18 | **yes** |
-| 8b | `p8b.sh H` | fcstor006 | **none yet**: after 6b | not computed; names unchanged | 6% at most | shared | 7 | **yes** |
-| 9 | `p9.sh H` | fcstor006 | **none yet**: after 6b | not computed; names unchanged | 6% at most | shared | 5 | **yes** |
+| 8 | `p8.sh H` | fcstor006 | `p8/g101p8-82ff6a06-133814` | not computed; names unchanged | 6% at most | shared | 17 | no |
+| 8b | `p8b.sh H` | fcstor006 | `p9/g101p9-82ff6a06-135606` | not computed; names unchanged | 6% at most | shared | 7 | no |
+| 9 | `p9.sh H` | fcstor006 | `p9/k475-20261224-133142` | not computed; names unchanged | 6% at most | shared | 6 | no |
 | 10a | `GATE_SLOT=12 p10a.sh H fcstor005` | fcstor005 | `p10a/054832` | 75 (32) | 5% at most | shared | 34 | no |
 
 `H` in a line is the release commit. Socket bytes on node hosts are the fcstor figure plus 6 (note F). Room: `df` of
@@ -373,7 +386,7 @@ all InfiniBand.
 | fcstor003 | 7b (5), 7c (23) | 28 |
 | fcstor004 | 1, again (24) | 24 |
 | fcstor005 | 2 (16), 3 (30), 7d (32), 10a (34) | 112 |
-| fcstor006 | 6b (107), 9 (5), 8 (18), 8b (7), 7a (26) | 163 |
+| fcstor006 | 6b (107), 9 (6), 8 (17), 8b (7), 7a (26) | 163 |
 | efs4 | 7e (4) | 4 |
 
 **Branch A** (node9901 has room before `H`): the longest chain is **fcstor006, 163 minutes**; node9900 is 139.
