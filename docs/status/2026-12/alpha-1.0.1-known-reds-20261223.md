@@ -10,10 +10,11 @@ A red that is not on this page, or has a different text or cause, is new: stop a
 - The full ASan and TSan lists were not run on `cfae126f87`. The K465/K470 pair's two run on `200da8c1cf`, which is
   **not** the same `src`: it lacks K497 (`client_internal.h`, `inode_rpc.c`, `node_cache.c`). K497's gate ran the entries
   that read those files, by name, on the join. Pair, `200da8c1cf`: ASan 160 run, 0 failed; TSan 152 run, 150 pass,
-  `tsan_tsd_destructor` NOTRUN, `d4_progress` 1 report. Full lists on `cfae126f87` itself: **RUNNING** (fstor007).
+  `tsan_tsd_destructor` NOTRUN, `d4_progress` 1 report. Full lists on `cfae126f87` itself (fstor007): ASan 160 run, 0 failed; TSan **RUNNING**.
 - `tests/test_k518_lock_window.py` is in no sanitizer list and starts threads: run by hand under TSan on a copy of
   `cfae126f87` (fcstor006, x86_64), pass, 0 reports.
-- **No `test-long` run**, which is part of gate part 1 (`make test-all`).
+- `make test-long` on `cfae126f87`, node9900, 8 jobs (`scripts/make_test_summary.sh`, which runs each command of the
+  target and records every failure; no `(ignored)` lines): 310 commands, 3 failed, 8 NOTRUN, 1 over budget. Below.
 
 ## `make -i test`
 
@@ -32,15 +33,28 @@ No red on `cfae126f87`. Two stay listed because they are intermittent and nothin
 | `k106_accept_starved` (TSan) | `write()/fsync()/close() failed: (start s, call, duration s, errno)`: `fsync()` `EIO` after 6 to 38 s | the member is at its accept limit | [K106](../k/K106.md), [K387](../k/K387.md) | `devel` `fc7ac42ce0` 1 of 10; K474 head 1 red, then 0 of 3; K508 head 2 of 7, base 1 of 6; K497 head 0 of 11; K387 build 0 of 10 | **until K387** named known red. With K387 in: 10 of 10 or it blocks |
 | `d4_progress` (TSan) | `WARNING: ThreadSanitizer: data race`: read in `query_page_capture` against the atomic write in `host_query_thread` (thread `efsd-query`), one or two reports | server data race; no wrong result seen | [K513](../k/K513.md), 1.2, does not block | `devel` 1 of 1 once, 0 of 3 alternating; K508 head 1 of 4; 0 of 1 on a later `devel`-based full list; pair's full list 1 report | named if every report is this pair, one or two (no repeats needed); any other pair is new |
 
-## `test-long` (no run yet; from mounted sweeps of the K474 head and base)
+## `test-long` (run at `cfae126f87`, node9900; repeats alone beside `devel` `fc7ac42ce`)
 
 | Test | Exact text | Cause | Row | How often seen | Gate reader |
 | --- | --- | --- | --- | --- | --- |
-| `test_k211_turn_content.py` | assertion `('past', 'bad file', [...])`: wrong bytes in the appending mount's ranges | a `write()` beside another mount's append is not atomic | [K388](../k/K388.md), 1.2 (freeze page: a limit of 1.0 too) | head and base of the K474 sweep, 1 of 1 each | named known red |
-| `test_k249_close_slot_put.py` | `K249: NOTRUN (driver exit 77); not a pass` | needs a fault build | none (build) | every plain build | NOTRUN with this reason; passed on `EFS_FAULTS=1` trees |
-| `test_k252_mounted.py` | `K252 mounted: NOTRUN (plain build: efs-fuse has no EFS_FAULT_U1_PATCH_REFUSE hook; needs make EFS_FAULTS=1)` | the same | none (build) | every plain build | the same |
+| `test_k432_k425_mounted.py race 20` | `want one mounted and one refused: alive [], dead rc [1, 0]` (or `[0, 1]`) | not traced: of two mounts started after `umount`, neither stays | [K425](../k/K425.md), [K432](../k/K432.md), both FIXED; **no open row** | `cfae126f87` 3 of 7 runs, `devel` 1 of 3; rounds 5 to 9 | not new against `devel`; named, and it needs an owner |
+| `test_k211_turn_content.py` | `('past', 'bad file', ...)`: bytes of B short in the appended file, sometimes `A's bytes at N differ` | a `write()` beside another mount's append is not atomic | [K388](../k/K388.md), 1.2 (freeze page: a limit of 1.0 too) | 4 of 4 on `cfae126f87`, 3 of 3 on `devel` | named known red |
+| `test_k236_cross_mount.py --concurrent-shared-writes` | `PermissionError: [Errno 1] Operation not permitted` | host: node9900 has `ptrace_scope=2` | none (host) | 1 of 1 on node9900; passes on fstor007 | run it on a host with `ptrace_scope=0` |
 
-`test_k208_shrink_beside_fsync` and `test_k106_flock_guards`: not gate tests, run by hand. In that sweep the first
+Not run on node9900, then run where they can:
+
+| Line on node9900 | Reason | Result elsewhere |
+| --- | --- | --- |
+| `K252 mounted: NOTRUN (plain build: ...)`, `K249: NOTRUN (driver exit 77); not a pass` | need `EFS_FAULTS=1` | pass, fault tree on node9900 (K249 needs `EFS_GIT_ID` in an unpacked tree) |
+| `NOTRUN idle_requests: strace could not count: ...` | `ptrace_scope=2` | pass, fstor007 |
+| `NOTRUN: ... host refuses LeakSanitizer thread attachment` (`test_raft_ack_window.py`, `test_stage_evict_lru.py`) | `ptrace_scope=2` | pass, fstor007 |
+| `leak gate: real-memcheck fixtures NOTRUN (valgrind missing on this host)` | host package | pass, fstor007 |
+| `sanitizer gate: real fixtures NOTRUN for asan` | compiler cannot run it there | pass, fstor007 |
+| `SKIP tests/test_faults_env_ignored.py` (under the fault-build unit runner) | plain-build behaviour | it is run by the plain build |
+
+Over budget, not a failure: `test_k398_six_member.py` 22.4 s against 15 s.
+
+`test_k208_shrink_beside_fsync` and `test_k106_flock_guards`: not gate tests, run by hand. In an earlier sweep the first
 failed with "the cell tested nothing" and arm 3 of the second with `UNMOUNT FAILED` (the test's own holder), head and base.
 
 ## NOTRUN and SKIP lines of `make -i test`
