@@ -122,10 +122,11 @@ for every part not repeated. A red at a cluster start, a port or a node id with 
   16 MiB or more over the write with fsync on mount A and over the read on mount B. On node9901: RDMA mounts 28 to 32 MB and
   18.6 to 20.8 MB; TCP mounts with RDMA members 1.8 to 2.2 MB and 0.4 to 0.86 MB (FAIL; kept log
   `~/orcd/scratch/efs/gate101/de05dc1f930d/g/080809/counter-proof.log`); the gate takes 1.4 s of its 5 s, and 1.0 s a
-  copy at eight copies. The counter is port-wide: idle heartbeats put up to 1 MB on it in 0.25 s, and `/orcd/scratch`
-  is NFS over RDMA on the same port (copying a source tree just before the cell put 6 and 10 MB on it: NOTRUN). Before
-  each window the cell samples the idle port for 0.25 s and is NOTRUN when that is more than a tenth of 16 MiB, so the
-  form is valid only on a host held alone. With members on other hosts the cell is unchanged.
+  copy at eight copies. The counter is port-wide. On fresh clusters with this cell
+  as the first gate, the 0.25 s samples read up to 0.96 MB against the 1.68 MB NOTRUN line (not measured behind the
+  suites, as in a whole part 5). One run was NOTRUN at 6 and 10 MB while another of our test runs, with its own
+  members, was on the host. Before each window the cell samples the port for 0.25 s and is NOTRUN when that is more
+  than a tenth of 16 MiB, so the form is valid only on a host held alone. With members on other hosts the cell is unchanged.
 - `k269-getattr-reuse` puts a control socket under the run directory and `sun_path` holds 107 bytes: on node9901 part 5's
   run directory name may be 21 characters at most (it is 17, so 4 bytes of margin). `p5.sh` refuses a longer path.
 - Part 5's `--small` run, before this check, did not show its transport.
