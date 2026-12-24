@@ -63,8 +63,7 @@ static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
 static int held, released, pulls_sent;
 static __thread int hold_me;
 static pthread_t holder;
-static int hook_armed, hook_fired, hook_in_fetch;
-static int after_check; /* "late": the whole-chunk read, released after its freshness check */
+
 
 static uint64_t seq;
 static int slow_proof, proof_pulls; /* "fallback": the read's proof takes past the freshness window, later pulls fail */
@@ -100,6 +99,16 @@ int efs_client_rpc_getchunks(efs_export_id_t x, efs_ino_t ino, uint32_t ci, stru
     return EFS_OK;
 }
 
+static int hook_armed, hook_fired, hook_in_fetch;
+static void release_old_reply(void);
+static int after_check; /* "late": released after the freshness check */
+static void late_point(void)
+{
+    if (after_check) {
+        after_check = 0, hook_fired++;
+        release_old_reply();
+    }
+}
 /* The strict (shared) read's own lookup: its records never enter the row table. */
 int efs_client_rpc_getchunks_fileid(efs_export_id_t x, efs_ino_t ino, uint64_t generation, uint32_t ci,
                                     struct efs_chunk_rec *r, uint32_t *n, uint64_t *resolved)
@@ -135,13 +144,6 @@ static void release_old_reply(void)
     assert(!pthread_join(holder, NULL));
 }
 
-static void late_point(void)
-{
-    if (after_check) {
-        after_check = 0, hook_fired++;
-        release_old_reply();
-    }
-}
 static void fill(efs_ino_t ino, struct efs_inode *r)
 {
     memset(r, 0, sizeof(*r));
@@ -186,6 +188,7 @@ int stale_model_fetch(uint8_t *buf, uint32_t len, const struct efs_chunk_entry *
 int efs_dcache_copy(efs_ino_t i, uint32_t c, uint32_t o, uint8_t *p, uint32_t n)
 {
     (void)i; (void)c; (void)o; (void)p; (void)n;
+    late_point(); /* whole chunk: chunk_get_worker asks this first, after the freshness check, before it copies the row */
     if (hook_armed) {
         hook_armed = 0, hook_fired++;
         release_old_reply();
@@ -206,9 +209,7 @@ uint64_t efs_dcache_discards(void) { return 0; }
 void efs_dcache_yield_extra(efs_ino_t i, uint32_t c) { (void)i; (void)c; }
 /* v1.0.0-alpha names the reader's window wait so; its windows are empty here too */
 int efs_dcache_put_win_wait(efs_ino_t i, uint32_t cs, uint64_t o, uint64_t n) { (void)i; (void)cs; (void)o; (void)n; return 0; }
-static void late_point(void);
-/* client_read_run takes this after efs_client_map_fresh and before its workers copy the row. */
-uint64_t put_win_mark(void) { late_point(); return 0; }
+uint64_t put_win_mark(void) { return 0; }
 int put_win_open_in(efs_ino_t i, uint32_t a, uint32_t b) { (void)i; (void)a; (void)b; return 0; }
 int put_win_opened_since(efs_ino_t i, uint32_t c, uint64_t m) { (void)i; (void)c; (void)m; return 0; }
 int put_win_wait_ci_mark(efs_ino_t i, uint32_t c, uint64_t m, unsigned ms) { (void)i; (void)c; (void)m; (void)ms; return 0; }
