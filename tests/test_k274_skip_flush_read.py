@@ -70,6 +70,7 @@ __attribute__((unused)) static void wb_error_record_lost(efs_ino_t i) { (void)i;
 __attribute__((unused)) static int k508_noted;
 int efs_client_lost_note(efs_ino_t i, uint64_t a, uint64_t e) { (void)i; (void)a; (void)e; return ++k508_noted; }
 int efs_client_any_lost(void) { return lost != UINT64_MAX; }
+static int efs_client_rpc_getattr(efs_export_id_t x, efs_ino_t i, struct efs_inode *o) { (void)x; (void)i; (void)o; return EFS_ERR_NET; }
 static uint64_t dcache_seq_next(struct dcache_ent *e) { return ++e->snap_seq; }
 static uint64_t dcache_seq_now(void) { return 1; }
 static void dcache_set_dirty(struct dcache_ent *e, uint32_t s) { (void)s; e->dirty = 1; }

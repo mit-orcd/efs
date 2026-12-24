@@ -6,8 +6,8 @@ covers [0, OLD) replaces every byte the file had there, so the flush must store 
 Today only a write of the whole 128 KiB skips the read, so the flush answers EIO. The controls stay as they are: the
 whole chunk is stored; a write that leaves any old byte uncovered is refused with EIO.
 
-The production flush functions are test_k274_skip_flush_read.py's, with the data read failing. The harness passes no
-old end to the flush (today's code takes none): a fix that needs it adds it to this harness's stubs.
+The production flush functions are test_k274_skip_flush_read.py's, with the data read failing; the members' published
+size is a stub.
 Run: python3 tests/test_k490_rewrite_short.py"""
 from pathlib import Path
 import shlex
@@ -21,12 +21,25 @@ ns = {'__file__': str(here / 'test_k274_skip_flush_read.py'), '__name__': 'k274'
 exec((here / 'test_k274_skip_flush_read.py').read_text().split('\ndef run(')[0], ns)
 
 code = ns['program'](ns['write']).split('int main(void) {')[0]
+covers = '#define dcache_covers_published(i, c, o, n) 0\n' # dcache_own.block's
+assert code.count(covers) == 1
+code = code.replace(covers, '')
+i = code.index('static int dcache_fetch_merge_base')
+code = code[:i] + ns['fn'](ns['write'], 'dcache_covers_published') + '\n' + code[i:]
 read = "reads++; memset(b, 'B', n); row(o); *h = 1; return EFS_OK;"
 assert code.count(read) == 1
+client = 'static struct { int meta_flush_started; } g_client;'
+assert code.count(client) == 1
+code = code.replace(client, 'static struct { int meta_flush_started; efs_export_id_t export_id; } g_client;')
+stub = 'static int efs_client_rpc_getattr(efs_export_id_t x, efs_ino_t i, struct efs_inode *o) { (void)x; (void)i; (void)o; return EFS_ERR_NET; }'
+assert code.count(stub) == 1
+code = code.replace(stub, '#define OLD 40000 /* the published file ends this far into the chunk */\n'
+                    'static uint64_t published = OLD; static int getattr_rc;\n'
+                    'static int efs_client_rpc_getattr(efs_export_id_t x, efs_ino_t i, struct efs_inode *o) '
+                    '{ (void)x; (void)i; o->size = published; return getattr_rc; }')
 code = code.replace(read, "(void)b; (void)n; reads++; row(o); *h = 1; return EFS_ERR_IO;")
 # the put stub of the whole harness compares against its own image; here only the result is asked
 code += r'''
-#define OLD 40000 /* the file ends this far into the chunk */
 static int arm(const char *name, uint32_t off, uint32_t len, int want_rc, int slot) {
     struct dcache_ent *e = &g_dcache.e[0];
     free(e->data);
@@ -71,6 +84,12 @@ int main(void) {
         bad |= arm("start to past the old end", 0, OLD + 100, EFS_OK, slot);
         bad |= arm("one old byte short at the end (control)", 0, OLD - 1, EFS_ERR_IO, slot);
         bad |= arm("one old byte short at the start (control)", 1, OLD - 1, EFS_ERR_IO, slot);
+        published = OLD + 1; /* a peer's byte landed past what this write covers */
+        bad |= arm("published end past the write (control)", 0, OLD, EFS_ERR_IO, slot);
+        published = OLD;
+        getattr_rc = EFS_ERR_NET;
+        bad |= arm("published end unknown (control)", 0, OLD, EFS_ERR_IO, slot);
+        getattr_rc = EFS_OK;
     }
     printf("K490 rewrite of a short last chunk %s\n", bad ? "FAIL" : "PASS");
     free(g_dcache.e[0].data);
