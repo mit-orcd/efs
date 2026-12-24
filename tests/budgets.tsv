@@ -563,6 +563,8 @@ python3 tests/test_retired_messages.py	30	1	fast suite, 30 s ceiling	test	server
 python3 tests/test_node_left_refused.py	30	1	fast suite, 30 s ceiling	test	server/handler	W132 / K3: a NODE_LEFT frame (retired ID 24) is refused fail-closed
 python3 tests/test_shutdown_bounded.py	30	1	fast suite, 30 s ceiling	test	server/handler,raft,server/cluster,server/efsd,server/raft_host	K1/W145 part 4: an efsd stop is bounded
 python3 tests/test_apply_unsupported.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	W127-W131: an unsupported or malformed entry is never applied as success
+python3 tests/test_k507_mixed_builds.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	K507: builds of different protocol numbers or reply sizes refuse each other and say what to do
+python3 tests/test_k507_import_halt.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	K507: a finishing snapshot import does not clear a damaged store halt
 python3 tests/test_report_pressure.py	30	1	fast suite, 30 s ceiling	test	client/write,client/progress	Exercise production REPORT admission/accounting with deterministic drain outcomes
 python3 tests/test_k171_report_wait.py	30	1	fast suite, 30 s ceiling	test	client/write,client/progress	K171: publication slots and the REPORT record budget in order of arrival, ended by a lack of progress; stepped clock
 python3 tests/test_k171_setattr_wait.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc,client/progress	K171: the resends of one SETATTR share one wait: in a wait scope they end for lack of progress, without a scope they stay as before; stepped clock
@@ -1324,3 +1326,6 @@ python3 tests/test_k398_mount_beside.py	60	1	fcstor005 (Dec 23), three runs alon
 ./tests/test_k506_wrap_compact	10	1	new; under 5 s on the Mac with ASan, no Linux run yet; to be re-fitted from gate timings	test-slow	kv	K506/K507: a level 1 segment with a damaged last block is not left out of a compaction (no deleted row returns)	store-scratch
 ./tests/test_k506_lastkey_fault	10	1	new; under 5 s on the Mac with ASan, no Linux run yet; to be re-fitted from gate timings	test-slow	kv	K506/K507: a failed read of a sound segment's last block does not bring deleted or old rows back	store-scratch
 ./tests/test_k507_key_length	10	1	new; under 5 s on fcstor005 with ASan; to be re-fitted from gate timings	test-slow	kv	K507: a lease key grown by one bit answers a store error, no copy past a stack buffer	store-scratch
+./tests/test_k507_apply_read	10	1	new; not timed on a gate host; to be re-fitted from gate timings	test-slow	kv	K507: every engine read an apply handler has refuses a damaged block	store-scratch
+./tests/test_k507_apply_compact	10	1	new; not timed on a gate host; to be re-fitted from gate timings	test-slow	kv	K507: a compaction beside a failing apply read frees nothing still in use	store-scratch
+./tests/test_k507_apply_time	10	1	new; not timed on a gate host; to be re-fitted from gate timings	test-slow	kv	K507: a lasting read error halts by elapsed time, not by attempt count	store-scratch

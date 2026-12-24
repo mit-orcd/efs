@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""K507: an import that was already running when the store was found damaged finishes; the halt must stand.
+The end-of-import block is taken from the production source. An image that covers a command halt still clears it."""
+import os
+import subprocess
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+s = open(os.path.join(ROOT, 'src/server/raft_host.c')).read()
+a = s.index('        /* W130/K6: an image that covers the halt point')
+block = s[a:s.index('        pthread_mutex_unlock(&h->snap_mu);', a)]
+harness = r'''
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#define EFS_ERR_STORE (-38)
+#define efs_telemetry_log(level, ...) printf(__VA_ARGS__)
+struct group { int incompatible, damaged_row, halt_txn; unsigned group; uint64_t import_incl, incompat_index; };
+static void finish(struct group *g)
+{
+''' + block + r'''
+}
+int main(void)
+{
+    struct group bad = {1, 2, EFS_ERR_STORE, 1, 90, 7}, cmd = {1, 2, -5, 1, 90, 7};
+    finish(&bad);
+    assert(bad.incompatible == 1 && bad.damaged_row == 2 && bad.halt_txn == EFS_ERR_STORE);
+    finish(&cmd);
+    assert(!cmd.incompatible && !cmd.damaged_row && !cmd.halt_txn);
+    puts("K507-import-halt PASS");
+    return 0;
+}
+'''
+with tempfile.TemporaryDirectory() as d:
+    c, exe = os.path.join(d, 't.c'), os.path.join(d, 't')
+    open(c, 'w').write(harness)
+    subprocess.run([os.environ.get('CC', 'cc'), '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-g', c, '-o', exe], check=True)
+    subprocess.run([exe], check=True)

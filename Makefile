@@ -478,6 +478,7 @@ test-create-errors: $(LIB) tests/faults/efsd
 	python3 tests/test_shutdown_bounded.py
 	python3 tests/test_apply_unsupported.py
 	python3 tests/test_k507_mixed_builds.py
+	python3 tests/test_k507_import_halt.py
 
 test-fold-observation:
 	python3 tests/test_u1_owned_write.py

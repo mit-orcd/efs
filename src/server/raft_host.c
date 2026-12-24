@@ -5006,8 +5006,11 @@ static int snap_import_poll(struct efs_raft_host *h, struct host_group *g,
         /* W130/K6: an image that covers the halt point replaces the row
          * state the apply refused, so the halt heals with it. The import
          * itself decodes every row it writes: an image this build cannot
-         * serve fails the import instead, and the halt stands. */
-        if (__atomic_load_n(&g->incompatible, __ATOMIC_ACQUIRE) &&
+         * serve fails the import instead, and the halt stands.
+         * K507: an import that began before the store was found damaged
+         * heals nothing: the unreadable block is still there. */
+        if (g->halt_txn != EFS_ERR_STORE &&
+            __atomic_load_n(&g->incompatible, __ATOMIC_ACQUIRE) &&
             g->import_incl >= g->incompat_index) {
             __atomic_store_n(&g->damaged_row, 0, __ATOMIC_RELEASE);
             __atomic_store_n(&g->incompatible, 0, __ATOMIC_RELEASE);
