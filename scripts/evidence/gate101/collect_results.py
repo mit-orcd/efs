@@ -103,7 +103,7 @@ def table(rows):
             '; '.join(r['notrun']), r['why']]) + ' |')
     return '\n'.join(out)
 
-EXPECTED = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p8b', 'p9']   # ten parts; p6 is p6a..p6e
+EXPECTED = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7a', 'p7b', 'p7c', 'p7d', 'p7e', 'p8', 'p8b', 'p9']   # p6 is p6a..p6e; p7 by letter
 
 def group_of(part):
     """p6a -> p6; p8b stays p8b; p1 -> p1."""
@@ -112,7 +112,7 @@ def group_of(part):
 
 def with_missing(rows, expected):
     """A part with no result counts as failed: its row says so."""
-    seen = {group_of(r['part']) for r in rows if r['part'] != '?'}
+    seen = {n for r in rows if r['part'] != '?' for n in (r['part'], group_of(r['part']))}
     for name in expected:
         if name not in seen:
             rows.append(dict(dir='-', part=name, commit='?', host='?', status='failed', rc=None, trial=False,

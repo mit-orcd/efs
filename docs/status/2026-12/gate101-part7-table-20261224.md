@@ -13,10 +13,29 @@ A line passes only when the cell's own count reaches the floor **and** nothing f
 whose count is below the floor is NOTRUN with its reason, and part 7 does not pass while one stands. A cell that cannot
 reach its state within the floor on these hosts is decided row by row, as it comes up; the notes then say "small test".
 
+## The script (the tech lead's rulings, Dec 24)
+
+`p7.sh LETTER COMMIT`, lines in `part7-rows.tsv`, verdicts by `p7_judge.py` on each line's output, speed lines by
+`p7_ab.py`. Where this section and the lines below differ, this section and the `.tsv` count.
+
+- **Speed lines (K503 rate and compaction): no tolerance.** Five alternating rounds, medians and "worse in N" printed; worse
+  in all five gets five more, and worse in nine or ten of ten fails the line and goes to fable and the tech lead. fable had
+  accepted 0.95 and 1.1; the tech lead's standing rule replaces them. The create rate is bounded by something both trees
+  share, so a pass shows no loss and nothing about the cost below that bound.
+- **K465 load pairs:** the pass is functional on the head (12 mounts, 96 of 96 files, no failed call, no member marked
+  down); `open()` p99 of both trees is printed and read by the tech lead and fable. fable had proposed at most 1.1 of the
+  base. The K465 row on a measured p99 cost: "Accepted by the coordinator and stated, cause not examined."
+- **K488:** nine runs; the live test now prints the longest `stat()` of a run, and all nine must be at most 6.0 s (probe
+  1 s plus admission 5 s, the row's "about 6 s"), with no failed operation.
+- **K520:** `stuck.py wait` only; `waiters.py` is not run.
+- **Left to part 1:** K491, K494, K498, K502, K511, K514 and K474 (`test_k474_base_lost.py` is in `test-long`, mounted
+  on node9901).
+- **K508:** `p7.sh e` prints NOTRUN, "needs the VM, asked of Mike". Its runner on efs4 is not written.
+
 ## Must land first
 
-One tests-only commit carries the three files (fable), so part 7 does not wait for K473's product change:
-`claude/gate101-part7-files` `dbeb246cf7`, on devel. It has no product code. None of the three has been run from it.
+The three files are on this branch (`1643424b06`, which names their sources). The same `k473_load.c` (blob `08ccbe9574`) is
+in K473's joined head.
 
 | Branch and commit | File | For |
 |---|---|---|
@@ -73,11 +92,9 @@ The freeze page's host plan runs parts 7 and 9 after the first parts are done, s
 |---|---|---|---|
 | K475 | `python3 tests/live/k475_silent_live.py`, plain (idle arm 600 s) | 12 arms printed. Pass: "K475 live: 12/12 arms passed" | 15 |
 | K470 | `python3 scripts/evidence/k470/busy_patch.py`, then `make -j16 all tests/faults/efsd` and `python3 scripts/evidence/k470/mounted_busy.py`, copy | the two `open()` calls under BUSY answer and "lines: 1 plain, 1 create". Pass: "K470 mounted: PASS" | 3 |
-| K520 (as listed) | `python3 -u scripts/evidence/k520/waiters.py --rounds 3`, plain | 42 summary rows. Pass: 15 and 16 waiters all granted in every round. 17 and more are still refused (1.2), so those rows do not decide | 8 |
-| K520 unlock, added | `python3 -u scripts/evidence/k520/stuck.py wait`, three runs, plain. **Added beside `waiters.py`, which cannot show the unlock:** its holder is on mount `h`; the red was a holder on `w` with 16 waiting on `w`, which `stuck.py` does | 3 of 3 print an `unlock` line with 16 waiters up. Pass: `"unlock": "done 0"` three times and a waiter takes the lock. In the trial it is shown red once on the tree before K520 (`bd6d72a395`), so the floor is known to bite (fable) | 3 |
+| K520 | `python3 -u scripts/evidence/k520/stuck.py wait`, three runs, plain. `waiters.py` is not run: its holder is on mount `h`; the red was a holder on `w` with 16 waiting on `w`, which `stuck.py` does | 3 of 3 print an `unlock` line with 16 waiters up. Pass: `"unlock": "done 0"` three times and a waiter takes the lock. In the trial it is shown red once on the tree before K520 (`bd6d72a395`), so the floor is known to bite (fable) | 3 |
 | K249 | `python3 tests/test_k249_close_slot_put.py`, fault | each of close and fsync: at least 2 of 3 iterations reached. Pass: "slot flush: PASS" | 2 |
 | K252 | `python3 tests/test_k252_mounted.py`, fault | 8 case lines. Pass: "K252 mounted: PASS" | 3 |
-| K474 | `python3 -u tests/test_k474_base_lost.py`, plain | every arm prints "N of M rounds lost" with M > 0. Pass: 0 of M, "K474 mounted PASS" | 1 |
 
 ### K508: efs4, its own line (p7e), from the Mac. Needs the VM, asked of Mike
 

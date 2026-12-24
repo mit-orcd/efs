@@ -1,26 +1,47 @@
 #!/bin/bash
-# Part 7 of the 1.0.1 gate: one cell per row of the 1.0.1 list. The rows and their commands are in part7-rows.tsv
-# (read it: it says where each cell is, its red-before figure, and why a row is NOTRUN). This part runs only the rows
-# whose cell is on the gate commit AND whose command line is complete. Every other row is NOTRUN with its reason.
-# A NOTRUN never counts as a pass. Host fcstor004 (ORCD). Minutes: the one runnable row (K488) is about 9 runs of a
-# live test; unmeasured.
+# Part 7 of the 1.0.1 gate: the cells of the 1.0.1 rows. Every command, floor and host is in part7-rows.tsv; a line
+# passes by p7_judge.py on its own output, never by its exit code.
+#   p7.sh LETTER COMMIT [--small]     LETTER a..d runs the lines of p7a..p7d; e is K508, which needs the VM.
+#   P7_LINES="k398 k484" p7.sh ...    only those lines (a trial). The others are NOTRUN and the part does not pass.
 . "$(dirname "$0")/common.sh"
+L=${1:?usage: p7.sh a|b|c|d|e COMMIT}; shift
+case $L in a) H=fcstor005; A=performance;; b) H=fstor007; A=performance;; c) H=fcstor004; A=cluster;; d) H=fcstor006; A=cluster;;
+    e) echo "RESULT p7e ${1:0:12} NOTRUN needs the VM, asked of Mike (K508: command in part7-rows.tsv; no runner until efs4 is up)"; exit 3;;
+    *) gate_fail "unknown part letter $L";; esac
 body() {
-    make -j16 all efsd efs-fuse efs-mgmt > $D/build.log 2>&1 || return 1
-    local tbl="$T/scripts/evidence/gate101/part7-rows.tsv" rc=0 row status cmd nrun=0 nfail=0 nskip=0
-    [ "$SMALL" = 1 ] && tbl=$D/rows-small.tsv && { head -1 "$T/scripts/evidence/gate101/part7-rows.tsv"; grep -P '^K488\t' "$T/scripts/evidence/gate101/part7-rows.tsv"; } > $tbl
-    : > $D/rows.tsv
-    tail -n +2 "$tbl" | while IFS=$'\t' read -r row status where cmd red mins reason; do
-        if [ "$status" != devel ] || [ "$row" != K488 ]; then
-            echo -e "$row\tNOTRUN\t$reason" >> $D/rows.tsv; continue
-        fi
-        ( cd "$T" && K106_META=1 K106_QUOTA=16G timeout 1800 python3 tests/test_k106_halt_fsync_live.py ) > $D/K488.out 2>&1
-        local r=$?; local k=$(grep -c "^K106 halt fsync: " $D/K488.out); echo "COUNT K488: runs asked 1, ran 1, rc $r, ops lines $k"
-        [ $r -eq 0 ] && echo -e "$row\tpassed\t(rc 0, 1 of 1 runs)" >> $D/rows.tsv || echo -e "$row\tfailed\t(rc $r)" >> $D/rows.tsv
-    done
-    cat $D/rows.tsv
-    grep -q '	failed	' $D/rows.tsv && return 1
-    grep -q '	NOTRUN	' $D/rows.tsv && { echo "rows NOTRUN: see rows.tsv (no complete cell on the gate commit)" > $D/notrun.txt; return 3; }
-    return 0
+    local tbl=$T/scripts/evidence/gate101/part7-rows.tsv src=$HOME/orcd/scratch/efs/efs-src.git bad=0 skip=0
+    local row status where cmd line part tree mins rest dir ld rc why j full
+    mk() {  # mk DIR COMMIT MAKE-ARGS...: a tree of its own, built unless there are no arguments
+        local d=$1 c=$2; shift 2
+        mkdir -p $d && git -C $src archive $c | tar -x -C $d || return 1
+        [ $# -eq 0 ] || (cd $d && make -j16 "$@" > $d.build.log 2>&1)
+    }
+    mkdir -p $MROOT
+    full=$(git -C $src rev-parse "$C^{commit}") || return 1
+    while IFS=$'\t' read -r row status where cmd line part tree mins rest; do
+        [ "$part" = "$PART" ] || continue
+        if [ -n "@LINES@" ] && [[ " @LINES@ " != *" $line "* ]]; then echo "LINE $line NOTRUN: not asked in this run"; skip=1; continue; fi
+        case $tree in
+            plain|base) dir=$D/plain; [ -x $dir/efsd ] || mk $dir $full all efsd efs-fuse efs-mgmt tests/faults/efsd;;
+            fault) dir=$D/fault; [ -x $dir/efsd ] || mk $dir $full EFS_FAULTS=1 all efsd efs-fuse efs-mgmt tests/faults/efsd;;
+            copy)  dir=$D/copy-$line; mk $dir $full;;
+        esac && { [ $tree != base ] || [ -x $D/base/tests/faults/efsd ] || mk $D/base d6c2a095ec2a all tests/faults/efsd; } \
+            || { echo "LINE $line failed: build (see $dir.build.log)"; bad=1; continue; }
+        ld=$STORE/$line; mkdir -p $ld/t
+        cmd=${cmd//\{SRC\}/$dir}; cmd=${cmd//\{BASE\}/$D\/base}; cmd=${cmd//\{D\}/$ld}
+        cmd=${cmd//\{C\}/$full}; cmd=${cmd//\{RUNID\}/$RUNID}
+        [ "$SMALL" = 1 ] && cmd=${cmd//seq [0-9])/seq 1)}
+        echo "== $line ($row) $(date +%H:%M) on $(hostname -s): $cmd"
+        ( cd $dir && EFS_STORE_ROOT=$ld TMPDIR=$ld/t EFS_MOUNT_ROOT=$MROOT timeout -k 30 $((mins * 60)) bash -c "$cmd" ) < /dev/null > $D/$line.out 2>&1
+        rc=$?
+        why=$(python3 $T/scripts/evidence/gate101/p7_judge.py $tbl $line $D/$line.out); j=$?
+        echo "LINE $line $why (cell rc $rc, not read for the verdict; output $D/$line.out)"
+        case $j in 0) ;; 3) skip=1;; *) bad=1;; esac
+    done < <(tail -n +2 $tbl)
+    [ $bad = 0 ] || return 1
+    [ $skip = 0 ] || { echo "lines NOTRUN: see the LINE lines in log.txt" > $D/notrun.txt; return 3; }
 }
-gate_main p7 fcstor004 cluster 0 "1.0.1 gate part 7: one cell per 1.0.1 row (see part7-rows.tsv)" body "$@"
+# the body runs on the host: the line selection goes with it as text
+case ${P7_LINES:-} in *[!a-z0-9\ -]*) gate_fail "P7_LINES: line names only";; esac
+eval "$(declare -f body | sed "s/@LINES@/${P7_LINES:-}/g")"
+gate_main p7$L $H $A 0 "1.0.1 gate part 7$L: cells of the 1.0.1 rows" body "$@"
