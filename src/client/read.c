@@ -2562,6 +2562,17 @@ static int seq_note(efs_ino_t ino, uint64_t off, size_t size)
         }
         if (q->c[old].used && nfresh >= 2)
             old = fresh;
+        /* All never continued (nine or more readers in turn, or random reads): the newest goes, so the others
+         * can still be continued. A never-continued cursor that 16 reads have passed by goes before any. */
+        if (nfresh == EFS_READ_SEQ_CURSORS)
+            for (i = 0; i < EFS_READ_SEQ_CURSORS; i++)
+                if (q->c[i].used > q->c[old].used)
+                    old = i;
+        for (i = 0; i < EFS_READ_SEQ_CURSORS; i++)
+            if (q->c[i].used && !q->c[i].confirmed && q->tick - q->c[i].used >= 2 * EFS_READ_SEQ_CURSORS &&
+                (q->tick - q->c[old].used < 2 * EFS_READ_SEQ_CURSORS || q->c[old].confirmed ||
+                 q->c[i].used < q->c[old].used))
+                old = i;
     }
     i = hit >= 0 ? hit : old;
     if (hit < 0) { /* the distance from the nearest reader behind: two strided readers each meet their own */

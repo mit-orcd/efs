@@ -176,7 +176,7 @@ static void random_reads(const char*name,uint32_t chunks,size_t len,int aligned,
 #ifdef PER_OPEN
 /* One open file, four threads, as the pread()s of one descriptor: for the thread sanitizer. */
 static void*hammer(void*p){
- for(unsigned i=0;i<20000;i++){efs_read_seq_request(&fds[0]);(void)seq_note(100,((uintptr_t)p*4096+i)*(uint64_t)CS,CS);}
+ for(unsigned i=0;i<20000;i++){efs_read_seq_request(&fds[0]);(void)seq_note(100,((uintptr_t)p*1000000+i*((uintptr_t)p&1?12u:1u))*(uint64_t)CS,CS);}
  return NULL;
 }
 static void one_open_four_threads(void){
@@ -234,6 +234,29 @@ static void after_finished(void){
  for(unsigned i=0;i<64;i++)for(unsigned s=4;s<6;s++)do_read(0,(s*1024+i)*(uint64_t)CS,CS);
  char want[64];snprintf(want,sizeof(want),"new streams waited %lu times",demand-before);
  verdict("2 new streams after 4 finished, 1 descriptor",192,demand-before<=8,want);
+}
+/* One descriptor, more streams than the 8 above the line or random reads before them: what the form buys and what
+ * it does not, each with a row that turns red if it is lost. */
+static void streams_row(const char*name,unsigned n,unsigned reads,unsigned long most_fetched,unsigned long most_waited){
+ fresh(1u<<20);
+ for(unsigned r=0;r<reads;r++)for(unsigned s=0;s<n;s++)do_read(0,(s*1024+r)*(uint64_t)CS,CS);
+ char want[64];snprintf(want,sizeof(want),"at most %lu, %lu demand",most_fetched,most_waited);
+ verdict(name,n*reads,fetched>=(unsigned long)n*reads&&fetched<=most_fetched&&demand<=most_waited,want);
+}
+/* Sixteen random reads leave every cursor never continued; then two streams in turn must both be recognised. */
+static void nine_uneven(void){
+ fresh(1u<<20);
+ for(unsigned r=0;r<64;r++)for(unsigned s=0;s<9;s++)do_read(0,(s*1024+s*s*7+r)*(uint64_t)CS,CS);
+ /* LOSS: with the oldest replaced instead of the newest never-continued, 560 of these wait. */
+ verdict("9 unequally spaced streams, 1 descriptor (LOSS)",576,fetched>=576&&fetched<=672&&demand<=187,"at most 672, 187 demand");
+}
+static void after_random(void){
+ fresh(1u<<20);
+ for(unsigned r=0;r<16;r++)do_read(0,(400000+r*r*1009)*(uint64_t)CS,CS);
+ unsigned long before=demand;
+ for(unsigned r=0;r<64;r++)for(unsigned s=0;s<2;s++)do_read(0,(s*1024+1+r)*(uint64_t)CS,CS);
+ char want[64];snprintf(want,sizeof(want),"new streams waited %lu times",demand-before);
+ verdict("2 new streams after 16 random reads, 1 descriptor",144,demand-before<=8,want);
 }
 /* 256 reads of 128 KiB, every k-th chunk. t is today's {chunk fetches, demand}. Within the window (k <= 9) the
  * reader waits for at most one chunk more than today; past it the repeated gap is fetched ahead, the chunks it will
@@ -304,7 +327,13 @@ int main(void){
  {static const unsigned long t[4][2]={{527,1},{1037,1},{2057,1},{3077,1}};static const unsigned k[4]={2,4,8,12};
   for(int i=0;i<4;i++)strided(k[i],t[i]);
   {static const unsigned long t20[2]={4352,256};strided(20,t20);}}
- two_strided();strided_unmapped();
+ two_strided();strided_unmapped();after_random();nine_uneven();
+ /* devel: 640 and 8. The one-time excess of 70 is the price of the stride test (as for 4 and 5 streams). */
+ streams_row("128 KiB, 8 streams, 1 descriptor",8,64,640+70,22);
+ streams_row("128 KiB, 8 streams, 1 descriptor, long",8,512,4224+70,22);
+ /* LOSS, not paid once: with more streams than cursors a fifth of the reads wait; devel (4752 and 9) reads ahead on
+  * every read, which costs random reads 4,798 chunks where 392 are needed. */
+ streams_row("128 KiB, 9 streams, 1 descriptor (LOSS)",9,512,4801,1032);
  /* {total, demand} today, on one worker and on a new worker per read(). The 64 KiB and 4 KiB rows with a new
   * worker have no read-ahead today (the second half of K401); a change may give it to them. */
  static const unsigned long today[2][14][2]={
