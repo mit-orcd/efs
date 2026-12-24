@@ -9,8 +9,8 @@ Arms (each on a fresh three-member cluster):
   alive-setattr   as killed-setattr, but A's efs-fuse stays alive and idle, the creator still holding the file open.
 
 Each second: the rights row on all three members (efs-mgmt raft-rights-holder), then each call's return, errno and
-the time it took, and whether the target attribute changed. A summary per arm: per call, counts by errno, the first
-second with a success, and the row at the end.
+the time it took, and whether the target attribute changed. A call that waits (the harness budget is 30 s) does not
+hold the next second: each call runs in its own thread, and a call still blocked after the drain is counted as such.
 
 Run on a mount host from a built tree:
   EFS_STORE_ROOT=/data1/NN/<run>/store TMPDIR=/tmp/efs/mounts/<run> EFS_EVIDENCE_PORTS=21000-21999 \
@@ -21,6 +21,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 from collections import Counter
 from pathlib import Path
@@ -64,12 +65,11 @@ def holder_row(c, ino):
 
 
 def timed(fn):
-    t0 = time.time()
     try:
         fn()
-        return 0, time.time() - t0
+        return 0
     except OSError as x:
-        return x.errno, time.time() - t0
+        return x.errno
 
 
 def probe_calls(path_b, sec, with_open, mode_value):
@@ -101,32 +101,51 @@ def run_arm(c, path_a, path_b, arm, kill, with_open, a, sink):
             a.p.send_signal(signal.SIGKILL)
             a.p.wait()
             sink(f'{arm} killed efs-fuse of mount A (pid {a.p.pid}, SIGKILL)')
-        stats = {}
-        first_ok = {}
+
+        results = []  # (op, sec, rc, dt, changed)
+        lock = threading.Lock()
+        threads = []
+
+        def run_one(op, fn, effect, sec):
+            t0 = time.time()
+            rc = timed(fn)
+            changed = None
+            if rc == 0 and effect is not None:
+                try:
+                    changed = effect()
+                except OSError as x:
+                    changed = f'stat errno {name(x.errno)}'
+            dt = time.time() - t0
+            with lock:
+                results.append((op, sec, rc, dt, changed))
+            sink(f'{arm} t={sec:3d} {op:<9} rc={name(rc):<7} dt={dt:6.2f}s' + (f' changed={changed}' if changed is not None else ''))
+
         for sec in range(PROBE_SECONDS):
             start = time.time()
             sink(f'{arm} t={sec:3d} row: {holder_row(c, ino)}')
             for op, fn, effect in probe_calls(path_b, sec, with_open, 0o640 if sec % 2 else 0o600):
-                rc, dt = timed(fn)
-                changed = None
-                if rc == 0 and effect is not None:
-                    try:
-                        changed = effect()
-                    except OSError as x:
-                        changed = f'stat errno {name(x.errno)}'
-                s = stats.setdefault(op, Counter())
-                s['calls'] += 1
-                s[f'errno {name(rc)}'] += 1
-                if changed is not None:
-                    s[f'attr changed {changed}'] += 1
-                s['max s'] = max(s['max s'], round(dt, 2))
-                if rc == 0 and op not in first_ok:
-                    first_ok[op] = sec
-                sink(f'{arm} t={sec:3d} {op:<9} rc={name(rc):<7} dt={dt:6.2f}s' + (f' changed={changed}' if changed is not None else ''))
+                t = threading.Thread(target=run_one, args=(op, fn, effect, sec), daemon=True)
+                t.start()
+                threads.append(t)
             time.sleep(max(0.0, 1.0 - (time.time() - start)))
+        for t in threads:
+            t.join(timeout=60)
+        with lock:
+            done = list(results)
+        stats, first_ok = {}, {}
+        for op, sec, rc, dt, changed in sorted(done, key=lambda r: (r[0], r[1])):
+            s = stats.setdefault(op, Counter())
+            s['calls'] += 1
+            s[f'errno {name(rc)}'] += 1
+            if changed is not None:
+                s[f'attr changed {changed}'] += 1
+            s['max s'] = max(s['max s'], round(dt, 2))
+            if rc == 0 and op not in first_ok:
+                first_ok[op] = sec
         for op in stats:
             sink(f'{arm} summary {op}: ' + ', '.join(f'{k2}={v}' for k2, v in sorted(stats[op].items(), key=str)))
             sink(f'{arm} summary {op}: first success at t={first_ok.get(op, "never")}')
+        sink(f'{arm} calls still blocked after the 60 s drain: {sum(1 for t in threads if t.is_alive())} of {len(threads)}')
         sink(f'{arm} row at end: {holder_row(c, ino)}')
     finally:
         creator.kill()
