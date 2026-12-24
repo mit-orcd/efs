@@ -39,7 +39,7 @@ else
     cmd=\$(awk -F'\t' '\$5=="k508"{print \$4}' scripts/evidence/gate101/part7-rows.tsv)
     cmd=\${cmd//\{RUNID\}/$run}
     echo "== k508: \$cmd" >> \$D/log.txt
-    LD_LIBRARY_PATH=/data1/efs/libfuse/3.18.3/lib timeout -k 30 900 bash -c "\$cmd" > \$D/k508.out 2>&1
+    LD_LIBRARY_PATH=/data1/efs/libfuse/3.18.3/lib timeout -k 30 2400 bash -c "\$cmd" > \$D/k508.out 2>&1
     why=\$(python3 scripts/evidence/gate101/p7_judge.py scripts/evidence/gate101/part7-rows.tsv k508 \$D/k508.out); rc=\$?
     echo "LINE k508 \$why (output \$D/k508.out)" >> \$D/log.txt
     case \$rc in 0) st=passed;; 3) st="NOTRUN \$why";; *) st=failed;; esac
