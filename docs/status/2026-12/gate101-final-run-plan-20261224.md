@@ -28,7 +28,7 @@ characters; 7e is on efs4 under `/data1/efs/runs/`). `†`: the trial is named *
 | 1 | `0effc12e35` | node9901 | fstor007 | `p1/052754` | passed 05:48; one FAIL, the known red [K388](../k/K388.md); 22 NOTRUN (below) | `TOTAL 1267 FAIL 1 NOTRUN 22` |
 | 1, again | `05914b7589` | fcstor004 | fcstor004 | `p1/073323` | passed 07:57; one FAIL, the known red [K388](../k/K388.md); 14 NOTRUN (below) | `TOTAL 1267 FAIL 1 NOTRUN 14` |
 | 1, with the K543 units | `656a9a2849` | fcstor004 | fcstor004 | `p1/122553` | passed 12:50; one FAIL, the known red [K388](../k/K388.md); 14 NOTRUN, by name the 14 below; both K543 units exit 0 (`p2 --small` of ours ran beside it 12:28-12:33) | `TOTAL 1271 FAIL 1 NOTRUN 14` |
-| 1b | `f6af3d6335` | fcstor003 | fcstor003 | `p1b/055148` | passed 06:26 | `TOTAL 55 PASS=55 FAIL=0 NOTRUN=0` |
+| 1b | `f6af3d6335` | fcstor003 | fstor007 | `p1b/055148` | passed 06:26 | `TOTAL 55 PASS=55 FAIL=0 NOTRUN=0` |
 | 1c † | `656a9a2849` | fstor007 | fstor007 | `p1c/124816` | passed 12:50; about 2 minutes (also 05:50-05:52 at `a0512862ad`) | `p1c: 21 of 21 passed; failed 0; NOTRUN none` |
 | 2 | `815a4bc7ca` | fcstor005 | fcstor005 | `p2/104518` | passed 11:01 | `VERDICT: PASS (183 run, 0 failed, 844s)` |
 | 3 | `815a4bc7ca` | fcstor005 | fcstor005 | `p3/110247` | passed 11:32, allowed `tsan_tsd_destructor` NOTRUN | `p3: 175 passed, 1 NOTRUN by the committed list` (176 expected) |
@@ -37,10 +37,10 @@ characters; 7e is on efs4 under `/data1/efs/runs/`). `†`: the trial is named *
 | 6a | `177b41f64a` | node9900 | node9900 | `p6a/111440` | passed 11:16 | `k22-leader-admission: reps asked 3, passed 3` |
 | 6b | `5a0d77ece3` | fcstor004 | fcstor006 | `p6b/054328` | passed 07:31 (107 min) | `k22-snapshot-import-1gib: reps asked 1, passed 1` |
 | 6c | `177b41f64a` | node9900 | node9900 | `p6c/112444` | passed 11:43 | `K106: runs asked 30, ran 30, passed 30` |
-| 6d | `177b41f64a` | node9900 | fcstor006 | `p6d/114528` | passed 11:47 (script of `b251880880`, the counting one) | k109 four forms: 4/4/4, 2/2/2, 2/2/2, 1/1/1 (asked, reached, passed) |
-| 6e | `177b41f64a` | node9900 | fcstor004 | `p6e/111844` | passed 11:24 | `K111 arm 3: reached 60 of 60 run`, `arm 5: reached 60 of 64 run`, failures 0 |
+| 6d | `177b41f64a` | node9900 | node9900 | `p6d/114528` | passed 11:47 (script of `b251880880`, the counting one) | k109 four forms: 4/4/4, 2/2/2, 2/2/2, 1/1/1 (asked, reached, passed) |
+| 6e | `177b41f64a` | node9900 | node9900 | `p6e/111844` | passed 11:24 | `K111 arm 3: reached 60 of 60 run`, `arm 5: reached 60 of 64 run`, failures 0 |
 | 7a † | `ec738a6110` | fcstor006 | fcstor006 | `p7a/105102` | passed 11:17 | lines `k503-rate` 2/2, `k503-compact` 4/4, `k503-memory` 1/1 |
-| 7b † | `ec4dee9750` | fcstor006 | fcstor006 | `p7b/081554` | passed 08:20 | lines `k518-frozen` reached 4 (the row asks 3 to 5), passed 4; `k500` 2/2 |
+| 7b † | `ec4dee9750` | fcstor006 | fcstor003 | `p7b/081554` | passed 08:20 | lines `k518-frozen` reached 4 (the row asks 3 to 5), passed 4; `k500` 2/2 |
 | 7c | `177b41f64a` | fcstor003 | fcstor003 | `p7c/112604` | passed 11:49 (the lead's list had it running) | every line passed but `k501-mounted NOTRUN: reached 0 of 10` (the row passes by its units) |
 | 7d † | `5ae80a0403` | fcstor006 | fcstor005 | `p7d/084936` | passed 09:21 | 8 lines, all passed (`k475` 12 of 12 reached, `k520-waiters` 12/12) |
 | 7e † | `ec738a6110` | efs4 | efs4 | `gp7e-ec738a-105250` | passed 10:56 | `k508 passed: reached 2 of 2, passed 2 of 2`; `stop` reached in 4 of 10 tries, `delete` in 3 of 10, wrong 0 |
@@ -193,36 +193,36 @@ Commands are under `scripts/evidence/gate101/`, each with `GATE_RELEASE=H` and t
 also `GATE_SLOT=NN` (a data slot the run may use, never `m1` or `m2`). Hold: `alone` is the tracker's `performance`,
 `shared` is `cluster`; one part at a time on a host. The socket column is for the host in the command (note F).
 
-| Part | Command | Hosts it may use | Hold | Ports | Socket path, bytes (margin to 107) |
+| Part | Line at `H` | Host | Hold | Ports | Socket path, bytes (margin to 107) |
 |---|---|---|---|---|---|
-| 1 | `p1.sh H fstor007` | the AVX-512 build: fstor007 | shared, TCP | the tests' own | 80 (27), note F |
-| 1, again | `p1.sh H fcstor004` | no AVX-512: fcstor004 or 006 | shared, TCP | the tests' own | 74 (33), note F |
-| 1b | `p1b.sh H fcstor003` | a mount host; default fstor007 | shared, TCP | the tests' own | 80 (27), note F |
-| 1c | `p1c.sh H` | fstor007 (ptrace, RDMA) | shared, both | the tests' own | 72 (35) |
-| 2 | `p2.sh H fcstor005` | ASan: not node9900 or 9901 | shared, TCP | the tests' own | 77 (30), note F |
-| 3 | `p3.sh H fcstor005` | x86 ORCD; default node9900 | shared, TCP | the tests' own | 83 (24), note F |
-| 4 | `p4.sh H node9900` | node9900 (below); a mount host with no other efsd or make of ours | **alone**, TCP | 18900, 18940 up, soak 19820 up | 103 (4) |
-| 5 | `p5.sh H` | RDMA hardware and as part 4; default node9901; fcstor has `mlx5_2`, untried | **alone**, RDMA (three steps TCP) | as part 4 | 103 (4) |
-| 6a | `p6a.sh H node9900` | an fcstor host only (note F); default fcstor005 | shared, TCP | the SIT harness's | 107 (0), note F |
-| 6b | `p6b.sh H` once its default is fcstor006 | an fcstor host only (note F); default fcstor004 | shared, TCP | the test's own | 105 (2) |
-| 6c | `p6c.sh H node9900` | a mount host; default fcstor003 | shared, TCP | the test's own | 86 (21) |
-| 6d | `p6d.sh H` | a mount host; default fcstor006 | shared, TCP | 19760-19799 | 84 (23) |
-| 6e | `p6e.sh H` | a mount host; default fcstor004 | shared, TCP | 19600-19800; not beside 10a | 66 (41) |
-| 7a | `p7.sh a H fcstor006` | a mount host; default fcstor005 | **alone**, TCP | the cells' own | 77 (30) |
-| 7b | `p7.sh b H fcstor006` | an fcstor host; default fcstor006 | **alone**, TCP | the cells' own | 78 (29) |
-| 7c | `p7.sh c H fcstor003` | a mount host; default fcstor004 | shared, TCP | the cells' own | 77 (30) |
-| 7d | `p7.sh d H fcstor005` | a mount host; default fcstor006 | shared, TCP | the cells' own | 77 (30) |
-| 7e | `p7.sh e H` | the VM efs4 only | shared, TCP | the cell's own | 75 (32) |
-| 7f | `p7.sh f H` | node9900, node9901, fstor007 (RDMA and /data1) | **alone**, RDMA | the cell's own | 81 (26) |
-| 8 | `p8.sh H` | mount fcstor006 by default + fcstor008, 009, 011 | shared, TCP | 23601-23603 | not computed |
-| 8b | `p8b.sh H` | as 8; RDMA only on the user's word | shared, TCP | 23601-23603 | not computed |
-| 9 | `p9.sh H` | mount fcstor006 by default, three server hosts by default | shared, RDMA | 18620-18629 | not computed |
-| 10a | `p10a.sh H fcstor005` | a mount host; default fcstor006 | shared, TCP | 19600, 19650; not beside 6e | 75 (32) |
+| 1 | `p1.sh H fstor007` | fstor007 | shared, TCP | the tests' own | 80 (27) |
+| 1, again | `GATE_SLOT=09 p1.sh H fcstor004` | fcstor004 | shared, TCP | the tests' own | 74 (33) |
+| 1b | `p1b.sh H` | fstor007 | shared, TCP | the tests' own | 80 (27) |
+| 1c | `p1c.sh H` | fstor007 | shared, both | the tests' own | 72 (35) |
+| 2 | `GATE_SLOT=07 p2.sh H fcstor005` | fcstor005 | shared, TCP | the tests' own | 77 (30) |
+| 3 | `GATE_SLOT=07 p3.sh H fcstor005` | fcstor005 | shared, TCP | the tests' own | 77 (30) |
+| 4 | `p4.sh H node9900` | node9900 | **alone**, TCP | 18900, 18940 up, soak 19820 up | 103 (4) |
+| 5 | `p5.sh H` | node9901 | **alone**, RDMA (three steps TCP) | as part 4 | 103 (4) |
+| 6a | `p6a.sh H node9900` | node9900 | shared, TCP | the SIT harness's | 107 (0) |
+| 6b | `GATE_HOST=fcstor006 GATE_SLOT=09 p6b.sh H` | fcstor006 | shared, TCP | the test's own | 105 (2) |
+| 6c | `p6c.sh H node9900` | node9900 | shared, TCP | the test's own | 86 (21) |
+| 6d | `GATE_HOST=node9900 p6d.sh H` | node9900 | shared, TCP | 19760-19799 | 90 (17) |
+| 6e | `GATE_HOST=node9900 p6e.sh H` | node9900 | shared, TCP | 19600-19800; not beside 10a | 72 (35) |
+| 7a | `GATE_SLOT=10 p7.sh a H fcstor006` | fcstor006 | **alone**, TCP | the cells' own | 77 (30) |
+| 7b | `GATE_SLOT=10 p7.sh b H fcstor003` | fcstor003 | **alone**, TCP | the cells' own | 78 (29) |
+| 7c | `GATE_SLOT=10 p7.sh c H fcstor003` | fcstor003 | shared, TCP | the cells' own | 77 (30) |
+| 7d | `GATE_SLOT=10 p7.sh d H fcstor005` | fcstor005 | shared, TCP | the cells' own | 77 (30) |
+| 7e | `p7.sh e H` | efs4 | shared, TCP | the cell's own | 75 (32) |
+| 7f | `p7.sh f H` | node9900 | **alone**, RDMA | the cell's own | 81 (26) |
+| 8 | `p8.sh H` | fcstor006 | shared, TCP | 23601-23603 | not computed |
+| 8b | `p8b.sh H` | fcstor006 | shared, TCP | 23601-23603 | not computed |
+| 9 | `p9.sh H` | fcstor006 | shared, RDMA | 18620-18629 | not computed |
+| 10a | `GATE_SLOT=12 p10a.sh H fcstor005` | fcstor005 | shared, TCP | 19600, 19650; not beside 6e | 75 (32) |
 
 **Part 4's host: node9900**, if its running whole trial `p4/131140` passes (alone, socket margin 4); else as ruled then.
 
 **The AVX-512 host.** node9901 returns for the final run only once Mike has answered the deletion list (15 directories
-asked). If not, the final run's part 5 needs its host decided again (part 4 is on node9900; no other part needs node9901).
+asked). If not, the final run's part 5 needs its host decided again (branch B below: a part 5 trial on node9900 alone; no other part needs node9901).
 
 Before any part starts: every branch or sha a row of `part7-rows.tsv` names is in `H`. After the last part:
 `scripts/evidence/gate101/compare-builds.sh` over every part's host, then release the holds.
@@ -276,101 +276,67 @@ there got 76 refusals), so part 1 is held there.
 
 After the cut: a start check of this in `gate_hooks.sh`.
 
-## Final-run hosts, redrawn by the host rule (fable rules on the owed list)
+## Final-run lines and hosts (fable's ruling: the trial's command, verbatim)
 
-The rule: fcstor003-006 (mount) are one class and fcstor008, 009, 011 (servers) another; node9900 and node9901 are one;
-fstor007 is one. A trial on one member of a class serves another member if the socket-path margin, the room and the hold
-mode hold there; across classes a part is owed on its final class. Parts judged by time or a ratio run on the trial's own
-host. Each part is planned on the host of its newest whole trial by the plain invocation. Nothing here orders a run.
+**The rule.** The final run runs, per part, the command of that part's newest whole trial, variables included. No variable
+or argument at `H` differs from the line below, and no line that no trial ran. The one addition is `GATE_RELEASE=H` (and
+the session's own id), which no trial had. **Guards:** whoever starts a part at `H` **pastes its line from this page**;
+when its `RESULT` is read, the run's `log.txt` first line and `run.sh` are compared with the line, and a difference voids
+the part. A run directory records host, store slot and `run.sh`'s variables, **not the typed line**, so `GATE_HOST` and a
+host argument show only as the host; part 9 writes no `run.sh`. The lines of past trials are derived that way. The final
+run's reds are searched for the prefix `Storage quota` (two wordings exist).
 
-Socket path: bytes (margin to 107), from the table under "How each part runs"; a node host's `/data1/efs/runs` store is 6
-bytes longer than an fcstor slot's (note F). Room: `df` of Dec 24 above. RDMA devices read Dec 24: fstor007 `mlx5_0`
-(InfiniBand, MT4129), node9900 `mlx5_0` (InfiniBand, MT4123), the fcstor hosts `mlx5_2` (InfiniBand, MT4123).
-
-| Part | Newest whole trial | Final host | Class or same-host reason | Socket | Room used | Hold | Min | Owed by host |
+| Part | Line at `H` | Host | Trial it repeats | Socket (margin) | Room | Hold | Min | Owed |
 |---|---|---|---|---|---|---|---|---|
-| 1 (AVX-512) | node9901 `0effc12e35`; `ef639163c7` running on fstor007 | fstor007 | strict class; node9901 is part 5 alone and waits for the deletion list | 80 (27) | 23% | shared | 20 | **yes**: the fstor007 run |
-| 1, again | fcstor004 `656a9a2849` | fcstor004 | same host | 74 (33) | 13% at most | shared | 24 | no |
-| 1b | fcstor003 `f6af3d6335` (a `656a9a2849` run on node9901 failed 13:18) | fcstor003 | same host | 74 (33) | 7% at most | shared | 34 | no |
-| 1c | fstor007 `656a9a2849` | fstor007 | same host; RDMA `mlx5_0` | 72 (35) | 23% | shared | 2 | no |
-| 2 | fcstor005 `815a4bc7ca` | fcstor005 | same host | 77 (30) | 1% | shared | 16 | no |
-| 3 | fcstor005 `815a4bc7ca` | fcstor005 | same host | 77 (30) | 1% | shared | 30 | no |
-| 4 | node9901 `5ae80a0403`; `8d2136228f` running on node9900 | node9900 | judged by budgets: same host as its trial (the running one); part 5 holds node9901 alone | 103 (4) | 32% | alone | 79 | **yes until `p4/131140` passes**; then no |
-| 5 | node9901 `177b41f64a` | node9901 | same host (budgets); RDMA `mlx5_0` | 103 (4) | **80%: fails until the deletions** | alone | 80 | no by host; blocked by room |
-| 6a | node9900 `177b41f64a` | node9900 | judged by catch-up: same host | 107 (0) | 32% | shared | 2 | no (against note F, which names fcstor only) |
-| 6b | fcstor004 `5a0d77ece3`; `e8898b7b5c` running on fcstor006 | fcstor006 | judged by catch-up: same host (the tech lead) | 105 (2) | 2% | shared | 107 | **yes**: the default is fcstor004, and `GATE_HOST` is a variable |
-| 6c | node9900 `177b41f64a` | node9900 | same host | 86 (21) | 32% | shared | 19 | no |
-| 6d | node9900 `177b41f64a` (by `GATE_HOST`); plain: fcstor006, Dec 23 `73b3bbaf1e` | fcstor006 | the plain invocation's host; other class | 84 (23) | 2% | shared | 2 | **yes** |
-| 6e | node9900 `177b41f64a` (by `GATE_HOST`); plain: fcstor004 `2a75e1085a` 06:11 | fcstor004 | newest plain trial's host | 66 (41) | 13% at most | shared | 6 | no by host |
-| 7a | fcstor006 `ec738a6110` | fcstor006 | judged by ratios: same host | 77 (30) | 4% at most | alone | 26 | no |
-| 7b | fcstor006 `ec4dee9750` | fcstor006 | same host | 78 (29) | 4% at most | alone | 4 | no |
-| 7c | fcstor003 `177b41f64a` | fcstor003 | same host | 77 (30) | 7% at most | shared | 23 | no |
-| 7d | fcstor005 `656a9a2849` | fcstor005 | same host | 77 (30) | 1% | shared | 32 | no |
-| 7e | efs4 `ec738a6110` | efs4 | the VM only | 75 (32) | not read | shared | 4 | no |
-| 7f | node9900 `656a9a2849` | node9900 | same host; RDMA `mlx5_0` | 81 (26) | 32% | alone | 31 | no |
-| 8 | fcstor004 `2360246108` (servers fcstor003, 012, fstor007) | fcstor006 + 008, 009, 011 | plain default; its trial's servers are not the server class | not computed (passed whole; names unchanged) | 6% at most | shared | 18 | **yes**: the run after 6b |
-| 8b | fcstor004 `9802662a07` (servers fcstor003, 005, 012) | fcstor006 + 008, 009, 011 | as 8 | not computed (passed whole; names unchanged) | 6% at most | shared | 7 | **yes**: the run after 6b |
-| 9 | fcstor005 `9b303916ce` (hand-given mount and members) | fcstor006 + 008, 009, 011 | plain default; RDMA `mlx5_2` | not computed (passed whole; names unchanged) | 6% at most | shared | 5 | **yes**: the run after 6b |
-| 10a | fcstor005 `f6af3d6335` | fcstor005 | same host | 75 (32) | 1% | shared | 34 | no |
+| 1 (AVX-512) | `p1.sh H fstor007` | fstor007 | running at `ef639163c7` | 80 (27) | 23% | shared | 20 | until it passes |
+| 1, again | `GATE_SLOT=09 p1.sh H fcstor004` | fcstor004 | `p1/122553` | 74 (33) | 13% at most | shared | 24 | no |
+| 1b | `p1b.sh H` | fstor007 | **none yet**: ordered after part 1 there (node9901 run void: drive reserve) | 80 (27) | 23% | shared | 34 | **yes** |
+| 1c | `p1c.sh H` | fstor007 | `p1c/124816` | 72 (35) | 23% | shared | 2 | no |
+| 2 | `GATE_SLOT=07 p2.sh H fcstor005` | fcstor005 | `p2/104518` | 77 (30) | 5% at most | shared | 16 | no |
+| 3 | `GATE_SLOT=07 p3.sh H fcstor005` | fcstor005 | `p3/110247` | 77 (30) | 5% at most | shared | 30 | no |
+| 4 | `p4.sh H node9900` | node9900 | running `p4/131140` | 103 (4) | 32% | alone | 79 | until it passes |
+| 5 | `p5.sh H` | node9901 | `p5/112558` | 103 (4) | **80%** | alone | 80 | no, if the drive has room before `H` (else branch B) |
+| 6a | `p6a.sh H node9900` | node9900 | `p6a/111440` | 107 (0) | 32% | shared | 2 | no |
+| 6b | `GATE_HOST=fcstor006 GATE_SLOT=09 p6b.sh H` | fcstor006 | running `p6b/115007` | 105 (2) | 2% | shared | 107 | until it passes |
+| 6c | `p6c.sh H node9900` | node9900 | `p6c/112444` | 86 (21) | 32% | shared | 19 | no |
+| 6d | `GATE_HOST=node9900 p6d.sh H` | node9900 | `p6d/114528` | 90 (17) | 32% | shared | 2 | no |
+| 6e | `GATE_HOST=node9900 p6e.sh H` | node9900 | `p6e/111844` | 72 (35) | 32% | shared | 6 | no |
+| 7a | `GATE_SLOT=10 p7.sh a H fcstor006` | fcstor006 | `p7a/105102` | 77 (30) | 3% at most | alone | 26 | no |
+| 7b | `GATE_SLOT=10 p7.sh b H fcstor003` | fcstor003 | **none on this line**: ordered after part 4 (its 08:20 pass was on fcstor006) | 78 (29) | 1% | alone | 4 | **yes** |
+| 7c | `GATE_SLOT=10 p7.sh c H fcstor003` | fcstor003 | `p7c/112604` | 77 (30) | 1% | shared | 23 | no |
+| 7d | `GATE_SLOT=10 p7.sh d H fcstor005` | fcstor005 | `p7d/123804` | 77 (30) | 2% | shared | 32 | no |
+| 7e | `p7.sh e H` | efs4 | `gp7e-ec738a-105250` | 75 (32) | not read | shared | 4 | no |
+| 7f | `p7.sh f H` | node9900 | `p7f/123757` | 81 (26) | 32% | alone | 31 | no |
+| 8 | `p8.sh H` | fcstor006 | **none yet**: after 6b | not computed; names unchanged | 6% at most | shared | 18 | **yes** |
+| 8b | `p8b.sh H` | fcstor006 | **none yet**: after 6b | not computed; names unchanged | 6% at most | shared | 7 | **yes** |
+| 9 | `p9.sh H` | fcstor006 | **none yet**: after 6b | not computed; names unchanged | 6% at most | shared | 5 | **yes** |
+| 10a | `GATE_SLOT=12 p10a.sh H fcstor005` | fcstor005 | `p10a/054832` | 75 (32) | 5% at most | shared | 34 | no |
 
-One part at a time on a host:
+`H` in a line is the release commit. Socket bytes on node hosts are the fcstor figure plus 6 (note F). Room: `df` of
+Dec 24 (slots 07 and 10 read 13:23: 5% at most). RDMA devices: fstor007 and node9900 `mlx5_0`, the fcstor hosts `mlx5_2`,
+all InfiniBand.
 
 | Host | Parts in this order (minutes) | Total |
 |---|---|---|
+| node9900 | 4 (79), 6a (2), 6c (19), 6d (2), 6e (6), 7f (31) | 139 |
 | node9901 | 5 (80) | 80 |
-| node9900 | 4 (79), 6a (2), 6c (19), 7f (31) | 131 |
-| fstor007 | 1 (AVX-512) (20), 1c (2) | 22 |
-| fcstor003 | 1b (34), 7c (23) | 57 |
-| fcstor004 | 1, again (24), 6e (6) | 30 |
+| fstor007 | 1 (AVX-512) (20), 1c (2), 1b (34) | 56 |
+| fcstor003 | 7b (4), 7c (23) | 27 |
+| fcstor004 | 1, again (24) | 24 |
 | fcstor005 | 2 (16), 3 (30), 7d (32), 10a (34) | 112 |
-| fcstor006 | 6b (107, alone), 9 (5), 8 (18), 8b (7), then 7a (26), 7b (4), 6d (2) | 169 |
+| fcstor006 | 6b (107), 9 (5), 8 (18), 8b (7), 7a (26) | 163 |
 | efs4 | 7e (4) | 4 |
 
-**The longest chain is fcstor006** (fable: it stays). Order (the tech lead): 6b first and alone, then 9, 8, 8b as in
-today's trials, none beside 6b while it is judged by time: about 139 minutes (2 h 20 min) from `H`. **7a, 7b and 6d are
-planned on fcstor006 too** (their trials' host, and 6d's default): with them the chain is about 169 minutes (2 h 50 min).
-Mac items come on top. The next longest are node9900 (131) and fcstor005 (112).
+**Branch A** (node9901 has room before `H`): the longest chain is **fcstor006, 163 minutes**; node9900 is 139.
+**Branch B** (it does not): part 5 needs a trial on node9900 alone, its line is then `p5.sh H node9900`, and node9900 is
+**219 minutes**, the longest by far. Owing 6a, 6d or 6e on an fcstor host would take off only 2, 2 or 6 minutes (6d the
+cheapest to owe: not time-judged). The large items there are part 4 (79), part 5 (80) and 7f (31); part 4 on fcstor003
+(its script's default) would bring node9900 to 140 and fcstor003 to 106, at the price of a whole part 4 trial there.
+Mac items come on top.
 
-`p6b.sh`, `p6d.sh` and `p6e.sh` take no host argument (the host is fixed in `gate_main`; only `GATE_HOST` overrides), so
-6b on fcstor006 by a plain command needs the default in `p6b.sh` changed, with its trial before `H`. With part 4 on
-node9900, fcstor003 is not needed for part 4, and 7b stays on fcstor006.
-
-### Trial commands against the final-run rows
-
-The typed command line is in no run directory. Each command below is **derived** from the run's `log.txt` first line
-(commit, host, store slot) and `run.sh`, against the script's default host; a variable is named where the host or list
-cannot be had without it. A host given to a script that takes one may equally have been `GATE_HOST`. `C` is the trial's
-commit. Rows also take `GATE_RELEASE=H`, and `GATE_SLOT=NN` on fcstor hosts.
-
-| Part | Newest whole trial's command | Final-run row | Equal? |
-|---|---|---|---|
-| 1 | `p1.sh C` (node9901, the default then) | `p1.sh H fstor007` | differs: host (strict class) |
-| 1, again | `GATE_SLOT=09 p1.sh C fcstor004` | `p1.sh H fcstor004` | equal |
-| 1b | `GATE_SLOT=12 p1b.sh C fcstor003` | `p1b.sh H fcstor003` | equal |
-| 1c | `p1c.sh C` | `p1c.sh H` | equal |
-| 2 | `GATE_SLOT=07 p2.sh C fcstor005` | `p2.sh H fcstor005` | equal |
-| 3 | `GATE_SLOT=07 p3.sh C fcstor005` | `p3.sh H fcstor005` | equal |
-| 4 | `p4.sh C node9901`; running: `p4.sh C node9900` | `p4.sh H node9900` | equal to the running one only |
-| 5 | `p5.sh C` | `p5.sh H` | equal |
-| 6a | `p6a.sh C node9900` | `p6a.sh H node9900` | equal |
-| 6b | `GATE_HOST=fcstor006 GATE_SLOT=09 p6b.sh C` (running); `GATE_SLOT=09 p6b.sh C` (fcstor004, passed) | `p6b.sh H` once its default is fcstor006 | **differs: `GATE_HOST`** (proposed to fable: the trial's command verbatim) |
-| 6c | `p6c.sh C node9900` | `p6c.sh H node9900` | equal |
-| 6d | `GATE_HOST=node9900 p6d.sh C` | `p6d.sh H` | **differs: `GATE_HOST`; the row runs on fcstor006** |
-| 6e | `GATE_HOST=node9900 p6e.sh C` | `p6e.sh H` | **differs: `GATE_HOST`; the row runs on fcstor004** |
-| 7a | `GATE_SLOT=10 p7.sh a C fcstor006` | `p7.sh a H fcstor006` | equal |
-| 7b | `GATE_SLOT=10 p7.sh b C` (fcstor006, the default) | `p7.sh b H fcstor006` | equal |
-| 7c | `GATE_SLOT=10 p7.sh c C fcstor003` | `p7.sh c H fcstor003` | equal |
-| 7d | `GATE_SLOT=10 p7.sh d C fcstor005` | `p7.sh d H fcstor005` | equal |
-| 7e | `p7.sh e C` | `p7.sh e H` | equal |
-| 7f | `p7.sh f C` | `p7.sh f H` | equal |
-| 8 | `CELL_MOUNT=fcstor004 CELL_HOSTS=fcstor003,fcstor012,fcstor007 p8.sh C` | `p8.sh H` | differs: `CELL_MOUNT`, `CELL_HOSTS`; the run after 6b is the row's command |
-| 8b | `CELL_MOUNT=fcstor004 CELL_HOSTS=fcstor003,fcstor005,fcstor012 p8b.sh C` | `p8b.sh H` | differs: as 8 |
-| 9 | `TAKEOVER_MOUNT=fcstor005 TAKEOVER_MEMBERS="fcstor008 fcstor009 fcstor011" p9.sh C` | `p9.sh H` | differs: both; the run after 6b is the row's command |
-| 10a | `GATE_SLOT=12 p10a.sh C fcstor005` | `p10a.sh H fcstor005` | equal |
-
-Argument parsing, by reading: every final-run row parses. p1 to p5, p1b, p1c and p10a take `COMMIT [HOST]`; `p7.sh`
-takes `LETTER COMMIT [HOST]` (`e` passes to `p7e.sh`); `p6b.sh`, `p6d.sh`, `p6e.sh` take the commit only and **stop** on a
-host (`unknown argument`); `p8.sh`, `p8b.sh`, `p9.sh` read the commit only and **silently ignore** a host.
+Argument parsing, by reading: every line above parses. p1 to p5, p1b, p1c, p10a take `COMMIT [HOST]`; `p7.sh` takes
+`LETTER COMMIT [HOST]`; `p6b.sh`, `p6d.sh`, `p6e.sh` take the commit only (a host argument stops them; `GATE_HOST` sets
+the host); `p8.sh`, `p8b.sh`, `p9.sh` read the commit only and silently ignore a host.
 
 ## A red
 
