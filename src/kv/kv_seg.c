@@ -687,6 +687,8 @@ static void seg_note_last(struct kv_seg *s, const uint8_t *tail, uint32_t tail_k
         free(p);
 }
 
+static void seg_log_damage(struct kv_seg *s, uint32_t bi);
+
 /* Blocks are ordered, so the last key is the last entry of the last block. */
 int kv_seg_last_key(struct kv_seg *s, const uint8_t **key, uint32_t *klen)
 {
