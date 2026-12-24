@@ -7,8 +7,9 @@ A red that is not on this page, or has a different text or cause, is new: stop a
 ## What has been run at this head
 
 - `make -i test`: 904 commands, no ignored line, exit 0 (K497's session).
-- The full ASan and TSan lists were **not** run on `cfae126f87`: its gate ran entries by name
-  (`docs/status/2026-12/k497-landing-gate-20261223.md` at that head); the last full lists there were on `f000422713`, before the joins.
+- The full ASan and TSan lists: the K465/K470 pair's two on `200da8c1cf` (same `src` and `include` as `cfae126f87`)
+  stand for it. **COUNTS OWED** (K497's session sends them). `cfae126f87` itself ran entries by name only.
+- `tests/test_k518_lock_window.py` is in no sanitizer list and starts threads. **TSan RUN BY HAND OWED**: result and host.
 - **No `test-long` run**, which is part of gate part 1 (`make test-all`).
 
 ## `make -i test`
@@ -18,7 +19,7 @@ No red on `cfae126f87`. Two stay listed because they are intermittent and nothin
 | Test | Exact failing text | Cause | Row | How often seen | Gate reader |
 | --- | --- | --- | --- | --- | --- |
 | `test_node_probe_exchange.py short_read` | `a short read probes a member marked mute before it fails` (assertion) | product race: a silent member answers between the two looks of a short `read()`; `EIO` once, the next `read()` returns the bytes | [K525](../k/K525.md) | 1 of 1 on a K387 build; alone 0 of 340 (both trees); with a 100 ms delay 5 of 5, also without K387 | named; rerun alone and count. Any other assertion of this file is new |
-| `test_telemetry` | `tests/test_telemetry.c:183: ... seen == 200' failed`, abort | unexplained | [K447](../k/K447.md), watch note on a FIXED row | 1 of 1 once on K398's base; 0 of 1 on its head; once before | named; rerun alone, keep the output, report it |
+| `test_telemetry` | `tests/test_telemetry.c:183: ... seen == 200' failed`, abort | the reporter thread does not run for more than about 2 ms while the test sends 8 events per ms into 16 reserved slots; the test asserts more than the code promises. Reproduced with a 20 ms pause in the reporter, 5 of 5 at this assertion | K534 (1.2, test; reaches `devel` with the next docs wave) | 1 of 1 once on K398's base; 0 of 1 on its head; once before | named if the output has a line `telemetry: overflow=`; without that line it is new |
 
 ## Sanitizer lists
 
@@ -36,8 +37,8 @@ No red on `cfae126f87`. Two stay listed because they are intermittent and nothin
 | `test_k249_close_slot_put.py` | `K249: NOTRUN (driver exit 77); not a pass` | needs a fault build | none (build) | every plain build | NOTRUN with this reason; passed on `EFS_FAULTS=1` trees |
 | `test_k252_mounted.py` | `K252 mounted: NOTRUN (plain build: efs-fuse has no EFS_FAULT_U1_PATCH_REFUSE hook; needs make EFS_FAULTS=1)` | the same | none (build) | every plain build | the same |
 
-Failed in that sweep but run by no gate list (not in the `Makefile`): `test_k208_shrink_beside_fsync` ("the cell tested
-nothing", head and base) and `test_k106_flock_guards` arm 3 (`UNMOUNT FAILED`, the test's own holder, head and base).
+`test_k208_shrink_beside_fsync` and `test_k106_flock_guards`: not gate tests, run by hand. In that sweep the first
+failed with "the cell tested nothing" and arm 3 of the second with `UNMOUNT FAILED` (the test's own holder), head and base.
 
 ## NOTRUN and SKIP lines of `make -i test`
 
