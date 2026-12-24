@@ -972,8 +972,9 @@ static void gate_refuse_log(int fd, const char *what, unsigned detail)
     char who[64];
     if (n <= 10 || !(n % 1000))
         efs_telemetry_log(0, "handler: refused %s %u from %s; this daemon serves only after a "
-                        "protocol %u declaration; closing (%llu so far)\n",
-                what, detail, peer_name(fd, who), EFS_PROTOCOL_VERSION, (unsigned long long)n);
+                        "protocol %u declaration; closing (%llu so far)%s\n",
+                what, detail, peer_name(fd, who), EFS_PROTOCOL_VERSION, (unsigned long long)n,
+                detail == EFS_PROTOCOL_VERSION ? "" : ": install the same build on both ends");
 }
 
 #if EFS_FAULTS

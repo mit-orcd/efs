@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 160 diagnostic keys in 402 (key, function) rows, 38 error codes; 497 `fprintf(stderr` calls carry no key and are not listed.
+Found: 160 diagnostic keys in 403 (key, function) rows, 38 error codes; 497 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -110,6 +110,7 @@ Found: 160 diagnostic keys in 402 (key, function) rows, 38 error codes; 497 `fpr
 | `efs-mgmt` | `src/mgmt/efs_mgmt.c` | `cmd_settings` | `mgmt/efs_mgmt` |
 | `efs-mgmt` | `src/mgmt/efs_mgmt.c` | `main` | `mgmt/efs_mgmt` |
 | `efs-mgmt` | `src/mgmt/efs_mgmt.c` | `mgmt_identify` | `mgmt/efs_mgmt` |
+| `efs-mgmt` | `src/mgmt/efs_mgmt.c` | `reply_size_ok` | `mgmt/efs_mgmt` |
 | `epoch-sweep` | `src/client/ops.c` | `efs_client_epoch_sweep` | `client/ops` |
 | `fault-give-up` | `src/client/write.c` | `report_fault_give_up` | `client/write` |
 | `flush-lock` | `src/client/efs_fuse/plock_init.c` | `plock_flush_send` | `client/efs_fuse.plock_init` |
