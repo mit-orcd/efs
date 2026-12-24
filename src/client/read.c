@@ -2074,6 +2074,18 @@ static void *get_pool_thread(void *arg)
     }
 }
 
+/* K401: a mapping job waits for the leader, and a fetch queued behind it waits with it. Mapping jobs go only to the
+ * last GET_MAP_WORKERS workers and fetches never there (with two workers or three: the last one). The k-th job's
+ * worker. */
+#define GET_MAP_WORKERS 2u
+static int get_pool_shard(int map, unsigned k)
+{
+    unsigned n = (unsigned)g_get_pool.nworkers;
+    unsigned r = n > 2 * GET_MAP_WORKERS ? GET_MAP_WORKERS : n > 1;
+
+    return (int)(map && r ? n - r + k % r : k % (n - r));
+}
+
 static int get_pool_ensure(void)
 {
     if (__atomic_load_n(&g_get_pool.ready, __ATOMIC_ACQUIRE))
@@ -2173,7 +2185,7 @@ static int get_pool_run_budgeted(struct chunk_get_job *jobs, uint32_t batch)
     bp.remaining = (int)batch;
     unsigned base = (unsigned)__sync_fetch_and_add(&g_get_pool.rr, 1);
     for (uint32_t i = 0; i < batch; i++) {
-        unsigned si = (base + i) % (unsigned)g_get_pool.nworkers;
+        unsigned si = (unsigned)get_pool_shard(0, base + i);
         int rc = EFS_OK;
         pthread_mutex_lock(&g_get_sh[si].mu);
         while (g_get_sh[si].count == GET_POOL_QDEPTH &&
@@ -2232,8 +2244,7 @@ static int get_pool_try_submit(struct chunk_get_job *job)
     int si;
     if (get_pool_ensure() != 0)
         return -1;
-    si = (int)((unsigned)__sync_fetch_and_add(&g_get_pool.rr, 1) %
-               (unsigned)g_get_pool.nworkers);
+    si = get_pool_shard(job->map_end != 0, (unsigned)__sync_fetch_and_add(&g_get_pool.rr, 1));
     pthread_mutex_lock(&g_get_sh[si].mu);
     if (__atomic_load_n(&g_get_pool.shutdown, __ATOMIC_ACQUIRE) || g_get_sh[si].count >= GET_POOL_QDEPTH / 2) {
         pthread_mutex_unlock(&g_get_sh[si].mu);

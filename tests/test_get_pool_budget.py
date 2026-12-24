@@ -34,7 +34,7 @@ int efs_client_pull_chunks_range(efs_ino_t i,uint32_t a,uint32_t b){(void)i;(voi
 static unsigned marks_done; /* K401: a mapping job ends its group's outstanding mark, however it ends */
 static void map_asked_done(efs_ino_t i,uint32_t c){(void)i;(void)c;__sync_fetch_and_add(&marks_done,1);}
 static void *chunk_get_worker(void*p){struct chunk_get_job*j=p;assert(deadline&&!efs_client_rpc_past_deadline());__sync_fetch_and_add(&reads,1);usleep(1000);j->rc=EFS_OK;return NULL;}
-'''+fn('static int read_retry_pause(')+fn('static uint64_t get_budget_deadline(')+fn('static int get_wait_budget(')+fn('static void *get_job_run(')+'\n'+s[a:b].replace('#define GET_POOL_QDEPTH 32','#define GET_POOL_QDEPTH 1').replace('#define GET_POOL_N 64','#define GET_POOL_N 2')+fn('static void *get_pool_thread(')+fn('static int get_pool_ensure(void)')+fn('void efs_client_read_pools_stop(void)')+fn('static int get_pool_run_budgeted(')+fn('static int get_pool_run(')+r'''
+'''+fn('static int read_retry_pause(')+fn('static uint64_t get_budget_deadline(')+fn('static int get_wait_budget(')+fn('static void *get_job_run(')+'\n'+s[a:b].replace('#define GET_POOL_QDEPTH 32','#define GET_POOL_QDEPTH 1').replace('#define GET_POOL_N 64','#define GET_POOL_N 2\n#define GET_MAP_WORKERS 2u')+fn('static void *get_pool_thread(')+fn('static int get_pool_ensure(void)')+fn('void efs_client_read_pools_stop(void)')+fn('static int get_pool_shard(')+s[s.index('static int get_pool_try_submit('):s.index('\n}',s.index('static int get_pool_try_submit('))+2].replace('GET_POOL_QDEPTH / 2','GET_POOL_QDEPTH')+fn('static void read_ahead_group(')+fn('static int get_pool_run_budgeted(')+fn('static int get_pool_run(')+r'''
 #define RDCACHE_STRIPES 1
 #define RDCACHE_WAYS 2
 struct rdcache_ent {efs_ino_t ino;uint32_t ci;int pending;uint64_t pending_key;uint8_t*data;uint64_t gen,tick;uint32_t len;int published;int pins,was_read;};
@@ -96,18 +96,16 @@ static void scenario(unsigned which){
  if(which==9){ /* K401: a mapping job past its deadline asks nothing and still ends the mark */
   struct chunk_get_job m={0};m.map_end=64;m.deadline=1;get_job_run(&m);assert(m.rc==EFS_ERR_BUSY&&marks_done==1);return;
  }
- if(which==8){ /* K401: worker 0 waits for a mapping answer; worker 1 is idle */
+ if(which==8){ /* K401: every worker that takes mapping jobs waits for an answer: fetches are still served */
   assert(!get_pool_ensure()&&g_get_pool.nworkers==2);held_ms=600;
-  struct chunk_get_job*m=calloc(1,sizeof(*m));m->owned=1;m->map_end=64;
-  pthread_mutex_lock(&g_get_sh[0].mu);m->deadline=now_ms()+5000;g_get_sh[0].q[0]=m;g_get_sh[0].tail=0;g_get_sh[0].count=1;
-  pthread_cond_signal(&g_get_sh[0].cv);pthread_mutex_unlock(&g_get_sh[0].mu);
-  usleep(50000);
-  uint64_t t0=now_ms();assert(!get_pool_run(jobs,1)&&!jobs[0].rc);uint64_t one=now_ms()-t0; /* one chunk: the caller's thread */
-  g_get_pool.rr=1;t0=now_ms();assert(!get_pool_run(jobs,2)&&!jobs[0].rc&&!jobs[1].rc);uint64_t two=now_ms()-t0;
-  printf("behind a mapping job held %u ms: a 1-chunk read %llu ms, a 2-chunk read %llu ms (1 of 2 workers idle)\n",
+  read_ahead_group(1,0,64);usleep(50000);          /* running */
+  read_ahead_group(1,64,128);assert(!marks_done);  /* queued behind it */
+  read_ahead_group(1,128,192);assert(marks_done==1); /* no room: dropped, its mark ended */
+  uint64_t t0=now_ms();assert(!get_pool_run(jobs,1)&&!jobs[0].rc);uint64_t one=now_ms()-t0;
+  t0=now_ms();assert(!get_pool_run(jobs,2)&&!jobs[0].rc&&!jobs[1].rc);uint64_t two=now_ms()-t0;
+  printf("with the mapping worker held %u ms: a 1-chunk read %llu ms, a 2-chunk read %llu ms\n",
          held_ms,(unsigned long long)one,(unsigned long long)two);
-  /* Known: a job goes to its queue whether or not that worker is busy. Turn this round when it is fixed. */
-  assert(one<200&&two>=300);fflush(stdout);efs_client_read_pools_stop();return;
+  fflush(stdout);assert(one<200&&two<200);efs_client_read_pools_stop();assert(marks_done==3);return;
  }
  uint64_t start=now_ms();deadline=start+10;assert(read_retry_pause(100000)==EFS_ERR_BUSY&&now_ms()-start<200);
  assert(read_retry_pause(50000)==EFS_ERR_BUSY);deadline=0;assert(read_retry_pause(1000)==EFS_OK);
