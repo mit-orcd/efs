@@ -12,12 +12,17 @@ case $L in a) H=fcstor005; A=performance; M=40;; b) H=fstor007; A=performance; M
 case "${2:-}" in ""|--small) ;; *) H=$2; set -- "$1" "${@:3}";; esac
 body() {
     local tbl=$T/scripts/evidence/gate101/part7-rows.tsv src=$HOME/orcd/scratch/efs/efs-src.git bad=0 skip=0
-    local row status where cmd line part tree mins rest dir ld rc why j full checked=" "
+    local row status where cmd line part tree mins rest dir ld rc why j full blog checked=" "
     mk() {  # mk DIR COMMIT MAKE-ARGS...: a tree of its own, built unless there are no arguments
         local d=$1 c=$2; shift 2
+        blog=$d.build.log
         mkdir -p $d && git -C $src archive $c | tar -x -C $d || return 1
         [ $# -eq 0 ] || (cd $d && make -j16 "$@" > $d.build.log 2>&1) || return 1
-        git -C $src -c core.quotepath=false ls-tree -r $c -- Makefile include src deps tests scripts | gate_tree_check $d
+        git -C $src -c core.quotepath=false ls-tree -r $c -- Makefile include src deps tests scripts | gate_tree_check $d || return 1
+        case ${d##*/} in   # a copy tree is built by its own command: no line
+            plain) gate_build_check $d $C plain;; fault) gate_build_check $d $C faults;;
+            base) gate_build_check $d d6c2a095ec2a base;;
+        esac
     }
     mkdir -p $MROOT
     full=$(git -C $src rev-parse "$C^{commit}") || return 1
@@ -34,7 +39,7 @@ body() {
             fault) dir=$D/fault; [ -x $dir/efsd ] || mk $dir $full fault-gate-bins;;
             copy)  dir=$D/copy-$line; mk $dir $full;;
         esac && { [ $tree != base ] || [ -x $D/base/tests/faults/efsd ] || mk $D/base @BASE@ all tests/faults/efsd EFS_GIT_ID=d6c2a095ec2a EFS_GIT_DESCRIBE=d6c2a095ec2a; } \
-            || { echo "LINE $line failed: build (see $dir.build.log)"; bad=1; continue; }
+            || { echo "LINE $line failed: build (see $blog)"; bad=1; continue; }
         # what a line of this tree starts, checked once per tree; a mismatch stops the part
         case "$checked" in *" $tree "*) ;; *)
             case $tree in

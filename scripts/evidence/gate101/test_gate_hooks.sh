@@ -25,4 +25,11 @@ tr_() { echo "$list" | bash $H tree $T/t > /dev/null; local rc=$?; [ $rc = $1 ] 
 tr_ 0 clean; echo edited > $T/t/src/a; tr_ 1 edited; rm -f $T/t/src/a; tr_ 1 missing
 bash $H tree $T/t < /dev/null > /dev/null && { echo "FAIL an empty file list passed"; bad=1; }
 rm -f "$T/t/src/b c"; rmdir $T/t/src $T/t
+# compare-builds.sh: the 1.0 base lines are not held against the tested commit; any other difference stops it
+CB=$(dirname "$0")/compare-builds.sh; R=$(mktemp) || exit 1
+cb() { printf '#!/bin/sh\ncat <<E\n%b\nE\n' "$2" > $R; chmod +x $R; GATE_ORCD=$R bash $CB 111111111111 p7a h > /dev/null; local rc=$?; [ $rc = $1 ] || { echo "FAIL compare-builds: want rc $1 got $rc ($3)"; bad=1; }; }
+P='BUILD p7a h efsd aa id=111111111111 tree=plain'; B='BUILD p7a h efsd bb id=d6c2a095ec2a tree=base'
+cb 0 "$P\n$B" "plain and base"; cb 1 "$B" "base only"; cb 1 "$P\nBUILD p7a h efsd cc id=222222222222 tree=faults" "another id"
+cb 1 "$P\nBUILD-MISMATCH p7a efsd does not carry d6c2a095ec2a tree=base" "base mismatch"
+rm -f $R
 [ $bad = 0 ] && echo "test_gate_hooks PASS"; exit $bad
