@@ -34,7 +34,7 @@ def call(returned, end='none', whole='yes', errno=5):
 def red(*calls, state=STATE, more=''):
     lost = [(0.1, 'fsync', 33.0, 5)] * len(calls)
     return '\n'.join([state, *calls, 'Traceback (most recent call last):', f'  File "/x/{K106_CMD}", line 1, in <module>',
-                      f'AssertionError: write()/fsync()/close() failed: {lost}', more])
+                      f'AssertionError: write()/fsync()/close() failed: (start s, call, duration s, errno) {lost}', more])
 
 
 assert named(red(call('33.0')))[0] == 'K538'

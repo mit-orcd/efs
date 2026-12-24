@@ -20,7 +20,7 @@ STATE = re.compile(HEAD + r'end state: all_starved: .*; members refusing 3/3 fro
                    r'read-back: fsync\(\)ed (\d+)/(\d+) right, failed files old \d+ new \d+ other \[\]$')
 CALL = re.compile(HEAD + r'failed call: (\w+) errno=(\d+) ino=\d+ returned ([\d.]+) s after the first refused connection, '
                   r'refused-whole (yes|no), end=([\w-]+)')
-ASSERT = 'AssertionError: write()/fsync()/close() failed: '
+ASSERT = 'AssertionError: write()/fsync()/close() failed: (start s, call, duration s, errno) '
 
 
 def named(text):
