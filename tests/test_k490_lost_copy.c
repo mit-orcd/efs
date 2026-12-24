@@ -117,6 +117,35 @@ int main(void)
                first, rc, again, ok ? "ok" : "FAIL");
         bad |= !ok;
     }
+    /* The other way out: the file is truncated past the lost chunk (open(O_TRUNC), ftruncate(0), or to a length at or
+     * below the chunk's start). The server masks the chunk at once (tests/test_meta_apply.c "truncate masks the
+     * view"), so the object reads as gone and the next fsync() drops the record: 0. The "verifier changed" route is
+     * the standing EIO today's client can have; "lost" is K490's. */
+    for (int absent = 0; absent < 2; absent++) {
+        efs_ino_t ino = 21 + absent;
+        heal();
+        mark_rc = EFS_ERR_STALE;
+        assert(put(ino, 0, 1, 2, 3, 3) == EFS_OK);
+        if (absent) {
+            prove_verdict[2] = EFS_PROVE_ABSENT;
+            finds[2]++;
+        } else {
+            epochs[2]++;
+        }
+        first = efs_client_data_commit(ino);
+        int held = live();
+        object_rc = EFS_OK;
+        object_live = 0;
+        mark_rc = EFS_ERR_NOT_FOUND;
+        rc = efs_client_data_commit(ino);
+        object_rc = EFS_ERR_NET;
+        object_live = 1;
+        ok = first == EFS_ERR_IO && rc == EFS_OK && held - live() == 1;
+        printf("K490 %-52s fsync rc %d, truncated: %d, records dropped %d, want -1, 0, 1: %s\n",
+               absent ? "one copy lost, then truncated" : "lost by verifier change, then truncated", first, rc,
+               held - live(), ok ? "ok" : "FAIL");
+        bad |= !ok;
+    }
     printf("K490 %s\n", bad ? "FAIL" : "PASS");
     return bad;
 }

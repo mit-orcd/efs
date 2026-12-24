@@ -3942,6 +3942,20 @@ static void test_sparse_grow_tail_epoch(void)
     efs_kv_mem_free(kv);
 }
 
+/* Bytes of chunk ci's base object a reader still sees: 0 is what efs_client_rpc_object_live calls gone. */
+static uint32_t view_len(struct efs_kv *kv, efs_ino_t ino, uint32_t ci)
+{
+    struct coord_ctx cc = {.kv = kv};
+    struct efs_meta_row r;
+    struct efs_fence_history h;
+    struct efs_meta_chunk_view v;
+    CHECK(efs_meta_get_inode_authority_tx(kv, ino, coord_fn, &cc, &r, &h) == EFS_OK &&
+              efs_meta_get_chunk_view_auth(kv, ino, r.generation, ci, EFS_MIN_CHUNK_SIZE, r.content_epoch, &h,
+                                           &v) == EFS_OK,
+          "view");
+    return v.bytes.parts[0].len;
+}
+
 static void test_truncate_range_del(void)
 {
     /* D25: the truncate entry masks; the sweep deletes and clips. */
@@ -3966,6 +3980,7 @@ static void test_truncate_range_del(void)
               st.alloc == 2, "two chunks present");
 
     CHECK(trunc_to(kv, ino, 0) == EFS_OK, "to zero");
+    CHECK(view_len(kv, ino, 0) == 0 && view_len(kv, ino, 64) == 0, "truncate masks the view"); /* K490 */
     CHECK(efs_meta_apply_get_inode(kv, ino, &r) == EFS_OK && r.base_size == 0 &&
               r.content_epoch == 1,
           "epoch+size");
