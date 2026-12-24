@@ -124,6 +124,13 @@ def _key(cmd):
     """The command with its arguments and every environment assignment outside FREE_ENV; the interpreter's path may differ."""
     m = re.match(r'^(?:env )?((?:[A-Za-z_]\w*=\S* )*)(?:(?:\S*/)?python3?[\d.]* )?(.*)$', cmd.strip())
     kept = sorted(a for a in m[1].split() if a.split('=', 1)[0] not in FREE_ENV)
+    # part 1c's one item with a private tool: PATH and CPATH may add exactly valgrind 3.28.0's bin and include (release
+    # page), for this command only (tech lead)
+    if m[2] == 'tests/test_rdma_memcheck.py':
+        env = dict(a.split('=', 1) for a in kept)
+        vg = re.fullmatch(r'(/[^:\s]*/\.local/valgrind-3\.28\.0)/include', env.get('CPATH', ''))
+        if vg and env.get('PATH', '').startswith(vg[1] + '/bin:'):
+            kept = [a for a in kept if a.split('=', 1)[0] not in ('PATH', 'CPATH')]
     return ' '.join(kept + [m[2]])
 
 def _differs(cmd, other):
