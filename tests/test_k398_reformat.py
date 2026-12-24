@@ -7,7 +7,7 @@ again; mount B creates a file, which gets the same inode number. No call of A ev
 cluster (the page cache may still answer the old bytes), and every call made once A has seen the new members answers
 EIO, fsync() and close() included; every operation of the mount's table is walked. A mount that makes no call is
 fenced too. A second case: one member's address served by another cluster leaves the mount working."""
-import errno, fcntl, mmap, os, re, shutil, signal, sys, tempfile, threading, time
+import errno, fcntl, mmap, os, pickle, re, shutil, signal, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k
@@ -148,6 +148,15 @@ def loop(reading, path):
         time.sleep(0.1)
 
 
+def ended(pid, seconds):
+    deadline = time.monotonic() + seconds
+    while not os.waitpid(pid, os.WNOHANG)[0]:
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.05)
+    return True
+
+
 def form():
     for node in (1, 2, 3):
         cluster.start(node, join=None if node == 1 else 1, quota='1G')
@@ -163,6 +172,7 @@ def put(path, data):
     return ino
 
 
+reader = 0
 try:
     form()
     mounts.append(k.Mount(cluster, 1, 'a'))
@@ -179,8 +189,22 @@ try:
     assert os.pread(reading, 4096, 0) == OLD
     mapped = mmap.mmap(reading, len(OLD), flags=mmap.MAP_PRIVATE, prot=mmap.PROT_READ)
     assert mapped[:] == OLD  # the page is resident before the fence
-    reader = threading.Thread(target=loop, args=(reading, a.path / 'f'), daemon=True)
-    reader.start()
+    # The reader is its own process, which never forks: a read() beside a fork() can return bytes nobody wrote (K010,
+    # L10), and this test starts members and a mount while the reads run.
+    records, stopfile = cluster.dir / 'reads', cluster.dir / 'stop'
+    reader = os.fork()
+    if not reader:
+        try:
+            def watch():
+                while not stopfile.exists():
+                    time.sleep(0.05)
+                stop.set()
+            threading.Thread(target=watch, daemon=True).start()
+            calls.clear()
+            loop(reading, a.path / 'f')
+            records.write_bytes(pickle.dumps(calls))
+        finally:
+            os._exit(0)
     for node in (1, 2, 3):  # one by one: stop_all() would unmount A
         cluster.stop(node)
     for node in (1, 2, 3):
@@ -206,9 +230,11 @@ try:
     call('pwrite old descriptor', lambda: os.pwrite(writing, b'OLD-WRITE', 0))
     call('fsync', lambda: os.fsync(writing))
     call('close writing descriptor', lambda: os.close(writing))
-    stop.set()
-    reader.join(60)
-    assert not reader.is_alive(), 'the reader is stuck'
+    stopfile.touch()
+    assert ended(reader, 60), 'the reader is stuck'
+    reader = 0
+    calls.extend(pickle.loads(records.read_bytes()))
+    calls.sort(key=lambda c: c[0])
     assert (b.path / 'other-file').read_bytes() == NEW
 
     leaked = sorted({(label, got) for _, label, err, got in calls
@@ -243,6 +269,11 @@ try:
     print('K398: a re-formatted cluster shows nothing to a mount left up; its calls answer EIO PASS')
 finally:
     stop.set()
+    if reader:  # a failed run: it holds descriptors on the mount, end it before the unmount
+        stopfile.touch()
+        if not ended(reader, 30):
+            os.kill(reader, signal.SIGKILL)
+            os.waitpid(reader, 0)
     for m in mounts:
         m.close()
     foreign.stop_all()
