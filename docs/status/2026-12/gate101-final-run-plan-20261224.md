@@ -14,7 +14,7 @@ fstor007.
 | 7c and part 5 at the head | both have a whole trial at `177b41f64a` (below); the final run repeats them at `H` |
 | parts 8, 8b, 9: passed whole and plain at `82ff6a06fe` (13:55, 14:03, 13:37; table below) | done; they land with `claude/gate101-8b-servers` |
 | part 7b: passed whole at `9a7c37b3e9` (13:50, `p7b/134558`, fcstor003 alone); 7d and 7f passed whole at `656a9a2849` | done |
-| 10a: whole trial running (1b passed, `p1b/133302`) | 10a on fcstor005 at `3bb04d3209` (`p10a/140442`) |
+| 10a: red; a 1.0 limit by source (K558); judge built on `claude/gate101-p10a-judge` `e511bf9e2f`, used only on the user's yes; count with read-back running | the user's answer, the count, one trial of 10a |
 | the K475 print stall | the user's answer; a `src` change would move the head, and then 6a to 6e, 7c, 4 and 5 run once more |
 
 ## Newest whole trial per part
@@ -29,11 +29,12 @@ characters; 7e is on efs4 under `/data1/efs/runs/`). `†`: the trial is named *
 | 1, again | `05914b7589` | fcstor004 | fcstor004 | `p1/073323` | passed 07:57; one FAIL, the known red [K388](../k/K388.md); 14 NOTRUN (below) | `TOTAL 1267 FAIL 1 NOTRUN 14` |
 | 1, with the K543 units | `656a9a2849` | fcstor004 | fcstor004 | `p1/122553` | passed 12:50; one FAIL, the known red [K388](../k/K388.md); 14 NOTRUN, by name the 14 below; both K543 units exit 0 (`p2 --small` of ours ran beside it 12:28-12:33) | `TOTAL 1271 FAIL 1 NOTRUN 14` |
 | 1, AVX-512 | `ef639163c7` | fstor007 | fstor007 | `p1/130819` | passed 13:30; one FAIL, the known red [K388](../k/K388.md); 14 NOTRUN; `OVERBUDGET 13 HOSTLIMIT 2` (load 65 at start); both K543 units exit 0; `blake3_avx512` in `build.log` | `TOTAL 1271 FAIL 1 NOTRUN 14` |
+| 1, before `H` (fable) | `8162a574b7` | fcstor004 | fcstor004 | `p1/151244` | passed 15:37; `1256 passed, 1 known red K388, 14 NOTRUN to be covered`; `OVERBUDGET 37 HOSTLIMIT 2`; load 1.70 at start | `TOTAL 1271 FAIL 1 NOTRUN 14` |
 | 1b | `b79b111ba6` | fstor007 | fstor007 | `p1b/133302` | passed 14:05 (1959 s; no `Storage quota` refusal in its logs; `bash scripts/evidence/gate101/p1b.sh b79b111ba6a3`, default host; store `/data1/efs/runs/gp1b-b79b11-133302`) | `TOTAL 55 PASS=55 FAIL=0 NOTRUN=0` |
 | 1c † | `656a9a2849` | fstor007 | fstor007 | `p1c/124816` | passed 12:50; about 2 minutes (also 05:50-05:52 at `a0512862ad`) | `p1c: 21 of 21 passed; failed 0; NOTRUN none` |
 | 2 | `815a4bc7ca` | fcstor005 | fcstor005 | `p2/104518` | passed 11:01 | `VERDICT: PASS (183 run, 0 failed, 844s)` |
 | 3 | `815a4bc7ca` | fcstor005 | fcstor005 | `p3/110247` | passed 11:32, allowed `tsan_tsd_destructor` NOTRUN | `p3: 175 passed, 1 NOTRUN by the committed list` (176 expected) |
-| 4 † | `5ae80a0403` | node9901 | node9900 | `p4/100153` | passed 11:20 | `gates selected 28, passed 28, failed 0, NOTRUN 0` |
+| 4 | `8d2136228f` | node9900 | node9900 | `p4/131140` | passed 14:31 (80 min, alone; `bash scripts/evidence/gate101/p4.sh 8d2136228f2d node9900`; store `/data1/efs/runs/gp4-8d2136-131140`; socket 103 of 107; `/data1` 32% after); one SKIP inside a gate, `posix-extras` `mmap_write_read` (`ENODEV`, the documented limit) | `gates selected 28, passed 28, failed 0, NOTRUN 0` |
 | 5 | `177b41f64a` | node9901 | node9901 | `p5/112558` | passed 12:45; the one SKIP is `posix-extras` `mmap_write_read` (the tech lead). Evidence: the run directory `177b41f64aed/p5/112558/` (`result.txt`, `log.txt`, `qualify.out`; `q3r/o/`: `run.json`, `gates/`, `summary-draft.md`, `SHA256SUMS`); its store `/data1/efs/runs/gp5-177b41-112558` is on Mike's deletion list | `gates selected 29, passed 29, failed 0, NOTRUN 0` |
 | 6a | `177b41f64a` | node9900 | node9900 | `p6a/111440` | passed 11:16 | `k22-leader-admission: reps asked 3, passed 3` |
 | 6b | `e8898b7b5c` | fcstor006 | fcstor006 | `p6b/115007` | passed 13:31 (100 min) | `k22-snapshot-import-1gib: reps asked 1, passed 1` |
@@ -129,7 +130,7 @@ builds it.
 | 1b | `f2fbaf0516` 12:25 | `b79b111ba6` (14:05) | the trial is at `b79b111ba6`; see the list to `9ca8cdc68c` below (only `test_gate101_scripts.py`) | no (`p1b/133302`) | only on its own new run directory | yes, as every run does |
 | 1c | `68decf2c21` 12:25 | `656a9a2849` 12:48 | newer | no (`p1c/124816`) | only on its own new run directory | yes, as every run does |
 | 2, 3 | `68decf2c21` 12:25 | `815a4bc7ca` 10:45, 11:02 | 2: OLDER: `Makefile`, `common.sh`, `p2.sh`. 3: OLDER: `Makefile`, `common.sh`, `p3.sh`. Can alter: the build only: two more programs under each sanitizer; the mount-root line was already in both `run.sh` | no (`--small` at `656a9a2849` built both programs: `p2/122848` on fcstor004, `p3/122841` on node9900) | only on its own new run directory | yes, as every run does |
-| 4 | `68decf2c21` 12:25 | `5ae80a0403` 10:01 | OLDER: `Makefile`, `common.sh`, `p4.sh`. Can alter: none | not for files; one is ordered on fcstor003 | only on its own new run directory | yes, as every run does |
+| 4 | `68decf2c21` 12:25 | `8d2136228f` 13:11 | none to `9ca8cdc68c` (list below) | no (`p4/131140`) | only on its own new run directory | yes, as every run does |
 | 5 | `68decf2c21` 12:25 | `177b41f64a` 11:26 | OLDER: `Makefile`, `common.sh`, `p5.sh`. Can alter: none | no | only on its own new run directory | yes, as every run does |
 | 6a, 6c, 6e | `68decf2c21` 12:25 | `177b41f64a` 11:14, 11:24, 11:18 | 6a: OLDER: `Makefile`, `common.sh`, `p6a.sh`. 6c, 6e: OLDER: `Makefile`, `common.sh`. Can alter: none | no | only on its own new run directory | yes, as every run does |
 | 6b | `68decf2c21` 12:25 | `e8898b7b5c` 11:50 | `Makefile`, `common.sh`, `p6b.sh` changed up to devel `831fc6cb0a` (the 13 files of the part; no `src` or other test file it reads). None alters what runs: the `Makefile` line adds two units to `test-bins`, which 6b does not build; the other two move the start check to the cell's deeper TMPDIR (105 bytes at this store, under 107) | no (`p6b/115007`) | only on its own new run directory | yes, as every run does |
@@ -235,8 +236,7 @@ the files the part runs or sources, plus any `src/` or `include/` file, and for 
 | 1c | `656a9a2849` | U | 16 |
 | 2 | `815a4bc7ca` | `Makefile`, `common.sh`, `p2.sh`, U, R | 31 |
 | 3 | `815a4bc7ca` | `Makefile`, `common.sh`, `p3.sh`, U, R | 31 |
-| 4 (running `p4/131140`) | `8d2136228f` | none | 16 |
-| 4 (passed `p4/100153`) | `5ae80a0403` | `Makefile`, `common.sh`, `p4.sh`, `src/kv/kv_compact.c`, `kv_lsm.c`, `kv_lsm_internal.h`, `kv_seg.c` | 63 |
+| 4 | `8d2136228f` | none | 16 |
 | 5 | `177b41f64a` | `Makefile`, `common.sh`, `p5.sh` | 23 |
 | 6a | `177b41f64a` | `Makefile`, `common.sh`, `p6a.sh` | 23 |
 | 6b | `e8898b7b5c` | `Makefile`, `common.sh`, `p6b.sh` | 22 |
@@ -254,9 +254,177 @@ The list was expected to be empty and is not for the older trials. What the chan
 line (two K543 units; from `5ae80a0403` also their build rules and `test_k106_poke_wait.py` in the unit list);
 `common.sh`'s start check and release-run refusals; in the `pN.sh` files the deepest-TMPDIR line, a release-run refusal
 and the D117 mount line (parts 2 and 3; already in their trials' `run.sh`); U and R are unit files of parts 1 to 3, run
-on Linux at `9ca8cdc68c` by the static pass. One row does change what runs: part 4's passed trial at `5ae80a0403` has
-older `src/kv/` code, so it does not stand for `H`; the running `p4/131140` replaces it if it passes. `src/` and `include/`
+on Linux at `9ca8cdc68c` by the static pass. Part 4's row is `p4/131140`, which replaces the pass at `5ae80a0403` (older `src/kv/` code). `src/` and `include/`
 are unchanged from `177b41f64a` to `9ca8cdc68c`.
+
+### Why the rows with changed files are not owed (fable read their diffs)
+
+1. The pre-start rows (the `Makefile`'s `test-bins` line; `common.sh`'s `GATE_OVERRIDDEN` refusal and `GATE_DEEPEST` start
+   check; `p5.sh`/`p6a.sh`'s `GATE_DEEPEST` line; `p7e.sh`'s release-run refusal) extend the 6b reading: before the start,
+   can only refuse.
+2. Two are not of that shape and stand for another reason. `p2.sh` and `p3.sh` gained the D117 line: it changes where the
+   run mounts. It stands because the trials' own `run.sh` carry that line, lines 143-145 of both
+   `~/orcd/scratch/efs/gate101/815a4bc7ca25/p2/104518/run.sh` and `.../815a4bc7ca25/p3/110247/run.sh`:
+   ```
+       case $STORE in
+           /data1/[0-9][0-9]/*)
+               export EFS_MOUNT_ROOT=/tmp/efs/mounts/p$RUNID;
+               mkdir -p $EFS_MOUNT_ROOT
+   ```
+   `p6d.sh` gained `gate_count_k109` and its call, a judge that runs after the cell and can fail the part. It stands
+   because 6d's trial was launched with that script and printed its four lines
+   (`177b41f64aed/p6d/114528/log.txt`):
+   ```
+   COUNT k109 [--runs 3 --refused 1]: asked 4, reached 4, passed 4
+   COUNT k109 [--park --runs 1]: asked 2, reached 2, passed 2
+   COUNT k109 [--sigstop --runs 1]: asked 2, reached 2, passed 2
+   COUNT k109 [--silent2]: asked 1, reached 1, passed 1
+   ```
+   `p6a.sh` and `p6d.sh` carry the D117 line without effect on node9900 (`STORE` is not under `/data1/NN`).
+
+### Who books and starts each part at `H`
+
+Each part books its own host (`common.sh:163`), and a release run refuses a caller-set `GATE_CHECKOUT`. The tracker
+grants a second checkout by the holding session: it answers 200 and keeps the one hold, with the newer activity and
+purpose. So the sessions that start the parts pre-hold the hosts an hour before `H`, and **nobody else starts a
+part**. The sessions below are the ones whose trials the tracker shows: proposed, the tech lead confirms.
+`277c4315` is this page's session, `bac30908` parts 5 and 4's, `2134454c` part 7's.
+
+| Part | Starting session | Host(s) | Activity | Hold | hold is shared during |
+|---|---|---|---|---| --- |
+| 1 (AVX-512), 1b, 1c | `local_bac30908` | fstor007 | cluster | shared | 1 (AVX-512), 1b, 1c |
+| 1 again | `local_277c4315` | fcstor004 | cluster | shared | 1 again |
+| 2, 3, 10a | `local_277c4315` | fcstor005 | cluster | shared | 2, 3, 10a |
+| 4 | `local_2134454c` | node9900 | performance | **alone** | none |
+| 5 | `local_bac30908` | node9901 | performance | **alone** | none |
+| 6a, 6c, 6d, 6e | `local_277c4315` | node9900 | cluster | shared | 6a, 6c, 6d, 6e |
+| 6b | `local_277c4315` | fcstor006 | cluster | shared | 6b |
+| 7a | `local_2134454c` | fcstor006 | performance | **alone** | none |
+| 7b | `local_2134454c` | fcstor003 | performance | **alone** | none |
+| 7c | `local_2134454c` | fcstor003 | cluster | shared | 7c |
+| 7d | `local_2134454c` | fcstor005 | cluster | shared | 7d |
+| 7e | `local_2134454c` | efs4 | cluster | shared | 7e |
+| 7f | `local_2134454c` | node9900 | performance | **alone** | none |
+| 8, 8b | `local_277c4315` | fcstor006; servers fcstor008, 009, 011 | cluster | shared | 8, 8b |
+| 9 | `local_277c4315` | fcstor006; members fcstor008, 009, 011 | cluster | shared | 9 |
+
+**Order and pre-holds (fable's ruling).** A hold has no end time, and a second checkout by the same session **rewrites the
+hold's activity** (alone becomes shared and back; tried by the tech lead on fcstor009). So:
+
+1. Each host's chain runs its **alone** parts first; no part's command line changes. fcstor006: 7a, then 6b, 9, 8, 8b (6b
+   starts 26 minutes later; the chain stays 163 minutes). node9900: 4, 7f, then 6a, 6c, 6d, 6e. fcstor003: 7b, then 7c.
+   The order within a chain is not something a trial proved: each part was tried by itself.
+2. The sessions that start the parts pre-hold the hosts an hour before `H`, with the first part's activity; the part's own
+   checkout (`common.sh:163`) meets its own hold. On node9900 and fcstor006 the alone parts are one session's and the rest
+   another's, so the second books when the first releases.
+3. Lanes stay off the gate hosts from an hour before `H` until the tech lead says the run has ended (each lane told by
+   name). The tech lead reads the held list before each part's start; a foreign hold means the launcher waits. A lane
+   appearing on fcstor006 during 6b: the K22 reading rule applies to a red, nothing else is excused.
+4. After the cut: a tracker hold that only widens, or a gate flag. A suggestion for the tracker's owner, not ours to
+   change.
+
+**Tried (14:19, fcstor005, this page's session, same activity as its hold):** `checkout.sh` exited 0 with the tracker's
+200 reply and did **not** print `checkout: already held by this session`; that line is for a 409, which did not happen.
+No part's log can show either, because `common.sh:163` sends the reply to `/dev/null`. 7b today went own checkout first:
+its session (`local_2134454c`) reports its own `checkout.sh` granted on fcstor003 (18:45 tracker time, performance,
+alone) and `p7.sh b` then starting with no refusal. After the cut: the part's log records the checkout's reply.
+
+> **WARNING: only `common.sh` reads `GATE_DRY`.** `p8.sh`, `p8b.sh` and `p9.sh` ignore it and **would really start**.
+> Nobody passes `GATE_DRY` to those three.
+
+**A rule of the run: local devel stays exactly at `H` from the naming of `H` until the last part has started.** A release
+run first runs `check_rows.py --release H` over all rows of `part7-rows.tsv`, whichever the part; every row names
+`devel`, so if devel moves past `H` every row stops and no part starts (read from the script, not run). Both of the
+answers still open with the user are acted on before `H`.
+
+**`H` = the commit that contains this line's page** (devel's head after the page's last merge), not a sha written here:
+the page's last commit before the run is itself part of `H`.
+
+## Part 10a is RED (Dec 24): `K387C`, not void
+
+`RESULT p10a 3bb04d32091a failed TRIAL, rows not checked (rc 1, 14:38)`, fcstor005, `SMALL=0`,
+`COUNT p10: 41 items, PASS 40, FAIL 1, NOTRUN 0`. The one item: `K387C` rc 1,
+`K387 gate: FAIL restart: a writer call failed`. One call: mount 7, writer 3, `fsync()` `EIO` after 3.05 s (`ops-7.json`).
+The connection limit was reached (12 of 12 mounts); the twelve-mount half passed. Mount log `w7-gate-1.log` (times UTC):
+```
+19:09:22.104Z report-resolve id=eb1da0bf/1/18f44638f6d9495c:516 ino=147457 recs=8 rc=-13 sent=1: outcome not known; same-identity lookup for 30000 ms
+19:09:22.105Z report-resolve ... ino=147457 outcome=partial rc=-14 first_rc=-13 from=1 queries=1 resends=0 none=0/0 ms=0 over=no stuck=147457:7 ... why=masked-base
+19:09:22.897Z report-sync-fail ino=147457 stage=report total_ms=1196 wait_ms=0 flush_ms=0 resolved_stale=0 rc=-13
+19:09:22.897Z efs-fuse fsync: resource busy (efs_rc=-13) ino=147457 off=0 len=0
+```
+**The host was shared:** at the cell's start (14:07:33 local) three `efsd` of another session's ThreadSanitizer run were up
+on fcstor005; at its end, none. Not established: the cause, or whether load played a part. **Nothing rerun; read first**
+(the K527 session reads the kept logs). Kept: `/data1/12/gp10a-3bb04d-140442/c/tcp/k387`, log `c/tcp/logs/K387C.log`.
+
+**fable's ruling after the read:** a 1.0 limit by source, row K558: `fsync()` `EIO` within seconds when leadership moves
+while the mount replays a record refused STALE after the file's own `O_TRUNC`; the replay's delegation query
+(`inode_rpc.c:5659-5660`) returns one BUSY at once. The rerun to learn is dropped. Part 10a gets a judge for this one
+shape (`p10_judge.py`, on the branch above): it prints `allowed: … 1 known red K558 (K387C)` only when every other item
+passed and every counted failed call is an `fsync()` `EIO` under 30 s with its `report-giveup`, busy and `pub-stale`
+lines; the item is not counted as passed; anything else ends the part. 10a has no whole pass at this head's shape, so its
+trial is still owed: once, with the final script, on a host with no foreign daemon, on the tech lead's word. A count of
+the restart arm (20 runs, read-back) runs separately.
+
+### Every earlier restart-arm run with the K387 fix that the pages and kept logs show
+
+12 mounts, limit 128, member 3 restarted under load. "Failed" is failed writer calls.
+
+| When (Dec) | Host, shared? | Source | Runs | Writer calls per run | Failed | Record |
+|---|---|---|---|---|---|---|
+| 23 | node9901, shared | landing head `434bd8121c` | 3 | 86,440; 90,630; 79,290 (sum 256,360) | 0, 0, 0 | [landing page](k387-landing-gate-20261223.md) |
+| 23 | fstor007 | joined final `7bc9137aae` | 3 | not stated | 0, 0, 0 | landing page, two-copy rounds |
+| 23 | fstor007 | trial `25ae5e1746` (without K502's half) | 3 | not stated | 0, 0, 0 | same |
+| 23 | fstor007 | `248eede334`, as `gate.sh` | 1 | 86,265 | 0 | landing page |
+| 23 | node9900, alone | final source `56113a5b2c` | 3 | 94,295; 73,955; 98,300 | 0, 0, 0 | landing page, restart cell on the final source |
+| 23 | node9900, alone | trial `25ae5e1746` | 3 | 89,230; 91,480; 95,230 | 0, 0, 0 | same |
+| 24 02:35 | fcstor005, 3 foreign `efsd` at start | `74e7813844` (10a trial) | 1 | 45,420 | 0 | `/data1/07/gp10a-74e781-022958/c/tcp/logs/K387C.log` |
+| 24 05:54 | fcstor005, 9 foreign `efsd` start and end | `f6af3d6335` (10a trial) | 1 | 39,495 | 0 | `/data1/12/gp10a-f6af3d-054832/c/tcp/logs/K387C.log` |
+| 24 14:10 | fcstor005, 3 foreign `efsd` at start | `3bb04d3209` (10a) | 1 | 41,640 | **1** | `/data1/12/gp10a-3bb04d-140442/c/tcp/logs/K387C.log` |
+
+So 19 runs without a failed call before this one, and one failed call in the 20th; the sources differ, so this is not one
+rate. Base (without the fix) failed 188 to 271 calls a run. Looked for `gp10a`/`gp10c` logs on fcstor004, fcstor005 and
+fstor007 only; other kept runs may exist. **`src/` between the last green (`f6af3d6335`) and this red is not the same:**
+`src/client/efs_fuse/main.c` (the K484 session retry and others), `src/kv/kv_compact.c`, `kv_lsm.c`, `kv_lsm_internal.h`,
+`kv_seg.c` (K543).
+
+### Running the restart arm alone
+
+`gate.sh` has no option for it. The cell runs alone without changing a committed script, from the root of a throwaway copy
+of the tree, with `gate.sh`'s own cap edit and build (not run here):
+```
+sed -i 's/define EFS_SERVER_MAX_CONNS 4096/define EFS_SERVER_MAX_CONNS 128/' src/server/server_internal.h
+make -j16 efsd efs-fuse efs-mgmt tests/faults/efsd
+D=<new directory on the data volume>; mkdir -p $D/stores
+EFS_STORE_ROOT=$D/stores TMPDIR=$D/stores K387_MOUNTS=12 python3 scripts/evidence/k387/limit_restart_cell.py gate 1 $D/rt
+```
+The cell's exit status does not judge failed calls: read `"writer_failed_calls": 0` in its `RL CELL` line, and
+`node-full: node=` in `w*-gate-1.log` for the reach. For 20 runs: one build, a new `D` each time (the count reads every
+`ops-*.json` under its output directory).
+
+**Parts 3 (and 2) may print `allowed: … known red K538` for `k106_accept_starved`; a `k106` red that `named()` does not
+name ends the part.** Both parts use the same judge (`p3_judge.py`; `p2.sh` calls it with `asan`). The one measured chance
+is for one such shape, a failed call back before 30 s (K541, not accepted): 1 in 34 read-bearing ThreadSanitizer runs on
+Dec 24. Any other shape `named()` does not know ends the part too; no figure for those (read from the script, not run).
+
+**Part 1's `OVERBUDGET` is the host's:** 37 entries in `p1/151244`, 35 in `p1/122553` (`656a9a2849`), both on fcstor004,
+the same 35 in both with close times; the two more are just over (`test_k122_same_chunk.py 4k-disjoint` 20.5 of 20 s,
+`test_k225_patched_image.py` 8.6 of 8.25 s; no seconds are listed for them in the earlier run). fstor007's `p1/130819`
+had 13. `OVERBUDGET` does not change the verdict.
+
+## The static pass, redefined (fable): the recipe's lines that run no built binary and start no daemon or mount
+
+The list is [gate101-static-lines-20261224.txt](gate101-static-lines-20261224.txt), one command a line: the recipe's
+**151** such lines (151 of 151) plus `make docs-check`, 152 in the file. **At `8162a574b7d3`: found 151, run 151, all rc 0** (fcstor005, unbuilt clone,
+Dec 24 from 15:20), and `make docs-check` rc 0 (15:13 to 15:18). A docs landing from now names this list's result. Run each
+line from the tree's root.
+
+How the 151 were found, by what each line executes, not by its name: all 799 script lines of the `make test` recipe (with
+its `test-*` prerequisites and `$(MAKE)` sub-targets) ran on an unbuilt tree with a compiler wrapper that records every
+run of a program it linked, and every shared library it built. 599 ran something they built; 44 failed for want of a built
+binary, `libefs.a`, a store directory or (two) a compile of their own; 5 reported NOTRUN; 151 passed having run nothing
+built. The recipe's other 135 lines are binaries and compiles. Not seen by this: a compiler called by an absolute path.
+An earlier list of this pass (162, `make docs-check` included) was drawn from the scripts' text and held 10 lines that run a binary they compile.
+`tests/test_make_test_recipe.py` is a `test-long` line, not in this list.
 
 ## How each part runs in the final run
 
@@ -290,7 +458,7 @@ also `GATE_SLOT=NN` (a data slot the run may use, never `m1` or `m2`). Hold: `al
 | 9 | `p9.sh H` | fcstor006 | shared, RDMA | 18620-18629 | not computed |
 | 10a | `GATE_SLOT=12 p10a.sh H fcstor005` | fcstor005 | shared, TCP | 19600, 19650; not beside 6e | 75 (32) |
 
-**Part 4's host: node9900**, if its running whole trial `p4/131140` passes (alone, socket margin 4); else as ruled then.
+**Part 4's host: node9900**: its whole trial `p4/131140` passed there (14:31, alone, socket margin 4).
 
 **The AVX-512 host.** node9901 returns for the final run only once Mike has answered the deletion list (15 directories
 asked). If not, the final run's part 5 needs its host decided again (branch B below: a part 5 trial on node9900 alone; no other part needs node9901).
@@ -400,7 +568,7 @@ marked as derived. After the cut: the gate records the typed line, variables inc
 | 1c | `p1c.sh H` | fstor007 | `p1c/124816` | 72 (35) | 23% | shared | 2 | no |
 | 2 | `GATE_SLOT=07 p2.sh H fcstor005` | fcstor005 | `p2/104518` | 77 (30) | 5% at most | shared | 16 | no |
 | 3 | `GATE_SLOT=07 p3.sh H fcstor005` | fcstor005 | `p3/110247` | 77 (30) | 5% at most | shared | 30 | no |
-| 4 | `p4.sh H node9900` | node9900 | running `p4/131140` | 103 (4) | 32% | alone | 79 | until it passes |
+| 4 | `p4.sh H node9900` | node9900 | `p4/131140` | 103 (4) | 32% | alone | 80 | no |
 | 5 | `p5.sh H` | node9901 | `p5/112558` | 103 (4) | **80%** | alone | 80 | no, if the drive has room before `H` (else branch B) |
 | 6a | `p6a.sh H node9900` | node9900 | `p6a/111440` | 107 (0) | 32% | shared | 2 | no |
 | 6b | `GATE_HOST=fcstor006 GATE_SLOT=09 p6b.sh H` | fcstor006 | `p6b/115007` | 105 (2) | 2% | shared | 107 | no |
@@ -424,19 +592,19 @@ all InfiniBand.
 
 | Host | Parts in this order (minutes) | Total |
 |---|---|---|
-| node9900 | 4 (79), 6a (2), 6c (19), 6d (2), 6e (6), 7f (31) | 139 |
+| node9900 | 4 (80), 7f (31), 6a (2), 6c (19), 6d (2), 6e (6) | 140 |
 | node9901 | 5 (80) | 80 |
 | fstor007 | 1 (AVX-512) (20), 1c (2), 1b (34) | 56 |
 | fcstor003 | 7b (5), 7c (23) | 28 |
 | fcstor004 | 1, again (24) | 24 |
 | fcstor005 | 2 (16), 3 (30), 7d (32), 10a (34) | 112 |
-| fcstor006 | 6b (107), 9 (6), 8 (17), 8b (7), 7a (26) | 163 |
+| fcstor006 | 7a (26), 6b (107), 9 (6), 8 (17), 8b (7) | 163 |
 | efs4 | 7e (4) | 4 |
 
 **Branch A** (node9901 has room before `H`): the longest chain is **fcstor006, 163 minutes**; node9900 is 139.
 **Branch B** (it does not): part 5 needs a trial on node9900 alone, its line is then `p5.sh H node9900`, and node9900 is
 **219 minutes**, the longest by far. Owing 6a, 6d or 6e on an fcstor host would take off only 2, 2 or 6 minutes (6d the
-cheapest to owe: not time-judged). The large items there are part 4 (79), part 5 (80) and 7f (31); part 4 on fcstor003
+cheapest to owe: not time-judged). The large items there are part 4 (80), part 5 (80) and 7f (31); part 4 on fcstor003
 (its script's default) would bring node9900 to 140 and fcstor003 to 107, at the price of a whole part 4 trial there.
 Mac items come on top.
 
