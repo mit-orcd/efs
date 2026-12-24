@@ -233,6 +233,20 @@ Linux-only branches: 17 `__linux__` guards in 12 files were read, not compiled w
 
 For a 1.0.2 gate list: (1) a committed unit list and a runner that sets `CC` to the pattern flag and fails on any green-to-red change against the plain run; (2) the runner logs compile lines and fails a unit that logs zero, so a unit that ignores `CC` is reported as not run; (3) the 74 need a shared PATH shim for the hard-coded `cc` callers (35), and the rest (39) stay not run.
 
+## Rebuild with the flag on fcstor009 (gcc 14.2.1, f316eb243f2d)
+
+Trees: `t-pat` and `t-plain`, each `git archive f316eb243f2d` from the shared repo, with one added Makefile line (`CFLAGS += $(EXTRA_CF)`) in the copy only. Pattern: `EXTRA_CF="-ftrivial-auto-var-init=pattern -Wno-error"`. Plain: `EXTRA_CF=-Wno-error`. The `-Wno-error` flag is the same in both trees. Both `make -k libefs.a tests` runs returned 0 with no error lines.
+
+The 12 files with Linux-only branches, from the build logs: 5 `.c` files were compiled with the flag in the library and test builds (`bufpool.c`, `kv_wal.c`, `query_disk.c`, `raft_disk.c`, `raft_log.c`). 4 more `.c` files were compiled with the flag by their object targets (`bench/io_bench.c`, `bench/kv_model.c`, `efs_fuse/support.c`, `server/raft_host.c`; 4 flagged compile lines, rc 0). The 3 headers (`fault_exit.h`, `metadata.h`, `sparse_metadata.h`) were not checked one by one.
+
+Units: the 158 units from the run list ran against their own library. Plain tree: plain harness and plain `libefs.a`. Pattern tree: flagged harness and flagged `libefs.a`. All 158 compiled with the flag in the pattern run. 152 are green in both modes. Green-to-red: none. Red in both modes: six (`test_apply_ring`, `test_k160_hosted_slot`, `test_rdma_handler_alignment`, `test_readindex_pair`, `test_stage_evict_lru`, `test_tsan_tsd_destructor`).
+
+Test binaries: 81 of the 116 `TEST_BINS` (35 left out by mount, FUSE, cluster or daemon markers). rc 0 in both trees for all 81. Green-to-red: none.
+
+Checking the six reds with the host's own compiler, gcc 11.5.0 plain (`libefs.a` built with it): 5 pass (rc 0); `test_tsan_tsd_destructor` returns NOTRUN (rc 3, "this toolchain does not show the case"). So the six reds are a gcc-toolset-14 sanitizer or link problem, not a product failure. The earlier reading of them as infrastructure was right for the sanitizer probes but too broad: five of them pass on the other compiler. gcc 11.5 cannot take the flag (`-ftrivial-auto-var-init` arrived in GCC 12), so no pattern run exists on that compiler.
+
+Limits: no mount, FUSE, cluster or daemon units; the 89 excluded units and 35 excluded binaries are named in the earlier section and in the run's marker lists. The 3 headers are not separately shown to be compiled with the flag. The pattern check for the six units cannot be made on gcc 14 until the toolset's sanitizer runtime works.
+
 ## Reproduce
 
 Script output is not committed. Re-run the parser with the revisions above; the candidate list comes from `git grep -P` on the same `sizeof(*x)` and declaration patterns.
