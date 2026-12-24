@@ -56,9 +56,6 @@ try:
             break
         rc, out = k.mgmt(env, 'raft-mkfs', c.ep(1))
     assert rc == 0, out
-    for i in (1, 2, 3):
-        if META:
-            (c.dir / f'meta{i}').mkdir(exist_ok=True)
     write('before')
     c.stop_all()
     for i in (1, 2, 3):
