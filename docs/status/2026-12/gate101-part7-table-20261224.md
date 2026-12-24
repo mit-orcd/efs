@@ -146,7 +146,9 @@ The freeze page's host plan runs parts 7 and 9 after the first parts are done, s
 `p7.sh f COMMIT [HOST]`; node9901 also has `mlx5_0`.
 Transport: each run prints `TRANSPORT <run> logs=N rdma=M other=K` from the `transport` line every member and mount log
 starts with; a log without `transport rdma: rdma on mlx5_0`, or any other `transport` line, prints `TRANSPORT-BAD` and
-the line is red (the `run= transport=` line prints only the setting). Part 7 gives `pair_load.sh` the
+the line is red (the `run= transport=` line prints only the setting). No log at all is `TRANSPORT-BAD` too.
+All members and mounts of this line run on one host. The log line says which transport a program chose, not that bytes
+went over the adapter. Part 7 gives `pair_load.sh` the
 commit without parents that holds 1.0's tree, and prints that tree's hash.
 
 | Row | Command | Floor, and what passes | min |

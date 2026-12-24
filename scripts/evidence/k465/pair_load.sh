@@ -20,6 +20,17 @@ for t in t-$H t-$B; do
 done
 for t in t-$H t-$B; do cp t-$H/scripts/evidence/k465/k387_cap_cell.py $t/tests/; bash build_arm.sh $t || { echo BUILD-FAILED; exit 3; }; done
 echo "run=$RUN transport=$EFS_TRANSPORT head=$H base=$B pairs=$N"
+transport_check() { # run name: every member and mount log of the run says RDMA on the device; no log is bad
+  local f n=0 ok=0 other=0 want="transport rdma: rdma on $EFS_RDMA_DEV"
+  for f in $S/$1/*/*.log; do
+    [ -f $f ] || continue   # no log at all: the pattern itself
+    n=$((n + 1))
+    grep -qE "(efsd|efs-fuse): $want" $f && ok=$((ok + 1))
+    other=$((other + $(grep -E '(efsd|efs-fuse): transport ' $f | grep -vc "$want")))
+  done
+  echo "TRANSPORT $1 logs=$n rdma=$ok other=$other"
+  [ $n -gt 0 ] && [ $ok -eq $n ] && [ $other -eq 0 ] || echo "TRANSPORT-BAD $1"
+}
 run_one() { # tree label pair
   local name=$2-$3
   echo "before $name load=$(cut -d' ' -f1-3 /proc/loadavg) busy=$(ps -eo pcpu=,user=,comm= --sort=-pcpu | awk '$1>50' | head -4 | tr -s ' \n' ' ')"
@@ -27,10 +38,7 @@ run_one() { # tree label pair
   (cd $R/$1 && EFS_STORE_ROOT=$S/$name EFS_MOUNT_ROOT=$M/$name TMPDIR=$S/$name/tmp K387_MOUNTS=12 K387_WRITERS=8 /usr/bin/python3 $R/wrap_driver.py $2 $3 $R/out/$RUN/$name > $R/out/$RUN/$name/driver.log 2>&1); local rc=$?
   /usr/bin/python3 $R/summ.py $R/out/$RUN/$name $1 $2 $3 $rc >> out/$RUN/results.tsv
   echo "done $name rc=$rc load=$(cut -d' ' -f1 /proc/loadavg)"
-  local logs=($S/$name/*/*.log) want="transport rdma: rdma on $EFS_RDMA_DEV" ok other
-  ok=$(grep -lE "(efsd|efs-fuse): $want" "${logs[@]}" 2>/dev/null | wc -l); other=$(grep -hE '(efsd|efs-fuse): transport ' "${logs[@]}" 2>/dev/null | grep -vc "$want")
-  echo "TRANSPORT $name logs=${#logs[@]} rdma=$ok other=$other"
-  [ $ok -eq ${#logs[@]} ] && [ $other -eq 0 ] || echo "TRANSPORT-BAD $name"
+  transport_check $name
   tail -1 out/$RUN/results.tsv | tr '\t' ' ' | grep -o 'wall_s=.*' | cut -c1-600
   echo "counts $name $(/usr/bin/python3 $R/t-$H/scripts/evidence/k465/rpc_counts.py $S/$name)"
 }
