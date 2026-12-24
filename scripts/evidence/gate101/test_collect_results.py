@@ -81,7 +81,28 @@ def real_lines(root):
     arm = 'plain-0 PASS python3 tests/test_two.py --recovery | \n'
     assert judge(['python3 tests/test_two.py --concurrent'], form, cc=arm)['status'] == 'failed'
     assert judge(['python3 tests/test_cluster_stop.py --other'], form)['status'] == 'failed'
-    assert judge(['EFS_X=1 /usr/bin/python3 tests/test_two.py'], form, cc=cl)['status'] == 'passed'
+    # an assignment changes what runs: only FREE_ENV's may differ, and such a pair is printed
+    for var in ('EFS_TRANSPORT=rdma', 'EFS_FAULT_X=1', 'EFS_X=1'):
+        assert judge([f'{var} {two}'], form, cc=cl)['status'] == 'failed', var
+        assert judge([two], form, cc=cl.replace('PASS ', f'PASS env {var} '))['status'] == 'failed', var
+        assert judge([f'{var} {two}'], form, cc=cl.replace('PASS ', f'PASS env {var} '))['status'] == 'passed', var
+    assert judge(['EFS_TRANSPORT=tcp ' + lst], form)['status'] == 'failed'   # the list's line has no transport
+    rows = [part(root, 'p1', form.format(1), 0, f'COUNT p1-notrun: TMPDIR=/a {two}\n'),
+            part(root, 'p1c', 'passed', 0, files={'p1c-summary.txt': cl.replace('PASS ', 'PASS TMPDIR=/b ')})]
+    said = []
+    assert c.cover(rows, notes=said)[0]['status'] == 'passed' and said and 'TMPDIR=/b' in said[0], said
+    assert judge([f'/usr/bin/python3 tests/test_two.py'], form, cc=cl)['status'] == 'passed'
+    vg = 'env PATH={0}/bin:/usr/bin CPATH={0}/include '
+    good = '/home/x/.local/valgrind-3.28.0'
+    mem = 'python3 tests/test_rdma_memcheck.py'
+    line = lambda env, cmd: f'plain-9 PASS {env}{cmd} | \n'
+    rows = [part(root, 'p1', form.format(1), 0, f'COUNT p1-notrun: {mem}\n'),
+            part(root, 'p1c', 'passed', 0, files={'p1c-summary.txt': line(vg.format(good), mem)})]
+    said = []
+    assert c.cover(rows, notes=said)[0]['status'] == 'passed' and said and good in said[0], (rows[0], said)
+    assert judge([mem], form, cc=line(vg.format('/opt/valgrind'), mem))['status'] == 'failed'     # another directory
+    assert judge([two], form, cc=line(vg.format(good), two))['status'] == 'failed'                # another command
+    assert judge([mem], form, cc=line(f'env PATH=/opt/bin:{good}/bin:/usr/bin CPATH={good}/include ', mem))['status'] == 'failed'
     gate_rules(root)
 
 def whole(root, **change):

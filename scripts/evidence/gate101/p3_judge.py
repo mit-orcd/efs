@@ -102,17 +102,23 @@ def read(path):
         return ''
 
 
+def entries(check, mode='tsan'):
+    """{entry: command} of default_list_<mode> in sanitizer_check.sh, found by its name."""
+    body = re.search(rf"^default_list_{mode}\(\) \{{\ncat <<'LEOF'\n(.*?)\nLEOF\n", check, re.M | re.S)[1]
+    return dict(l.split('|', 1) for l in body.split('\n') if '|' in l and not l.startswith('#'))
+
+
 def main(out_path, tree, mode='tsan'):
-    check = read(f'{tree}/tests/sanitizer_check.sh')
-    entries = re.findall(r"<<'LEOF'\n(.*?)\nLEOF\n", check, re.S)[('tsan', 'asan').index(mode)]   # tsan first, then asan
-    cmds = dict(l.split('|', 1) for l in entries.split('\n') if '|' in l and not l.startswith('#'))
+    cmds = entries(read(f'{tree}/tests/sanitizer_check.sh'), mode)
     expected = int(re.search(rf"^EXPECTED = .*'{mode}': (\d+)", read(f'{tree}/tests/sanitizer_run.py'), re.M)[1])
     part = {'asan': 'p2', 'tsan': 'p3'}[mode]
     bad, passed, allowed, kinds, notes = judge(read(out_path), list(cmds), expected, cmds, read)
     for line in bad + notes:
         print(f'{part} judge: {line}')
     known = f'{kinds.count("K538")} known red K538, {kinds.count("K541")} known red K541'
-    print(f'COUNT {part}: {passed} of {expected} passed, allowed NOTRUN {int(allowed)}, {known}, {"failed" if bad else "passed"}')
+    print(f'COUNT {part}-list: {len(cmds)} entries in the list, {expected} expected')
+    print(f'COUNT {part}: {passed} passed, {int(allowed)} NOTRUN by the committed list'
+          f'{", " + known if kinds else ""}{", failed" if bad else ""}')
     tsd = f'{ALLOWED} NOTRUN (toolchain does not show the case)'
     if not bad and (kinds or allowed):   # one line: it becomes the end of the part's RESULT line
         print('ALLOWED ' + (f'{passed} passed, {known}' + (f', {tsd}' if allowed else '') if kinds else tsd))

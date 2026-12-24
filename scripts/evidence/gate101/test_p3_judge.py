@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """p3_judge.py on made-up logs. usage: /usr/bin/python3 scripts/evidence/gate101/test_p3_judge.py"""
-from p3_judge import K106, K106_CMD, judge, named
+from p3_judge import K106, K106_CMD, entries, judge, named
 
 NAMES = ['a', 'tsan_tsd_destructor', 'b']
 NOTRUN = 'NOTRUN: this toolchain does not show the case (no report without the suppression, rc=0)'
@@ -74,4 +74,7 @@ assert k106() == ([], 2, ['K538'], [f'/l/{K106}.out'])                       # n
 assert k106(why='1 AddressSanitizer reports, test rc=1')[0]
 assert k106(cmd='tests/test_other.py')[0]
 assert k106(name='other_entry')[0]                                          # the same lines from another test
+lists = "default_list_%s() {\ncat <<'LEOF'\n%s|x\nLEOF\n}\n"
+assert entries(lists % ('asan', 'other') + lists % ('tsan', 'mine')) == {'mine': 'x'}     # by name, not by place
+assert entries(lists % ('asan', 'other') + lists % ('tsan', 'mine'), 'asan') == {'other': 'x'}
 print('p3 judge: PASS')

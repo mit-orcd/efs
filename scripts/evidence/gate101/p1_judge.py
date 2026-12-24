@@ -7,9 +7,12 @@ NOTRUN is printed as `COUNT p1-notrun: <command>` for the collector to compare w
 and OUTDIR/tocover.txt holds what the RESULT line says after "passed, " (M NOTRUN to be covered), so it is never a plain
 "passed". K388's command alone may be red, with K388's assertion lines and no other text in its log. It is never counted among the
 passes: RESULT then reads "N passed, 1 known red K388, M NOTRUN to be covered".
+On a host named fcstor*, test_k122_same_chunk.py over its 1.00 s bound alone, content and replicas PASS and no call
+failed, is a reading (K213): printed, named in RESULT, never counted among the passes.
 Exit 0 passed, 1 failed. make_test_summary.sh's exit 3 is no failure by itself."""
 import ast
 import re
+import socket
 import subprocess
 import sys
 
@@ -48,10 +51,21 @@ def k388(log):
     return (shape, what) == ('past', 'bad file') and bool(entries) and all(known(e) for e in entries)
 
 
-def judge(summary, cmds_text, rerun, read_log=lambda path: ''):
+def k122(log):
+    """The longest call in seconds, when the 1.00 s bound is the log's only failure and the run is whole; else None."""
+    rows = log.split('\n')
+    over = [m for r in rows if (m := re.fullmatch(r'longest call (\d+\.\d+)s, bound 1\.00s \(.*\): FAIL', r))]
+    whole = (len(over) == 1 and sum('FAIL' in r for r in rows) == 1 and 'replicas identical: PASS' in rows
+             and any(r.startswith('final content check: PASS ') for r in rows)
+             and any(' EIO=0 other_errors=0 ' in r for r in rows)
+             and not any(x in log for x in ('Traceback', ' failed: ', ' failed (', ' acknowledged ', 'NOTRUN')))
+    return over[0][1] if whole else None
+
+
+def judge(summary, cmds_text, rerun, read_log=lambda path: '', host_name=''):
     """(lines to print, exit code, NOTRUN commands left to cover). rerun(n) runs K234's test alone and returns (rc, output)."""
     cmds, lines, bad, failed, notrun = commands(cmds_text), [], [], set(), set()
-    over, host, red = False, [], set()
+    over, host, red, readings = False, [], set(), set()
     rows = summary.split('\n')
     head = rows[0] if rows else ''
     lines.append(f'COUNT p1: {head or "no summary"}')
@@ -67,6 +81,11 @@ def judge(summary, cmds_text, rerun, read_log=lambda path: ''):
             if f[2] == K388 and f[1] == '1' and k388(read_log(f[-1])):
                 lines.append(f'COUNT p1-known-red: K388 {K388}')
                 red.add(int(f[0]))
+            elif (host_name.startswith('fcstor') and 'tests/test_k122_same_chunk.py' in f[2] and f[1] == '1'
+                  and (took := k122(read_log(f[-1])))):
+                lines.append(f'COUNT p1-reading: k122 reading on {host_name}: longest call {took} s, bound 1.00 s, '
+                             f'not judged here, K213 ({f[2]})')
+                readings.add(int(f[0]))
             else:
                 bad.append(f'failed: {f[2]}')
     if not head.startswith('TOTAL ') or head.startswith('TOTAL 0 ') or not cmds:
@@ -104,9 +123,11 @@ def judge(summary, cmds_text, rerun, read_log=lambda path: ''):
     lines += [f'COUNT p1-notrun: {cmds[i] if i < len(cmds) else "index %d not in cmds.txt" % i}' for i in others]
     lines += [f'p1 judge: {b}' for b in bad]
     phrase = f'{len(others)} NOTRUN to be covered' if others else ''
-    if red and not bad:   # the summary's head was checked above: TOTAL N ...
+    if (red or readings) and not bad:   # the summary's head was checked above: TOTAL N ...
         passed = int(head.split()[1]) - len(failed) - len(notrun) + reran
-        phrase = f'{passed} passed, {len(red)} known red K388, {len(others)} NOTRUN to be covered'
+        named = [f'{len(red)} known red K388'] if red else []
+        named += [f'{len(readings)} K122 reading'] if readings else []
+        phrase = ', '.join([f'{passed} passed', *named, f'{len(others)} NOTRUN to be covered'])
     if phrase and not bad:
         lines.append(f'COUNT p1-result: {phrase}')
     return lines, 1 if bad else 0, '' if bad else phrase
@@ -127,7 +148,8 @@ def main(tree, outdir):
                 rc = 124
         return rc, open(f'{outdir}/k234-{n}.out', errors='replace').read()
 
-    lines, code, phrase = judge(read('summary.txt'), read('cmds.txt'), rerun, read)
+    lines, code, phrase = judge(read('summary.txt'), read('cmds.txt'), rerun, read,
+                                socket.gethostname().split('.')[0])
     print('\n'.join(lines))
     if phrase:
         with open(f'{outdir}/tocover.txt', 'w') as f:

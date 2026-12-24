@@ -8,8 +8,13 @@ GATE_EXTRA=(p10_groups.py)
 body() {
     # candidate_run needs a plain tree with the test helpers and a fault tree, one libfuse each
     make -j16 all $(sed -n 's/^TEST_SPECIAL_BINS = //p' Makefile) > $D/build.log 2>&1 || return 1
-    gate_faults
+    gate_faults || return 1
     make -j16 -C "$FAULTS" fault-gate-bins > $D/faults-build.log 2>&1 || return 1
+    # the clean removed the special test helpers fault-gate-bins does not build (RH, RN need one)
+    make -j16 -C "$FAULTS" EFS_FAULTS=1 $(sed -n 's/^TEST_SPECIAL_BINS = //p' Makefile) >> $D/faults-build.log 2>&1 || return 1
+    gate_hooks faults $FAULTS/efs-fuse $FAULTS/efsd $FAULTS/tests/faults/efsd || return 1
+    # the plain arms (K106, K111) start this client and daemon; K106's tests/faults/efsd is a fault binary by design
+    gate_hooks plain $T/efs-fuse $T/efsd && gate_hooks faults $T/tests/faults/efsd || return 1
     # short paths (control sockets are Unix sockets); a numbered slot mounts under /tmp/efs/mounts
     export TMPDIR=$(dirname $STORE)/t$RUNID; mkdir -p $TMPDIR
     case $STORE in /data1/[0-9][0-9]/*) export EFS_MOUNT_ROOT=/tmp/efs/mounts/p$RUNID; mkdir -p $EFS_MOUNT_ROOT;; esac

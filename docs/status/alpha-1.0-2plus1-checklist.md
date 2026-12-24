@@ -630,7 +630,7 @@ Historical October 22 legend (retained):
 | K504 | an I/O error on a server's first data drive makes that server refuse every upload, though its other drives are healthy | storage member, drive failure | OPEN | no | [K504](k/K504.md) |
 | K505 | a read looks for a fragment on one drive after the other when its first guess is wrong: the cost grows with the number of drives | storage engine, read path, performance | OPEN | no | [K505](k/K505.md) |
 | K506 | the metadata store's files have no checksum over their rows: a bit that changes on the drive is read back as metadata without an error | metadata store, data integrity | OPEN | no | [K506](k/K506.md) |
-| K507 | a member with a damaged metadata block records a committed change as refused while the other members carry it out | metadata store, data integrity | OPEN | no | [K507](k/K507.md) |
+| K507 | a member with a damaged metadata block records a committed change as refused while the other members carry it out | metadata store, data integrity; also the efsd SIGSEGV on a damaged segment (kv_seg.c) | OPEN | no | [K507](k/K507.md) |
 | K508 | a full-chunk write() over existing data leaves zeros in the file when an earlier write() of the same file was given up | client, write-back after an error | FIXED | no | [K508](k/K508.md) |
 | K509 | with two members bad at once and a third free, an upload never tries the free one: fsync() returns EIO after about 60 s | client, error although a good member is free | OPEN | no | [K509](k/K509.md) |
 | K510 | truncate(), open(O_TRUNC) and an extending fallocate() return EIO after 8 s although the members are alive and answer | client, false error under load | OPEN | no | [K510](k/K510.md) |
@@ -666,8 +666,9 @@ Historical October 22 legend (retained):
 | K540 | one write() of 128 KiB and fsync() sometimes uploads the same part twice | extra write traffic; no wrong bytes seen | OPEN | no | [K540](k/K540.md) |
 | K541 | fsync() can return EIO before 30 s without progress: four attempts that fail at once end it | error returned earlier than the stated wait; the error is reported, no wrong bytes seen | OPEN | no | [K541](k/K541.md) |
 | K542 | two tests run far over their time budgets on node9901, on 1.0 and on 1.0.1's devel alike | tests, time; every run passes | OPEN | no | [K542](k/K542.md) |
+| K543 | a metadata compaction that cannot read one segment's last block answers success and brings deleted entries back, in 1.0 too | metadata store, data integrity; a read error on one member's drive | OPEN | no | [K543](k/K543.md) |
 
-Current counts: 69 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 173 OPEN (542 rows).
+Current counts: 69 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 174 OPEN (543 rows).
 <!-- K-REGISTER:END -->
 
 
