@@ -663,8 +663,9 @@ Historical October 22 legend (retained):
 | K537 | efs-fuse --stop with a path through a symlink does not find the mount and blames TMPDIR | command refused with a wrong reason; or, under a second mount on the same path, the hidden mount stopped; no loss shown | OPEN | no | [K537](k/K537.md) |
 | K538 | A mount marks a member down that is answering it on open connections, when a new connection to it stays unanswered 5 s | write() or fsync() returns EIO though the member answers | OPEN | no | [K538](k/K538.md) |
 | K539 | fsync() returns EIO after 30 s though two of three copies are stored, when the third member stays up and answers BUSY all that time | one member's trouble fails a save | OPEN | no | [K539](k/K539.md) |
+| K540 | one write() of 128 KiB and fsync() sometimes uploads the same part twice | extra write traffic; no wrong bytes seen | OPEN | no | [K540](k/K540.md) |
 
-Current counts: 69 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 170 OPEN (539 rows).
+Current counts: 69 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 171 OPEN (540 rows).
 <!-- K-REGISTER:END -->
 
 
