@@ -44,15 +44,19 @@ def judge(out, names, expected):
     return bad, len(passed & set(names)), allowed
 
 
+def tsan_names(check):
+    """The entries of default_list_tsan in sanitizer_check.sh, found by its name."""
+    body = re.search(r"^default_list_tsan\(\) \{\ncat <<'LEOF'\n(.*?)\nLEOF\n", check, re.M | re.S)[1]
+    return [l.split('|')[0] for l in body.split('\n') if '|' in l and not l.startswith('#')]
+
+
 def main(out_path, tree):
-    check = open(f'{tree}/tests/sanitizer_check.sh').read()
-    tsan = re.findall(r"<<'LEOF'\n(.*?)\nLEOF\n", check, re.S)[0]     # first list: tsan
-    names = [l.split('|')[0] for l in tsan.split('\n') if '|' in l and not l.startswith('#')]
+    names = tsan_names(open(f'{tree}/tests/sanitizer_check.sh').read())
     expected = int(re.search(r"^EXPECTED = .*'tsan': (\d+)", open(f'{tree}/tests/sanitizer_run.py').read(), re.M)[1])
     bad, passed, allowed = judge(open(out_path, errors='replace').read(), names, expected)
     for b in bad:
         print('p3 judge: ' + b)
-    print(f'COUNT p3: {passed} of {expected} passed, allowed NOTRUN {int(allowed)}, {"failed" if bad else "passed"}')
+    print(f'COUNT p3: {passed} passed, {int(allowed)} NOTRUN by the committed list{", failed" if bad else ""}')
     if allowed and not bad:
         print(f'ALLOWED {ALLOWED} NOTRUN (toolchain does not show the case)')
     return 1 if bad else 0
