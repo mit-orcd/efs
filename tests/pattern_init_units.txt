@@ -1,87 +1,54 @@
-# Pattern-init gate units (K561). Each takes -ftrivial-auto-var-init=pattern through the PATH shim in the run.
-test_address_parser.py
+# Pattern-init gate units (K561, 1.0.2). Run from an unpacked archive: see gate's docstring.
+# Start (fcstor host, gcc 14 by path): python3 tests/pattern_init_gate.py --jobs 8 --out <DIR>
+# Start (Mac, clang): the same; add --skip-build where libefs.a does not build (src/common/log_ts.c uses glibc fopencookie).
+# Pending until on devel: test_stale_pull_order.py, test_k558_replay_close.py (K561 branch).
+# Full run on fcstor009 (file times in its logs, 8 jobs): about 33 s per mode for 158 units and 81 binaries; builds not timed.
+# Active units below; excluded units follow as comments with the reason.
 test_append_extent.py
 test_append_lock_attribution.py
 test_append_lock_per_inode.py
-test_append_prepared.py
 test_append_queue_scan.py
 test_append_reservation_reply.py
 test_append_session_admission.py
 test_apply_ring.py
 test_bench_lookup_walk.py
 test_client_leader_forget.py
-test_client_memory.py
-test_client_metadata_authority.py
-test_committed_directory_stage.py
-test_create_admission_wait.py
 test_create_errors.py
 test_create_request.py
 test_d53_failed_piece.py
 test_dcache_lock_distribution.py
-test_efs_commands.py
 test_feature_discovery_status.py
 test_fence_read.py
-test_flock_description_release.py
-test_fold_observation.py
 test_follower_read_redirect.py
 test_forward_once.py
 test_fragment_attempt.py
-test_fuse_lease_retention.py
 test_get_pair_budget.py
 test_getchunks_budget.py
-test_heartbeat_shutdown.py
 test_host_batch_handoff.py
 test_identity_revocation.py
-test_inode_pending_eof.py
 test_k106_commit_cut.py
-test_k122_flush_direct.py
-test_k122_report_loop.py
-test_k136_own_group.py
 test_k137_status_map.py
 test_k148_peer_silent.py
 test_k150_collector.py
 test_k160_hosted_slot.py
 test_k161_retained_create_parent.py
 test_k170_drain_scratch.py
-test_k170_open_flush.py
 test_k170_replay_refusal.py
-test_k171_append_handoff.py
 test_k171_append_identity.py
 test_k171_buffer_admission.py
-test_k171_commit_wait.py
-test_k171_fixture_barrier.py
-test_k171_held_unit_deadline.py
 test_k171_reclaim_count.py
-test_k171_report_wait.py
-test_k171_setattr_wait.py
 test_k171_ticket_wait.py
-test_k171_unit_gate.py
 test_k176_flush_park.py
-test_k176_full_ask.py
 test_k185_read.py
 test_k188_written_end.py
 test_k190_cut.py
 test_k190_replay_busy_step.py
-test_k191_one_file.py
-test_k191_owed_abandon.py
-test_k201_ordered_size.py
 test_k204_getattr_eio.py
-test_k204_lookup_eio.py
-test_k206_namespace_size.py
-test_k210_receipt_after_name_check.py
 test_k21_retry_fairness.py
-test_k224_table_race.py
-test_k226_record_lock_release.py
 test_k231_unsized_records.py
 test_k232_leader_hold.py
-test_k236_one_request_proof.py
-test_k236_shared_read_growth.py
 test_k257_rolling_flush.py
-test_k262_rw_span.py
-test_k274_lazy_load.py
-test_k274_skip_flush_read.py
 test_k341_read_round_start.py
-test_k347_file_progress.py
 test_k35_placement.py
 test_k367_beat.py
 test_k372_abandon_forward.py
@@ -93,36 +60,18 @@ test_k383_recovery_forward.py
 test_k387_oneshot.py
 test_k38_install_order.py
 test_k38_report_bound.py
-test_k38_stale_span_replay.py
 test_k393_pool_submission.py
-test_k396_flush_room.py
-test_k396_wait_clock.py
 test_k397_file_grant.py
-test_k403_discard_unit.py
-test_k410_setattr_busy.py
 test_k420_pool_cooldown.py
-test_k423_band.py
 test_k436_sender_obs.py
 test_k459_inval_unit.py
 test_k459_late_write_unit.py
 test_k459_lost_end_unit.py
-test_k465_read_cap.py
-test_k470_open_real.py
 test_k471_pack_backoff.py
-test_k473_read_path.py
 test_k474_bound_unit.py
-test_k474_nomem_unit.py
 test_k475_silent.py
-test_k485_late_row.py
 test_k488_surrender_cut.py
-test_k497_second_copy.py
-test_k500_stuck_whole.py
-test_k501_after_answer.py
-test_k508_discard_putback.py
 test_k508_putback_sites.py
-test_k518_lock_window.py
-test_k518_opid_admission.py
-test_k527_refused_later.py
 test_lane_bootstrap_rpc.py
 test_lane_writer_view_rpc.py
 test_lease_admission_lock.py
@@ -131,10 +80,8 @@ test_lease_request.py
 test_load_merge_race.py
 test_lookup_parent_boundary.py
 test_lookup_parent_wire.py
-test_metadata_retry_budget.py
 test_metrics.py
 test_net_receive_deadline.py
-test_node_left_refused.py
 test_node_probe_exchange.py
 test_node_reprobe.py
 test_not_running_reply.py
@@ -150,27 +97,17 @@ test_pack_compact_schedule.py
 test_pack_object_remote.py
 test_pack_select.py
 test_partial_uncond.py
-test_peer_pool_deadline.py
-test_pending_create_cleanup.py
 test_permission_metadata_question.py
 test_prepare_wait_progress.py
 test_pressure_cohort.py
 test_pressure_index.py
-test_pressure_notifications.py
 test_pressure_signals.py
 test_pressure_wait_budget.py
-test_pub_units.py
-test_publication_rpc.py
 test_publication_session_reuse.py
-test_publication_session_rpc.py
-test_publication_writeback.py
-test_put_phase.py
 test_put_pool_budget.py
 test_put_reply_deadline.py
 test_put_sync_commit_roots.py
 test_put_ticket_compact.py
-test_put_ticket_owner.py
-test_put_ticket_rpc.py
 test_put_window_callers.py
 test_put_window_chunk.py
 test_put_window_deadline.py
@@ -184,28 +121,18 @@ test_read_cache_reuse.py
 test_read_failure_admission.py
 test_read_peer_order.py
 test_read_recorded_nodes.py
-test_read_refs_window.py
 test_readindex_pair.py
 test_readindex_remote_pair.py
-test_rebuild_local_authority.py
-test_recorder_stop.py
 test_report_pressure.py
-test_report_resolved_retry.py
 test_report_retry_eof.py
 test_report_span_base.py
 test_report_units_fast.py
 test_report_zero_eof.py
-test_resolve_diag.py
 test_retired_messages.py
 test_revoke_redirect.py
-test_session_latch_tsan.py
-test_shutdown_bounded.py
 test_span_selection.py
 test_stage3_gh_capture.py
-test_stage3_tiny_ticket_rounds.py
 test_stage_evict_lru.py
-test_stale_recovery.py
-test_statfs_refresh_order.py
 test_storage_fence_members.py
 test_storage_root_inventory.py
 test_store_tls.py
@@ -215,28 +142,17 @@ test_txn_prepare_batch.py
 test_txn_prepare_batch_create.py
 test_txn_prepare_batch_link.py
 test_txn_prepare_batch_rename.py
-test_txn_stack_frames.py
-test_u1_owned_write.py
-test_u1_refusal_error.py
 test_u4_flock_receipt.py
 test_u4_hold_receipt.py
 test_u4_readdir_retry.py
-test_u4_setattr_receipt.py
-test_u4_utimens_receipt.py
-test_u4_wait_close.py
 test_u4_wait_join.py
 test_u4_wait_owner.py
 test_u4_wait_terminal.py
 test_u4_wait_wire.py
 test_u4_xattr_receipt.py
 test_unlink_verdict.py
-test_w155_identified_resolve.py
-test_w155_report_resolve.py
 test_wb_fault.py
-test_wb_runtime.py
 test_write_acceptance_gate.py
-test_write_gate_refusal.py
-test_write_privileges.py
 test_write_prof.py
 test_write_queue.py
 test_writer_admission_rpc.py
@@ -244,3 +160,94 @@ test_writer_deadline.py
 test_writer_fence_merge.py
 test_writer_view_rpc.py
 test_xattr_wire.py
+# pending test_stale_pull_order.py
+# pending test_k558_replay_close.py
+# excluded test_address_parser.py: mount/FUSE/cluster/daemon marker: daemon
+# excluded test_append_prepared.py: mount/FUSE/cluster/daemon marker: FUSE, mount
+# excluded test_client_memory.py: mount/FUSE/cluster/daemon marker: FUSE
+# excluded test_client_metadata_authority.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_committed_directory_stage.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_create_admission_wait.py: mount/FUSE/cluster/daemon marker: FUSE
+# excluded test_efs_commands.py: mount/FUSE/cluster/daemon marker: FUSE
+# excluded test_flock_description_release.py: mount/FUSE/cluster/daemon marker: FUSE
+# excluded test_fold_observation.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_fuse_lease_retention.py: mount/FUSE/cluster/daemon marker: FUSE
+# excluded test_heartbeat_shutdown.py: mount/FUSE/cluster/daemon marker: daemon
+# excluded test_inode_pending_eof.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_k122_flush_direct.py: mount/FUSE/cluster/daemon marker: FUSE, mount
+# excluded test_k122_report_loop.py: mount/FUSE/cluster/daemon marker: daemon
+# excluded test_k136_own_group.py: mount/FUSE/cluster/daemon marker: daemon
+# excluded test_k170_open_flush.py: mount/FUSE/cluster/daemon marker: FUSE, mount
+# excluded test_k171_append_handoff.py: mount/FUSE/cluster/daemon marker: daemon, mount
+# excluded test_k171_commit_wait.py: mount/FUSE/cluster/daemon marker: daemon, mount
+# excluded test_k171_fixture_barrier.py: mount/FUSE/cluster/daemon marker: cluster, mount
+# excluded test_k171_held_unit_deadline.py: mount/FUSE/cluster/daemon marker: cluster, mount
+# excluded test_k171_report_wait.py: mount/FUSE/cluster/daemon marker: daemon, mount
+# excluded test_k171_setattr_wait.py: mount/FUSE/cluster/daemon marker: daemon, mount
+# excluded test_k171_unit_gate.py: mount/FUSE/cluster/daemon marker: daemon, mount
+# excluded test_k176_full_ask.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_k191_one_file.py: mount/FUSE/cluster/daemon marker: daemon
+# excluded test_k191_owed_abandon.py: mount/FUSE/cluster/daemon marker: daemon
+# excluded test_k201_ordered_size.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_k204_lookup_eio.py: mount/FUSE/cluster/daemon marker: FUSE
+# excluded test_k206_namespace_size.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_k210_receipt_after_name_check.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_k224_table_race.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_k226_record_lock_release.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_k236_one_request_proof.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_k236_shared_read_growth.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_k262_rw_span.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_k274_lazy_load.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_k274_skip_flush_read.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_k347_file_progress.py: mount/FUSE/cluster/daemon marker: FUSE
+# excluded test_k38_stale_span_replay.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_k396_flush_room.py: mount/FUSE/cluster/daemon marker: daemon, mount
+# excluded test_k396_wait_clock.py: mount/FUSE/cluster/daemon marker: daemon, mount
+# excluded test_k403_discard_unit.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_k410_setattr_busy.py: mount/FUSE/cluster/daemon marker: FUSE, cluster, daemon, mount
+# excluded test_k423_band.py: mount/FUSE/cluster/daemon marker: daemon
+# excluded test_k465_read_cap.py: mount/FUSE/cluster/daemon marker: cluster, daemon, mount
+# excluded test_k470_open_real.py: mount/FUSE/cluster/daemon marker: cluster
+# excluded test_k473_read_path.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_k474_nomem_unit.py: mount/FUSE/cluster/daemon marker: FUSE
+# excluded test_k485_late_row.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_k497_second_copy.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_k500_stuck_whole.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_k501_after_answer.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_k508_discard_putback.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_k518_lock_window.py: mount/FUSE/cluster/daemon marker: cluster
+# excluded test_k518_opid_admission.py: mount/FUSE/cluster/daemon marker: FUSE, mount
+# excluded test_k527_refused_later.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_metadata_retry_budget.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_node_left_refused.py: mount/FUSE/cluster/daemon marker: cluster
+# excluded test_peer_pool_deadline.py: mount/FUSE/cluster/daemon marker: daemon
+# excluded test_pending_create_cleanup.py: mount/FUSE/cluster/daemon marker: FUSE, mount
+# excluded test_pressure_notifications.py: mount/FUSE/cluster/daemon marker: FUSE
+# excluded test_pub_units.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_publication_rpc.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_publication_session_rpc.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_publication_writeback.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_put_phase.py: mount/FUSE/cluster/daemon marker: FUSE, cluster
+# excluded test_put_ticket_owner.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_put_ticket_rpc.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_read_refs_window.py: mount/FUSE/cluster/daemon marker: FUSE, mount
+# excluded test_rebuild_local_authority.py: mount/FUSE/cluster/daemon marker: daemon
+# excluded test_recorder_stop.py: mount/FUSE/cluster/daemon marker: daemon
+# excluded test_report_resolved_retry.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_resolve_diag.py: mount/FUSE/cluster/daemon marker: daemon
+# excluded test_session_latch_tsan.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_shutdown_bounded.py: mount/FUSE/cluster/daemon marker: daemon
+# excluded test_stage3_tiny_ticket_rounds.py: mount/FUSE/cluster/daemon marker: FUSE, cluster
+# excluded test_stale_recovery.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_statfs_refresh_order.py: mount/FUSE/cluster/daemon marker: FUSE
+# excluded test_txn_stack_frames.py: mount/FUSE/cluster/daemon marker: daemon
+# excluded test_u1_owned_write.py: mount/FUSE/cluster/daemon marker: FUSE, daemon
+# excluded test_u1_refusal_error.py: mount/FUSE/cluster/daemon marker: FUSE
+# excluded test_u4_setattr_receipt.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_u4_utimens_receipt.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_u4_wait_close.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_w155_identified_resolve.py: mount/FUSE/cluster/daemon marker: FUSE, cluster
+# excluded test_w155_report_resolve.py: mount/FUSE/cluster/daemon marker: cluster
+# excluded test_wb_runtime.py: mount/FUSE/cluster/daemon marker: mount
+# excluded test_write_gate_refusal.py: mount/FUSE/cluster/daemon marker: FUSE, daemon, mount
+# excluded test_write_privileges.py: mount/FUSE/cluster/daemon marker: mount
