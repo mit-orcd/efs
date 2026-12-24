@@ -104,9 +104,9 @@ Found: 163 diagnostic keys in 418 (key, function) rows, 38 error codes; 508 `fpr
 | `efs-fuse` | `src/client/inode_rpc.c` | `session_revoke_submit_noted` | `client/inode_rpc` |
 | `efs-fuse` | `src/client/node_cache.c` | `efs_client_conn_get` | `client/node_cache` |
 | `efs-fuse` | `src/client/stage_evict.c` | `stage_evict_main` | `client/stage_evict` |
+| `efs-fuse` | `src/client/stop_control.h` | `efs_stop_claim` | `client/stop_control` |
 | `efs-fuse` | `src/client/stop_control.h` | `efs_stop_client` | `client/stop_control` |
 | `efs-fuse` | `src/client/stop_control.h` | `efs_stop_detach` | `client/stop_control` |
-| `efs-fuse` | `src/client/stop_control.h` | `efs_stop_start` | `client/stop_control` |
 | `efs-mgmt` | `src/mgmt/efs_mgmt.c` | `cmd_settings` | `mgmt/efs_mgmt` |
 | `efs-mgmt` | `src/mgmt/efs_mgmt.c` | `main` | `mgmt/efs_mgmt` |
 | `efs-mgmt` | `src/mgmt/efs_mgmt.c` | `mgmt_identify` | `mgmt/efs_mgmt` |
