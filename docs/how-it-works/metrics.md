@@ -14,8 +14,9 @@ EFS_METRICS=sampled EFS_IO_STATS=counters \
 EFS_METRICS_PATH=/tmp/efs-node1-metrics.json ./efsd ...
 ```
 
-Use a distinct **new** file for every process/run. Existing paths are refused,
-including symlinks; parent directories must exist. Files are private0600. The
+Use a distinct **new** file for every process/run. With collection on, existing
+paths are refused, including symlinks (with `EFS_METRICS` off the path is not
+opened); parent directories must exist. Files are private0600. The
 optional reporter rewrites one bounded JSON snapshot (under16KiB), once per
 second, on a separate thread. It does not fsync or append an ever-growing log.
 No reporter or file is created without a path. Missing/stale files are not

@@ -35,7 +35,7 @@ the user on Oct 9, 2026 (D36).** Earlier review history remains in
 [design history](../archive/design-history.md). The current §2 requirement takes
 precedence over that history; the four-node metadata protocol remains an
 explicit implementation/design gap, not a reason to weaken the requirement. The
-metadata layer described here replaces the current whole-table snapshot +
+metadata layer described here replaced the earlier whole-table snapshot +
 2PC design. The data path is unchanged in mechanism (client-direct RDMA,
 k+f EC) but its commit semantics are specified precisely (§7.3). The bar
 for the design is that it earns the *idea* of an "extreme filesystem": it
@@ -925,8 +925,8 @@ create a backwards-moving ctime rather than prevent one. That monotonicity
 is **enforced, not assumed**: `CLOCK_REALTIME` can step backwards, so
 implicit time updates are clamped by `MAX` — a documented HPC-suited choice,
 not bit-exact wall-clock POSIX. **atime is
-`noatime` by default** (reads do not update atime at all), `relatime` a
-coalesced mount option; strict per-read atime is deliberately not offered.
+`noatime`** (reads do not update atime at all); there is no `relatime` option,
+and strict per-read atime is deliberately not offered.
 
 **Truncate is logical; reclamation is deferred (D25 — this replaces the
 earlier in-entry range delete, the per-lane `LANE_FENCE` entries and the
