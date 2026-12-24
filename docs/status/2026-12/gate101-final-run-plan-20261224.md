@@ -201,7 +201,7 @@ also `GATE_SLOT=NN` (a data slot the run may use, never `m1` or `m2`). Hold: `al
 | 1c | `p1c.sh H` | fstor007 (ptrace, RDMA) | shared, both | the tests' own | 72 (35) |
 | 2 | `p2.sh H fcstor005` | ASan: not node9900 or 9901 | shared, TCP | the tests' own | 77 (30), note F |
 | 3 | `p3.sh H fcstor005` | x86 ORCD; default node9900 | shared, TCP | the tests' own | 83 (24), note F |
-| 4 | `p4.sh H node9900` | fcstor003 (below); a mount host with no other efsd or make of ours | **alone**, TCP | 18900, 18940 up, soak 19820 up | 103 (4) |
+| 4 | `p4.sh H node9900` | node9900 (below); a mount host with no other efsd or make of ours | **alone**, TCP | 18900, 18940 up, soak 19820 up | 103 (4) |
 | 5 | `p5.sh H` | RDMA hardware and as part 4; default node9901; fcstor has `mlx5_2`, untried | **alone**, RDMA (three steps TCP) | as part 4 | 103 (4) |
 | 6a | `p6a.sh H node9900` | an fcstor host only (note F); default fcstor005 | shared, TCP | the SIT harness's | 107 (0), note F |
 | 6b | `p6b.sh H` once its default is fcstor006 | an fcstor host only (note F); default fcstor004 | shared, TCP | the test's own | 105 (2) |
