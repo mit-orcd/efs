@@ -746,3 +746,6 @@ do not show in its run directory (after the cut).
   trial at `e8898b7b5c49` (fcstor006, 11:50) the load was 90 before the cell started, 585 at 12:00 and 12 to 23 from
   12:04 with the cell doing the same work, while another session's hold there ended at 12:03. Several hundred is
   therefore not a property of 6b; where it came from is not shown.
+- **H.** Two things were found by tests around the gate on the day of the plan, both before the final run: the client crash
+  [K561](../k/K561.md), by the read-back copy of the K387 cell, and a `stat()` of 5.58 s in K106's frozen-member cell, which took one
+  line out of [K558](../k/K558.md)'s repair.

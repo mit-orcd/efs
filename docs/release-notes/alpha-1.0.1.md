@@ -133,7 +133,7 @@ These say how it was shown, not how often it happens in use.
   **[NOT RUN]** until the gate for the long tests.
 - **`fsync()` `EIO` after a few seconds while leadership moves** ([K558](../status/k/K558.md), seen once on a mount; repair by
   small test). One "busy" answer ended the call after 3 s although two of three servers were up. Now the mount asks again until
-  the call's own time is over. `stat()` and opening a file by name now wait the same way instead of returning `EBUSY` at once.
+  the call's own time is over.
 - **`read()` returning old bytes after another client rewrote them** ([K560](../status/k/K560.md), small test; not seen on a
   mount; 1.0 has it too). *When it could happen:* a client rewrote part of a file without truncating it and closed it, while an
   older answer about that file was still on its way to the reader. Now an answer older than the one in use is refused.

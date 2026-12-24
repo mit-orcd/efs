@@ -4,7 +4,7 @@
 each file back through the next mount after `close()`, and writes its own records; that changes the load and the
 timing. The diff is at the end. Nothing here is a gate result for the cell.
 
-**Verdict: the client FAILS.** One of 24 capped runs ended with `efs-fuse` dead of SIGSEGV (K561). In the 43 complete runs no
+**Verdict: the client FAILS.** One of 24 capped runs ended with `efs-fuse` dead of SIGSEGV ([K561](../k/K561.md)). In the 43 complete runs no
 read-back returned wrong bytes; some calls failed ([K510](../k/K510.md), [K559](../k/K559.md)).
 
 | Series (member connection cap) | Complete runs | Writer calls | Read-backs | K510 `open()` | K559 `read()` | Other failed call | Wrong bytes | Crash |
@@ -44,7 +44,7 @@ after the other, not interleaved.
 
 ## The crash (r26)
 
-This is [K561](../k/K561.md). Mount 0's `efs-fuse`: `fatal SIGSEGV (11)`. No other log of any run has a fatal signal. Backtrace, resolved with
+Mount 0's `efs-fuse`: `fatal SIGSEGV (11)`. No other log of any run has a fatal signal. Backtrace, resolved with
 `addr2line` on the run's binary: `memset` <- `chunk_rec_entry` (`src/client/ops.c:335`) <- `apply_chunk_recs` (:363)
 <- `pull_chunks_range` (:928) <- `efs_client_pull_chunks_range_absent` (:1240) <- `dcache_fetch_merge_base`
 (`src/client/write.c:9447`) <- dirty flush <- append flush report <- `fsync`.
