@@ -2,8 +2,9 @@
 # Part 1c of the 1.0.1 gate: the plain commands that node9901 cannot run, which part 1 left NOTRUN. Not in the fault
 # tree: test_k249_close_slot_put.py and test_k252_mounted.py are in part 1b's 54 (run_fault_gate.py), and
 # test_faults_env_ignored.py is 1b's plain control. Eleven items, each one line in p1c-summary.txt: seven plain commands,
-# k136 (until three runs pass, at most ten, one item), the build script in a clone, and the RDMA live test. The part passes only if every
-# item passes; the RESULT line gives "N of 10". Host fstor007 (ptrace_scope 0, RDMA devices).
+# k136 (until three runs pass, at most ten; one item), the build script in a clone, the RDMA live test, and rdma_memcheck
+# under the private valgrind 3.28.0 in $HOME/.local (that command only; a missing directory fails the item). The part
+# passes only if every item passes; the RESULT line gives "N of 11". Host fstor007 (ptrace_scope 0, RDMA devices).
 . "$(dirname "$0")/common.sh"
 
 
