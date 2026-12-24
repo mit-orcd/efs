@@ -148,6 +148,6 @@ Two known reds are allowed, by name, and are not among the two NOTRUN lines. Nei
 | command | part | row | assertion lines (no other text in its log) | 1.0's gate |
 |---|---|---|---|---|
 | `python3 tests/test_k211_turn_content.py` | 1 | [K388](../status/k/K388.md) | `AssertionError: ('past', 'bad file', [...])` where each entry is "N bytes of B for M, 0 unknown" with N below M, or "A's bytes at N differ" | red in 1.0's gate too (fable's ruling of Dec 19, wave 1184) |
-| `python3 tests/test_k432_k425_mounted.py race 20` | 1 | [K535](../status/k/K535.md) | one `FAIL round N: want one mounted and one refused: alive [], dead rc [0, 1]`, then the traceback of the restart at `assert up(p, mnt)` in `cell_race` | in 1.0 too, a limit in the notes, repair after the cut |
+| `python3 tests/test_k432_k425_mounted.py race 20` | 1 | [K535](../status/k/K535.md) | one `FAIL round N: want one mounted and one refused: alive [], dead rc [0, 1]` (one rc 0, one rc 1), the line `refusal X (rc 1): efs-fuse: cannot establish safe-stop control channel` of the start with rc 1, then the traceback of the restart at `assert up(p, mnt)` in `cell_race` | in 1.0 too, a limit in the notes, repair after the cut |
 
 Any other failure of either test fails the part (`scripts/evidence/gate101/p1_judge.py`).

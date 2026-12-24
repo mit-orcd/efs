@@ -60,8 +60,13 @@ def k535(log):
     rows = log.strip().split('\n')
     while rows and rows[-1].startswith('kept store '):
         rows.pop()
-    return (rows[:2] == ['$ ' + K535, '# exit 1'] and len(rows) > 6
-            and bool(re.fullmatch(r'FAIL round \d+: want one mounted and one refused: alive \[\], dead rc \[(0, 1|1, 0)\]', rows[2]))
+    first = re.fullmatch(r'FAIL round \d+: want one mounted and one refused: alive \[\], dead rc \[(0, 1|1, 0)\]',
+                         rows[2] if len(rows) > 6 else '')
+    if not first:
+        return False
+    one = 'a' if first[1] == '1, 0' else 'b'   # the start that ended with rc 1; alive [] lists a, then b
+    said = f'refusal {one} (rc 1): efs-fuse: cannot establish safe-stop control channel'
+    return (rows[:2] == ['$ ' + K535, '# exit 1'] and said in rows[3:5]
             and bool(re.search(r'test_k432_k425_mounted\.py", line \d+, in cell_race$', rows[-3]))
             and rows[-2:] == ['    assert up(p, mnt)', 'AssertionError']
             and sum('FAIL' in r for r in rows) == 1 and log.count('Traceback') == 1

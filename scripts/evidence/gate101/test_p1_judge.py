@@ -65,8 +65,10 @@ def race(cmd=RACE):
 
 
 FAIL535 = 'FAIL round 1: want one mounted and one refused: alive [], dead rc [0, 1]'
+SAID = 'refusal b (rc 1): efs-fuse: cannot establish safe-stop control channel'
 TAIL = 's: session revoked at unmount: epoch=1 touched=0 rc=0 cleaned=0 probe_failed=0'
-RACELOG = '\n'.join(['$ ' + RACE, '# exit 1', FAIL535, 'a: ' + TAIL, '', 'b: ' + TAIL, '',
+RACELOG = '\n'.join(['$ ' + RACE, '# exit 1', FAIL535,
+                     'refusal a (rc 0): no line that says why', SAID, 'a: ' + TAIL, '', 'b: ' + TAIL, '',
                      'Traceback (most recent call last):', '  File "/s/tests/test_k432_k425_mounted.py", line 261, in <module>',
                      '    sys.exit(main(sys.argv[1:]))', '  File "/s/tests/test_k432_k425_mounted.py", line 212, in cell_race',
                      '    assert up(p, mnt)', 'AssertionError', 'kept store /data1/efs/runs/x/c-y', ''])
@@ -77,6 +79,13 @@ assert run(summary(status='PASS'), log=RACELOG)[1:] == (0, '')   # race 20 green
 both = summary('0\t1\t%s\tx\ttmp/a.log' % RACE, '3\t1\tpython3 tests/test_k211_turn_content.py\tx\ttmp/b.log', status='FAIL')
 got = judge(both, CMDS, lambda n: (0, ''), lambda path: RACELOG if path == 'tmp/a.log' else KNOWN)
 assert got[1:] == (0, '2 passed, 1 known red K388, 1 known red K535, 0 NOTRUN to be covered'), got
+swapped = RACELOG.replace('[0, 1]', '[1, 0]').replace('refusal a (rc 0)', 'refusal b (rc 0)').replace(SAID, SAID.replace(' b ', ' a '))
+assert run(race(), log=swapped)[1] == 0, swapped   # a is the refused one
+for other in (RACELOG.replace(SAID + '\n', ''),                                     # the refused start's line is missing
+              RACELOG.replace(SAID, 'refusal b (rc 1): efs-fuse: another efs-fuse is starting'),
+              RACELOG.replace(SAID, SAID.replace(' b ', ' a ')),                     # said by the start with rc 0
+              RACELOG.replace(SAID + '\n', '').replace('b: ' + TAIL, 'b: ' + SAID[18:])):   # only in a tail
+    assert run(race(), log=other)[1] == 1, other
 assert run(race('python3 tests/test_k432_k425_mounted.py race 5'), log=RACELOG)[1] == 1   # another command
 assert run(race('python3 tests/test_k432_k425_mounted.py k425 20'), log=RACELOG)[1] == 1
 for other in (RACELOG.replace(FAIL535, FAIL535 + '\nFAIL content: bytes differ'),        # a content failure beside it
