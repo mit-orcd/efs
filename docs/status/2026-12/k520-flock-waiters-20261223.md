@@ -311,3 +311,24 @@ wait window and is not a red case.
   `screen/`), empty directories under `/tmp/efs/mounts/k520`, and
   `~/orcd/scratch/efs/afbb48a296-k520` and `d6c2a095ec2a-k520` (trees, `up/`
   parts, scripts, results, the `fix/` tree).
+
+## Recheck on the merge with K485
+
+Tree `4403076ade` (devel `bd6d72a395`, which has K485, merged in), `fcstor003`
+shared with another run, stores `/data1/07/k520/4403076ade`, one part at a time.
+
+- The `src` difference from devel is the one line in `open_wait_start()`, with the
+  same patch-id as `71153d201a`. K485's change in `open.c` is two replaced lines in
+  `efs_open_acquire_fileid_run()`, not in `open_wait_start()` or its callers
+  `open_wait_barrier()` and `open_lock_call_locked()`.
+- `make -i -j1 test`, run alone: exit 0, no ignored or aborted line.
+- `test_make_test_recipe.py` and `make docs-check`: pass.
+- `chain.py --rounds 1` (16 waiters; `ex`, `sh`, `cut`): 16 returned, granted and
+  released in each, nothing bad. `stall.py --rounds 1 --unlock-only`: exit 0.
+- `wb_interface`, `open_interface`, `k170_open_flush`,
+  `k226_record_lock_release`, `k171_append_handoff` under `tsan` and `asan`: pass.
+  `test_u4_wait_close`, `test_k150_collector`, `test_open_lease`,
+  `test_k470_open_real`, `test_k518_lock_window` run directly with each sanitizer
+  switch: pass.
+- Left on `fcstor003`, no mount or screen: `/data1/07/k520/4403076ade` and
+  `~/orcd/scratch/efs/4403076ade-k520`.
