@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
-"""K387C's one allowed red, if the user accepts it: every failed call has the shape of K510 (SETATTR's fixed 8 s), or
-every failed call the shape of K538 (below).
+"""K387C's one allowed red, if the user accepts it: every failed call has the shape of K510 (SETATTR's fixed 8 s) or of
+K538 (a member restarted at its connection limit).
 
 usage: k510_judge.py P10_OUT TCP_DIR       part 10a (TCP_DIR: <store>/c/tcp)
        k510_judge.py --cell LOG LINE_DIR   part 7c (LOG: the k387 line's output; LINE_DIR: <store>/k387)
-Exit 0 and one ALLOWED line when the only red is K510; else exit 1 and the reason. The item is never counted as passed.
-All must hold (fable's form): the cell's failure is "a writer call failed"; the failed writer calls are those the cell
-counts, at most 4; each is open() (the writer's has O_TRUNC), truncate() or ftruncate(), under 30 s; within 0.5 s before
-it returned the mount's log has "retry-stop type=47|63 ... reason=deadline" and, for EIO, "reply-eio call=ll_setattr_run
+Exit 0 and one ALLOWED line when the only red has these names; else exit 1 and the reason. The item is never counted as
+passed. For the run: the cell's failure is "a writer call failed"; the failed writer calls are those the cell counts, at
+most 4 (both names together); a mount met a full member (the restart was reached); in part 10a every other item PASS.
+K510, a call back before 30 s: open() (the writer's has O_TRUNC), truncate() or ftruncate(); within 0.5 s before it
+returned the mount's log has "retry-stop type=47|63 ... reason=deadline" and, for EIO, "reply-eio call=ll_setattr_run
 ms=N" with N 7900 to 8200 (the step), or for EBUSY "conn pool node=N checkout deadline reached", where the whole call of
-7.9 to 8.2 s stands in for the step (reply-eio is printed for EIO only, so no line times an EBUSY step); a mount
-met a full member (the restart was reached); in part 10a every other item PASS.
-The checkout line is printed for a mount's first 10 timeouts and then every 100th: an EBUSY without it is red.
-
-The other name, K538 (p3_judge.py's 30 s bound): a failed call came back at 30 s or later, so ALL must: fsync(), write()
-or close() with EIO, and one window of member 3's log, "accept-starved: set" to "cleared" with no change left unprinted
-inside it, covers 30 s or more of the call. A run with both shapes is a plain red.
+7.9 to 8.2 s stands in for the step (reply-eio is printed for EIO only, so no line times an EBUSY step). The checkout
+line is printed for a mount's first 10 timeouts and then every 100th: an EBUSY without it is red.
+K538, a call back at 30 s or later (p3_judge.py's bound): fsync() or close() with EIO. The window is member 3's new
+process's own, from its first "accept-starved: set" after its start line to its "cleared", with no change left unprinted
+inside; it lies inside the call, the call returns within 0.5 s after "cleared", and the window with the restart (from the
+old process's shutdown line) covers all but the first 3 s of the call.
 Not checked here: whether the failed calls' bytes were stored. If they were not, the red has no name."""
 import json
 import re
@@ -43,39 +43,47 @@ def read(path):
     return Path(path).read_text(errors='replace')
 
 
-STARVED = re.compile(TS + r'accept-starved: (set|cleared) \((.*)\)$', re.M)
+DOWN = re.compile(TS + r'shutdown: outcome=')
+UP = re.compile(TS + r'efsd .*: node \d+ listening on ')
+STARVED = re.compile(TS + r'accept-starved: (set|cleared) \((.*)\)$')
 
 
-def windows(log):
-    """the (set, cleared) times of the member's log between which no change was left unprinted"""
-    out, since = [], None
-    for t, what, rest in STARVED.findall(log):
-        if since is not None and 'changes not printed' in rest:
-            since = None
-        if what == 'set' and since is None:
-            since = stamp(t)
-        elif what == 'cleared':
-            if since is not None:
-                out.append((since, stamp(t)))
-            since = None
-    return out
+def restarted(log):
+    """(old process's shutdown, new process's first "set", its "cleared"), or None"""
+    down = up = since = None
+    for line in log.splitlines():
+        if down is None:
+            m = DOWN.match(line)
+            down = m and stamp(m[1])
+        elif not up:
+            up = UP.match(line)
+        elif m := STARVED.match(line):
+            if since is None:
+                since = stamp(m[1]) if m[2] == 'set' else None
+            elif 'changes not printed' in m[3]:
+                return None
+            elif m[2] == 'cleared':
+                return down, since, stamp(m[1])
+    return None
 
 
-def k538(bad, log):
-    """(None, 'K538', the calls) or (why not, 'K538', [])"""
-    calls, held = [], windows(log)
-    for o in bad:
-        what = 'mount %d writer %d %s() %s after %.2f s' % (o['mount'], o['writer'], o['op'], o['rc'], o['secs'])
-        if early(o['secs']) or o['op'] not in ('fsync', 'write', 'close') or o['rc'] != 'EIO':
-            return 'another shape: ' + what, 'K538', []
-        if not any(not early(min(o['wall'] + o['secs'], to) - max(o['wall'], since)) for since, to in held):
-            return 'no accept-starved set..cleared window of member 3 covers 30 s of ' + what, 'K538', []
-        calls.append(what)
-    return None, 'K538', calls
+def k538(o, what, member):
+    """why o is not K538, or None"""
+    if o['op'] not in ('fsync', 'close') or o['rc'] != 'EIO':
+        return 'another shape: ' + what
+    if member is None:
+        return 'no restart of member 3 with an accept-starved window of its new process for ' + what
+    down, since, cleared = member
+    start, end = o['wall'], o['wall'] + o['secs']
+    if since < start or not -0.001 <= end - cleared <= 0.5:
+        return 'the window is not inside the call, ending within 0.5 s of its return: ' + what
+    if down - start > 3:
+        return 'the window and the restart leave more than the first 3 s of the call: ' + what
+    return None
 
 
 def judge(cell_log, base):
-    """(None, name, the calls) when the cell's red has one of the two names, else (why not, name, [])"""
+    """(None, (names, window text), the calls) when every failed call has a name, else (why not, name, [])"""
     if CELL_FAIL not in read(cell_log).splitlines():
         return 'the cell did not fail at "%s"' % CELL_FAIL, 'K510', []
     counted = re.findall(r'^RL CELL .*"writer_failed_calls": (\d+)\}', read(base / 'k387/rt.log'), re.M)
@@ -87,14 +95,20 @@ def judge(cell_log, base):
     logs = {p.name: read(p) for p in (base / CLUSTER).glob('*.log')}
     if not any('node-full: node=' in t for n, t in logs.items() if n.startswith('w')):
         return 'the restart was not reached: no mount log names a full member', 'K510', []
-    if any(not early(o['secs']) for o in bad):
-        return k538(bad, logs.get('n3.log', ''))
     if len(bad) > MOST:
         return '%d failed calls, more than %d' % (len(bad), MOST), 'K510', []
-    used, calls = set(), []
+    used, calls, member = set(), [], restarted(logs.get('n3.log', ''))
+    names = set()
     for o in bad:
         what = 'mount %d writer %d %s() %s after %.2f s' % (o['mount'], o['writer'], o['op'], o['rc'], o['secs'])
-        if o['op'] not in ('open', 'truncate', 'ftruncate') or o['rc'] not in ('EIO', 'EBUSY') or not o['secs'] < 30:
+        if not early(o['secs']):
+            why = k538(o, what, member)
+            if why:
+                return why, 'K538', []
+            names.add('K538')
+            calls.append('K538: ' + what)
+            continue
+        if o['op'] not in ('open', 'truncate', 'ftruncate') or o['rc'] not in ('EIO', 'EBUSY'):
             return 'another shape: ' + what, 'K510', []
         log, end = logs.get('w%d-gate-1.log' % o['mount'], ''), o['wall'] + o['secs']
         just_before = lambda t: -0.001 <= end - stamp(t) <= 0.5
@@ -105,16 +119,17 @@ def judge(cell_log, base):
                 return 'no conn pool checkout deadline line (it is rate-limited) for ' + what, 'K510', []
             if not 7.9 <= o['secs'] <= 8.2:
                 return 'an EBUSY call outside 7.9 to 8.2 s: ' + what, 'K510', []
-            calls.append(what)
-            continue
-        for t, ms in REPLY.findall(log):
-            if (o['mount'], t) not in used and just_before(t) and 7900 <= int(ms) <= 8200:
-                used.add((o['mount'], t))
-                calls.append(what)
-                break
         else:
-            return 'no reply-eio ll_setattr_run of 7900 to 8200 ms for ' + what, 'K510', []
-    return None, 'K510', calls
+            for t, ms in REPLY.findall(log):
+                if (o['mount'], t) not in used and just_before(t) and 7900 <= int(ms) <= 8200:
+                    used.add((o['mount'], t))
+                    break
+            else:
+                return 'no reply-eio ll_setattr_run of 7900 to 8200 ms for ' + what, 'K510', []
+        names.add('K510')
+        calls.append('K510: ' + what)
+    tail = ', K538 window %.2f s' % (member[2] - member[1]) if 'K538' in names else ''
+    return None, (' and '.join(sorted(names)), tail), calls
 
 
 def main(*args):
@@ -139,8 +154,10 @@ def main(*args):
         print('judge: not %s: %s' % (name, why))
         return 1
     for c in calls:
-        print('judge: %s: %s' % (name, c))
-    print('ALLOWED %s1 known red %s (%s), %d calls' % ('' if passed is None else '%d items passed, ' % passed, name, CELL, len(calls)))
+        print('judge: ' + c)
+    names, window = name
+    print('ALLOWED %s1 known red %s (%s), %d calls%s'
+          % ('' if passed is None else '%d items passed, ' % passed, names, CELL, len(calls), window))
     return 0
 
 
