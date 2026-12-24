@@ -17,7 +17,7 @@ Exit 0 only when every part passed; 1 otherwise.
 import argparse, os, re, sys, tempfile
 
 # every part is expected by its own name: a missing one reads as failed. A split part is one more name here.
-PARTS = 'p1 p1b p1c p2 p3 p4 p5 p6a p6b p6c p6d p6e p7a p7b p7c p7d p7e p8 p8b p9 p10a p10b p10c'.split()
+PARTS = 'p1 p1b p1c p2 p3 p4 p5 p6a p6b p6c p6d p6e p7a p7b p7c p7d p7e p7f p8 p8b p9 p10a p10b p10c'.split()
 GATE_PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../docs/how-it-works/release-gate-101.md')
 TOCOVER_RE = re.compile(r'^(?:.*?, )?(\d+) NOTRUN to be covered')
 

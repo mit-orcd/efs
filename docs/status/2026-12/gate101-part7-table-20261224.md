@@ -134,13 +134,31 @@ The freeze page's host plan runs parts 7 and 9 after the first parts are done, s
 | K503 memory | `sh scripts/evidence/k503/compare.sh FIXDIR BASEDIR` (BASE `abca27290`, as measured; it builds both trees) | `SAME-BYTES` and the `k503` lines of both. It shows export memory and equal output, not rate or time | 3 |
 | K503 compaction | `sh scripts/evidence/k503/merge_time.sh FIXDIR BASEDIR {D}/w` (FIX head, BASE 1.0) | 5 rounds, 2 shapes, both trees: 20 TIME lines. Pass: head's median times at most 1.1 of 1.0's, spreads printed. The memory line is the one K503 is about | 5 |
 
-### p7b: fstor007, one line at a time, about 25 min
+### p7b: an fcstor host alone (default fcstor006)
+
+| Row | Command | Floor, and what passes | min |
+|---|---|---|---|
+| K465+K518 | `python3 scripts/evidence/k518/test_k518_frozen_cell.py` with `K106_THREADS=20`, five runs, plain tree, each followed by `scripts/evidence/k518/window_reach.py` on its call log | at least one counted call (below) that succeeded and no counted call that failed, in at least 3 runs. Pass also: no strict failure, longest call at most 26.0 s | 4 |
+| K500 | `python3 scripts/evidence/k500/forced_print.py .` then fault build and `python3 scripts/evidence/k500/forced.py`, copy; twice | 2 of 2 print "REPORT sent from the held flush; … still held=True". Pass: all B bytes "present" after the REPORT and at the end, `A fsync errno=[0]`, no "LOST" | 5 |
+
+### p7f: node9900, node9901 or fstor007 alone (RDMA and /data1)
+
+`p7.sh f COMMIT [HOST]`; node9901 also has `mlx5_0`.
+Transport: each run prints `TRANSPORT <run> logs=N rdma=M other=K` from the `transport` line every member and mount log
+starts with; a log without `transport rdma: rdma on mlx5_0`, or any other `transport` line, prints `TRANSPORT-BAD` and
+the line is red (the `run= transport=` line prints only the setting). No log at all is `TRANSPORT-BAD` too.
+All members and mounts of this line run on one host. The log line says which transport a program chose, not that bytes
+went over the adapter.
+So each run also prints `RDMA-COUNTER <run> port_rcv_bytes=N`, the growth of `mlx5_0`'s `port_rcv_data` (times 4) over
+the run; below 150,000,000, or unreadable, prints `RDMA-BAD` and the line is red. It is the only counter that moves for
+RDMA within one host (measured by `local_bac30908`: per MiB, 1.96 to 2.10 MB on write and `fsync()`, 1.24 to 1.26 MB on
+read; TCP mounts with RDMA members 0.36 and 0.16 MB; all TCP about 0). It counts the whole port, other traffic too
+(idle up to 0.54 MB/s), hence the host alone. Part 7 gives `pair_load.sh` the
+commit without parents that holds 1.0's tree, and prints that tree's hash.
 
 | Row | Command | Floor, and what passes | min |
 |---|---|---|---|
 | K465 load pairs | `bash scripts/evidence/k465/pair_load.sh HEAD BASE 5` (BASE = 1.0) | 5 of 5 pairs with 12 mounts and 96 of 96 files read back. Pass: no failed call, no member down, 96 of 96; all ten `open()` p99 printed | 14 |
-| K465+K518 | `python3 scripts/evidence/k518/test_k518_frozen_cell.py` with `K106_THREADS=20`, five runs, plain tree, each followed by `scripts/evidence/k518/window_reach.py` on its call log | at least one counted call (below) that succeeded and no counted call that failed, in at least 3 runs. Pass also: no strict failure, longest call at most 26.0 s | 4 |
-| K500 | `python3 scripts/evidence/k500/forced_print.py .` then fault build and `python3 scripts/evidence/k500/forced.py`, copy; twice | 2 of 2 print "REPORT sent from the held flush; … still held=True". Pass: all B bytes "present" after the REPORT and at the end, `A fsync errno=[0]`, no "LOST" | 5 |
 
 ### p7c: fcstor004, about 30 min
 
@@ -198,9 +216,58 @@ the two lock kinds 17 of 19 rounds are counted: rounds 11 and 17 are missed.
 ### Trials of the 1.0 lines (Dec 24, `fcstor006` held alone; trials, not the gate)
 
 The 1.0 tree sent as a commit without parents builds; its tree is that of `v1.0.0-alpha` and its three binaries pass the
-hook check. `k503-compact` passed 4 of 4 (`c7333666cd`). `k503-rate` needs about 23 minutes (20 measurements of 63 s),
+hook check. `k503-compact` passed 4 of 4 (`c7333666cd`). `k503-rate` needs about 23 minutes (below),
 so its limit went from 20 to 30; then passed (`fbf431ec95`): create rate 1.006 of 1.0 in both layouts.
 `k465-pairs` has not run: it needs `fstor007`, `node9900` or `node9901` held alone.
+
+The row on today's build (`d62e0822e3`, `fcstor006` held alone, 20 threads, trial; `ops.jsonl` of the five runs kept in
+`/data1/10/gp7b-d62e08-054903/k518-frozen/`): `LINE k518-frozen passed: reached 5 of 3, passed 5 of 3`.
+
+| run | counted | ok | failed |
+|---|---|---|---|
+| 1 | 11 | 11 | 0 |
+| 2 | 19 | 19 | 0 |
+| 3 | 11 | 11 | 0 |
+| 4 | 29 | 29 | 0 |
+| 5 | 4 | 4 | 0 |
+
+Fewer than 3 runs that reach it is NOTRUN, never a pass; a failed counted call, a strict failure or a traceback is red.
+Rounds 11 and 17 of the old build, where no counted call failed, both print `strict failure` (`F_SETLK` errno 11;
+`chmod()` errno 16) and a traceback, so the line is red on them by that rule.
+
+### `k503-rate`: the time limit (20 minutes, now 30)
+
+The 20 minutes was a guess made before the line had ever run. The finished line took about 23 minutes (05:59 to 06:22,
+`d62e0822e3`, `fcstor006`): 20 measurements of about 70 s each, of which the creates (`seconds=`, 10,000 files) are
+62.4 to 64.7 s, 1270.5 s in all, and cluster start, mount and stop the remaining 6 s or so. So the creates are the
+greater part: 154 to 160 `creat()` a second, the same on 1.0 in every round:
+
+| round | 1.0 plain | head plain | 1.0 hashed | head hashed |
+|---|---|---|---|---|
+| 1 | 155 | 156 | 159 | 159 |
+| 2 | 156 | 156 | 159 | 160 |
+| 3 | 155 | 156 | 159 | 160 |
+| 4 | 154 | 157 | 159 | 160 |
+| 5 | 155 | 156 | 159 | 160 |
+
+`LINE k503-rate passed: reached 2 of 2, passed 2 of 2` (ratio of medians 1.006 in both layouts).
+
+### The `p7c` lines at devel `05914b7589` (`fcstor004`, shared, trial)
+
+`k488` 9 of 9, `k485-k482` 18 of 18, `k398` 1 of 1 and `k484` passed (run `05914b758928/p7c/063013`). The `k484` pass says
+nothing about its defect: the repair is not on devel, and its red comes and goes (case "hold", red in two of three earlier
+trials). After K484 lands, the row runs three times in the trial, all green.
+
+### `p7f`: the check proven, and the trial (`node9900` held alone, `9a18a35566`)
+
+All members and mounts on one host. Logs under `~/orcd/scratch/efs/gate101/9a18a35566f8/p7f/` on ORCD.
+
+- **The row turns red over TCP** (`tcpproof/pair.log`, one pair with `PAIR_TRANSPORT=tcp`): `port_rcv_bytes` 16,183,324
+  and 15,778,424, `TRANSPORT ... rdma=0` with 18 and 17 other lines, `TRANSPORT-BAD` and `RDMA-BAD` on both runs;
+  `p7_judge.py` on that output: failed.
+- **Trial** (`074016/`): `RESULT p7f ... passed TRIAL`, `LINE k465-pairs passed: reached 10 of 10, passed 5 of 5`. Every
+  run `TRANSPORT logs=17 rdma=17 other=0` and `port_rcv_bytes` 435,813,160 to 450,172,796. p99 `open()` median 0.048 s
+  (head), 0.068 s (1.0). `failed=0`, 96 of 96 read back, `marks_N=0 marks_D=0` in all ten.
 
 ## Rows where units and cluster tests are enough (tech lead): no part 7 line
 
@@ -228,7 +295,7 @@ Three withdrawals are agreed by the tech lead and fable; K488's time is not with
 | K398, group K398C (a real command) | p7c |
 | K399, group K399C (**a placeholder that exits 1**) | withdrawn (tech lead and fable): it runs nothing; `test_follower_bound.py` in part 1 is the test. The K399 row's Owed line loses the group's name |
 | K399, the mounted face | withdrawn from 1.0.1 (tech lead and fable): no hook cuts a member off from its followers; it stays owed on the row for 1.2 |
-| K465 with K518 | p7b |
+| K465 with K518 | p7b (K518), p7f (K465 load pairs) |
 | K470 | p7d |
 | K531 (not landed) | a line when it lands; none until then |
 | K473 | p7d |
@@ -254,8 +321,8 @@ script with `local_78b6f7e6`; the upgrade over RDMA is the tech lead's question 
 
 ## Changes outside part 7
 
-`collect_results.py` groups `p7a` to `p7e` under p7 already, but it does not notice a letter that never ran: p7 would
-read passed with only `p7a`. It needs `p7a` to `p7e` expected. `common.sh` needs no change for `p7a` to `p7d`. Both belong to
+`collect_results.py` groups `p7a` to `p7f` under p7 already, but it does not notice a letter that never ran: p7 would
+read passed with only `p7a`. It needs `p7a` to `p7f` expected. `common.sh` needs no change for `p7a` to `p7d`. Both belong to
 `local_36d91ad6`.
 
 ## Not checked
