@@ -72,6 +72,46 @@ shown. No budget is raised.
 
 `p1.sh`, screen `gate101-p1-034544`, TCP, libfuse 3.18.3 without io_uring. TOTAL 1267, FAIL 3, NOTRUN 24, OVERBUDGET 9,
 HOSTLIMIT 2, build 21 s, 1170 s. Red: `test_k432_k425_mounted.py race 20` (round 1: neither mount alive),
-`test_k211_turn_content.py` (shape `past`, `f0` 145920 bytes of B of 147456), `test_k33_autoid.py` (node 6's join line
-not seen). Longest `test_k122_same_chunk.py` call: `4k-disjoint`, 5.3 s. None of the three reds was looked into.
-Logs: `~/orcd/scratch/efs/gate101/da5cbf70750a/p1/034544/`.
+`test_k211_turn_content.py`, `test_k33_autoid.py`. Longest `test_k122_same_chunk.py` call: `4k-disjoint`, 5.3 s. Logs: `~/orcd/scratch/efs/gate101/da5cbf70750a/p1/034544/`.
+
+No other session held node9901 during the trial (tracker hold records, 08:40 to 09:10 UTC).
+
+| Red | Failing line | Kept log in `src/tmp/` | Reading |
+|---|---|---|---|
+| `test_k432_k425_mounted.py race 20` | round 1: `want one mounted and one refused: alive [], dead rc [0, 1]` | `fail-1032.log` | K535 (OPEN, its row names this case: 17 failures on the base); the outcome fits, the mechanism was not re-shown |
+| `test_k211_turn_content.py` | `('past', 'bad file', "['f0: 145920 bytes of B for 147456, 0 unknown']")` | `fail-1132.log` | K388, the judge's known red |
+| `test_k33_autoid.py` | node 6's join line not seen: `bind failed for 127.0.0.1:55159: Address already in use` | `fail-964.log` | not K475's cause: `run.sh` sets no `EFS_EVIDENCE_PORTS`. Who held the port is not shown |
+
+`race 20` is in the list because K425's row is out of date: e35d9cf645 took `lazy` and `race 20` out of `test-long`, and
+5f2ff9a432 (`make test-slow`, the same day) put both lines back into it.
+
+### The 24 NOTRUN
+
+Reasons from a rerun of the 24 commands on node9901 in the trial's built tree, not from the trial's own output.
+
+| Commands | Reason printed |
+|---|---|
+| `test_rdma_xprt`, `test_rdma_segmented` (7 modes), `test_declaration_gate` (RDMA part) | no usable IB device in that environment |
+| `test_readindex_pair`, `test_host_outbox`, `test_kv_key_prefix`, `test_raft_ack_window`, `test_stage_evict_lru` | the ASan/LSan leg: host refuses LeakSanitizer's thread attach |
+| `test_k236_cross_mount.py --concurrent-shared-writes`, its `--recovery ...` line (`idle_requests`) | `ptrace` refused (`ptrace_scope`) |
+| `test_k252_mounted`, `test_k249_close_slot_put` (exit 77) | plain build: needs `EFS_FAULTS=1` |
+| `test_cluster_stop` | `~/git/cluster` absent (`EFS_CLUSTER_SCRIPTS`) |
+| `test_rdma_memcheck` | `valgrind/memcheck.h` not installed |
+| `test_sanitizer_gate` | real fixtures: the compiler cannot build or run a sanitized program |
+| `test_gate101_scripts`, `test_efs_build`, `test_fault_linked` | the rerun printed no reason line (all exit 0); not determined |
+
+### The 9 over budget
+
+All exit 0. None was investigated, so the reason column is what is known: the host was not shared with another session.
+
+| Command | Seconds | Budget |
+|---|---|---|
+| `test_e3_catchup.py 5` | 211.0 | 165 |
+| `test_e3_catchup.py 4` | 172.4 | 140 |
+| `test_e3_catchup.py 3` | 136.2 | 120 |
+| `test_pump_logging.py` | 124.2 | 95 |
+| `test_w159_apply_wait.py` | 96.7 | 70 |
+| `test_k398_six_member.py` | 23.2 | 15 |
+| `test_put_window_callers.py exits` | 0.7 | 0.68 |
+| `test_slot_flush_node_move.py` | 0.4 | 0.33 |
+| `test_slot_flush_node_move.py moved_third` | 0.4 | 0.31 |
