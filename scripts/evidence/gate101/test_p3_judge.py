@@ -48,7 +48,24 @@ opened = call('21.3').replace('call: fsync', 'call: open')
 assert named(red(call('33.0'), more=''))[0] == 'K538'
 with_open = red(call('33.0')).replace(call('33.0'), opened + '\n' + call('33.0'))     # open() is not in the asserted list
 assert named(with_open)[0] == 'K538'                                                   # a tolerated open() beside it
+def cut(ino=45057, durable=1, mark=2, degraded=True):
+    lines = [f'node-dial-silent: node={mark} marked down, other dials ended=0 waits ended=0',
+             f'put_fragments ino={ino} chunk=0 gen=ab12 nodes=1,2,3: degraded acknowledgement, fragment 1 for node 2 not '
+             'acknowledged; published degraded for rebuild on return (why=busy marks=1:D,2:D)' if degraded else 'x',
+             f'fsync ino={ino} chunk=0 gen=ab12 nodes=1,2,3 fragments=PMD: {durable} of 3 durable; need 2 (rc=-1)']
+    return call('22.6', 'commit-cut') + ' [' + ' || '.join(lines) + ']'
+
+
+assert named(red(cut()))[0] == 'K541'
 # Must stay red.
+for text in (red(call('22.6', 'commit-cut')),                             # without the line
+             red(cut(ino=40961)),                                         # another file's line
+             red(cut(durable=0)),
+             red(cut(mark=4)),                                            # no member of the object marked down
+             red(cut(degraded=False)),
+             red(cut().replace('refused-whole yes', 'refused-whole no')),
+             red(cut(), state=STATE.replace('8/8', '7/8'))):
+    assert named(text) == (None, []), text
 for text in (red(call('8.7')),                                             # early, no give-up line
              red(call('8.7', 'giving-up', put=40961)),                     # the line is another file's
              red(call('29.9')),

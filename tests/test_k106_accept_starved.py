@@ -199,7 +199,7 @@ def stamp(line):
 
 def failed_call_lines(wr, ids, flagged_wall):
     """One line per failed call, for the gate's judge (K538, K541): when it returned on the clock that starts at the first
-    refused connection, whether every member refused for the whole call, and how the mount's fragment PUT ended."""
+    refused connection, whether every member refused for the whole call, and how the mount's fragment PUT or COMMIT ended."""
     offset = time.time() - time.monotonic()  # members, mount and test are on one host: one wall clock
     sets = {i: [stamp(ln) for ln in re.findall(r'^.*accept-starved: set .*$', c.last_run(i), re.M) if stamp(ln) >= flagged_wall - 1]
             for i in ids}
@@ -221,10 +221,21 @@ def failed_call_lines(wr, ids, flagged_wall):
                 put = next((p for p in reversed(log[:n]) if f'put_fragments ino={ino} ' in p), '')
                 if put and stamp(ln) - stamp(put) < 1:
                     end = 'giving-up' if 'giving up' in put else 'failing-fast' if 'failing fast' in put else 'none'
-                    seen = put
+                    seen = put[25:325]
+                # K541's end (c): the PUT published degraded, then the COMMIT round ended with one durable fragment, a
+                # member of the object being marked down (a mark lasts 30 s).
+                need = next((p for p in reversed(log[:n]) if f' fsync ino={ino} chunk=' in p), '')
+                m = re.search(r'gen=(\w+) nodes=(\d+),(\d+),(\d+) .*: 1 of 3 durable; need 2 \(rc=-1\)$', need)
+                if end == 'none' and m and stamp(ln) - stamp(need) < 1:
+                    degraded = next((p for p in reversed(log[:n]) if f'put_fragments ino={ino} ' in p and f'gen={m[1]} ' in p
+                                     and 'published degraded' in p), '')
+                    mark = next((p for p in reversed(log[:n]) if (d := re.search(r'node-dial-silent: node=(\d+) marked down', p))
+                                 and d[1] in m.groups()[1:] and back - stamp(p) < 30), '')
+                    if degraded and mark:
+                        end, seen = 'commit-cut', ' || '.join(p[25:325] for p in (mark, degraded, need))
         returned = f'{back - first:.3f}' if first else 'unknown'
         print(f'K106 accept starved: failed call: {name} errno={err} ino={ino} returned {returned} s after the first refused '
-              f'connection, refused-whole {"yes" if whole else "no"}, end={end}' + (f' [{seen[25:225]}]' if seen else ''), flush=True)
+              f'connection, refused-whole {"yes" if whole else "no"}, end={end}' + (f' [{seen}]' if seen else ''), flush=True)
 
 
 class Writers:

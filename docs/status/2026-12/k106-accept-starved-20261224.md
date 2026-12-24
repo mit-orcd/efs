@@ -157,7 +157,7 @@ The judge of parts 2 and 3 (`scripts/evidence/gate101/p3_judge.py`) names a stat
 condition of K541 (three members refused through the call, "giving up" at attempt 4 just before, 7.9 s) and counts as
 K541 there. Whether K480's change makes such runs more frequent is a question of counts; K480 is not in 1.0.1.
 
-## A third early end (stays red in the judge)
+## A third early end (K541 end (c))
 
 1.0 build with this test, fcstor003, `all_starved`: `fsync()` returned `EIO` 22.6 s after the first refused connection,
 all three members refusing from 0 to the end. The mount marked node 1 down at 11.8 s after `fuse serving`; at 22.7 s:
@@ -172,6 +172,10 @@ By source (`src/client/data_commit.c`, the same in 1.0 and devel): the COMMIT of
 bound or count is reached: the round's wait ends because every job has ended, so the sweep may judge, finds one durable
 fragment (node 3), one pending (node 1), one never acknowledged (node 2), and returns `EFS_ERR_IO`. As in K541, a down
 mark ends the call before the 30 s of D64; unlike it, the PUT itself succeeded.
+
+The judge names it (`end=commit-cut`, counted under K541) only with the K541 state and, from the mount log: the
+`fsync ino=N ... 1 of 3 durable; need 2 (rc=-1)` line, the same object's `published degraded` line, and a
+`node-dial-silent: node=M marked down` line for one of its members within 30 s before the return.
 
 ## What the caller sees
 
