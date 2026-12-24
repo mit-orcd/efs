@@ -118,15 +118,18 @@ for every part not repeated. A red at a cluster start, a port or a node id with 
   - `fragment-integrity`: `tests/live/fragment_integrity.py` has no RDMA mode; RDMA reads go through the same checked GET in `e1-manifest`;
   - `d5-expiry`: `tests/posix/posix_expiry.py` sets `EFS_TRANSPORT=tcp` for its own four members.
 - Part 5's members and mounts share one host. The HCA then counts their traffic in `port_rcv_data` only, so
-  `k31-rdma-mount` says `port_xmit_data check NOTRUN` and measures a further 16 MiB: `port_rcv_data` must grow by
-  16 MiB or more over the write with fsync on mount A and over the read on mount B. On node9901: RDMA mounts 28 to 32 MB and
-  18.6 to 20.8 MB; TCP mounts with RDMA members 1.8 to 2.2 MB and 0.4 to 0.86 MB (FAIL; kept log
-  `~/orcd/scratch/efs/gate101/de05dc1f930d/g/080809/counter-proof.log`); the gate takes 1.4 s of its 5 s, and 1.0 s a
-  copy at eight copies. The counter is port-wide. On fresh clusters with this cell
-  as the first gate, the 0.25 s samples read up to 0.96 MB against the 1.68 MB NOTRUN line (not measured behind the
-  suites, as in a whole part 5). One run was NOTRUN at 6 and 10 MB while another of our test runs, with its own
-  members, was on the host. Before each window the cell samples the port for 0.25 s and is NOTRUN when that is more
-  than a tenth of 16 MiB, so the form is valid only on a host held alone. With members on other hosts the cell is unchanged.
+  `k31-rdma-mount` says `port_xmit_data check NOTRUN` and measures a further 64 MiB, written with fsync on mount A and
+  read on mount B: FAIL when `port_rcv_data` grows by less than half of it for either. Before each window the cell
+  samples the port for 0.25 s, scales that to the transfer's time and is NOTRUN over a tenth of 64 MiB, so the form is
+  valid only on a host held alone. The counter is port-wide: other traffic of ours or of others adds.
+- Proof at `d20cf342dd90` on node9901, host alone: RDMA mounts 112 to 113 MB on write and 72 MB on read, 3 of 3 gate
+  runs PASS; TCP mounts with RDMA members 7.3 to 7.5 MB and 1.2 MB, 3 of 3 FAIL (the transfer alone: the cell's mount
+  check refuses such mounts first; log `~/orcd/scratch/efs/gate101/d20cf342dd90/g/082407/counter-proof.log`). The gate
+  step takes 1.2 to 1.3 s; eight copies at once 1.75 s each (limit 5 s).
+- The form of K31 with members on other hosts, which checks `port_xmit_data`, runs in no part of this gate.
+- Part 7f samples the idle port after each run for as long as the run. Without the samples the whole part took 16 min
+  (`9a18a35566`, `c75241020b1a`); they add at most the ten runs' own time again, so about 32 min at most against the
+  row's 60. No whole run with the samples has been timed.
 - `k269-getattr-reuse` puts a control socket under the run directory and `sun_path` holds 107 bytes: on node9901 part 5's
   run directory name may be 21 characters at most (it is 17, so 4 bytes of margin). `p5.sh` refuses a longer path.
 - Part 5's `--small` run, before this check, did not show its transport.

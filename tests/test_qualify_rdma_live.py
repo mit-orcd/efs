@@ -90,9 +90,9 @@ spec = importlib.util.spec_from_file_location('k31', root / 'tests/k31_rdma_moun
 K = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(K)
 for moved, idle, want in (
-        (29360740, 468784, 'PASS'), (18914652, 490252, 'PASS'),           # RDMA mounts: write, read
-        (2199844, 59040, 'FAIL'), (863864, 14376, 'FAIL'), (390624, 0, 'FAIL'),  # TCP mounts, RDMA members
-        (224256496, 38929848, 'NOTRUN')):                                 # seven more transfers on the port
+        (112713840, 14249, 'PASS'), (71857076, 292976, 'PASS'),                      # RDMA mounts: write, read
+        (7531028, 22623, 'FAIL'), (1160492, 239939, 'FAIL'), (7357612, 11163, 'FAIL'),  # TCP mounts, RDMA members
+        (451189252, 81037242, 'NOTRUN')):                                            # seven more transfers on the port
     assert K.judge(moved, idle) == want, (moved, idle, want)
 
 for script in ('scripts/evidence/k14/k14_atomic_cluster.sh',):

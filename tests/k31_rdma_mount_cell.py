@@ -27,7 +27,7 @@ their traffic in port_rcv_data only (port_xmit_data does not move), so the
 port_xmit_data check is NOTRUN and a further 64 MiB transfer is measured
 instead: port_rcv_data must grow by half of it or more over the write with
 fsync on MOUNT and again over the read on MOUNT2. The counter is port-wide (idle
-traffic reached 1 MB in 0.25 s between transfers; other RDMA users add), so before each
+traffic reached 1 MB in 0.25 s; other RDMA users add), so before each
 window it is sampled for 0.25 s with no test traffic and scaled to the
 transfer's time: more than a tenth of 64 MiB and the verdict is NOTRUN.
 Valid only on a host held alone. The 1 MiB write and read print their
