@@ -249,6 +249,13 @@ wait window and is not a red case.
   `test_k150_collector`, `test_open_lease`, `test_k470_open_real` and
   `test_k518_lock_window` also slice `open.c`, are on neither list and read
   neither switch: they pass as plain builds only.
+- Again on the same tree, one part after another: `make -i -j1 test` rc 0 with
+  no ignored or aborted line, so the red above did not repeat without the other
+  runs beside it. `tests/test_make_test_recipe.py`: pass. `stall.py --rounds 1
+  --unlock-only`: with 16, 17 and 20 waiting, `LOCK_UN`, `close()` and exit each
+  get one waiter the lock within 25 ms. Further entries whose harnesses read
+  the whole `efs_fuse` module or link `open.c`: seven under tsan and twelve
+  under asan (those each list holds), all pass.
 - Not run: any network cut other than members killed and restarted (no `tc` or
   `netem`).
 - Commits were rebased after the runs, so the shas above are those the runs
