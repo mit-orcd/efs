@@ -115,8 +115,8 @@ the source, not run). This missing reason is [K523](../status/k/K523.md).
   and `fsync()` in a part of the mount can return `EIO` until the mount is restarted. Shown by a small test, not seen in use; 1.0 has it too.
 - **Limit: a store that refuses to write** ([K489](../status/k/K489.md), D202): `fsync()` and `close()` return `EIO` only after 3.5 to 6 minutes, not after 30 s.
   No wrong data was seen.
-- **Limit: several threads that rewrite the same megabyte without a pause** ([K531](../status/k/K531.md)): this can leave a mount unable to store that part of the file;
-  `close()` returns `EIO`, the accepted writes are lost, and another mount cannot open the file until the first one is unmounted.
+- **Limit: a program that rewrites the same megabyte without a pause** ([K531](../status/k/K531.md)): this can leave a mount unable to store that part of the file;
+  `close()` or `fsync()` returns `EIO`, what was written since the last successful `fsync()` may be lost, and another mount cannot open the file until the first one is unmounted.
   **[NOT LANDED: K531]** 1.0.1 closes the way that was seen; a second, rarer one stays.
 - **Limit: two starts on one mount point within a second** ([K535](../status/k/K535.md)) can leave a dead mount: `stat()` gives `ENOTCONN` and a new start fails until
   `fusermount3 -u` on it.
