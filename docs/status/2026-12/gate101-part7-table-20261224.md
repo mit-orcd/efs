@@ -139,7 +139,7 @@ The freeze page's host plan runs parts 7 and 9 after the first parts are done, s
 | Row | Command | Floor, and what passes | min |
 |---|---|---|---|
 | K465 load pairs | `bash scripts/evidence/k465/pair_load.sh HEAD BASE 5` (BASE = 1.0) | 5 of 5 pairs with 12 mounts and 96 of 96 files read back. Pass: no failed call, no member down, 96 of 96; all ten `open()` p99 printed | 14 |
-| K465+K518 | `python3 scripts/evidence/k518/test_k518_frozen_cell.py`, five runs, plain tree | each run: "M started while node 3 was frozen" with M > 0 and "opid-admission BUSY lines" above 0; "waited >1 s and succeeded" above 0 in at least 3 runs. Pass: no strict failure, longest call at most 26.0 s. (Without FUSE the script exits 0, so the line is read) | 4 |
+| K465+K518 | `python3 scripts/evidence/k518/test_k518_frozen_cell.py` with `K106_THREADS=20`, five runs, plain tree, each followed by `scripts/evidence/k518/window_reach.py` on its call log | at least one counted call (below) that succeeded and no counted call that failed, in at least 3 runs. Pass also: no strict failure, longest call at most 26.0 s | 4 |
 | K500 | `python3 scripts/evidence/k500/forced_print.py .` then fault build and `python3 scripts/evidence/k500/forced.py`, copy; twice | 2 of 2 print "REPORT sent from the held flush; … still held=True". Pass: all B bytes "present" after the REPORT and at the end, `A fsync errno=[0]`, no "LOST" | 5 |
 
 ### p7c: fcstor004, about 30 min
@@ -173,6 +173,26 @@ tries until its state was reached at least once, at most 60 tries a form. A wron
 NOTRUN and goes to the tech lead. Tries, reached and wrong are printed per form. 4 GiB must be free on `/data1` and on
 `/data2` before each block (the cell then fills the small disk under one member, by design). A block takes about 96 s
 (measured, two blocks), so about 4 min when both forms reach at once and about 20 min at the cap, build included.
+
+### K518's floor (tech lead and fable)
+
+The first floor asked for the log line `opid-admission: BUSY`, which is printed only when `opid_begin()` gives up: it
+asked for the defect. A wait of more than 1 s is no evidence either, since a frozen leader's election takes that long.
+The floor is now a count from the cell's call log (`scripts/evidence/k518/window_reach.py`): a call that needs an
+operation number while the mount is already 16 ahead of its oldest unanswered call, which stays unanswered for more
+than 1 s more. Numbered kinds, one each: `create`, `truncate`, `utimensat`, `setxattr`, `chmod`, `chown`, `F_SETLK`,
+`F_UNLCK`. A call that takes more than one is counted once, so the count can only be low.
+
+Proof, on the logs kept from the 30 alternating rounds of the K518 gate (`fcstor006`, 20 threads, `~/orcd/scratch/efs/k518/logs`
+and `/data1/11/k518/work`), the script's count on each round's `ops.jsonl`:
+
+| build | rounds with failed calls | of them counted as reached |
+|---|---|---|
+| `d0c5778da3`, without the fix | 19 of 30 | 19 |
+| `9ca1fc27a8`, with the fix | 0 of 30 | call logs not kept |
+
+In 17 of the 19 a counted call is itself among the failed; in rounds 11 and 17 (one failed call each) it is not. Without
+the two lock kinds 17 of 19 rounds are counted: rounds 11 and 17 are missed.
 
 ## Rows where units and cluster tests are enough (tech lead): no part 7 line
 

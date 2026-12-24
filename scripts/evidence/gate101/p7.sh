@@ -53,7 +53,7 @@ body() {
         [ $tree != copy ] || echo "HOOKS not checked for $line: its command builds its own tree"
         ld=$STORE/$line; mkdir -p $ld/t
         cmd=${cmd//\{SRC\}/$dir}; cmd=${cmd//\{BASE\}/$D\/base}; cmd=${cmd//\{D\}/$ld}
-        cmd=${cmd//\{C\}/$full}; cmd=${cmd//\{RUNID\}/$RUNID}
+        cmd=${cmd//\{C\}/$full}; cmd=${cmd//\{RUNID\}/$RUNID}; cmd=${cmd//\{BASESHA\}/@BASE@}
         [ "$SMALL" = 1 ] && cmd=${cmd//seq [0-9])/seq 1)}
         echo "== $line ($row) $(date +%H:%M) on $(hostname -s): $cmd"
         ( cd $dir && EFS_STORE_ROOT=$ld TMPDIR=$ld/t EFS_MOUNT_ROOT=$MROOT timeout -k 30 $((mins * 60)) bash -c "$cmd" ) < /dev/null > $D/$line.out 2>&1
@@ -76,7 +76,7 @@ case ${P7_LINES:-} in *[!a-z0-9\ -]*) gate_fail "P7_LINES: line names only";; es
 # The base lines (p7a) build 1.0 on the host. The shared repository is shallow and refuses d6c2a095ec2a with its history
 # ("missing necessary objects"), so its tree is sent as a commit without parents; the same one every time (fixed dates).
 base=none tagtree=none
-if [ $L = a ]; then
+if [ $L = a ] || [ $L = b ]; then   # b: pair_load.sh takes 1.0 by the same sha
     tagtree=$(git -C "$GATE_ROOT" rev-parse --verify 'v1.0.0-alpha^{tree}') || gate_fail "no tag v1.0.0-alpha; nothing was started"
     base=$(GIT_AUTHOR_DATE='@0 +0000' GIT_COMMITTER_DATE='@0 +0000' git -C "$GATE_ROOT" -c user.name=gate101 -c user.email=gate101@localhost \
         commit-tree 'd6c2a095ec2a^{tree}' -m 'gate101: the 1.0 tree (d6c2a095ec2a) without history') \
