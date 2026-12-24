@@ -2391,28 +2391,38 @@ static void rdcache_cancel(efs_ino_t ino, uint32_t ci)
  * 128 KiB FUSE requests; this is what keeps queue depth off the kernel. */
 #define EFS_READ_PREFETCH_DEPTH 16u
 /* The request's stride in chunks, set by seq_note(); 0 when it reads in order or is not a stride. */
-static __thread uint32_t t_seq_step;
+static __thread uint64_t t_seq_step, t_seq_next; /* a stride in bytes, and where its next read starts; 0: none */
+static __thread uint32_t t_seq_len;             /* that read's size */
 _Static_assert(EFS_READ_PREFETCH_DEPTH <= EFS_WRITE_PIPELINE, "prefetch within the pipeline");
 
 /* The next chunks from from_ci, `step` apart. */
-static void prefetch_ahead(efs_ino_t ino, uint32_t from_ci, uint64_t file_size, uint32_t step)
+static void prefetch_ahead(efs_ino_t ino, uint64_t from, uint64_t file_size, uint64_t stride, uint32_t len)
 {
     uint32_t cs = data_chunk_size();
     uint32_t depth = EFS_READ_PREFETCH_DEPTH;
-    uint32_t max_ci;
+    uint32_t max_ci, want[EFS_READ_PREFETCH_DEPTH], n = 0;
     uint32_t i;
     uint64_t asked = 0; /* a stride: mappings asked for up to here */
 
     if (!cs || !depth || file_size == 0)
         return;
     max_ci = (uint32_t)((file_size + cs - 1) / cs);
-    for (i = 0; i < depth; i++) {
-        uint64_t at = from_ci + (uint64_t)i * step;
-        uint32_t ci = (uint32_t)at;
+    /* from: the first chunk, or with a stride the offset of the next read: then the chunk or chunks each predicted
+     * read covers, not the ones between. */
+    if (!stride)
+        for (n = 0; n < depth; n++)
+            want[n] = (uint32_t)from + n;
+    else
+        for (; n < depth && from < file_size; from += stride)
+            for (uint64_t c = from / cs; c <= (from + len - 1) / cs && n < depth; c++)
+                if (!n || c > want[n - 1])
+                    want[n++] = (uint32_t)c;
+    for (i = 0; i < n; i++) {
+        uint32_t ci = want[i];
         struct chunk_get_job *job;
         int have_ce;
 
-        if (at >= max_ci)
+        if (ci >= max_ci)
             break;
         if (rdcache_hit(ino, ci) || efs_dcache_has(ino, ci))
             continue;
@@ -2423,8 +2433,8 @@ static void prefetch_ahead(efs_ino_t ino, uint32_t from_ci, uint64_t file_size, 
         if (!have_ce) {
             /* A stride's chunks lie past the read's own mapping pull. Ask for this one's group off the read path
              * (a full queue drops it): the read this rides on waits for nothing, a later read fetches the chunk. */
-            if (step > 1 && at >= asked) {
-                asked = (at / EFS_CHUNK_GROUP_SIZE + 1) * EFS_CHUNK_GROUP_SIZE;
+            if (stride && ci >= asked) {
+                asked = ((uint64_t)ci / EFS_CHUNK_GROUP_SIZE + 1) * EFS_CHUNK_GROUP_SIZE;
                 uint64_t key, *slot = map_asked_slot(ino, ci, &key);
                 if (__atomic_exchange_n(slot, key, __ATOMIC_RELAXED) != key)
                     read_ahead_group(ino, ci, (uint32_t)(asked < max_ci ? asked : max_ci));
@@ -2465,7 +2475,7 @@ void efs_client_prefetch_open(efs_ino_t ino, uint64_t size)
      * 61-byte file instead of 1). */
     if (size < data_chunk_size())
         return;
-    prefetch_ahead(ino, 0, size, 1);
+    prefetch_ahead(ino, 0, size, 0, 0);
 }
 
 static void maybe_prefetch(int want, efs_ino_t ino, uint64_t end_off,
@@ -2478,7 +2488,7 @@ static void maybe_prefetch(int want, efs_ino_t ino, uint64_t end_off,
         return;
     next_ci = (uint32_t)((end_off + cs - 1) / cs);
     if (t_seq_step) { /* a stride: the chunks it will ask for, not the ones between */
-        prefetch_ahead(ino, next_ci + t_seq_step - 1, file_size, t_seq_step);
+        prefetch_ahead(ino, t_seq_next, file_size, t_seq_step, t_seq_len);
         return;
     }
     /* Map window one data window ahead of this prefetch. A miss inside
@@ -2501,7 +2511,7 @@ static void maybe_prefetch(int want, efs_ino_t ino, uint64_t end_off,
         if (a0 < max_ci && !have)
             (void)efs_client_pull_layout_miss(ino, a0, a0 + 1);
     }
-    prefetch_ahead(ino, next_ci, file_size, 1);
+    prefetch_ahead(ino, next_ci, file_size, 0, 0);
 }
 
 /* Zero-copy read (Oct 1 read review): a chunk-aligned read whose every
@@ -2525,7 +2535,7 @@ void efs_read_seq_request(struct efs_read_seq *q)
 }
 
 /* K401: 1 to read ahead: the read starts the file, continues one of its cursors, or repeats a cursor's stride for
- * the second time (then t_seq_step says where to read). A request that the read path repeats (rw_span.c, a moved
+ * the second time (then t_seq_step and t_seq_next say where to read). A request that the read path repeats (rw_span.c, a moved
  * map) keeps its first answer: asked again, a random read would continue itself. */
 static int seq_note(efs_ino_t ino, uint64_t off, size_t size)
 {
@@ -2559,17 +2569,19 @@ static int seq_note(efs_ino_t ino, uint64_t off, size_t size)
         if (q->c[i].used && off <= q->c[i].end + w && off + w >= q->c[i].end)
             hit = i;
     /* A stride: exactly the cursor's gap again, the same size. After the plain test, or streams equally spaced
-     * and read in turn would take each other's cursors. Ahead only from the second time, and only where the next
-     * read is a whole number of chunks on. */
+     * and read in turn would take each other's cursors. Ahead only from the second time, in bytes: a step that
+     * is not a whole number of chunks is a record size that does not divide them. */
     for (i = 0; i < EFS_READ_SEQ_CURSORS && hit < 0; i++)
         if (q->c[i].used && q->c[i].gap && off == q->c[i].end + q->c[i].gap && size == q->c[i].last) {
             uint32_t cs = data_chunk_size();
             uint64_t step = q->c[i].gap + size;
 
             hit = i;
-            if (++q->c[i].seen >= 2 && cs && size <= cs && !(step % cs) && step / cs <= UINT32_MAX)
-                t_seq_step = (uint32_t)(step / cs);
-            else
+            if (++q->c[i].seen >= 2 && cs && size <= cs) {
+                t_seq_step = step;
+                t_seq_next = off + step;
+                t_seq_len = (uint32_t)size;
+            } else
                 quiet = 1;
         }
     if (hit < 0) {

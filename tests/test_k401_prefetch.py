@@ -335,6 +335,13 @@ static void two_strided(void){
  for(unsigned i=0;i<256;i++)for(unsigned s=0;s<2;s++)do_read(0,(s*65536+(uint64_t)i*12)*CS,CS);
  verdict("2 strided readers in turn, 1 descriptor",512,demand<=8&&fetched<=576,"today 6154, 2 demand");
 }
+/* A step that is not a whole number of chunks: the chunk or two each predicted read covers. */
+static void byte_stride(const char*name,size_t len,uint64_t step,unsigned reads,unsigned long waits,unsigned long most){
+ fresh(1u<<20);
+ for(unsigned i=0;i<reads;i++)do_read(0,i*step,len);
+ char want[64];snprintf(want,sizeof(want),"at most %lu demand, %lu chunk fetches",waits,most);
+ verdict(name,reads,demand<=waits&&fetched<=most,want);
+}
 /* A stride's chunks have no mapping until it is pulled: the read-ahead pulls it. */
 static void strided_unmapped(void){
  fresh(1u<<20);unmapped=1;memset(known,0,sizeof(known));
@@ -390,7 +397,8 @@ int main(void){
  two_strided();strided_unmapped();after_random();nine_uneven();
  stride_slow_leader();stride_unanswered();stride_then_other_file();
  limit_row("256 KiB every 24 chunks",2*CS,24*CS,0,0,128,128);
- limit_row("every 12 chunks and a half",CS,12*CS+CS/2,0,0,94,1);
+ byte_stride("128 KiB every 12 chunks and a half",CS,12*CS+CS/2,256,8,448);
+ byte_stride("64 KiB every 96 KiB, under one chunk",CS/2,3*CS/4,256,8,256);
  limit_row("backwards, every 12 chunks",CS,-12*(int64_t)CS,800*(uint64_t)CS,0,64,64);
  limit_row("shared file, every 12 chunks",CS,12*CS,0,1,64,64);
  slow_stream(48,1);
