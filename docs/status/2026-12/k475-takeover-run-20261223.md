@@ -80,6 +80,7 @@ seed, the slow image import and install.
 `selfcheck` (the judge with good data and with each arm broken: hold never entered, a poll saying `full`, a match that
 moves, a wrong pid, a proof line missing, one host twice, a write error, a missing return line; and the polling code with
 `efs-mgmt` stubbed) and `--dry` (every step of the driver with the hosts and the tracker stubbed, each remote script
-syntax-checked). Neither runs a remote script's commands: the first real run is their first execution.
+syntax-checked). Neither runs a remote script's commands; the trial above was their first execution.
 
-The first real run is a trial on the devel of that day, when the hosts are free; the run that counts is on the final head.
+The run that counts is on the final head. A trial is repeated if the cell's script or the `src` under it changes before
+the gate.
