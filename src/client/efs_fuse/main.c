@@ -1402,6 +1402,20 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
         ret = 1;
         goto out;
     }
+    {
+        /* K387's start rule: a mount has started only with a connection to every member that is not down.
+         * K484: before the session, whose few tries end long before the start bound if a full member leads its group. */
+        efs_net_set_deadline_ms((uint64_t)g_boot_deadline_ms);
+        efs_node_id_t unheld = efs_client_hold_members((uint64_t)(g_boot_deadline_ms - EFS_BOOT_MARGIN_MS));
+        efs_net_set_deadline_ms(0);
+        if (unheld) {
+            fprintf(stderr, "efs-fuse: node %u is at its connection limit or restarting: no connection to it within "
+                    "the start bound. Try the mount again later.\n", unheld);
+            fflush(stderr);
+            ret = 1;
+            goto out;
+        }
+    }
     int session_rc = efs_client_session_start();
     if (session_rc != EFS_OK) {
         fprintf(stderr, "Could not establish the mount session (%s).", efs_strerror(session_rc));
@@ -1420,19 +1434,6 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
         for (unsigned i = 0; i < EFS_OPID_UUID_LEN; i++)
             snprintf(hex + 2 * i, 3, "%02x", g_client.opid_uuid[i]);
         printf("session uuid=%s epoch=%u\n", hex, g_client.opid_epoch);
-    }
-    {
-        /* K387's start rule: a mount has started only with a connection to every member that is not down. */
-        efs_net_set_deadline_ms((uint64_t)g_boot_deadline_ms);
-        efs_node_id_t unheld = efs_client_hold_members((uint64_t)(g_boot_deadline_ms - EFS_BOOT_MARGIN_MS));
-        efs_net_set_deadline_ms(0);
-        if (unheld) {
-            fprintf(stderr, "efs-fuse: node %u is at its connection limit or restarting: no connection to it within "
-                    "the start bound. Try the mount again later.\n", unheld);
-            fflush(stderr);
-            ret = 1;
-            goto out;
-        }
     }
     fflush(stdout);
 
