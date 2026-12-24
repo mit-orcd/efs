@@ -86,7 +86,8 @@ int efs_client_pull_chunks_range(efs_ino_t i,uint32_t a,uint32_t b){(void)i;(voi
 int efs_client_pull_chunks_range_mine(efs_ino_t i,uint32_t a,uint32_t b,uint32_t base,uint32_t n,struct efs_chunk_entry*m,uint64_t*hits){(void)base;(void)n;(void)m;*hits=0;return efs_client_pull_chunks_range(i,a,b);} /* K485 */
 int efs_dcache_own_aside(efs_ino_t i,uint32_t c,uint32_t n,uint8_t**a){(void)i;(void)c;(void)n;*a=NULL;return EFS_OK;} /* K485 */
 int efs_client_pull_layout_miss(efs_ino_t i,uint32_t a,uint32_t b){(void)i;(void)b;
- for(uint32_t c=a;c<a+16&&c<(1u<<20);c++)known[c]=1;return EFS_OK;}
+ for(uint32_t c=a;c<a+16&&c<(1u<<20);c++)known[c]=1;
+ return EFS_OK;}
 int efs_client_ino_has_unpublished_data(efs_ino_t i){(void)i;return 0;}
 int efs_dcache_has(efs_ino_t i,uint32_t c){(void)i;(void)c;return 0;}
 int efs_dcache_copy(efs_ino_t i,uint32_t c,uint32_t o,uint8_t*p,uint32_t n){(void)i;(void)c;(void)o;(void)p;(void)n;return -1;}
