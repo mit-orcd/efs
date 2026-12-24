@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """mnt.py rdma|noquorum — run from a built tree. rdma: three members, one plain mount over RDMA, write+fsync+read.
-noquorum: three members formed, two stopped, one mount against the survivor: seconds, exit code, last words."""
+noquorum N: three members formed, the two other than N stopped, one mount against N: seconds, exit code, last words.
+onedown N: member N stopped for good, one mount against another member: seconds, exit code, last words."""
 import os, subprocess, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, 'tests')
@@ -28,6 +29,19 @@ with tempfile.TemporaryDirectory(prefix='k484g-') as d:
             m.close()
             print('mount exit', m.p.returncode)
             print('\n'.join(x for x in m.logp.read_text().splitlines() if 'transport' in x.lower() or 'rdma' in x.lower())[:1500])
+        elif mode == 'onedown':
+            gone = int(sys.argv[2])
+            c.stop(gone)
+            p = w / 'od'
+            p.mkdir()
+            log = w / 'od.log'
+            t0 = time.monotonic()
+            with open(log, 'w') as h:
+                r = subprocess.run([str(FUSE), c.ep(gone % 3 + 1), str(p)], env=env, stdout=h, stderr=subprocess.STDOUT, timeout=200)
+            print(f'default: {time.monotonic() - t0:.1f} s exit={r.returncode} mounted={os.path.ismount(p)}')
+            if os.path.ismount(p):
+                subprocess.run(['fusermount3', '-u', str(p)], check=True)
+            print('\n'.join(x for x in log.read_text().splitlines() if 'node' in x.lower() or 'could not' in x.lower() or 'ERROR' in x)[:900])
         else:
             live = int(sys.argv[2])
             from k33_daemons import mgmt
