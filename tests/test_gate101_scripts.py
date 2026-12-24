@@ -132,4 +132,11 @@ cell = (gate.parent / 'compat101' / 'gate.sh').read_text()
 need = ["ls-tree -r 'v1.0.0-alpha' -- Makefile include src deps tests scripts", 'gate_hooks.sh tree $old < $D/old-tree.txt || exit 1']
 if not all(n in cell for n in need) or cell.index(need[1]) > cell.index('for s in \\$S'):
     sys.exit('gate.sh does not check the kept 1.0 tree against v1.0.0-alpha before its steps')
-print('PASS: gate101 readers check themselves (%d)' % (len(checks) + 6))
+# the kept 1.0 binaries are the ones the part was tried with: sha256 committed in gate.sh, compared before any step
+sums = ('1f5d86486f2320767ec73b8d916ebbc9c9e02f731165b7c57061e74417faaf2c efsd',
+        '457cc753ff41db46e01247e215b7c012aa60046573db0e7091c3f5472063d758 efs-fuse',
+        '8a8b814e4951f62e778008a1deff73033a8e08e5d8f58ee674cc9766ebd73fa3 efs-mgmt')
+check = "printf '%s  %s\\n' " + ' '.join(sums) + ' | (cd $old && sha256sum --strict -c -) || exit 1'
+if check not in cell or cell.index(check) > cell.index('for s in \\$S'):
+    sys.exit('gate.sh does not compare the three kept 1.0 binaries with their committed sha256 before its steps')
+print('PASS: gate101 readers check themselves (%d)' % (len(checks) + 7))
