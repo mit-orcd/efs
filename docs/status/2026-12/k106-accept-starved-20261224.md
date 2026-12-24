@@ -151,6 +151,28 @@ untouched. The sanitizer lists run the whole entry, once each with the new test:
   `EIO ['open@35.0s after 35.0s', 'fsync@36.8s after 36.8s'] of 2; members refusing 3/3 from 0 to 67.8 s; read-back:
   fsync()ed 8/8 right, failed files old 1 new 1 other []`. Not run again.
 
+## The gate's judge and these runs
+
+The judge of parts 2 and 3 (`scripts/evidence/gate101/p3_judge.py`) names a state, never a build: `head-19` meets every
+condition of K541 (three members refused through the call, "giving up" at attempt 4 just before, 7.9 s) and counts as
+K541 there. Whether K480's change makes such runs more frequent is a question of counts; K480 is not in 1.0.1.
+
+## A third early end (stays red in the judge)
+
+1.0 build with this test, fcstor003, `all_starved`: `fsync()` returned `EIO` 22.6 s after the first refused connection,
+all three members refusing from 0 to the end. The mount marked node 1 down at 11.8 s after `fuse serving`; at 22.7 s:
+
+```
+put_fragments ino=40961 ... nodes=1,2,3: degraded acknowledgement, fragment 1 for node 2 not acknowledged; published degraded
+fsync ino=40961 ... nodes=1,2,3 fragments=PMD: 1 of 3 durable; need 2 (rc=-1)
+```
+
+By source (`src/client/data_commit.c`, the same in 1.0 and devel): the COMMIT of node 1's fragment is a job of its own
+(`commit_one`). With node 1 marked down it gets no connection, the one re-probe fails at once, and the job ends. No
+bound or count is reached: the round's wait ends because every job has ended, so the sweep may judge, finds one durable
+fragment (node 3), one pending (node 1), one never acknowledged (node 2), and returns `EFS_ERR_IO`. As in K541, a down
+mark ends the call before the 30 s of D64; unlike it, the PUT itself succeeded.
+
 ## What the caller sees
 
 `fsync()` returns -1 with `EIO`; `close()` of the same file fails too; some runs also fail a lookup at 30 s. Most failed
@@ -176,7 +198,7 @@ The same on the table's scale (seconds after `fuse serving`), with the marks log
 |---|---|---|---|---|---|
 | 1.0, fcstor006, 15 | 0.15 | 0.14 | 23.3 | cut 3 at 6, dial 2 at 16 (cut 1 at 24 is later) | fewer than 2 live |
 | devel, fcstor006, 12 | 0.15 | 0.16 | 8.8 | dial 1 at 6 (dial 2 at 13 is later) | 4 attempts |
-| K480 `head-19` | -0.5 (member 3, 0.1 s), 0.11 | 0.16 | 7.4 | cut 1 at 7 | 4 attempts |
+| K480 `head-19` | -0.5 (member 3; cleared after 0.1 s, refusing again from 0.16), 0.11 | 0.16 | 7.4 | cut 1 at 7 | 4 attempts |
 | with change, 3 | 0.15 | 0.14 | 18.4 | dial 1 at 5 (member 2's dial unanswered at 10) | 4 attempts |
 | with change, 6 | 0.15 | 0.14 | 18.2 | dial 1 at 5 (member 2's dial unanswered at 10) | 4 attempts |
 | 1.0, fcstor006, 1 | 0.14 | 0.14 | 40.4 | none | 30 s not undercut |

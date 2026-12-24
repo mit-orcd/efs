@@ -26,7 +26,7 @@ ASSERT = 'AssertionError: write()/fsync()/close() failed: (start s, call, durati
 def named(text):
     """(kind, lines to print) of the entry's red, or (None, []). K538: every member refused for the whole of every failed
     call, earlier fsync()ed files read back right (more than none), failed files nothing or the written bytes, every
-    failed call back 30 s or more after the first refused connection. K541: the same, but a call came back earlier, and
+    failed call but a tolerated open() back 30 s or more after the first refused connection. K541: the same, but a call came back earlier, and
     the mount's fragment PUT of that file said "giving up" or "failing fast" just before.
     shortcut: the mount logs no progress for a file, so the clock starts at the first refusal; use the progress line
     when one exists."""
@@ -45,13 +45,15 @@ def named(text):
     if (not lost or not all(len(e) == 4 and e[3] == 5 for e in lost) or len([c for c in calls if c[1] != 'open']) != len(lost)
             or not all(c[2] == '5' and c[5] == 'yes' for c in calls)):
         return None, []
-    early = [c for c in calls if round(float(c[4]), 1) < 30.0]   # the 30 s bound runs from the call's start: ms either side
+    held = [c for c in calls if c[1] != 'open']   # the test tolerates a failed open(): it is not on the clock
+    early = [c for c in held if round(float(c[4]), 1) < 30.0]   # the 30 s bound runs from the call's start: ms either side
     words = {'giving-up': 'giving up', 'failing-fast': 'failing fast'}
     if any(c[6] not in words or not re.search(rf'put_fragments ino={c[3]}\b.*{words[c[6]]}', c[7] or '') for c in early):
         return None, []
     if early:
         return 'K541', [f'K541: {c[1]}() EIO {c[4]} s after the first refused connection, ended by {c[6]}' for c in early]
-    return 'K538', ['K538: failed calls back ' + ', '.join(c[4] for c in calls) + ' s after the first refused connection']
+    return 'K538', ['K538: failed calls back ' + ', '.join(c[4] for c in held) + ' s after the first refused connection'
+                    + ''.join(f'; open() EIO at {c[4]} s, tolerated by the test' for c in calls if c[1] == 'open')]
 
 
 def judge(out, names, expected, cmds=None, read_log=lambda path: ''):

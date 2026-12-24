@@ -44,6 +44,10 @@ assert named(red(call('33.0')))[0] == 'K538'
 assert named(red(call('29.995')))[0] == 'K538'
 assert named(red(call('8.7', 'giving-up'), call('33.0')))[0] == 'K541'
 assert named(red(call('23.1', 'failing-fast')))[0] == 'K541'
+opened = call('21.3').replace('call: fsync', 'call: open')
+assert named(red(call('33.0'), more=''))[0] == 'K538'
+with_open = red(call('33.0')).replace(call('33.0'), opened + '\n' + call('33.0'))     # open() is not in the asserted list
+assert named(with_open)[0] == 'K538'                                                   # a tolerated open() beside it
 # Must stay red.
 for text in (red(call('8.7')),                                             # early, no give-up line
              red(call('8.7', 'giving-up', put=40961)),                     # the line is another file's
