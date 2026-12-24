@@ -47,7 +47,11 @@ Also open: only `EFS_ERR_IO` sets the flag, so another apply error that stalls a
 
 ## 2. What bounds its log
 
-It stores entries and never applies them, so no snapshot moves past them. The existing bound covers it: a follower refuses an AppendEntries that would hold more than `max_unapplied` entries past `last_applied`, keeps what it has and prints `raft: group=N AE busy: unapplied=... max=...` (`on_append`, `src/raft/raft.c`); a leader refuses new proposals at the same bound. `max_unapplied` is `mem_budget / 256` entries, never under 256 (`efs_raft_unapplied_cap`): 524,288 per group for the 128 MiB budget of a host with 2 GiB or more. The bound is in entries, not bytes: a log of large commands is not limited by it. No new bound proposed.
+It stores entries and never applies them, so its own snapshot point never moves and its log is not cut. A follower refuses an AppendEntries that would hold more than `max_unapplied` entries past `last_applied`, keeps what it has and prints `raft: group=N AE busy: unapplied=... max=...` (`on_append`, `src/raft/raft.c`); a leader refuses new proposals at the same bound. `max_unapplied` is `mem_budget / 256`, never under 256 (`efs_raft_unapplied_cap`): 524,288 per group for the 128 MiB budget of a host with 2 GiB or more.
+
+**In bytes this is not a bound.** The count is of entries, and each unapplied command is held in memory (`struct raft_log_ent.cmd`, `src/raft/raft_disk_internal.h`) and in the log on the drive. A command on the wire may be 4 MiB (`EFS_WIRE_RAFT_MAX_CMD`): 524,288 of them is **2 TiB**, in each. So under large commands a member that cannot apply runs out of memory before it reaches the bound. A byte bound beside the count, in the same `on_append` check, would close it; not built, for fable's word.
+
+**What "AE busy" does to the leader** (by source): the reply sets `peer_busy_until` two heartbeats ahead (100 ms) and moves `next_index` back to the proven prefix only; until then `send_ae` sends that peer no entries, only the heartbeat. So it is not a tight loop: at most one refused batch (up to 1 MiB, `EFS_RAFT_AE_BYTES`) per 100 ms. It stays a follower that is behind. It does not hold back the leader's log cut: the leader snapshots at its **own** applied index (`efs_raft_snapshot`) once per 512 MiB of commands (`EFS_RAFT_SNAP_BYTES`) and keeps that window for appends. A follower that falls behind the window is sent a snapshot image; what a member with a failed apply does with one is **not traced**.
 
 ## 3. Retrying a part-failed apply
 
