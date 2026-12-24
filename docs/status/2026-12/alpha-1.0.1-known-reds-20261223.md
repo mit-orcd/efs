@@ -37,7 +37,7 @@ No red on `cfae126f87`. Two stay listed because they are intermittent and nothin
 
 | Test | Exact text | Cause | Row | How often seen | Gate reader |
 | --- | --- | --- | --- | --- | --- |
-| `test_k432_k425_mounted.py race 20` | `want one mounted and one refused: alive [], dead rc [1, 0]` (or `[0, 1]`) | not traced: of two mounts started after `umount`, neither process stays, and a dead mount is left (`Transport endpoint is not connected`) | [K425](../k/K425.md), [K432](../k/K432.md), both FIXED; **no open row** | `cfae126f87` 3 of 7 runs, `devel` 1 of 3; rounds 5 to 9 | not new against `devel`; named, and it needs an owner |
+| `test_k432_k425_mounted.py race 20` | `want one mounted and one refused: alive [], dead rc [1, 0]` (one 0 and one 1, either order) | by source, not traced: of two mounts started at once, the refused one unmounts by path and takes the other's mount; each red left one dead mount (`Transport endpoint is not connected`) | K535 | `cfae126f87` 3 of 7 runs, `devel` 1 of 3; rounds 5 to 9 | named; any other outcome of this test is new |
 | `test_k211_turn_content.py` | `('past', 'bad file', ...)`: bytes of B short in the appended file, sometimes `A's bytes at N differ` | a `write()` beside another mount's append is not atomic | [K388](../k/K388.md), 1.2 (freeze page: a limit of 1.0 too) | 4 of 4 on `cfae126f87`, 3 of 3 on `devel` | named known red |
 | `test_k236_cross_mount.py --concurrent-shared-writes` | `PermissionError: [Errno 1] Operation not permitted` | host: node9900 has `ptrace_scope=2` | none (host) | 1 of 1 on node9900; passes on fstor007 | run it on a host with `ptrace_scope=0` |
 
