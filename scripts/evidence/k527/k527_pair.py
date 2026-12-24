@@ -28,6 +28,16 @@ def over(text, shard):
     return len(re.findall(rb'k531-over shard=%d live=' % shard, text))
 
 
+def seen_by(new):
+    """What called the stream over half in these lines: the 100 ms sample prints a count, the bound's test live=0."""
+    live = {int(v) for v in re.findall(rb'k531-over shard=\d+ live=(\d+)', new)}
+    return sorted({'sample' if v else 'bound-test' for v in live})
+
+
+def over_lines(text, shard):
+    return b'\n'.join(re.findall(rb'k531-over shard=%d live=\d+' % shard, text))
+
+
 def peak(text):
     return max([int(v) for v in re.findall(rb'k531-peak live=(\d+)', text)] or [0])
 
@@ -37,7 +47,7 @@ def summary(done):
     for arm in ARM_NAMES:
         t = [d for d in done if d['arm'] == arm]
         s = [d for d in t if d['in_state']]
-        out.append(f'ARM {arm}: rounds={len(t)} in_state={len(s)} wrong_in_state={sum(bool(d["wrong"]) for d in s)} '
+        out.append(f'ARM {arm}: rounds={len(t)} in_state={len(s)} in_state_by_sample={sum("sample" in d.get("seen_by", []) for d in s)} wrong_total={sum(bool(d["wrong"]) for d in t)} wrong_in_state={sum(bool(d["wrong"]) for d in s)} '
                    f'wrong_outside={sum(bool(d["wrong"]) for d in t if not d["in_state"])} '
                    f'stuck={sum(bool(d["stuck"]) for d in t)}' + ('' if s else ' NOTRUN'))
     return '\n'.join(out)
@@ -55,7 +65,7 @@ def mount(exe, seed, d, log):
 
 
 def one(r, arm, seed, out, arms, memlogs, cal=False):
-    res = dict(round=r, arm=arm, in_state=False, peak=0, x='', times={}, wrong=[], stuck=[], why='')
+    res = dict(round=r, arm=arm, in_state=False, seen_by=[], flush_eio=0, peak=0, x='', times={}, wrong=[], stuck=[], why='')
     alog = out / f'r{r}-{arm}-a.log'
     mroot = Path('/tmp/efs/mounts') / out.name
     mounts, stop, gate, held, fa, threads = [], threading.Event(), None, None, None, []
@@ -136,11 +146,14 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
                 time.sleep(0.1)
             got_held = held_lines(ino) > before
             res['times']['held'] = time.time()
+            mark = len(alog.read_bytes())
             seen = over(alog.read_bytes(), shard)
             end = time.monotonic() + 2
             while got_held and over(alog.read_bytes(), shard) == seen and time.monotonic() < end:
                 time.sleep(0.05)
             res['in_state'] = res['x'] == 'ok' and got_held and over(alog.read_bytes(), shard) > seen
+            if res['in_state']:
+                res['seen_by'] = seen_by(over_lines(alog.read_bytes()[mark:], shard))
             if not res['in_state']:
                 res['why'] = 'no REPORT held' if not got_held else 'X not written' if res['x'] != 'ok' else 'stream not over half after the hold'
 
@@ -193,6 +206,7 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
                 res['stuck'].append(f'A close errno={e.errno}')
         if alog.exists():
             res['peak'] = peak(alog.read_bytes())
+            res['flush_eio'] = alog.read_bytes().count(b'reply-eio call=ll_flush')
         for d, p in reversed(mounts):
             try:
                 subprocess.run(['fusermount3', '-u', str(d)], timeout=600)
@@ -210,7 +224,9 @@ def selfcheck():
     assert over(text, 12) == 1 and over(text, 123) == 1 and over(text, 1) == 0 and peak(text) == 2050 and peak(b'') == 0
     row = dict(arm='devel', in_state=True, wrong=['x'], stuck=[])
     text = summary([row, dict(row, in_state=False, wrong=[], stuck=['A close errno=5'])])
-    assert 'ARM devel: rounds=2 in_state=1 wrong_in_state=1 wrong_outside=0 stuck=1' in text and text.count('NOTRUN') == 2
+    assert 'ARM devel: rounds=2 in_state=1 in_state_by_sample=0 wrong_total=1 wrong_in_state=1 wrong_outside=0 stuck=1' in text and text.count('NOTRUN') == 2
+    assert seen_by(b'k531-over shard=1 live=0\nk531-over shard=1 live=2050') == ['bound-test', 'sample']
+    assert over_lines(b'k531-over shard=1 live=7\nk531-over shard=12 live=0', 1) == b'k531-over shard=1 live=7'
     print('selfcheck ok')
 
 

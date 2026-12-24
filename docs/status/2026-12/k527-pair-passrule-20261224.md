@@ -29,6 +29,22 @@ Pass rule:
 4. A wrong read on devel is K527 (or K501) without the bound; it is counted, and does not by itself fail the others.
 5. No wrong read in any arm says "not seen in N tries in the state", not that the window is closed.
 
+## fable's additions (accepted Dec 24, before the run)
+
+1. Each try in the state is labelled with what saw it (`sample`, `bound-test`); every arm also gives the count by the
+   sample alone, which is what compares devel like with like.
+2. A wrong read counts in every try; "in the state" limits only the claim "not seen in N".
+3. `git diff -- src include | git patch-id --stable`: bound arm against devel and claude/k531-bounded's own patch both
+   `cddeb7c709d75975`; step1 arm against the bound arm and claude/k527-step1's (`733bce2c66`) both `b9929236210c3de3`.
+   local_1951adf1 has no other clean branch of the bound that I found.
+4. Stuck tries are given per arm with their lines (close() errno, `reply-eio call=ll_flush`, `UNMOUNT DATA LOSS`); a
+   stuck try on devel is counted as K531's, not as a wrong read.
+
+Use of the result: bound+step1 with tries in the state, no wrong read and no more stuck than devel supports outcome (a)
+for Mike; a wrong read in the bound arm and none in step1 shows step 1 working; no wrong read anywhere is "not seen in
+N". All arms carry the print, so this is not the bound's proof on plain builds (that stays with local_1951adf1). Stores
+and logs of failing tries are kept until read.
+
 Limits: the refusal of A's later upload is not forced; B's write is what makes it stale. The held REPORT stands for
 "a REPORT out". The gate files are on the shared (NFS) directory, so the member may see them late; times are printed.
 All three arms carry the print patch, so this is not the "bound without prints" the K531 row owes. `write()` errnos of
