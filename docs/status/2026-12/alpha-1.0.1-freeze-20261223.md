@@ -102,3 +102,24 @@ Not done in this section: the scripts of parts 1 to 6 are not yet parameterized 
 
 The k106_accept_starved failure under AddressSanitizer is not in the freeze page's list of known reds (only its ThreadSanitizer case is named). It is a finding to open a row for, not a script error.
 The part scripts 1 to 6 now take `COMMIT HOST [--small]`; each keeps its measured host as the default. The commit is 6024ec6464.
+
+## Corrected host plan (Dec 24, lead's rule and proposal)
+
+The servers fcstor008 to fcstor013 take no mount, not even for a moment: make test-all, the sanitizer lists, the POSIX suites
+and the member cells mount. fcstor013 refuses sessions; fcstor014 and fcstor015 are down; the tracker's "free" is not a host to use.
+Mount hosts only: fcstor003, fcstor004, fcstor005, fcstor006, fstor007, node9900, node9901. Servers without mounts may use fcstor007 to fcstor012
+(not the m1 volumes of fcstor007 to fcstor009).
+
+| Part | Host | Note |
+|---|---|---|
+| 1 `make test-all` | node9901 | the long one; first to start |
+| 2 AddressSanitizer | fstor007 | ASan does not run on node9900 or node9901 |
+| 3 ThreadSanitizer | fcstor003 | x86 with libtsan; may share a host with activity sanitizer |
+| 4 Q3T (TCP) | fcstor004 | |
+| 5 Q3R (RDMA) | node9900 as client | members on a server-only host over RDMA; `qualify.py` has no option for members on another host yet, so this layout is not runnable |
+| 6 member cells | fcstor005 | |
+| 8 refusals | fcstor006 | |
+| 7 and 9 | after the first parts are done | |
+
+Holds on the tracker at this writing: every host above is held (fcstor003 to fcstor006 and fstor007 by other sessions; node9900 and node9901 each
+for one `make -i test`). K473, K531 and K527's step 1 go before this gate.
