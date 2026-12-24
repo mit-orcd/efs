@@ -7,8 +7,8 @@
 #   landing.sh client RUN DEVEL HEAD SEED "MEMBER..."   (client, in a screen)
 set -euo pipefail
 S=$HOME/orcd/scratch/efs
-export EFS_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_2
-PORT=19640
+export EFS_TRANSPORT=rdma EFS_RDMA_DEV=${RDEV:-mlx5_2}   # node9900: RDEV=mlx5_0 MROOT=/data1/efs/mounts
+PORT=${PORT:-19640}
 case $1 in
 build)
     for c in $2 $3; do
@@ -41,7 +41,7 @@ stop)
     ;;
 client)
     run=$2 D=$S/$3-${SUF:-k265s} H=$S/$4-${SUF:-k265s} SEED=$5 MEMBERS=$6
-    OUT=$H/${OUTNAME:-speed}; M=/tmp/efs/mounts/$run; G16=$((16 << 30)); CLK=$(getconf CLK_TCK)
+    OUT=$H/${OUTNAME:-speed}; M=${MROOT:-/tmp/efs/mounts}/$run; G16=$((16 << 30)); CLK=$(getconf CLK_TCK)
     mkdir -p $OUT $M
     findmnt -rn $M && { echo "$M already mounted" >&2; exit 1; }
     mnt() {
