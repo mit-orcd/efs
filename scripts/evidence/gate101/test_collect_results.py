@@ -40,7 +40,11 @@ def run():
     rows = [got[k] for k in dirs]
     t = c.table(rows)
     assert t.count('\n') == len(rows) + 1, t
-    assert c.main([]) == 2 or True
+    assert c.main([]) == 2
+    full = c.with_missing([got['ok']], ['p1', 'p9'])
+    miss = [r for r in full if r['part'] == 'p9']
+    assert miss and miss[0]['status'] == 'failed' and miss[0]['why'] == 'no result for this part', full
+    assert c.group_status([got['ok']]) == {'p1': 'passed'}
     print('SELF-CHECK PASS: passed, NOTRUN, failed, trial, and three cut-off or missing results (read as failed)')
     return 0
 

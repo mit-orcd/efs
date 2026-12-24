@@ -103,15 +103,39 @@ def table(rows):
             '; '.join(r['notrun']), r['why']]) + ' |')
     return '\n'.join(out)
 
+EXPECTED = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p8b', 'p9']   # ten parts; p6 is p6a..p6e
+
+def group_of(part):
+    """p6a -> p6; p8b stays p8b; p1 -> p1."""
+    m = re.match(r'^(p\d+)[a-e]$', part)
+    return m.group(1) if m and part not in ('p8b',) else part
+
+def with_missing(rows, expected):
+    """A part with no result counts as failed: its row says so."""
+    seen = {group_of(r['part']) for r in rows if r['part'] != '?'}
+    for name in expected:
+        if name not in seen:
+            rows.append(dict(dir='-', part=name, commit='?', host='?', status='failed', rc=None, trial=False,
+                             minutes=None, counts=[], ignored=[], notrun=[], why='no result for this part'))
+    return rows
+
+def group_status(rows):
+    """A group passes only if every row in it passed."""
+    out = {}
+    for r in rows:
+        g = group_of(r['part'])
+        out[g] = 'passed' if (out.get(g, 'passed') == 'passed' and r['status'] == 'passed') else 'failed'
+    return out
+
 def main(argv):
     if argv == ['--self-check']:
         import test_collect_results
         return test_collect_results.run()
     if not argv:
         print(__doc__); return 2
-    rows = [collect_one(d) for d in argv]
+    rows = with_missing([collect_one(d) for d in argv], EXPECTED)
     print(table(rows))
-    return 0 if all(r['status'] == 'passed' for r in rows) else 1
+    return 0 if all(v == 'passed' for v in group_status(rows).values()) else 1
 
 if __name__ == '__main__':
     sys.exit(main(sys.argv[1:]))
