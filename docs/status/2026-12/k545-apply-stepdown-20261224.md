@@ -86,7 +86,7 @@ K507 (`claude/k507-devel` `4334eeea85`) makes a failed block read during apply `
 
 - **The passes are not spaced today.** The entry is retried on every leader message (heartbeats are 50 ms apart) and `KV_APPLY_IO_PASSES 3` (`src/kv/kv_lsm.c:76`, used at `:82-86`) counts retries, not time; `kv_seg_apply_io_failed` (`src/kv/kv_seg.c`) keeps the count per block. By source a read error lasting about 100 ms halts the group until a restart.
 - **Ruled (fable, Dec 24): spaced, by time, not by count.** A read error on the member's own block halts the group only when the same block has failed on every attempt across a stated time, with at least three attempts and the last no earlier than K545's dwell after the first: four election timeouts, 2.0 s at the default. A good read of that block in between clears the count. A block that does not validate (`PROTO`, and later a wrong sum under K506) halts at once. A member goes through: failed apply; steps down and refuses reads; halted for good if the block still fails after the dwell.
-  Before the halt it behaves as above and retries once per election timeout: `apply_committed` skips the retry until `election_ticks` have passed (red `d3988d266a`, `test_k545_apply_retry_paced`; `test_follower_apply_retry` now waits a timeout between its retries). Only a successful apply ends the state.
+  Before the halt it behaves as above and retries once per election timeout: `apply_committed` skips the retry until `election_ticks` have passed (red `d3988d266a`, `test_k545_apply_retry_paced`; `test_follower_apply_retry` now waits a timeout between its retries). Only a successful apply ends the state. `test_follower_apply_retry` (from `2e89073851`, "a quiet follower does not stay unreadable until a new write") asserted the retry on the very next unchanged heartbeat; it now asserts no retry inside an election timeout and the same retry after it (its own commit on `claude/k545-landing`, `624e017550`).
   Lane 2's half is done on `claude/k507-devel` `226d5aa1ba`: the store keeps count and clock (`apply_io_dwell_ms`, 0 = 2000 ms, which equals the dwell at the default election timeout) and returns `IO` or `STORE` itself. The two branches are not merged or run together.
 - A write error (`io_failed`) has no pass count, so it stays `EFS_ERR_IO` and K545 handles it.
 - **Halted members:** covered by the member-wide gate above.
@@ -121,9 +121,13 @@ Every read start answers `EFS_ERR_NOT_PRIMARY` with no hint, the answer a client
 
 A first successful apply turns reads back on (`test_k545_apply_retry_paced` checks both edges; the line `apply works again` is printed there).
 
-## A leader that cannot apply for `ENOMEM`
+## A leader that cannot apply for `ENOMEM` (built, fable's ruling)
 
-`ENOMEM` does not set the flag. The only exit is the old one: `low_capacity` steps the leader down once `commit - applied` reaches 3/4 of `max_unapplied` (393,216 entries at the default), which takes heavy write load. At light load it keeps leading for as long as the `ENOMEM` lasts: a read of that group needs `applied` to reach the proven index and a write needs its result, so calls on the group end at the client's budget. By source, not changed here; counting `ENOMEM` like `EIO` is one condition in `apply_committed`.
+Before: only the 3/4-backlog exit, which light load never reaches, so the group's calls failed while the shortage lasted. Now it takes the same exit as `EIO` (four election timeouts) and the line names the cause: `leader steps down: apply-failed: no memory`. It does **not** feed `host_store_failed`: the store is sound, so reads keep their ordinary rule and reclaim goes on. If all three members are short of memory the group has no leader and each log says why. It is not paced: a passing shortage is retried on the next message. Red `eb4861b55f`, `test_k545_apply_nomem_leader_gives_up`.
+
+## Which failures are retried more slowly
+
+Only `EIO` (and, after an `EIO`, any refusal until a success): one election timeout, **500 ms** at the default, instead of the next leader message (50 ms). Every other code, `ENOMEM` included, is retried on the next message as before.
 
 ## Not covered
 

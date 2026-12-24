@@ -639,6 +639,24 @@ static int read_own_term_committed(struct efs_raft *r)
     return log_term(r,r->commit_index,&term)==EFS_OK && term==r->current_term;
 }
 
+/* K545: why the last apply could not run. Only a failed store also stops reads and reclaim (efs_raft_apply_failed);
+ * both causes give up the lead. Only a success ends it: another refusal of the same entry is not "works again". */
+enum { APPLY_OK, APPLY_IO, APPLY_NOMEM };
+
+static void apply_note(struct efs_raft *r, int rc, uint64_t idx)
+{
+    int now = rc == EFS_OK ? APPLY_OK : rc == EFS_ERR_IO ? APPLY_IO :
+              rc == EFS_ERR_NOMEM && r->apply_failed == APPLY_OK ? APPLY_NOMEM : r->apply_failed;
+
+    if (now == r->apply_failed)
+        return;
+    __atomic_store_n(&r->apply_failed, now, __ATOMIC_RELEASE);
+    efs_telemetry_log(0, "raft: group=%u apply %s at index=%llu\n", r->group,
+            now == APPLY_IO ? "fails with an I/O error; this member does not lead until it works" :
+            now == APPLY_NOMEM ? "fails for lack of memory; this member does not lead until it works" : "works again",
+            (unsigned long long)idx);
+}
+
 static int apply_committed(struct efs_raft *r)
 {
     if (r->recv_replies)
@@ -657,8 +675,10 @@ static int apply_committed(struct efs_raft *r)
         rc = r->store->get(r->store_ctx, idx, &term, NULL, &clen);
         if (rc == EFS_ERR_INVAL) {
             cmd = clen ? malloc(clen) : NULL;
-            if (clen && !cmd)
+            if (clen && !cmd) {
+                apply_note(r, EFS_ERR_NOMEM, idx);
                 return EFS_ERR_NOMEM;
+            }
             rc = r->store->get(r->store_ctx, idx, &term, cmd, &clen);
         }
         if (rc != EFS_OK) {
@@ -682,19 +702,13 @@ static int apply_committed(struct efs_raft *r)
             maybe_leave(r);
         } else if (r->apply && clen > 0) {
             /* K545/K507: a failed apply is retried once per election timeout; heartbeats call here far more often. */
-            if (r->apply_failed && r->ticks - r->apply_try_tick < (uint64_t)r->election_ticks) {
+            if (r->apply_failed == APPLY_IO && r->ticks - r->apply_try_tick < (uint64_t)r->election_ticks) {
                 free(cmd);
                 return EFS_ERR_IO;
             }
             r->apply_try_tick = r->ticks;
             rc = r->apply(r->app, idx, term, cmd, clen);
-            /* only a success ends it: another refusal of the same entry is not "works again" */
-            if (r->apply_failed ? rc == EFS_OK : rc == EFS_ERR_IO) {
-                __atomic_store_n(&r->apply_failed, rc == EFS_ERR_IO, __ATOMIC_RELEASE);
-                efs_telemetry_log(0, "raft: group=%u apply %s at index=%llu\n", r->group,
-                        r->apply_failed ? "fails with an I/O error; this member does not lead until it works" : "works again",
-                        (unsigned long long)idx);
-            }
+            apply_note(r, rc, idx);
             if (rc != EFS_OK) {
                 free(cmd);
                 return rc;
@@ -2723,7 +2737,8 @@ int efs_raft_tick(struct efs_raft *r)
         if (!solo(r) && low_capacity(r)) {
             if (++r->pressure_ticks >= 4u * (uint64_t)r->election_ticks) {
                 r->capacity_stepdowns++;
-                const char *why = r->apply_failed ? "apply-failed" : "capacity";
+                const char *why = r->apply_failed == APPLY_IO ? "apply-failed" :
+                        r->apply_failed == APPLY_NOMEM ? "apply-failed: no memory" : "capacity";
                 efs_telemetry_log(0, "raft: group=%u leader steps down: %s "
                         "for %llu ticks (pressure=%d applied=%llu commit=%llu)\n",
                         r->group, r->apply_failed ? why : "low capacity",
@@ -3101,7 +3116,7 @@ void efs_raft_set_max_unapplied(struct efs_raft *r, uint64_t max)
 
 int efs_raft_apply_failed(const struct efs_raft *r)
 {
-    return r ? __atomic_load_n(&r->apply_failed, __ATOMIC_ACQUIRE) : 0;
+    return r && __atomic_load_n(&r->apply_failed, __ATOMIC_ACQUIRE) == APPLY_IO;
 }
 
 void efs_raft_set_pressure(struct efs_raft *r, int over)
