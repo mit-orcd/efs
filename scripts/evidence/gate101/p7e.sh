@@ -33,6 +33,8 @@ st=failed rc=1
 free() { df --output=avail -B1G \$1 | tail -1; }
 if ! EFS_GIT_ID=\$C EFS_GIT_DESCRIBE=\$C EFS_GIT_BRANCH=gate101 make -j4 all > \$D/build.log 2>&1; then
     echo "p7e: build failed (\$D/build.log)" >> \$D/log.txt
+elif ! C=\$C bash scripts/evidence/gate101/gate_hooks.sh plain \$PWD/efs-fuse \$PWD/efsd >> \$D/log.txt 2>&1; then
+    echo "p7e: the plain build holds fault hooks (\$D/log.txt)" >> \$D/log.txt
 elif [ \$(free /data1) -lt 4 ] || [ \$(free /data2) -lt 4 ]; then
     st="NOTRUN less than 4 GiB free on /data1 or /data2" rc=3
 else
