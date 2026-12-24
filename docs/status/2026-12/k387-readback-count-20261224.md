@@ -21,7 +21,7 @@ writer's file through the next mount.
 
 | Run | Kind | Call, errno | Mount, writer, round | Time | Seconds | Note |
 |---|---|---|---|---|---|---|
-| r10 | K510 by shape | `open(O_CREAT\|O_TRUNC)`, EIO | 11, 2, after round 17 | 20:38:54.979 | 15.45 | no mount-log line names it |
+| r10 | K510 | `open(O_CREAT\|O_TRUNC)`, EIO | 11, 2, after round 17 | 20:38:54.979 | 15.45 | `reply-eio call=ll_setattr_run ms=8001` at 20:39:10.430 |
 | r19 | K510 | `open(O_CREAT\|O_TRUNC)`, EIO | 6, 0, after round 64 | 21:40:45.286 | 8.06 | `inode-rpc: retry-stop type=47 ... reason=deadline` |
 | r25 | K510 | `open(O_CREAT\|O_TRUNC)`, EBUSY | 3, 2, after round 58 | 21:52:08.389 | 10.65 | `retry-stop type=63 ... reason=deadline` |
 | r05 | K559 | `read()` on mount 8, EIO | 7, 2, round 49 | 20:29:59.572 | 10.91 | the retry 5 s later was right |
