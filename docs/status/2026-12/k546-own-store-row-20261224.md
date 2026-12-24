@@ -167,3 +167,8 @@ Source `claude/k546-on-k545`; fcstor008 (RHEL 9.8, x86_64, `make -j16`), store a
 - **NOTRUN:** `make test` (the Mac has no libfuse; on fcstor008 auto mode refused the run); any daemon or mounted
   cell, so the 8 KB query has crossed no socket, and `test_k36_recovery`'s earlier pass was for the one-file query.
 - `test_k168_hint_writers` is red on K545 `248e4fce7f` alone: 250 hint sinks against 248 expected.
+- Later the same day: the five `test_k546_*` units with a batch path and `test_k545_halted_member` compile with
+  `sanitize_env.cflags()` and are on both sanitizer lists (189 ASan, 182 TSan). On fcstor008, those six and the three
+  reclaim entries pass under ASan and under TSan, `EFS_SAN_ONLY=...`, the tree of `acb5d1e3eb` with `62ff33d7e2`'s
+  one-line count change, run from a copy under `/data1/07/k485-k546-san/` (ORCD scratch was over quota). This replaces
+  "`raft_host.c`'s batch code has no sanitizer run" above.
