@@ -23,6 +23,7 @@ c=${full:0:12}
 trial=" TRIAL, rows not checked"
 if [ -n "${GATE_RELEASE:-}" ]; then
   [ "$(git -C "$repo" rev-parse --verify "$GATE_RELEASE^{commit}")" = "$full" ] || { echo "gate.sh: COMMIT $full is not GATE_RELEASE $GATE_RELEASE" >&2; exit 2; }
+  python3 "$here/../gate101/check_rows.py" --release "$GATE_RELEASE" --repo "$repo" || { echo "gate.sh: part 7 rows are not ready for $GATE_RELEASE" >&2; exit 2; }
   trial=""
 fi
 : "${CLAUDE_CODE_HOST_SESSION_ID:?the session id, for checkout.sh}"

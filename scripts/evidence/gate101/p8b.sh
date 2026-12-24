@@ -10,5 +10,5 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 full=$(git -C "$ROOT" rev-parse --verify "$C^{commit}") || exit 2
 git -C "$ROOT" cat-file -e "$full:scripts/evidence/compat101/gate.sh" 2>/dev/null || { echo "RESULT p8b ${full:0:12} NOTRUN gate.sh not in the commit (rc 3, $(date +%H:%M))"; exit 3; }
 W=$(mktemp -d /private/tmp/claude-501/gate101-p8b.XXXXXX)
-git -C "$ROOT" archive "$full" scripts/evidence/compat101 | tar -x -C "$W"
+git -C "$ROOT" archive "$full" scripts/evidence/compat101 scripts/evidence/gate101 | tar -x -C "$W"
 CELL_REPO=$ROOT bash "$W/scripts/evidence/compat101/gate.sh" 9 "$full"

@@ -1344,6 +1344,8 @@ def cell_refuse(cell, srv, cli):
     say('client.sh exit code %d, mounted %s' % (rc, os.path.ismount(m)))
     print('----- what client.sh printed\n%s-----' % out[-3000:], flush=True)
     check(rc != 0 and not os.path.ismount(m), 'client.sh fails and nothing is mounted')
+    check('Could not discover cluster from any bootstrap node' in out and
+          (cli != NEW or 'declaration: refused the server at %s: ' % ap(0) in out), 'what client.sh prints has the refusal')
     down(srv, cell)
 
 

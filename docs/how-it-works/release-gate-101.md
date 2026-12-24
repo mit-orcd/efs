@@ -61,7 +61,7 @@ The rows of part 7 are in `scripts/evidence/gate101/part7-rows.tsv` (one line pe
 | 8b | `scripts/evidence/gate101/p8b.sh` | the C1b session's `compat101/gate.sh 9`, 1.0's stores taken over; TCP; over RDMA only with Mike's word. Its RESULT line says p8b; its run directory is `p9`. Both wrappers run COMMIT's own `gate.sh` | fcstor008–010, fcstor006 | — |
 | 9 | `scripts/evidence/gate101/p9.sh` with `scripts/evidence/k475/takeover.sh`; trial passed 9 of 9 on b2532dce338a | [K475](../status/k/K475.md)'s cell: a member whose drive hangs is named; distinct hosts, hardware RDMA, run directories of its own | four | — |
 
-Part 8 and part 8b belong to the C1b session; part 9 is K475's cell (until Dec 24 the scripts called 8b "part 9"). The part 8 wrapper calls its `compat101/gate.sh 8` from the Mac; part 8 passed on 73b3bbaf1ece (small form, fcstor006, `RESULT p8 73b3bbaf1ece passed`). Part 8b waits for its hosts, and for RDMA for the user's word. The wrappers' exit 0 means started: the verdict is the RESULT line in `result.txt`.
+Part 8 and part 8b belong to the C1b session; part 9 is K475's cell (until Dec 24 the scripts called 8b "part 9"). The part 8 wrapper calls the commit's `compat101/gate.sh 8` from the Mac; part 8 passed on 73b3bbaf1ece (small form, fcstor006, `RESULT p8 73b3bbaf1ece passed`). Part 8b waits for its hosts, and for RDMA for the user's word. The wrappers' exit 0 means started: the verdict is the RESULT line in `result.txt`.
 
 ## Part 6b: result on 73b3bbaf1ece (FAILED at teardown)
 
