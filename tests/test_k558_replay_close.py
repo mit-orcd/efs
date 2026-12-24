@@ -276,7 +276,7 @@ cut('static int run(void){', '    int rc = EFS_ERR_NET;', r'''static int report(
 code += r'''
 /* fsync() as in 10a: the replay's view answers BUSY, in the loop and again after the resolve's partial STALE. */
 static int fsync_busy(int busy) /* how many views answer BUSY; -1: every one */
-{mode=6;b_view(busy);int rc=report();b_view(0);mode=0;return rc;}
+{mode=busy<0?6:0;b_view(busy); /* mode 6: a run that failed resolves to a partial STALE, as 10a did */int rc=report();b_view(0);mode=0;return rc;}
 static void reader(const char *who,int want7)
 {
  printf("%s: another mount reads",who);

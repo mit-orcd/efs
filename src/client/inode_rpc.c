@@ -5679,6 +5679,26 @@ static int delegation_query(uint32_t shard, uint8_t tag, efs_ino_t ino, uint64_t
     return out->rc;
 }
 
+/* K558: a member answers the view BUSY while it cannot read a current one. For the two callers whose BUSY becomes
+ * a syscall's errno: ask again, paced, until the earliest bound this thread already has. With none, ask once. */
+int efs_client_delegation_view_retry(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
+                                     struct efs_delegation_view *v)
+{
+    uint64_t previous = efs_client_rpc_deadline_ms(), end = previous;
+    uint64_t bound[] = {efs_wait_scope_end_ms(), efs_request_end_ms()};
+    for (unsigned i = 0; i < 2; i++)
+        if (bound[i] && (!end || bound[i] < end))
+            end = bound[i];
+    int rc = efs_client_delegation_view(ino, gen, id, v);
+    if (rc != EFS_ERR_BUSY || !end)
+        return rc;
+    efs_client_rpc_set_deadline_ms(end); /* the pause ends at it, and refuses a killed caller */
+    for (unsigned attempt = 0; rc == EFS_ERR_BUSY && rpc_writer_retry_pause(attempt) == EFS_OK; attempt++)
+        rc = efs_client_delegation_view(ino, gen, id, v);
+    efs_client_rpc_set_deadline_ms(previous);
+    return rc;
+}
+
 int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
                                struct efs_delegation_view *v)
 {
