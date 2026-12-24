@@ -56,6 +56,36 @@ int main(void)
     printf("K490 %-52s fsync rc %d marks %d proves %d, want rc 0, 1 prove: %s\n", "count raised, copy there", rc,
            marks, prove_calls[2] - asked, ok ? "ok" : "FAIL");
     bad |= !ok;
+    /* Three stored, member 2 lost its copy, member 3 away: one proven copy, EIO. Member 3 answers again (the
+     * member's mark has the lost copy rebuilt): the next fsync() returns 0, behind a mark. */
+    heal();
+    mark_rc = EFS_OK;
+    assert(put(17, 0, 1, 2, 3, 7) == EFS_OK);
+    prove_verdict[2] = EFS_PROVE_ABSENT;
+    finds[2]++;
+    fail_net[3] = 1;
+    reset();
+    rc = efs_client_data_commit(17);
+    fail_net[3] = 0;
+    int first = rc, first_marks = marks;
+    reset();
+    rc = efs_client_data_commit(17);
+    ok = first == EFS_ERR_IO && !first_marks && rc == EFS_OK && marks == 1;
+    printf("K490 %-52s fsync rc %d marks %d, then rc %d marks %d, want -1/0 then 0/1: %s\n",
+           "lost with a member away, then healed", first, first_marks, rc, marks, ok ? "ok" : "FAIL");
+    bad |= !ok;
+    /* Two stored, one lost: one copy exists anywhere. Nothing can rebuild it, so it stays EIO. */
+    heal();
+    mark_rc = EFS_ERR_STALE;
+    assert(put(18, 0, 1, 2, 3, 3) == EFS_OK);
+    prove_verdict[2] = EFS_PROVE_ABSENT;
+    finds[2]++;
+    first = efs_client_data_commit(18);
+    rc = efs_client_data_commit(18);
+    ok = first == EFS_ERR_IO && rc == EFS_ERR_IO;
+    printf("K490 %-52s fsync rc %d then %d, want -1 then -1: %s\n", "one copy left anywhere", first, rc,
+           ok ? "ok" : "FAIL");
+    bad |= !ok;
     printf("K490 %s\n", bad ? "FAIL" : "PASS");
     return bad;
 }
