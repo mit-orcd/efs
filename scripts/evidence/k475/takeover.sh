@@ -71,7 +71,7 @@ fi
 SLOT=${TAKEOVER_SLOT:-12}
 [[ $SLOT =~ ^(0[1-9]|1[0-3])$ ]] || die "slot $SLOT: 01 to 13"
 CL=k475-$RUNID; RUN=$CL; TRANSPORT=rdma
-M_HOST=(${TAKEOVER_MEMBERS:-fcstor008 fcstor009 fcstor010})
+M_HOST=(${TAKEOVER_MEMBERS:-fcstor008 fcstor009 fcstor011})
 M_PORT=(18620 18620 18620); RANGE_LO=18620; RANGE_HI=18629; ports_ok || die "ports"
 M_STORE=(/data1/$SLOT/$CL/store /data1/$SLOT/$CL/store /data1/$SLOT/$CL/store)
 CLIENT=${TAKEOVER_MOUNT:-fcstor006}; MOUNT_NAMES=$CL
@@ -242,7 +242,7 @@ report() {
   local line="RESULT p9 $C12 $v${2:+ $2} (rc $1, $(date +%H:%M))"
   rscript "$CLIENT" "CL=$CL" <<BODY || echo "result.txt not written"
 # STEP:report
-mkdir -p $d && { echo "gate101 p9 tests commit $C12 ($STARTED) host $CLIENT members ${M_HOST[*]}"; cat <<'LOG'; } > $d/log.txt
+mkdir -p $d && { echo "gate101 p9 tests commit $C12 ($STARTED) host $CLIENT members ${M_HOST[*]}; TAKEOVER_MOUNT=$CLIENT ($([ -n "${TAKEOVER_MOUNT:-}" ] && echo given || echo defaulted)) TAKEOVER_MEMBERS='${M_HOST[*]}' ($([ -n "${TAKEOVER_MEMBERS:-}" ] && echo given || echo defaulted))"; cat <<'LOG'; } > $d/log.txt
 $([ -z "${3:-}" ] || cat "$3")
 LOG
 echo "$line log $d" > $d/result.txt

@@ -3,7 +3,7 @@
 #   gate.sh 8|9 COMMIT        8: the refusals (1.0 against COMMIT both ways, and a 1.0 server among new ones)
 #                                and the 1.0 stores (a fresh copy) open under COMMIT
 #                             9: COMMIT takes over 1.0's stores after a clean stop and after kill -9 with the fence
-#   env: CELL_MOUNT (fcstor006), CELL_SERVERS ("fcstor008 fcstor009 fcstor010"), CELL_SLOT (13, a data slot this run may
+#   env: CELL_MOUNT (fcstor006), CELL_SERVERS ("fcstor008 fcstor009 fcstor011"), CELL_SLOT (13, a data slot this run may
 #        use on all four hosts), CELL_TRANSPORT=tcp|rdma (rdma only with CELL_RDMA_OK=1, on Mike's word),
 #        CELL_OLD_TREE (built 1.0 tree on the shared disk), CELL_NET_DEV (the server hosts' device for that transport),
 #        CELL_DRY=1: print the plan and stop; no host is touched
@@ -27,7 +27,7 @@ if [ -n "${GATE_RELEASE:-}" ]; then
   trial=""
 fi
 : "${CLAUDE_CODE_HOST_SESSION_ID:?the session id, for checkout.sh}"
-mnt=${CELL_MOUNT:-fcstor006}; read -r -a srv <<<"${CELL_SERVERS:-fcstor008 fcstor009 fcstor010}"
+mnt=${CELL_MOUNT:-fcstor006}; read -r -a srv <<<"${CELL_SERVERS:-fcstor008 fcstor009 fcstor011}"
 slot=${CELL_SLOT:-13}; tr=${CELL_TRANSPORT:-tcp}
 [ ${#srv[@]} = 3 ] || { echo "gate.sh: three server hosts" >&2; exit 2; }
 case "$part" in
@@ -56,6 +56,9 @@ addrs=$(for h in "${srv[@]}"; do "$O" "$h" "ip -4 -o addr show dev $dev | awk '{
 old=${CELL_OLD_TREE:-/home/erbmi1/orcd/scratch/efs/d6c2a095ec2a-a5dcbd9c}
 env="export CELL_NEW=$c CELL_SUF=$run CELL_W=$D/cells CELL_RUN=/data1/$slot/$run CELL_MNT=/tmp/efs/mounts/$run CELL_RPC=$D/rpc CELL_OLD_TREE=$old CELL_TRANSPORT=$tr CELL_HOSTS=$(IFS=,; echo "${srv[*]}") CELL_ADDRS=$addrs"
 "$O" "$mnt" "set -e; mkdir -p -m 700 $D $D/rpc; mkdir -p $D/cells $D/rpc/0 $D/rpc/1 $D/rpc/2; cat > $D/cell.py" < "$here/cell.py"
+# its three binaries against the sha256 written in run.sh below (read Dec 24 on fcstor006 from that tree)
+# the kept 1.0 tree is checked against the released one, file by file, before any step (run.sh below)
+git -C "$repo" -c core.quotepath=false ls-tree -r 'v1.0.0-alpha' -- Makefile include src deps tests scripts | "$O" "$mnt" "cat > $D/old-tree.txt"
 for i in 0 1 2; do
   "$O" "${srv[$i]}" "$env; screen -dmS $run-agent$i bash -c 'python3 $D/cell.py agent $i > $D/agent$i.log 2>&1'"
 done
@@ -67,8 +70,10 @@ T=\$HOME/orcd/scratch/efs/$c-$run
 (
   echo "gate101 p$name tests commit $c (\$(date +%H:%M)) host $mnt servers ${srv[*]} ($addrs) $tr, 1.0 tree $old"
   [ -x $old/efsd ] && [ -x $old/efs-fuse ] || exit 3
+  printf '%s  %s\n' 1f5d86486f2320767ec73b8d916ebbc9c9e02f731165b7c57061e74417faaf2c efsd 457cc753ff41db46e01247e215b7c012aa60046573db0e7091c3f5472063d758 efs-fuse 8a8b814e4951f62e778008a1deff73033a8e08e5d8f58ee674cc9766ebd73fa3 efs-mgmt | (cd $old && sha256sum --strict -c -) || exit 1
   mkdir -p \$T && git -C \$HOME/orcd/scratch/efs/efs-src.git archive $full Makefile include src deps scripts | tar -x -C \$T \\
-    && (cd \$T && make -j16 EFS_GIT_ID=$c EFS_GIT_DESCRIBE=$c EFS_GIT_BRANCH=gate101 efsd efs-fuse efs-mgmt > $D/build.log 2>&1) \\
+    && bash \$T/scripts/evidence/gate101/gate_hooks.sh tree $old < $D/old-tree.txt || exit 1
+  (cd \$T && make -j16 EFS_GIT_ID=$c EFS_GIT_DESCRIBE=$c EFS_GIT_BRANCH=gate101 efsd efs-fuse efs-mgmt > $D/build.log 2>&1) \\
     && sha256sum $old/efsd $old/efs-fuse \$T/efsd \$T/efs-fuse \\
     && C=d6c2a095ec2a GATE_RELEASE=${GATE_RELEASE:-} bash \$T/scripts/evidence/gate101/gate_hooks.sh plain $old/efsd $old/efs-fuse \\
     && C=$c GATE_RELEASE=${GATE_RELEASE:-} bash \$T/scripts/evidence/gate101/gate_hooks.sh plain \$T/efsd \$T/efs-fuse || exit 1
