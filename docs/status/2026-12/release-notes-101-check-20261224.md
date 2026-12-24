@@ -89,7 +89,7 @@ Paths: `K<n>:line` is `docs/status/k/K<n>.md`; `compat` is `docs/status/2026-12/
 | K525: one read() EIO | K525:20, 25 | corrected: not seen on a mount |
 | K529: uploads stay blocked | K529:14, 20 | holds |
 | K512: lost bytes not marked | K512:1, 14, 20, 26 | corrected: the missing condition; advice untested |
-| K489: EIO only after minutes | K489:1, 19, 23, 50 | corrected: 1.5 to 6 minutes, write() too |
+| K489: EIO only after minutes | K489:1, 19, 23, 50 | corrected: 81 s to 6 minutes, write() too |
 | K531 A: rewrite without pause | K531:20, 29; alpha-1.0:162 (L104) | corrected: development build; exit code step |
 | K531 B: the fix | K531:24, 37, 41; D201; k531-bound-cost:4-5, 46 | corrected: NOT RUN; "rarer" removed; cost added |
 | K535: two starts | K535:1, 20 | corrected: "at the same moment" |
@@ -102,7 +102,7 @@ Paths: `K<n>:line` is `docs/status/k/K<n>.md`; `compat` is `docs/status/2026-12/
 - K531: "known from the code and was not seen": no line found. The notes say "known and is not fixed".
 - K527 with K531 alone: "more often" is not counted; the design page says more chances. The notes say that.
 - K503: "(small test)" would understate: the memory rise was seen in a mounted snapshot test.
-- K489: 3.5 to 6 minutes is one run set; the row's header gives from 81 s. The notes say 1.5 to 6.
+- K489: 3.5 to 6 minutes is one run set; the row's header gives from 81 s. The notes say 81 s to 6 minutes.
 
 ## Not checked
 

@@ -240,7 +240,7 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
   *You see:* `EIO` once from `fsync()` or `close()`, later reads may give older bytes. *Do:* after any `EIO`, write the data
   again (not tested). By reading the code, 1.0 has it too.
 - **A store that refuses to write** ([K489](../status/k/K489.md), mount test). *When:* every server refuses new data for minutes. *You see:*
-  `write()`, `fsync()` and `close()` can return `EIO` only after 1.5 to 6 minutes, not 30 s; no wrong data was seen. *Do:* wait for the call to
+  `write()`, `fsync()` and `close()` can return `EIO` only after 81 seconds to 6 minutes, not 30 s; no wrong data was seen. *Do:* wait for the call to
   return; repair the servers that refuse.
 - **Rewriting the same place without pause** ([K531](../status/k/K531.md), mount test; L104). Use one of the two entries.
 
