@@ -3085,6 +3085,48 @@ static void test_snapshot_imported_without_retry(void)
     free_n(&n,st,3);
 }
 
+static void test_k545_import_keeps_failed_state(void)
+{
+    struct net n; struct efs_raft_store *st[3]; struct app app[3];
+    struct efs_raft_cfg cfg;
+    boot_n(&n,st,app,&cfg,3,7);
+    cfg.snap_open=snap_open;cfg.snap_read=snap_read;
+    cfg.snap_close=snap_close;cfg.snap_chunk=snap_chunk;
+    for(int i=0;i<3;i++) {
+        efs_raft_free(n.r[i]);cfg.id=i;cfg.store=st[i];cfg.store_ctx=st[i];
+        cfg.app=&app[i];cfg.election_ticks=10+(uint32_t)i*10;cfg.heartbeat_ticks=1;
+        n.r[i]=test_raft_new(&cfg);
+    }
+    CHECK(elect(&n,40)==1,"imported election");
+    int leader=leader_id(&n);
+    if(leader<0){free_n(&n,st,3);return;}
+    int follower=(leader+1)%3;
+    uint8_t first=72;uint64_t at=0;
+    app[follower].apply_eio=1; /* the store fails */
+    CHECK(!efs_raft_propose(n.r[leader],&first,1,&at),"entry the follower cannot apply");
+    for(int i=0;i<3;i++)tick_all(&n,1);
+    CHECK(efs_raft_apply_failed(n.r[follower]),"follower's store has failed");
+    app[follower].park_apply=1;app[follower].hold_snapshot=1;
+    n.defer_on=1;n.defer_to=follower;
+    uint8_t cmd=73;uint64_t index=0;
+    CHECK(!efs_raft_propose(n.r[leader],&cmd,1,&index),"queue original append");
+    CHECK(!efs_raft_snapshot(n.r[leader]),"compact");
+    for(int i=0;i<5;i++)(void)efs_raft_tick(n.r[leader]);
+    CHECK(app[follower].snapshot_busy_calls>0,"receiver prepares import");
+    uint64_t incl=efs_raft_snap_index(n.r[leader]),term=efs_raft_term(n.r[leader]);
+    CHECK(efs_raft_snap_imported(n.r[follower],incl,term)==EFS_OK,"the running import finishes");
+    /* The store answers again and a later entry applies: the member stays failed until it is rebuilt. */
+    app[follower].apply_eio=0;app[follower].park_apply=0;n.defer_on=0;
+    uint8_t after=74;
+    CHECK(!efs_raft_propose(n.r[leader],&after,1,&at),"entry after the image");
+    for(int i=0;i<200;i++)tick_all(&n,1);
+    CHECK(efs_raft_applied(n.r[follower])>=at,"later entries still apply");
+    CHECK(efs_raft_apply_failed(n.r[follower]),"k545 an import does not end the failed state");
+    for(int i=0;i<n.ndeferred;i++){msg_free_deep(n.deferred[i]);n.deferred[i]=NULL;}
+    n.ndeferred=0;
+    free_n(&n,st,3);
+}
+
 /* K113 round 2: the host answers the refusal code to chunk 0 of a newer image
  * while another one is still importing. The core must keep the image whose
  * closing chunk it queued. */
@@ -5771,6 +5813,7 @@ int main(int argc, char **argv)
         RUN(test_k545_apply_eio_leader_gives_up);
         RUN(test_k545_apply_retry_paced);
         RUN(test_k545_apply_nomem_leader_gives_up);
+        RUN(test_k545_import_keeps_failed_state);
     RUN(test_k545_apply_retry_paced);
         RUN(test_replicate_and_readindex);
         RUN(test_readindex_outstanding_batch);
