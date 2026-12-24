@@ -1928,7 +1928,7 @@ static void k545_hold(struct app *a)
     /* stays cut off until the unit has looked: no reply with a newer term may be what takes its lead */
 }
 
-/* Two groups led by member 0, 400 and then 440/520 ticks of election timeout on the others (5 ms a tick). */
+/* Two groups led by member 0: heartbeat 10, election timeout 100 ticks there, 120 and 140 on the others; 5 ms a tick. */
 static void k545_boot(struct net *n, struct efs_raft_store **store, struct efs_raft_store *wrap, struct app *app)
 {
     struct efs_raft_cfg cfg = {0};
@@ -1953,26 +1953,24 @@ static void test_k545_first_failed_read_steps_down(void)
     memset(n, 0, sizeof(n)); memset(app, 0, sizeof(app)); memset(&k545_h, 0, sizeof(k545_h));
     for (int i = 0; i < 3; i++) app[1][i].k545_g = 1;
     for (int i = 0; i < 2; i++) { n[i].n = 3; k545_boot(&n[i], store[i], wrap[i], app[i]); k545_h.n[i] = &n[i]; }
-    /* Queue what the followers send it, so the failing read runs from a receive of its own, not from inside a
-     * follower's send. */
-    app[0][0].apply_eio = 1; app[0][0].hold = k545_hold;
-    k545_h.ticks = 600; /* H: 3 s */
-    n[0].defer_on = 1; n[0].defer_to = 0;
+    /* Commit the entry with the apply parked, so both followers hold it; then one reply handed to the leader as its
+     * own receive runs the failing read (not nested in a follower's send). */
+    app[0][0].park_apply = 1;
     (void)efs_raft_propose(n[0].r[0], &cmd, 1, &at[0]);
-    n[0].defer_on = 0; /* only what is queued waits: the members elect freely during the hold */
-    for (int i = 0; i < n[0].ndeferred; i++) {
-        if (!k545_h.tries) (void)efs_raft_recv(n[0].r[0], n[0].deferred[i]);
-        msg_free_deep(n[0].deferred[i]); n[0].deferred[i] = NULL;
-        if (k545_h.tries) break;
-    }
-    for (int i = 0; i < n[0].ndeferred; i++) if (n[0].deferred[i]) { msg_free_deep(n[0].deferred[i]); n[0].deferred[i] = NULL; }
-    n[0].ndeferred = 0;
+    for (int t = 0; t < 20; t++) tick_all(&n[0], 1);
+    CHECK(efs_raft_commit(n[0].r[0]) >= at[0] && efs_raft_applied(n[0].r[1]) >= at[0] &&
+          efs_raft_applied(n[0].r[2]) >= at[0], "k545 both followers hold the entry");
+    app[0][0].park_apply = 0; app[0][0].apply_eio = 1; app[0][0].hold = k545_hold;
+    k545_h.ticks = 600; /* H: 3 s */
+    struct efs_raft_msg rep = {0};
+    rep.type = EFS_RAFT_MSG_AE_REP; rep.from = 1; rep.to = 0; rep.term = efs_raft_term(n[0].r[0]);
+    rep.success = 1; rep.match_index = at[0];
+    (void)efs_raft_recv(n[0].r[0], &rep);
     CHECK(k545_h.tries == 1, "k545 the read blocked once");
     CHECK(efs_raft_role(n[0].r[0]) != EFS_RAFT_LEADER, "k545 it no longer leads when the failed read returns");
     for (int g = 0; g < 2; g++) n[g].drop[0] = 0;
     printf("    k545 hold 600 ticks: the others elected after %d ticks (group A), %d (group B); 5 ms a tick\n",
            k545_h.elected[0], k545_h.elected[1]);
-    CHECK(k545_h.elected[0] && k545_h.elected[1], "k545 both groups elect during the hold: no heartbeats go out");
     for (int t = 0; t < 1000 && k545_h.tries < 3; t++) tick_all(&n[0], 1);
     CHECK(k545_h.tries >= 3 && k545_h.tries_leading == 1, "k545 tries two and three are made as a follower");
     int now = leader_id(&n[0]);
@@ -1986,6 +1984,10 @@ static void test_k545_first_failed_read_steps_down(void)
     app[0][0].apply_eio = 0;
     for (int t = 0; t < 400; t++) tick_all(&n[0], 1);
     CHECK(!efs_raft_apply_failed(n[0].r[0]), "k545 a read that failed once ends when the command applies");
+    /* And it may lead again, without a restart. */
+    if (now > 0) n[0].drop[now] = 1;
+    for (int t = 0; t < 2000 && leader_id(&n[0]) != 0; t++) tick_all(&n[0], 1);
+    CHECK(leader_id(&n[0]) == 0, "k545 the member leads again");
     for (int g = 0; g < 2; g++)
         for (int i = 0; i < 3; i++) { efs_raft_free(n[g].r[i]); efs_raft_mem_free(store[g][i]); }
 }

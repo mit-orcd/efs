@@ -751,7 +751,7 @@ static int append_local(struct efs_raft *r, uint64_t term, const uint8_t *cmd,
     if (rc != EFS_OK) {
         /* K545: a log that cannot be written stays so until a restart, and heartbeats write nothing: leave now,
          * by the follower's path for the same failure. */
-        if (rc == EFS_ERR_IO && r->role == EFS_RAFT_LEADER) {
+        if (rc == EFS_ERR_IO && r->role == EFS_RAFT_LEADER && !solo(r)) {
             efs_telemetry_log(0, "raft: group=%u leader steps down: append-failed at index=%llu\n", r->group,
                     (unsigned long long)idx);
             leader_step_down_now(r, "append-failed");
