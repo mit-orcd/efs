@@ -275,3 +275,25 @@ Member cells on fstor007, source of `56113a5b2c` (tree `96e31b7518`): `cell_froz
 `fsync()` 5.6 s), `cell_killed.py` rc 0 (60,160 ops, 0 errors), `test_k109_stalled_member_unmount.py` rc 0; no member
 marked down.
 
+## Restart cell on the final source: two-copy and K502's figure (node9900 held alone, Dec 23)
+
+`rt3arm.sh 96e31b7518`, 12 mounts, limit 128, member 3 restarted; three arms alternating, three rounds each: **head**
+(source of `56113a5b2c`), **base** `c3bfd47ee0` (the same without K387, K484, K502), **trial** `25ae5e1746` (K387 without
+K502's half, older `devel`). `k398_reformat` and `k414_boot_bound` PASS on fstor007 at `7b9faabe04`.
+
+| rounds 1, 2, 3 | head | base | trial |
+|---|---|---|---|
+| failed writer calls | 0, 0, 0 | 249, 271, 250 | 0, 0, 0 |
+| writer calls | 94,295, 73,955, 98,300 | 9,422, 9,480, 8,256 | 89,230, 91,480, 95,230 |
+| two-copy chunks per GiB | 85, 373, 167 | 3,412, 4,532, 3,906 | 223, 191, 142 |
+| longest wait of a mount for a first connection to the returned member, s | 4.7, 16.1, 3.6 | 4.2, 3.0, 0.6 | 15.5, 12.0, 9.0 |
+| longest time without one, of 90 s | 4.7, 16.1, 3.6 | 5.4, 4.8, 9.5 | 15.5, 11.9, 8.9 |
+| connections to it per mount, median, before the restart / at 90 s | 8.5/7.5, 8.5/7.5, 8/7.5 | 4/7, 9/7, 9/7 | 8/8.5, 6/7, 7.5/7 |
+
+- Base's failed calls: `fsync()` `EIO` 719, `close()` `EIO` 44, `write()` `EIO` 4, `open()` `EIO` 2 and `EBUSY` 1.
+- Two-copy: head and trial overlap; base is ten or more times higher (and writes a tenth as much).
+- **K502's measure** ("every mount has a connection to the returned member as soon as without the fix", the row's cell): every
+  mount got one in all nine rounds. **Not shown equal to base**: head's longest wait is above base's in all three rounds,
+  by first connection (one round 16.1 s). By time without a connection the ranges overlap. Against the trial's three it is
+  lower in two rounds, higher in one. The row's earlier figure without the half was 31 to 71 s. No bound asserted.
+
