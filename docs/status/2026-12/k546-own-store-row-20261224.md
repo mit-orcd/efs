@@ -11,23 +11,45 @@ Callers:
 - `recover_walk` (`src/server/reclaim.c`), after a lost reclaim journal: a `dead` inode's local fragment files are fenced and deleted. This is the harmful one.
 - `src/server/recovery.c`: a `dead` inode's missing fragment is taken as superseded, so it is neither marked nor rebuilt, and the barrier history is kept for it.
 
-`recover_segment` (`src/server/reclaim.c`) deletes a segment file whose object is "absent"; by its comment the answer of a hosting member counts, which looks like the same rule for segments. Not traced further.
+Segments take the same rule by another road. `recover_segment` calls `segment_acceptable` (`src/server/reclaim.c`), which turns `EFS_ERR_NOT_FOUND` from `server_raft_host_pack_object` into `EFS_OK`, and the segment file is journaled and unlinked (the request path calls `segment_acceptable` again, with the same answer). A member that hosts the group answers from its own store; a member that does not takes the **first** voter's `NOT_FOUND` (`host_pack_object_remote`, `break`). `recovery.c` reads the same answer as "nothing left to protect" (`rv_seg_state`) and does not rebuild the fragment.
 
 How a row gets hidden without an error: [K543](../k/K543.md) and [K507](../k/K507.md) (a store compacted under the defect holds overlapping level-1 segments, and a lookup takes one of them). The K543 repair stops new damage, not old.
 
-## Red unit
+## Red units
 
-`tests/test_k546_hidden_row.py`, commit `dd513468f6`: the real function over stubs of one member's store (row absent, version 1, no intent) and of another voter's answer. Red on devel: with the row present on the other voter it still says `dead = 1`. The control (absent everywhere, `dead = 1`) passes. Run: `python3 tests/test_k546_hidden_row.py`. By source, not run on a cluster: no store was damaged to produce the state.
+Run both with `/usr/bin/python3` (3.9). Red on devel; each control passes. By source and stubs only: no store was damaged to produce the state.
+
+- `tests/test_k546_hidden_row.py`: the real `server_raft_host_inode_reaped` over one member's store (row absent, version 1, no intent) and two other voters. Red: a file present on a voter is `dead`; `dead` with no other voter answering; the member does not halt. Controls: absent everywhere, and absent on the one voter that answers.
+- `tests/test_k546_segment_absent.py`: the real `segment_acceptable` with `server_raft_host_pack_state` under it. Red: the object is absent here and present on a voter, and the file is deletable. Control: absent everywhere.
 
 ## What it should answer
 
-No rule that reads only this store can tell the two cases apart: they are byte for byte the same here. So `dead = 1` needs a second voter.
+No rule that reads only this store can tell the two cases apart. So every voter of the group is asked, after its own ReadIndex:
 
-- Own store says absent: ask another voter of the inode's group, which answers after its own ReadIndex.
-- It says absent too: `dead = 1`.
-- It says present: `dead = 0`, and one line naming the inode and both members: this member's store lost a row.
-- No voter answers: `EFS_ERR_BUSY`. Both callers already treat an error as doubt: the fragment file stays (a leak at worst).
+- Any voter answers "present": not dead.
+- Dead needs every answer that arrives to say "absent", and a majority of the group (this member counted) to have answered. Otherwise `EFS_ERR_BUSY`: the callers treat an error as doubt and the file stays.
+- A group with one voter keeps today's rule.
 
-This needs a member-to-member query for "does this inode row exist"; the pack object read from a voter (K28, same file) is the pattern. Two damaged stores agreeing is not covered. A group with one voter has no second opinion: keep today's rule there.
+The same rule goes where this member's own `NOT_FOUND` is produced for a pack object, and in place of the first-voter `break` in `host_pack_object_remote`. Not covered: a majority of damaged stores that agree.
+
+## A member that finds it lost a row
+
+A voter has a row that this member proved it does not have: the store is damaged. It prints one line (inode or segment, both members) and takes the halted state of K507 and K549 (`host_store_damaged`, which is on `claude/k507-devel`, so this half lands after it): group not served, status says why.
+
+A halted member runs no reclaim deletion and no recovery verdict. **Today's source does not do that.** `reclaim.c` and `recovery.c` never look at a halted, damaged or incompatible state. What exists is per group: `read_proof_host_gate` (`raft_host.c`) refuses the reads of an incompatible, damaged or import-dirty group, and `recovery_prove` refuses an incompatible one. So:
+
+- The other group, on the same store, is still judged.
+- Deletions already journaled are still carried out.
+- `recover_walk` gives an inode up after 600 tries (60 s), goes on, and at the end removes the recovering mark and reports the recovery complete.
+
+Design: one member-wide predicate, `host_store_failed` (added by K545, extended to count halted and damaged groups), checked in `inode_reaped`, in the pack object's local answer, in `recovery_prove` and before the reclaim worker unlinks. `recover_walk` stops and leaves the recovering mark in place (writes stay refused) instead of skipping. Units for this gate are owed with the change.
+
+## Cost: the walk asks in batches
+
+Only an inode that this member finds absent, with a version above 0, needs the voters. `recover_walk` collects those and asks 1024 per request, the size of its reclaim batch. Worst case for 1,000,000 such inodes, split evenly over the two groups, three voters each: ceil(500,000 / 1024) = 489 requests per other voter per group, **1,956 requests** in all. A new message (inode numbers in, present or absent per inode out); no compatibility needed. Segments are far fewer and can use the same message form; not sized.
+
+## Owed before a landing form
+
+A daemon or mounted cell with a really hidden row (a level-1 overlap as in K507 and K543), and the units for the halted member.
 
 The alternative, a committed record of every deletion that outlives its reaping, answers without a peer but grows with every unlink; not proposed.
