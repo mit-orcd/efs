@@ -23,32 +23,38 @@ Times are Dec 24, EST. Run directories follow `~/orcd/scratch/efs/gate101/<commi
 characters; 7e is on efs4 under `/data1/efs/runs/`). `†`: the trial is named **from the tech lead's reading**; its
 `RESULT` and count lines were read back from the run directory (7e on efs4, read-only). A trial is not the final run.
 
-| Part | Commit | Host | Run directory | `RESULT` | Count line |
-|---|---|---|---|---|---|
-| 1 | `0effc12e35` | node9901 | `p1/052754` | passed 05:48; one FAIL, the known red [K388](../k/K388.md); 22 NOTRUN (below) | `TOTAL 1267 FAIL 1 NOTRUN 22` |
-| 1, again | `05914b7589` | fcstor004 | `p1/073323` | passed 07:57; one FAIL, the known red [K388](../k/K388.md); 14 NOTRUN (below) | `TOTAL 1267 FAIL 1 NOTRUN 14` |
-| 1, with the K543 units | `656a9a2849` | fcstor004 | `p1/122553` | passed 12:50; one FAIL, the known red [K388](../k/K388.md); 14 NOTRUN, by name the 14 below; both K543 units exit 0 (`p2 --small` of ours ran beside it 12:28-12:33) | `TOTAL 1271 FAIL 1 NOTRUN 14` |
-| 1b | `f6af3d6335` | fcstor003 | `p1b/055148` | passed 06:26 | `TOTAL 55 PASS=55 FAIL=0 NOTRUN=0` |
-| 1c † | `656a9a2849` | fstor007 | `p1c/124816` | passed 12:50; about 2 minutes (also 05:50-05:52 at `a0512862ad`) | `p1c: 21 of 21 passed; failed 0; NOTRUN none` |
-| 2 | `815a4bc7ca` | fcstor005 | `p2/104518` | passed 11:01 | `VERDICT: PASS (183 run, 0 failed, 844s)` |
-| 3 | `815a4bc7ca` | fcstor005 | `p3/110247` | passed 11:32, allowed `tsan_tsd_destructor` NOTRUN | `p3: 175 passed, 1 NOTRUN by the committed list` (176 expected) |
-| 4 † | `5ae80a0403` | node9901 | `p4/100153` | passed 11:20 | `gates selected 28, passed 28, failed 0, NOTRUN 0` |
-| 5 | `177b41f64a` | node9901 | `p5/112558` | passed 12:45; the one SKIP is `posix-extras` `mmap_write_read` (the tech lead). Evidence: the run directory `177b41f64aed/p5/112558/` (`result.txt`, `log.txt`, `qualify.out`; `q3r/o/`: `run.json`, `gates/`, `summary-draft.md`, `SHA256SUMS`); its store `/data1/efs/runs/gp5-177b41-112558` is on Mike's deletion list | `gates selected 29, passed 29, failed 0, NOTRUN 0` |
-| 6a | `177b41f64a` | node9900 | `p6a/111440` | passed 11:16 | `k22-leader-admission: reps asked 3, passed 3` |
-| 6b | `5a0d77ece3` | fcstor004 | `p6b/054328` | passed 07:31 (107 min) | `k22-snapshot-import-1gib: reps asked 1, passed 1` |
-| 6c | `177b41f64a` | node9900 | `p6c/112444` | passed 11:43 | `K106: runs asked 30, ran 30, passed 30` |
-| 6d | `177b41f64a` | node9900 | `p6d/114528` | passed 11:47 (script of `b251880880`, the counting one) | k109 four forms: 4/4/4, 2/2/2, 2/2/2, 1/1/1 (asked, reached, passed) |
-| 6e | `177b41f64a` | node9900 | `p6e/111844` | passed 11:24 | `K111 arm 3: reached 60 of 60 run`, `arm 5: reached 60 of 64 run`, failures 0 |
-| 7a † | `ec738a6110` | fcstor006 | `p7a/105102` | passed 11:17 | lines `k503-rate` 2/2, `k503-compact` 4/4, `k503-memory` 1/1 |
-| 7b † | `ec4dee9750` | fcstor006 | `p7b/081554` | passed 08:20 | lines `k518-frozen` reached 4 (the row asks 3 to 5), passed 4; `k500` 2/2 |
-| 7c | `177b41f64a` | fcstor003 | `p7c/112604` | passed 11:49 (the lead's list had it running) | every line passed but `k501-mounted NOTRUN: reached 0 of 10` (the row passes by its units) |
-| 7d † | `5ae80a0403` | fcstor006 | `p7d/084936` | passed 09:21 | 8 lines, all passed (`k475` 12 of 12 reached, `k520-waiters` 12/12) |
-| 7e † | `ec738a6110` | efs4 | `gp7e-ec738a-105250` | passed 10:56 | `k508 passed: reached 2 of 2, passed 2 of 2`; `stop` reached in 4 of 10 tries, `delete` in 3 of 10, wrong 0 |
-| 7f † | `ae9e6d993b` | node9900 | `p7f/104232` | passed 11:13 | line `k465-pairs` reached 10 of 10, passed 5 of 5 |
-| 8 | `2360246108` | fcstor004 | `p8/g101p8-23602461-050933` | passed 05:27 | `p8: steps asked 11, passed 11` |
-| 8b | `9802662a07` | fcstor004 | `p9/g101p9-9802662a-043531` | passed 04:42 | `p8b: steps asked 5, passed 5` |
-| 9 | `f6af3d6335` | fcstor005 | `p9/k475-20261224-055209` | passed 05:59 | `K475 take-over: PASS (9 of 9 arms passed)` |
-| 10a | `f6af3d6335` | fcstor005 | `p10a/054832` | passed 06:22 | `p10: 41 items, PASS 41, FAIL 0, NOTRUN 0` |
+| Part | Commit | Trial host | Host in the final run | Run directory | `RESULT` | Count line |
+|---|---|---|---|---|---|---|
+| 1 | `0effc12e35` | node9901 | fstor007: **owed** (other host) | `p1/052754` | passed 05:48; one FAIL, the known red [K388](../k/K388.md); 22 NOTRUN (below) | `TOTAL 1267 FAIL 1 NOTRUN 22` |
+| 1, again | `05914b7589` | fcstor004 | fcstor004 | `p1/073323` | passed 07:57; one FAIL, the known red [K388](../k/K388.md); 14 NOTRUN (below) | `TOTAL 1267 FAIL 1 NOTRUN 14` |
+| 1, with the K543 units | `656a9a2849` | fcstor004 | fcstor004 | `p1/122553` | passed 12:50; one FAIL, the known red [K388](../k/K388.md); 14 NOTRUN, by name the 14 below; both K543 units exit 0 (`p2 --small` of ours ran beside it 12:28-12:33) | `TOTAL 1271 FAIL 1 NOTRUN 14` |
+| 1b | `f6af3d6335` | fcstor003 | node9900: **owed** (other host) | `p1b/055148` | passed 06:26 | `TOTAL 55 PASS=55 FAIL=0 NOTRUN=0` |
+| 1c † | `656a9a2849` | fstor007 | fstor007 | `p1c/124816` | passed 12:50; about 2 minutes (also 05:50-05:52 at `a0512862ad`) | `p1c: 21 of 21 passed; failed 0; NOTRUN none` |
+| 2 | `815a4bc7ca` | fcstor005 | fcstor004: **owed** (other host) | `p2/104518` | passed 11:01 | `VERDICT: PASS (183 run, 0 failed, 844s)` |
+| 3 | `815a4bc7ca` | fcstor005 | node9900: **owed** (other host) | `p3/110247` | passed 11:32, allowed `tsan_tsd_destructor` NOTRUN | `p3: 175 passed, 1 NOTRUN by the committed list` (176 expected) |
+| 4 † | `5ae80a0403` | node9901 | fcstor003: **owed** (other host) | `p4/100153` | passed 11:20 | `gates selected 28, passed 28, failed 0, NOTRUN 0` |
+| 5 | `177b41f64a` | node9901 | node9901 | `p5/112558` | passed 12:45; the one SKIP is `posix-extras` `mmap_write_read` (the tech lead). Evidence: the run directory `177b41f64aed/p5/112558/` (`result.txt`, `log.txt`, `qualify.out`; `q3r/o/`: `run.json`, `gates/`, `summary-draft.md`, `SHA256SUMS`); its store `/data1/efs/runs/gp5-177b41-112558` is on Mike's deletion list | `gates selected 29, passed 29, failed 0, NOTRUN 0` |
+| 6a | `177b41f64a` | node9900 | fcstor004: **owed** (other host) | `p6a/111440` | passed 11:16 | `k22-leader-admission: reps asked 3, passed 3` |
+| 6b | `5a0d77ece3` | fcstor004 | fcstor006: **owed** (other host) | `p6b/054328` | passed 07:31 (107 min) | `k22-snapshot-import-1gib: reps asked 1, passed 1` |
+| 6c | `177b41f64a` | node9900 | fcstor004: **owed** (other host) | `p6c/112444` | passed 11:43 | `K106: runs asked 30, ran 30, passed 30` |
+| 6d | `177b41f64a` | node9900 | fcstor003: **owed** (other host) | `p6d/114528` | passed 11:47 (script of `b251880880`, the counting one) | k109 four forms: 4/4/4, 2/2/2, 2/2/2, 1/1/1 (asked, reached, passed) |
+| 6e | `177b41f64a` | node9900 | fcstor003: **owed** (other host) | `p6e/111844` | passed 11:24 | `K111 arm 3: reached 60 of 60 run`, `arm 5: reached 60 of 64 run`, failures 0 |
+| 7a † | `ec738a6110` | fcstor006 | fcstor004: **owed** (other host) | `p7a/105102` | passed 11:17 | lines `k503-rate` 2/2, `k503-compact` 4/4, `k503-memory` 1/1 |
+| 7b † | `ec4dee9750` | fcstor006 | fcstor004: **owed** (other host) | `p7b/081554` | passed 08:20 | lines `k518-frozen` reached 4 (the row asks 3 to 5), passed 4; `k500` 2/2 |
+| 7c | `177b41f64a` | fcstor003 | fcstor003 | `p7c/112604` | passed 11:49 (the lead's list had it running) | every line passed but `k501-mounted NOTRUN: reached 0 of 10` (the row passes by its units) |
+| 7d † | `5ae80a0403` | fcstor006 | fcstor003: **owed** (other host) | `p7d/084936` | passed 09:21 | 8 lines, all passed (`k475` 12 of 12 reached, `k520-waiters` 12/12) |
+| 7e † | `ec738a6110` | efs4 | efs4 | `gp7e-ec738a-105250` | passed 10:56 | `k508 passed: reached 2 of 2, passed 2 of 2`; `stop` reached in 4 of 10 tries, `delete` in 3 of 10, wrong 0 |
+| 7f † | `ae9e6d993b` | node9900 | node9900 | `p7f/104232` | passed 11:13 | line `k465-pairs` reached 10 of 10, passed 5 of 5 |
+| 8 | `2360246108` | fcstor004 | fcstor004 | `p8/g101p8-23602461-050933` | passed 05:27 | `p8: steps asked 11, passed 11` |
+| 8b | `9802662a07` | fcstor004 | fcstor004 | `p9/g101p9-9802662a-043531` | passed 04:42 | `p8b: steps asked 5, passed 5` |
+| 9 | `f6af3d6335` | fcstor005 | fcstor006: **owed** (other host) | `p9/k475-20261224-055209` | passed 05:59 | `K475 take-over: PASS (9 of 9 arms passed)` |
+| 10a | `f6af3d6335` | fcstor005 | fcstor004: **owed** (other host) | `p10a/054832` | passed 06:22 | `p10: 41 items, PASS 41, FAIL 0, NOTRUN 0` |
+
+**Host rule** (the tech lead): a part whose newest trial ran on another host than its final-run host is owed. "Host in the
+final run" is read from the commands under "How each part runs". By this table as it stands: 1b, 2, 3, 4, 6a, 6b, 6c, 6d, 6e, 7a, 7b, 7d, 9, 10a. Part 1 has
+its fcstor004 row covered and its fstor007 row owed. Trials that ran after a row was written are not in the table. For 8
+and 8b the command names mount fcstor004, while their trials now owed run by the plain command (mount fcstor006): one of
+the two has to change before these can cover each other.
 
 ### Part 1's NOTRUN
 
@@ -156,6 +162,25 @@ Both lie on ORCD's shared scratch, under `/home/erbmi1/orcd/scratch/efs/`; do no
 
 **The final run depends on both directories: do not remove, rename or copy over them.**
 
+**The kept 1.0 binaries of 8 and 8b** (`-march=znver2`, linked Dec 23 16:15; build host name not recorded). sha256:
+
+```
+1f5d86486f2320767ec73b8d916ebbc9c9e02f731165b7c57061e74417faaf2c  efsd
+457cc753ff41db46e01247e215b7c012aa60046573db0e7091c3f5472063d758  efs-fuse
+8a8b814e4951f62e778008a1deff73033a8e08e5d8f58ee674cc9766ebd73fa3  efs-mgmt
+```
+
+The tree's objects are mixed: `libefs.a` and 104 of 143 `.o` files were rebuilt Dec 24 01:24 with `-march=znver4`, so a
+`make` in it or in a copy of it links code the fcstor hosts cannot run. **No `make` in it** (its owner is told).
+
+The fcstor gate hosts are Zen 2 without `avx512f`; fstor007 is Zen 4.
+
+**A hand step of the final run at `H`, before 8 and 8b:** read the three sums again; they must equal the ones above.
+
+```sh
+.claude/coord-scripts/orcd fcstor006 'cd ~/orcd/scratch/efs/d6c2a095ec2a-a5dcbd9c && sha256sum efsd efs-fuse efs-mgmt'
+```
+
 **A step of the final run at `H`, before 7f starts** (7f's script does not change now), from the repository on the Mac,
 with its output quoted on this page. The expected output is exactly one difference, `src/client/inode_rpc.c` (the line
 `pair_load.sh` patches in both arms); anything else stops 7f:
@@ -205,7 +230,7 @@ pass the final run uses it, with the wider socket margin (10 against node9901's 
 after it. Its only whole pass so far is on node9901 (`p4/100153`).
 
 **The AVX-512 host.** node9901 returns for the final run only once Mike has answered the deletion list (15 directories
-asked). If not, the final run's parts 4 and 5 need their host decided again.
+asked). If not, the final run's part 5 needs its host decided again (part 4 is on fcstor003; no other part needs node9901).
 
 Before any part starts: every branch or sha a row of `part7-rows.tsv` names is in `H`. After the last part:
 `scripts/evidence/gate101/compare-builds.sh` over every part's host, then release the holds.
