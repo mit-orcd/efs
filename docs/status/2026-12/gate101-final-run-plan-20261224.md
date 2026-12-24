@@ -285,9 +285,9 @@ are unchanged from `177b41f64a` to `9ca8cdc68c`.
 
 ### Who books and starts each part at `H`
 
-Each part books its own host (`common.sh:163`), and a release run refuses a caller-set `GATE_CHECKOUT`. `checkout.sh`
-grants again to the session that already holds (`checkout: already held by this session`), except when alone is asked
-over a shared hold. So the sessions that start the parts pre-hold the hosts an hour before `H`, and **nobody else starts a
+Each part books its own host (`common.sh:163`), and a release run refuses a caller-set `GATE_CHECKOUT`. The tracker
+grants a second checkout by the holding session: it answers 200 and keeps the one hold, with the newer activity and
+purpose. So the sessions that start the parts pre-hold the hosts an hour before `H`, and **nobody else starts a
 part**. The sessions below are the ones whose trials the tracker shows: proposed, the tech lead confirms.
 `277c4315` is this page's session, `bac30908` parts 5 and 4's, `2134454c` part 7's.
 
@@ -324,12 +324,18 @@ hold's activity** (alone becomes shared and back; tried by the tech lead on fcst
 4. After the cut: a tracker hold that only widens, or a gate flag. A suggestion for the tracker's owner, not ours to
    change.
 
-**The proof from a log does not exist as asked:** `common.sh:163` sends `checkout.sh`'s output to `/dev/null`, so no
-part's launcher output carries `already held by this session`. Seen today: two further checkouts by this page's session on
-fcstor005, while its 10a hold was open, were both granted (the tracker then showed the newer activity and purpose).
-One launch today did go own checkout first: 7b on fcstor003. Its session (`local_2134454c`) reports that its own
-`checkout.sh` was granted (`"since": "2026-12-24 18:45", "activity": "performance", "alone": true`) and that `p7.sh b`
-then started with no refusal; the message was not seen, for the reason above.
+**Tried (14:2x, fcstor005, this page's session, same activity as its hold):** `checkout.sh` exited 0 with the tracker's
+200 reply and did **not** print `checkout: already held by this session`; that line is for a 409, which did not happen.
+No part's log can show either, because `common.sh:163` sends the reply to `/dev/null`. 7b today went own checkout first:
+its session (`local_2134454c`) reports its own `checkout.sh` granted on fcstor003 (18:45 tracker time, performance,
+alone) and `p7.sh b` then starting with no refusal. After the cut: the part's log records the checkout's reply.
+
+> **WARNING: only `common.sh` reads `GATE_DRY`.** `p8.sh`, `p8b.sh` and `p9.sh` ignore it and **would really start**.
+> Nobody passes `GATE_DRY` to those three.
+
+**`H` must stay devel's head while parts start.** A release run first runs `check_rows.py --release H` over all rows of
+`part7-rows.tsv`, whichever the part; every row names `devel`, so if devel moves past `H` every row stops and no part
+starts (read from the script, not run).
 
 ## How each part runs in the final run
 
