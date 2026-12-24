@@ -5,12 +5,12 @@ usage: k527_pair.py [--cal] SEED ROUNDS OUT ARMS MEMLOGS
   ARMS     directory with <arm>/efs-fuse for arm in devel, bound, step1 (each with k527/peak.py's prints)
   MEMLOGS  the three members' logs (tests/faults/efsd with EFS_FAULT_REPORT_PAUSE_FILE=OUT/pause), on a shared path
 One try per round and arm, new mounts each try, arms in turn (the order rotates). Mount a and b on this host, mount c
-(devel) only reads. On a, a writer rewrites the whole 1 MiB without a pause and a reader reads it. After 1 s the next background REPORT of
-the file is held at the member (not an fsync()'s: that holds the file's append lock and stops the writer). The first part whose ticket stream passes half full
+(devel) only reads. On a, a writer rewrites the whole 1 MiB without a pause and a reader reads it. After 1 s the writer pauses, and the background
+REPORT that the pause sends is held at the member; then the writer goes on (not an fsync()'s: that holds the file's append lock and stops the writer). The first part whose ticket stream passes half full
 under that hold is the try's part: the writer stops writing [4096, 8192) of it, A writes X there once, B writes Z over
 X and fsync()s, then the hold is released and c must read Z, then and after A's fsync() and close(). "In the state": X
 written, B's fsync() back while the REPORT is held, and the stream seen over half after X.
---cal: one devel try up to the fill: says whether the stream passes half under the hold."""
+--cal: ROUNDS devel tries up to the fill: says whether the stream passes half under the hold."""
 import json
 import os
 import re
@@ -161,12 +161,16 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
         held.write_text('')
         gate.write_text('')
         res['times']['gate'] = time.time()
-        end = time.monotonic() + 90
-        while held_lines(ino) == before and time.monotonic() < end:
-            time.sleep(0.05)
+        time.sleep(0.5)  # the member sees the file; under the rewriter no REPORT comes to claim it
+        with writing:  # the writer pauses: the PUT windows close and the client sends its background REPORT
+            res['times']['pause'] = time.time()
+            end = time.monotonic() + 10
+            while held_lines(ino) == before and time.monotonic() < end:
+                time.sleep(0.01)
+            t_held, mark = time.monotonic(), len(alog.read_bytes())
         got_held = held_lines(ino) > before
         res['times']['held'] = time.time()
-        t_held, mark, part = time.monotonic(), len(alog.read_bytes()), None
+        part = None
         while got_held and part is None and time.monotonic() < t_held + 15:
             time.sleep(0.05)
             part = first_over(alog.read_bytes()[mark:], shards)
@@ -288,9 +292,13 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     print(f'transport=rdma dev={os.environ["EFS_RDMA_DEV"]}', flush=True)
     if cal:
-        res = one(0, 'devel', seed, out, arms, memlogs, cal=True)
-        print('CAL ' + json.dumps(res))
-        return 0 if res['why'].startswith('calibration') else 1
+        got = []
+        for r in range(1, max(rounds, 1) + 1):
+            res = one(r, 'devel', seed, out, arms, memlogs, cal=True)
+            got.append(res['why'])
+            print('CAL ' + json.dumps(res), flush=True)
+        print(f'CAL over half behind the held REPORT: {sum(w.startswith("calibration") for w in got)} of {len(got)}')
+        return 0
     done = []
     for r in range(1, rounds + 1):
         for k in range(len(ARM_NAMES)):
