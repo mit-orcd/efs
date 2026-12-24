@@ -16,10 +16,16 @@ body() {
     mk() {  # mk DIR COMMIT MAKE-ARGS...: a tree of its own, built unless there are no arguments
         local d=$1 c=$2; shift 2
         mkdir -p $d && git -C $src archive $c | tar -x -C $d || return 1
-        [ $# -eq 0 ] || (cd $d && make -j16 "$@" > $d.build.log 2>&1)
+        [ $# -eq 0 ] || (cd $d && make -j16 "$@" > $d.build.log 2>&1) || return 1
+        git -C $src -c core.quotepath=false ls-tree -r $c -- Makefile include src deps tests scripts | gate_tree_check $d
     }
     mkdir -p $MROOT
     full=$(git -C $src rev-parse "$C^{commit}") || return 1
+    if [ @BASE@ != none ]; then   # the 1.0 tree as it arrived is the released one
+        local tree; tree=$(git -C $src rev-parse '@BASE@^{tree}')
+        echo "BASE @BASE@ tree $tree, v1.0.0-alpha tree @TAGTREE@"
+        [ "$tree" = @TAGTREE@ ] || { echo "BASE tree differs from v1.0.0-alpha: the part stops"; return 1; }
+    fi
     while IFS=$'\t' read -r row status where cmd line part tree mins rest; do
         [ "$part" = "$PART" ] || continue
         if [ -n "@LINES@" ] && [[ " @LINES@ " != *" $line "* ]]; then echo "LINE $line NOTRUN: not asked in this run"; skip=1; continue; fi
@@ -64,11 +70,12 @@ body() {
 case ${P7_LINES:-} in *[!a-z0-9\ -]*) gate_fail "P7_LINES: line names only";; esac
 # The base lines (p7a) build 1.0 on the host. The shared repository is shallow and refuses d6c2a095ec2a with its history
 # ("missing necessary objects"), so its tree is sent as a commit without parents; the same one every time (fixed dates).
-base=none
+base=none tagtree=none
 if [ $L = a ]; then
+    tagtree=$(git -C "$GATE_ROOT" rev-parse --verify 'v1.0.0-alpha^{tree}') || gate_fail "no tag v1.0.0-alpha; nothing was started"
     base=$(GIT_AUTHOR_DATE='@0 +0000' GIT_COMMITTER_DATE='@0 +0000' git -C "$GATE_ROOT" -c user.name=gate101 -c user.email=gate101@localhost \
         commit-tree 'd6c2a095ec2a^{tree}' -m 'gate101: the 1.0 tree (d6c2a095ec2a) without history') \
         && bash "$GATE_SEND" $base >/dev/null || gate_fail "send-src of the 1.0 tree failed; nothing was started"
 fi
-eval "$(declare -f body | sed "s/@LINES@/${P7_LINES:-}/g; s/@BASE@/$base/g")"
+eval "$(declare -f body | sed "s/@LINES@/${P7_LINES:-}/g; s/@BASE@/$base/g; s/@TAGTREE@/$tagtree/g")"
 gate_main p7$L $H $A $M "1.0.1 gate part 7$L: cells of the 1.0.1 rows" body "$@"

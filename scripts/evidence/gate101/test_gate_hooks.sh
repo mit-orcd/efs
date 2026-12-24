@@ -18,4 +18,11 @@ GATE_RELEASE=r t 0 plain $T/p/efsd
 GATE_RELEASE=r C=d6c2a095ec2a t 0 plain $T/b/efsd            # the 1.0 tree expects its own id
 C= t 1 plain $T/p/efsd; C= GATE_RELEASE=r t 1 plain $T/p/efsd
 (unset C; bash $H plain $T/p/efsd > /dev/null) && { echo "FAIL an unset C passed"; bad=1; }
+# the tree check: the commit's files pass; an edited or a missing one stops it
+mkdir -p $T/t/src; echo one > $T/t/src/a; echo two > "$T/t/src/b c"
+list=$(cd $T/t && for f in src/a "src/b c"; do printf '100644 blob %s\t%s\n' $(git hash-object "$f") "$f"; done)
+tr_() { echo "$list" | bash $H tree $T/t > /dev/null; local rc=$?; [ $rc = $1 ] || { echo "FAIL tree: want rc $1 got $rc ($2)"; bad=1; }; }
+tr_ 0 clean; echo edited > $T/t/src/a; tr_ 1 edited; rm -f $T/t/src/a; tr_ 1 missing
+bash $H tree $T/t < /dev/null > /dev/null && { echo "FAIL an empty file list passed"; bad=1; }
+rm -f "$T/t/src/b c"; rmdir $T/t/src $T/t
 [ $bad = 0 ] && echo "test_gate_hooks PASS"; exit $bad

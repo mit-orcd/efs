@@ -32,6 +32,15 @@ Every binary a part runs (`efsd`, `efs-fuse`, `efs-mgmt`) must carry the commit'
 (`EFS_GIT_ID`). The run prints a `BUILD` line per binary, and a binary without the id
 prints `BUILD-MISMATCH` and fails the part.
 
+The id is what `--version` reports: `EFS_GIT_DESCRIBE`, which the part sets to the commit at build time, as it does
+`EFS_GIT_ID` (the id members compare at HELLO). So an edited tree would still report a clean commit (without the two
+set, an export reports `unknown` and a checkout `-dirty`). Each part therefore compares every file the build reads with
+`git ls-tree` of the commit after building (a `TREE` line; `gate_tree_check` in `gate_hooks.sh`) and stops on a
+difference.
+
+Commit ids in `BINARY` and `BUILD` lines printed before `1a5f76cee3` prove nothing: they were found by `grep`, and the
+build path holds the commit. The hook string (`faults=`) in those lines stands.
+
 `scripts/evidence/gate101/compare-builds.sh COMMIT PART HOST...` reads those lines from
 every host of a gate and stops when any host differs. It is run from the Mac after the
 parts finish.

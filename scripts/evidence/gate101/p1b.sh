@@ -22,6 +22,7 @@ body() {
     secs=$(( $(date +%s) - start ))
     # the runner built its own fault tree; what it started must have held the hooks (its plain tree starts nothing)
     gate_hooks faults $STORE/fgwork/fault/efs-fuse $STORE/fgwork/fault/efsd $STORE/fgwork/fault/tests/faults/efsd || return 1
+    git -C "$src" -c core.quotepath=false ls-tree -r "$full" -- Makefile include src deps tests scripts | gate_tree_check $STORE/fgwork/fault || return 1
     echo "p1b WALL ${secs}s (run_fault_gate.py rc $rc)"
     grep -E '^(PASS|FAIL|NOTRUN|TOTAL) ' "$D/p1b-run.out" > "$D/p1b-lines.txt" || true
     echo "p1b lines: $(grep -c -E '^(PASS|FAIL|NOTRUN) ' "$D/p1b-lines.txt") commands printed; $(tail -1 "$D/p1b-lines.txt")"

@@ -149,10 +149,12 @@ h=h[0]; print(h.get('store_root') or ''); print(h.get('mount_root') or ''); prin
         echo "git -C \$HOME/orcd/scratch/efs/efs-src.git cat-file -e $full^{commit} || { echo \"RESULT \$PART \$C failed no source on this host\" | tee -a \$D/result.txt; exit 1; }"
         echo "rm -rf \$T && mkdir -p \$T && git -C \$HOME/orcd/scratch/efs/efs-src.git archive $full | tar -x -C \$T"
         echo "echo \"gate101 \$PART tests commit \$C (\$(date +%H:%M)) host \$(hostname -s) store \$STORE\" | tee -a \$D/log.txt"
-        declare -f gate_faults gate_hooks gate_group gate_sun_check gate_count_sit gate_count_k106 gate_count_qualify gate_count_k111 "$bodyfn"
+        declare -f gate_faults gate_hooks gate_tree_check gate_group gate_sun_check gate_count_sit gate_count_k106 gate_count_qualify gate_count_k111 "$bodyfn"
         echo 'FAULTS=""'
         echo "rc=0; (cd \$T && $bodyfn) >> \$D/log.txt 2>&1 || rc=\$?"
         echo "gate_build_check >> \$D/log.txt 2>&1 || { [ \$rc -eq 0 ] && rc=1; }   # a build id that differs fails the part"
+        # what was built is the commit's own source, in the tree and in its fault copy
+        echo "for t in \$T \$D/faults; do [ ! -d \$t ] || git -C \$HOME/orcd/scratch/efs/efs-src.git -c core.quotepath=false ls-tree -r $full -- Makefile include src deps tests scripts | gate_tree_check \$t >> \$D/log.txt 2>&1 || { [ \$rc -eq 0 ] && rc=1; }; done"
         echo 'case $rc in 0) st="passed$([ -s $D/allowed.txt ] && echo " $(cat $D/allowed.txt)")";; 3) st="NOTRUN $(cat $D/notrun.txt 2>/dev/null)";; *) st=failed;; esac'
         echo '[ $rc -eq 0 ] && [ -s $D/tocover.txt ] && st="passed, $(cat $D/tocover.txt)"'
         echo "echo \"RESULT \$PART \$C \$st$TAG (rc \$rc, \$(date +%H:%M)) log \$D\" | tee -a \$D/result.txt"

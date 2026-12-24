@@ -23,6 +23,8 @@ vm "mountpoint -q /data1 && mountpoint -q /data2 && [ -w /data1/efs/runs ] && [ 
 if ! vm "[ -d $src ]"; then
     git -C "$GATE_ROOT" archive "$full" | vm "mkdir $src && tar -x -C $src" || gate_fail "source copy to efs4 failed"
 fi
+# efs4 has no shared repository: the commit's file list goes with the run, for the tree check
+git -C "$GATE_ROOT" -c core.quotepath=false ls-tree -r "$full" -- Makefile include src deps tests scripts | vm "cat > $d/tree.txt" || gate_fail "file list copy to efs4 failed"
 # the line's command and floor, from the commit's own table
 vm "cat > $d/run.sh" <<EOF
 #!/bin/bash
@@ -33,6 +35,8 @@ st=failed rc=1
 free() { df --output=avail -B1G \$1 | tail -1; }
 if ! EFS_GIT_ID=\$C EFS_GIT_DESCRIBE=\$C EFS_GIT_BRANCH=gate101 make -j4 all > \$D/build.log 2>&1; then
     echo "p7e: build failed (\$D/build.log)" >> \$D/log.txt
+elif ! bash scripts/evidence/gate101/gate_hooks.sh tree \$PWD < \$D/tree.txt >> \$D/log.txt 2>&1; then
+    echo "p7e: the built tree is not the commit's (\$D/log.txt)" >> \$D/log.txt
 elif ! GATE_RELEASE='${GATE_RELEASE:-}' C=\$C bash scripts/evidence/gate101/gate_hooks.sh plain \$PWD/efs-fuse \$PWD/efsd >> \$D/log.txt 2>&1; then
     echo "p7e: the plain build holds fault hooks (\$D/log.txt)" >> \$D/log.txt
 elif [ \$(free /data1) -lt 4 ] || [ \$(free /data2) -lt 4 ]; then

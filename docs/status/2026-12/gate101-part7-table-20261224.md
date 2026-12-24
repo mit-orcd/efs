@@ -44,6 +44,8 @@ reach its state within the floor on these hosts is decided row by row, as it com
 - **K531 and K489** have rows with no line: `check_rows.py` stops a release on them until they land or are ruled out.
 - **K508:** `p7.sh e` runs `p7e.sh` from the Mac: it holds efs4 at the tracker, builds the commit there and runs both forms in a screen.
 
+Commit ids in `BINARY` and `BUILD` lines printed before `1a5f76cee3` prove nothing (found by `grep`; the build path holds the commit); the hook string (`faults=`) in them stands.
+
 ## Trial, Dec 24 (not the gate)
 
 `p7c` on fcstor004 and `p7d` on fcstor006, at `005a7eba69` (devel `83c15128f0` under it), then the changed lines at
