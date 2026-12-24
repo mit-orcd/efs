@@ -667,8 +667,9 @@ Historical October 22 legend (retained):
 | K541 | fsync() can return EIO before 30 s without progress: four attempts that fail at once end it | error returned earlier than the stated wait; the error is reported, no wrong bytes seen | OPEN | no | [K541](k/K541.md) |
 | K542 | two tests run far over their time budgets on node9901, on 1.0 and on 1.0.1's devel alike | tests, time; every run passes | OPEN | no | [K542](k/K542.md) |
 | K543 | a metadata compaction that cannot read one segment's last block answers success and brings deleted entries back, in 1.0 too | metadata store, data integrity; a read error on one member's drive | OPEN | no | [K543](k/K543.md) |
+| K544 | a branch of the stale replay stores the published bytes in place of the mount's own and answers success; no way to it is known | client, possible silent loss of an accepted write; by source | OPEN | no | [K544](k/K544.md) |
 
-Current counts: 69 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 174 OPEN (543 rows).
+Current counts: 69 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 175 OPEN (544 rows).
 <!-- K-REGISTER:END -->
 
 

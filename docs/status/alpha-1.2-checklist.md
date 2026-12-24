@@ -225,4 +225,5 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K541](k/K541.md) | OPEN | no | fable, Dec 23 | fsync() can return EIO before 30 s without progress, after four attempts that fail at once; in 1.0 too |
 | [K542](k/K542.md) | OPEN | no | fable, Dec 23 | test_e3_catchup.py and test_w159_apply_wait.py run about twice their budgets, on 1.0 too |
 | [K543](k/K543.md) | OPEN | no | fable, Dec 23 | a failed read of one segment's last block: the compaction answers success and deleted entries come back, on 1.0 too |
+| [K544](k/K544.md) | OPEN | no | fable, Dec 23 | stale replay: one branch would keep the published bytes instead of the mount's own and answer success; no way to it known |
 | [K262](k/K262.md) | OPEN | yes | fable, Dec 23 | A read() beside writes of the same mount returns two versions in some runs; reopened. |
