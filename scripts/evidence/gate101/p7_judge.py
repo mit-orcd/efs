@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
 """Judges one part 7 line from its output alone; the cell's exit code is never read (some cells exit 0 without FUSE).
-NOTRUN: fewer than reach_n matches of reach (the state was not reached). failed: bad matches, or fewer than pass_n
-matches of pass. Usage: p7_judge.py ROWS.tsv LINE OUTFILE (exit 0 passed, 1 failed, 3 NOTRUN) | --self-check"""
+reach_n is exact, or "lo-hi" for a state that only some of a line's runs reach. NOTRUN: fewer matches of reach (the
+state was not reached). failed: more of them (a step ran again), bad matches, or fewer than pass_n matches of pass. Usage: p7_judge.py ROWS.tsv LINE OUTFILE (exit 0 passed, 1 failed, 3 NOTRUN) | --self-check"""
 import re, sys
 
 
 def judge(text, reach, reach_n, ok, ok_n, bad):
     n = lambda rx: len(re.findall(rx, text, re.M))
     got, good = n(reach), n(ok)
+    lo, _, hi = str(reach_n).partition('-')
+    lo, hi = int(lo), int(hi or lo)
     if bad != '-' and n(bad):
         return 1, f'failed: a failure line ({bad}); reached {got} of {reach_n}, passed {good} of {ok_n}'
-    if got < reach_n:
+    if got < lo:
         return 3, f'NOTRUN: reached {got} of {reach_n}'
+    if got > hi:
+        return 1, f'failed: reached {got} of {reach_n}, more than the row asks (did a step run again?)'
     if good < ok_n:
         return 1, f'failed: passed {good} of {ok_n}; reached {got}'
     return 0, f'passed: reached {got} of {reach_n}, passed {good} of {ok_n}'
@@ -23,6 +27,12 @@ def self_check():
     assert judge('NOTRUN no fuse\n', *a[1:])[0] == 3
     assert judge(a[0] + 'WRONG\n', *a[1:])[0] == 1
     assert judge('try 1: x\ntry 2: x\n', *a[1:])[0] == 1
+    twice = judge(a[0] + a[0], *a[1:])   # a step that ran twice: 4 reach lines where 2 are asked
+    assert twice[0] == 1 and 'reached 4 of 2' in twice[1], twice
+    ranged = (a[0], a[1], '1-2', *a[3:])   # a row whose state is reached in some of its runs says so: "lo-hi"
+    assert judge(*ranged)[0] == 0
+    assert judge('DONE 0 wrong\n', *ranged[1:])[0] == 3
+    assert judge(a[0] + 'try 3: x\n', *ranged[1:])[0] == 1
     print('SELF-CHECK PASS')
     return 0
 
@@ -33,7 +43,7 @@ if __name__ == '__main__':
     tsv, line, out = sys.argv[1:]
     head, *rows = [r.split('\t') for r in open(tsv).read().splitlines() if r]
     r = next(x for x in (dict(zip(head, f)) for f in rows) if x['line'] == line)
-    rc, why = judge(open(out, errors='replace').read(), r['reach'], int(r['reach_n']), r['pass'], int(r['pass_n']), r['bad'])
+    rc, why = judge(open(out, errors='replace').read(), r['reach'], r['reach_n'], r['pass'], int(r['pass_n']), r['bad'])
     if rc == 3:   # the cell's own reason, printed with the verdict
         why += ''.join('; ' + x.strip()[:150] for x in re.findall(r'^.*NOTRUN.*$', open(out, errors='replace').read(), re.M)[:2])
     print(why)
