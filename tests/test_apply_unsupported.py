@@ -9,6 +9,7 @@ Not covered here: the Raft core retry loop and service refusal on a running
 host (proposal/read gates are checked by source shape only).
 """
 from sanitize_env import libefs  # K416: the libefs.a this harness links
+from sanitize_env import cflags  # a sanitized libefs.a needs the flags here too
 from pathlib import Path
 import os, re, shlex, subprocess, tempfile
 import csrc
@@ -123,7 +124,7 @@ static int host_apply_dispatch(struct efs_raft_host *h,uint64_t index,uint64_t t
     efs_meta_gc_pending_note(1, 1); /* visible hint beside the staged row */
     return verdict;
 }
-''' + function('static void host_kv_cursor(') + '\n' + function('static void host_mark_incompatible(') + '\n' \
+''' + function('static void host_kv_cursor(') + '\n' + function('static void host_note_verdict(') + '\n' + function('static void host_mark_incompatible(') + '\n' \
     + function('static int host_apply(void *app') + r'''
 static int has(struct efs_kv *kv,const uint8_t *key,uint32_t kl){uint8_t v[32];uint32_t vl=sizeof(v);return efs_kv_get(kv,key,kl,v,&vl)==EFS_OK;}
 static int row(struct efs_kv *kv,uint64_t index){uint8_t key[3]={0x10,0,(uint8_t)index};return has(kv,key,3);}
@@ -348,7 +349,9 @@ int main(void){
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-apply-unsupported-') as d:
-    d = Path(d); cc = shlex.split(os.environ.get('CC', 'cc'))
+    d = Path(d); cc = shlex.split(os.environ.get('CC', 'cc')) + cflags()
+    if '-fsanitize=thread' in cc:
+        cc.append('-Wno-error=tsan')  # gcc cannot instrument apply_ring.h's fence (as test_apply_ring.py)
     flags = ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-D_GNU_SOURCE', '-I'+str(root/'include'), '-I'+str(root/'src/common')]
     (d/'apply.c').write_text(code)
     (d/'fault.c').write_text('#include "../src/kv/kv_lsm_internal.h"\nvoid fail_batch(struct efs_kv *kv) { ((struct kv_lsm *)kv->ctx)->fail_next_batch=1; }\n')

@@ -11,6 +11,7 @@ Exit 0 pass, 1 fail, 2 setup (no fault libefs.a, or the source text moved)."""
 import os, re, subprocess, sys, tempfile
 from pathlib import Path
 from sanitize_env import libefs  # K416: the libefs.a this harness links
+from sanitize_env import cflags  # a sanitized libefs.a needs the flags here too
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = (ROOT / 'src/server/raft_host.c').read_text()
@@ -58,7 +59,7 @@ def main(argv):
         src.write_text(harness)
         exe = Path(d) / 'slice'
         extra = os.environ.get('K389_SLICE_CFLAGS', '').split()   # e.g. -fsanitize=thread for a TSan libefs.a
-        cc = ['cc', '-std=gnu11', '-Wall', '-Wextra', '-D_GNU_SOURCE', '-DEFS_FAULTS=1', '-I', str(ROOT / 'include'),
+        cc = ['cc', *cflags(), '-std=gnu11', '-Wall', '-Wextra', '-D_GNU_SOURCE', '-DEFS_FAULTS=1', '-I', str(ROOT / 'include'),
               '-I', str(ROOT / 'tests'), '-I', str(ROOT / 'src/common'), str(src), str(lib),
               '-pthread', '-lm', '-ldl', '-libverbs', '-o', str(exe)] + extra
         b = subprocess.run(cc, capture_output=True, text=True)

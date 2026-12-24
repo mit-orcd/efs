@@ -6,6 +6,7 @@ instead of the writer waiting, and a process death at each publication step lose
 Compiles the actual compactor with seams on segment finish, MANIFEST publication and old-log removal.
 """
 from sanitize_env import libefs  # K416: the libefs.a this harness links
+from sanitize_env import cflags  # a sanitized libefs.a needs the flags here too
 import os
 from pathlib import Path
 import shlex
@@ -14,7 +15,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 cc = shlex.split(os.environ.get('CC', 'cc'))
-extra = ['-fsanitize=address,undefined', '-fno-omit-frame-pointer'] if os.environ.get('EFS_TEST_SANITIZE') == '1' else []
+extra = cflags()
 code = r'''
 #include "kv_lsm_internal.h"
 #include "efs/kv_snap.h"

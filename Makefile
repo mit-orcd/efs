@@ -192,7 +192,7 @@ TEST_BINS += tests/test_append_interleave
 TEST_SRCS += tests/test_crc32.c tests/test_kv_seg_stdio.c tests/test_kv_compact_manifest_view.c tests/test_kv_snap_import.c tests/test_kv_manifest_order.c tests/test_kv_fold_reopen.c tests/test_kv_manifest_open.c tests/test_kv_seg_open_errno.c tests/test_k503_export_memory.c tests/test_k503_merge.c
 TEST_SRCS += tests/test_wb_interface.c tests/test_open_interface.c tests/test_find_res_interface.c tests/test_put_window_interface.c tests/test_group_view.c tests/test_read_proof.c tests/test_append_queue.c
 TEST_BINS += tests/test_wb_interface tests/test_open_interface tests/test_find_res_interface tests/test_put_window_interface tests/test_group_view tests/test_read_proof tests/test_append_queue
-TEST_BINS += tests/test_crc32 tests/test_kv_seg_stdio tests/test_kv_compact_manifest_view tests/test_kv_snap_import tests/test_kv_manifest_order tests/test_kv_fold_reopen tests/test_kv_manifest_open tests/test_kv_seg_open_errno tests/test_k503_export_memory tests/test_k503_merge
+TEST_BINS += tests/test_crc32 tests/test_kv_seg_stdio tests/test_kv_compact_manifest_view tests/test_kv_snap_import tests/test_kv_manifest_order tests/test_kv_fold_reopen tests/test_kv_manifest_open tests/test_kv_seg_open_errno tests/test_k503_export_memory tests/test_k503_merge tests/test_k507_damaged_apply
 TEST_BINS += tests/test_snap_import_host tests/test_snap_import_pump
 TEST_BINS += tests/test_k176_full_verdict
 
@@ -478,6 +478,8 @@ test-create-errors: $(LIB) tests/faults/efsd
 	python3 tests/test_node_left_refused.py
 	python3 tests/test_shutdown_bounded.py
 	python3 tests/test_apply_unsupported.py
+	python3 tests/test_k507_mixed_builds.py
+	python3 tests/test_k507_import_halt.py
 
 test-fold-observation:
 	python3 tests/test_u1_owned_write.py
@@ -728,7 +730,9 @@ check:
 # Everything any test needs, built in one parallel make before tests start
 # (scripts/make_test_summary.sh).
 .PHONY: test-bins
-test-bins: all $(TEST_SPECIAL_BINS) decoder-bins tests/test_apply_wait tests/test_k543_lastkey_fault tests/test_k543_overlap_line
+test-bins: all $(TEST_SPECIAL_BINS) decoder-bins tests/test_apply_wait tests/test_k543_lastkey_fault tests/test_k543_overlap_line \
+	tests/test_k506_wrap_len tests/test_k506_wrap_compact tests/test_k506_lastkey_fault \
+	tests/test_k507_apply_read tests/test_k507_apply_compact tests/test_k507_apply_time tests/test_k507_key_length
 
 # make test: the fast, CPU-bound unit suite for every edit (each command well
 # under a second; about a minute in all). Slow tests belong in test-long.
@@ -1331,6 +1335,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_kv_seg_open_errno
 	./tests/test_k503_export_memory
 	./tests/test_k503_merge
+	./tests/test_k507_damaged_apply
 	./tests/test_kv_fold_reopen
 	./tests/test_pack_validate_once
 	./tests/test_kv_reader_gate
@@ -2234,9 +2239,16 @@ tests/test_k543_overlap_line: tests/test_k543_overlap_line.c $(LIB)
 # make test-slow: the test-long cells that take 95 s or more at eight copies at once, split off so test-long keeps its
 # 1,750 s bound. Not part of `make test` or `make test-long`; `make test-all` runs all three, so nothing leaves the gate.
 .PHONY: test-slow
-test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k543_lastkey_fault tests/test_k543_overlap_line
+test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k543_overlap_line tests/test_k506_wrap_len tests/test_k506_wrap_compact tests/test_k506_lastkey_fault tests/test_k507_apply_read tests/test_k507_apply_compact tests/test_k507_apply_time tests/test_k507_key_length tests/test_k543_lastkey_fault
 	./tests/test_k543_lastkey_fault
 	./tests/test_k543_overlap_line
+	./tests/test_k506_wrap_len
+	./tests/test_k506_wrap_compact
+	./tests/test_k506_lastkey_fault
+	./tests/test_k507_apply_read
+	./tests/test_k507_apply_compact
+	./tests/test_k507_apply_time
+	./tests/test_k507_key_length
 	python3 tests/test_k33_growth.py
 	python3 tests/test_k35_fsync_degraded.py
 	python3 tests/test_k121_late_entry.py
@@ -2253,6 +2265,8 @@ test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k543_lastkey_fau
 	python3 tests/test_w159_apply_wait.py
 	python3 tests/posix/posix_expiry.py --private
 	python3 tests/test_k22_snapshot_import.py
+	python3 tests/test_k507_damaged_member.py
+	python3 tests/test_k507_damaged_member.py live
 # K416: the fault-build units and harnesses. Its own fault libefs.a in FAULT_UNITS_DIR, never the plain $(LIB), so
 # a case behind EFS_FAULTS cannot be skipped silently. FAULT_UNITS_DIR and FAULT_UNITS_EXTRA (e.g. -fsanitize=thread,
 # with its own LDFLAGS and a separate dir) give the tsan run. The target needs EFS_STORE_ROOT (the run's store
@@ -2342,6 +2356,32 @@ tests/test_snap_import_pump: tests/test_snap_import_pump.c tests/test_snap_impor
 tests/test_snap_import_host: override LDFLAGS += -Wl,--wrap=efs_kv_import_open -Wl,--wrap=efs_kv_lsm_flush -Wl,--wrap=pthread_mutex_lock -Wl,--wrap=fsync
 tests/test_snap_import_host: tests/test_snap_import_host.c src/server/raft_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_snap_import_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB) $(LDFLAGS)
+# K507: the real host_apply over a damaged segment.
+tests/test_k506_wrap_len: tests/test_k506_wrap_len.c $(LIB) src/kv/kv_lsm_internal.h
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
+
+# -rdynamic: the test names kv_seg_last_key on its stack to know which read to fail
+tests/test_k506_lastkey_fault: tests/test_k506_lastkey_fault.c $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -rdynamic -Wl,--wrap=pread -Wl,--wrap=malloc -o $@ $< $(LIB) $(LDFLAGS)
+
+tests/test_k507_apply_read: tests/test_k507_apply_read.c $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
+
+tests/test_k507_apply_compact: tests/test_k507_apply_compact.c $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -Wl,--wrap=pread -o $@ $< $(LIB) $(LDFLAGS)
+
+tests/test_k507_apply_time: tests/test_k507_apply_time.c $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -Wl,--wrap=pread -o $@ $< $(LIB) $(LDFLAGS)
+
+tests/test_k507_key_length: tests/test_k507_key_length.c $(LIB) src/kv/kv_lsm_internal.h
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
+
+tests/test_k506_wrap_compact: tests/test_k506_wrap_compact.c $(LIB) src/kv/kv_lsm_internal.h
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
+
+tests/test_k507_damaged_apply: tests/test_k507_damaged_apply.c src/server/raft_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_k507_damaged_apply.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB) $(LDFLAGS)
+tests/test_k507_damaged_apply: override LDFLAGS += -Wl,--wrap=pread
 tests/test_kv_compact_manifest_view: override LDFLAGS += -Wl,--wrap=fsync
 # The wrap holds the fold at its first input row, before it takes its output number.
 tests/test_kv_fold_reopen: override LDFLAGS += -Wl,--wrap=kv_seg_iter_next

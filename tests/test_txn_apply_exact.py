@@ -28,6 +28,7 @@ Checked, through host_apply:
 Not covered: a running Raft group or cluster (NOTRUN).
 """
 from sanitize_env import libefs  # K416: the libefs.a this harness links
+from sanitize_env import cflags  # a sanitized libefs.a needs the flags here too
 from pathlib import Path
 import os, re, shlex, subprocess, tempfile
 import csrc
@@ -108,7 +109,7 @@ static int host_apply_dispatch(struct efs_raft_host *h,uint64_t index,uint64_t t
     assert(cmd[0]==EFS_MD_CMD_DECIDE || cmd[0]==EFS_MD_CMD_TXN_RETIRE);
     return apply_txn_cmd(h,cmd,clen);
 }
-''' + function('static void host_kv_cursor(') + '\n' + function('static void host_mark_incompatible(') + '\n' \
+''' + function('static void host_kv_cursor(') + '\n' + function('static void host_note_verdict(') + '\n' + function('static void host_mark_incompatible(') + '\n' \
     + function('static int host_apply(void *app') + r'''
 /* The whole store, keys and values. */
 struct dump {uint8_t *b;size_t n,cap;};
@@ -275,7 +276,9 @@ int main(int argc,char **argv){
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-txn-apply-exact-') as d:
-    d = Path(d); cc = shlex.split(os.environ.get('CC', 'cc'))
+    d = Path(d); cc = shlex.split(os.environ.get('CC', 'cc')) + cflags()
+    if '-fsanitize=thread' in cc:
+        cc.append('-Wno-error=tsan')  # gcc cannot instrument apply_ring.h's fence (as test_apply_ring.py)
     flags = ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-D_GNU_SOURCE', '-I'+str(root/'include'), '-I'+str(root/'src/common')]
     (d/'t.c').write_text(code)
     subprocess.run(cc+flags+[str(d/'t.c'), libefs(), '-pthread', '-lm', '-ldl', '-o', str(d/'t')], check=True)

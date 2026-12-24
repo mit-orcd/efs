@@ -60,6 +60,17 @@ static void format_bytes(uint64_t bytes, char *buf, size_t len)
 
 /* One request/reply with a member under the short bound: connect,
  * declaration and reply, not efs_connect_declared's. reply_len is exact. */
+/* K507: a reply of a size this tool does not know comes from another build; dropped in silence, the member reads
+ * as not answering. */
+static int reply_size_ok(const char *nhost, uint16_t nport, uint32_t got, size_t want)
+{
+    if (got == want)
+        return 1;
+    fprintf(stderr, "efs-mgmt: %s:%u answered %u bytes where this efs-mgmt expects %zu: it is another build; use the "
+            "efs-mgmt of the server's build\n", nhost, nport, got, want);
+    return 0;
+}
+
 static int probe_node_rpc(const char *nhost, uint16_t nport, uint8_t msg, uint8_t want,
                           void *out, uint32_t reply_len)
 {
@@ -78,7 +89,7 @@ static int probe_node_rpc(const char *nhost, uint16_t nport, uint8_t msg, uint8_
     int ok = 0;
     if (efs_send_msg(pfd, msg, NULL, 0) == 0 &&
         efs_recv_msg(pfd, &type, &preply, &preply_len) == 0 &&
-        type == want && preply_len == reply_len) {
+        type == want && reply_size_ok(nhost, nport, preply_len, reply_len)) {
         if (out)
             memcpy(out, preply, reply_len);
         ok = 1;
@@ -317,6 +328,13 @@ static void status_leader_placement(const struct efs_node *nodes, const uint8_t 
                                      (unsigned long long)gs->term);
         }
         printf("  node %u: leads %s\n", nodes[i].id, used ? list : "none");
+        for (uint32_t g = 0; g < r->ngroups && g < EFS_RAFT_HOST_MAX_GROUPS; g++)
+            if (r->groups[g].halted)
+                printf("  node %u: BAD: group %u halted%s\n", nodes[i].id, r->groups[g].group,
+                       r->groups[g].halted == 1 ? ", its KV store has an unreadable block" : "");
+        if (r->kv_read_pass)
+            printf("  node %u: BAD: KV read error on %.64s at %llu (errno %u), pass %u\n", nodes[i].id,
+                   r->kv_read_file, (unsigned long long)r->kv_read_off, r->kv_read_errno, r->kv_read_pass);
     }
     uint32_t distinct = 0, have = 0;
     for (uint32_t i = 0; i < n; i++)
@@ -1275,7 +1293,7 @@ static int cmd_raft_status(int argc, char **argv)
     if (send_recv(fd, EFS_MSG_RAFT_STATUS, NULL, 0, &reply_type, &reply,
                   &reply_len) != 0 ||
         reply_type != EFS_MSG_RAFT_STATUS_REPLY ||
-        reply_len != sizeof(*r)) {
+        !reply_size_ok(host, port, reply_len, sizeof(*r))) {
         fprintf(stderr, "Failed to get raft-status\n");
         free(reply);
         close(fd);
@@ -1334,6 +1352,8 @@ static int cmd_raft_status(int argc, char **argv)
                (unsigned long long)g->capacity_stepdowns,
                g->resync_pending ? " resync=1" : "", g->young ? " young=1" : "",
                (unsigned long long)g->log_floor);
+        if (g->halted)
+            printf("    halted: %s\n", g->halted == 1 ? "unreadable KV block" : "entry or row it cannot apply");
         /* W145: replication progress per peer, as this node sees it. */
         for (uint32_t p = 0; g->hosted && g->role == EFS_RAFT_LEADER &&
                              p < g->npeers && p < EFS_RAFT_STATUS_PEERS; p++) {
@@ -1426,7 +1446,7 @@ static int raft_change_converged(const char *host, uint16_t port, uint8_t group,
     if (send_recv(fd, EFS_MSG_RAFT_STATUS, NULL, 0, &reply_type, &reply,
                   &reply_len) != 0 ||
         reply_type != EFS_MSG_RAFT_STATUS_REPLY ||
-        reply_len != sizeof(*r)) {
+        !reply_size_ok(host, port, reply_len, sizeof(*r))) {
         free(reply);
         close(fd);
         return 0;
