@@ -2,6 +2,7 @@
 """K507: an import that was already running when the store was found damaged finishes; the halt must stand.
 host_store_damaged and the end-of-import block are taken from the production source. An image that covers a command halt still clears it."""
 import os
+from sanitize_env import cflags  # a sanitized libefs.a needs the flags here too
 import subprocess
 import tempfile
 
@@ -45,5 +46,5 @@ int main(void)
 with tempfile.TemporaryDirectory() as d:
     c, exe = os.path.join(d, 't.c'), os.path.join(d, 't')
     open(c, 'w').write(harness)
-    subprocess.run([os.environ.get('CC', 'cc'), '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-g', c, '-o', exe], check=True)
+    subprocess.run([os.environ.get('CC', 'cc'), *cflags(), '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-g', c, '-o', exe], check=True)
     subprocess.run([exe], check=True)

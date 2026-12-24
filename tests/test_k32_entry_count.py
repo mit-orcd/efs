@@ -34,6 +34,7 @@ on the publication path for U >= 4.
 Usage: make libefs.a && python3 tests/test_k32_entry_count.py
 """
 from sanitize_env import libefs  # K416: the libefs.a this harness links
+from sanitize_env import cflags  # a sanitized libefs.a needs the flags here too
 from pathlib import Path
 import os, shlex, subprocess, sys, tempfile
 import csrc
@@ -683,7 +684,7 @@ def build_run(d, name, src, defs, args_list, libs):
     p = Path(d) / (name + '.c')
     p.write_text(src)
     exe = p.with_suffix('')
-    subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-include', str(root/'src/client/progress.h'), '-include', str(root/'tests/k171_wait_stubs.h'), '-Wall', '-Wextra', '-Werror',
+    subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + cflags() + ['-std=gnu11', '-include', str(root/'src/client/progress.h'), '-include', str(root/'tests/k171_wait_stubs.h'), '-Wall', '-Wextra', '-Werror',
                    '-Wno-unused-function', '-I' + str(root / 'include'), '-I' + str(root / 'src/client')] + defs +
                    [str(p)] + libs + ['-pthread', '-lm', '-ldl', '-libverbs', '-o', str(exe)], check=True)
     out = []

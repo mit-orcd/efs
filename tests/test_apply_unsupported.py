@@ -9,6 +9,7 @@ Not covered here: the Raft core retry loop and service refusal on a running
 host (proposal/read gates are checked by source shape only).
 """
 from sanitize_env import libefs  # K416: the libefs.a this harness links
+from sanitize_env import cflags  # a sanitized libefs.a needs the flags here too
 from pathlib import Path
 import os, re, shlex, subprocess, tempfile
 import csrc
@@ -348,7 +349,7 @@ int main(void){
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-apply-unsupported-') as d:
-    d = Path(d); cc = shlex.split(os.environ.get('CC', 'cc'))
+    d = Path(d); cc = shlex.split(os.environ.get('CC', 'cc')) + cflags()
     flags = ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-D_GNU_SOURCE', '-I'+str(root/'include'), '-I'+str(root/'src/common')]
     (d/'apply.c').write_text(code)
     (d/'fault.c').write_text('#include "../src/kv/kv_lsm_internal.h"\nvoid fail_batch(struct efs_kv *kv) { ((struct kv_lsm *)kv->ctx)->fail_next_batch=1; }\n')

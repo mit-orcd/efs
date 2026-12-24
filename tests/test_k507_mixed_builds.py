@@ -3,6 +3,7 @@
 the client's check of a server's declaration reply, the server's check of a declaration and its refusal line, and
 efs-mgmt's status probe meeting a reply of another size (same protocol number, another build)."""
 import pathlib, subprocess, sys, tempfile
+from sanitize_env import cflags  # a sanitized libefs.a needs the flags here too
 
 root = pathlib.Path(__file__).resolve().parent.parent
 proto = (root / 'src/common/protocol.c').read_text()
@@ -81,7 +82,7 @@ int main(void)
 with tempfile.TemporaryDirectory(prefix='efs-k507-mixed-') as d:
     d = pathlib.Path(d)
     (d / 't.c').write_text(code)
-    subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wno-unused-function', f'-I{root}/include', str(d / 't.c'), '-o',
+    subprocess.run(['cc', *cflags(), '-std=gnu11', '-Wall', '-Wno-unused-function', f'-I{root}/include', str(d / 't.c'), '-o',
                     str(d / 't')], check=True, timeout=120)
     p = subprocess.run([str(d / 't')], capture_output=True, text=True, timeout=60)
     sys.stdout.write(p.stdout + p.stderr)

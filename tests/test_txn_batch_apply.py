@@ -35,6 +35,7 @@ and why any other exact value is not taken (its late copy puts the old value bac
 EFS_MSG_RAFT_MKFS case: a PREPARE whose sender has closed is not dispatched.
 """
 from sanitize_env import libefs  # K416: the libefs.a this harness links
+from sanitize_env import cflags  # a sanitized libefs.a needs the flags here too
 from pathlib import Path
 import os, shlex, subprocess, tempfile
 import csrc
@@ -1052,7 +1053,7 @@ int main(void)
 with tempfile.TemporaryDirectory(prefix='efs-txn-batch-apply-') as d:
     for name, text in (('t', code), ('replay', replay), ('receive', receive)):
         p = Path(d)/(name + '.c'); p.write_text(text)
-        subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-Wall', '-Wextra', '-Werror',
+        subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + cflags() + ['-std=gnu11', '-Wall', '-Wextra', '-Werror',
                        '-I' + str(root/'include'), '-I' + str(root/'tests'), str(p), libefs(),
                        '-pthread', '-lm', '-ldl', '-o', str(p.with_suffix(''))], check=True)
         subprocess.run([str(p.with_suffix(''))], check=True)
