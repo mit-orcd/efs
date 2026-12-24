@@ -71,6 +71,13 @@ try:
     synced = call(lambda: fsync(w.path / 'f'))
     after = call(lambda: read('f'))
     print(f'read before fsync: {first}\nfsync: {synced}\nread after fsync: {after}')
+    # Member 3 back, all three running: its fragment was never stored, so one copy is left and nothing can rebuild.
+    c.start(3, join=1)
+    c.wait_members([1, 2, 3], 3)
+    time.sleep(15)
+    print(f'all members up, fragments stored: {sorted(int(p.name.split(".")[1]) for p in fragments() - before)}')
+    print(f'all members up, fsync: {call(lambda: fsync(w.path / "f"))}')
+    print(f'all members up, read: {call(lambda: read("f"))}')
     w.close()
     for line in (c.dir / 'w.log').read_text(errors='replace').splitlines():
         if any(x in line for x in ('fsync', 'degraded', 'proof', 'proven', 'need 2')):
