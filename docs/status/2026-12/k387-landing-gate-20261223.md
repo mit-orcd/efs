@@ -263,3 +263,15 @@ of both sanitizer lists, `test-long`, member cells, the two-copy rounds. K497 is
 - Both fail alone on `469b57ff91` and on `c3bfd47ee0`: the harness does not compile, `implicit declaration of function
   'LL_REPLACED'`. **The pair's own red, not this join's.**
 
+## Final head: `932b1a2465` (`claude/final-join-pair` `cfae126f87` merged, Dec 23)
+
+`src` and `include` are those of `56113a5b2c`: patch-id `03835d211f` over `devel` `fc7ac42ce`, both heads. One conflict,
+`sanitizer_run.py`: the lists hold 176 (asan) and 168 (tsan), 16 over the pair's 160 and 152. On the Mac, the tests that
+slice `ll_run.c`: `k226_record_lock_release`, `k398_fsync_fence`, `k410_setattr_busy`, `k518_lock_window`,
+`posix_sparse_seek_boundary`, `read_refs_window`, `k171_progress` PASS; `k398_reformat` (needs a store) and
+`k414_boot_bound` (needs FUSE) on Linux. Restart-cell driver: `scripts/evidence/k387/landing/rt3arm.sh`.
+
+Member cells on fstor007, source of `56113a5b2c` (tree `96e31b7518`): `cell_frozen.py` rc 0 (106,428 ops, 0 errors, longest
+`fsync()` 5.6 s), `cell_killed.py` rc 0 (60,160 ops, 0 errors), `test_k109_stalled_member_unmount.py` rc 0; no member
+marked down.
+
