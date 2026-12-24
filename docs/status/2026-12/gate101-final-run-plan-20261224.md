@@ -324,7 +324,7 @@ hold's activity** (alone becomes shared and back; tried by the tech lead on fcst
 4. After the cut: a tracker hold that only widens, or a gate flag. A suggestion for the tracker's owner, not ours to
    change.
 
-**Tried (14:2x, fcstor005, this page's session, same activity as its hold):** `checkout.sh` exited 0 with the tracker's
+**Tried (14:19, fcstor005, this page's session, same activity as its hold):** `checkout.sh` exited 0 with the tracker's
 200 reply and did **not** print `checkout: already held by this session`; that line is for a 409, which did not happen.
 No part's log can show either, because `common.sh:163` sends the reply to `/dev/null`. 7b today went own checkout first:
 its session (`local_2134454c`) reports its own `checkout.sh` granted on fcstor003 (18:45 tracker time, performance,
