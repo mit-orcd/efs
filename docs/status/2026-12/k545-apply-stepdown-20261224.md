@@ -191,7 +191,7 @@ Builds rc 0: `d16b30fb4a`, base `03dab82519`, and **a join with an old K507** (`
 
 ## The group-hold hook
 
-`EFS_FAULT_GROUP_APPLY_FILE` (K136, K149, K329 cells) answered `EFS_ERR_IO` for a member that only lags. With K545 that is a failed store: the member refuses every read and gives up its lead. The hook now answers `EFS_ERR_BUSY` (`c20fc254ad`). `EFS_FAULT_TXN_APPLY_FILE` stands for refused persistence and still answers `IO`.
+`EFS_FAULT_GROUP_APPLY_FILE` (K136, K149, K329 cells) answered `EFS_ERR_IO` for a member that only lags. With K545 that is a failed store: the member refuses every read and gives up its lead. The hook now defers the entry with `EFS_ERR_BUSY` before anything runs. A first form (`c20fc254ad`) set `BUSY` where the dispatch's result is read, which for most commands is a verdict: the member skipped the entry, and the K136 cell found its replicas differing. `EFS_FAULT_TXN_APPLY_FILE` stands for refused persistence and still answers `IO`.
 
 ## The command the log line names
 

@@ -4383,6 +4383,10 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         if (gate && access(gate,F_OK)==0) return EFS_ERR_BUSY;
     }
     host_fault_leader_apply_hold(g);
+    /* This member's apply of the group lags, its store is sound: defer the entry here, before anything runs.
+     * Not IO, which K545 takes for a failed store; and not through the dispatch below, where BUSY is a verdict. */
+    if (host_fault_group_held(g->group))
+        return EFS_ERR_BUSY;
 #endif
     if (raft_obs_on())
         a0 = now_us_();
@@ -4406,8 +4410,6 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         fprintf(stderr,"txn-fault: refused persistence index=%llu tag=%u group=%u\n",
                 (unsigned long long)index,cmd[0],g->group);
         rc=EFS_ERR_IO;
-    } else if (host_fault_group_held(g->group)) {
-        rc=EFS_ERR_BUSY; /* test-only: this member's apply of the group lags, the store is sound (K545 takes IO) */
     } else
 #endif
     rc = host_apply_dispatch(h, index, term, g->group, cmd, clen);
