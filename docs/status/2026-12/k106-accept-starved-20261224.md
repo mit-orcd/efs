@@ -154,8 +154,10 @@ untouched. The sanitizer lists run the whole entry, once each with the new test:
 ## The gate's judge and these runs
 
 The judge of parts 2 and 3 (`scripts/evidence/gate101/p3_judge.py`) names a state, never a build, and since Dec 24 it
-accepts K538 only: the current entry ran 60 times under each sanitizer at `05914b7589` and no K541 end came, so an early
-`EIO` is a plain red (the 10 K538 reds of those runs were all accepted by name, a red of another shape was refused). `head-19` meets every condition of
+accepts K538 only (in 60 runs under each sanitizer at `05914b7589` the 10 K538 reds were all accepted by name, a red of
+another shape was refused). K541's end was seen once in 34 read-bearing TSan runs on Dec 24; not accepted: an early `EIO`
+is a plain red. Read-bearing: test variants with one more log read before each starved dial; that run returned `EIO` at
+11.7 s after "giving up" at attempt 4 (kept store `c-4rpoloag` on fstor007). `head-19` meets every condition of
 K541 (three members refused through the call, "giving up" at attempt 4 just before, 7.9 s) and would now be such a red.
 Whether K480's change makes such runs more frequent is a question of counts; K480 is not in 1.0.1.
 

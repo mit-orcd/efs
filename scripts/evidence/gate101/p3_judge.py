@@ -27,7 +27,7 @@ def named(text):
     """(kind, lines to print) of the entry's red, or (None, []). K538: every member refused for the whole of every failed
     call, earlier fsync()ed files read back right (more than none), failed files nothing or the written bytes, every
     failed call but a tolerated open() back 30 s or more after the first refused connection. A call back earlier is a
-    plain red: that end (K541) was not seen in 60 runs under each sanitizer, so it is not accepted.
+    plain red: that end (K541) was seen once in 34 read-bearing TSan runs on Dec 24; not accepted.
     shortcut: the mount logs no progress for a file, so the clock starts at the first refusal; use the progress line
     when one exists."""
     rows = text.split('\n')
