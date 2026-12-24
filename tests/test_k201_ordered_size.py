@@ -108,7 +108,7 @@ struct report_held {efs_ino_t ino; uint32_t ci; int gone; int first;};
 struct unit_sent {efs_ino_t ino; uint32_t lo, hi; uint64_t version;};
 struct dcache_ent {efs_ino_t ino; uint8_t stop_told; uint64_t whole_seq, unheard; uint32_t ci, len, wend, stored_end, snapshots; int dirty, pin_held, stalled; void *writer; uint8_t *data;
  uint8_t room_noted;
- uint64_t object_delegation_grant, object_gen, object_seq, snap_seq, committed_object, committed_seq, given_up_seq; unsigned char taken_back; struct dcache_ent *next;
+ uint64_t object_delegation_grant, object_gen, object_seq, snap_seq, committed_object, committed_seq, given_up_seq; unsigned char taken_back, cut; struct dcache_ent *next;
  efs_node_id_t object_nodes[EFS_NUM_FRAGMENTS]; uint8_t object_cks[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
  uint32_t object_delta_off, object_delta_len, object_delta_base_n, object_publish_flags;
  uint64_t object_span_base_gen, object_delta_base_seq, object_publish_epoch;
@@ -174,6 +174,7 @@ static int dcache_keep_on_drop(const struct dcache_ent *e);
 static void (*g_drop_before)(void);
 static int no_memory;
 static void *cut_realloc(void *p,size_t n){return no_memory?NULL:realloc(p,n);}
+static void dcache_own_drop(struct dcache_ent *e);
 static void dcache_uncount_extra(efs_ino_t ino){(void)ino;}
 static int dcache_drop_held(efs_ino_t ino,uint32_t ci,int skip_dirty){ /* caller holds the slot lock */
  uint32_t s=dcache_slot(ino,ci);struct dcache_ent *head=&g_dcache.e[s],*prev=NULL;
@@ -181,6 +182,7 @@ static int dcache_drop_held(efs_ino_t ino,uint32_t ci,int skip_dirty){ /* caller
  for(struct dcache_ent *e=head;e;prev=e,e=e->next){
   if(e->ino!=ino||e->ci!=ci)continue;
   if(e->writer||e->stalled||(skip_dirty>=0&&e->snapshots)||(skip_dirty>0&&dcache_keep_on_drop(e)))break;
+  dcache_own_drop(e);
   if(prev){prev->next=e->next;free(e);}
   else if(e->next){struct dcache_ent *n=e->next;*e=*n;free(n);}
   else memset(e,0,sizeof(*e));
@@ -210,7 +212,8 @@ static struct dcache_ent *landed(efs_ino_t ino,uint32_t ci,uint32_t n){struct dc
 struct round {struct efs_chunk_rec c[8];uint64_t seq[8],cap[2];uint32_t n,nsent,nheld;struct efs_ino_size_rec ir[2];
  struct unit_sent sent[8];struct report_held *held;};
 static void begin(const char *name){what=name;dropped=0;marks=losses=resolved=putids=forgot=invalid=reopened=given_up=0;snapdrops=0;g_drop_before=NULL;
- for(uint32_t s=0;s<DCACHE_SLOTS;s++)for(struct dcache_ent *e=g_dcache.e[s].next,*n;e;e=n){n=e->next;free(e);}
+ for(uint32_t s=0;s<DCACHE_SLOTS;s++){dcache_own_drop(&g_dcache.e[s]); /* the slot head is inline */
+  for(struct dcache_ent *e=g_dcache.e[s].next,*n;e;e=n){n=e->next;dcache_own_drop(e);free(e);}}
  memset(g_dcache.e,0,sizeof(g_dcache.e));memset(g_dcache.pressure_slots,0,sizeof(g_dcache.pressure_slots));
  for(uint32_t b=0;b<UNIT_BUCKETS;b++){for(struct unit_ino *u=g_units[b],*n;u;u=n){n=u->next;free(u->span);free(u);}g_units[b]=NULL;}g_unit_dead=0;g_walk_before=g_walk_after=NULL;
  efs_client_published_cut(7,0);efs_client_published_cut(9,0);efs_client_append_closed(7);}
@@ -754,6 +757,7 @@ int main(void){
  CHECK(shared_take_back_chunk(7,3)==1&&!entry(7,3)&&putids==4&&!g_taken_back&&!efs_dcache_taken_back_pending(7,0,4));
  free(r.held);begin("end");
  if(failures){printf("K201 ordered size FAIL: %u checks\n",failures);return 1;}
+ begin("end"); /* the last case's entries and their records */
  puts("K201 ordered size PASS: no claim past an accepted byte that is neither stored nor published");return 0;
 }
 '''

@@ -122,13 +122,11 @@ base_program = ns['program']
 
 def program(source):
     text = base_program(source)
-    spans = 'o->ndelta = 1;\n    o->deltas[0].generation = 8; o->deltas[0].off = 4096; o->deltas[0].len = 4096;'
+    spans = 'o->ndelta = (uint16_t)row_spans;'
     assert text.count(spans) == 1
     text = text.replace(spans, 'o->ndelta = peer_span;') # efs_dcache_copy() takes the whole body only for a row without spans
-    extra = ''.join(fn(source, n) + '\n' for n in (
-        'rec_ticket', 'dcache_unpublished', 'dcache_image_current', 'dcache_range_covered', 'dcache_base_gen_of', 'dcache_object_of', 'dcache_flush_keep'))
-    a = source.index('\nint efs_dcache_copy(') + 1 # the read itself; fn() takes static functions only
-    extra += source[a:source.index('\n}', a) + 2] + '\n'
+    # dcache_unpublished, dcache_image_current, dcache_range_covered and efs_dcache_copy come with K485's read() cases
+    extra = ''.join(fn(source, n) + '\n' for n in ('rec_ticket', 'dcache_base_gen_of', 'dcache_object_of', 'dcache_flush_keep'))
     at = text.index('int main(')
     extra += '''static int current(const struct dcache_ent *e, uint64_t g) { /* the map names row g, no span */
     struct efs_chunk_entry m = {.generation = g};
