@@ -1537,7 +1537,8 @@ int kv_seg_iter_next(struct kv_seg_iter *it, const uint8_t **key, uint32_t *klen
         }
         kl = efs_load_le32(it->blk + it->off + 1);
         vl = efs_load_le32(it->blk + it->off + 5);
-        if (kl > it->blk_len - it->off - 9 || vl > it->blk_len - it->off - 9 - kl) {
+        if (!kl || kl > KV_LSM_KLEN_MAX || vl > KV_LSM_VLEN_MAX ||
+            kl > it->blk_len - it->off - 9 || vl > it->blk_len - it->off - 9 - kl) {
             seg_log_damage(it->s, it->bi);
             return EFS_ERR_PROTO;
         }

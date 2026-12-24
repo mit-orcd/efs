@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include "efs/kv.h"
+#include "efs/kv_key.h"
 #include "efs/kv_lsm.h"
 #include <pthread.h>
 #include <stddef.h>
@@ -52,7 +53,9 @@
 /* L0 admission. The file count is not the constraint (a read probes
  * every L0); 1 GiB of L0 is. The slot array grows to hold it. */
 #define KV_LSM_L0_BYTES     (1ull << 30)
-#define KV_LSM_KLEN_MAX     (64u * 1024u)
+/* The longest key any caller builds (kv_key.c). Scan callbacks copy keys into buffers of this size, so the
+ * writers, the block index and the iterator all refuse a longer one. */
+#define KV_LSM_KLEN_MAX     EFS_KV_KEY_MAX
 #define KV_LSM_VLEN_MAX     (16u * 1024u * 1024u)
 /* Enforced at append AND at replay: a record replay would refuse to read
  * must be impossible to commit, or a crash silently drops ACKed writes. */
