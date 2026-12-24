@@ -4,7 +4,8 @@
  * source holds what the member's full scan shows, so the two exports are equal and the import writes nothing.
  * Exit 1 while a point lookup differs after the import. The last figure is the same image installed into an
  * empty store, for comparison: that is what a rebuild of the member would do.
- * Not in the Makefile: red until K548 is fixed. From the root:
+ * Not in the Makefile: it shows the defect in the import. The proposed fix does not change the import, so this
+ * stays red under it; that fix's own red-before is a three-member cell (not run). From the root:
  *   echo 'int efs_log_timestamps_enabled(void){return 0;}' > /tmp/logstub.c
  *   cc -std=c99 -D_GNU_SOURCE -w -Iinclude -Isrc/common -Ideps/blake3 -I. -o /tmp/k548 tests/test_k548_resync.c \
  *     src/kv/*.c src/meta/*.c src/meta/meta_apply/*.c src/common/{common,publication,publication_ack,packed_segment,\

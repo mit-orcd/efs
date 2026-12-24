@@ -5,52 +5,69 @@ For [K548](../k/K548.md), bucket 1.0.2. Verdict: **defect shown** (FAIL) on the 
 its scan shows is resynced from an image of those rows; 0 rows are written and 300 lookups still differ. The same
 image installed into an empty store differs in 0. Source `6bff6dad0647`, read on the Mac; no host run. The
 product-damaged store was measured before on three members: 242 of 242 hidden rows left
-(`claude/k543-resync`, `k543-resync-20261224.md`, not merged).
+(`claude/k543-resync`, `k543-resync-20261224.md`, not merged). There a completed resync did remove the deleted rows
+that had come back; what stays is the hidden rows, and everything when a block stays unreadable. The unit shows
+the import's defect and exports with `efs_kv_group_export` (the server flushes and uses a view export); the design
+below leaves the import alone, so the unit stays red under it.
 
 ## What a resync does, by source
 
-| Step | Where (`src/server/raft_host.c`) | What goes wrong on a damaged store |
+| Step | Where (`src/server/raft_host.c`) | On a damaged store |
 | --- | --- | --- |
 | `efs-mgmt raft-resync` marks the group | 19725 | |
 | Flush, then export the group from the **local** store | 13344 (`host_snap_import_pass`) | a block that stays unreadable fails here; the request stays and the leader resends, without end |
-| Diff local image against the leader's, write the difference | `src/kv/kv_snap.c:778` (`imp_build`) | a row the scan shows but a point lookup misses is equal, so not written; the segment layout that hides it stays |
-| Failure | 5005 (`raft-snap: import failed ... cleared`), `kv_lsm.c:2706` (`kv-export: segment ...`) | repeated per attempt; `raft-status` shows `resync=1` and no reason |
+| Diff local image against the leader's, write the difference | `src/kv/kv_snap.c:778` (`imp_build`) | a hidden row is in the scan, equal, so not written; the segment layout that hides it stays |
+| Failure | 5005 (`import failed ... cleared`); `src/kv/kv_lsm.c:2706` (`kv-export: segment ...`, the kv lane's) | repeated per attempt; `raft-status` shows `resync=1` and no reason |
 
-The import itself leaves the store's **scan** equal to the leader's. What it cannot mend is how the store reads.
+The same request is made by the operator (19739), by recovery on a replica that missed a row (19785), by an
+import cut off or not installed (4724, 5012, 5047, 5055) and by the deferred form (raft.c:291). A lagging
+follower's ordinary snapshot takes the same diff; on a sound store that is right, and stays.
+
+## What exists today for a damaged member
+
+Since K498 an emptied store does not come back as the same member: the operator removes it and joins a **new**
+node with `--join-with-member-down`; the old member stays listed DOWN, its data fragments are not rebuilt and no
+command removes it (`tests/test_k498_lost_member.py`, K495). So the row's "safe today with an empty store
+directory" costs the member and redundancy. No tested way keeps the member.
+
+**Warning, by source, not run:** moving only `mdraft/kv` aside today is unsafe. `load_applied` (9595) then takes
+the index from the `applied.N` file, and the replica would skip the log up to it over an empty store.
 
 ## Design
 
-**1. Replace: rebuild the member on an empty store.** One new operator action, `efs-mgmt raft-resync --rebuild`
-on a follower (a leader is stopped or steps down first; an import is dropped on a leader):
+**1. Rebuild in place.** `efs-mgmt raft-resync --rebuild` on a follower (a leader is stopped first):
 
-1. open a new, empty engine `mdraft/kv.new`; write both groups' import marks (`\xff\xffimpt`) into it and sync;
-2. swap it in for `mdraft/kv`, keeping the old directory as `mdraft/kv.damaged` (never deleted by the server);
-3. restart the replicas. The marks already mean "store partly at an image": they neither apply nor campaign,
-   ask for a resync, and the existing import writes every row, the local image being empty.
+1. open a new engine `mdraft/kv.new`, write both groups' import marks (`\xff\xffimpt`) into it and sync;
+2. remove `applied.0` and `applied.2`, swap the engine in for `mdraft/kv`, keep the old one as `mdraft/kv.damaged`
+   (the server never deletes it);
+3. restart the replicas: the marks mean "store partly at an image", so they neither apply nor campaign, ask for a
+   resync, and the existing import writes every row, the local image being empty.
 
-The raft log and vote files (`mdraft/log`) are not touched. All groups of the member are rebuilt together, since
-one engine holds them; meanwhile the cluster runs on the other two, so it is refused unless both are healthy.
-No `src/kv` change. Node-local rows to recreate: the apply cursors (`\xff\xffraft`, raft_host.c:4279) and the
-import marks; a grep of `raft_host.c` shows no other, **not traced further**. Not traced either: whether attach
-accepts an empty engine beside an old log without replaying it before the marks are read.
+Kept, unlike today's way: the member's identity (`identity.bin`, `boot.bin`), its vote and log (`mdraft/log`) and
+its data fragments. All its groups are rebuilt together (one engine), so it is refused unless the other two
+members are healthy. No `src/kv` change. Order of 2 matters: a crash between must leave either the old store whole
+or the new one with its marks; that is a test case below.
 
-**Not chosen:** writing every incoming row (the hiding segments stay); merging overlapping segments after the
-import (K543 page's idea: `src/kv`, and no help for an unreadable block).
+By source, startup with an empty engine goes on: a missing membership row is skipped
+(`host_membership_reconcile`, 11177), the cursor's absence with no `applied.N` gives index 0, and the marks are
+read at attach (10926) before the pump starts. **Not proven:** that nothing else at startup needs a row from the
+engine, or another node-local row (a grep of `raft_host.c` shows the cursors at 4279 and the marks only).
 
-**Should plain `raft-resync` do this too?** Yes, if the rebuild cell passes: then one path, and no merge into a
-store that is already suspect. The price is a full copy, and that the member loses its old rows before the new
-ones arrive. A lagging follower that only needs a snapshot keeps today's diff.
+**Not chosen:** writing every incoming row into the old store (it deletes nothing the store wrongly shows, and by
+source the hiding segments stay); merging overlapping segments after the import (`src/kv`, and no help for an
+unreadable block).
 
-**2. Say why, once.** The first failed export or import of a resync logs one line with the group, the segment and
-rc and what to do (`rebuild`); repeats are counted, not printed. `raft-status` shows `resync_rc=` beside `resync=`
-(a reply field: the protocol number goes up, no compatibility).
+**Plain `raft-resync`** should use the same path once the cell passes, for the operator's and recovery's requests;
+the price is a full copy of the engine's groups.
 
-**3. Tested way to rebuild (the gate for this item).** A three-member cell, private stores: the planted copy, then
-the rebuild, then every key compared by point lookup and by scan against a sound member (`resync.sh` does the
-comparison); again with the block unreadable; again with the member killed between steps 1 and 3; and the refusal
-when a second member is down. The unit's last line covers only the import into an empty store.
+**2. Say why, once.** The host logs one line at the first failed export or import of a request, with group, rc and
+"use --rebuild"; `raft-status` shows `resync_rc=` beside `resync=` (a reply field: protocol number up).
+
+**3. Tested way to rebuild (the gate).** A three-member cell on private stores (NOTRUN, needs a host): the planted
+copy, rebuild, then every key by point lookup and by scan against a sound member (`resync.sh` compares); again with
+the block unreadable; again with the member killed between steps 1 and 3; the refusal with a second member down.
+Red-before: the same cell with plain `raft-resync`.
 
 ## Upgrade from 1.0 or 1.0.1
 
-A fresh cluster (AGENTS.md). The store format does not change; the status reply does. Until this is built, the
-safe way back stays as the row says: stop the member and bring it in again with an empty store directory.
+A fresh cluster (AGENTS.md). The store format does not change; the status reply does.
