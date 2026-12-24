@@ -46,7 +46,7 @@ parts finish.
 | 4 | `scripts/evidence/gate101/p4.sh` | POSIX suites, three members, TCP (`qualify.py`, Q3T) | fcstor003 | 79 (estimate) |
 | 5 | `scripts/evidence/gate101/p5.sh` | POSIX suites over RDMA (Q3R) | fstor007 | 78 (estimate) |
 | 6a | `scripts/evidence/gate101/p6a.sh` | SIT row `k22-leader-admission`, 3 repetitions | fcstor005 | about 2 (from the proof) |
-| 6b | `scripts/evidence/gate101/p6b.sh` | SIT row `k22-snapshot-import-1gib` (four snapshots past a stopped member, with `EFS_RAFT_DBG`) | fcstor004 | 107 (measured on 73b3bbaf1ece, FAILED at teardown; see below) |
+| 6b | `scripts/evidence/gate101/p6b.sh` | SIT row `k22-snapshot-import-1gib` (four snapshots past a stopped member, with `EFS_RAFT_DBG`) | fcstor004 | 106 (measured on 73b3bbaf1ece, FAILED at teardown; see below) |
 | 6c | `scripts/evidence/gate101/p6c.sh` | frozen member cell K106, 30 runs | fcstor003 | 18 (measured on 73b3bbaf1ece, passed) |
 | 6d | `scripts/evidence/gate101/p6d.sh` | K109 stalled-member clean unmount, four forms | fcstor006 | 2 (measured on 73b3bbaf1ece, passed) |
 | 6e | `scripts/evidence/gate101/p6e.sh` | killed member cell K111, 3 and 5 members, 60 rounds each | fcstor004 | 5 (measured on 73b3bbaf1ece, passed) |
