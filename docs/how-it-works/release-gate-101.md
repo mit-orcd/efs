@@ -122,11 +122,12 @@ At most two lines may stay NOTRUN; any other NOTRUN fails the part. A NOTRUN is 
 
 | command | part | what is missing | last green |
 |---|---|---|---|
-| `tests/test_cluster_stop.py` | 1 | `EFS_CLUSTER_SCRIPTS` directory absent (no `~/git/cluster`) on node9901, fstor007 and fcstor003-006; no green run found in devel's status pages | none found |
+| `tests/test_cluster_stop.py` | 1 | the cluster scripts (`EFS_CLUSTER_SCRIPTS`, `~/git/cluster`) on every allowed host; it uses stand-ins only and is run on the coordinator's Mac, again on the release head | Mac, devel `1856fe2cf2`, cluster scripts `5d96864`, Dec 24, both Pythons |
 | `tsan_tsd_destructor` (TSan entry) | 3 | gcc 11.5 does not show the case ([K343](../status/k/K343.md)); no host allowed until Jan 10 has a toolchain that does | amd, devel `49b127718951` (K343 settled Dec 11, 2026; its amd row: gcc 15.2.0, libtsan2 16); the commit of the amd run itself is not written on the K343 page |
 
 The gate report writes `TSan 175 passed, 1 NOTRUN by the committed list`, never `176 of 176`. Part 3's acceptance of that one entry is in `p3.sh` (another session's change).
 
 `rdma_memcheck` is not on this list: it runs as the eleventh item of part 1c under the private valgrind 3.28.0 in `$HOME/.local/valgrind-3.28.0` (PATH and CPATH for that command only). A missing directory fails the item.
 
-`test_fault_gate_list.py` and `test_qualify_rdma_live.py` are not NOTRUN. Both print PASS. Two of their words were read as NOTRUN marks by `scripts/make_test_summary.sh`, and both were reworded (the qualify PASS line, and the U1 excluded reason in `tests/test_make_test_recipe.py`); the runner test has a red and a green case for the rule.
+`test_fault_gate_list.py` and `test_qualify_rdma_live.py` are not NOTRUN. Both print PASS. Two of their words were read as NOTRUN marks by `scripts/make_test_summary.sh`, and both were reworded (the qualify PASS line, and the U1 excluded reason in `tests/test_make_test_recipe.py`); the runner test has a red and a green case for the rule. `test_qualify_rdma_live.py` runs without
+hardware on every host (a stand-in runner checks which transport the driver picks); it has no hardware arm. The driver itself runs over RDMA in part 5.
