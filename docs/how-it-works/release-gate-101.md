@@ -113,3 +113,16 @@ With `GATE_RELEASE` set to the release head, `scripts/evidence/gate101/common.sh
 ## The RESULT line: TRIAL or release
 
 Without `GATE_RELEASE`, every part's RESULT line ends with `TRIAL, rows not checked`, so a gate reader cannot count it as a release result. With `GATE_RELEASE` set, the part's COMMIT must be the same commit as `GATE_RELEASE`, or the part does not start (`no part started`); the part 7 row check then runs, and a row not ready stops the part before it starts. `GATE_DRY=<file>` writes the run script to that file and starts nothing; it still sends the source to the shared repository first (the send step runs before the dry stop).
+
+## NOTRUN allowed in the 1.0.1 gate (committed before the final run)
+
+At most four commands may stay NOTRUN; any other NOTRUN fails the part. For each: what is missing, on which hosts, and the last green run.
+
+| command | missing on node9901 | missing on fstor007 | on fcstor003-006 | last green (commit, host) |
+|---|---|---|---|---|
+| `tests/test_cluster_stop.py` | `EFS_CLUSTER_SCRIPTS` directory absent (no `~/git/cluster`) | absent | absent on all four | none found in devel's status pages; NOTRUN on every recorded gate (K38 Nov 3, K387 Dec 23) |
+| `tests/test_rdma_memcheck.py` | `valgrind/memcheck.h` (valgrind-devel); valgrind binary present | present binary, header absent | binary present, header absent | PASS Oct 31, devel `909a07d71`, fstor007, with a user-prefix valgrind 3.28.0 in `$HOME/.local/valgrind-3.28.0` (`docs/status/2026-10/orcd-memcheck-20261031.md`); needs `CPATH` to that include directory |
+
+The fix for `rdma_memcheck` is an install of the same user-prefix valgrind on the host that runs it: a package or a user-space build the owner must approve. Until it is done the line stays NOTRUN on the list above.
+
+`test_fault_gate_list.py` and `test_qualify_rdma_live.py` are not NOTRUN. Both print PASS. Two of their words were read as NOTRUN marks by `scripts/make_test_summary.sh`, and both were reworded (the qualify PASS line, and the U1 excluded reason in `tests/test_make_test_recipe.py`); the runner test has a red and a green case for the rule.
