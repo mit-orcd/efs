@@ -17,7 +17,7 @@ on the Mac; no host run.
 | with grant 0 (delegation.c:166) | **nothing**: accepted unless someone holds exclusive rights |
 | SETATTR 2476 | session; no grant in flight (`unbarred`) or the sender's barrier; no open, no uid |
 | UTIMENS 2545 | the same (attr.c:561) |
-| XATTR 2503 | the request id only; no session check seen |
+| XATTR 2503 | the request id only; session checked by the proposer, not at apply |
 | TRUNCATE 2606 (append.c:525) | session; SHARED phase or the sender's barrier; compares what was seen |
 | APPEND_ATOMIC 3275, CATCHUP 3289 | session |
 | APPEND_COMPLETE_ATOMIC 5429 | the reservation's owner |
@@ -101,6 +101,18 @@ still reach the server after the CLOSE and get -36. Its bytes were discarded at 
 
 **Not proven:** publishers that are not the FUSE client; a mount run of the cases (close() failing with a member
 down, then recovery); a refusal count of 0 over the suites (NOTRUN, no host).
+
+## Condition 2: `ACTIVATE_LANE` without a session, and `XATTR`
+
+- **`ACTIVATE_LANE`, 25-byte form (accepted, `raft_host.c` 2668-2672): not a way in.** It sets one bit of a file's
+  `active_lanes` (which lanes `stat()` collects), only if the file's `content_epoch` still matches; it changes no
+  byte, size or attribute, and the publication that would use the lane is what the rule checks. A member proposes it
+  (forms at 31118 and 33599 add the session when there is one). The comment at 2666 says unchecked forms are
+  refused; this one is not.
+- **`XATTR`: a way in for the attribute.** The proposing member checks the sender's session (`host_sess_gate`);
+  the apply checks the operation identity only, never an open, a grant or an owner. Red in
+  `tests/test_k547_grant.c` (B's `setxattr` on A's 0600 file, rc 0). It belongs to the by-path step, with
+  `chmod`, `utimens` and `truncate`.
 
 ## Upgrade from 1.0 or 1.0.1
 

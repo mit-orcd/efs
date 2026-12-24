@@ -1,8 +1,8 @@
-/* K547 red unit: a member applies a write, and a chmod, from a session that has no open of the file.
+/* K547 red unit: a member applies a write, a chmod and a setxattr from a session that has no open of the file.
  * A owns f (0600). B's create carries f's number, as through a damaged leader; a sound member finds it live,
  * gives B another one and puts B's open there. B then publishes to f (ticketed and fresh, as every REPORT
- * record) and chmods it, and both are applied. The calls are those of apply_activate_lane_cmd(),
- * apply_report_publish_cmd() and apply_setattr_cmd(). Exit 1 while they apply.
+ * record) chmods it and sets an xattr, and all are applied. The calls are those of apply_activate_lane_cmd(),
+ * apply_report_publish_cmd() apply_setattr_cmd() and apply_xattr_cmd(). Exit 1 while they apply.
  * Not in the Makefile: red until K547 is fixed. libefs.a does not build on a Mac (log_ts.c), so, from the root:
  *   echo 'int efs_log_timestamps_enabled(void){return 0;}' > /tmp/logstub.c
  *   cc -std=c99 -D_GNU_SOURCE -w -Iinclude -Isrc/common -Ideps/blake3 -I. -o /tmp/k547 tests/test_k547_grant.c \
@@ -89,7 +89,13 @@ int main(void)
     assert(efs_meta_apply_get_inode(kv, ino, &row) == EFS_OK);
     printf("B's chmod 0666 of f (0600): rc %d, mode %o\n", rc, row.mode & 07777);
     applied += rc == EFS_OK;
+    struct efs_opid_req q = {.id = sender, .ack = 0};
+    q.id.seq = 6;
+    rc = efs_meta_apply_xattr_op(kv, ino, T0 + 11, EFS_XATTR_SET, 0, (const uint8_t *)"user.k547", 9,
+                                 (const uint8_t *)"B", 1, &q);
+    printf("B's setxattr on f: rc %d\n", rc);
+    applied += rc == EFS_OK;
     efs_kv_mem_free(kv);
-    printf(applied ? "FAIL: %d of 3 changes applied without rights\n" : "PASS%.0d\n", applied);
+    printf(applied ? "FAIL: %d of 4 changes applied without rights\n" : "PASS%.0d\n", applied);
     return applied != 0;
 }
