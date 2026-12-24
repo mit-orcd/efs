@@ -89,7 +89,8 @@ struct efs_raft {
     uint64_t peer_starved_until[EFS_RAFT_MAX_PEERS]; /* K106: ticks until which the peer said its listener cannot accept */
     int pressure;              /* host: state machine at its watermark */
     int listener_starved;      /* host (K106): the member's listener cannot take a connection: it refuses a TimeoutNow */
-    int apply_failed; /* the last apply returned EIO */
+    int apply_failed;
+    uint64_t apply_try_tick; /* the last apply returned EIO */
     uint64_t pressure_ticks;   /* consecutive low-capacity leader ticks */
     uint64_t campaigns_held, capacity_stepdowns, capacity_log_tick;
     unsigned last_commit_bits; /* W145: quorum that made the last leader commit */
@@ -680,8 +681,15 @@ static int apply_committed(struct efs_raft *r)
             }
             maybe_leave(r);
         } else if (r->apply && clen > 0) {
+            /* K545/K507: a failed apply is retried once per election timeout; heartbeats call here far more often. */
+            if (r->apply_failed && r->ticks - r->apply_try_tick < (uint64_t)r->election_ticks) {
+                free(cmd);
+                return EFS_ERR_IO;
+            }
+            r->apply_try_tick = r->ticks;
             rc = r->apply(r->app, idx, term, cmd, clen);
-            if ((rc == EFS_ERR_IO) != r->apply_failed) {
+            /* only a success ends it: another refusal of the same entry is not "works again" */
+            if (r->apply_failed ? rc == EFS_OK : rc == EFS_ERR_IO) {
                 __atomic_store_n(&r->apply_failed, rc == EFS_ERR_IO, __ATOMIC_RELEASE);
                 efs_telemetry_log(0, "raft: group=%u apply %s at index=%llu\n", r->group,
                         r->apply_failed ? "fails with an I/O error; this member does not lead until it works" : "works again",
