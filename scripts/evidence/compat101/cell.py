@@ -1329,6 +1329,11 @@ def cell_refuse(cell, srv, cli):
     check(all(g[0] not in (0, None) and not g[2] for g in got), 'every attempt failed and nothing is mounted')
     changes('control, 20 s without a mount:', s0, s1)
     check(changes('the %.0f s of the ten attempts:' % secs, s1, s2) == 0, 'the refused mounts changed no file outside log/')
+    check(all('Could not discover cluster from any bootstrap node' in g[1] for g in got), 'every attempt says it could not discover the cluster')
+    if cli == NEW:
+        said = 'declaration: refused the server at %s: ' % ap(0)
+        check(all(said in g[1] and 'upgrade the servers' in g[1] for g in got),
+              'every attempt names the server it refused and says to upgrade the servers')
     n = loglines(cell, at)
     check(n.get('s1', 0) > 0, 'the server asked (s1) logged the refusal of the declaration: %s' % n)
     st1 = state(srv)
@@ -1385,6 +1390,9 @@ def cell_joiner(cell):
     check(rc not in (0, None) and not up_ and 'refused protocol' in out,
           'a mount STARTED while the 1.0 member is up fails and names the refusal: exit code %s, mounted %s' % (rc, up_))
     print('----- what it printed\n%s-----' % out[-3000:], flush=True)
+    check(bool(re.search(r'node %s refused protocol \d+' % re.escape(ap(2)), out) and
+               re.search(r'Cluster does not support client protocol \d+: upgrade the daemons before this client', out)),
+          'the mount names the old server and says to upgrade the daemons')
     if up_:
         umount(NEW, 'joiner')
     umount(NEW)
@@ -1393,15 +1401,38 @@ def cell_joiner(cell):
 
 
 def cell_alone(cell):
-    """Control for joiner: what a 1.0 member writes when it starts with no peer; then what status says with it beside two."""
+    """What an operator sees with one server still on 1.0: what it writes alone, status with it beside two new ones,
+    status with it down, and a new mount given its address."""
     s0 = stores(cell)
     check(server(OLD, cell, 2) == 0, '[%s] s3 starts alone' % OLD)
     time.sleep(30)
     changes('30 s alone:', s0, stores(cell), (2,))
     check(all([server(NEW, cell, i) == 0 for i in (0, 1)]), '[%s] s1 and s2 start beside it' % NEW)
+    reason = 'declaration: refused the server at %s: ' % ap(2)
+
+    def judged(when, more):
+        t = time.time()
+        while True:
+            out = status(NEW)
+            want = [bool(re.search(r'node 3: %s +DOWN' % re.escape(ap(2)), out)), 'Cluster state: DEGRADED' in out] + [x in out for x in more]
+            if all(want) or time.time() - t > 90:
+                break
+            time.sleep(5)
+        print('----- efs-mgmt status of the new build, %s\n%s-----' % (when, out), flush=True)
+        check(all(want), 'status, %s: node 3 DOWN, cluster DEGRADED%s: %s' % (when, ''.join(', "%s"' % x for x in more), want))
+
     time.sleep(30)
-    print('----- efs-mgmt status of the new build\n%s-----' % status(NEW), flush=True)
-    stop_server(OLD, cell, 2), stop_server(NEW, cell, 0), stop_server(NEW, cell, 1)
+    judged('the old server up', [reason, 'upgrade the servers'])
+    m = '%s/oldaddr2' % MNT
+    os.makedirs(m, exist_ok=True)
+    rc, out = sh(NEW, './efs-fuse', ap(2), m, '-f', timeout=90)
+    print('----- a new mount given the old server\'s address, exit %d\n%s-----' % (rc, out[-3000:]), flush=True)
+    check(rc != 0 and not os.path.ismount(m) and reason in out and 'upgrade the servers' in out and
+          'Could not discover cluster from any bootstrap node' in out,
+          'a mount given the old server\'s address fails and says it refused %s' % ap(2))
+    check(stop_server(OLD, cell, 2) == 0, '[%s] s3 stops' % OLD)
+    judged('the old server stopped', [])
+    stop_server(NEW, cell, 0), stop_server(NEW, cell, 1)
 
 
 def cell_dnew(cell):
@@ -1428,7 +1459,7 @@ if AGENT:
     sys.exit()
 assert HOSTS or step != 'kill9', 'kill9 is for servers on three hosts; on one host use mkill'
 if HOSTS:
-    assert step in ('populate', 'copy', 'dnew', 'kill9', 'refuse', 'joiner', 'redcheck'), '%s runs on one host only' % step
+    assert step in ('populate', 'copy', 'dnew', 'kill9', 'refuse', 'joiner', 'alone', 'redcheck'), '%s runs on one host only' % step
     for i in range(3):
         h, t = reply(send(i, 'hello'), 120)
         assert (h, t) == (HOSTS[i], TRANSPORT), 'agent %d is %s %s' % (i, h, t)
