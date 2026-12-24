@@ -20,7 +20,9 @@ sub("efs_client_pull_chunks_range(job->ino,", "(efs_client_pull_chunks_range)(jo
 a = s.index("static void read_ahead_group(")
 b = s.index("\n}\n", a) + 3
 body = s[a:b]
-body, n = re.subn(r"\n(\s+)(free\(job\);|return;)\n", lambda m: f"\n{m[1]}MC(0);\n{m[1]}{m[2]}\n", body)
+# one statement each: several arms have these exits as an unbraced if body
+body, n = re.subn(r"\n(\s+)(free\(job\);|return;)\n",
+                  lambda m: f"\n{m[1]}{'return (void)MC(0);' if m[2] == 'return;' else 'MC(0), free(job);'}\n", body)
 assert n == 2, n
 s = s[:a] + body + s[b:]
 last = list(re.finditer(r'^#include .*\n', s, re.M))[-1].end()
