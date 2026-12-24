@@ -106,9 +106,27 @@ Measured: 33.95 s (page `docs/status/2026-12/mount-close-exit-evidence-20261224.
 
 The group has no leader. Calls fail after the client's 30 s, as they do today, `raft-status` shows no leader and each member's log says why. A cause that goes away heals by the retry. `io_failed` does not go away: the members need a restart after the drive is repaired. A single-member group is left as it is.
 
+## Which states stop the whole member
+
+| state | member-wide | why |
+|---|---|---|
+| apply returns `EIO` (any group) | yes | the store, which both groups share, failed |
+| damaged stored row (`damaged_row`); K507's halt (`host_store_damaged` sets it) | yes | the store holds something it cannot read |
+| K549's halt at start | yes, **required of it**: it has to end in `host_store_damaged` | same |
+| group halted for an entry it cannot apply (`UNSUPPORTED`, `TXN_FULL`, `TXN_VALUE`) | no, that group only | the entry is at fault, not the store: nothing was written, the other group's rows are whole. The halted group's reads are already refused (`read_proof_host_gate`), so it gives no verdict either |
+
+## Callers while every member has failed
+
+Every read start answers `EFS_ERR_NOT_PRIMARY` with no hint, the answer a client already gets during an election; it retries at its existing pace until its 30 s budget and returns `EIO`. By source only: the all-members cell has to show the end and the retry rate.
+
+A first successful apply turns reads back on (`test_k545_apply_retry_paced` checks both edges; the line `apply works again` is printed there).
+
+## A leader that cannot apply for `ENOMEM`
+
+`ENOMEM` does not set the flag. The only exit is the old one: `low_capacity` steps the leader down once `commit - applied` reaches 3/4 of `max_unapplied` (393,216 entries at the default), which takes heavy write load. At light load it keeps leading for as long as the `ENOMEM` lasts: a read of that group needs `applied` to reach the proven index and a write needs its result, so calls on the group end at the client's budget. By source, not changed here; counting `ENOMEM` like `EIO` is one condition in `apply_committed`.
+
 ## Not covered
 
-- Only `EFS_ERR_IO` counts. `host_apply` passes `EFS_ERR_NOMEM` up the same way; a lasting one would leave the leader in place.
 - The fault build's `host_apply` returns `EFS_ERR_IO` on purpose (a held group, `EFS_FAULT_TXN_APPLY_FILE`): with this change a leader in such a cell steps down and the member refuses reads. Those cells need a run.
 - Owed before a landing form, on hosts when the gate leaves them: `test_raft` under both sanitizers, the slice tests that need `libefs.a` (7 cannot run on the Mac, before and after), the member cells on both trees, a mounted case showing calls resume after the damaged leader gives up, and the all-members case.
 - The count of refused REPORT records in `raft-status`: not done.

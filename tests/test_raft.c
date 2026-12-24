@@ -1870,9 +1870,11 @@ static void test_k545_apply_retry_paced(void)
     (void)efs_raft_propose(n.r[lead],&cmd,1,&index);
     tick_all(&n,400);
     CHECK(app[sick].eio_tries>=3 && app[sick].eio_tries<=400/20+1,"k545 one apply retry per election timeout");
+    CHECK(efs_raft_apply_failed(n.r[sick]),"k545 reads are refused while the apply fails");
     app[sick].apply_eio=0;
     tick_all(&n,40);
     CHECK(efs_raft_applied(n.r[sick])>=index,"k545 the member applies again within a timeout");
+    CHECK(!efs_raft_apply_failed(n.r[sick]),"k545 reads are back on after the first good apply");
     for(int i=0;i<3;i++){efs_raft_free(n.r[i]);efs_raft_mem_free(store[i]);}
 }
 
