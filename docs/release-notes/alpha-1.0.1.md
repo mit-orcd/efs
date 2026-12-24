@@ -213,8 +213,9 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
   *When:* a server restarts and the mounts take all its connections before the other servers reach it. A server at its limit
   keeps no place for the others. *You see:* calls wait, and `fsync()` can return `EIO` after about 30 s; seen in 1 of 20 runs
   (two calls; the restarted server was out of reach for 29 s). The next `close()` and `fsync()` returned 0. No lost data was
-  seen, but this test cannot prove it. 1.0 has the same limit; whether it waits the same way was not tested. *Do:* write the
-  data again and call `fsync()` (not tested); keep the number of busy mounts well below 64.
+  seen, but this test cannot prove it. 1.0 has the same limit; whether it waits the same way was not tested. At
+  the default limit of 4,096 it was not seen in 20 runs with 12 mounts. A mount holds up to 64 connections to a server, so
+  about 64 busy mounts could reach that limit (calculated, not run). *Do:* write the data again and call `fsync()` (not tested).
 - **A full server is called `DOWN`** ([K519](../status/k/K519.md)). *When:* it has no free connection. *You see:* `efs-mgmt status` shows it `DOWN`,
   A new mount says it is at its connection limit or restarting. *Do:* check the server is running before you replace it.
 - **A slow drive fills connections** ([K516](../status/k/K516.md)). *When:* one server's drive is slow and many mounts write (12 in the test).
