@@ -1,10 +1,10 @@
 # K546: a row missing from a member's own store is not proof of deletion (design and red unit, Dec 24 2026)
 
-For 1.0.2. Nothing here lands before the 1.0.1 cut. Source: devel `03dab82519`. Row: [K546](../k/K546.md).
+For 1.0.2. Nothing here lands before the 1.0.1 cut. Source: devel `abc35f46b7`. Row: [K546](../k/K546.md).
 
 ## Source
 
-`server_raft_host_inode_reaped` (`src/server/raft_host.c`) sets `dead = 1` when, after a ReadIndex, **this member's** store has no inode row, no pending intent, and a version above 0 for the row's key. The version key is raised when a transaction writes the row (`res_cb` and `txn_resolve_acc`, `src/meta/txn.c`) and when a row is deleted (`meta_ver_mark_item`). So a live file created or renamed through a transaction has one; if its inode row alone is hidden on this member, the answer is `dead`. A file whose row no transaction wrote has version 0 and is kept. ReadIndex proves the replica is up to date, not that its store can show what it applied.
+`server_raft_host_inode_reaped` (`src/server/raft_host.c`) sets `dead = 1` when, after a ReadIndex, **this member's** store has no inode row, no pending intent, and a version above 0 for the row's key. The version key is raised when a transaction writes the row (`res_cb` and `txn_resolve_acc`, `src/meta/txn.c`) and when a row is deleted (`meta_ver_mark_item`). A create whose inode is on another shard than the directory puts the inode row through a transaction (`host_create_txn_prepare`, an exclusive `EFS_TXN_PUT`), and `res_cb` writes its version key at commit. So such a live file has one; if its inode row alone is hidden on this member, the answer is `dead`. A file whose row no transaction wrote has version 0 and is kept. ReadIndex proves the replica is up to date, not that its store can show what it applied.
 
 Callers:
 
@@ -17,7 +17,7 @@ How a row gets hidden without an error: [K543](../k/K543.md) and [K507](../k/K50
 
 ## Red unit
 
-`tests/test_k546_hidden_row.py`, commit `1801e0353c`: the real function over stubs of one member's store (row absent, version 1, no intent). Red on devel: `dead = 1`. Run: `python3 tests/test_k546_hidden_row.py`. By source, not run on a cluster: no store was damaged to produce the state.
+`tests/test_k546_hidden_row.py`, commit `dd513468f6`: the real function over stubs of one member's store (row absent, version 1, no intent) and of another voter's answer. Red on devel: with the row present on the other voter it still says `dead = 1`. The control (absent everywhere, `dead = 1`) passes. Run: `python3 tests/test_k546_hidden_row.py`. By source, not run on a cluster: no store was damaged to produce the state.
 
 ## What it should answer
 
