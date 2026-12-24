@@ -88,6 +88,8 @@ Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix
     sorted by shape on one host; the new rule names each allowed shape by its lines and shows it on 1.0, before parts 2 and 3 run on the release head. Until then a red of this entry fails the part.
   - Owed before the 40 start: the exact lines as a build without trace prints them. Without them this red is not a named one.
 - `k171_progress` under AddressSanitizer was the test's fault (it needed two writers to meet by chance); repaired on devel since wave 1877.
+- Part 1 meets `test_k211_turn_content.py` red every time (wave 1954). `p1_judge.py` fails on any red today; it may let exactly this command pass, with exactly
+  K388's assertion lines in its log, and the RESULT names it. Any other red, or this one with other lines, fails the part.
 - A red of `tests/test_put_retry_budget.py` without an assert line and with a run time near 5 s is its harness's limit (a whole run takes about 4 s on the Mac): run it alone again. The limit is not raised; a shorter sweep is 1.2.
 - `tests/test_posix_phase_trace.py` failed once in a parallel run on the Mac and the failing line was not kept; it then passed 27 of 27 there and 3 of 3 on fcstor006. If it shows again, keep the line and open a row.
 - With `GATE_RELEASE` set, no part starts while a row of `scripts/evidence/gate101/part7-rows.tsv` names a commit that is not in the release head.
