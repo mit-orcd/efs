@@ -80,13 +80,13 @@ trial's commit with devel for the part's script and for `src` and `include`. All
 
 | Part | Script's last commit | Last whole trial | Script | `src` | Proven |
 |---|---|---|---|---|---|
-| 1 | `7e681ac507` | `da5cbf7075` failed | same | same | no: whole trial owed on the joined head |
+| 1 | `7e681ac507` | `0effc12e35` passed: 1,244 passed, 1 known red (K388), 22 NOTRUN, all covered | same | same | yes |
 | 1b | `9f4ead0934` | `a2d01b4681` passed | changed: hook and tree checks added | same | no: the new checks have not run |
 | 1c | `66955dbe42` | `8c6a4f812d` passed, with a script not yet on devel | changed | same | after that script lands |
 | 2 | `346aad6111` | `781232bcd4` passed, 183 of 183 | changed: a judge for a red list added | same | list yes; the judge ran only on made-up logs |
 | 3 | `346aad6111` | `ed97284255` passed, 175 and 1 NOTRUN by the committed list | changed: one argument of the judge | same | yes but for that argument |
-| 4 | `6024ec6464` | none; `--small` only (`09a1a81c85`) | changed | changed | no |
-| 5 | `6024ec6464` | none; `--small` only (`09a1a81c85`) | changed | changed | no |
+| 4 | `6024ec6464` | none; `5a0d77ece3` was refused at the preflight, see below | changed | same | no |
+| 5 | `6024ec6464` | none; `5a0d77ece3` was refused at the preflight, see below | changed | same | no |
 | 6a | `03f523a532` | none; `--small` only (`73b3bbaf1e`) | changed | changed | no |
 | 6b | `03f523a532` | `73b3bbaf1e` failed at the unmount | changed | changed | no |
 | 6c | `03f523a532` | `54558163aa` passed, 30 of 30 | same | same | yes |
@@ -97,6 +97,19 @@ trial's commit with devel for the part's script and for `src` and `include`. All
 | 8b | `3493db9c56` | `9802662a07` passed over TCP | same | same | TCP yes |
 | 9 | `5dfd8b8b58` | `b2532dce33` passed, 9 of 9 | changed | changed | no: older source |
 | 10a | `73b9e656da` | `74e7813844` failed, 39 of 41; the two passed when run alone | changed | same | no: no whole pass |
+
+The harness `tests/k33_daemons.py` belongs to every part's script. It changed with `0effc12e35` (a test cluster keeps its
+ports from the pick on; `node_id()` waits for its line). Only part 1's trial above ran with it; the final run is the first
+for every part not repeated. A red at a cluster start, a port or a node id with the new harness: look there first.
+
+### Parts 4 and 5
+
+- `qualify.py` refuses every gate at its preflight without `tests/faults/efsd`; the scripts did not build it, and
+  `--small` (the identity gate alone) never asks. Built since `347f49a2fb`. The suites run on the plain tree; only
+  ao-readdir and soak start the fault server. One `BINARY` line each shows id and hooks.
+- Never both on one host: each takes the matrix's fixed ports, from 18940 (members), 18900 (private clusters) and
+  19820 (soak). Other sessions keep off these on their hosts.
+- The soak step is the matrix's 15-minute rehearsal (`soak_hours` 0.25), not the 4-hour soak.
 
 ## Part 6b: result on 73b3bbaf1ece (FAILED at teardown)
 
@@ -112,7 +125,7 @@ Results per check, as the test printed them:
 - 894 files read back byte-exact through node 3
 - `PASS`
 
-The rc 1 is the teardown only: `UNMOUNT FAILED` on the test's FUSE mount, with `fusermount3 -u` failing while a process was in the mount (`du -s --apparent-size` on the store directory). That process was a probe started from a shell on the Mac around 19:12 (it had timed out on the Mac side), and it was gone by 20:04, when the mount was no longer in `/proc/mounts`. This is the likely cause; the run is counted as failed, not as passed.
+The rc 1 is the teardown only: `UNMOUNT FAILED` on the test's FUSE mount, with `fusermount3 -u` failing while a process was in the mount (`du -s --apparent-size` on the store directory). That process was a probe started from a shell on the Mac around 19:12 (it had timed out on the Mac side), and it was gone by 20:04, when the mount was no longer in `/proc/mounts`. The kept log names it as the only user of the mount: `users: pid 2109568: du -s --apparent-size /data1/10/gp6b-73b3bb-181532`. The run is counted as failed, not as passed.
 
 Snapshot size reached: the test records snapshot indexes, not bytes. Last indexes at 6193 s: group 0 at 19666197 and group 2 at 19831787, against node 3's frozen match at 145683 and 147297. The leader logs were 7.1 to 7.3 GB, with `EFS_RAFT_DBG=1` set by the test (two text lines per applied create).
 
