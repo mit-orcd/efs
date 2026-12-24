@@ -1,7 +1,7 @@
 # K531: what would let a full stream drain (for 1.2; by reading, nothing built or run)
 
 The starting point is [the loss tries' page](k531-loss-tries-20261224.md). Its reading that the head of the full stream
-is the chunk's old recorded image is **inferred**. Rules named below: [K225](../k/K225.md) (a ticket's verdict stays
+is the chunk's old recorded image was inferred there and has since been seen in one stuck round (its last section): stored, referenced, not done. Rules named below: [K225](../k/K225.md) (a ticket's verdict stays
 readable until the chunk that waits for it has read it), [K237](../k/K237.md) (the chunks of one multi-chunk `write()`
 publish together), K14 (a staged multi-chunk publication may still publish its objects).
 
