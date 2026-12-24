@@ -76,7 +76,7 @@ T=\$HOME/orcd/scratch/efs/$c-$run
   done
 ) > $D/log.txt 2>&1
 rc=\$?
-echo "COUNT p$name: steps asked $(tr '|' '\\n' <<<"$steps" | grep -c .), passed \$(grep -c '^STEP .* PASS\$' $D/log.txt)" >> $D/log.txt
+echo "COUNT p$name: steps asked $(tr '|' '\n' <<<"$steps" | grep -c .), passed \$(grep -c 'STEP .* PASS\$' $D/log.txt)" >> $D/log.txt
 case \$rc in 0) result passed 0;; 3) result "NOTRUN no built 1.0 tree at $old" 3;; *) result failed \$rc;; esac
 EOF2
 "$O" "$mnt" "screen -dmS $run bash $D/run.sh"
