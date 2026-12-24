@@ -1,10 +1,12 @@
 # K508: the branch where the body stays is dead code
 
-Item: K508 (`docs/status/k/K508.md`), 1.2. **No unit written; proposal below.** By source at devel `69dbe9f934`; nothing
+Item: K508 (`docs/status/k/K508.md`), 1.2. **No unit written and nothing removed: for the lead to decide.** As proposed
+below, K508's owed 1.2 line stays open until W1 is decided. By source at devel `69dbe9f934`; nothing
 was run on a mount.
 
 `dcache_give_up_at_stop()` keeps the body only when `efs_writer_state_owned(e->writer)` is true. In a mount it is never
-true, because `e->writer` is never set. The three functions that set it are reached only as follows:
+true, because `e->writer` is never set. It is assigned a state in three functions (`write.c:8056`, `:8119`, `:9223`),
+reached only as follows:
 
 | Sets `e->writer` | Reached from | Caller in `src` of that |
 |---|---|---|
