@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,6 +22,9 @@ static unsigned g_bytes = PART;
 #define NERR 256
 
 static volatile int g_stop;
+/* K473_CHECK (killed_member.py): SIGUSR1 = a member is gone, SIGUSR2 = all serve again; every read is checked. */
+static volatile sig_atomic_t g_gone, g_gone_gen;
+static void on_gone(int sig) { g_gone = sig == SIGUSR1; if (g_gone) g_gone_gen++; }
 static uint64_t g_writes;          /* completed writer overwrites */
 static volatile uint64_t g_last;   /* the counter of the last pwrite() that returned in full */
 static uint64_t g_writer_err[NERR];
@@ -33,7 +37,8 @@ struct reader {
     long long first_err_after_writes; /* -1 if none */
     long long first_err_at_ms;
     double first_err_at_s;
-    double max_read_s;
+    double max_read_s, max_gone_s;
+    uint64_t gone_reads, gone_errs, mixed, old, bad;
 };
 
 static double now_s(void) {
@@ -88,11 +93,42 @@ static void *reader_main(void *arg) {
     if (fd < 0) { fprintf(stderr, "reader open %s: %s\n", rd->path, strerror(errno)); return NULL; }
     static __thread unsigned char buf[MAX_PART];
     rd->first_err_after_writes = -1;
+    int check = getenv("K473_CHECK") != NULL;
     while (!g_stop) {
+        uint64_t done = g_last; /* a read() must not return less than the last pwrite() that had returned */
+        int gone = g_gone, gen = g_gone_gen;
         double began = now_s();
         ssize_t n = pread(fd, buf, g_bytes, 0);
         int err = errno;
         double took = now_s() - began;
+        gone |= g_gone || gen != g_gone_gen; /* under way or started while the member was gone */
+        if (gone) { rd->gone_reads++; if (took > rd->max_gone_s) rd->max_gone_s = took; }
+        if (check && n != (ssize_t)g_bytes) {
+            if (gone) rd->gone_errs++;
+            if (rd->errs + rd->short_reads < 20)
+                fprintf(stderr, "failed read at_s=%.1f gone=%d rc=%zd errno=%d len=%u ms=%.0f\n",
+                        began - g_t0, gone, n, n < 0 ? err : 0, g_bytes, took * 1e3);
+        } else if (check) {
+            uint64_t v, w, last = g_last + 1; /* + 1: the pwrite() still under way */
+            memcpy(&v, buf, 8);
+            /* every word, mixed or not, must be from the last returned pwrite() before the read, or a later one */
+            for (unsigned o = 0; o < g_bytes; o += 8) {
+                memcpy(&w, buf + o, 8);
+                if (w >= done && w <= last) continue;
+                if (rd->bad++ < 10) fprintf(stderr, "bad at_s=%.1f gone=%d off=%u got=%llu done=%llu last=%llu\n",
+                                            began - g_t0, gone, o, (unsigned long long)w, (unsigned long long)done, (unsigned long long)last);
+                break;
+            }
+            unsigned k = 8;
+            for (; k < g_bytes; k += 8) { memcpy(&w, buf + k, 8); if (w != v) break; }
+            if (k < g_bytes) {
+                if (rd->mixed++ < 10) fprintf(stderr, "mixed at_s=%.1f gone=%d off=%u first=%llu there=%llu\n",
+                                              began - g_t0, gone, k, (unsigned long long)v, (unsigned long long)w);
+            } else if (v < done) {
+                if (rd->old++ < 10) fprintf(stderr, "old at_s=%.1f gone=%d got=%llu done=%llu\n",
+                                            began - g_t0, gone, (unsigned long long)v, (unsigned long long)done);
+            }
+        }
         if (took > rd->max_read_s) rd->max_read_s = took;
         errno = err;
         rd->reads++;
@@ -234,6 +270,9 @@ int main(int argc, char **argv) {
     struct reader *rd = calloc(nr, sizeof *rd);
     pthread_t *th = calloc(nr + 3, sizeof *th);
     for (int i = 0; i < nr; i++) rd[i].path = argv[3 + i];
+    struct sigaction sa = { .sa_handler = on_gone, .sa_flags = SA_RESTART };
+    sigaction(SIGUSR1, &sa, NULL);
+    sigaction(SIGUSR2, &sa, NULL);
     g_t0 = now_s();
     pthread_create(&th[0], NULL, writer_main, argv[2]);
     for (int i = 0; i < nr; i++) pthread_create(&th[1 + i], NULL, reader_main, &rd[i]);
@@ -258,7 +297,10 @@ int main(int argc, char **argv) {
             printf("%s\"%d\":%llu", f ? "" : ",", e, (unsigned long long)r->errno_hist[e]);
             f = 0;
         }
-        printf("},\"first_error_after_writes\":%lld,\"first_error_at_s\":%.3f,\"max_read_ms\":%.1f}",
+        printf("},\"gone_reads\":%llu,\"gone_failed\":%llu,\"max_gone_ms\":%.1f,\"mixed\":%llu,\"old\":%llu,\"bad\":%llu",
+               (unsigned long long)r->gone_reads, (unsigned long long)r->gone_errs, r->max_gone_s * 1e3,
+               (unsigned long long)r->mixed, (unsigned long long)r->old, (unsigned long long)r->bad);
+        printf(",\"first_error_after_writes\":%lld,\"first_error_at_s\":%.3f,\"max_read_ms\":%.1f}",
                r->first_err_after_writes, r->first_err_at_s, r->max_read_s * 1e3);
     }
     printf("]}\n");
