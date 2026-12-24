@@ -12,6 +12,68 @@ def mk(root, name, log, result):
         open(os.path.join(d, 'result.txt'), 'w').write(result)
     return d
 
+C = 'abc123def456'
+
+def part(root, name, status, rc, log='', files={}, commit=C):
+    """A run directory with the RESULT line common.sh writes."""
+    d = mk(root, f'{name}-{len(os.listdir(root))}', f'gate101 {name} tests commit {commit} (10:00) host h store /s\n' + log,
+           f'RESULT {name} {commit} {status} (rc {rc}, 10:31) log /home/x/{name}\n')
+    for f, text in files.items():
+        open(os.path.join(d, f), 'w').write(text)
+    return c.collect_one(d)
+
+def real_lines(root):
+    assert c.PARTS[:3] == ['p1', 'p1b', 'p1c'] and {'p6a', 'p6e', 'p7a', 'p7e', 'p10c'} <= set(c.PARTS)
+    for name in c.PARTS:
+        for status, rc, want in (('passed', 0, 'passed'), ('passed TRIAL, rows not checked', 0, 'passed'),
+                                 ('failed', 1, 'failed'), ('NOTRUN lines NOTRUN: see log.txt', 3, 'NOTRUN')):
+            r = part(root, name, status, rc)
+            assert (r['part'], r['status']) == (name, want), (name, status, r)
+        cut = c.collect_one(mk(root, f'{name}-cut', '', f'RESULT {name} {C} passed (rc 0, 10:'))
+        assert cut['status'] == 'failed', cut
+        # a line with no "(rc N" (compat101's and takeover.sh's old form) is never a pass
+        old = c.collect_one(mk(root, f'{name}-old', '', f'RESULT {name} {C} passed (10:31) log /x\n'))
+        assert old['status'] == 'failed', old
+    r = part(root, 'p3', 'passed allowed: tsan_tsd_destructor NOTRUN (gcc 11.5 does not show the case)', 0)
+    assert r['status'] == 'passed', r
+    r = part(root, 'p7e', 'NOTRUN needs the VM, asked of Mike (K508)', 3)
+    assert r['status'] == 'NOTRUN', r
+    for letter in 'abcde':   # one part 7 letter missing
+        rows = [part(root, 'p7' + x, 'passed', 0) for x in 'abcde' if x != letter]
+        gone = [x['part'] for x in c.with_missing(rows, c.PARTS) if x['part'].startswith('p7') and x['status'] == 'failed']
+        assert gone == ['p7' + letter], (letter, gone)
+    assert [x['part'] for x in c.with_missing([part(root, 'p1', 'passed', 0)], c.PARTS) if x['part'] == 'p1b'] == ['p1b']
+
+    # part 1's NOTRUN cover
+    one, two, lst = 'python3 tests/test_one.py --arm', 'python3 tests/test_two.py', 'python3 tests/test_cluster_stop.py'
+    assert 'tests/test_cluster_stop.py' in c.listed(), c.listed()
+    def judge(cmds, status, b=None, cc=None, count=None, bc=C):
+        log = ''.join(f'COUNT p1-notrun: {x}\n' for x in cmds)
+        rows = [part(root, 'p1', status.format(len(cmds) if count is None else count), 0, log)]
+        if b:
+            rows.append(part(root, 'p1b', 'passed', 0, files={'p1b-lines.txt': b}, commit=bc))
+        if cc:
+            rows.append(part(root, 'p1c', 'passed', 0, files={'p1c-summary.txt': cc}))
+        return c.cover(rows)[0]
+    form = 'passed, {} NOTRUN to be covered'
+    k388 = 'passed, 900 passed, 1 known red K388, {} NOTRUN to be covered'
+    bl = 'PASS 07 fault python3 tests/test_one.py --arm (exit 0, 3 s)\n'
+    cl = 'plain-0 PASS python3 tests/test_two.py | \n'
+    for f in (form, k388):
+        r = judge([one, two, lst], f, b=bl, cc=cl)
+        assert r['status'] == 'passed' and 'all 3 covered' in r['why'], r
+    assert judge([two], form, cc=cl)['status'] == 'passed'          # covered by p1c
+    assert judge([lst], form)['status'] == 'passed'                 # on the committed list
+    r = judge([one, two], form, cc=cl)                              # covered nowhere
+    assert r['status'] == 'failed' and 'test_one' in r['why'] and 'test_two' not in r['why'], r
+    assert judge([two], form, b=bl)['status'] == 'failed'           # p1c missing
+    assert judge([two], form, cc=cl.replace('PASS', 'NOTRUN'))['status'] == 'failed'
+    assert judge([one], form, b=bl, bc='0' * 12)['status'] == 'failed'   # p1b of another commit
+    assert judge([two], form, cc=cl, count=2)['status'] == 'failed'      # a line short
+    assert judge([two], 'passed', cc=cl)['status'] == 'failed'      # a plain "passed" beside NOTRUN lines disagrees
+    r = judge([], k388)
+    assert r['status'] == 'passed' and 'K388' in r['why'], r
+
 def run():
     root = tempfile.mkdtemp(prefix='collect-')
     head = 'gate101 p1 tests commit abc123def456 (10:00) host node9901 store /data1/10/x\n'
@@ -41,11 +103,10 @@ def run():
     t = c.table(rows)
     assert t.count('\n') == len(rows) + 1, t
     assert c.main([]) == 2
-    full = c.with_missing([got['ok']], ['p1', 'p9'])
-    assert [r['part'] for r in c.with_missing([dict(got['ok'], part='p7a')], ['p7a', 'p7b'])][1:] == ['p7b'], 'p7a alone must not satisfy p7b'
-    miss = [r for r in full if r['part'] == 'p9']
-    assert miss and miss[0]['status'] == 'failed' and miss[0]['why'] == 'no result for this part', full
+    miss = [r for r in c.with_missing([got['ok']], ['p1', 'p9']) if r['part'] == 'p9']
+    assert miss and miss[0]['status'] == 'failed' and miss[0]['why'] == 'no result for this part', miss
     assert c.group_status([got['ok']]) == {'p1': 'passed'}
+    real_lines(root)
     print('SELF-CHECK PASS: passed, NOTRUN, failed, trial, and three cut-off or missing results (read as failed)')
     return 0
 
