@@ -49,7 +49,7 @@ parts finish.
 | 6b | `scripts/evidence/gate101/p6b.sh` | SIT row `k22-snapshot-import-1gib` (four snapshots past a stopped member, with `EFS_RAFT_DBG`) | fcstor004 | 106 (measured on 73b3bbaf1ece, FAILED at teardown; see below) |
 | 6c | `scripts/evidence/gate101/p6c.sh` | frozen member cell K106, 30 runs | fcstor003 | 18 (measured on 73b3bbaf1ece, passed) |
 | 6d | `scripts/evidence/gate101/p6d.sh` | K109 stalled-member clean unmount, four forms | fcstor006 | 2 (measured on 73b3bbaf1ece, passed) |
-| 6e | `scripts/evidence/gate101/p6e.sh` | killed member cell K111, 3 and 5 members, 60 rounds each | fcstor004 | 5 (measured on 73b3bbaf1ece, passed) |
+| 6e | `scripts/evidence/gate101/p6e.sh` | killed member cell K111, 3 and 5 members, 60 rounds each | fcstor004 | 5 (measured on 73b3bbaf1ece: both verdicts PASS; NOTRUN by the reached count: 3 members 60 of 60, 5 members 56 of 60) |
 | 7 | `scripts/evidence/gate101/p7.sh` | one cell per row of the 1.0.1 list | fcstor004 | see the table below |
 
 The rows of part 7 are in `scripts/evidence/gate101/part7-rows.tsv` (one line per row: status, where, command, red before, minutes, reason).
