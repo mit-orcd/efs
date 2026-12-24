@@ -81,7 +81,7 @@ static int run(int superseded)
  reset();real_commit=1;g_ledger.n=0;g_ledger.head=0;
  slot.ino=INO;slot.ci=CI;slot.len=LEN;slot.data=calloc(1,LEN);slot.have_base=1;slot.base_gen=OLD_BASE;
  patch_and_put(SPAN_OFF,'X');
- uint64_t first=slot.object_gen,seq1=send(&r1);
+ uint64_t first=slot.object_gen,seq1=send_report(&r1);
  assert(r1.delta_len&&r1.base_gen==OLD_BASE);
  pub_obj=first; /* a copy was applied; its answer is lost */
  if(superseded)patch_and_put(200,'Y');
@@ -93,7 +93,7 @@ static int run(int superseded)
         nput?put_img[SPAN_OFF]:'-',nput?put_img[200]:'-',LISTED(&slot));
  red|=nput&&put_img[SPAN_OFF]=='X';
  if(superseded&&!nput){ /* nothing stored yet: object 2's own REPORT goes next, on the old base, and is refused */
-  uint64_t seq2=send(&r2);assert(r2.base_gen==OLD_BASE);
+  uint64_t seq2=send_report(&r2);assert(r2.base_gen==OLD_BASE);
   assert(stale(&r2,seq2)==EFS_OK);
   printf("  STALE for object 2: stored=%u byte at X='%c' at Y='%c'\n",nput,
          nput?put_img[SPAN_OFF]:'-',nput?put_img[200]:'-');
@@ -110,7 +110,7 @@ static int answered(int y)
  reset();real_commit=1;g_ledger.n=0;g_ledger.head=0;
  slot.ino=INO;slot.ci=CI;slot.len=LEN;slot.data=calloc(1,LEN);slot.have_base=1;slot.base_gen=OLD_BASE;
  patch_and_put(SPAN_OFF,'X');
- uint64_t seq1=send(&r1);
+ uint64_t seq1=send_report(&r1);
  if(y==1)assert(dcache_patch(INO,CI,200,b,4)==0);
  if(y==2)patch_and_put(200,'Y');
  (void)dcache_note_committed(INO,CI,r1.delta_len?r1.base_gen:r1.chunk_generation,r1.chunk_generation,seq1);
@@ -118,7 +118,7 @@ static int answered(int y)
  if(y){
   if(y==1){uint64_t s=dcache_seq_next(&slot);slot.dirty=0;
    assert(dcache_put_now(INO,CI,slot.data,LEN,OLD_BASE,s,204,200,4,NULL)==EFS_OK);}
-  uint64_t seq2=send(&r2);
+  uint64_t seq2=send_report(&r2);
   assert(stale(&r2,seq2)==EFS_OK); /* B wrote over X */
   red=nput&&put_img[SPAN_OFF]=='X';
   printf("; STALE for the next record: stored=%u byte at X='%c'",nput,nput?put_img[SPAN_OFF]:'-');
@@ -135,13 +135,13 @@ static int partial(int y)
  reset();real_commit=1;g_ledger.n=0;g_ledger.head=0;
  slot.ino=INO;slot.ci=CI;slot.len=LEN;slot.data=calloc(1,LEN);slot.have_base=1;slot.base_gen=OLD_BASE;
  patch_and_put(SPAN_OFF,'X');
- uint64_t seq1=send(&r1);
+ uint64_t seq1=send_report(&r1);
  if(y)patch_and_put(200,'Y');
  row.ndelta=1;row.deltas[0].off=r1.delta_off;row.deltas[0].len=r1.delta_len;row.deltas[0].generation=r1.chunk_generation;
  assert(stale(&r1,seq1)==EFS_OK&&!nput); /* found in the row: committed, nothing replayed */
  printf("refused in part, y=%d: own ranges=%u",y,LISTED(&slot));
  if(y){
-  uint64_t seq2=send(&r2);
+  uint64_t seq2=send_report(&r2);
   row.ndelta=0; /* B wrote over X */
   assert(stale(&r2,seq2)==EFS_OK);
   red=nput&&put_img[SPAN_OFF]=='X';
