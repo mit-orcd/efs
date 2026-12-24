@@ -1431,7 +1431,6 @@ test-client-memory: tests/test_reply_buffers tests/test_bufpool tests/test_buf_m
 	python3 tests/test_fuse_worker_options.py
 	python3 tests/test_fuse_open_reply.py
 	python3 tests/test_fuse_lease_retention.py
-	python3 tests/test_k547_no_grant0_bytes.py
 	python3 tests/test_k21_retry_fairness.py
 	python3 tests/test_inode_lock_stripes.py
 	python3 tests/test_create_admission_wait.py

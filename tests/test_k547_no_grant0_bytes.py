@@ -4,7 +4,7 @@ close() removes. Can bytes that would publish with grant 0 outlive that close? E
 production bodies where they can be sliced. It is green on devel; a change that breaks a case reopens the question.
 
 A. A shared-mode write() (grant 0) publishes before it returns, or discards what it staged (failed close() cases).
-B. An exclusive holder's bytes keep their grant after the last close when its drain did not give the rights back.
+B. An exclusive holder's entry, with its grant, outlives the last close while nothing gave the rights back.
 C. No shared mapping, so no mmap() writeback: by source (a mount's ENODEV is test_k274's)."""
 from pathlib import Path
 import os, shlex, subprocess, sys, tempfile
@@ -61,6 +61,9 @@ int main(void)
     append_given_up = 1;
     assert(shared_write_finish(7, &app, 0, CS, CS, 0, &unknown) < 0 && takes == 3);
     assert(took_first == 3 && took_end == 4);
+    /* no reservation was kept: nothing was staged (an append stages only after its reservation), nothing to discard */
+    append_given_up = 0;
+    assert(shared_write_finish(7, &app, 0, CS, -EIO, 0, &unknown) < 0 && takes == 3);
     puts("K547 A: a shared write() leaves nothing for a later publication PASS");
     return 0;
 }
@@ -120,6 +123,12 @@ with tempfile.TemporaryDirectory(prefix='efs-k547-') as d:
                         '-Wl,--gc-sections' if sys.platform.startswith('linux') else '-Wl,-dead_strip',
                         '-ffunction-sections', '-fdata-sections', '-o', exe], check=True)
         subprocess.run([*wrap(), exe], check=True, timeout=15)
+
+# A, O_APPEND: staging follows a successful reservation, and a sent reservation always has its owed entry.
+append = (root / 'src/client/efs_fuse/append.c').read_text()
+assert 'rc = append_reserve_offset(ino, size, &offset, stage);\n    if (rc == 0) {\n        efs_client_append_stage_commit(' in write
+assert write.count('efs_client_append_stage_commit(') == 1
+assert 'if (!o || append_owed_locked(ino, 1)) abort();' in append, 'append_hold() may now return NULL'
 
 # C
 client = ''.join(p.read_text() for p in sorted((root / 'src/client').rglob('*.c')))

@@ -17,7 +17,7 @@ on the Mac; no host run.
 | with grant 0 (delegation.c:166) | **nothing**: accepted unless someone holds exclusive rights |
 | SETATTR 2476 | session; no grant in flight (`unbarred`) or the sender's barrier; no open, no uid |
 | UTIMENS 2545 | the same (attr.c:561) |
-| XATTR 2503 | the request id only; session checked by the proposer, not at apply |
+| XATTR 2503 | the request id only; session checked by the proposer and again at apply; no open or owner |
 | TRUNCATE 2606 (append.c:525) | session; SHARED phase or the sender's barrier; compares what was seen |
 | APPEND_ATOMIC 3275, CATCHUP 3289 | session |
 | APPEND_COMPLETE_ATOMIC 5429 | the reservation's owner |
@@ -87,10 +87,16 @@ RELEASE. `tests/test_k547_no_grant0_bytes.py` (green on devel; a change that bre
 
 | Case | Why there is none | Unit |
 | --- | --- | --- |
-| Bytes kept after a failed `close()` | Those are exclusive-mode bytes: they carry their grant, and the holder keeps it when its drain fails. A shared-mode failure discards what the call staged (O_APPEND too) | A, B |
-| Release order | A grant-0 publication ends inside its `write()`; exclusive holders drain with their grant before they give it back | A, B |
+| Bytes kept after a failed `close()` | A shared-mode failure discards what the call staged (O_APPEND too: it stages only after a reservation, which it then holds and gives back). Exclusive-mode bytes carry their grant, not 0 (next paragraph) | A; B |
+| Release order | A grant-0 publication ends inside its `write()`; exclusive holders drain with their grant before they give it back | A |
 | `mmap` writeback | No shared mapping: every open and create is `direct_io`, `DIRECT_IO_ALLOW_MMAP` is not requested (libfuse 3.18.3 does not set it by default, `fuse_lowlevel.c` 2801-2817), `WRITEBACK_CACHE` is cleared | C (source only) |
 | Shared writer after its last CLOSE | As release order | A |
+
+**Exclusive bytes, by source, only partly shown:** unit B shows that the entry and its grant outlive the last
+close while nothing gave the rights back. It does not show that no path zeroes the grant with bytes left:
+`set_mode(f, 0, ...)` runs when the server's view names no owner (`delegation.c` 541 and 570). The server drops an
+owner on the mount's own surrender (after its drain), or by fence, recovery or reclaim, where the session or the
+file is gone. Not proven by a unit.
 
 The last close does send the lease CLOSE without asking whether bytes are unpublished (`release.c`, `open.c` 608);
 that is harmless as long as the table holds. My first answer on this page's history (hold the lease row,
@@ -109,10 +115,16 @@ down, then recovery); a refusal count of 0 over the suites (NOTRUN, no host).
   byte, size or attribute, and the publication that would use the lane is what the rule checks. A member proposes it
   (forms at 31118 and 33599 add the session when there is one). The comment at 2666 says unchecked forms are
   refused; this one is not.
-- **`XATTR`: a way in for the attribute.** The proposing member checks the sender's session (`host_sess_gate`);
-  the apply checks the operation identity only, never an open, a grant or an owner. Red in
+- **`XATTR`: a way in for the attribute.** The proposing member checks the sender's session (`host_sess_gate`) and
+  the apply checks it again through the operation probe (`efs_session_accept_floor`, `meta_apply/init.c` 274);
+  neither checks an open, a grant or an owner. Red in
   `tests/test_k547_grant.c` (B's `setxattr` on A's 0600 file, rc 0). It belongs to the by-path step, with
   `chmod`, `utimens` and `truncate`.
+
+**What B does with a sender-less request.** The session on a client REPORT is optional on the wire
+(`EFS_REPORT_F_SESSION`, `handler.c` about 1398), and without it the activation goes out in the 25-byte form
+(`raft_host.c` 31118 and 33599 add the session only when there is one). Under B a grant-0 record and an activation
+with no sender are refused. Not checked: that every FUSE and `efs-bench` REPORT sets the flag.
 
 ## Upgrade from 1.0 or 1.0.1 (condition 3)
 
@@ -120,7 +132,7 @@ A fresh cluster; no mixed builds. Both numbers are needed:
 
 | Who compares | Where | What it stops |
 | --- | --- | --- |
-| Member to member, client to member: exact `EFS_PROTOCOL_VERSION` (27) at CLIENT_HELLO, before any other frame | accept `src/server/handler.c` 283, `src/common/protocol.c` 963; dial `protocol.c` 871, used by `src/server/peer_pool.c` 319 | two builds talking to each other |
+| Member to member, client to member: exact `EFS_PROTOCOL_VERSION` (27) at CLIENT_HELLO, before any other frame | accept `src/server/handler.c` 283, `src/common/protocol.c` 963; dial `protocol.c` 871, used by `src/server/peer_pool.c` 319 (the only dialer in `src/server`) | two builds talking to each other |
 | Member to its own store: exact `IDENT_VERSION` (16) in `identity.bin` | `src/server/member_store.c` 122 ("another build wrote this store; format a new cluster"), at start (`efsd.c` 1740) | a new build replaying an old store's log under the new rule, and an old build on a new store |
 
 The protocol number is kept in no store, so a protocol bump alone leaves an upgraded binary free to start on old
