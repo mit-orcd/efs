@@ -88,3 +88,17 @@ Seven parts run at once, one host each:
 Part 7 (two hosts) and part 9 (four hosts, RDMA) start when the first hosts finish, on fcstor004, fcstor015 and node9901. K508's cell runs again on the release head, on the VM efs4, once it is up.
 
 Not done in this section: the scripts of parts 1 to 6 are not yet parameterized for commit, host and TMPDIR (their current forms take the host from the file), and no trial run of the short parts has happened on this head. Each part's script is still to be run once before the real gate.
+
+## Trials on devel 355ecfd277 (Dec 24, evening)
+
+| Part | Host | Form | Result | Wall time |
+|---|---|---|---|---|
+| 2 | fcstor004 | ASan, three entries (k171_progress, k106_accept_starved, k383_recovery_forward) | RESULT failed (rc 1): PASS k383, PASS k171, FAIL k106_accept_starved (write()/fsync() EIO, errno 5, at 5.1 s and 9.1 s, 30 s each); VERDICT FAIL, 3 run, 1 failed | about 4 min (141 s build, 85 s the run) |
+| 1 | node9901 | full | not started: held alone by another session | not measured |
+| 3 | node9900 | TSan, three entries | not started: held alone by another session | not measured |
+| 4 | fcstor003 | Q3T, one cell | not started: no allowed host free | not measured |
+| 5 | fstor007 | Q3R, one cell | not started: no allowed host free | not measured |
+| 6 | fcstor005 and fcstor003 | one SIT row and one K106 run | not started: no allowed host free | not measured |
+
+The k106_accept_starved failure under AddressSanitizer is not in the freeze page's list of known reds (only its ThreadSanitizer case is named). It is a finding to open a row for, not a script error.
+The part scripts 1 to 6 now take `COMMIT HOST [--small]`; each keeps its measured host as the default. The commit is 6024ec6464.
