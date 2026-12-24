@@ -14,9 +14,9 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K376](k/K376.md) | OPEN | no | D164 | Folded into K374's fix (fable): send 0 so the member stamps its own clock; red-before with a faked process clock, no host clock change; a plan line when its cases exist. |
 | [K377](k/K377.md) | OPEN | no | D164 | Before code: where the max rule came from (decision id or none) and where the member keeps when an explicit time was set; then in K374's fix, with the XFS comparison script. |
 | [K382](k/K382.md) | OPEN | no | D164 | Second-apply cells green on devel first; late-aborted-copy cell; commits 1-4 in the times change, each through ASan units and test_compare; the P sentence. |
-| [K387](k/K387.md) | OPEN | yes | D164 | Close the residual connection-cap cases with matched controls, dial/refusal attribution and rebuild/recovery coverage. |
+| [K387](k/K387.md) | FIXED | yes | D164 | Close the residual connection-cap cases with matched controls, dial/refusal attribution and rebuild/recovery coverage. |
 | [K395](k/K395.md) | OPEN | no | K-row Owed / review #3649 | Show the full member's connections in both shapes; red cell with control; then peer admission in efsd.c. K397 depends on this investigation. |
-| [K398](k/K398.md) | OPEN | yes | fable, Dec 23 | where the watermark lives, every writer of it, and whether each can bring it back lower (see Item); architecture.md corrected. |
+| [K398](k/K398.md) | FIXED | yes | fable, Dec 23 | where the watermark lives, every writer of it, and whether each can bring it back lower (see Item); architecture.md corrected. |
 | [K400](k/K400.md) | OPEN | no | D129 | a model case for several requests in flight per file, then the capability back on, with the price cells as the measure. |
 | [K401](k/K401.md) | OPEN | no | D158 (part A in 1.1) | part A in 1.1 (D157, D158), the rest in 1.2: the trigger by source (maybe_prefetch and the size test, beside K265's streak rule); a member-side count on a real cluster. |
 | [K403](k/K403.md) | FIXED | no | D164 | Fix the stuck write-back error and pass both failed mounted cases, refused-discard and put-fails. Close the once-per-description and path-map findings, including lost_note, REPORT-drop EIO, double counting and forced-unmount wend==0. |
@@ -146,12 +146,12 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K462](k/K462.md) | OPEN | no | fable, Dec 22 | new small files of one directory use one of 4 or 7 of 14 drives per member (1.1) |
 | [K463](k/K463.md) | OPEN | no | fable, Dec 22 | a bound for the metadata block cache of the whole store; alpha 1.5 (D192), measurement first |
 | [K464](k/K464.md) | OPEN | no | fable, Dec 22 | The unmount total also counts the chunks fsync() marks; red unit first. |
-| [K465](k/K465.md) | OPEN | no | fable, Dec 22 | A name lookup answered BUSY ends by time without progress, not after 16 tries; red unit first. |
+| [K465](k/K465.md) | FIXED | no | fable, Dec 22 | A name lookup answered BUSY ends by time without progress, not after 16 tries; red unit first. |
 | [K466](k/K466.md) | OPEN | unstated | fable, Dec 22 | RELEASE ends with EIO on slow drives; first show whether bytes are missing, by a read-back of known bytes. |
 | [K467](k/K467.md) | OPEN | no | fable, Dec 22 | A mode and owner change in one request is stored as two; make it one entry on the member. |
 | [K468](k/K468.md) | FIXED | no | fable, Dec 22 | A member is silent while it flushes a received image; move the flush to the import thread. |
 | [K469](k/K469.md) | OPEN | no | fable, Dec 22 | A snapshot image has no checksum over its rows; a checksum per chunk, checked before install. |
-| [K470](k/K470.md) | OPEN | no | fable, Dec 22 | open(O_CREAT|O_EXCL) creates the file, then returns EBUSY without a log line when a later step gets no answer. |
+| [K470](k/K470.md) | FIXED | no | fable, Dec 22 | open(O_CREAT|O_EXCL) creates the file, then returns EBUSY without a log line when a later step gets no answer. |
 | [K471](k/K471.md) | FIXED | no | fable, Dec 22 | Two packer jobs write backoff_until_ns without an atomic; the pause after a failed copy can be cut short. |
 | [K472](k/K472.md) | OPEN | no | fable, Dec 22 | stat() or open() waiting for another mount returns EINTR on an ordinary signal; Linux file systems do not. |
 | [K473](k/K473.md) | OPEN | yes | fable, Dec 22 | read() beside a repeated overwrite of the same bytes can return EIO; the file is whole. |
@@ -165,24 +165,24 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K481](k/K481.md) | OPEN | no | fable, Dec 22 | fsync() on a full store waits 30 s and mostly returns EIO instead of ENOSPC. |
 | [K482](k/K482.md) | OPEN | yes | fable, Dec 22 | After ftruncate(), a read() of a part just written again can return zeros until it is published. |
 | [K483](k/K483.md) | OPEN | no | fable, Dec 22 | A mount told to stop while calls run prints nothing until they end. |
-| [K484](k/K484.md) | OPEN | no | fable, Dec 22 | A new mount fails at once while the members are at their connection limit, perhaps with wrong advice. |
+| [K484](k/K484.md) | FIXED | no | fable, Dec 22 | A new mount fails at once while the members are at their connection limit, perhaps with wrong advice. |
 | [K485](k/K485.md) | OPEN | yes | fable, Dec 22 | A read() can return the bytes from before a write() that had already returned on this mount. |
 | [K486](k/K486.md) | OPEN | no | fable, Dec 22 | After one copy is found missing on a member, its other copies are not checked until an unclean restart. |
 | [K487](k/K487.md) | OPEN | no | fable, Dec 22 | With all members at their connection limit, metadata leadership moves on hundreds of times in minutes. |
 | [K488](k/K488.md) | OPEN | no | fable, Dec 22 | One stat() in about nine runs takes 14 to 15 s while a member is frozen, against at most 7 s. |
 | [K489](k/K489.md) | OPEN | no | fable, Dec 22 | With uploads refused while buffer room comes and goes, write(), fsync() and close() end only after 81 to 270 s. |
 | [K490](k/K490.md) | OPEN | no | fable, Dec 22 | One member down, a copy lost on another in its present run and found by a read: a later fsync() still returns 0. |
-| [K491](k/K491.md) | OPEN | no | fable, Dec 23 | After a write that was given up on the same file, a new write() can be dropped in a short gap, and fsync() returns 0. |
+| [K491](k/K491.md) | FIXED | no | fable, Dec 23 | After a write that was given up on the same file, a new write() can be dropped in a short gap, and fsync() returns 0. |
 | [K492](k/K492.md) | OPEN | no | fable, Dec 22 | Every removed file leaves at least one small record in the metadata store for good. |
 | [K493](k/K493.md) | OPEN | no | fable, Dec 22 | data written to the system disk after a drive's mount goes away |
 | [K494](k/K494.md) | OPEN | no | fable, Dec 22 | starts with an empty store under its old identity if every storage directory is empty |
 | [K495](k/K495.md) | OPEN | no | fable, Dec 22 | no way back for a server whose drive was replaced |
 | [K496](k/K496.md) | OPEN | no | fable, Dec 22 | fsync() after a tiny write twice as long since K474's fix |
-| [K497](k/K497.md) | OPEN | yes | fable, Dec 22 | fsync() fails while the first server runs empty |
+| [K497](k/K497.md) | FIXED | yes | fable, Dec 22 | fsync() fails while the first server runs empty |
 | [K498](k/K498.md) | OPEN | yes | fable, Dec 22 | an emptied first server votes in the old cluster |
 | [K499](k/K499.md) | OPEN | no | fable, Dec 22 | rows of cache rights stay after a file is removed |
 | [K500](k/K500.md) | OPEN | yes | fable, Dec 22 | base moved before the upload: old read(), and a report on the wrong base |
-| [K501](k/K501.md) | OPEN | yes | fable, Dec 22 | a mount stores bytes it already had accepted once more, over another mount's newer write |
+| [K501](k/K501.md) | FIXED | yes | fable, Dec 22 | a mount stores bytes it already had accepted once more, over another mount's newer write |
 | [K502](k/K502.md) | OPEN | no | fable, Dec 22 | new mounts refused while busy mounts hold all connections of a member |
 | [K503](k/K503.md) | OPEN | no | fable, Dec 22 | writing a metadata image takes 1 MiB of memory per segment |
 | [K504](k/K504.md) | OPEN | no | fable, Dec 22 | an I/O error on a server's first drive makes it refuse every upload |
@@ -199,7 +199,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K515](k/K515.md) | OPEN | no | fable, Dec 22 | useless traffic to a member that never answers, up to 78 MB/s |
 | [K516](k/K516.md) | OPEN | no | fable, Dec 22 | one slow drive lets 12 mounts fill a member's connections |
 | [K517](k/K517.md) | OPEN | no | fable, Dec 22 | many calls return EBUSY where Linux has EIO |
-| [K518](k/K518.md) | OPEN | no | fable, Dec 22 | calls fail after 1 s behind one older operation |
+| [K518](k/K518.md) | FIXED | no | fable, Dec 22 | calls fail after 1 s behind one older operation |
 | [K519](k/K519.md) | OPEN | no | fable, Dec 22 | a server at its connection limit is listed as DOWN |
 | [K520](k/K520.md) | OPEN | no | fable, Dec 22 | the 17th waiting flock() of a mount fails with EAGAIN |
 | [K521](k/K521.md) | OPEN | no | fable, Dec 22 | 4 KiB random writes cost the mount 21 times the CPU of sequential ones |
@@ -212,6 +212,11 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K528](k/K528.md) | OPEN | no | fable, Dec 23 | an unanswered upload holds its whole ticket stream |
 | [K529](k/K529.md) | OPEN | no | fable, Dec 23 | a given-up upload can close its ticket stream until remount |
 | [K530](k/K530.md) | OPEN | no | fable, Dec 23 | dead options of the qualify test |
-| [K531](k/K531.md) | OPEN | no | fable, Dec 23 | writers without a pause: the part can no longer be stored, close() EIO |
+| [K531](k/K531.md) | OPEN | no | fable, Dec 23 | a writer without a pause: the part can no longer be stored, close() EIO |
 | [K532](k/K532.md) | OPEN | no | fable, Dec 23 | two locks taken in both orders, by reading |
+| [K533](k/K533.md) | OPEN | no | fable, Dec 23 | two pieces of one close() carry the same number, by source |
+| [K534](k/K534.md) | OPEN | no | fable, Dec 23 | a telemetry test fails when the reporter pauses; test only |
+| [K535](k/K535.md) | OPEN | no | fable, Dec 23 | two starts on one mount point: the refused one can leave a dead mount |
+| [K536](k/K536.md) | OPEN | no | fable, Dec 23 | one call can wait several times in a row, up to 103 s |
+| [K537](k/K537.md) | OPEN | no | fable, Dec 23 | --stop through a symlink finds no mount, wrong reason printed |
 | [K262](k/K262.md) | OPEN | yes | fable, Dec 23 | A read() beside writes of the same mount returns two versions in some runs; reopened. |

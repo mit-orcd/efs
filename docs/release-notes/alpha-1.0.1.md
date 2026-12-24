@@ -41,7 +41,7 @@ What the dead mount had not stored is lost; in the crash test no write whose `fs
 Every mix is refused. If one server is still on 1.0, **new mounts fail at start**. A mount that asks an upgraded server
 first prints this; the address is the server to upgrade (here a test host):
 
-**[NOT LANDED: K398, K387]** both change the code that prints these two lines.
+**[NOT RUN]** since K398 and K387 changed the code that prints these two lines; read them again on the final build.
 
 ```
 node 10.1.223.58:23603 refused protocol 27 (rc=-7)
@@ -70,13 +70,13 @@ Could not discover cluster from any bootstrap node
 ```
 
 The reason is in the log of the server it asked (`STORAGE/log/efsd.log`), for the first ten refusals and then every
-1000th (**[NOT LANDED: K398]** adds the peer's address to it):
+1000th (with K398 it also names the peer's address):
 
 ```
 handler: refused declaration of protocol 26; this daemon serves only after a protocol 27 declaration; closing (1 so far)
 ```
 
-A 1.0.1 mount on 1.0 servers prints the same "Could not discover" line. **[NOT LANDED: K398]** With K398 it also says
+A 1.0.1 mount on 1.0 servers prints the same "Could not discover" line. With K398 it also says
 why: `declaration: refused the server at ADDR: it speaks protocol 26, this binary 27: upgrade the servers` (read from
 the source, not run). This missing reason is [K523](../status/k/K523.md).
 
@@ -89,29 +89,37 @@ the source, not run). This missing reason is [K523](../status/k/K523.md).
 
 ## The rest of the notes: headings only
 
-- **Wrong or old bytes, fixed:** [K474](../status/k/K474.md), [K500](../status/k/K500.md); also
-  **[NOT LANDED: K501, K485, K482, K511]**.
-- **Calls that failed though they should not, fixed:** [K514](../status/k/K514.md); also
-  **[NOT LANDED: K465, K518, K497, K470, K473, K491, K489 (else 1.2)]**.
+- **Wrong or old bytes, fixed:** [K474](../status/k/K474.md), [K500](../status/k/K500.md), [K501](../status/k/K501.md); also
+  **[NOT LANDED: K485, K482, K511]**.
+- **Calls that failed though they should not, fixed:** [K514](../status/k/K514.md), [K465](../status/k/K465.md), [K518](../status/k/K518.md),
+  [K497](../status/k/K497.md), [K470](../status/k/K470.md), [K491](../status/k/K491.md); also **[NOT LANDED: K473]**.
 - **Slow or hung members:** [K475](../status/k/K475.md), [K488](../status/k/K488.md), [K399](../status/k/K399.md): a hung
   drive is reported, `stat()` waits less with a frozen member, a cut-off leader steps down.
 - **Servers on empty storage:** [K494](../status/k/K494.md), [K498](../status/k/K498.md): a server with an empty or
   unmounted store refuses to start as a member. A new server waits, and says for whom, while a listed member does not
   answer; `--join-with-member-down` joins without waiting.
 - **Metadata images:** [K503](../status/k/K503.md): writing one no longer takes memory that grows with the store.
-- **Connection limit:** **[NOT LANDED: K387, K484, the first half of K502]** mounts that work keep working when members are at their limit.
-- **Inode numbers:** **[NOT LANDED: K398]** an old number is not mistaken for a new file.
+- **Connection limit** ([K387](../status/k/K387.md), [K484](../status/k/K484.md)): mounts that work keep working when members are at their limit. A mount may need some time to
+  connect again to a member that restarted at its limit, up to about 16 s seen ([K502](../status/k/K502.md)); no call failed.
+- **Inode numbers** ([K398](../status/k/K398.md)): an old number is not mistaken for a new file.
 - **Limit: connections:** 4,096 per server, compiled in; about 64 busy mounts reach it
-  ([K480](../status/k/K480.md)). What an operator sees then **[NOT LANDED: K387]**.
+  ([K480](../status/k/K480.md)). What an operator sees then: to be written.
 - **Limit: two computers writing the same place in a file** ([K527](../status/k/K527.md), D200): 1.0.1 closes the common way in which one computer's
-  older bytes replace the newer saved bytes of another **[NOT LANDED: K501]**. A narrow way stays: one computer has two uploads of the
+  older bytes replace the newer saved bytes of another. A narrow way stays: one computer has two uploads of the
   same 128 KiB part under way, another saves bytes that were in the first upload, and the second upload is then sent again. No call reports an
   error. It was found by reading the code, not seen in use; 1.0 has it too, and wider.
 - **Limit: rewinddir()** gives the old listing again ([K522](../status/k/K522.md)).
-- **Limit: a server restart can store two of three**, with K387 ([K524](../status/k/K524.md)) **[NOT LANDED: K387]**.
+- **Limit: a server restart can store two of three**, with K387 ([K524](../status/k/K524.md)).
 - **Limit: read() can fail once with `EIO`** as a silent member answers again ([K525](../status/k/K525.md)).
 - **Limit: uploads that stay blocked** ([K529](../status/k/K529.md)): if one upload request is delayed for a long time under very heavy writing, `write()`
   and `fsync()` in a part of the mount can return `EIO` until the mount is restarted. Shown by a small test, not seen in use; 1.0 has it too.
+- **Limit: a store that refuses to write** ([K489](../status/k/K489.md), D202): `fsync()` and `close()` return `EIO` only after 3.5 to 6 minutes, not after 30 s.
+  No wrong data was seen.
+- **Limit: a program that rewrites the same megabyte without a pause** ([K531](../status/k/K531.md)): this can leave a mount unable to store that part of the file;
+  `close()` or `fsync()` returns `EIO`, what was written since the last successful `fsync()` may be lost, and another mount cannot open the file until the first one is unmounted.
+  **[NOT LANDED: K531]** 1.0.1 closes the way that was seen; a second, rarer one stays.
+- **Limit: two starts on one mount point within a second** ([K535](../status/k/K535.md)) can leave a dead mount: `stat()` gives `ENOTCONN` and a new start fails until
+  `fusermount3 -u` on it.
 - **Limit: a slow drive** on one server can fill its connections with 12 mounts ([K516](../status/k/K516.md)).
 - **Limit: SQLite in WAL mode** ([L11](alpha-1.0.md)): the first `CREATE TABLE` fails with "disk I/O error", because the `-shm` file needs a shared
   mapping, which EFS refuses with `ENODEV`. The default journal mode works. WAL works if `PRAGMA locking_mode=EXCLUSIVE` is set first, for one
