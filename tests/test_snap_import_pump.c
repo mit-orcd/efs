@@ -112,6 +112,7 @@ void __wrap_efs_raft_snap_import_drop(struct efs_raft *r, uint64_t incl, uint64_
 /* K127: host_publish_view reads the core's getters; the fake core answers
  * zeros, which is enough to publish "this replica exists". */
 uint64_t __wrap_efs_raft_term(const struct efs_raft *r) { (void)r; return 0; }
+int __wrap_efs_raft_apply_failed(const struct efs_raft *r) { (void)r; return 0; } /* K545: r is a stand-in here */
 uint64_t __wrap_efs_raft_commit(const struct efs_raft *r) { (void)r; return 0; }
 int __wrap_efs_raft_leader(const struct efs_raft *r) { (void)r; return -1; }
 uint64_t __wrap_efs_raft_read_round(const struct efs_raft *r) { (void)r; return 0; }
