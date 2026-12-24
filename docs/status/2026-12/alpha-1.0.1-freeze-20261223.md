@@ -53,7 +53,7 @@ Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix
 | 6 | Member cells: frozen (also with truncate()), stalled, one killed; K22, K108, K109, K111, K113 (SIT) | one | 189, the longest |
 | 7 | One cell for each row of the list above, on plain builds; for K508, K501 and K465 with K518 the mounted cell that was red before the fix, with the number of tries | two | about 60 |
 | 8 | 1.0 and 1.0.1 refuse each other in every pairing, nothing written; a 1.0 cluster opens under 1.0.1 (rehearsal running now) | one | 30 |
-| 9 | [K475](../k/K475.md)'s take-over on distinct hosts with hardware RDMA; needs one of the standing medium clusters, so the user's word | four | 30 |
+| 9 | [K475](../k/K475.md)'s take-over on distinct hosts with hardware RDMA; on one of the standing medium clusters; the user, Dec 23: "yes, run part 9 over RDMA" | four | 30 |
 
 - Side by side on seven hosts the wall time is that of part 6, a bit over three hours. The parts do not depend on each other.
 - A red is compared with the same test on 1.0 or on the head before the fix, and named. Every NOTRUN has its reason; known now:
