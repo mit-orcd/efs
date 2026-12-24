@@ -6,39 +6,39 @@
 # item passes; the RESULT line gives "N of 10". Host fstor007 (ptrace_scope 0, RDMA devices).
 . "$(dirname "$0")/common.sh"
 
-PLAIN=(
-    "python3 tests/test_k236_cross_mount.py --recovery --unknown-outcome --idle-requests --fenced-resume --fenced-barrier"
-    "python3 tests/test_readindex_pair.py"
-    "python3 tests/test_host_outbox.py"
-    "python3 tests/test_kv_key_prefix.py"
-    "python3 tests/test_raft_ack_window.py"
-    "python3 tests/test_stage_evict_lru.py"
-    "python3 tests/test_sanitizer_gate.py"
-)
-TOTAL=10
-
-# item_run TREE LABEL CMD PASSLINE: one command; its output in $D/LABEL.out; sets ITEM to PASS, FAIL or NOTRUN and
-# appends one line to p1c-summary.txt. With PASSLINE, rc 0 and that line make a PASS, whatever else the output says.
-# Without it, rc 0 is a PASS unless the output carries a NOTRUN mark. rc 77 is NOTRUN with the last output line.
-item_run() {
-    local tree=$1 label=$2 cmd=$3 passline=$4 r=0 reason=""
-    ( cd "$tree" && timeout 1500 $cmd ) > "$D/$label.out" 2>&1 || r=$?
-    if [ $r -eq 77 ]; then
-        ITEM=NOTRUN; reason=$(grep -v '^[[:space:]]*$' "$D/$label.out" | tail -1)
-    elif [ $r -ne 0 ]; then
-        ITEM=FAIL; reason="rc $r: $(grep -v '^[[:space:]]*$' "$D/$label.out" | tail -1)"
-    elif [ -n "$passline" ]; then
-        if grep -qF "$passline" "$D/$label.out"; then ITEM=PASS; else ITEM=FAIL; reason="no '$passline' line"; fi
-    elif grep -qE '\bNOTRUN\b' "$D/$label.out"; then
-        ITEM=NOTRUN; reason=$(grep -m1 -E '\bNOTRUN\b' "$D/$label.out")
-    else
-        ITEM=PASS
-    fi
-    reason=$(printf '%s' "$reason" | tr -d '\r' | tr '\n' ' ' | cut -c1-220)
-    echo "$label $ITEM $cmd | $reason" >> "$D/p1c-summary.txt"
-}
 
 body() {
+    PLAIN=(
+        "python3 tests/test_k236_cross_mount.py --recovery --unknown-outcome --idle-requests --fenced-resume --fenced-barrier"
+        "python3 tests/test_readindex_pair.py"
+        "python3 tests/test_host_outbox.py"
+        "python3 tests/test_kv_key_prefix.py"
+        "python3 tests/test_raft_ack_window.py"
+        "python3 tests/test_stage_evict_lru.py"
+        "python3 tests/test_sanitizer_gate.py"
+    )
+    TOTAL=10
+    # item_run TREE LABEL CMD PASSLINE: one command; its output in $D/LABEL.out; sets ITEM to PASS, FAIL or NOTRUN and
+    # appends one line to p1c-summary.txt. With PASSLINE, rc 0 and that line make a PASS, whatever else the output says.
+    # Without it, rc 0 is a PASS unless the output carries a NOTRUN mark. rc 77 is NOTRUN with the last output line.
+    item_run() {
+        local tree=$1 label=$2 cmd=$3 passline=$4 r=0 reason=""
+        ( cd "$tree" && timeout 1500 $cmd ) > "$D/$label.out" 2>&1 || r=$?
+        if [ $r -eq 77 ]; then
+            ITEM=NOTRUN; reason=$(grep -v '^[[:space:]]*$' "$D/$label.out" | tail -1)
+        elif [ $r -ne 0 ]; then
+            ITEM=FAIL; reason="rc $r: $(grep -v '^[[:space:]]*$' "$D/$label.out" | tail -1)"
+        elif [ -n "$passline" ]; then
+            if grep -qF "$passline" "$D/$label.out"; then ITEM=PASS; else ITEM=FAIL; reason="no '$passline' line"; fi
+        elif grep -qE '\bNOTRUN\b' "$D/$label.out"; then
+            ITEM=NOTRUN; reason=$(grep -m1 -E '\bNOTRUN\b' "$D/$label.out")
+        else
+            ITEM=PASS
+        fi
+        reason=$(printf '%s' "$reason" | tr -d '\r' | tr '\n' ' ' | cut -c1-220)
+        echo "$label $ITEM $cmd | $reason" >> "$D/p1c-summary.txt"
+    }
+
     : > "$D/p1c-summary.txt"
     local pass=0 fail=0 notrun="" i
     # one item counted once
