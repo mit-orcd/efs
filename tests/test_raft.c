@@ -88,7 +88,7 @@ static struct efs_raft_msg *msg_copy_deep(const struct efs_raft_msg *src)
 
 struct app {
     int n;
-    int park_apply, apply_eio, eio_tries; /* K545: the state machine's storage has failed */
+    int park_apply, apply_eio, eio_tries, apply_nomem; /* K545: the state machine's storage has failed */
     int hold_snapshot, snapshot_busy_calls;
     uint64_t apply_limit;
     uint8_t last;
@@ -317,6 +317,7 @@ static int apply_cmd(void *app, uint64_t index, uint64_t term, const uint8_t *cm
 {
     struct app *a = app;
     if (a->apply_eio) { a->eio_tries++; return EFS_ERR_IO; }
+    if (a->apply_nomem) return EFS_ERR_NOMEM;
     if (a->park_apply || (a->apply_limit && index > a->apply_limit)) return EFS_ERR_BUSY;
     (void)index;
     (void)term;
@@ -1875,6 +1876,31 @@ static void test_k545_apply_retry_paced(void)
     tick_all(&n,40);
     CHECK(efs_raft_applied(n.r[sick])>=index,"k545 the member applies again within a timeout");
     CHECK(!efs_raft_apply_failed(n.r[sick]),"k545 reads are back on after the first good apply");
+    for(int i=0;i<3;i++){efs_raft_free(n.r[i]);efs_raft_mem_free(store[i]);}
+}
+
+/* K545 (e): a leader that cannot apply for lack of memory gives the group up like one with a failed drive, but its
+ * store is sound: efs_raft_apply_failed stays 0, which is what keeps the host's reads and reclaim deleter running. */
+static void test_k545_apply_nomem_leader_gives_up(void)
+{
+    struct net n={.n=3};struct app app[3]={0};struct efs_raft_store *store[3];
+    struct efs_raft_cfg cfg={0};
+    cfg.n=3;cfg.send=send_now;cfg.net=&n;cfg.apply=apply_cmd;cfg.heartbeat_ticks=1;
+    for(int i=0;i<3;i++) {
+        store[i]=efs_raft_mem_create();cfg.id=i;cfg.store=store[i];cfg.store_ctx=store[i];
+        cfg.election_ticks=4+i*4;cfg.app=&app[i];n.r[i]=test_raft_new(&cfg);
+    }
+    CHECK(elect(&n,20)==1,"k545 nomem elects");
+    int sick=leader_id(&n);uint64_t index=0;uint8_t cmd='K';
+    app[sick].apply_nomem=1;
+    (void)efs_raft_propose(n.r[sick],&cmd,1,&index);
+    tick_all(&n,200);
+    int now=leader_id(&n);
+    CHECK(now>=0 && now!=sick,"k545 a member out of memory for apply gives up leadership");
+    CHECK(!efs_raft_apply_failed(n.r[sick]),"k545 lack of memory stops no reads and no reclaim");
+    app[sick].apply_nomem=0;
+    tick_all(&n,200);
+    CHECK(efs_raft_applied(n.r[sick])>=index,"k545 it applies again once memory is there");
     for(int i=0;i<3;i++){efs_raft_free(n.r[i]);efs_raft_mem_free(store[i]);}
 }
 
@@ -5744,6 +5770,7 @@ int main(int argc, char **argv)
         RUN(test_k399_leader_without_quorum);
         RUN(test_k545_apply_eio_leader_gives_up);
         RUN(test_k545_apply_retry_paced);
+        RUN(test_k545_apply_nomem_leader_gives_up);
     RUN(test_k545_apply_retry_paced);
         RUN(test_replicate_and_readindex);
         RUN(test_readindex_outstanding_batch);
