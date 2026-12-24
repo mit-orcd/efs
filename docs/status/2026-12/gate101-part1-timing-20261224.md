@@ -38,7 +38,7 @@ then twice on devel `6d6aa00c1f`. Each run's wall time is from the runner log; t
 
 All five e3 runs on 1.0 were over the 129.1 s budget, with wall times from 226 s to 248 s. Every w159 run on both builds was over the 56.8 s budget:
 61 and 62 s on the first round, 104 and 100 s on the second. The reruns do not separate 1.0 from devel: devel's 5-member
-e3 runs are the earlier ones on this page (226 and 222 s), and the w159 pairs are one run each per round.
+e3 runs are the earlier ones on this page (226 and 222 s, the same night, not in turns with 1.0's), and the w159 pairs are one run each per round.
 
 ## Member counts: the e3 comparison is not like for like
 
