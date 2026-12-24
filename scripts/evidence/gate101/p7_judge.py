@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""Judges one part 7 line from its output alone; the cell's exit code is never read (some cells exit 0 without FUSE).
+NOTRUN: fewer than reach_n matches of reach (the state was not reached). failed: bad matches, or fewer than pass_n
+matches of pass. Usage: p7_judge.py ROWS.tsv LINE OUTFILE (exit 0 passed, 1 failed, 3 NOTRUN) | --self-check"""
+import re, sys
+
+
+def judge(text, reach, reach_n, ok, ok_n, bad):
+    n = lambda rx: len(re.findall(rx, text, re.M))
+    got, good = n(reach), n(ok)
+    if bad != '-' and n(bad):
+        return 1, f'failed: a failure line ({bad}); reached {got} of {reach_n}, passed {good} of {ok_n}'
+    if got < reach_n:
+        return 3, f'NOTRUN: reached {got} of {reach_n}'
+    if good < ok_n:
+        return 1, f'failed: passed {good} of {ok_n}; reached {got}'
+    return 0, f'passed: reached {got} of {reach_n}, passed {good} of {ok_n}'
+
+
+def self_check():
+    a = ('try 1: x\ntry 2: x\nDONE 0 wrong\n', r'^try \d', 2, r'^DONE 0 wrong', 1, 'WRONG')
+    assert judge(*a)[0] == 0
+    assert judge('NOTRUN no fuse\n', *a[1:])[0] == 3
+    assert judge(a[0] + 'WRONG\n', *a[1:])[0] == 1
+    assert judge('try 1: x\ntry 2: x\n', *a[1:])[0] == 1
+    print('SELF-CHECK PASS')
+    return 0
+
+
+if __name__ == '__main__':
+    if sys.argv[1:] == ['--self-check']:
+        sys.exit(self_check())
+    tsv, line, out = sys.argv[1:]
+    head, *rows = [r.split('\t') for r in open(tsv).read().splitlines() if r]
+    r = next(x for x in (dict(zip(head, f)) for f in rows) if x['line'] == line)
+    rc, why = judge(open(out, errors='replace').read(), r['reach'], int(r['reach_n']), r['pass'], int(r['pass_n']), r['bad'])
+    if rc == 3:   # the cell's own reason, printed with the verdict
+        why += ''.join('; ' + x.strip()[:150] for x in re.findall(r'^.*NOTRUN.*$', open(out, errors='replace').read(), re.M)[:2])
+    print(why)
+    sys.exit(rc)

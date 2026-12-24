@@ -1,0 +1,207 @@
+# 1.0.1 gate part 7: commands, floors, hosts
+
+Dec 24, 2026. **A proposal for fable and the tech lead; `p7.sh` is not changed yet and nothing was run.** Read on devel
+`bd67aee4f6`. Second form, with their orders folded in. Every trial names its devel commit; a part changed after its
+trial is tried again. The wording for the notes is [beside this page](gate101-notes-wording-20261224.md). This table becomes `scripts/evidence/gate101/part7-rows.tsv`; `p7.sh` will run exactly what a line says. Each floor will be written there as a pattern and a minimum count.
+
+fable accepted the table and ruled its four open points; the rulings are in the lines below.
+
+**Every line is judged by its pattern only, never by the exit code:** some cells exit 0 without FUSE or with wrong reads.
+The same words stand at the top of `part7-rows.tsv`.
+
+A line passes only when the cell's own count reaches the floor **and** nothing failed. Exit 0 alone does not pass. A line
+whose count is below the floor is NOTRUN with its reason, and part 7 does not pass while one stands. A cell that cannot
+reach its state within the floor on these hosts is decided row by row, as it comes up; the notes then say "small test".
+
+## The script (the tech lead's rulings, Dec 24)
+
+`scripts/evidence/gate101/p7.sh LETTER COMMIT`, lines in `scripts/evidence/gate101/part7-rows.tsv`, verdicts by
+`scripts/evidence/gate101/p7_judge.py` on each line's output, speed lines by
+`scripts/evidence/gate101/p7_ab.py`. Where this section and the lines below differ, this section and the `.tsv` count.
+
+- **K503 rate and compaction:** five alternating rounds. Pass: the head's median rate is at least 0.95 of 1.0's, and its
+  median compaction and export times at most 1.1 (fable's figures, confirmed by the tech lead). Per-round counts are
+  printed; worse in all five rounds is reported to fable and the tech lead even when the line passes. The create rate is
+  bounded by something both trees share, so a pass says nothing about the cost below that bound.
+- **K465 load pairs:** function decides (12 mounts, 96 of 96 files, no failed call, no member marked down); `open()` p99 of
+  both trees is printed and read, with no bound. The K465 row on a measured p99 cost: "Accepted by the coordinator and
+  stated, cause not examined."
+- **K488 (final, the tech lead's):** nine runs; 0 failed operations, and each run's longest `stat()` at most 10 s (the red
+  was 14.4 and 14.9 s; one change of leader is about 6 s). The comparison beside 1.0 is dropped.
+- **K520:** `stuck.py wait` three times, and `waiters.py --rounds 3` (42 rows; 15 and 16 waiters all granted).
+- **K501 (tech lead and fable):** the row passes by its units, `test_k501_after_answer.py` and
+  `test_k497_superseded_stale.py`. The mounted cell stays as a second line: wrong bytes, a failed `pwrite()` or a failed
+  unmount fail the part; "state not reached", the `--alone` set-up assertion included, is printed as its own COUNT and is never a pass. Why
+  `--alone` finds no background REPORT, by source (`write.c`, `dcache_reclaim_main()`, not run): it writes 4 KiB into a
+  published 128 KiB chunk, and the background upload passes over a chunk that is written in part while the dirty total
+  is under its limit, so the bytes stay on the mount until `fsync()`, `close()` or memory pressure. The notes say "small
+  test; the mounted test did not reach the state in 20 tries".
+- **K473:** three rounds of each role, judged by the script's `VERDICT` line.
+- **Left to part 1:** K491, K494, K498, K502, K511, K514 and K474 (`test_k474_base_lost.py` is in `test-long`, mounted
+  on node9901).
+- **K473** (landed Dec 24): two lines in `p7d`, `killed_member.py LOAD nopause` and `LOAD leader`, three rounds each; pass is
+  three `VERDICT ... PASS` lines. Neither has run here.
+- **K531 and K489** have rows with no line: `check_rows.py` stops a release on them until they land or are ruled out.
+- **K508:** `p7.sh e` prints NOTRUN: it needs efs4, which is asked of the tracker (the tech lead: it answered on Dec 24). Its runner is not written.
+
+## Trial, Dec 24 (not the gate)
+
+`p7c` on fcstor004 and `p7d` on fcstor006, at `005a7eba69` (devel `83c15128f0` under it), then the changed lines at
+`d94ab49123` (devel `9b61dff643`). Plain or fault builds as the `.tsv` says, TCP, private clusters.
+
+| Line | Result |
+|---|---|
+| k488 | passed, 9 of 9 runs; longest `stat()` per run 0.02 to 0.06 s in seven, 5.58 and 5.57 s in two (bound 6 s) |
+| k501 | **NOTRUN.** Two-pwrite arm: A's second `pwrite()` did not return while the first was held (10 of 10), so the state is not reached; 0 tries wrong. `--alone`: "no background REPORT of X was held". By the rule the notes say "small test" |
+| k485-k482 | passed at `d94ab49123` (18 of 18); the first try passed the script's directory for `serve_cond.py` |
+| k497-seed, k497-mkdir, k387, k398 | passed |
+| k484 | **1 of 2 runs failed**: case `hold`, the mount failed without naming the member ("node 3") in its connection-limit line; it printed "node-full: node=3" and "Could not establish the mount session (network error)". Passed 6 of 6 at `d94ab49123`. Not explained |
+| k475, k470, k520, k249 | passed |
+| k252 | passed at `d94ab49123` (8 of 8); the first try lacked `tests/faults/fullwait-client` |
+
+Not tried: `p7a` and `p7b` (fcstor005 and fstor007 refused a hold both times) and `p7e` (VM off). Run directories stay
+under `~/orcd/scratch/efs/gate101/` and `/data1/10/gp7*` on the two hosts.
+
+### Second trial: `p7c` whole at `cf44d95ff4` (devel `2a2392af0e` under it)
+
+fcstor004. k488 passed (longest `stat()` 5.58, 5.60, 5.59 and 5.58 s in four runs, under 0.04 s in five); k501 NOTRUN, the
+same way; k485-k482, k497-seed, k497-mkdir, k387 and k398 passed. **k484 failed again, so 2 of 3 runs**: case `hold`, the
+mount exits 1 after 3.98 s with "Could not establish the mount session (network error)", the exit before the message that
+names the node. Kept: `~/orcd/scratch/efs/gate101/cf44d95ff4fc/p7c/020314/k484.out`.
+
+K520's red before its fix: `stuck.py wait` on `bd6d72a395` gives `"unlock": "done 11"` with the lock still held, so the
+line's floor bites (`~/orcd/scratch/efs/gate101/k520-red-bd6d-fc04/out` on fcstor004).
+
+Not run at the final head: `p7d` (fcstor006 refused a hold), and `p7a`, `p7b`, `p7e` not at all. A K520 run was started on
+fcstor006 without a hold by mistake and stopped within a minute, while it was still building; its directories remain
+(`~/orcd/scratch/efs/gate101/k520-red-bd6d`, `/data1/10/k520red-bd6d`).
+
+## Must land first
+
+The three files are on devel (`dbeb246cf7`, merged by `2856d48097`); `k473_load.c` is blob `08ccbe9574`.
+
+Nothing is left to land.
+
+
+K387's `gate.sh` and K484's test are already on devel, and since `b2532dce33` so is the k33_growth repair that K498
+needs in part 1.
+
+## Lines
+
+Trees, as each script's header asks: **plain** = `make -j16 all efsd efs-fuse efs-mgmt tests/faults/efsd` (the product
+client; the fault server is what most harnesses start); **fault** = the same with `EFS_FAULTS=1` (client hooks; only
+K501, K500, K249, K252); **copy** = a copy of a tree that the line may change. `{D}` is the line's own store directory on
+the data volume. Every command runs from its tree's root with `EFS_STORE_ROOT={D} TMPDIR={D}/t`, and on a fcstor host
+`EFS_MOUNT_ROOT` set to the run's mount root. Minutes leave out the builds (about 2.5 min a tree).
+
+The freeze page's host plan runs parts 7 and 9 after the first parts are done, so the hosts below are free by then.
+
+### p7a: fcstor005, alone on the host (it measures time), about 35 min
+
+| Row | Command | Floor, and what passes | min |
+|---|---|---|---|
+| K503 rate | `python3 scripts/evidence/k454/create_rate.py TREE 10000`, trees of the head and of 1.0, built with `make all tests/faults/efsd`, (`d6c2a095ec2a`), five alternating rounds. **No script alternates the trees or compares the medians: that wrapper is to be written** | 10 RATE lines for each layout. Pass: head's median at least 0.95 of 1.0's, spreads printed. K503's page found the rate bounded by something both trees share, so a pass shows no loss of rate and nothing about a create's cost below that bound | 25 |
+| K503 memory | `sh scripts/evidence/k503/compare.sh FIXDIR BASEDIR` (BASE `abca27290`, as measured; it builds both trees) | `SAME-BYTES` and the `k503` lines of both. It shows export memory and equal output, not rate or time | 3 |
+| K503 compaction | `sh scripts/evidence/k503/merge_time.sh FIXDIR BASEDIR {D}/w` (FIX head, BASE 1.0) | 5 rounds, 2 shapes, both trees: 20 TIME lines. Pass: head's median times at most 1.1 of 1.0's, spreads printed. The memory line is the one K503 is about | 5 |
+
+### p7b: fstor007, one line at a time, about 25 min
+
+| Row | Command | Floor, and what passes | min |
+|---|---|---|---|
+| K465 load pairs | `bash scripts/evidence/k465/pair_load.sh HEAD BASE 5` (BASE = 1.0) | 5 of 5 pairs with 12 mounts and 96 of 96 files read back. Pass: no failed call, no member down, 96 of 96; all ten `open()` p99 printed | 14 |
+| K465+K518 | `python3 scripts/evidence/k518/test_k518_frozen_cell.py`, five runs, plain tree | each run: "M started while node 3 was frozen" with M > 0 and "opid-admission BUSY lines" above 0; "waited >1 s and succeeded" above 0 in at least 3 runs. Pass: no strict failure, longest call at most 26.0 s. (Without FUSE the script exits 0, so the line is read) | 4 |
+| K500 | `python3 scripts/evidence/k500/forced_print.py .` then fault build and `python3 scripts/evidence/k500/forced.py`, copy; twice | 2 of 2 print "REPORT sent from the held flush; … still held=True". Pass: all B bytes "present" after the REPORT and at the end, `A fsync errno=[0]`, no "LOST" | 5 |
+
+### p7c: fcstor004, about 30 min
+
+| Row | Command | Floor, and what passes | min |
+|---|---|---|---|
+| K488 | `K106_META=1 K106_QUOTA=16G python3 tests/test_k106_halt_fsync_live.py`, plain | nine runs (fable: the red came 1 of 9): 9 of 9 "K106 halt fsync: N ops" lines with N > 0. Pass: 0 errors in all | 7 |
+| K501 | units `python3 tests/test_k501_after_answer.py` and `python3 tests/test_k497_superseded_stale.py`, plain; then `python3 tests/test_k501_mounted.py --tries 10`, and again with `--alone`, fault | Row: both units print their PASS line. Mounted line: wrong bytes, a failed `pwrite()` or unmount, or a hang fail the part; "state not reached" is counted, not a pass | 3 |
+| K485, K482 | `gcc -O2 -pthread -o {D}/k473_load scripts/evidence/k473/k473_load.c && python3 scripts/evidence/k485/mounted_loops.py . gate {D}/k473_load scripts/evidence/k485`, plain | 4 own-cut, 6 two-mount and 18 "of 200 reads" lines, 4 `k473_load` lines, `LOOPS_DONE`. Pass: every PASS, "0 of 200 reads wrong" 18 times, `serve_cond rc=0`, loader `"zeros":0` in all three classes with `reads` above 0 (the script exits 0 with wrong reads) | 5 |
+| K497 seed | `python3 -u scripts/evidence/k497/seed_cell.py`, plain | both ARM seed lines and 16 "file n step: ok" lines in them. Pass: "K497 seed cell PASS" | 4 |
+| K497 mkdir | `python3 -u scripts/evidence/k497/mkdir_cell.py`, plain | 6 "mkdir n: ok" lines. Pass: "K497 mkdir cell PASS" | 3 |
+| K387 | group K387C's command: `make -j16 all tests/faults/efsd && sh scripts/evidence/k387/gate.sh {D}/k387`, copy (it rebuilds in place) | "reached, twelve: N" with N > 0 and "reached, restart: n of 12" with n > 0. Pass: "K387 gate: PASS" | 6 |
+| K484 | `python3 tests/test_k484_mount_full.py`, plain | 6 case lines. Pass: "0 of 6 cases failed" (without FUSE it exits 0) | 2 |
+| K398 | group K398C: `python3 tests/test_k398_reformat.py`, plain | the line "K398: a re-formatted cluster shows nothing to a mount left up" is reached. Pass: "VERDICT K398C PASS" (NOTRUN exits 3) | 2 |
+
+### p7d: fcstor006, about 30 min
+
+| Row | Command | Floor, and what passes | min |
+|---|---|---|---|
+| K475 | `python3 tests/live/k475_silent_live.py`, plain (idle arm 600 s) | 12 arms printed. Pass: "K475 live: 12/12 arms passed" | 15 |
+| K470 | `python3 scripts/evidence/k470/busy_patch.py`, then `make -j16 all tests/faults/efsd` and `python3 scripts/evidence/k470/mounted_busy.py`, copy | the two `open()` calls under BUSY answer and "lines: 1 plain, 1 create". Pass: "K470 mounted: PASS" | 3 |
+| K520 | `python3 -u scripts/evidence/k520/stuck.py wait`, three runs, plain. `waiters.py` runs beside it, but cannot show the unlock: its holder is on mount `h`; the red was a holder on `w` with 16 waiting on `w`, which `stuck.py` does | 3 of 3 print an `unlock` line with 16 waiters up. Pass: `"unlock": "done 0"` three times and a waiter takes the lock. In the trial it is shown red once on the tree before K520 (`bd6d72a395`), so the floor is known to bite (fable) | 3 |
+| K249 | `python3 tests/test_k249_close_slot_put.py`, fault | each of close and fsync: at least 2 of 3 iterations reached. Pass: "slot flush: PASS" | 2 |
+| K252 | `python3 tests/test_k252_mounted.py`, fault | 8 case lines. Pass: "K252 mounted: PASS" | 3 |
+
+### K508: efs4, its own line (p7e), from the Mac. Needs the VM efs4
+
+The tracker says whether efs4 is up; only if it is off is Mike asked. Until the cell runs, the line is NOTRUN with that reason,
+never silently.
+
+`K508_ROOM=stop K508_AFTER=0 python3 scripts/evidence/k508/plain_full_disk.py . {D} 192.168.2.17 0.3 0.3 0.3 1 1 1 2 2 5 5`,
+then `K508_ROOM=delete` with a new `{D}`. Floor: reached above 0 in each form. Pass: `wrong=0`; exit 77 is NOTRUN.
+About 6 min. efs4 is not reached through the ORCD helper, so `p7e` is its own script run from the Mac, like `p8.sh`.
+
+## Rows where units and cluster tests are enough (tech lead): no part 7 line
+
+Part 1 runs each on the release head. Parts 2 and 3 run their whole lists, so every entry that reads a touched file runs.
+
+| Row | Part 1 runs | Own entry in parts 2 and 3 |
+|---|---|---|
+| K491 | `test_k491_discard_gap.py`, `test_k403_discard_unit.py` | none |
+| K494 | `test_k494_empty_roots.py` | none; no entry reads `member_store.c` or `storage_roots.c` |
+| K498 | `test_k498_init_once.py`, `test_k498_unformed_inbox.py`, and `test-slow`'s k33_growth, seed_loss, interrupt, autoid | none |
+| K502 | `test_node_waiter_cut.py` | `waiter_cut_*`, with `full_flush` |
+| K511 | `test_k485_unreported_base.py`, `test_k38_stale_span_replay.py` | none |
+| K514 | `test_k500_stuck_whole.py`, `test_k122_report_loop.py` | `test_k122_report_loop.py` |
+
+## The "promised, run by no part" lines, one answer each
+
+Three withdrawals are agreed by the tech lead and fable; K488's time is not withdrawn.
+
+| Line | Answer |
+|---|---|
+| K108, K113 | part 6b (`test_k22_snapshot_import.py`) |
+| K108's other owed items | withdrawn **from this gate** only (tech lead and fable). The row is VERIFIED from 1.0 and 1.0.1 changes nothing in it; the items (production-scale recheck, kill before the snapshot record, audit) stay owed for beta |
+| K249, K252 with the fault build | p7d |
+| K387, group K387C (a real command) | p7c |
+| K398, group K398C (a real command) | p7c |
+| K399, group K399C (**a placeholder that exits 1**) | withdrawn (tech lead and fable): it runs nothing; `test_follower_bound.py` in part 1 is the test. The K399 row's Owed line loses the group's name |
+| K399, the mounted face | withdrawn from 1.0.1 (tech lead and fable): no hook cuts a member off from its followers; it stays owed on the row for 1.2 |
+| K465 with K518 | p7b |
+| K470 | p7d |
+| K531 (not landed) | a line when it lands; none until then |
+| K473 | p7d |
+| K475, take-over | part 9, when its script lands after its trial |
+| K475, live cell | p7d |
+| K482, K485 | p7c |
+| K484 | p7c |
+| K488, the frozen-member cell | p7c |
+| K488, time of one `stat()` | not withdrawn (fable): only the comparison beside 1.0 goes. p7c's K488 line bounds the longest `stat()` of each of nine runs at 10 s |
+| K497, K501 | p7c |
+| K500 | p7b |
+| K503, rate, compaction, memory | p7a; snapshot test in parts 1 and 6b |
+| K508 | p7e: **needs the VM efs4** (ask the tracker) |
+| K520 | p7d |
+
+Parts 8 and 8b (the stale `gate.sh`, the status lines, the old server's address) are with `local_a5dcbd9c`; part 9's
+script with `local_78b6f7e6`; the upgrade over RDMA is the tech lead's question to Mike.
+
+### Not in the table
+
+- K473 has landed and has two lines. K531 and K527 wait on Mike. K489 went to 1.2. `check_rows.py` stops on an OPEN line, so
+  none of these has one.
+
+## Changes outside part 7
+
+`collect_results.py` groups `p7a` to `p7e` under p7 already, but it does not notice a letter that never ran: p7 would
+read passed with only `p7a`. It needs `p7a` to `p7e` expected. `common.sh` needs no change for `p7a` to `p7d`. Both belong to
+`local_36d91ad6`.
+
+## Not checked
+
+- No command was run. Minutes are from rows and pages, or guessed; the floors are from reading the scripts.
+- That 1.0's tree runs `create_rate.py` and compiles `merge_time.c`. If not, the base is devel before K503, and the
+  line says so.
