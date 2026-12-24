@@ -26,7 +26,7 @@ def sl(start, end='\n}'):
     return clientw[a:clientw.index(end, a) + len(end)] + '\n'
 
 
-code = swap(code, 'static int ndirty[NINO+1]', '''#define OWN (EFS_CHUNK_SIZE / 8)
+code = swap(code, 'static int ndirty[NINO+1]', '''#define OWN (EFS_CHUNK_SIZE / 4)
 static void *recs[NINO+1][PIPE];
 static int ndirty[NINO+1]''')
 code = swap(code, '{nclean[i]--;efs_buf_free(bodies[i][nfreed[i]++],CH);}',
