@@ -72,10 +72,11 @@ be closed before K546 lands; whether a create can answer before its RESOLVE is a
   there, leaves it behind (not checked that the engine tolerates the extra file). (2) its own reason and line: today's
   halt says "unreadable block". It should name the inodes.
 - **Way back, K548's order** (design on `claude/k548-resync-replace` `8146cb7b7d`, **not built**):
-  1. stop the member; the other two stay up;
+  1. stop the member; the other two stay up, with sound stores;
   2. `efsd --rebuild-kv STORAGE [ROOT...]`: keeps identity, vote, log and fragments, starts a new `mdraft/kv` with both
      groups' import marks, renames the old one to `mdraft/kv.damaged`;
-  3. start the member; it asks each leader for an image and imports it into the empty store.
+  3. start the member; it asks each leader for an image and imports it into the empty store;
+  4. remove `mdraft/kv.damaged` by hand (the server never does).
 
   Today nothing keeps the member: `raft-resync` writes through the damaged store, an emptied store is not taken back
   (remove it and join a new node), and moving only `mdraft/kv` aside is unsafe (the log before the applied index is
