@@ -11,7 +11,10 @@ and in its writer's order in both views, no other record, no zero hole, no forei
 --lost-reply: the first mount's client is an EFS_FAULTS=1 build (`sources` of the cluster description) with
 EFS_FAULT_APPEND_LOSE_EVERY in private_cluster.env; the second mount's writers are the peer. Then a write may fail, and
 zero holes may appear, only as tests/live/append_failover.py account() allows, and at least one reply must be lost.
-Requires --cold. Without a writer-call to reservation join, otherwise consistent loss evidence is NOTRUN.
+Requires --cold. Records are judged by identity, not by count: each carries its writer and sequence number. Every
+acknowledged one must be there once, byte-exact and in order; one whose write() returned an error may be there or not
+and is named in the result. The longest write() and fsync() are recorded beside the bound (a REPORT runs inside them;
+the client logs no time for a REPORT under 1 s).
 --cold: after the warm reads, stop both mounts and all members, start them again and read through both once more."""
 import argparse, json, math, re, sys, threading, time
 from pathlib import Path
@@ -31,7 +34,7 @@ def rec(w, s):
 res = {}
 def run(w):
     r = dict(acked=[], errors=[], fsync=None, closed=False, complete=False,
-             exceptions=[], max_write_s=0.0)
+             exceptions=[], max_write_s=0.0, fsync_s=None)
     res[w] = r
     fd = None
     stage = 'open'
@@ -48,7 +51,9 @@ def run(w):
                 r['errors'].append((s, e.errno))
             r['max_write_s'] = max(r['max_write_s'], time.monotonic() - t0)
         stage = 'fsync'
+        t0 = time.monotonic()
         os.fsync(fd)
+        r['fsync_s'] = time.monotonic() - t0
         r['fsync'] = 0
     except Exception as e:
         r['exceptions'].append((stage, repr(e)))
@@ -62,7 +67,7 @@ def run(w):
     r['complete'] = not r['exceptions'] and r['closed'] and r['fsync'] == 0
 ts = [threading.Thread(target=run, args=(w0 + i,)) for i in range(nw)]
 [t.start() for t in ts]; [t.join() for t in ts]
-print(json.dumps({str(w): dict(acked=len(r['acked']), acked_seq=r['acked'], errors=r['errors'][:20], failed=[s for s, _ in r['errors']], nerr=len(r['errors']), fsync=r['fsync'], closed=r['closed'], complete=r['complete'], exceptions=r['exceptions'], max_write_s=r['max_write_s']) for w, r in res.items()}))
+print(json.dumps({str(w): dict(acked=len(r['acked']), acked_seq=r['acked'], errors=r['errors'][:20], failed=[s for s, _ in r['errors']], nerr=len(r['errors']), fsync=r['fsync'], closed=r['closed'], complete=r['complete'], exceptions=r['exceptions'], max_write_s=r['max_write_s'], fsync_s=r['fsync_s']) for w, r in res.items()}))
 '''
 
 READ = r'''
@@ -140,7 +145,7 @@ def main():
                 bad.append(f'writer {w}: missing sequence evidence')
                 continue
             receipt = outcomes[w] = {key: v.get(key) for key in
-                ('acked', 'nerr', 'fsync', 'closed', 'complete', 'exceptions', 'max_write_s')}
+                ('acked', 'nerr', 'fsync', 'closed', 'complete', 'exceptions', 'max_write_s', 'fsync_s')}
             receipt.update(host=mounts[k]['host'], expected=per, partition=False)
             if (v.get('complete') is not True or v.get('closed') is not True
                     or type(v.get('fsync')) is not int or v['fsync'] != 0 or v.get('exceptions') != []):
@@ -158,13 +163,14 @@ def main():
             acked[int(w)] = set(v['acked_seq']); failed[int(w)] = v['failed']
             if v['fsync'] or (v['nerr'] and not a.lost_reply):
                 bad.append(f'writer {w}: {v["nerr"]} write errors {v["errors"][:3]}, fsync/close {v["fsync"]}')
-            elapsed = v.get('max_write_s')
-            if (type(elapsed) not in (float, int) or elapsed < 0
-                    or (type(elapsed) is float and not math.isfinite(elapsed))):
-                receipt['max_write_s'] = None
-                bad.append(f'writer {w}: invalid or missing write duration')
-            elif elapsed >= a.bound:
-                bad.append(f'writer {w}: a write took {elapsed} s')
+            for field, call in (('max_write_s', 'write'), ('fsync_s', 'fsync')):
+                elapsed = v.get(field)
+                if (type(elapsed) not in (float, int) or elapsed < 0
+                        or (type(elapsed) is float and not math.isfinite(elapsed))):
+                    receipt[field] = None
+                    bad.append(f'writer {w}: invalid or missing {call} duration')
+                elif elapsed >= a.bound:
+                    bad.append(f'writer {w}: a {call} took {elapsed} s')
     lost, abandons = [], []
     for m in mounts:
         text = gd_lib.client_log(m)
@@ -190,6 +196,7 @@ def main():
     holes_max = accounting['holes_max'] if accounting else 0
     total = sum(len(s) for s in acked.values())
     views = {}
+    failed_records = {}  # writer -> sequence -> the views that hold it
 
     def read_views(label):
         for m in mounts:
@@ -206,14 +213,23 @@ def main():
             if v['holes'] > holes_max or v['nbad'] or v['disorder']:
                 bad.append(f'{key} view: {v["holes"]} zero holes/short (allowed {holes_max}), {v["nbad"]} bad records, '
                            f'{v["disorder"]} out of order')
-            if v['size'] != 4096 * (total + v['holes']):
-                bad.append(f'{key} view: size {v["size"]}, want 4096 x ({total} acknowledged + {v["holes"]} holes)')
+            visible = 0
+            unknown = set(v['writers']) - {str(w) for w in acked}
+            if unknown:
+                bad.append(f'{key} view: records of unknown writers {sorted(unknown)}')
             for w, s in acked.items():
                 got = v['writers'].get(str(w), dict(seqs=[], dup=0))
-                have = set(got['seqs']); miss, extra = s - have, have - s
+                have = set(got['seqs']); miss, extra = s - have, have - s - set(failed[w])
+                for q in failed[w]:
+                    seen = failed_records.setdefault(str(w), {}).setdefault(str(q), [])
+                    if q in have:
+                        seen.append(key); visible += 1
                 if miss or extra or got['dup']:
-                    bad.append(f'{key} view writer {w}: {len(miss)} acknowledged records missing, {len(extra)} failed '
-                               f'records visible, {got["dup"]} duplicated')
+                    bad.append(f'{key} view writer {w}: acknowledged records missing {sorted(miss)[:10]}, records never '
+                               f'written {sorted(extra)[:10]}, {got["dup"]} duplicated')
+            if v['size'] != 4096 * (total + visible + v['holes']):
+                bad.append(f'{key} view: size {v["size"]}, want 4096 x ({total} acknowledged + {visible} failed but '
+                           f'present + {v["holes"]} holes)')
     read_views('warm')
     if a.cold:
         control, g = gd_lib.control(cl)
@@ -230,11 +246,15 @@ def main():
     if not a.keep:
         ssh(mounts[0]['host'], f'rm -f {mounts[0]["path"]}/{name}')
     collect(cl, out)
+    named = ', '.join(f'w{w} s{q} {"present" if seen else "absent"}'
+                      for w, qs in sorted(failed_records.items()) for q, seen in sorted(qs.items(), key=lambda i: int(i[0])))
+    times = [r[f] for r in outcomes.values() for f in ('max_write_s', 'fsync_s') if r.get(f) is not None]
+    longest = max(times, default=None)
     doc = dict(summary=dict(transport=cl.get('transport'), records=a.records, writer_outcomes=outcomes, acknowledged=total, seconds=secs, failover=a.failover,
-                            step_downs=len(events), step_down_failed=sum(1 for e in events if e['rc']), accounting=accounting, views=views), events=events)
-    if a.lost_reply and not bad:
-        finish(out, 'NOTRUN', 'INCOMPLETE: cannot join failed writer calls to lost reservations', doc)
-    finish(out, 'FAIL' if bad else 'PASS', '; '.join(bad) or f'{total} acknowledged records exact in {len(views)} views, {len(lost)} lost replies, {len(events)} step-downs, {secs} s', doc)
+                            step_downs=len(events), step_down_failed=sum(1 for e in events if e['rc']), accounting=accounting, views=views,
+                            failed_records=failed_records, longest_write_or_fsync_s=longest, bound_s=a.bound), events=events)
+    finish(out, 'FAIL' if bad else 'PASS', '; '.join(bad) or f'{total} acknowledged records exact in {len(views)} views, {len(lost)} lost replies, {len(events)} step-downs, {secs} s, '
+           f'longest write or fsync {longest} s (bound {a.bound} s)' + (f'; failed calls: {named}' if named else ''), doc)
 
 
 main()

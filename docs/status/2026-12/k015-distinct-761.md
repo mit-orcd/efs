@@ -123,3 +123,28 @@ Each run contains cluster.json, live.log, k15/logs and the result below.
 9da50eb0d3f5d9aa51c848ad750a986b08bce705d76d4c5a5a07505ee41ce976  k15-761-t1/k15/result.json
 9257d3f5214f1d4c80f4c8bfe5b93c83e4cad01c730d4fe15b58e7d07e3814a2  k15-761-r1/k15/result.json
 ```
+
+## The driver since 24 December: judged by record, not by count
+
+The runs above are unchanged: they ended NOTRUN with the old driver. No host run has used the new one.
+
+[k15_append.py](../../../scripts/evidence/task-gd/k15_append.py) now judges by identity. Each record carries its writer number and
+its sequence number. PASS needs every acknowledged record once, byte-exact and in its writer's order in all views. A record
+whose write() returned an error may be there or not, and the result names it (`failed_records`). A record that was never
+written fails. The longest write() or fsync() is recorded beside the bound; a REPORT runs inside one of them, and the client
+logs no time for a REPORT under 1 s, so no REPORT time of its own is recorded. The injected-loss count checks stay.
+
+To run on a private cluster (`cluster.json` from [mk_cluster.py](../../../scripts/evidence/task-gd/mk_cluster.py), the first mount's
+client built with `EFS_FAULTS=1` and `EFS_FAULT_APPEND_LOSE_EVERY=97`, `EFS_FAULT_APPEND_LOSE_MAX=4` in its environment):
+
+```sh
+python3 -Bu scripts/evidence/task-gd/k15_append.py --cluster "$out/cluster.json" \
+  --out "$out/k15" --source "$src/stock" --records 2000 --lost-reply --cold --keep
+```
+
+The offline self-test feeds made-up file images through the driver's own reader: one record lost, one doubled, two swapped and
+one never written each fail; a failed call's record that is there passes and is named.
+
+```sh
+python3 tests/test_k015_append_verdict.py
+```
