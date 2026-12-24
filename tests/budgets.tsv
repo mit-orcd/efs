@@ -512,6 +512,7 @@ python3 tests/test_w155_report_resolve.py	30	1	fast suite, 30 s ceiling	test	cli
 python3 tests/test_w155_identified_resolve.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc,sim	W155: an identified directory op whose reply was lost resolves by identity
 python3 tests/test_report_span_base.py	30	1	fast suite, 30 s ceiling	test	client/write	An owned span must not borrow the CAS base of a newer dirty overwrite
 python3 tests/test_k38_stale_span_replay.py	30	1	fast suite, 30 s ceiling	test	client/write	K38/W161: a STALE span whose dcache body is gone must not be re-sent on its old base
+python3 tests/test_k558_replay_close.py	30	1	fast suite, 30 s ceiling (sliced-source unit; measured 2.6 to 3.4 s on the Mac, three runs)	test	client/write	K558: a BUSY view is asked again inside the bound (fsync, stat); without a bound close() publishes the re-PUT chunk
 python3 tests/test_k38_report_bound.py	30	1	fast suite, 30 s ceiling	test	client/write	K38/W161 bound: a REPORT stops re-sending a record that lost twice unchanged
 python3 tests/test_k38_install_order.py	30	1	fast suite, 30 s ceiling	test	client/write	K38 loopback finding: an older snapshot's image must not erase newer body bytes
 python3 tests/test_k262_rw_span.py	30	1	fast suite, 30 s ceiling	test	client/write	K262: a read() over several chunks sees no write() of its mount in part

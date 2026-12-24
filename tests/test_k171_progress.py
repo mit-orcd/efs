@@ -2953,6 +2953,7 @@ static void check_id(efs_ino_t ino, uint64_t gen, const struct efs_opid *id)
 {
     assert(ino == 4097 && gen == 3 && !memcmp(id, &caller, sizeof(caller)));
 }
+#define efs_client_delegation_view_retry efs_client_delegation_view
 static int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
                                       struct efs_delegation_view *v)
 {
@@ -3408,6 +3409,7 @@ static void check(efs_ino_t ino,uint64_t gen,const struct efs_opid *caller)
 {
     assert(ino==4097 && gen==3 && !memcmp(caller,&id,sizeof(id)));
 }
+#define efs_client_delegation_view_retry efs_client_delegation_view
 static int efs_client_delegation_view(efs_ino_t ino,uint64_t gen,const struct efs_opid *caller,
                                       struct efs_delegation_view *v)
 {
