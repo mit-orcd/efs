@@ -40,6 +40,16 @@ static int put_refuse_stopping(const struct efs_put_ticket *t,uint32_t fi)
  * EFS_FAULT_PUT_STOP_AFTER=<n> raises SIGTERM on this member right after it
  * stored its n-th fragment, so the orderly stop begins with that PUT in
  * hand. */
+/* A named file holding a number: every upload is refused that many ms after it came. */
+static int put_test_hold_ms(void)
+{
+    const char *p=getenv("EFS_FAULT_PUT_BUSY_FILE");
+    FILE *f=p?fopen(p,"r"):NULL;
+    int ms=0;
+    if(f){if(fscanf(f,"%d",&ms)!=1)ms=0;fclose(f);}
+    return ms;
+}
+
 static int put_test_busy(void)
 {
     /* The path is read once, by whichever connection thread comes first;
@@ -77,6 +87,7 @@ static void put_test_stop_after_store(void)
     raise(SIGTERM);
 }
 #else
+static int put_test_hold_ms(void) { return 0; }
 static int put_test_busy(void) { return 0; }
 static void put_test_stop_after_store(void) { }
 #endif
@@ -96,6 +107,8 @@ int server_put_upload(struct efsd_server *s,const uint8_t *body,uint32_t bytes,
 static int put_upload(struct efsd_server *s,const uint8_t *body,uint32_t bytes,
                       uint8_t *path_used)
 {
+    int hold=put_test_hold_ms();
+    if(hold>0){usleep((useconds_t)hold*1000);return EFS_ERR_BUSY;}
     if(path_used)*path_used=0xff;
     if(!s || !body || !path_used || bytes<EFS_PUT_UPLOAD_HEADER_LEN)return EFS_ERR_INVAL;
     uint32_t export_id=1,fi;

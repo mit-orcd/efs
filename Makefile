@@ -666,7 +666,7 @@ all: $(LIB) efsd efs-fuse efs-bench efs-mgmt tests
 # helpers built with extra flags). They are real prerequisites of test and
 # test-long, never built inside a recipe, so test-long works on its own and a
 # parallel make cannot start a test before its binary exists.
-TEST_SPECIAL_BINS = tests/live/k201_committed_read tests/test_read_proof_shutdown_client tests/faults/efsd tests/test_k88_chunk_hints tests/faults/test_follower_bound tests/faults/test_reduce_scan_unlocked tests/faults/symlink-replay-client tests/faults/flock-client tests/faults/mapttl-client tests/faults/fullwait-client tests/nodirect_fs tests/test_put_storage_fence tests/test_put_seq_floor tests/test_put_stream_sweep tests/test_put_upload_server tests/test_put_orphan_server tests/test_data_commit tests/test_data_commit_index tests/faults/test_kv_compact_crash tests/test_ba_delete_accounting tests/test_ba_upload_retire
+TEST_SPECIAL_BINS = tests/live/k201_committed_read tests/test_read_proof_shutdown_client tests/faults/efsd tests/faults/efsd-cap128 tests/test_k88_chunk_hints tests/faults/test_follower_bound tests/faults/test_reduce_scan_unlocked tests/faults/symlink-replay-client tests/faults/flock-client tests/faults/mapttl-client tests/faults/fullwait-client tests/nodirect_fs tests/test_put_storage_fence tests/test_put_seq_floor tests/test_put_stream_sweep tests/test_put_upload_server tests/test_put_orphan_server tests/test_data_commit tests/test_data_commit_index tests/faults/test_kv_compact_crash tests/test_ba_delete_accounting tests/test_ba_upload_retire
 
 # blake3-bench always relinks so a stale binary cannot linger after CPU changes.
 FORCE:
@@ -1619,7 +1619,7 @@ clean:
 	rm -f $(COMMON_OBJS) $(SERVER_OBJS) $(CLIENT_OBJS) $(BENCH_CLIENT_OBJ) $(BENCH_STORE_OBJS) $(MGMT_OBJ)
 	rm -f src/sim/sim.o src/sim/sim_raft.o src/sim/sim_ctrl.o src/sim/sim_txn.o src/sim/sim_ns.o src/sim/sim_sess.o src/sim/sim_dir.o src/sim/sim_lock.o src/sim/sim_disk.o src/sim/opid.o
 	rm -f $(LIB) efsd efs-fuse efs-bench efs-kv-bench efs-mgmt blake3-bench
-	rm -f tests/live/k201_committed_read tests/test_k88_chunk_hints tests/perf/tcp_rdma/xprt_bench tests/faults/fault_sim tests/faults/symlink-replay-client tests/faults/flock-client tests/faults/mapttl-client tests/faults/mapttl_ops.o tests/faults/fullwait-client tests/faults/fullwait_write.o tests/faults/fullwait_delegation.o tests/faults/fullwait_fuse_write.o tests/faults/test_follower_bound tests/faults/test_reduce_scan_unlocked tests/faults/test_kv_compact_crash tests/faults/efsd tests/nodirect_fs
+	rm -f tests/live/k201_committed_read tests/test_k88_chunk_hints tests/perf/tcp_rdma/xprt_bench tests/faults/fault_sim tests/faults/symlink-replay-client tests/faults/flock-client tests/faults/mapttl-client tests/faults/mapttl_ops.o tests/faults/fullwait-client tests/faults/fullwait_write.o tests/faults/fullwait_delegation.o tests/faults/fullwait_fuse_write.o tests/faults/test_follower_bound tests/faults/test_reduce_scan_unlocked tests/faults/test_kv_compact_crash tests/faults/efsd tests/faults/efsd-cap128 tests/nodirect_fs
 	rm -rf tests/faults/server tests/faults/kv
 	rm -f $(TEST_BINS) tests/test_put_storage_fence tests/test_put_seq_floor tests/test_put_stream_sweep tests/test_put_upload_server tests/test_put_orphan_server
 	rm -f tests/test_ba_delete_accounting tests/test_ba_upload_retire
@@ -1832,6 +1832,12 @@ tests/faults/common/%.o: src/common/%.c $(wildcard include/efs/*.h)
 	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(INCLUDES) -c -o $@ $<
 tests/faults/efsd: $(FAULT_SERVER_OBJS) $(FAULT_KV_OBJS) $(FAULT_RAFT_OBJS) $(FAULT_META_OBJS) $(FAULT_COMMON_OBJS) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(FAULT_SERVER_OBJS) $(FAULT_KV_OBJS) $(FAULT_RAFT_OBJS) $(FAULT_META_OBJS) $(FAULT_COMMON_OBJS) $(LIB) $(LDFLAGS)
+# K395: the fault daemon with a connection cap of 128, for the unit that fills it with busy uploads.
+tests/faults/server/efsd-cap128.o: src/server/efsd.c .build_id.stamp
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DEFS_FAULTS=1 -DEFS_SERVER_MAX_CONNS=128 $(INCLUDES) -c -o $@ $<
+tests/faults/efsd-cap128: tests/faults/server/efsd-cap128.o $(FAULT_SERVER_OBJS) $(FAULT_KV_OBJS) $(FAULT_RAFT_OBJS) $(FAULT_META_OBJS) $(FAULT_COMMON_OBJS) $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(filter-out tests/faults/server/efsd.o,$(FAULT_SERVER_OBJS)) $(FAULT_KV_OBJS) $(FAULT_RAFT_OBJS) $(FAULT_META_OBJS) $(FAULT_COMMON_OBJS) $(LIB) $(LDFLAGS)
 # Task W: exercise the parked real LSM compactor, not a plain library whose
 # fault hook is compiled out. Reuse the daemon's fault KV object overrides.
 tests/faults/test_follower_bound: tests/test_follower_bound.c $(FAULT_KV_OBJS) $(LIB) .build_id.stamp
@@ -1914,6 +1920,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memo
 	python3 tests/test_k423_burst_space.py
 	python3 tests/test_k457_eio_mounted.py
 	python3 tests/test_k395_member_allowance.py
+	python3 tests/test_k395_busy_uploads.py
 	python3 tests/test_k201_mounted.py
 	python3 tests/test_k201_mounted.py dropped
 	python3 tests/test_k218_utimens_concurrent.py

@@ -14,7 +14,9 @@
 
 /* Soft cap on concurrent accept/handler threads. Excess sockets are closed
  * immediately so one connection storm cannot exhaust RLIMIT_NOFILE. */
+#ifndef EFS_SERVER_MAX_CONNS /* a unit builds a daemon with a small cap */
 #define EFS_SERVER_MAX_CONNS 4096
+#endif
 /* K395: connections whose declaration carries EFS_HELLO_F_SERVER have their own allowance, sized by the members, so a
  * member at its connection cap still takes another member's. It never takes one of the ordinary places above. */
 #define EFS_MEMBER_CONNS_PER_PEER 40

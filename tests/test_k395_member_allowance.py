@@ -17,7 +17,7 @@ from pathlib import Path
 import k33_daemons as k
 
 HEARTBEAT, HEARTBEAT_ACK, LIST_NODES, CLIENT_HELLO, CLIENT_HELLO_REPLY = 0, 1, 12, 165, 166
-VERSION = 26   # EFS_PROTOCOL_VERSION
+VERSION = 27   # EFS_PROTOCOL_VERSION
 POOL = 40
 fails = 0
 
@@ -33,7 +33,7 @@ def frame(kind, body=b''):
 
 
 def hello(member):
-    return frame(CLIENT_HELLO, b'EFSP' + struct.pack('=IQ', VERSION, 1 if member else 0))
+    return frame(CLIENT_HELLO, b'EFSP' + struct.pack('=IQQ', VERSION, 1 if member else 0, 0))
 
 
 def reply(s):
