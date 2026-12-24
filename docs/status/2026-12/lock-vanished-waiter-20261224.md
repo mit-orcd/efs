@@ -52,7 +52,7 @@ documented behaviour (a granted waiter is held until the fence). FAIL is a diffe
 
 - [`scripts/evidence/setattr-stale/lock_fence.py`](../../../scripts/evidence/setattr-stale/lock_fence.py): the fence run above.
 - [`scripts/evidence/setattr-stale/lock_vanished.py`](../../../scripts/evidence/setattr-stale/lock_vanished.py): the no-fence run above.
-- `killed_creator.py` and `cell.py` are in this directory; their results are on the killed-creator page.
+- [`killed_creator.py`](../../../scripts/evidence/setattr-stale/killed_creator.py) and [`cell.py`](../../../scripts/evidence/setattr-stale/cell.py) are in this directory; their results are on the killed-creator page.
 
 ## What the page still owes
 
