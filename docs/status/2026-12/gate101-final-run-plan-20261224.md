@@ -14,7 +14,7 @@ fstor007.
 | 7c and part 5 at the head | both have a whole trial at `177b41f64a` (below); the final run repeats them at `H` |
 | parts 8, 8b, 9: passed whole and plain at `82ff6a06fe` (13:55, 14:03, 13:37; table below) | done; they land with `claude/gate101-8b-servers` |
 | part 7b: passed whole at `9a7c37b3e9` (13:50, `p7b/134558`, fcstor003 alone); 7d and 7f passed whole at `656a9a2849` | done |
-| 10a: whole trial running (1b passed, `p1b/133302`) | 10a on fcstor005 at `3bb04d3209` (`p10a/140442`) |
+| 10a: **RED** at `3bb04d3209` (`K387C`, section below) | the read, then the rerun as ruled |
 | the K475 print stall | the user's answer; a `src` change would move the head, and then 6a to 6e, 7c, 4 and 5 run once more |
 
 ## Newest whole trial per part
@@ -338,6 +338,63 @@ answers still open with the user are acted on before `H`.
 
 **`H` = the commit that contains this line's page** (devel's head after the page's last merge), not a sha written here:
 the page's last commit before the run is itself part of `H`.
+
+## Part 10a is RED (Dec 24): `K387C`, not void
+
+`RESULT p10a 3bb04d32091a failed TRIAL, rows not checked (rc 1, 14:38)`, fcstor005, `SMALL=0`,
+`COUNT p10: 41 items, PASS 40, FAIL 1, NOTRUN 0`. The one item: `K387C` rc 1,
+`K387 gate: FAIL restart: a writer call failed`. One call: mount 7, writer 3, `fsync()` `EIO` after 3.05 s (`ops-7.json`).
+The connection limit was reached (12 of 12 mounts); the twelve-mount half passed. Mount log `w7-gate-1.log` (times UTC):
+```
+19:09:22.104Z report-resolve id=eb1da0bf/1/18f44638f6d9495c:516 ino=147457 recs=8 rc=-13 sent=1: outcome not known; same-identity lookup for 30000 ms
+19:09:22.105Z report-resolve ... ino=147457 outcome=partial rc=-14 first_rc=-13 from=1 queries=1 resends=0 none=0/0 ms=0 over=no stuck=147457:7 ... why=masked-base
+19:09:22.897Z report-sync-fail ino=147457 stage=report total_ms=1196 wait_ms=0 flush_ms=0 resolved_stale=0 rc=-13
+19:09:22.897Z efs-fuse fsync: resource busy (efs_rc=-13) ino=147457 off=0 len=0
+```
+**The host was shared:** at the cell's start (14:07:33 local) three `efsd` of another session's ThreadSanitizer run were up
+on fcstor005; at its end, none. Not established: the cause, or whether load played a part. **Nothing rerun; read first**
+(the K527 session reads the kept logs). Kept: `/data1/12/gp10a-3bb04d-140442/c/tcp/k387`, log `c/tcp/logs/K387C.log`.
+
+**fable's ruling:** no rerun before the read; stores and logs stay; the check stays in. After the read, one rerun of all
+41 items by the plain line on a host with no foreign daemon, once, on the tech lead's word only; a second red of that shape
+ends the trial. A green rerun alone does not close it: if the read says the hand-over itself, the restart arm gets its own
+count (the arm alone, 20 times, clean host) before `H`.
+
+### Every earlier restart-arm run with the K387 fix that the pages and kept logs show
+
+12 mounts, limit 128, member 3 restarted under load. "Failed" is failed writer calls.
+
+| When (Dec) | Host, shared? | Source | Runs | Writer calls per run | Failed | Record |
+|---|---|---|---|---|---|---|
+| 23 | node9901, shared | landing head `434bd8121c` | 3 | 86,440; 90,630; 79,290 (sum 256,360) | 0, 0, 0 | [landing page](k387-landing-gate-20261223.md) |
+| 23 | fstor007 | joined final `7bc9137aae` | 3 | not stated | 0, 0, 0 | landing page, two-copy rounds |
+| 23 | fstor007 | trial `25ae5e1746` (without K502's half) | 3 | not stated | 0, 0, 0 | same |
+| 23 | fstor007 | `248eede334`, as `gate.sh` | 1 | 86,265 | 0 | landing page |
+| 23 | node9900, alone | final source `56113a5b2c` | 3 | 94,295; 73,955; 98,300 | 0, 0, 0 | landing page, restart cell on the final source |
+| 23 | node9900, alone | trial `25ae5e1746` | 3 | 89,230; 91,480; 95,230 | 0, 0, 0 | same |
+| 24 02:35 | fcstor005, 3 foreign `efsd` at start | `74e7813844` (10a trial) | 1 | 45,420 | 0 | `/data1/07/gp10a-74e781-022958/c/tcp/logs/K387C.log` |
+| 24 05:54 | fcstor005, 9 foreign `efsd` start and end | `f6af3d6335` (10a trial) | 1 | 39,495 | 0 | `/data1/12/gp10a-f6af3d-054832/c/tcp/logs/K387C.log` |
+| 24 14:10 | fcstor005, 3 foreign `efsd` at start | `3bb04d3209` (10a) | 1 | 41,640 | **1** | `/data1/12/gp10a-3bb04d-140442/c/tcp/logs/K387C.log` |
+
+So 19 runs without a failed call before this one, and one failed call in the 20th; the sources differ, so this is not one
+rate. Base (without the fix) failed 188 to 271 calls a run. Looked for `gp10a`/`gp10c` logs on fcstor004, fcstor005 and
+fstor007 only; other kept runs may exist. **`src/` between the last green (`f6af3d6335`) and this red is not the same:**
+`src/client/efs_fuse/main.c` (the K484 session retry and others), `src/kv/kv_compact.c`, `kv_lsm.c`, `kv_lsm_internal.h`,
+`kv_seg.c` (K543).
+
+### Running the restart arm alone
+
+`gate.sh` has no option for it. The cell runs alone without changing a committed script, from the root of a throwaway copy
+of the tree, with `gate.sh`'s own cap edit and build (not run here):
+```
+sed -i 's/define EFS_SERVER_MAX_CONNS 4096/define EFS_SERVER_MAX_CONNS 128/' src/server/server_internal.h
+make -j16 efsd efs-fuse efs-mgmt tests/faults/efsd
+D=<new directory on the data volume>; mkdir -p $D/stores
+EFS_STORE_ROOT=$D/stores TMPDIR=$D/stores K387_MOUNTS=12 python3 scripts/evidence/k387/limit_restart_cell.py gate 1 $D/rt
+```
+The cell's exit status does not judge failed calls: read `"writer_failed_calls": 0` in its `RL CELL` line, and
+`node-full: node=` in `w*-gate-1.log` for the reach. For 20 runs: one build, a new `D` each time (the count reads every
+`ops-*.json` under its output directory).
 
 ## How each part runs in the final run
 
