@@ -121,6 +121,7 @@ static int efs_client_session_usable(void) { ++usable_asks; return usable_rc; }
 static int park_attr(struct efs_metadata_barrier *b, uint64_t wakes,
                      const struct recall_wait *s, const struct efs_wait *w, uint64_t last)
 { (void)b; (void)wakes; (void)s; (void)w; (void)last; assert(0); return EFS_ERR_IO; }
+#define efs_client_delegation_view_retry efs_client_delegation_view
 static int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
                                      struct efs_delegation_view *v)
 { (void)ino; (void)gen; (void)id; (void)v; assert(0); return EFS_ERR_IO; }
