@@ -1590,7 +1590,9 @@ retry:
     e->gen = tg;
     e->published = published;
     e->pending = 0;
-    e->was_read = 0;
+    /* A demand fetch's reader has it already (from its own buffer); read-ahead and a writer's image wait.
+     * Left unread, a cache of cold random reads made every steal search all RDCACHE_STEAL_WINDOWS. */
+    e->was_read = !owned;
     e->stored_at = __atomic_load_n(&g_rdcache_steal_cursor, __ATOMIC_RELAXED);
     efs_buf_pressure_progress();
     e->tick = __atomic_add_fetch(&g_rdcache.tick, 1, __ATOMIC_RELAXED); /* one clock, many stripe locks */

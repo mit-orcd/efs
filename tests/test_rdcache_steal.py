@@ -107,6 +107,15 @@ static void put(efs_ino_t ino, uint32_t ci)
     memset(src, (int)(uint8_t)ci, sizeof(src));
     (void)rdcache_put_inner(ino, ci, src, LEN, 0, 0, 0);
 }
+/* A body read-ahead stored: nobody has read it yet. put() is a demand fetch's store. */
+static void ahead(efs_ino_t ino, uint32_t ci)
+{
+    uint8_t *b = efs_buf_alloc_prefetch(LEN);
+    assert(b);
+    memset(b, (int)(uint8_t)ci, LEN);
+    if (!rdcache_put_inner(ino, ci, b, LEN, 1, 0, 0))
+        efs_buf_free(b, LEN);
+}
 static void drop_all(void)
 {
     for (unsigned s = 0; s < RDCACHE_SLOTS; s++)
@@ -199,7 +208,7 @@ static void order(void)
     /* A used body in window 3 goes before a waiting one in window 0. */
     uint32_t wait0 = ci_in(0, 0), used3 = ci_in(3, 0);
     g_rdcache_steal_cursor = 0;
-    put(47, wait0);
+    ahead(47, wait0);
     put(47, used3);
     assert(cached(47, used3));
     steal_one();
@@ -208,15 +217,15 @@ static void order(void)
     /* Only waiting bodies: the oldest goes, not the first window's. */
     uint32_t old2 = ci_in(2, 0), new0 = ci_in(0, 0);
     g_rdcache_steal_cursor = 0;
-    put(47, old2);
-    put(47, new0);
+    ahead(47, old2);
+    ahead(47, new0);
     steal_one();
     assert(!held(old2) && held(new0));
     drop_all();
     /* The search ends after 8 windows: a used body further on is not reached. */
     uint32_t far = ci_in(9, 0);
     g_rdcache_steal_cursor = 0;
-    put(47, wait0);
+    ahead(47, wait0);
     put(47, far);
     assert(cached(47, far));
     steal_one();
@@ -226,7 +235,7 @@ static void order(void)
     for (uint32_t before = 1022; before <= 1023; before++) {
         uint32_t waited = ci_in(0, 0), used = ci_in(0, 1);
         g_rdcache_steal_cursor = 0;
-        put(47, waited);
+        ahead(47, waited);
         g_rdcache_steal_cursor = before * 64; /* that many steals since the store */
         put(47, used);
         assert(cached(47, used));
@@ -235,6 +244,22 @@ static void order(void)
         assert(held(used) == (before == 1023));
         drop_all();
     }
+    /* A demand fetch's body has had its reader: it goes before read-ahead... */
+    uint32_t demand3 = ci_in(3, 0);
+    g_rdcache_steal_cursor = 0;
+    ahead(47, wait0);
+    put(47, demand3);
+    steal_one();
+    assert(held(wait0) && !held(demand3));
+    drop_all();
+    /* ...and a cache of them ends a steal at the first window, not the eighth (cold random reads). */
+    uint32_t old3 = ci_in(3, 1), young0 = ci_in(0, 2);
+    g_rdcache_steal_cursor = 0;
+    put(47, old3);
+    put(47, young0);
+    steal_one();
+    assert(held(old3) && !held(young0));
+    drop_all();
     assert(!live);
     allocs = frees = 0;
 }
