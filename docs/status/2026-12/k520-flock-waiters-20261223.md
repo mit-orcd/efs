@@ -238,6 +238,19 @@ wait window and is not a red case.
 - The two `make -i test` logs hold the same 1393 `PASS`/`OK` lines (devel's is
   longer by rebuild lines). Devel has since moved on; up to `da6b823481`
   (`src/client/write.c` and `Makefile`, not `open.c`); not run again.
+- With devel `55839f949` merged in (`e303941fbc`), `fcstor003`:
+  `make -i -j1 EFS_GIT_ID=e303941fbc test` rc 0 with one ignored error,
+  `Makefile:964`, `test_own_run_lanes` ("both lanes must become ready" within
+  2 s). The cell and the sanitizer builds ran on the host at the same time; alone
+  it passed 3 of 3, so load is the likely cause, not shown. The change does not
+  touch it; devel was not run beside this time. `chain.py --rounds 1`: all three
+  forms clean. `sanitizer_check.sh tsan` and `asan` of the four entries above:
+  pass. `test_u4_wait_close` run directly with each switch: pass.
+  `test_k150_collector`, `test_open_lease`, `test_k470_open_real` and
+  `test_k518_lock_window` also slice `open.c`, are on neither list and read
+  neither switch: they pass as plain builds only.
+- Not run: any network cut other than members killed and restarted (no `tc` or
+  `netem`).
 - Commits were rebased after the runs, so the shas above are those the runs
   used. The code commit is now `71153d201a`, the same patch (`git patch-id`) as
   `f1a7fc920`.
@@ -285,6 +298,8 @@ wait window and is not a red case.
   `~/orcd/scratch/efs/788643c540-k520`.
 - The chain, sanitizer and second `make -i test` runs left
   `/data1/07/k520/cd8068d44` and `~/orcd/scratch/efs/cd8068d44-k520`.
+- The run on the merged tree left `/data1/07/k520/e303941fbc` and
+  `~/orcd/scratch/efs/e303941fbc-k520`.
 - Left on `fcstor003`, no process or mount: `/data1/07/k520` (stores, logs,
   `screen/`), empty directories under `/tmp/efs/mounts/k520`, and
   `~/orcd/scratch/efs/afbb48a296-k520` and `d6c2a095ec2a-k520` (trees, `up/`
