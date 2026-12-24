@@ -145,6 +145,10 @@ Only `EIO` (and, after an `EIO`, any refusal until a success): one election time
 
 `claude/k545-k507-joined-scratch` (this branch merged with `claude/k507-devel` `226d5aa1ba`, clean; merged nowhere). Mac, no sanitizer: a real raft follower whose apply reads a real store through a failing `pread`, heartbeats in real time: a 100 ms error ends applied with no halt (2 attempts, 0.7 s); a lasting one halts at the 4th attempt after 2.1 s. `test_k507_apply_time` and the whole `test_raft` pass there.
 
+## Linux, fcstor006 (shared host), no daemons of a cluster
+
+Builds rc 0: `d16b30fb4a`, base `03dab82519`, and joined with `claude/k507-devel` `db99d012e8` (one conflict in `host_snap_chunk`: both refusals kept). `test_raft` and the three host units pass plain, ASan+UBSan and TSan, on the branch and joined; the joined K545+K507 test passes all three ways with no report (100 ms error: applied, no halt; lasting: halt at try 5, 2.0 s). The first joined TSan run reported a race in the test's own fault flag, and the joined image unit did not compile; both were the tests (fixed `3d47d03fc0` and in the scratch). Every `tests/test_*.py` and unit that names `raft.c`, `raft_host.c` or `reclaim.c`: branch 109 run, 4 red; base 106, 3 red. The three common reds (`test_fault_units`, `test_k329_stat`, `test_k389_held_slice`) are red on the base; the fourth was `test_make_test_recipe` (the three new units were not in `make test`), fixed here. **Not run:** the member cells on both trees, the mounted case with calls resuming, the all-members case.
+
 ## Not covered
 
 - The fault build's `host_apply` returns `EFS_ERR_IO` on purpose (a held group, `EFS_FAULT_TXN_APPLY_FILE`): with this change a leader in such a cell steps down and the member refuses reads. Those cells need a run.
