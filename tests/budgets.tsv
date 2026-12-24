@@ -523,6 +523,7 @@ python3 tests/test_inode_pending_eof.py	30	1	fast suite, 30 s ceiling	test	clien
 python3 tests/test_client_metadata_authority.py	30	1	fast suite, 30 s ceiling	test	client/ops	Production inode adoption keeps local EOF, never cached security/namespace
 python3 tests/test_report_session_apply.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.report	The production REPORT envelope rejects fenced/malformed batches before effects
 python3 tests/test_report_activation.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.report	Delayed REPORT activation must honor the inode session floor at apply
+python3 tests/test_k547_lane.py	10	1	Mac, one run alone against a local libefs (Dec 24): under 3 s with the compile; not measured on a gate host	test	server/raft-host	K547: an ACTIVATE_LANE with no sender is refused, so no lane opens to a file a sender has not open
 python3 tests/test_report_log_coverage.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.report	Production REPORT/background durability flags follow completed log coverage
 python3 tests/test_propose_hold_ownership.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	Exact production submit must own a hold despite concurrent hold closure
 python3 tests/test_host_durable_dispatch.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	Handler durability notes cannot apply outside the pump's KV hold

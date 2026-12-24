@@ -110,21 +110,23 @@ down, then recovery); a refusal count of 0 over the suites (NOTRUN, no host).
 
 ## Condition 2: `ACTIVATE_LANE` without a session, and `XATTR`
 
-- **`ACTIVATE_LANE`, 25-byte form (accepted, `raft_host.c` 2668-2672): not a way in.** It sets one bit of a file's
-  `active_lanes` (which lanes `stat()` collects), only if the file's `content_epoch` still matches; it changes no
-  byte, size or attribute, and the publication that would use the lane is what the rule checks. A member proposes it
-  (forms at 31118 and 33599 add the session when there is one). The comment at 2666 says unchecked forms are
-  refused; this one is not.
+- **`ACTIVATE_LANE`, 25-byte form: was a way in, now refused (changed on this branch).** The way in is the pair:
+  a sender without the file open activates the lane with no sender named, and the other group then takes its chunk,
+  past a check that sits on activation. No server path sends that form: `ACTIVATE_LANE` is proposed only by a REPORT
+  (`host_pub_pack_inner`, `host_report_once`), and a REPORT without a session is refused (`raft_host.c`, "Every
+  REPORT names the mount session", K5). `tests/test_k547_lane.py` runs exactly the sequence (stranger, lane 1 not
+  active, sessionless activation, publish of chunk 1): red before (rc 0, lane active, published), green with the
+  refusal (`EFS_ERR_PROTO`). The comment at the apply is corrected. The fenced form gets B's lease check.
+  **Limit:** the other group's apply does not read the inode's lanes, so this stops the sequence only through the
+  proposer returning on the refusal; a proposer that ignores it is B's documented gap.
 - **`XATTR`: a way in for the attribute.** The proposing member checks the sender's session (`host_sess_gate`) and
   the apply checks it again through the operation probe (`efs_session_accept_floor`, `meta_apply/init.c` 274);
   neither checks an open, a grant or an owner. Red in
   `tests/test_k547_grant.c` (B's `setxattr` on A's 0600 file, rc 0). It belongs to the by-path step, with
   `chmod`, `utimens` and `truncate`.
 
-**What B does with a sender-less request.** The session on a client REPORT is optional on the wire
-(`EFS_REPORT_F_SESSION`, `handler.c` about 1398), and without it the activation goes out in the 25-byte form
-(`raft_host.c` 31118 and 33599 add the session only when there is one). Under B a grant-0 record and an activation
-with no sender are refused. Not checked: that every FUSE and `efs-bench` REPORT sets the flag.
+**Sender-less requests.** A REPORT without a session is already refused by the raft host, so a grant-0 record
+always has a sender for the lease check. An earlier version of this page said the opposite from `handler.c` alone.
 
 ## Upgrade from 1.0 or 1.0.1 (condition 3)
 
@@ -137,6 +139,9 @@ A fresh cluster; no mixed builds. Both numbers are needed:
 
 The protocol number is kept in no store, so a protocol bump alone leaves an upgraded binary free to start on old
 stores; members that had applied different lengths of the log would then decide old entries by different rules.
-**Mechanism: bump both** (protocol 28, identity 17) with B. The by-path step bumps both again only if it lands
-separately. Not read: whether the RDMA data path declares the same way.
+**Mechanism: both numbers, one pair for the release** (fable): 1.0.2 takes protocol 28 and identity 17 once, in
+one commit the tech lead places with the first 1.0.2 fix; K547, K507's status reply, the by-path commands and
+K506's segment version ride on it. This branch changes neither: its code uses `EFS_PROTOCOL_VERSION` and
+`IDENT_VERSION` by name. Both refusals are shown once by the real programs with their final text, each naming the
+action ("format the cluster afresh"; "use a client of the same release"). Not read: whether the RDMA data path declares the same way.
 
