@@ -152,7 +152,7 @@ Historical October 22 legend (retained):
 | K26 | LeakSanitizer aborts on node9900/node9901; F1 needs a working leak check | environment | VERIFIED | no | [K026](k/K026.md) |
 | K27 | ior easy write on `d94ca85bf` is 710–863 MiB/s against 1,329 MiB/s on `08cc16af4`, same cluster, thr | regression, unattributed | CLOSED | no | [K027](k/K027.md) |
 | K28 | clusters larger than four members (cap raised to 16) | implementation gap / scope | VERIFIED | yes | [K028](k/K028.md) |
-| K29 | Append path stalls near zero for minutes without a leader change | availability / performance | VERIFY | no | [K029](k/K029.md) |
+| K29 | Append path stalls near zero for minutes without a leader change | availability / performance | CLOSED | no | [K029](k/K029.md) |
 | K30 | Intermittent `make test` failures on devel on amd (32 CPU; Oct 23, merged `9b38af915`, full suite 1, | test correctness | VERIFIED | no | [K030](k/K030.md) |
 | K31 | RDMA clients lost larger replies when the mount session started before the daemon fork | correctness / transport, alpha blocker | VERIFIED | no | [K031](k/K031.md) |
 | K32 | ior easy write fell from ~1.3 GiB/s to ~0.36–0.5 GiB/s after the fourth wave; reads unchanged | performance regression (Stage 3 by D50) | DECIDED | no | [K032](k/K032.md) |
@@ -662,7 +662,7 @@ Historical October 22 legend (retained):
 | K536 | one call can use several waits of its own in a row: write() and fsync() of up to 103 s with a refusing store | client, waits on a full or refusing store (D64) | OPEN | no | [K536](k/K536.md) |
 | K537 | efs-fuse --stop with a path through a symlink does not find the mount and blames TMPDIR | command refused with a wrong reason; nothing lost | OPEN | no | [K537](k/K537.md) |
 
-Current counts: 68 FIXED / 254 VERIFIED / 19 VERIFY / 18 CLOSED / 9 DECIDED / 169 OPEN (537 rows).
+Current counts: 68 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 169 OPEN (537 rows).
 <!-- K-REGISTER:END -->
 
 
