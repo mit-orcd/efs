@@ -15,8 +15,9 @@ reach its state within the floor on these hosts is decided row by row, as it com
 
 ## The script (the tech lead's rulings, Dec 24)
 
-`p7.sh LETTER COMMIT`, lines in `part7-rows.tsv`, verdicts by `p7_judge.py` on each line's output, speed lines by
-`p7_ab.py`. Where this section and the lines below differ, this section and the `.tsv` count.
+`scripts/evidence/gate101/p7.sh LETTER COMMIT`, lines in `scripts/evidence/gate101/part7-rows.tsv`, verdicts by
+`scripts/evidence/gate101/p7_judge.py` on each line's output, speed lines by
+`scripts/evidence/gate101/p7_ab.py`. Where this section and the lines below differ, this section and the `.tsv` count.
 
 - **Speed lines (K503 rate and compaction): no tolerance.** Five alternating rounds, medians and "worse in N" printed; worse
   in all five gets five more, and worse in nine or ten of ten fails the line and goes to fable and the tech lead. fable had
