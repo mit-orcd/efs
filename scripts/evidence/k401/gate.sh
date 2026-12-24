@@ -39,10 +39,9 @@ formed=
 for _ in $(seq 120); do "$BASE/efs-mgmt" raft-mkfs "$SEED" >>"$OUT/mkfs.log" 2>&1 && { formed=1; break; }; sleep 0.5; done
 [ -n "$formed" ] || { tail -3 "$OUT/mkfs.log"; exit 1; }
 mnt "$BASE"
-dd if=/dev/urandom bs=1M count=$((SPAN >> 20)) iflag=fullblock status=none | tee >(sha256sum >"$OUT/big.sha") |
-    dd of=$MNT/big bs=1M iflag=fullblock conv=fsync status=none
+"$OUT/cells" fill $MNT/big $SPAN # a pattern cells checks on every read
 unmnt
-echo "filled $(cat "$OUT/big.sha")"
+echo filled
 
 # name mode readers block-or-stride-or-streams [span in MiB, default the whole file]
 # The 1 MiB, 16-reader over 8 GiB and 64 MiB re-read cells are K265's earlier gate arms; 2 and 4 streams on one
@@ -86,7 +85,4 @@ for r in $(seq 0 "$ROUNDS"); do
         done
     done
 done
-mnt "$BASE"
-dd if=$MNT/big bs=1M iflag=fullblock status=none | sha256sum | cmp - "$OUT/big.sha"
-unmnt
 echo GATE-DONE

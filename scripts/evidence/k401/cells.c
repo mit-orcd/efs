@@ -5,7 +5,9 @@
  * stride  one reader, 128 KiB every K-th chunk; each pass starts one chunk later than the one before
  * rand    READERS threads, 128 KiB at random chunk offsets, seed = reader number
  * rand1m  READERS threads, 1 MiB at random chunk offsets into a malloc() buffer (two READs each)
- * streams one thread, one descriptor, K streams (at most 16) of 128 KiB preads in turn, each in its K-th of SPAN */
+ * streams one thread, one descriptor, K streams (at most 16) of 128 KiB preads in turn, each in its K-th of SPAN
+ * fill    FILE BYTES: `cells fill FILE BYTES` writes each 8-byte word as its own offset, mixed; every mode above
+ *         compares every byte it reads with it and fails on the first difference */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -29,6 +31,23 @@ static double now(void)
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return t.tv_sec + t.tv_nsec / 1e9;
+}
+
+#define WORD(off) (((uint64_t)(off) + 1) * UINT64_C(0x9E3779B97F4A7C15))
+
+static int fill(const char *file, uint64_t bytes)
+{
+    static uint64_t w[(1 << 20) / 8];
+    int fd = open(file, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0)
+        return 1;
+    for (uint64_t off = 0; off < bytes; off += sizeof w) {
+        for (size_t i = 0; i < sizeof w / 8; i++)
+            w[i] = WORD(off + 8 * i);
+        if (pwrite(fd, w, sizeof w, off) != (ssize_t)sizeof w)
+            return 1;
+    }
+    return fsync(fd) || close(fd);
 }
 
 static void *run(void *arg)
@@ -78,6 +97,14 @@ static void *run(void *arg)
             w->error = n < 0 ? errno : EIO;
             break;
         }
+        uint64_t diff = 0; /* every mode reads at 8-byte offsets and lengths */
+        for (size_t i = 0; i < len / 8; i++)
+            diff |= ((const uint64_t *)buf)[i] ^ WORD(off + 8 * i);
+        if (diff) {
+            fprintf(stderr, "wrong bytes in %llu at %llu\n", (unsigned long long)len, (unsigned long long)off);
+            w->error = EILSEQ;
+            break;
+        }
         w->bytes += n;
         w->calls++;
     }
@@ -91,6 +118,8 @@ int main(int argc, char **argv)
     static struct worker w[64];
     pthread_t t[64];
     uint64_t bytes = 0, calls = 0;
+    if (argc == 4 && !strcmp(argv[1], "fill"))
+        return fill(argv[2], strtoull(argv[3], NULL, 0));
     if (argc < 5)
         return 2;
     mode = argv[1];

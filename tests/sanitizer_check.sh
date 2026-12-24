@@ -195,6 +195,8 @@ k171_progress|tests/test_k171_progress.py
 k263_read_pair|tests/test_read_refs_window.py
 # K264: concurrent lanes of the decoded cache, placement and body reuse.
 k264_rdcache|tests/test_rdcache_steal.py
+# K401: several threads noting reads on one open file's cursors.
+k401_prefetch|tests/test_k401_prefetch.py
 # K262: read() against write() spans of one mount.
 k262_rw_span|tests/test_k262_rw_span.py
 k171_ticket_wait|tests/test_k171_ticket_wait.py
