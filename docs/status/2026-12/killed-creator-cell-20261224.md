@@ -27,6 +27,25 @@ Mount logs: `/data1/09/<run>/store/c-*/b.log` (B's efs-fuse log; the members' lo
 The killed-setattr run was stopped by its owner (pid) during the drain fix: no summary line, so the per-call lines
 are the data. The 120 s probe ended at second 119; the calls still blocked then were not waited on.
 
+## Verdicts per arm
+
+A verdict is PASS when the arm measured what its line in this page says it measures; for the limit arms the expectation is
+the documented P25 behaviour (each call EIO after 30 s, none succeeds). FAIL is a different result; NOTRUN is not run here.
+
+| Arm | Verdict | Basis |
+|-----|---------|-------|
+| killed-setattr (`killed3-36d91ad6`) | PASS | Every call EIO after its 30 s, none succeeded, none BUSY or STALE (per-call table). The run was stopped by its owner, with no summary line; the per-call lines are the data. |
+| killed-open (`killed4-36d91ad6`) | PASS | Same as killed-setattr, with open(O_RDWR) and close() (per-call table). |
+| alive-setattr control (`killed4-36d91ad6`) | PASS | 600 of 600 calls OK with the holder alive (Reading against P25). |
+| stat-behind, control | PASS | 20 of 20 G stats OK, at most 0.023 s (arm "stat-behind", below). |
+| stat-behind, arm 1 | PASS | 60 of 60 G stats OK, at most 0.022 s; one parked F stat EIO at 30.001 s. |
+| stat-behind, arm 3 | PASS | 60 of 60 G stats OK, at most 0.022 s; three parked F stats EIO at 30.000, 59.997 and 89.998 s. |
+| kernel arm 1 (two stats of one name, strace) | PASS | The second same-name LOOKUP reached the daemon only after the first reply (matched by reply time, since the caller pid is not in the 32-byte strace buffers). |
+| kernel arm 2 (same directory, devel and 1.0) | PASS | Creates, unlink and rename of other names in the dead file's directory wait 20 to 29 s and then succeed; control directory and a third mount are not held. Tables in [K556](../k/K556.md). |
+| lock arm (vanished waiter) | NOTRUN here | Its page is on `claude/lock-fence` (51a729a5e7); not run by this page. |
+| cell.py (earlier cell) | NOTRUN | No result on this page; see "Scripts on this branch". |
+| fence time, heal time | NOTRUN | See "Not measured". |
+
 ## Host load (not the product's timing)
 
 fcstor006 was under gate part 6b while these runs went. The gate session's sar reading: load 90 at 11:50, 585 at 12:00,
@@ -165,8 +184,8 @@ ended 30.0 s apart, one after another: reads of the SAME name serialise (the ker
 at a time), and each waits its own 30 s from its start. This is the measured form of the queue on page 1 above.
 
 Not measured here: whether G's stats needed a recall during the arm (no row was captured per second; the control
-shows the same ~ms reads); a create or unlink in the same directory as the parked lookup (the kernel's directory lock,
-not measured); a second dead file in the same directory.
+shows the same ~ms reads). Creates, unlinks and renames in the same directory as the parked lookup are measured in the
+kernel-inference arms below and in [K556](../k/K556.md) (on devel); a second dead file in the same directory is not measured.
 
 ## Reconciling the 15 calls (killed3 run, the earlier chain)
 
@@ -181,9 +200,11 @@ inference from the source and the measured same-name serialisation, not a per-ca
 
 ## What this changes for P25
 
-The measured wider effect is "reads of the same name queue, each waiting its own 30 s". Reads of other names
-in the same directory do not wait. The proposed P25 sentence "attribute reads of other files … wait behind it" is
-NOT supported by this arm, so it is not added.
+The measured effect is "reads of the same name queue, each waiting its own 30 s"; reads of other names in the same
+directory do not wait (this arm). The kernel-inference arms found the other direction for namespace calls: a create,
+unlink or rename of another name in the dead file's directory, on the same mount, waits and then succeeds. That is
+P25's sentence on devel ([P25](../../using/alpha-1.0-posix.md)) and the row [K556](../k/K556.md). The proposed P25
+sentence "attribute reads of other files … wait behind it" is still NOT supported by the stat arm, so it is not added.
 
 ## Kernel inference: arm 1 (two stats of one name) and arm 2 (same-directory creates)
 
