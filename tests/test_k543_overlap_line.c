@@ -153,7 +153,7 @@ int main(void)
 {
     char root[EFS_TEST_PATH], dir[EFS_TEST_PATH + 64];
     int bad = 0;
-    snprintf(root, sizeof(root), "%s/k543ovl-XXXXXX", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp");
+    efs_test_path(root, sizeof(root), "k543ovl-XXXXXX");
     assert(efs_test_mkdtemp(root));
     static const char *name[] = {"sound", "killed-before-rename", "killed-after-rename", "listed-twice"};
     for (int arm = 0; arm < 4; arm++) {
