@@ -3,7 +3,8 @@
 tries or 60 are spent. Pass: head shown 8 or more with 0 wrong among all its tries; control shown 8 or more with at
 least half of those wrong.
 
-usage: gate_arms.py PREFIX   (built trees /data1/efs/src/<commit>-k508plain; stops before /data1 loses its free fifth)"""
+usage: gate_arms.py PREFIX HEAD   (HEAD: the commit under test; its built tree and the control's are
+/data1/efs/src/<commit>-k508plain; stops before /data1 loses its free fifth)"""
 import os
 import re
 import shutil
@@ -13,10 +14,9 @@ from pathlib import Path
 
 src = Path('/data1/efs/src')
 cell = Path(__file__).resolve().parent / 'plain_full_disk.py'
-arms = [('ctl', '4f40b7c16f9f'), ('head', 'ecda824293')]
+arms = [('ctl', '4f40b7c16f9f'), ('head', sys.argv[2])]
 delays = ['0.3', '0.3', '1', '2', '2']
 total = {k: [0, 0, 0, 0] for k, _ in arms}  # shown, tries, wrong, wrong among shown
-total['head'] = [2, 5, 0, 0]  # k508n-head0, the same rule; the run was cut short for space
 
 for turn in range(12):
     for name, commit in arms:
