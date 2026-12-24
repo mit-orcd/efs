@@ -108,3 +108,25 @@ Why the two tests are in no make list (reasons recorded in `tests/test_make_test
 - `test_k329_stat.py`: `test-long` had no room; the recorded reason says candidate group K329 runs it, but
   `scripts/candidate_groups.tsv` has no K329 group on this devel, so nothing runs it. 74 s here and no privilege, so it
   belongs in a list.
+
+## The 21.7 s call of the K399 fault run: what the kept logs show (a reading for the K399 row)
+
+Logs: `c/mnt-*.log`, `c/n1.log` to `c/n3.log` of the fault run, `/data1/03/vb85/t/efs-k399-nfjtyhc7` on fcstor005.
+The script keeps no per-call times, so which calls took 21.7 s and when they started is inferred. Times are UTC, Dec 24.
+
+| time | step | log |
+|---|---|---|
+| 13:09:49.65 | member 1 holds one raft frame from each follower | n1 |
+| 13:09:49.90 | member 1: `accept-starved: set` | n1 |
+| 13:09:50.67 | member 1 steps down on both groups, no quorum heard within 200 ticks: **1.0 s** | n1 |
+| 13:09:51.28 | member 3 leader of group 0, term 2 (group 2 about the same): **0.6 s** | n3 |
+| 13:09:51 to 13:10:10.59 | the mount logs nothing: **about 19 s** | mount |
+| 13:10:10.59 | a dial to member 1 gets no answer to its protocol declaration; member 1 marked down, **3 waits on it ended** (`node-dial-silent`) | mount |
+| 13:10:11.40 | first writes acknowledged degraded, without member 1's fragment: **0.8 s** | mount |
+
+So the election is not the cost: the calls waited on member 1, which was still connected but did not answer them, until
+the mount marked it down. The declaration bound is 5 s (`EFS_NODE_ADMISSION_MS`, `src/client/node_cache.c`), so the dial
+that marked it began near 13:10:05.6. **Why nothing marked member 1 in the roughly 14 s before that is not in the logs.**
+By source, a waiting request probes the member every 1 s and does not mark it while it has answered something else since
+the probe began (`efs_client_conn_await_reply`); whether that happened here is not shown. It would take a run with
+per-call times and a print on that path. Nothing failed, and 21.7 s is under the 30 s no-progress bound.
