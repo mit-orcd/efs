@@ -40,11 +40,16 @@ reach its state within the floor on these hosts is decided row by row, as it com
   stopped in its set-up (no background REPORT: under the dirty limit a chunk written in part is not uploaded,
   `src/client/write.c:13385`). Reworked (`f6e2b8765f` on `claude/k501-alone`, not landed: A under a 1 MiB
   `EFS_DCACHE_BYTES`, the second write from a thread) it held X's REPORT in 10 of 10 tries on devel and 10 of 10 on
-  `55839f9492`, before the repair, with 0 wrong bytes on both (fcstor005,
-  `~/orcd/scratch/efs/k501alone/k501a-045844`); in all 20 the second `pwrite()` had not returned 0.5 s after it was called, with the hold still on.
-  By source: every `write()` takes the file's publication slot before it stages bytes (`write_accept_begin()`,
-  `write.c:1589`), and a REPORT in flight holds it (`pub_enter_locked()`, `write.c:1470`), so X's REPORT is answered
-  before Y can be sent.
+  `55839f9492`, before the repair (the reworked test file copied into that tree), with 0 wrong bytes on both. In all 20
+  neither B's `pwrite()` nor A's second one had returned while the hold was on, so the cell's own reach marker was never
+  set: not reached, not a pass. Run on fcstor005, shared with another session:
+  `make EFS_FAULTS=1 fault-gate-bins`, then `python3 tests/test_k501_mounted.py --tries 10 --alone`
+  (`~/orcd/scratch/efs/k501alone/k501a-045844`). By source: every `write()` takes the file's publication slot before it
+  stages bytes (`write_accept_begin()`, `src/client/write.c:1589`, on `55839f9492` too), and a REPORT in flight holds it
+  (`pub_enter_locked()`, `:1470`), so Y waits for that slot. A background REPORT whose send gets no answer gives the slot
+  up to a waiting caller (`report_yields()`, `:1455`); a hold that outlasts the send while Y still waits is untried (the
+  first try of each build, with Y on the main thread, ended in `EIO` after 30 s). B's wait is not read from source.
+  Devel's test keeps the earlier `--alone`.
 - **K473:** three rounds of each role, judged by the script's `VERDICT` line.
 - **Left to part 1:** K491, K494, K498, K502, K511, K514 and K474 (`test_k474_base_lost.py` is in `test-long`, mounted
   on node9901).
