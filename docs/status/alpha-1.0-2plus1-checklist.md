@@ -684,9 +684,9 @@ Historical October 22 legend (retained):
 | K558 | fsync() returns EIO within seconds when a replayed record meets one BUSY answer | client, false error; the later close() stored the bytes (by a unit on a model of the path, not on a mount) | FIXED | yes | [K558](k/K558.md) |
 | K559 | read() returns EIO after about 11 s when two of three fragments cannot be fetched in time | client, false error on read(); no wrong byte | OPEN | no | [K559](k/K559.md) |
 | K560 | read() can return old bytes after another client rewrote them in place and closed the file | wrong data returned with success; reachable by source, never seen on a mount | FIXED | no | [K560](k/K560.md) |
-| K561 | the client crashes when a late chunk map answer is refused during a flush, and the whole mount is gone | client crash, possible silent memory overwrite; new in 1.0.1 | OPEN | yes | [K561](k/K561.md) |
+| K561 | the client crashes when a late chunk map answer is refused during a flush, and the whole mount is gone | client crash, possible silent memory overwrite; new in 1.0.1 | FIXED | yes | [K561](k/K561.md) |
 
-Current counts: 71 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 190 OPEN (561 rows).
+Current counts: 72 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 189 OPEN (561 rows).
 <!-- K-REGISTER:END -->
 
 
