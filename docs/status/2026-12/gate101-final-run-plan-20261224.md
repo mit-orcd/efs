@@ -396,6 +396,11 @@ The cell's exit status does not judge failed calls: read `"writer_failed_calls":
 `node-full: node=` in `w*-gate-1.log` for the reach. For 20 runs: one build, a new `D` each time (the count reads every
 `ops-*.json` under its output directory).
 
+**Parts 3 (and 2) may print `allowed: … known red K538` for `k106_accept_starved`; a `k106` red that `named()` does not
+name ends the part.** Both parts use the same judge (`p3_judge.py`; `p2.sh` calls it with `asan`). The one measured chance
+is for one such shape, a failed call back before 30 s (K541, not accepted): 1 in 34 read-bearing ThreadSanitizer runs on
+Dec 24. Any other shape `named()` does not know ends the part too; no figure for those (read from the script, not run).
+
 ## How each part runs in the final run
 
 Commands are under `scripts/evidence/gate101/`, each with `GATE_RELEASE=H` and the session's own id; on fcstor hosts
