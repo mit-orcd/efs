@@ -407,17 +407,18 @@ Dec 24. Any other shape `named()` does not know ends the part too; no figure for
 
 ## The static pass, redefined (fable): the recipe's lines that run no built binary and start no daemon or mount
 
-The list is [gate101-static-lines-20261224.txt](gate101-static-lines-20261224.txt), one command a line: 162 lines, taken
-from the `make test` recipe (with its `test-*` prerequisites and `$(MAKE)` sub-targets) plus `make docs-check`. **At
-`8162a574b7d3`: all 162 rc 0** (fcstor005, Python 3.9.25, an unbuilt clone, Dec 24 15:13 to 15:18; host load 160 at the
-start). A docs landing from now names this list's result. Run each line from the tree's root.
+The list is [gate101-static-lines-20261224.txt](gate101-static-lines-20261224.txt), one command a line: the recipe's
+**151** such lines plus `make docs-check`. **At `8162a574b7d3`: found 151, run 151, all rc 0** (fcstor005, unbuilt clone,
+Dec 24 from 15:20), and `make docs-check` rc 0 (15:13 to 15:18). A docs landing from now names this list's result. Run each
+line from the tree's root.
 
-How it was drawn, and its limit: of the recipe's script lines, those left out either need a built binary, `libefs.a` or
-`EFS_STORE_ROOT` (they failed on the unbuilt tree saying so), report NOTRUN there, or call a compiler (596 lines; run with
-`cc` replaced by a failing stub). Of the last kind two that compile but run no binary were added back
-(`test_k171_fixture_barrier.py`, `test_txn_stack_frames.py`); others of that sort among the 596 were not looked for.
-`make test`'s non-script lines are all binaries or compiles. `tests/test_make_test_recipe.py` is a `test-long` line, not
-in this list.
+How the 151 were found, by what each line executes, not by its name: all 799 script lines of the `make test` recipe (with
+its `test-*` prerequisites and `$(MAKE)` sub-targets) ran on an unbuilt tree with a compiler wrapper that records every
+run of a program it linked, and every shared library it built. 599 ran something they built; 44 failed for want of a built
+binary, `libefs.a`, a store directory or (two) a compile of their own; 5 reported NOTRUN; 151 passed having run nothing
+built. The recipe's other 135 lines are binaries and compiles. Not seen by this: a compiler called by an absolute path.
+An earlier list of this pass (162) was drawn from the scripts' text and held 10 lines that run a binary they compile.
+`tests/test_make_test_recipe.py` is a `test-long` line, not in this list.
 
 ## How each part runs in the final run
 
