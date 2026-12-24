@@ -201,10 +201,10 @@ PASS for the change. Lane 2's cell, `scripts/evidence/k543/unreadable_block_cell
 |---|---|---|
 | `write`, `fsync`, `unlink` after the failed compaction | `EIO` after 30.00 s | ok, 0.02 s |
 | held 190 s, after asking for the lead to move to the damaged member (the script's line says `leader placed at node 1`; on the branch the move was refused) | write, fsync, create, unlink `EIO` at 30 s, read at 30 to 60 s | all ok at 0.0 s for 191 s |
-| the damaged member | keeps leading, applies nothing | `apply-failed` step-down in both groups 2 ms after the failed compaction; both groups had member 2 as next leader 0.8 s later; it follows, applies nothing, and its `applied` falls behind `commit` |
+| the damaged member | keeps leading, applies nothing | `apply-failed` step-down in both groups 2 ms after the failed compaction; member 2 led both groups 0.8 s later (group 0 by its `became leader` line; group 2 by member 3 refusing `AE from=1 term=5`, that `became leader` line not printed); it follows, applies nothing, and its `applied` falls behind `commit` |
 | made to lead again | leads, calls `EIO` | "could not be made to lead" (expected: it does not campaign) |
 
-The branch's run made 20,000 more files with no error (longest 1.51 s); the compaction failed and the member stepped down during that run of creates. New mounts `by2` and `by3` failed with `resource busy` after the restart on the branch, `by1` on the base; not looked into.
+The branch's run made 20,000 more files with no error (longest 1.51 s); the compaction failed and the member stepped down during that run of creates. New mounts `by2` and `by3` failed with `resource busy` after the restart on the branch, `by1` on the base. The branch's two are within seconds of the next leader changes (17:17:58, 17:18:03); cause not traced.
 
 To reproduce, per tree on a mount host: `git archive <commit>` into a new directory, the same of `48857f94d413 scripts/evidence/k543` over it, `make -j8 all tests/faults/efsd`, then `K543_AT=middle K543_LEAD=1 python3 scripts/evidence/k543/unreadable_block_cell.py` with `EFS_STORE_ROOT`, `TMPDIR` and `EFS_MOUNT_ROOT` set to owned directories and `EFS_FUSE_PREFIX` to the private libfuse.
 
@@ -224,7 +224,7 @@ The "installed over a failing store" line (`src/raft/raft.c`) names `efsd --rebu
 
 ## Not covered
 
-- All members unable to apply: NOTRUN, no cell written for it.
+- All members unable to apply: NOTRUN. Lane 2's script damages one victim (`VICTIM = 1`, its read shim in that process only); the case needs the script extended.
 - A damaged member that leads only one of the two groups: NOTRUN, lane 2's cell places both.
 - Rename across a step-down (the new identity, above): not exercised by the cell; for a ruling.
 - The count of refused REPORT records in `raft-status`: not done.
