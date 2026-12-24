@@ -14,7 +14,7 @@ fstor007.
 | 7c and part 5 at the head | both have a whole trial at `177b41f64a` (below); the final run repeats them at `H` |
 | part 9 has no whole trial of a landed script (its 05:59 pass was built from the unmerged `ea3e51233f`) | a whole trial of the repair `claude/gate101-p9-build-id` (`9b303916ce`, running), then its landing |
 | 7b, 7d, 7f: their trials do not stand at their own heads (`p7_judge.py` changed, table below) | a whole trial of each, ordered from the part-7 session |
-| 1b, 1c, 8b, 10a: whole trial owed (table below) | each whole with its own script: 1b and 1c from the part-5 session; 8, 8b, 9 and 10a after 6b, on fcstor006 |
+| 1 (node9901), 1b, 8b, 10a: whole trial owed (table below; 1c ran at `656a9a2849`) | 1b from the part-5 session; 8, 8b, 9 and 10a after 6b, on fcstor006; part 1 on node9901 has no order yet |
 | the K475 print stall | the user's answer; a `src` change would move the head, and then 6a to 6e, 7c, 4 and 5 run once more |
 
 ## Newest whole trial per part
@@ -29,7 +29,7 @@ characters; 7e is on efs4 under `/data1/efs/runs/`). `†`: the trial is named *
 | 1, again | `05914b7589` | fcstor004 | `p1/073323` | passed 07:57; one FAIL, the known red [K388](../k/K388.md); 14 NOTRUN (below) | `TOTAL 1267 FAIL 1 NOTRUN 14` |
 | 1, with the K543 units | `656a9a2849` | fcstor004 | `p1/122553` | passed 12:50; one FAIL, the known red [K388](../k/K388.md); 14 NOTRUN, by name the 14 below; both K543 units exit 0 (`p2 --small` of ours ran beside it 12:28-12:33) | `TOTAL 1271 FAIL 1 NOTRUN 14` |
 | 1b | `f6af3d6335` | fcstor003 | `p1b/055148` | passed 06:26 | `TOTAL 55 PASS=55 FAIL=0 NOTRUN=0` |
-| 1c † | `a0512862ad` | fstor007 | `p1c/055024` | passed 05:52 | `p1c: 21 of 21 passed; failed 0; NOTRUN none` |
+| 1c † | `656a9a2849` | fstor007 | `p1c/124816` | passed 12:50; about 2 minutes (also 05:50-05:52 at `a0512862ad`) | `p1c: 21 of 21 passed; failed 0; NOTRUN none` |
 | 2 | `815a4bc7ca` | fcstor005 | `p2/104518` | passed 11:01 | `VERDICT: PASS (183 run, 0 failed, 844s)` |
 | 3 | `815a4bc7ca` | fcstor005 | `p3/110247` | passed 11:32, allowed `tsan_tsd_destructor` NOTRUN | `p3: 175 passed, 1 NOTRUN by the committed list` (176 expected) |
 | 4 † | `5ae80a0403` | node9901 | `p4/100153` | passed 11:20 | `gates selected 28, passed 28, failed 0, NOTRUN 0` |
@@ -74,6 +74,19 @@ Mac result needs its Linux repeat"). At `5bd0fb3580c2` the tech lead's run print
 drain refusal retains servers, remount preflight PASS`, rc 0. The runs of 1b and 1c that cover part 1's other NOTRUN
 repeat in the final run at H, so the cover is at one head.
 
+**`p1/122553` (`656a9a2849`, fcstor004).** That the one FAIL is K388's and that the 14 NOTRUN are by name the 14
+above is this session's reading of `src/summary.txt`; the tech lead read `RESULT`, `SMALL=0`, `TOTAL` and the two K543
+timing lines. It serves the row "1, again" only, **not the node9901 row**: `CFLAGS` has `-march=native`, so node9901
+builds and runs the AVX-512 BLAKE3 code that fcstor004 does not have, and since node9901's trial (`0effc12e35`) the head
+changed `src/client/efs_fuse/main.c`, `src/kv/` and tests, among them the two K543 units. The node9901 row is owed at this
+head.
+
+Over-budget commands: `OVERBUDGET 35 HOSTLIMIT 2`, equal to `05914b7589` on the same host, and the same 35 by name, so
+the `p2 --small` beside it added none. node9901's run had 9 and 2 (another host). No rule about other work on part 1's
+host follows from this.
+
+After the cut: `p1c.sh` books its hold for 120 minutes and takes about 2.
+
 ### The two K543 units
 
 Parts 2 and 3 run neither `tests/test_k543_lastkey_fault` nor `tests/test_k543_overlap_line`:
@@ -105,9 +118,9 @@ builds it.
 
 | Part | Newest commit touching its files | Newest whole trial (start, Dec 24) | Files changed since; then what can alter the run | Whole trial | Skip-if-present blocks | Did the kept trial run them |
 |---|---|---|---|---|---|---|
-| 1 | `f2fbaf0516` 12:25 | `656a9a2849` 12:25 | newer | no (`p1/122553`) | only on its own new run directory | yes, as every run does |
+| 1 | `f2fbaf0516` 12:25 | `656a9a2849` 12:25 | newer | **owed on node9901**; the fcstor004 row: no (`p1/122553`) | only on its own new run directory | yes, as every run does |
 | 1b | `f2fbaf0516` 12:25 | `f6af3d6335` 05:51 | OLDER: `Makefile`, `common.sh`, `k33_daemons.py`, `test_fault_linked.py`, `test_make_test_recipe.py`, `test_startup_signal.py`. Can alter: `tests/k33_daemons.py` (how a cluster takes its ports), `test_startup_signal.py` | **owed** | only on its own new run directory | yes, as every run does |
-| 1c | `68decf2c21` 12:25 | `a0512862ad` 05:50 | OLDER: `Makefile`, `common.sh`, `p1c.sh`, `qualify.py`, `k31_rdma_mount_cell.py`, `test_k106_accept_starved.py`, `test_k473_read_path.py`, `test_qualify_rdma_live.py`. Can alter: `scripts/qualify.py`, `test_qualify_rdma_live.py` (the K31 one-host form), `test_k473_read_path.py` | **owed** | only on its own new run directory | yes, as every run does |
+| 1c | `68decf2c21` 12:25 | `656a9a2849` 12:48 | newer | no (`p1c/124816`) | only on its own new run directory | yes, as every run does |
 | 2, 3 | `68decf2c21` 12:25 | `815a4bc7ca` 10:45, 11:02 | 2: OLDER: `Makefile`, `common.sh`, `p2.sh`. 3: OLDER: `Makefile`, `common.sh`, `p3.sh`. Can alter: the build only: two more programs under each sanitizer; the mount-root line was already in both `run.sh` | no (`--small` at `656a9a2849` built both programs: `p2/122848` on fcstor004, `p3/122841` on node9900) | only on its own new run directory | yes, as every run does |
 | 4 | `68decf2c21` 12:25 | `5ae80a0403` 10:01 | OLDER: `Makefile`, `common.sh`, `p4.sh`. Can alter: none | not for files; one is ordered on fcstor003 | only on its own new run directory | yes, as every run does |
 | 5 | `68decf2c21` 12:25 | `177b41f64a` 11:26 | OLDER: `Makefile`, `common.sh`, `p5.sh`. Can alter: none | no | only on its own new run directory | yes, as every run does |
