@@ -56,9 +56,9 @@ int main(void)
     printf("K490 %-52s fsync rc %d marks %d proves %d, want rc 0, 1 prove: %s\n", "count raised, copy there", rc,
            marks, prove_calls[2] - asked, ok ? "ok" : "FAIL");
     bad |= !ok;
-    /* Three stored, member 2 lost its copy, member 3 away: one proven copy, EIO. Member 3 answers again (the
-     * member's mark has the lost copy rebuilt, so a proof of it now succeeds): the next fsync() returns 0. Whether
-     * the client asks for the rebuilt copy again or marks the slot is not pinned. */
+    /* Three stored, member 2 lost its copy, member 3 away: one proven copy, EIO. Member 3 answers again and the
+     * rebuild restores the lost slot and clears the member's mark. The next fsync() asks for that copy again, returns
+     * 0 and writes no mark: the slot is whole, and a client's mark would say it is not. */
     heal();
     mark_rc = EFS_OK;
     assert(put(17, 0, 1, 2, 3, 7) == EFS_OK);
@@ -72,8 +72,8 @@ int main(void)
     int first = rc, first_marks = marks, proves = prove_calls[2];
     reset();
     rc = efs_client_data_commit(17);
-    ok = first == EFS_ERR_IO && !first_marks && rc == EFS_OK;
-    printf("K490 %-52s fsync rc %d marks %d, then rc %d marks %d proves %d, want -1/0 then rc 0: %s\n",
+    ok = first == EFS_ERR_IO && !first_marks && rc == EFS_OK && !marks && prove_calls[2] - proves == 1;
+    printf("K490 %-52s fsync rc %d marks %d, then rc %d marks %d proves %d, want -1/0 then 0/0, 1 prove: %s\n",
            "lost with a member away, then healed", first, first_marks, rc, marks, prove_calls[2] - proves,
            ok ? "ok" : "FAIL");
     bad |= !ok;
@@ -89,6 +89,33 @@ int main(void)
     printf("K490 %-52s fsync rc %d then %d, want -1 then -1: %s\n", "one copy left anywhere", first, rc,
            ok ? "ok" : "FAIL");
     bad |= !ok;
+    /* The way out: the range is written again (a new object; the old one is superseded) and fsync() returns 0, with
+     * member 3 still away (the new stripe is degraded) and with it back. The stub names an object by (ino, ci), so
+     * the rewrite is recorded under ci 1. */
+    for (int back = 0; back < 2; back++) {
+        efs_ino_t ino = 19 + back;
+        heal();
+        mark_rc = EFS_ERR_STALE;
+        assert(put(ino, 0, 1, 2, 3, 3) == EFS_OK);
+        prove_verdict[2] = EFS_PROVE_ABSENT;
+        finds[2]++;
+        first = efs_client_data_commit(ino);
+        fail_net[3] = !back;
+        assert(put(ino, 1, 1, 2, 3, back ? 7 : 3) == EFS_OK);
+        prove_verdict[2] = EFS_PROVE_PROVEN;
+        object_rc = EFS_OK;
+        object_live = 0;
+        mark_rc = EFS_ERR_NOT_FOUND;
+        rc = efs_client_data_commit(ino);
+        int again = efs_client_data_commit(ino);
+        object_rc = EFS_ERR_NET;
+        object_live = 1;
+        ok = first == EFS_ERR_IO && rc == EFS_OK && again == EFS_OK;
+        printf("K490 %-52s fsync rc %d, rewritten: %d then %d, want -1, 0, 0: %s\n",
+               back ? "one copy lost, then rewritten, member 3 back" : "one copy lost, then rewritten, member 3 down",
+               first, rc, again, ok ? "ok" : "FAIL");
+        bad |= !ok;
+    }
     printf("K490 %s\n", bad ? "FAIL" : "PASS");
     return bad;
 }
