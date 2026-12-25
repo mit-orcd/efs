@@ -3225,7 +3225,7 @@ static int report_replay_snapshot(struct dirty_snap *ds, efs_ino_t only_ino,
             crecs[k-1].delegation_grant == rec->delegation_grant)
             continue;
         struct efs_delegation_view view;
-        int rc = efs_client_delegation_view(rec->ino, rec->file_generation, &id, &view);
+        int rc = efs_client_delegation_view_retry(rec->ino, rec->file_generation, &id, &view);
         if (rc != EFS_OK)
             return rc;
         int owner_only = view.phase == EFS_DELEG_EXCLUSIVE || view.phase == EFS_DELEG_RECALL ||

@@ -406,6 +406,7 @@ struct efs_delegation_view {
     int phase, owner, barrier, error, owner_fenced, barrier_fenced, has_quota_attrs, reclaimed;
 };
 int efs_client_delegation_view(efs_ino_t, uint64_t, const struct efs_opid *, struct efs_delegation_view *);
+int efs_client_delegation_view_retry(efs_ino_t, uint64_t, const struct efs_opid *, struct efs_delegation_view *);
 int efs_client_delegation_read_attrs(efs_ino_t, uint64_t, const struct efs_opid *, struct efs_inode *);
 int efs_client_delegation_report_quota(efs_ino_t, uint64_t, const struct efs_opid *, uint64_t,
                                        const struct efs_inode *);

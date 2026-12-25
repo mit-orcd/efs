@@ -47,8 +47,9 @@ struct efs_chunk_entry {
     /* W77: client-local id of the GETCHUNKS snapshot this mapping came from;
      * 0 = not a server snapshot (a local write, or a new base). */
     uint64_t map_snap;
-    /* K485: client-local, not stored. A reply asked before own_seq is older than this mount's commit of the chunk and
-     * is not installed; pull_first: no newer reply has been installed since that commit. */
+    /* K485, K560: client-local, not stored. own_seq: the number of the request whose reply the row holds, or of this
+     * mount's later commit of the chunk; a reply asked before it is not installed. pull_first: no newer reply has
+     * been installed since that commit. */
     uint64_t own_seq;
     uint8_t pull_first;
 };

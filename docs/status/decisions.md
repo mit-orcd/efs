@@ -29,6 +29,11 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D215 (Dec 24, 2026): the client crash repair joins 1.0.1
+
+The user: "K561: yes, into 1.0.1." The repair of [K561](k/K561.md) (the client ends with SIGSEGV when a late chunk map answer is refused
+during a flush) lands together with those of [K558](k/K558.md) and [K560](k/K560.md).
+
 ## D214 (Dec 24, 2026): the stale-read repair joins 1.0.1 if it is ready in time
 
 The user: "Yes, if ready", to the question whether the repair of [K560](k/K560.md) (`read()` can return old bytes after another client's
