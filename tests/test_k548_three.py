@@ -87,7 +87,7 @@ def converged(what):
         c.check_alive()
         time.sleep(0.2)
     h.k.assert_replicas_identical(c, nodes=[1, 2, 3])
-    assert 'halted' not in status(3), status(3)
+    assert 'inconsistent rows' not in c.last_run(3), c.last_run(3)[-3000:]
     answers = {i: point(i) for i in (1, 2, 3)}
     assert answers[1] == answers[2] == answers[3], f'{what}: point lookups differ between members'
     h.k.place_leaders(c, 3)
@@ -122,15 +122,38 @@ def halt():
     t.damage('drop', 3, link)
     t.restart(3)
     end = time.monotonic() + 30 * h.k.SLOW
-    while time.monotonic() < end and ('inconsistent rows' not in c.last_run(3) or 'halted:' not in status(3)):
+    while time.monotonic() < end and 'inconsistent rows' not in c.last_run(3):
         time.sleep(0.2)
     said = [x for x in c.last_run(3).splitlines() if 'inconsistent rows' in x]
-    if not said or 'halted:' not in status(3):
+    if not said:
         print('NOTRUN: member 3 did not halt', status(3))
         sys.exit(2)
     print(said[0])
-    print('\n'.join(x for x in status(3).splitlines() if 'group' in x or 'halted' in x))
+    time.sleep(3)
+    # raft-status says nothing about a rows halt (its halted: line is for unreadable or unsupported entries)
+    show(3)
     assert 'efsd --rebuild-kv STORAGE' in said[0]
+    led = can_lead(3)
+    assert not led, f'the halted member leads groups {led}'
+    print('HALTED: member 3 leads no group')
+
+
+def show(i):
+    print('\n'.join(x for x in status(i).splitlines() if x.startswith('  group') or 'halted' in x), flush=True)
+
+
+def can_lead(i):
+    """The groups an operator transfer can move to member i."""
+    me, led = c.node_id(i), []
+    for g in (0, 2):
+        now = c.leader_placement(1)[g]
+        if now != me:
+            by = next(j for j in ALL if c.node_id(j) == now)
+            h.k.mgmt(c.env, 'raft-step-down', c.ep(by), str(g), str(me))
+        time.sleep(3)
+        if c.leader_placement(1)[g] == me:
+            led.append(g)
+    return led
 
 
 def log_cut(i):
@@ -177,26 +200,26 @@ try:
             rc, out = h.k.mgmt(c.env, 'raft-resync', c.ep(3), str(g))
             print(f'raft-resync {g}: rc={rc} {out.strip()}', flush=True)
         time.sleep(30)     # what it does, not how fast: the halted member is left this long
-        st = status(3)
-        print('\n'.join(x for x in st.splitlines() if 'group' in x or 'halted' in x))
+        show(3)
         print('\n'.join(x for x in c.last_run(3).splitlines()
                         if 'resync' in x or 'import' in x or 'stays out' in x)[:3000])
-        still = 'halted:' in st
-        print(f'RESYNC without restart: member 3 halted={still}')
+        led = can_lead(3)
+        print(f'RESYNC without restart: member 3 can lead groups {led}')
+        h.k.place_leaders(c, 1)
         c.stop(3)
         t.restart(3)
         time.sleep(30)
-        st = status(3)
-        print('\n'.join(x for x in st.splitlines() if 'group' in x or 'halted' in x))
+        show(3)
         try:
             h.k.assert_replicas_identical(c, nodes=[1, 2, 3])
             same = True
         except AssertionError as e:
             same = False
             print(str(e)[:2000])
-        print(f'RESYNC then restart: member 3 halted={"halted:" in st} digests_equal={same}')
-        print(('PASS' if still else 'FAIL') + ' test_k548_three resync')
-        sys.exit(0 if still else 1)
+        print(f'RESYNC then restart: digests_equal={same} rows line again='
+              f'{"inconsistent rows" in c.last_run(3)} member 3 can lead groups {can_lead(3)}')
+        print(('PASS' if not led else 'FAIL') + ' test_k548_three resync')
+        sys.exit(0 if not led else 1)
 
     cut = {i: log_cut(i) for i in ALL}
     print(f'log cut (snap index per group): {cut}')
