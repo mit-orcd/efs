@@ -161,6 +161,7 @@ try:
     said = [x for x in c.last_run(3).splitlines() if 'INCOMPATIBLE' in x or 'rebuild-kv' in x]
     print('\n'.join(x[:300] for x in said[:4]))
 
+    time.sleep(10)      # a window in which the writer runs beside the halted member
     if MODE == 'resync':
         phase('raft-resync')
         for g in (0, 2):
@@ -197,6 +198,7 @@ try:
             r = subprocess.run(argv, env=plain, capture_output=True, text=True, timeout=60 * k.SLOW)
             assert r.returncode == 1 and 'unfinished rebuild' in r.stderr, r.stderr
             print(f'stopped after step {step}: start refused')
+        time.sleep(10)      # and one with member 3 away
         assert rebuild().returncode == 0
         r = rebuild()
         assert r.returncode == 1 and 'earlier rebuild' in r.stderr, r.stderr
