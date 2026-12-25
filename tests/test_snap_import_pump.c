@@ -626,9 +626,10 @@ static void test_settle_rewinds_cursor(uint64_t cursor, uint64_t applied, uint64
     g = &f.h->g[0];
     g->r = (struct efs_raft *)&f;
     f.h->pump_efd = -1;
+    CHECK(drive(&f, 8) == EFS_OK, "the retry path completes the import");
+    /* the import wrote its own cursor: this is a job dispatched before it, writing late */
     host_kv_cursor(0, cursor, key, v);
     CHECK(efs_kv_put(f.h->kv, key, sizeof(key), v, sizeof(v)) == EFS_OK, "cursor planted");
-    CHECK(drive(&f, 8) == EFS_OK, "the retry path completes the import");
     stub_snap_index = INCL;
     stub_applied = applied;
     host_snap_import_pump(f.h);
@@ -651,9 +652,10 @@ static void test_settle_rewind_failure_keeps_mark(void)
     g = &f.h->g[0];
     g->r = (struct efs_raft *)&f;
     f.h->pump_efd = -1;
+    CHECK(drive(&f, 8) == EFS_OK, "the retry path completes the import");
+    /* the import wrote its own cursor: this is a job dispatched before it, writing late */
     host_kv_cursor(0, INCL + 5, key, v);
     CHECK(efs_kv_put(f.h->kv, key, sizeof(key), v, sizeof(v)) == EFS_OK, "cursor planted");
-    CHECK(drive(&f, 8) == EFS_OK, "the retry path completes the import");
     stub_snap_index = INCL;
     stub_applied = INCL;
     resync_calls = 0;
