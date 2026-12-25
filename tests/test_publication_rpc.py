@@ -54,7 +54,7 @@ static struct efs_conn *raft_voter_conn_skip(uint32_t shard, efs_node_id_t *nid,
 }
 static void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;drops++;}
 static unsigned notes; /* K538: a reply not awaited is noted on its own line; an awaited one by the release */
-static void efs_client_node_note_reply(efs_node_id_t n){(void)n;notes++;}
+__attribute__((unused)) static void efs_client_node_note_reply(efs_node_id_t n){(void)n;notes++;}
 static void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;releases++;}
 int efs_conn_send_msg(struct efs_conn *c,uint8_t t,const void *p,uint32_t n)
 {

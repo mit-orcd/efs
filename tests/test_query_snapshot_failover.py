@@ -29,7 +29,7 @@ static struct efs_conn *efs_client_conn_get(efs_node_id_t n){
 }
 static struct efs_conn *raft_voter_conn(efs_ino_t ino,efs_node_id_t*n){(void)ino;*n=1;return efs_client_conn_get(1);}
 static unsigned notes; /* K538: a pinned query is not awaited, so it notes on its own line */
-static void efs_client_node_note_reply(efs_node_id_t n){(void)n;notes++;}
+__attribute__((unused)) static void efs_client_node_note_reply(efs_node_id_t n){(void)n;notes++;}
 static void efs_client_conn_release(efs_node_id_t n,struct efs_conn*c){assert(n==c->node);}
 static void efs_client_conn_drop(efs_node_id_t n,struct efs_conn*c){assert(n==c->node);}
 static void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn *c) {assert(n==c->node);} /* K114 fix 2: the hook is the node cache's */
