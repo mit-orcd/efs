@@ -1993,6 +1993,13 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D217 (Dec 25, 2026): the power-loss repair joins 1.0.1; its rarer second case is 1.0.2 work
+
+Asked whether the power-loss repair may go into 1.0.1 with the rarer second case left for 1.0.2, the user: "Yes, into 1.0.1". The
+repair of [K562](../status/k/K562.md) (the Raft log is cut before the metadata rows it covers are on the drive) lands before the final gate
+run. [K563](../status/k/K563.md) (an image offered to a server that has applied past it, and the start that does not check) is 1.0.2 work and
+stands in 1.0.1's known limits.
+
 ### D216 (Dec 24, 2026): K510 and K395 are known limits in the final gate run of 1.0.1
 
 The user: "K510 and K395: yes, accept as known limits." In the `K387C` cell (parts 10a and 7c) a red in exactly the shape of
