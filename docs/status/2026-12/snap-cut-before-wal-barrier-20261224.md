@@ -103,9 +103,12 @@ written it (by the release, a batch end, the rotation, or the kernel's own write
 
 **(d) A failed sync** skips the cut and is said once. The WAL stays failed, so every later cycle skips too, and the
 pump's release fails and logs `raft-host: kv wal fsync failed at pump release`. Arm: two cycles, `EFS_ERR_IO` both, no
-SNAP record, one line.
+SNAP record, one line. A second arm adds a refused freeze to the failing sync: it is the only arm where the sync's
+return code is what stops the cut. Elsewhere the freeze also fails on the failed WAL (observed with the mutant below,
+not traced to its line).
 
-**(e) The unit** (`tests/test_snap_cut_unsynced.c`; its header names what each stand-in replaces). **Modelled:** the
+**(e) The unit** (`tests/test_snap_cut_unsynced.c`, five arms and the control; its header names what each stand-in
+replaces). **Modelled:** the
 pump's order is called by hand; the flusher's barriers are held during the window; `attach_group`'s restore lines are
 repeated; power loss is the durable-content copy; no real `efsd` start.
 
@@ -162,11 +165,13 @@ no-op or config entry leaves the cursor below `snap_idx` too (a cut asked for ri
 
 ## Checks
 
-fcstor009, mount-free, no daemon; `/data1/07/k485-snapsync3/`.
+Rows without a sha in them ran at `823356de37`. `src/` is the same at `95e0476154` and `6151289981`.
 
-| check at `823356de37` | result |
+| check | result |
 |---|---|
-| unit, five runs | PASS 5/5 |
+| unit, five runs, fcstor009 | PASS 5/5 |
+| unit with the fifth arm, five runs at `6151289981`, fcstor009 | PASS 5/5, 0.86 to 0.88 s each (budget row 5 s) |
+| ASan and TSan of the unit at `6151289981` | PASS, PASS |
 | the same with the sync and its failure branch removed, one run | FAIL: 100 of 100 gone in the pump's order, with the freeze refused, and with the sync failing |
 | at `95e0476154` (a fifth arm: the sync fails and the freeze is refused), the mutant that calls `sync_now`, ignores its result and cuts, fcstor004, one run | FAIL: that arm cuts (returns 0, `snap=101`) and 100 of 100 are gone. The other arms keep their rows: with no freeze refusal the failed WAL also fails the freeze, so there only the missing log line shows |
 | `tests/test_k22_snapshot_import.py`, fcstor004, TCP, three daemons and mounts, at `95e0476154` | PASS, 61 s: node 3 installed an image, 834 files byte-exact |
@@ -174,6 +179,23 @@ fcstor009, mount-free, no daemon; `/data1/07/k485-snapsync3/`.
 | the 222 `tests/test_*.py` that read `raft_host.c` and start no daemon | 221 pass; `test_k389_held_slice.py` exits 2 here and on `053dd76e95bb` (it needs the fault-build `libefs.a`) |
 | ASan, the 26 entries of its list that read or include `raft_host.c` | PASS 26/26 |
 | TSan, the 15 of its list | PASS 15/15 |
+
+**The mutant** of the fifth-arm row replaces, in `host_maybe_snapshot`, everything from `int rc =
+efs_kv_lsm_sync_now(h->kv);` up to `rc = efs_raft_snapshot(h->g[gi].r);` with
+`(void)efs_kv_lsm_sync_now(h->kv); int rc;`.
+
+**The k22 runs** (`/data1/07/k485-k22/` on fcstor004; one tree per commit from `git archive`; `efs-fuse` links the
+private libfuse 3.18.3 in both). In each tree:
+
+```bash
+make -j16 all tests/faults/efsd
+```
+
+```bash
+TMPDIR=<run>/tmp EFS_STORE_ROOT=<run>/store EFS_MOUNT_ROOT=/tmp/efs/mounts EFS_EVIDENCE_PORTS=23100-23999 EFS_EVIDENCE_REUSE=1 K22_KEEP=1 timeout 3600 python3 tests/test_k22_snapshot_import.py
+```
+
+Mounts were under `/tmp/efs/mounts/k485-k22/`; none and no process was left.
 
 **The selection.** Units: every `tests/test_*.py` with `raft_host.c` or a `csrc.…('raft_host'` read in its text, unless
 it starts a daemon or a mount. Of the 256 test files that say `raft_host`: these 222; 3 unit binaries of the entries
@@ -223,10 +245,14 @@ The order to keep: a SNAP record at index N may reach the disk only after the KV
 | restart: `efs_raft_new` reads it (`raft.c:2601`), and `efs_raft_restore_applied` raises `last_applied` to at least it (3351) | no advance: what an earlier cut or install wrote | | the loss shows here, silently |
 | raft log replay and rotation (`raft_log.c:436`, 916) | the SNAP record as written | | |
 | resync (K127): the request sets a flag; its image goes through the two install rows; `host_applied_rewind` lowers the KV cursor and syncs (10334) | advances only through an install; `save_snap` refuses to go back (`raft_disk.c`) | as the install rows | no |
-| membership and retire: `host_cfg`, voter reconcile, retired replica, attach of a hosted group | none (they write `CFG`, gate the group, or call `efs_raft_new`) | | |
+| membership and retire: `host_cfg`, voter reconcile, retired replica, attach of a hosted group | none, **by exclusion**: the greps below find no write of `snap_idx` outside the rows above; those host paths were not read line by line | | |
+
+A crash between an install and `host_applied_rewind` leaves the cursor above a rolled-back KV, but also the import
+mark: `snap_import_settle` removes the mark only after the rewind returned OK, so the restart is dirty and asks for an
+image (by source).
 
 **Why the list is complete** (greps over `src` and `include`, `*.c` and `*.h`; the simulator's and `raft_mem.c`'s are
-not `efsd`'s disk store):
+not `efsd`'s disk store: `src/server` names nothing of `raft_mem.c`):
 - every assignment to `snap_idx`, `=`, `+=`, `++` or its address taken: `raft.c:2263` (`snap_installed`), 2601 (load),
   3412 (cut); `raft_disk.c:279` (`raft_group_snap`); `raft_log.c:876` (a rotation's copy);
 - `save_snap`: called at `raft.c:2235` (`snap_installed`) and 3407; `raft_group_snap`: from `disk_save_snap` and the
