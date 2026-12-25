@@ -23,7 +23,7 @@ client)
     name=$2 arm=$3 pass=$4 keep=$5
     M=$(awk '{print $2}' "$here/c48-members" | tr '\n' ' ')
     MPI=/usr/mpi/gcc/openmpi-5.0.10rc2.2605121430
-    run node9900 "R=/data1/efs/runs/creates48-k423; mkdir -p \$R/tmp \$R/logs $S/creates48-k423/$name; D=$S/creates48-k423/$name/done-$pass; rm -f \$D
+    run node9900 "R=/data1/efs/runs/creates48-k423; mkdir -p \$R/tmp \$R/logs $S/creates48-k423/$name; D=$S/creates48-k423/$name/done-$pass; test ! -e \$D || { echo \$D exists: use a new name; exit 1; }
 screen -dmS c48-$pass bash -c \"MEMBERS='$M' MDTEST=/home/erbmi1/efs-tools/ior-4.0.0-ompi/bin/mdtest MPIRUN=$MPI/bin/mpirun LD_LIBRARY_PATH=$MPI/lib TMPDIR=\$R/tmp PRTE_MCA_prte_tmpdir_base=\$R/tmp PMIX_MCA_pcompress_base_silence_warning=1 RUN=creates48-k423 LOGDIR=\$R/logs/$name KEEP=$keep bash $H/client.sh $S/creates48-k423/$name $S/c48-$arm $pass > $S/creates48-k423/$name/client-$pass.log 2>&1; echo \\\$? > \$D\"
 for i in \$(seq 560); do [ -s \$D ] && break; sleep 1; done
 echo done=\$(cat \$D 2>/dev/null); tail -5 $S/creates48-k423/$name/client-$pass.log | cut -c1-200
