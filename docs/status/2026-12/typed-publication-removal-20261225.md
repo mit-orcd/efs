@@ -1,0 +1,69 @@
+# Removal of the unlinked typed publication client code
+
+Lands after the 1.0.1 cut, last (after C3 and the 1.0.2 join). Commit `68e4a39a73` on devel `8bf5a1cf3fb3`;
+basis [dead-code review](../../reviews/dead-code-review-20261021.md) section 4, W1. Verdict: PASS for what was run; mounted
+tests NOTRUN.
+
+## What went
+
+Every function below was absent from `efs-fuse`, `efsd`, `efs-mgmt` and `efs-bench` linked with `--gc-sections`: the
+dcache typed writer and publication calls, the publication, lane writer view, lane bootstrap and writer admission RPCs,
+`writer_state.c` apart from `free`, `owned` and `report`, `publication_writeback.c`, `publication_ack_owner.c`, and their
+prototypes (`client_internal.h`; 42 lines of `include/efs/writer_state.h`). `src/common`, the rest of `include/` and the
+server handlers stay (separate question). The `e->writer` branches in `write.c` stay (second step).
+
+Tests deleted: `test_publication_writeback.py`, `test_lane_writer_view_rpc.py`, `test_lane_bootstrap_rpc.py`,
+`test_writer_admission_rpc.py`. Cases cut: the typed blocks of `test_client_memory.py`, three functions of
+`test_bufpool.c`, `lane_view` and `publication` of `test_k114_read_sites.py`, three ladders of
+`test_hintless_ladders.py`, three asserts of `test_append_prepared.py`, the faulted replies of `test_publication_rpc.py`.
+
+The deleted unit also guarded K217 (no new use of the attach-writer functions; they are gone now). K217 keeps the three
+mounted tests its row names: `test_k217_dropped_read.py`, `test_k217_shapes.py`, `test_k201_mounted.py window tail`.
+
+## Proof
+
+Host fcstor012 (x86_64, RHEL 9.8, 24 cpus, libfuse 3.18.3), no mounts. Base `8bf5a1cf3fb3`, head `25606f6724` (the final
+commit differs by a docs link, a docstring and one evidence-script line). Trees from `git archive`.
+
+- `make all`, `EFS_FAULTS=1`, `EFS_PUT_PHASE_DIAGNOSTICS=1`: built, same 23 warnings. `EFS_MEMCHECK=1` fails on both (no
+  valgrind headers); with a no-op `valgrind/memcheck.h` on `CPATH` both build.
+- Linker: add `CFLAGS += -O0 -fno-inline -ffunction-sections -fdata-sections` and `LDFLAGS += -Wl,--gc-sections` after
+  the `LDFLAGS` line, build the four programs, compare `nm --defined-only`: 8010 symbols on both, none lost.
+  Unreachable object functions 91 to 33, none new.
+- `make -i test`, no `EFS_STORE_ROOT`: the same 12 commands fail on both.
+- ASan: `client_memory`, `slot_flush_node_move(_third)`. TSan: `slot_flush_node_move(_third)`, `read_sites_*` (6). PASS.
+  `test_bufpool` PASS under ASan+UBSan and TSan. Full `asan-check` and `tsan-check` NOTRUN.
+- `make docs-check`: PASS.
+
+## Known reds and gaps (same on base)
+
+- `test_bufpool` built with `EFS_FAULTS=1` aborts on `!efs_buf_alloc(1)`. `all` builds it, so `fault-gate-bins` builds it
+  with faults, but no target or script found runs that build. No K row or known-errors entry names it. The assert
+  (2026-10-07) is older than the drain's parity reserve (`3c6e7afd4d`, 2026-11-25); that this is the cause is by reading.
+- The `tests/*.py` that name the client sources (`grep -lE 'write\.c|inode_rpc\.c|writer_state|client_internal|csrc|
+  write_c|publication'`, `_live` left out): 517 on base, 513 on head (the four deleted). Run bare in a cleaned tree, 54
+  exit nonzero on both, and `test_d39_model.py` once timed out on head under 8 in parallel.
+  - Why bare fails: nothing was built (no `libefs.a` or binaries; `tests/faults/efsd` missing is the message of most
+    daemon tests), no test store, no case argument or variable (`k114`, `node_waiter_cut`, `k122`, `k249`, `u1`), or
+    exit 77 for lack of FUSE. `k171_idle_kick`, `k240_report_no_id` and a number of the daemon-free ones printed no
+    reason.
+  - On base, built (`make all test-bins tests/faults/efsd`) with a test store and each test's Makefile arguments: 26
+    pass. All 26 also pass on head (22 in the head `make -i test`, `create_retry_ack`, `d39_model`, `kv_flush_finish`
+    and `read_proof_shutdown` run the same way).
+  - `test_k527_refused_later.py` RED on base: K527, open, 1.0.2, run by hand.
+  - `test_code_graph.py`: needs `graphify-out/graph.json`, absent from an archive.
+  - `test_faults_env_ignored.py`, `test_fuse_worker_options.py`, `test_put_drain.py`: passed in `make -i test`.
+  - 23 left out because they mount or name `efs-fuse`, and fcstor012 is server-only: NOTRUN on base and head. 18 are
+    in `test-long`, `test_k122_retained.py` in its own targets; `test_k208_shrink_beside_fsync.py`,
+    `test_k249_slot_put_mounted.py`, `test_k384c_report_race.py` and `test_u1_flush_direct_mounted.py` are in no target.
+
+## Owed at the merge gate
+
+On a mount host: the mounted tests above and the full `asan-check` and `tsan-check`.
+
+## Later merges
+
+`claude/102-trial-join2` (`585c0fe9ef`): drop its K538 line in `efs_client_rpc_publication` and its 6 lines in
+`test_publication_rpc.py`. `claude/c3-joint` (`64e189470e`): drop its `put_stored_mask` line in
+`efs_dcache_publication_request_ticketed`. `scripts/evidence/k171/handover_units.txt` still names the four deleted tests
+(a dated K171 page replays it).
