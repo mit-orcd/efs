@@ -27,7 +27,10 @@ def key_places(key):
     A segment ends with its index, [klen u32][first key][offset u64][length u32] per block, and a 32-byte footer whose
     first word is the index's offset (as tests/test_k507_damaged_member.py reads it)."""
     for s in sorted((t.c.dir / 'n3').rglob('*.sst')):
-        data = s.read_bytes()
+        try:
+            data = s.read_bytes()
+        except FileNotFoundError:   # compaction removed it under the scan (member 3 is still up)
+            continue
         index_at = struct.unpack('<Q', data[-32:-24])[0]
         at = data.find(key)
         if not 0 <= at < index_at:

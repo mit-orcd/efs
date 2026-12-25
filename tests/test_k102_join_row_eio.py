@@ -21,6 +21,7 @@ ALL = (1, 2, 3)
 
 t = h.Three('k102c')
 try:
+    h.k.place_leaders(t.c, 1)   # raft-unlink sends its victim lookup to member 1 and follows no hint
     dirs = t.one_per_group()
     a, b = 0, 2
     d, dirb = dirs[a], dirs[b]
