@@ -4540,9 +4540,8 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         struct efs_kv_item cursor={EFS_KV_PUT,key,sizeof(key),value,sizeof(value)};
         int committed=efs_kv_lsm_apply_end(h->kv,ret==EFS_OK?&cursor:NULL);
         /* A failed store read or write marks the scope, and apply_end returns the
-         * mark. EIO without it was computed from this member's rows: the entry is
-         * not applied and only this group stops here (a member may lack a row the
-         * others hold, so it must neither skip the entry nor blame its store). */
+         * mark. EIO without it was computed from this member's rows: said in the
+         * log below; the entry is not applied, never skipped. */
         rows=ret==EFS_ERR_IO && committed==EFS_OK && !injected;
         if (committed!=EFS_OK) ret=rc=committed;
         if (ret!=EFS_OK) efs_meta_gc_pending_apply_abort();
