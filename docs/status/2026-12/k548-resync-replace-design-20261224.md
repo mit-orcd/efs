@@ -223,3 +223,46 @@ Also seen: `raft-status` prints no `halted:` line for a rows halt, only for an u
 entry. In the one-down starts member 3 never led a group before that group's image was installed (checked in every
 start); it did grant a pre-vote before its images were in, with its log intact. Member 1 led both groups after the
 window with the old leader down.
+
+## The mounted three-member cell (Dec 25, landing condition 4): PASS, with its red-before
+
+`tests/test_k548_mounted.py` on the join `834f127326` plus the cell, run at `31c1c23eee` (changes `tests/`, `Makefile`
+and `tests/budgets.tsv` only; binaries built at `98bdb8ef91`, same sources). fcstor005, shared, three loopback efsd
+(TCP, 1G quota, stores on `/data1/06`), a mount through member 1, mounts under `/tmp/efs/mounts`. Members are the fault
+build with `EFS_FAULT_MEMTABLE_BYTES=1048576` only; `--rebuild-kv` is `./efsd`.
+
+Reproduce: `make -j16 FUSE_ROOTS=$HOME/efs/libfuse all tests/faults/efsd`, then with `EFS_STORE_ROOT`, `TMPDIR` in a
+run directory on the data volume and `EFS_MOUNT_ROOT=/tmp/efs/mounts`: `python3 tests/test_k548_mounted.py`, `... down`,
+`... resync`.
+
+Damage (as K507 live): the data blocks of the running member 3's segments are overwritten, then files are removed until
+it halts (`INCOMPATIBLE ... unreadable block`). A program on the mount, in its own process, creates, writes, fsyncs,
+reads and closes 64 KiB files throughout and records every call.
+
+**Red-before (`resync` arm).** Plain `raft-resync` of both groups, then a restart: the import fails (`rc=-7`) and member
+3 then **refuses to start** (`committed membership record ... is unreadable or malformed; refusing to start`). The
+rebuild from that state brings it back.
+
+| Arm | Calls recorded | Failed | Files acked, read back through member 3 leading both groups |
+|---|---|---|---|
+| rebuild | 6,500 | none | 1,300 equal |
+| down (member 2 stopped while member 3 starts) | 9,860 | one `read` EIO | 1,972 equal |
+| resync, then rebuild | 14,880 | none | 2,976 equal |
+
+In every arm the 200 kept files with content and the 1,150 empty files were there, no removed file was listed, and key
+digests were equal on both groups. No read returned wrong bytes. The command was refused beside the running member, a
+stop after step 3 and after step 4 left a start refused, and a second run was refused.
+
+The EIO: the read started 06:58:13.30 and returned after 0.48 s; member 2 shut down at 13.46 and member 3 started at
+13.51, so for that moment only member 1 was up. An earlier run of the three arms at `2e7a377b93` had no failed call
+(6,445, 9,705 and 13,015 calls).
+
+Raw lines: `/data1/06/k548m-014655` on fcstor005: `log/<arm>.log`, call records `tmp/efs-k548m-*/calls.jsonl`, daemon
+logs `stores/k548m-*/n*.log`; earlier runs in `log.first`, `log.short`, `log.three`. The loopback cell passed again
+there with its moved helper (`log/three.log`).
+
+Found on the way:
+- A halt for an unreadable block does not name `efsd --rebuild-kv`; the command is named only after an image import
+  fails. The "refusing to start" line does not name it either.
+- That halt stopped one group (group 2); group 0 went on applying over the same store until a resync touched it.
+- With the member stopped when its blocks are damaged, it can refuse to start at once (first try, `log.first`).
