@@ -294,12 +294,14 @@ static void cluster_stop(void)
             free((void *)q[qhead % QSIZE].entries[i].cmd);
 }
 
+static int failures; /* the start-side arms all run before the verdict */
+
 static void verdict(const char *name, int bad)
 {
     cluster_stop();
     if (bad) {
         printf("FAIL %s (files under %s)\n", name, base);
-        exit(1);
+        failures++;
     }
 }
 
@@ -491,6 +493,8 @@ int main(int argc, char **argv)
         noop_arm();
         install_arm();
         behind_arm();
+        if (failures)
+            return 1;
     }
     puts("PASS a member with a failed KV WAL: the others go on, and it catches up after a restart");
     return 0;
