@@ -70,7 +70,9 @@ other two:
 
 - `tests/test_k457_eio_mounted.py`, cell e: `b: 1 files wrong, first f5=Input/output error fsync=Input/output error`
   ([K457](../k/K457.md); the tech lead's reading: the test's race).
-- `tests/test_k432_k425_mounted.py lazy`: `the old efs-fuse did not end after its last file was closed` (K566).
+- `tests/test_k432_k425_mounted.py lazy`: `the old efs-fuse did not end after its last file was closed` (K566). The tech lead reports that 1.0 (`d6c2a095ec2a`) hangs in the same place
+  under the forced case, 40 of 40, as `H` does (stacks: notes file `k566-v10-and-H-stacks-20261225.txt`, outside the
+  repository), so it is no regression.
 
 Kept: stores under `/data1/efs/runs/gp1-8bf5a1-015849` on fstor007.
 
@@ -89,15 +91,20 @@ The same 14 commands on both hosts, with the same reasons in each run's `src/sum
 
 The plan covers 13 of the 14 by other parts: 1c the nine RDMA commands, `test_efs_build.py` and
 `test_rdma_memcheck.py`; 1b the two that need the fault build. `test_cluster_stop.py` is a Mac run by the tech lead.
-Neither 1b nor 1c has a run at this head, and this page holds no Mac output: the cover is open.
+`test_cluster_stop.py` was run on the Mac at 8bf5a1cf3fb3 by the tech lead (Dec 25, rc 0), who reports the output
+`cluster scripts: detached discovery, drain refusal retains servers, remount preflight PASS`. Neither 1b nor 1c has a
+run at this head: the cover of the other 13 is open.
 
 On fcstor004 the two `FAIL` of 1274 are K388 and the K122 reading (longest call 1.10 s, bound 1.00 s, not judged here,
 K213).
 
 ## Lines and trees
 
-For 4 and 7a to 7f the first line of `log.txt` and `run.sh` match the plan's line (host, slot, commit,
-`GATE_RELEASE`). For the other parts this page's writer did not make the comparison.
+The first line of `log.txt` and `run.sh` against the plan's line (host, slot, commit, `GATE_RELEASE`): compared here and
+matching for 1 (both hosts), 4, 6a, 6b and 7a to 7f; for 9, which writes no `run.sh`, the first line of `log.txt` only
+(host, commit, members and mount defaulted). Reported by `local_bac30908` for 5, and by `local_277c4315` for 2, 3 and
+10a; not compared here.
+
 Before 7f (the plan's hand step), the 1.0 tree `pairload/t-047beaae139948ba72bb2c132e571ab438aa4e3d` differed from
 `v1.0.0-alpha` in one file, the expected one:
 
