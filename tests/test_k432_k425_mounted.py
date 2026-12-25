@@ -177,9 +177,9 @@ def cell_lazy(c, env):
     try:
         old.wait(timeout=30 * k.SLOW)   # the last close ends the lazily detached connection and the old process
     except subprocess.TimeoutExpired:
-        bad.append('the old efs-fuse did not end after its last file was closed')
         old.kill()
         old.wait()
+        bad.append(f'the old efs-fuse did not end after its last file was closed; its log:\n{out(old)[-4000:]}')
     return bad
 
 
