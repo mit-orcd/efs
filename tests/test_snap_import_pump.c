@@ -18,6 +18,7 @@ static struct efs_raft_host *obs_h;
 static int mark_at_sync1, mark_at_step1, mark_at_imported;
 static int mark_present_h(struct efs_raft_host *h, int gi);
 static uint64_t stub_applied;
+#define fixture_make(f) (stub_applied = 0, fixture_make(f)) /* a fresh member has applied nothing */
 int __wrap_efs_raft_snap_imported(struct efs_raft *r, uint64_t incl, uint64_t term)
 {
     (void)r;
