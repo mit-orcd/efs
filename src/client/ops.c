@@ -1,5 +1,6 @@
 #include "efs/settings.h"
 #include "client_internal.h"
+#include "progress.h"
 #include "efs/protocol.h"
 #include <stdio.h>
 #include <string.h>
@@ -2206,8 +2207,9 @@ static int resize_file(efs_ino_t ino, uint64_t size, int grow_only)
      * it, with no effect and no receipt, when that state moved; the caller
      * then looks again and resends under a NEW identity. A refused copy
      * that is applied later, after this call returned an error, therefore
-     * cannot cut data written since. Bounded by the caller's deadline;
-     * without one a refusal is returned as it is. */
+     * cannot cut data written since. Bounded by the caller's deadline or,
+     * with none, the request's end (K510); outside both a refusal is
+     * returned as it is. */
     for (;;) {
         struct efs_inode seen;
         uint64_t expect[3];
@@ -2225,7 +2227,8 @@ static int resize_file(efs_ino_t ino, uint64_t size, int grow_only)
         rc = efs_client_rpc_setattr(g_client.export_id, ino,
                                     EFS_SETATTR_SIZE | EFS_SETATTR_MTIME,
                                     0, 0, 0, size, sec, nsec, 0, 0, expect, &out);
-        if (rc != EFS_ERR_STALE || !efs_client_rpc_deadline_ms() ||
+        uint64_t end = efs_client_rpc_deadline_ms() ? efs_client_rpc_deadline_ms() : efs_request_end_ms();
+        if (rc != EFS_ERR_STALE || !end || efs_wait_now_ms() >= end ||
             efs_client_rpc_past_deadline())
             break;
     }
