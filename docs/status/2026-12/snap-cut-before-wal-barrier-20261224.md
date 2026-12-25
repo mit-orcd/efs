@@ -300,3 +300,18 @@ Text search only: a write through another name of the struct field would not sho
 The restart-time `send_snap` path that does not converge is [K461](../k/K461.md) (open).
 
 Owed with the repair: the unit in the test lists, its budget row and sanitizer entries.
+
+## Gate part 5, the one part that cuts at the production window
+
+node9901, one run each, all members on the one host, metadata group 0 only; `elapsed_us` of `raft-snap: advance`, members 1 / 2 / 3:
+
+| | base `d051859e2379` (run 185640) | repair `a91858deaf7f` (run 202645) |
+|---|---|---|
+| cut 1, in `d4-progress` | 35,567 / 39,885 / 34,731 | 35,852 / 36,122 / 34,623 |
+| cut 2, in `d3-efs-load` | 216,061 / 163,705 / 297,742 | 209,075 / 223,541 / 194,658 |
+| `kv wal sync failed` | 0 | 0 |
+| elections at or after a cut | none | none |
+| `d3-efs-load`, longest I/O / query call | 0.6 s / 0.303 s | 1.024 s / 1.047 s |
+
+The last row moved the wrong way and is not explained: one run each, not timed, so not tied to a cut nor cleared of it; the deadlines are
+10 s and 8 s. Not covered: members on separate hosts, group 1, a client call log with times across a cut.
