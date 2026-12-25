@@ -139,6 +139,8 @@ static int row_apply(void *app, uint64_t index, uint64_t term, const uint8_t *cm
     return EFS_OK;
 }
 
+static uint32_t start_voters = 1; /* test_snap_offered_unsynced.c: a follower of 3 */
+
 static int no_send(void *net, const struct efs_raft_msg *m) { (void)net; (void)m; return EFS_OK; }
 
 static struct efs_raft_disk *start(struct efs_raft_host *h, const char *root)
@@ -163,8 +165,8 @@ static struct efs_raft_disk *start(struct efs_raft_host *h, const char *root)
     h->g[0].group = EFS_RAFT_GROUP_SHARD;
     h->g[0].hosted = 1;
     h->g[0].snap_fd = -1;
-    cfg.n = 1;
-    cfg.voters = 1;
+    cfg.n = (int)start_voters;
+    cfg.voters = (1u << start_voters) - 1;
     cfg.election_ticks = 5;
     cfg.heartbeat_ticks = 1;
     cfg.boot_id = 1;
