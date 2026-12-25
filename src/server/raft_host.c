@@ -16704,8 +16704,8 @@ int server_raft_host_start(struct efsd_server *s)
         h->kv = efs_kv_lsm_open(kvdir, &kcfg);
         if (!h->kv) {
             /* sync: startup, before the reporter exists */
-            fprintf(stderr, "raft-host: kv_lsm_open %s failed; refusing to start. If the KV store is damaged, run "
-                    "efsd --rebuild-kv STORAGE\n", kvdir);
+            fprintf(stderr, "raft-host: kv_lsm_open %s failed; refusing to start. Check the data drive and its free "
+                    "space first; if the KV store is damaged, run efsd --rebuild-kv STORAGE\n", kvdir);
                 free(h);
             return EFS_ERR_IO;
         }
