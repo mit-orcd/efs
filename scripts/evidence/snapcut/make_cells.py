@@ -17,3 +17,34 @@ cut = once((t / 'test_k106_halt_fsync_live.py').read_text(), line, f"    env['EF
 (t / 'cell_cut.py').write_text(cut)
 cut = once(cut, 'c.procs[STOP].send_signal(signal.SIGSTOP)', "c.stop(STOP, signal.SIGKILL); print('  member killed', flush=True)")
 (t / 'cell_cut_killed.py').write_text(once(cut, 'c.procs[STOP].send_signal(signal.SIGCONT)\n        th.join', 'pass\n        th.join'))
+
+# cell_cut_leader2.py: the member that leads group 2 at the kill (by the members' logs) is SIGKILLed, not member 3
+HELP = '''def leaders(c):
+    """{group: (term, member, epoch of the line)} by the members' "became leader" lines."""
+    out = {}
+    for i in (1, 2, 3):
+        for line in (c.dir / f'n{i}.log').read_text(errors='replace').splitlines():
+            x = re.search(r'raft: group=(\\d+) became leader term=(\\d+)', line)
+            if x and int(x[2]) >= out.get(int(x[1]), (0,))[0]:
+                at = datetime.datetime.strptime(line[:23], '%Y-%m-%dT%H:%M:%S.%f').replace(tzinfo=datetime.timezone.utc)
+                out[int(x[1])] = (int(x[2]), i, at.timestamp())
+    return out
+
+
+def kill_leader(c, group=2):
+    before = leaders(c)
+    term, victim, _ = before[group]
+    led = sorted(g for g, v in before.items() if v[1] == victim)
+    at = time.time()
+    c.stop(victim, signal.SIGKILL)
+    after = leaders(c)[group]
+    moved = after[0] > term and after[2] < at
+    print(f'  KILL t={at:.3f} member={victim} led={led} leaders={ {g: v[1] for g, v in sorted(before.items())} } mount_node={MOUNT_NODE}'
+          + (' NOTRUN: the leader changed before the kill' if moved else ''), flush=True)
+
+
+def main():'''
+lead = once((t / 'cell_cut.py').read_text(), 'def main():', HELP)
+lead = once(lead, 'import json', 'import datetime\nimport json') if 'import json\n' in lead else 'import datetime\n' + lead
+lead = once(lead, 'c.procs[STOP].send_signal(signal.SIGSTOP)', 'kill_leader(c)')
+(t / 'cell_cut_leader2.py').write_text(once(lead, 'c.procs[STOP].send_signal(signal.SIGCONT)\n        th.join', 'pass\n        th.join'))
