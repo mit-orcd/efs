@@ -4290,6 +4290,16 @@ static void host_kv_cursor(uint8_t group,uint64_t index,uint8_t key[7],uint8_t v
     wr64be(value,index); wr64be(value+8,~index);
 }
 
+/* The KV cursor without an entry: what the store holds where no apply wrote it (a no-op or configuration entry, an
+ * installed image). The start check needs it at or above every SNAP record. The caller syncs. */
+static int host_cursor_put(struct efs_raft_host *h, uint8_t group, uint64_t index)
+{
+    uint8_t key[7], value[16];
+
+    host_kv_cursor(group, index, key, value);
+    return efs_kv_put(h->kv, key, sizeof(key), value, sizeof(value));
+}
+
 #if EFS_FAULTS
 /* K136 reproducers: while EFS_FAULT_GROUP_APPLY_FILE exists and holds the number of a Raft group (0 or 2), this
  * member stalls its apply of that group, so the two groups sit at different positions of their logs on it. */
@@ -5306,16 +5316,6 @@ static uint64_t host_snap_window_bytes(void)
         return fault_window;
 #endif
     return EFS_RAFT_SNAP_BYTES;
-}
-
-/* The KV cursor without an entry: what the store holds where no apply wrote it (a no-op or configuration entry, an
- * installed image). The start check needs it at or above every SNAP record. The caller syncs. */
-static int host_cursor_put(struct efs_raft_host *h, uint8_t group, uint64_t index)
-{
-    uint8_t key[7], value[16];
-
-    host_kv_cursor(group, index, key, value);
-    return efs_kv_put(h->kv, key, sizeof(key), value, sizeof(value));
 }
 
 /* The core's snap_barrier: a SNAP record is durable as soon as it is written, and the pump holds the KV WAL's fsync
