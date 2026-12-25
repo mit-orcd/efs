@@ -179,6 +179,10 @@ These say how it was shown, not how often it happens in use.
   while it wrote a metadata snapshot. In the test it no longer does (parts of the store that overlap are still all open at once).
   **[NOT RUN]** the mounted snapshot test on the final build.
 
+- **An `efs-fuse` process that never ended after an unmount** ([K566](../status/k/K566.md), mount test; 1.0 has it too). When a mount
+  was taken away with files open (`umount -l`), its process could stay for ever, in our runs about twice in 700 times. `open()` of
+  those files on another mount then returned `EIO` until the old session was fenced. Now the process ends.
+
 ### Connections and inode numbers
 
 - **Working mounts getting `EIO` when servers are at their connection limit** ([K387](../status/k/K387.md), mount test with a lowered
@@ -212,6 +216,12 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
   client, with no error. The regular case is repaired in 1.0.1, checked
   by reading the code and by a small test. A rarer case stays: the server had caught up, and another server still sent it a full copy.
   *Do:* there is no tested way to find or repair such a server.
+- **A server can refuse to start after a power loss** ([K567](../status/k/K567.md), test that puts the files back as a power loss would
+  leave them; 1.0 has it too). *When:* a server loses power, or its operating system crashes. *You see:*
+  `raft-host: attach failed`. With three servers, the other two keep serving. With four or more, two can refuse at once, and the
+  cluster then stays down; how likely that is has not been measured. *Do:* do not delete or move files in the server's store to make
+  it start: it can then report existing files as missing. If only one server refuses, leave it stopped; the others do not need it.
+  A way to bring it back is planned for 1.0.2.
 - **Connection limit: 4,096 per server; it cannot be changed** ([K480](../status/k/K480.md), [K502](../status/k/K502.md)). *When:*
   about 64 busy mounts could reach it (calculated, not run). *You see:* a new mount waits, then fails while busy mounts hold all
   connections. In a test before the last connection change, new mounts got in less often with this release's change (2 of 9)
