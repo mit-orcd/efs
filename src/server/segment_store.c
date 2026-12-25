@@ -57,11 +57,18 @@ static void sg_guard_init(void)
 {
     for (unsigned i = 0; i < SG_GUARDS; i++) pthread_rwlock_init(&sg_guard[i], NULL);
 }
+static unsigned sg_stripe(uint32_t group, uint64_t id)
+{ return (unsigned)((id * 0x9E3779B97F4A7C15ull ^ group) % SG_GUARDS); }
 pthread_rwlock_t *server_segment_guard(uint32_t group, uint64_t id)
 {
     pthread_once(&sg_guard_once, sg_guard_init);
-    return &sg_guard[(id * 0x9E3779B97F4A7C15ull ^ group) % SG_GUARDS];
+    return &sg_guard[sg_stripe(group, id)];
 }
+/* Reclaim fences installed per stripe: a PUT asks for authority with no guard
+ * held, and this shows under the guard whether a delete passed meanwhile. */
+static uint64_t sg_fences[SG_GUARDS];
+void server_segment_fence_note(uint32_t group, uint64_t id) /* under the write guard */
+{ __atomic_fetch_add(&sg_fences[sg_stripe(group, id)], 1, __ATOMIC_RELAXED); }
 
 static void sg_put32(uint8_t *p, uint32_t v) { for (int i = 3; i >= 0; i--) { p[i] = (uint8_t)v; v >>= 8; } }
 static uint32_t sg_get32(const uint8_t *p) { uint32_t v = 0; for (int i = 0; i < 4; i++) v = (v << 8) | p[i]; return v; }
@@ -300,19 +307,31 @@ int server_segment_put(struct efsd_server *s, const uint8_t *body, uint32_t byte
      * same read names exactly this fragment. */
     struct efs_pack_object *o = malloc(sizeof(*o));
     if (!o) return EFS_ERR_NOMEM;
-    /* Bind the fresh authority read to the write's lifetime. Exclusive: a
+    /* Bind the authority read to the write's lifetime. The guard is exclusive: a
      * retry that overlaps the PUT it retries must wait for that PUT's fsync
      * before judging the file, and may not remove a copy still being written.
-     * Reclaim and recovery take the same guard before installing their
-     * journal-backed fence.
-     * Checking authority before the guard lets a delayed ACTIVE result
-     * outlive deletion and retirement of that temporary fence, then
-     * recreate a segment whose object row has already been forgotten. */
+     * The read can wait long for a silent voter, so it holds no guard. Reclaim
+     * installs its fence under the same guard and counts it: an unchanged count
+     * under the guard means a delayed ACTIVE result cannot have outlived a
+     * deletion and the retirement of its temporary fence, and so cannot recreate
+     * a segment whose object row has been forgotten. */
     pthread_rwlock_t *g = server_segment_guard(group, id);
-    pthread_rwlock_wrlock(g);
-    uint32_t degraded = EFS_PACK_READ_DEGRADED_BAD;
-    int rc = rebuild ? server_raft_host_pack_state(group, id, gen, o, &degraded)
+    uint64_t *fences = &sg_fences[sg_stripe(group, id)];
+    uint32_t degraded;
+    int rc;
+    for (int round = 0;; round++) {
+        uint64_t before = __atomic_load_n(fences, __ATOMIC_RELAXED);
+        degraded = EFS_PACK_READ_DEGRADED_BAD;
+        rc = rebuild ? server_raft_host_pack_state(group, id, gen, o, &degraded)
                      : server_raft_host_pack_object(group, id, gen, o);
+        pthread_rwlock_wrlock(g);
+        if (__atomic_load_n(fences, __ATOMIC_RELAXED) == before) break;
+        pthread_rwlock_unlock(g);
+        if (round == 2) {
+            free(o);
+            return EFS_ERR_BUSY;
+        }
+    }
     if (rc == EFS_ERR_NOT_FOUND) rc = EFS_ERR_STALE;
     if (rc == EFS_OK) {
         struct efs_pack_ledger_usage u;

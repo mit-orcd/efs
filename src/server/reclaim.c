@@ -630,6 +630,8 @@ static int accept_internal(const struct efs_reclaim_item *items, uint32_t n, int
         fence_insert_locked(it->export_id, it->ino);
         pthread_rwlock_unlock(&fence_mu);
         server_inode_gc_epoch_bump();
+        if (it->kind == EFS_RECLAIM_SEGMENT)
+            server_segment_fence_note(it->export_id & 0xffu, it->ino);
         pthread_rwlock_unlock(g);
     }
     pthread_mutex_unlock(&rj.mu);
