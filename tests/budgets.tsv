@@ -589,6 +589,9 @@ python3 tests/test_k398_ten_store.py	30	1	fast suite, 30 s ceiling	test	server/m
 python3 tests/test_node_probe_exchange.py	30	1	fast suite, 30 s ceiling	test	client/node_cache	A down mark ends only when the peer answers the protocol declaration; shutdown waits for the probe
 python3 tests/test_node_probe_exchange.py short_read	5	1	fstor007 Dec 22: eight copies at once, slowest 0.17 s	test	client/node_cache	K449: a short read waits for the silent holder's next probe verdict
 python3 tests/test_node_probe_exchange.py wait_answer	5	1	fstor007 Dec 22: eight copies at once, slowest 0.15 s	test	client/node_cache	K449: the wait for a silent member ends on its answer, a refusal, the caller or time
+python3 tests/test_k538_unnoted_reply.py unnoted	20	1	1.25 x slowest of three solo runs (fcstor009), rounded up to 5 s	test	client/node_cache	K538: a member whose replies are read is not marked down; a silent one is
+python3 tests/test_k538_unnoted_reply.py noted	20	1	1.25 x slowest of three solo runs (fcstor009), rounded up to 5 s	test	client/node_cache	K538: a member whose replies are read is not marked down; a silent one is
+python3 tests/test_k538_unnoted_reply.py silent	10	1	1.25 x slowest of three solo runs (fcstor009), rounded up to 5 s	test	client/node_cache	K538: a member whose replies are read is not marked down; a silent one is
 python3 tests/test_node_waiter_cut.py halted	5	1	1.25 x slowest of three solo runs, rounded up to 5 s	test	client/node_cache	A request waiting on a halted member is cut once the exchange finds it silent
 python3 tests/test_node_waiter_cut.py slow	5	1	1.25 x slowest of three solo runs, rounded up to 5 s	test	client/node_cache	A request waiting on a slow but live member is not cut and completes
 python3 tests/test_node_waiter_cut.py two	5	1	1.25 x slowest of three solo runs, rounded up to 5 s	test	client/node_cache	Two waiters on one node run one exchange and both get the verdict
