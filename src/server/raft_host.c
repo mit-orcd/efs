@@ -339,6 +339,7 @@ struct host_group {
     /* Stored-reader notification: 0 clean, 1 recording key, 2 published.
      * Readers only publish; the pump owns Raft step-down under h->mu. */
     int damaged_row;
+    uint64_t rows_index; /* the last entry reported as inconsistent rows */
     uint32_t damaged_key_len;
     uint8_t damaged_key[EFS_KV_KEY_MAX];
     /* K33 (M6): this node is not a target voter of the group under the
@@ -4377,7 +4378,7 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         host_beat_progress(h); /* K367: the previous step of this pass returned */
     uint64_t a0 = 0;
     uint64_t wp0 = write_prof_on() ? wprof_now() : 0;
-    int rc, ret, injected = 0;
+    int rc, ret, injected = 0, rows = 0;
 
     if (g && (__atomic_load_n(&g->import_block, __ATOMIC_ACQUIRE) ||
               __atomic_load_n(&g->import_dirty, __ATOMIC_ACQUIRE)))
@@ -4429,6 +4430,7 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
      * and counter notes are visible before that commit; see
      * docs/how-it-works/apply-visibility.md. */
     int scope_rc=efs_kv_lsm_apply_begin(h->kv);
+    efs_meta_apply_rows_ino=0;
     if (scope_rc!=EFS_OK) rc=scope_rc;
     else {
     efs_meta_gc_pending_apply_start(); /* D26: under the writers lock */
@@ -4536,16 +4538,10 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         struct efs_kv_item cursor={EFS_KV_PUT,key,sizeof(key),value,sizeof(value)};
         int committed=efs_kv_lsm_apply_end(h->kv,ret==EFS_OK?&cursor:NULL);
         /* A failed store read or write marks the scope, and apply_end returns the
-         * mark. EIO without it was computed from rows that every member holds:
-         * drop the staged writes and commit the cursor alone, so no member latches. */
-        if (ret==EFS_ERR_IO && committed==EFS_OK && !injected) {
-            efs_telemetry_log(0,"raft-host: group=%u index=%llu tag=%u: inconsistent rows, answered EIO\n",
-                    g->group,(unsigned long long)index,(unsigned)cmd[0]);
-            efs_meta_gc_pending_apply_abort();
-            committed=efs_kv_lsm_apply_begin(h->kv);
-            if (committed==EFS_OK) committed=efs_kv_lsm_apply_end(h->kv,&cursor);
-            ret=EFS_OK;
-        }
+         * mark. EIO without it was computed from this member's rows: the entry is
+         * not applied and only this group stops here (a member may lack a row the
+         * others hold, so it must neither skip the entry nor blame its store). */
+        rows=ret==EFS_ERR_IO && committed==EFS_OK && !injected;
         if (committed!=EFS_OK) ret=rc=committed;
         if (ret!=EFS_OK) efs_meta_gc_pending_apply_abort();
     }
@@ -4590,6 +4586,16 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         host_note_verdict(rc, cmd, clen);
     efs_arc_store(&g->arc[index & HOST_APPLY_RC_MASK], index, term, rc,
                   h->apply_extra, apply_us);
+    if (rows) {
+        if (g->rows_index != index) { /* retried once per election timeout */
+            g->rows_index = index;
+            efs_telemetry_log(0, "raft-host: group=%u index=%llu tag=%u sub=%u: inconsistent rows, ino=%llu "
+                    "is missing or wrong (0: not named); entry not applied, group stopped on this member\n",
+                    g->group, (unsigned long long)index, (unsigned)cmd[0], clen > 1 ? cmd[1] : 0u,
+                    (unsigned long long)efs_meta_apply_rows_ino);
+        }
+        return EFS_RAFT_APPLY_ROWS;
+    }
     return ret;
 }
 

@@ -628,6 +628,9 @@ int efs_meta_capture_dentry_drop(struct efs_kv *kv,
                                   const struct efs_meta_dentry *expected,
                                   struct efs_meta_dentry_drop *out);
 
+/* The row an apply found missing or wrong when it answered EFS_ERR_IO from the rows themselves; 0: not named. */
+extern __thread efs_ino_t efs_meta_apply_rows_ino;
+
 int efs_meta_apply_lookup(struct efs_kv *kv, efs_ino_t parent, const char *name,
                           struct efs_meta_dentry *out);
 /* Handler-side lookup: a COMMITted EXCL intent is the dentry. NULL coord

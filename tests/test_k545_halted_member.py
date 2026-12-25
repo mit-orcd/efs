@@ -6,6 +6,8 @@ Three checks, each over the real function and stubs:
  verdict  server_raft_host_inode_reaped, the damaged row in the OTHER group (red without the member-wide predicate)
  delete   deleter_main: a journaled record stays on the drive while the store has failed
  complete recover_main: the store fails during the scan; the recovering mark is not removed
+ lead     the pump's pressure call: a failed store, a full KV and an unfinished import each hold it, and one of them
+          ending does not release it while another stands (a failed apply and the backlog are separate fields in raft.c)
 """
 import subprocess, tempfile
 from pathlib import Path
@@ -159,11 +161,36 @@ int main(void)
 }
 '''
 
+LEAD = r'''
+#include <stdio.h>
+static int failed, importing, got;
+static int host_store_failed(const void *h) { (void)h; return failed; }
+static int snap_import_pending(const void *h, const void *g) { (void)h; (void)g; return importing; }
+static void efs_raft_set_pressure(void *r, int over) { (void)r; got = over; }
+int main(void)
+{
+    struct { struct { void *r; } g[1]; } host = {0}, *h = &host;
+    int i = 0;
+    for (int m = 0; m < 8; m++) {
+        int kv_over = m & 1;
+        failed = m >> 1 & 1;
+        importing = m >> 2 & 1;
+        @FN@
+        if (got != (m != 0)) { printf("FAIL lead: causes %d gave pressure %d\n", m, got); return 1; }
+    }
+    return 0;
+}
+'''
+a = host.index('efs_raft_set_pressure(h->g[i].r,')
+call = host[a:host.index(';', a) + 1]
+assert 'if (r->pressure || r->apply_failed)' in (csrc.root / 'src/raft/raft.c').read_text()
+
 bad = 0
 with tempfile.TemporaryDirectory() as d:
     for name, c, fn in (('verdict', VERDICT, pred + ''.join(cut(host, h) for h in ('static int host_inode_row_state(', 'static int host_inode_row_dead(', 'static void host_inode_rows_ask(',
                                                                  'void server_raft_host_inodes_reaped(',
                                                                  'int server_raft_host_inode_reaped('))),
+                        ('lead', LEAD, call),
                         ('delete', DELETE, cut(reclaim, 'static void *deleter_main(')),
                         ('complete', COMPLETE, cut(reclaim, 'static void *recover_main('))):
         src = Path(d) / (name + '.c')

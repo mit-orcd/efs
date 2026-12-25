@@ -44,7 +44,7 @@ static int expiry_local_default(struct efs_kv *kv, efs_ino_t parent,
     memset(out,0,sizeof(*out));
     while(parent) {
         if(count==EFS_META_PATH_MAX)return EFS_ERR_OVERFLOW;
-        for(uint32_t i=0;i<count;i++)if(seen[i]==parent)return EFS_ERR_IO;
+        for(uint32_t i=0;i<count;i++)if(seen[i]==parent)return efs_meta_apply_rows_ino=parent,EFS_ERR_IO;
         seen[count++]=parent;
         if(efs_raft_shard_group(efs_kv_inode_shard(parent))!=group)
             return EFS_ERR_INVAL;
@@ -64,6 +64,7 @@ static int expiry_local_default(struct efs_kv *kv, efs_ino_t parent,
         if(parent==EFS_ROOT_INO)return EFS_OK;
         parent=row.parent;
     }
+    efs_meta_apply_rows_ino=count?seen[count-1]:0;
     return EFS_ERR_IO;
 }
 

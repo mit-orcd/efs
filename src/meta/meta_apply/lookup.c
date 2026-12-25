@@ -4,6 +4,8 @@
 #include "lookup.h"
 #include "rows.h"
 
+__thread efs_ino_t efs_meta_apply_rows_ino;
+
 int efs_meta_apply_get_inode(struct efs_kv *kv, efs_ino_t ino,
                              struct efs_meta_row *out)
 {
@@ -296,7 +298,7 @@ int efs_meta_apply_resolve(struct efs_kv *kv, efs_ino_t parent, const char *name
         return rc;
     rc = efs_meta_apply_get_inode(kv, d.ino, &r);
     if (rc == EFS_ERR_NOT_FOUND)
-        return EFS_ERR_IO; /* I9: dentry without a row is not absence */
+        return efs_meta_apply_rows_ino = d.ino, EFS_ERR_IO; /* I9: dentry without a row is not absence */
     if (rc != EFS_OK)
         return rc;
     if (dent)
@@ -325,7 +327,7 @@ int efs_meta_apply_resolve_tx(struct efs_kv *kv, efs_ino_t parent,
         return rc;
     rc = efs_meta_apply_get_inode_tx(kv, d.ino, coord, ctx, &r);
     if (rc == EFS_ERR_NOT_FOUND)
-        return EFS_ERR_IO; /* I9: dentry without a row is not absence */
+        return efs_meta_apply_rows_ino = d.ino, EFS_ERR_IO; /* I9: dentry without a row is not absence */
     if (rc != EFS_OK)
         return rc;
     if (dent)
