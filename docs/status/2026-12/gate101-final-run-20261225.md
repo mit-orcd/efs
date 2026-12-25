@@ -1,6 +1,6 @@
 # The final 1.0.1 gate run (Dec 25, 2026)
 
-**Verdict: none yet.** Draft written while parts were still running (Dec 25, 04:29 EST). One part has failed:
+**Verdict: none yet.** Draft written while parts were still running (Dec 25, 04:38 EST). One part has failed:
 part 1 on fstor007. The first release head is `8bf5a1cf3fb3d401c8490465d66623904e9bb9c9`; every `RESULT` here is of a release
 run (`GATE_RELEASE`). Lines, hosts and holds: [the plan](gate101-final-run-plan-20261224.md).
 
@@ -32,8 +32,8 @@ efs4. One row per part and head: a later run of a part is a new row with its own
 | 7d | `8bf5a1cf3fb3` | fcstor005 | 03:29 | 04:01 | `p7d/032903` | passed | 8 lines, 8 passed | none |
 | 7e | `8bf5a1cf3fb3` | efs4 | 01:58 | 02:02 | `gp7e-8bf5a1-015840` | passed | 1 line (`k508`), 2 of 2 | none |
 | 7f | `8bf5a1cf3fb3` | node9900 | 03:52 | 04:22 | `p7f/035204` | passed | 1 line (`k465-pairs`), 5 of 5 | none |
-| 8 | `8bf5a1cf3fb3` | fcstor006; servers fcstor008, 009, 011 | 04:19 | | `p8/g101p8-8bf5a1cf-041926` | no result | | |
-| 8b | `8bf5a1cf3fb3` | fcstor006; servers fcstor008, 009, 011 | | | | no result | | |
+| 8 | `8bf5a1cf3fb3` | fcstor006; servers fcstor008, 009, 011 | 04:19 | 04:36 | `p8/g101p8-8bf5a1cf-041926` | passed | 11 steps, 11 passed | none |
+| 8b | `8bf5a1cf3fb3` | fcstor006; servers fcstor008, 009, 011 | 04:37 | | `p9/g101p9-8bf5a1cf-043720` | no result | | |
 | 9 | `8bf5a1cf3fb3` | fcstor006; members fcstor008, 009, 011 | 04:13 | 04:19 | `p9/k475-20261225-041321` | passed | K475 take-over, 9 of 9 arms | none |
 | 10a | `8bf5a1cf3fb3` | fcstor005 | 02:54 | 03:28 | `p10a/025322` | passed | 41 items, 41 PASS, 0 FAIL, 0 NOTRUN | none among the items; see note |
 
@@ -59,6 +59,7 @@ RESULT p7c 8bf5a1cf3fb3 passed (rc 0, 02:27)
 RESULT p7d 8bf5a1cf3fb3 passed (rc 0, 04:01)
 RESULT p7e 8bf5a1cf3fb3 passed (rc 0, 02:02)
 RESULT p7f 8bf5a1cf3fb3 passed (rc 0, 04:22)
+RESULT p8 8bf5a1cf3fb3 passed (rc 0, 04:36)
 RESULT p9 8bf5a1cf3fb3 passed (rc 0, 04:19)
 RESULT p10a 8bf5a1cf3fb3 passed (rc 0, 03:28)
 ```
