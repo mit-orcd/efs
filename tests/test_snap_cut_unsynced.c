@@ -14,7 +14,9 @@
  *                    durable (names are taken as durable); the flusher's barriers are held during the window
  * No efsd is started. Controls: the same loss with no cut, and with the cut after the barrier. Arms: the freeze in
  * host_snap_open refused (BUSY, a flush already running); the KV WAL's fdatasync failing at the cut, so no SNAP
- * record may be written, one line is logged over two cycles and the rows come back from the log. */
+ * record may be written, one line is logged over two cycles and the rows come back from the log; and that failure with
+ * the freeze refused too. The last is where the sync's return code is what stops the cut: with rows still in the
+ * memtable and no flush running, the freeze itself fails on the failed WAL. */
 #include "../src/server/raft_host.c"
 #include "efs/kv_lsm.h"
 #include "test_tmpdir.h"
@@ -219,7 +221,7 @@ static unsigned cut_twice_logged(struct efs_raft_host *h, int *rc)
 }
 
 /* cut: 0 none, 1 inside the hold (the pump's order), 2 after the release, 3 inside the hold with the KV sync failing,
- * 4 inside the hold with the freeze refused. Returns rows missing after the loss; *bad counts broken expectations. */
+ * 4 inside the hold with the freeze refused, 5 as 3 with the freeze refused. Returns rows missing after the loss; *bad counts broken expectations. */
 static unsigned scenario(int cut, unsigned *bad)
 {
     static struct efs_raft_host h; /* large */
@@ -238,22 +240,22 @@ static unsigned scenario(int cut, unsigned *bad)
     MUST(efs_kv_lsm_sync_hold(h.kv) == EFS_OK);
     for (uint32_t i = 1; i <= ROWS; i++) {
         MUST(efs_raft_propose(h.g[0].r, (const uint8_t *)&i, 4, &idx) == EFS_OK);
-        if (cut == 4 && i == ROWS / 2) /* half frozen, its flush held in the flusher's barrier */
+        if ((cut == 4 || cut == 5) && i == ROWS / 2) /* half frozen, its flush held in the flusher's barrier */
             MUST(efs_kv_lsm_flush_nowait(h.kv) == EFS_OK);
     }
-    if (cut == 4)
+    if (cut == 4 || cut == 5)
         MUST(efs_kv_lsm_flush_nowait(h.kv) == EFS_ERR_BUSY); /* what host_snap_open will get */
     MUST(efs_raft_tick(h.g[0].r) == EFS_OK);
     MUST(efs_raft_applied(h.g[0].r) == idx);
     if (cut == 2)
         MUST(efs_kv_lsm_sync_release(h.kv) == EFS_OK);
-    if (cut == 3) {
+    if (cut == 3 || cut == 5) {
         int rc[2];
         window_full = 1;
         set_fail(1);
         unsigned said = cut_twice_logged(&h, rc);
         window_full = 0;
-        printf("cut=3: cut returned %d then %d, snap=%llu, lines logged=%u\n", rc[0], rc[1],
+        printf("cut=%d: cut returned %d then %d, snap=%llu, lines logged=%u\n", cut, rc[0], rc[1],
                (unsigned long long)efs_raft_snap_index(h.g[0].r), said);
         if (rc[0] != EFS_ERR_IO || rc[1] != EFS_ERR_IO || efs_raft_snap_index(h.g[0].r) != 0 || said != 1)
             (*bad)++;
@@ -265,7 +267,7 @@ static unsigned scenario(int cut, unsigned *bad)
     }
     MUST(nftw(live, walk_lose, 16, FTW_PHYS) == 0); /* power goes here */
     set_armed(0);
-    if (cut == 3) /* the failure stays: the pump's release reports it */
+    if (cut == 3 || cut == 5) /* the failure stays: the pump's release reports it */
         MUST(efs_kv_lsm_sync_release(h.kv) == EFS_ERR_IO);
     else if (cut != 2)
         MUST(efs_kv_lsm_sync_release(h.kv) == EFS_OK);
@@ -275,7 +277,7 @@ static unsigned scenario(int cut, unsigned *bad)
 
     d = start(&h, lost);
     uint64_t snap = efs_raft_snap_index(h.g[0].r);
-    if (cut == 3 && snap != 0) /* a SNAP record reached the disk */
+    if ((cut == 3 || cut == 5) && snap != 0) /* a SNAP record reached the disk */
         (*bad)++;
     MUST(load_applied(&h, 0, &applied) == EFS_OK); /* as attach_group does */
     uint64_t cursor = applied;
@@ -305,10 +307,10 @@ int main(void)
     unsigned bad = 0;
     unsigned none = scenario(0, &bad), after = scenario(2, &bad);
     MUST(none == 0 && after == 0); /* the loss model and the log replay are sound */
-    unsigned inside = scenario(1, &bad), busy = scenario(4, &bad), failed = scenario(3, &bad);
-    if (inside || busy || failed || bad) {
-        printf("FAIL: applied rows gone with nothing reporting it: pump order %u, freeze refused %u, sync failing %u;"
-               " %u broken expectations (files under %s)\n", inside, busy, failed, bad, base);
+    unsigned inside = scenario(1, &bad), busy = scenario(4, &bad), failed = scenario(3, &bad), both = scenario(5, &bad);
+    if (inside || busy || failed || both || bad) {
+        printf("FAIL: applied rows gone with nothing reporting it: pump order %u, freeze refused %u, sync failing %u,"
+               " both %u; %u broken expectations (files under %s)\n", inside, busy, failed, both, bad, base);
         return 1;
     }
     printf("PASS\n");
