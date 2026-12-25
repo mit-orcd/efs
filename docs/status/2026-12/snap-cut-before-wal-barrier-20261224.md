@@ -352,6 +352,31 @@ and tests leave it unset. Cost: one `efs_kv_lsm_sync_now` on the pump under `h->
 offers were not seen in the runs above. It keeps K127's assertion. One place states the rule, and a third caller would
 have to remember it either way.
 
+## The callback form, built (1.0.2, `claude/snap-cut-callback`, not landing)
+
+`cfg.snap_barrier`: the core calls it before every `save_snap` at an index the member applied itself, in
+`efs_raft_snapshot` and on the already-applied image path. The host's `host_snap_barrier` is the sync and the log-once
+line, moved out of `host_maybe_snapshot`; no direct sync call is left there. A failed barrier: no record, and for an
+offered image no reply at all (the leader retries). Installed images keep the import's own sync. It sits before
+`snap_open` in the cut, where the direct call was. The K127 assertion (`tests/test_raft.c:3188`) is kept.
+
+The offered-image unit is now in `make test` and both sanitizer lists (counts 186/179), with a fourth arm: offered twice
+with the KV sync failing: no success answer, no record, one line, 0 rows gone.
+
+fcstor009 at `e0cd60f61c05`, `/data1/07/k485-callback/`:
+
+| check | result |
+|---|---|
+| both cut units, `test_raft`, `test_raft_store`, three runs | PASS 12/12 |
+| mutant: the cut does not call the barrier | cut unit FAIL (100 rows gone in each of four arms); offered unit PASS |
+| mutant: the cut ignores its result | cut unit FAIL (100 gone, sync failing with the freeze refused); offered unit PASS |
+| mutant: the offered path does not call it | offered unit FAIL (100 gone under the hold and with the sync failing); cut unit PASS |
+| mutant: the offered path ignores its result | offered unit FAIL (100 gone with the sync failing); cut unit PASS |
+| 224 `tests/test_*.py` that read `raft_host.c` or `raft.c` and start no daemon | 223 pass; `test_k389_held_slice.py` NOTRUN (needs the fault build) |
+| ASan 28 entries, TSan 17 (those reading either file, and the raft units) | PASS 28/28, 17/17 |
+
+**NOTRUN:** `make test` as a whole, any daemon or mounted test of this form, the fault-build units, the simulator.
+
 ## The other find on the K354 page
 
 The restart-time `send_snap` path that does not converge is [K461](../k/K461.md) (open).
