@@ -13,8 +13,10 @@
 #include <assert.h>
 #include <errno.h>
 #include <pthread.h>
+#include <unistd.h>
 #include <sched.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -32,7 +34,10 @@ static uint32_t rd32be(const uint8_t *p){return (uint32_t)p[0]<<24|(uint32_t)p[1
 /* This thread's read budget, as the network scope reports it. */
 static __thread int budget_ms = 400;
 static __thread uint64_t scope;
-int efs_net_remaining_ms(int cap){return budget_ms < cap ? budget_ms : cap;}
+/* An asker the test holds: not clipped to the 400 ms cap, or one leaves while fill() is still counting it in
+ * (K408's cells below keep the cap). */
+#define HELD_MS 600000
+int efs_net_remaining_ms(int cap){return budget_ms < cap || budget_ms == HELD_MS ? budget_ms : cap;}
 uint64_t efs_net_deadline_ms(void){return scope;}
 void efs_net_set_deadline_ms(uint64_t v){scope=v;}
 static int host_remote_cmd(struct efs_raft_host *, uint8_t, const uint8_t *, uint32_t,
@@ -198,19 +203,29 @@ static unsigned queued(void)
     pthread_mutex_unlock(&q->mu);
     return n;
 }
-static void wait_queued(unsigned n){while(queued()!=n)sched_yield();}
+static void wait_queued(unsigned n)
+{
+    const time_t end = time(NULL) + 60;
+    while (queued() != n) {
+        if (time(NULL) > end) {
+            fprintf(stderr, "wait_queued: %u queued, wanted %u: an asker left\n", queued(), n);
+            abort();
+        }
+        sched_yield();
+    }
+}
 static void net_reset(void)
 {assert(!queued()&&!status_queues[0].out);sent=released=fail_request=short_count=alone=0;refuse_from=1000;}
 
 /* Two batches held out, n more questions queued behind them. */
 static void fill(struct asker *a, unsigned n, const uint8_t *marks)
 {
-    start(&a[0], M_OK, 10000);
+    start(&a[0], M_OK, HELD_MS);
     wait_sent(1);
-    start(&a[1], M_OK, 10000);
+    start(&a[1], M_OK, HELD_MS);
     wait_sent(2);
     for (unsigned i = 0; i < n; i++) {
-        start(&a[2 + i], marks ? marks[i] : M_OK, 10000);
+        start(&a[2 + i], marks ? marks[i] : M_OK, HELD_MS);
         wait_queued(i + 1);
     }
 }
@@ -300,9 +315,9 @@ static void member_cells(void)
     net_reset();
 
     /* A question that expires while queued leaves and refuses only itself. */
-    start(&a[0], M_OK, 10000);
+    start(&a[0], M_OK, HELD_MS);
     wait_sent(1);
-    start(&a[1], M_OK, 10000);
+    start(&a[1], M_OK, HELD_MS);
     wait_sent(2);
     start(&a[2], M_OK, 30);
     join(&a[2]);
@@ -313,11 +328,11 @@ static void member_cells(void)
     net_reset();
 
     /* One that expires while in flight leaves its place; the sender writes nothing to it. */
-    start(&a[0], M_OK, 10000);
+    start(&a[0], M_OK, HELD_MS);
     wait_sent(1);
-    start(&a[1], M_OK, 10000);
+    start(&a[1], M_OK, HELD_MS);
     wait_sent(2);
-    start(&a[2], M_OK, 10000); /* oldest queued: will send */
+    start(&a[2], M_OK, HELD_MS); /* oldest queued: will send */
     wait_queued(1);
     start(&a[3], M_OK, 300); /* rides in that batch */
     wait_queued(2);
