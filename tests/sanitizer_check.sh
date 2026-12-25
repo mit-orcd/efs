@@ -121,6 +121,7 @@ kv_manifest_order|tests/test_kv_manifest_order
 kv_fold_reopen|tests/test_kv_fold_reopen
 kv_reader_gate|tests/test_kv_reader_gate
 raft_store|tests/test_raft_store
+wal_failed_halt|tests/test_wal_failed_halt
 # Task EM: sequence binaries whose stores start KV compactor threads.
 meta_apply|tests/test_meta_apply
 append_transaction|tests/test_append_transaction
@@ -530,6 +531,7 @@ kv_snap_import|tests/test_kv_snap_import
 snap_import_host|tests/test_snap_import_host
 snap_import_pump|tests/test_snap_import_pump
 raft|tests/test_raft
+wal_failed_halt|tests/test_wal_failed_halt
 # Task EM: the other sequence binaries (EG case filter; raft, sim and txn
 # start no thread, so they are on this list only).
 raft_store|tests/test_raft_store
