@@ -42,7 +42,7 @@ client's waits were not measured).
 | --- | --- | --- | --- |
 | 1 | stays | 1 | |
 | 2 | rides in CREATE: the same apply takes the lease and the grant. D83's chosen option reads "grants cache rights in the create itself"; today it is the open step. Needs the inode in the parent's group (true in this run, not checked for split directories) | -1, and one round trip of `open()` | not decided against |
-| 3, 4, 6, 7 | **K345 B**: no mirror while the file has no lane in O; the first lane there makes it owed and waits for it before any publication | -4 for a never-written file; a written file keeps what its lanes need | **decided, do not reopen:** B is alpha 1.3 by the user's word; its design needs the user's word on D83 ([K345](k/K345.md), [commit path study](k345-commit-path-20261212.md)) |
+| 3, 4, 6, 7 | **K345 B**: no mirror while the file has no lane in O; the first lane there makes it owed and waits for it before any publication | -4 for a never-written file; a written file keeps what its lanes need | **decided, do not reopen:** B is alpha 1.3 by the user's word; its design needs the user's word on D83 ([K345](../k/K345.md), [commit path study](k345-commit-path-20261212.md)) |
 | 5 | inside the close commit: **taken out** by the user (D83 addendum 2), after another mount's `stat()` returned `EIO`. Dropping the give-back altogether: not decided, needs the user's word with its prices (D92 has since made a fence alone release a dead mount's rights). Batched over many files: see 8 | | |
 | 8 | after the reply already. New, not decided: one entry releasing many files of a session (8, and 5 with it), sent when a few are queued or after a short delay | 2 per file becomes 2 per batch | open |
 
