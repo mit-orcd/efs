@@ -120,7 +120,7 @@ make -j16 all $bins > "$TMPDIR/mounted-build.log" 2>&1 || { echo "build failed: 
 out=$(mktemp -d "$TMPDIR/mounted-XXXXXX"); n=0; bad=0
 # Entries that need the fault hooks in efs-fuse itself run from a second build of this tree. MOUNTED_ONLY=regex picks.
 export F="$out/faults-tree"
-mkdir "$F" && cp -a . "$F" && make -C "$F" -s clean && make -C "$F" -j16 EFS_FAULTS=1 all > "$out/faults-build.log" 2>&1 \
+mkdir "$F" && cp -a . "$F" && make -C "$F" -s clean && make -C "$F" -j16 fault-gate-bins > "$out/faults-build.log" 2>&1 \
     || { echo "fault build failed: $out/faults-build.log" >&2; exit 1; }
 while IFS= read -r cmd; do
     n=$((n + 1))
