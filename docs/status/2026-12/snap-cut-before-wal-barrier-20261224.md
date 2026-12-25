@@ -110,19 +110,24 @@ pump's order is called by hand; the flusher's barriers are held during the windo
 repeated; power loss is the durable-content copy; no real `efsd` start.
 
 **(g) Who reaches `apply_committed()`**, with `h->mu`. Public entries of `raft.c` that reach it, by a call graph of the
-file: `tick`, `propose`, `change`, `read_begin`, `recv`, `recv_batch`, `durable`, `snap_imported`.
+file (by name; callbacks are not followed): `tick`, `propose`, `change`, `read_begin`, `recv`, `recv_batch`, `durable`,
+`snap_imported`. Callers searched in all of `src/`; `src/sim/` is the simulator, not `efsd`.
 
 | entry | caller in `raft_host.c` (or `read_proof.c`) | `h->mu` |
 |---|---|---|
 | `efs_raft_tick` | `host_pump` 10641 | 10551 to 10710 |
-| `efs_raft_recv_batch` | `drain_inbox`, from `host_pump` 10603 | the same |
+| `efs_raft_recv_batch` | 9447 `drain_inbox`, from `host_pump` 10603 | the same, but see below |
 | `efs_raft_snap_imported` | 5186, `host_snap_import_pump`, from `host_pump` 10604 | the same |
 | `efs_raft_durable` | `host_durable_synced`, from `host_pump` 10663 | the same |
-| `efs_raft_durable` | `host_mark_durable_covered`, from the propose path 7322 | taken 7302 |
-| `efs_raft_propose` | 7286 | taken 7152, retaken 7184 |
+| `efs_raft_durable` | `host_mark_durable_covered`, from the propose path 7322 | held from the propose path's lock below |
+| `efs_raft_propose` | 7286 | taken 7152, retaken 7184 (a fault build also retakes at 7302) |
 | `efs_raft_change` | 11046 (`host_cfg`), 17571 (voter reconcile) | 11038 and 17564 |
 | `efs_raft_read_begin` | `read_proof_begin`: 34314; `host_read_start_requested`: 6851, 9352, 10569, 10614, 10684, 16842 | 34308; trylock 6849, 16811; held at 9352 (`host_receive_persist`); the pump's |
-| `efs_raft_recv` | no caller in `src/` | |
+| `efs_raft_recv` | `src/sim/` only | |
+
+One place leaves `h->mu` inside `drain_inbox`: `host_receive_persist` unlocks around the store call of a received batch.
+It cannot fall between 5241 and 5250: it runs on the pump thread inside the receive, which is over before the pump
+reaches `host_maybe_snapshot`, and `efs_raft_snapshot` itself answers `BUSY` while `recv_persisting` is set.
 
 **(h) Rows are in the WAL before `last_applied` moves.** `apply_committed` calls `r->apply` (`raft.c:682`) and sets
 `last_applied` only after it returns OK (689). `host_apply` ends its scope with `efs_kv_lsm_apply_end` (4503), which
@@ -145,9 +150,15 @@ else one more round (up to two `fdatasync`s). Neither barrier takes `h->mu` and 
 - **The sync's length on the pump, measured once under load on a physical member.**
 - A ruling on `raft.c:2365`.
 
+- **The new log line shown printing on a mounted run.** It prints only when the KV WAL's sync fails: one member with an
+  `fdatasync` failure injected on its WAL at a cut.
+- **A fresh-tree pooled run for the new test binary**, with the whole `make test`.
+
 **1.0.2, not here:** a start whose KV cursor lies below `snap_idx` should refuse to serve and ask for an image, instead
 of the silent raise. That needs the import to write its cursor, durably, before the snapshot record; today it writes
-none, and the refusal alone would stop a healthy member restarted after an install.
+none, and the refusal alone would stop a healthy member restarted after an install. **A second healthy case:**
+`apply_committed` calls `r->apply` only for non-config entries with `clen > 0` (`raft.c:682`), so a cut that lands on a
+no-op or config entry leaves the cursor below `snap_idx` too (a cut asked for right after a join can).
 
 ## Checks
 
@@ -157,15 +168,38 @@ fcstor009, mount-free, no daemon; `/data1/07/k485-snapsync3/`.
 |---|---|
 | unit, five runs | PASS 5/5 |
 | the same with the sync and its failure branch removed, one run | FAIL: 100 of 100 gone in the pump's order, with the freeze refused, and with the sync failing |
-| the 222 `tests/test_*.py` that read `raft_host.c` and start no daemon | 221 pass; `test_k389_held_slice.py` exits 2 here and on `053dd76e95bb` |
+| the 222 `tests/test_*.py` that read `raft_host.c` and start no daemon | 221 pass; `test_k389_held_slice.py` exits 2 here and on `053dd76e95bb` (it needs the fault-build `libefs.a`) |
 | ASan, the 26 entries of its list that read or include `raft_host.c` | PASS 26/26 |
 | TSan, the 15 of its list | PASS 15/15 |
 
-The sanitizer command, on x86, from the tree with `TMPDIR` and `EFS_STORE_ROOT` on the data disk, the names being that
-mode's entries whose harness reads `raft_host.c`:
+**The selection.** Units: every `tests/test_*.py` with `raft_host.c` or a `csrc.…('raft_host'` read in its text, unless
+it starts a daemon or a mount. Of the 256 test files that say `raft_host`: these 222; 3 unit binaries of the entries
+below; 6 daemon, mount or recipe tests (below); 5 that only declare a stand-in struct or read `read_proof`; 8 that only
+name it; 12 other C tests that do not compile `raft_host.c` into their text. `tests/test_make_test_recipe.py` (it
+starts nothing) was run by itself: PASS, 956 Python tests and 117 unit binaries in the recipe, budgets within both
+totals; `make -n test` builds and runs the new binary.
+
+The sanitizer command, on x86, from the tree with `TMPDIR` and `EFS_STORE_ROOT` on the data disk:
 
 ```bash
-EFS_SAN_LOGDIR=$PWD/../san-tsan EFS_SAN_ONLY='snap_cut_unsynced snap_import_host snap_import_pump' bash tests/sanitizer_check.sh tsan
+EFS_SAN_LOGDIR=$PWD/../san-tsan EFS_SAN_ONLY="<names below>" bash tests/sanitizer_check.sh tsan
+```
+
+ASan (26):
+
+```text
+k383_recovery_forward deferred_close_route readindex_pair raft_ack_window host_outbox append_cohort
+applied_interval checkpoint_worker cursor_checkpoint host_inbox k211_turn session_combined_group report_resolve
+put_ticket_batch storage_fence_members k165_report_wait k171_fixture_barrier k379_trunc_unhosted k_trunc_pick
+k381_stage_hint_unhosted snap_import_host snap_cut_unsynced snap_import_pump raft append_transaction k190_cut
+```
+
+TSan (15):
+
+```text
+k383_recovery_forward deferred_close_route append_transaction k379_trunc_unhosted k_trunc_pick
+k381_stage_hint_unhosted apply_ring k165_report_wait k171_fixture_barrier put_ticket_batch storage_fence_members
+k211_turn snap_import_host snap_cut_unsynced snap_import_pump
 ```
 
 Sanitizer counts 184/177 to 185/178. **NOTRUN:** `make test` as a whole, the member cells (frozen, stalled, killed),
