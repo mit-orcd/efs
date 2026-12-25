@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pattern-init gate (K561's class, 1.0.2): the units built with -ftrivial-auto-var-init=pattern.
 
-A stack variable nobody set is 0xAAAA... instead of a lucky zero, so a pointer in it faults. Builds libefs.a and the
+A stack variable nobody set is 0xFEFE... (gcc; 0xAAAA... clang) instead of a lucky zero, so a pointer in it faults. Builds libefs.a and the
 unit binaries with the flag (gcc 14 by path, EFS_PI_GCC14) and runs every test command of `make -n test`.
 
 No daemon and no mount, on any host: efsd, efs-fuse and efs-mgmt are never built. A stand-in takes each one's place and
@@ -16,6 +16,13 @@ Exit 0 only with no FAIL, the library built, no mount seen and at least one PASS
 Run it from a fresh `git archive` tree with deps/ in place, TMPDIR and EFS_STORE_ROOT on the data volume:
     python3 tests/pattern_init_gate.py [--jobs N] [--timeout S] [--out DIR] [--no-pattern] [-k REGEX]
 --no-pattern is the control run, -k selects commands.
+
+What shows that the flag, and not a test, catches K561's class (2026-12-24, devel 053dd76e95bb): in a scratch copy,
+put `struct pull_absent ab; ab.bits = absent; ab.base = start_ci; ab.end = end_ci;` back into
+efs_client_pull_chunks_range_absent (src/client/ops.c, undoing 9460477bfa) and replace `fill_stack();` in
+tests/test_stale_pull_order.py's merge_base() by `(void)fill_stack;` (the reproducer fills the stack itself, so with it
+the test is red without the flag too). Then `-k test_stale_pull_order` is FAIL, and with --no-pattern PASS.
+Not covered: the test-long and test-slow commands.
 """
 import argparse
 import concurrent.futures
@@ -91,9 +98,13 @@ def run_one(index, command, env, out, timeout):
     started = sorted(set(re.findall(r'^DAEMON (\S+)', notes, re.M)))
     if started:
         return 'NOTRUN', 'starts ' + ' '.join(started)
+    said = re.findall(r'^.*NOTRUN.*$', text, re.M)
+    if said and rc in (0, 77):
+        return 'NOTRUN', 'says ' + said[-1][:160]
     # The last compiler call: a harness may first try a link that is meant to fail.
     if re.findall(r'^CC (\d+)', notes, re.M)[-1:] not in ([], ['0']):
-        error = next((l for l in text.splitlines() if 'error' in l), text.strip().rsplit('\n', 1)[-1])
+        errors = [l for l in text.splitlines() if re.search(r'error:|undefined reference|cannot find', l)]
+        error = next((l for l in errors if 'collect2' not in l), text.strip().rsplit('\n', 1)[-1])
         return 'NOTRUN', 'cannot build: ' + error[:160]
     last = text.strip().splitlines()[-1][:160] if text.strip() else ''
     if rc in (0, 77):
