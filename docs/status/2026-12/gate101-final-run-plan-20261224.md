@@ -722,6 +722,21 @@ Part 5 is the one part known to cut a Raft log at the shipped window of 512 MiB:
 Note I is closed: only part 1 runs `test_k498_init_once`, and both of its rows have the directory and the store on one file
 system.
 
+## After the green run: the tag and main (PROPOSED; Mike decides, nothing here is ordered)
+
+`H` is the gated commit, `T` the tagged one. The notes at `H` still say DRAFT and carry **[NOT RUN]** marks that only this run can clear.
+
+1. One docs-only commit `T` on `H`: every [NOT RUN] mark is cleared from the run's own RESULT lines, with their run ids. A
+   part that used 10a's one repeat, or an ALLOWED line, is written as that. The notes say "gated at `H`, tagged at `T`, `T`
+   differs from `H` in documents only" and how to check it.
+2. Checks: `git diff --name-only H..T` lists only files under `docs/`; `make docs-check` and `scripts/check_k_register.py`
+   pass at `T`.
+3. Annotated tag `v1.0.1-alpha` on `T`. A build embeds its commit and `git describe` (`Makefile`, `EFS_GIT_ID`), so a
+   build from the tag reports `T`, the gate's binaries reported `H`; the notes say so.
+4. Mike pushes `devel` up to `T`, and the tag.
+5. `main`: after `git merge-base --is-ancestor origin/main T`, Mike pushes `T` by its sha to `refs/heads/main`; no local
+   `main`; then `git ls-remote` shows `main` and the tag's commit equal. Later work goes to `devel` only.
+
 ## Notes
 
 - **A.** `k106_accept_starved` (parts 2 and 3): a red counts as known only when the judge names its K538 end; any other
