@@ -274,6 +274,7 @@ struct host_group {
     uint64_t applied_saved;
     uint64_t applied_saved_us; /* checkpoint owner: last recovery-prefix save */
     uint64_t cursor_durable;   /* atomic: validated KV cursor after a successful barrier */
+    uint8_t cut_sync_failed;   /* host_maybe_snapshot has said it; pump, h->mu */
     int applied_fd;            /* checkpoint owner: applied.<g>, held open; -1 */
     /* Snapshot file for this group. The pump pins a view and the GC
      * thread writes snap-<group>-<incl>.kvx. part_* is the follower's
@@ -5236,9 +5237,16 @@ static int host_maybe_snapshot(struct efs_raft_host *h, int gi)
      * open still records the snap point; the file follows on the GC thread. */
     uint64_t started = now_us_();
     /* save_snap makes the cut durable at once, and the pump holds the KV WAL's fsync here: what the cut covers is
-     * synced first (raft_disk.h). A failed WAL stays failed, and the pump's release logs it. */
+     * synced first (raft_disk.h). A failed WAL stays failed, so the line is said once. */
     int rc = efs_kv_lsm_sync_now(h->kv);
-    if (rc != EFS_OK) return rc;
+    if (rc != EFS_OK) {
+        if (!h->g[gi].cut_sync_failed)
+            efs_telemetry_log(0, "raft-snap: kv wal sync failed, log not cut group=%u rc=%d\n",
+                    h->g[gi].group, rc);
+        h->g[gi].cut_sync_failed = 1;
+        return rc;
+    }
+    h->g[gi].cut_sync_failed = 0;
     rc = efs_raft_snapshot(h->g[gi].r);
     uint64_t elapsed = now_us_() - started;
     if (elapsed > 20000)

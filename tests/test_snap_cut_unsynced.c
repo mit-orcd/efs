@@ -1,12 +1,20 @@
 /* A log cut while the KV WAL's barrier is still owed: host_maybe_snapshot() runs under the pump's KV WAL hold and
  * cuts at last_applied. Power loss between the durable SNAP record and the pump's release must not lose applied rows.
  *
- * Real raft_host.c (compiled in, for host_maybe_snapshot, host_snap_open, host_kv_cursor, load_applied), real
- * raft_disk, real LSM store, one voter. The power loss is a copy of the directory in which every file holds only what
- * an fsync/fdatasync had made durable (names are assumed durable). The flusher thread's barriers are held during the
- * window: a flush that has not finished yet. The attach lines that restore the applied index are repeated here.
- * Controls: the same loss with no cut, and with the cut after the barrier. Last arm: the KV WAL's fdatasync fails
- * at the cut, so no SNAP record may be written and the rows come back from the log. */
+ * Real: raft_host.c compiled in (host_maybe_snapshot, host_snap_open, host_kv_cursor, load_applied), raft.c, raft_disk,
+ * the LSM store in EFS_KV_LSM_SYNC, one voter.
+ * Stands in for:
+ *   scenario()'s hold / propose / cut / release  the pump's cycle, host_pump: efs_kv_lsm_sync_hold, drain_inbox,
+ *                                                host_maybe_snapshot, efs_kv_lsm_sync_release
+ *   row_apply()      host_apply's scope: efs_kv_lsm_apply_begin, puts, efs_kv_lsm_apply_end with host_kv_cursor
+ *   start()          attach_group's efs_raft_cfg (cfg.apply, snap_open, snap_read, snap_close)
+ *   the two lines after the restart  attach_group: load_applied, efs_raft_restore_applied
+ *   the log-bytes wrap   efs_raft_log_new_bytes as host_maybe_snapshot reads it: the 512 MiB window is full
+ *   the power loss   a copy of the directory in which every file holds only what an fsync/fdatasync had made
+ *                    durable (names are taken as durable); the flusher's barriers are held during the window
+ * No efsd is started. Controls: the same loss with no cut, and with the cut after the barrier. Arms: the freeze in
+ * host_snap_open refused (BUSY, a flush already running); the KV WAL's fdatasync failing at the cut, so no SNAP
+ * record may be written, one line is logged over two cycles and the rows come back from the log. */
 #include "../src/server/raft_host.c"
 #include "efs/kv_lsm.h"
 #include "test_tmpdir.h"
@@ -134,7 +142,7 @@ static int no_send(void *net, const struct efs_raft_msg *m) { (void)net; (void)m
 static struct efs_raft_disk *start(struct efs_raft_host *h, const char *root)
 {
     char kvdir[EFS_MAX_PATH + 32], logdir[EFS_MAX_PATH + 32];
-    struct efs_kv_lsm_cfg kc = {0};
+    struct efs_kv_lsm_cfg kc = {.sync_mode = EFS_KV_LSM_SYNC};
     struct efs_raft_cfg cfg = {0};
 
     snprintf(kvdir, sizeof(kvdir), "%s/kv", root);
@@ -143,6 +151,7 @@ static struct efs_raft_disk *start(struct efs_raft_host *h, const char *root)
     memset(h, 0, sizeof(*h));
     MUST(pthread_mutex_init(&h->snap_mu, NULL) == 0);
     snprintf(h->mdraft, sizeof(h->mdraft), "%s", logdir);
+    MUST(kc.sync_mode == EFS_KV_LSM_SYNC); /* with NOSYNC efs_kv_lsm_sync_now syncs nothing */
     MUST((h->kv = efs_kv_lsm_open(kvdir, &kc)) != NULL);
     struct efs_raft_disk *d = efs_raft_disk_open(logdir, EFS_RAFT_DISK_SYNC);
     MUST(d != NULL);
@@ -187,9 +196,31 @@ static void lead(struct efs_raft *r)
     MUST(efs_raft_role(r) == EFS_RAFT_LEADER);
 }
 
-/* cut: 0 none, 1 inside the hold (the pump's order), 2 after the release, 3 inside the hold with the KV sync failing.
- * Returns rows missing after the loss. */
-static unsigned scenario(int cut)
+/* Two pump cycles' cut with the KV sync failing: returns how many lines it logged. */
+static unsigned cut_twice_logged(struct efs_raft_host *h, int *rc)
+{
+    char path[EFS_MAX_PATH + 16], line[256];
+    unsigned said = 0;
+    snprintf(path, sizeof(path), "%s/cut.err", base);
+    int err = dup(2), out = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    MUST(err >= 0 && out >= 0 && dup2(out, 2) == 2);
+    rc[0] = host_maybe_snapshot(h, 0);
+    rc[1] = host_maybe_snapshot(h, 0);
+    MUST(dup2(err, 2) == 2);
+    close(err);
+    close(out);
+    FILE *f = fopen(path, "r");
+    MUST(f != NULL);
+    while (fgets(line, sizeof(line), f))
+        if (strstr(line, "kv wal sync failed, log not cut"))
+            said++;
+    fclose(f);
+    return said;
+}
+
+/* cut: 0 none, 1 inside the hold (the pump's order), 2 after the release, 3 inside the hold with the KV sync failing,
+ * 4 inside the hold with the freeze refused. Returns rows missing after the loss; *bad counts broken expectations. */
+static unsigned scenario(int cut, unsigned *bad)
 {
     static struct efs_raft_host h; /* large */
     uint64_t idx = 0, applied = 0;
@@ -205,18 +236,27 @@ static unsigned scenario(int cut)
 
     set_armed(1);
     MUST(efs_kv_lsm_sync_hold(h.kv) == EFS_OK);
-    for (uint32_t i = 1; i <= ROWS; i++)
+    for (uint32_t i = 1; i <= ROWS; i++) {
         MUST(efs_raft_propose(h.g[0].r, (const uint8_t *)&i, 4, &idx) == EFS_OK);
+        if (cut == 4 && i == ROWS / 2) /* half frozen, its flush held in the flusher's barrier */
+            MUST(efs_kv_lsm_flush_nowait(h.kv) == EFS_OK);
+    }
+    if (cut == 4)
+        MUST(efs_kv_lsm_flush_nowait(h.kv) == EFS_ERR_BUSY); /* what host_snap_open will get */
     MUST(efs_raft_tick(h.g[0].r) == EFS_OK);
     MUST(efs_raft_applied(h.g[0].r) == idx);
     if (cut == 2)
         MUST(efs_kv_lsm_sync_release(h.kv) == EFS_OK);
     if (cut == 3) {
+        int rc[2];
         window_full = 1;
         set_fail(1);
-        MUST(host_maybe_snapshot(&h, 0) == EFS_ERR_IO);
+        unsigned said = cut_twice_logged(&h, rc);
         window_full = 0;
-        MUST(efs_raft_snap_index(h.g[0].r) == 0);
+        printf("cut=3: cut returned %d then %d, snap=%llu, lines logged=%u\n", rc[0], rc[1],
+               (unsigned long long)efs_raft_snap_index(h.g[0].r), said);
+        if (rc[0] != EFS_ERR_IO || rc[1] != EFS_ERR_IO || efs_raft_snap_index(h.g[0].r) != 0 || said != 1)
+            (*bad)++;
     } else if (cut) {
         window_full = 1;
         MUST(host_maybe_snapshot(&h, 0) == EFS_OK);
@@ -235,7 +275,8 @@ static unsigned scenario(int cut)
 
     d = start(&h, lost);
     uint64_t snap = efs_raft_snap_index(h.g[0].r);
-    MUST(cut != 3 || snap == 0); /* no SNAP record reached the disk */
+    if (cut == 3 && snap != 0) /* a SNAP record reached the disk */
+        (*bad)++;
     MUST(load_applied(&h, 0, &applied) == EFS_OK); /* as attach_group does */
     uint64_t cursor = applied;
     if (applied > 0)
@@ -261,14 +302,15 @@ int main(void)
     main_thread = pthread_self();
     efs_test_path(base, sizeof(base), "snapcut-XXXXXX");
     MUST(efs_test_mkdtemp(base) != NULL);
-    unsigned none = scenario(0), after = scenario(2), inside = scenario(1);
+    unsigned bad = 0;
+    unsigned none = scenario(0, &bad), after = scenario(2, &bad);
     MUST(none == 0 && after == 0); /* the loss model and the log replay are sound */
-    if (inside) {
-        printf("FAIL: the cut outran the KV WAL: %u applied rows are gone and nothing reports it (files under %s)\n",
-               inside, base);
+    unsigned inside = scenario(1, &bad), busy = scenario(4, &bad), failed = scenario(3, &bad);
+    if (inside || busy || failed || bad) {
+        printf("FAIL: applied rows gone with nothing reporting it: pump order %u, freeze refused %u, sync failing %u;"
+               " %u broken expectations (files under %s)\n", inside, busy, failed, bad, base);
         return 1;
     }
-    MUST(scenario(3) == 0);
     printf("PASS\n");
     return 0;
 }
