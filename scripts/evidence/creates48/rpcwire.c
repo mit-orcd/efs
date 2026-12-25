@@ -1,5 +1,5 @@
 /* rpcwire.so - LD_PRELOAD client-side RPC wire logger for EFS #649 follow-up 3.
- * Copied unchanged from grok-4's S1 run (board thread 649), built: cc -O2 -shared -fPIC rpcwire.c -o rpcwire.so -ldl -libverbs
+ * From grok-4's S1 run (board thread 649); this run buffers the log and reads receive buffers safely. Built: cc -O2 -shared -fPIC rpcwire.c -o rpcwire.so -ldl -libverbs
  *
  * Loaded into efs-fuse (the mount client). Logs every EFS frame the client
  * sends to a member and every frame it receives, with CLOCK_MONOTONIC ns
@@ -51,6 +51,17 @@ static pthread_mutex_t logmu = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t now_ns(void){ struct timespec t; clock_gettime(CLOCK_MONOTONIC,&t); return (uint64_t)t.tv_sec*1000000000ull+t.tv_nsec; }
 static pid_t tid(void){ return (pid_t)syscall(SYS_gettid); }
 static ssize_t (*real_write)(int,const void*,size_t);
+static char logbuf[4u<<20]; static size_t logn;
+static void flush_locked(void){
+    if (!real_write) real_write = dlsym(RTLD_NEXT,"write");
+    if (logfd >= 0 && logn){ ssize_t w = real_write(logfd,logbuf,logn); (void)w; }
+    logn=0;
+}
+/* a posted buffer may be unmapped by the time its completion is read (seen: SIGSEGV under 48 ranks) */
+static int peek(void *to, uintptr_t from, size_t n){
+    struct iovec l={to,n}, r={(void*)from,n};
+    return process_vm_readv(getpid(),&l,1,&r,1,0)==(ssize_t)n;
+}
 static void logline(const char *fmt, ...){
     if (logfd == -2) {
         const char *p = getenv("RPCWIRE_LOG");
@@ -62,10 +73,12 @@ static void logline(const char *fmt, ...){
     char buf[1024]; va_list ap; va_start(ap,fmt); int n=vsnprintf(buf,sizeof buf,fmt,ap); va_end(ap);
     if (n<=0) return; if (n>(int)sizeof buf) n=sizeof buf;
     pthread_mutex_lock(&logmu);
-    if (!real_write) real_write = dlsym(RTLD_NEXT,"write");
-    ssize_t w = real_write(logfd,buf,(size_t)n); (void)w;
+    if (logn + (size_t)n > sizeof logbuf) flush_locked();
+    memcpy(logbuf+logn,buf,(size_t)n); logn+=(size_t)n;
+    static uint64_t last; uint64_t t=now_ns(); if (t-last > 1000000000ull){ flush_locked(); last=t; } /* an _exit() loses at most 1 s */
     pthread_mutex_unlock(&logmu);
 }
+__attribute__((destructor)) static void logend(void){ pthread_mutex_lock(&logmu); flush_locked(); pthread_mutex_unlock(&logmu); }
 
 /* pending LOOKUP/CREATE sends per connection, to name their replies (which carry the inode) */
 typedef struct pend_s { char chan[8]; unsigned long long conn; int type; char name[520]; struct pend_s *next; } pend_t;
@@ -305,7 +318,8 @@ static int my_poll_cq(void *cq, int n, struct ibv_wc_ *wc){
     int k=real_poll_cq(cq,n,wc); uint64_t ns=now_ns();
     for (int i=0;i<k;i++){
         if (wc[i].status==0 && (wc[i].opcode & WC_RECV_BIT)){ uintptr_t a=rmap_get(wc[i].wr_id, wc[i].qp_num);
-            if(a) rdma_recv_frame_(ns, wc[i].qp_num, (const uint8_t*)a, wc[i].byte_len); }
+            uint8_t tmp[32+5+8192]; uint32_t len = wc[i].byte_len < sizeof tmp ? wc[i].byte_len : sizeof tmp;
+            if(a && peek(tmp,a,len)) rdma_recv_frame_(ns, wc[i].qp_num, tmp, len); }
     }
     return k;
 }
