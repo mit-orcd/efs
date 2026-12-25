@@ -142,13 +142,14 @@ def main():
     commands = [c for c in commands if re.search(args.k, c)]
     bins = make('-s', '--eval=pi-bins: ; @echo $(TEST_BINS) $(TEST_SPECIAL_BINS)', 'pi-bins').stdout.split()
     bins = [b for b in bins if b not in DAEMONS]
-    if not commands or not bins:
-        print('pattern-init gate: make names no test command or no unit binary')
+    library = make('-s', '--eval=pi-lib: ; @echo $(LIB)', 'pi-lib').stdout.strip()  # its name is make's (K416)
+    if not commands or not bins or not library:
+        print('pattern-init gate: make names no test command, no unit binary or no library')
         return 2
-    lib = make('-j%d' % args.jobs, 'CC=' + str(out / 'shim/cc'), 'libefs.a')
+    lib = make('-j%d' % args.jobs, 'CC=' + str(out / 'shim/cc'), library)
     (out / 'build.log').write_text(lib.stdout + lib.stderr)
     if lib.returncode:
-        print('pattern-init gate: FAIL, libefs.a does not build (%s)' % (out / 'build.log'))
+        print('pattern-init gate: FAIL, %s does not build (%s)' % (library, out / 'build.log'))
         return 1
     bins = sorted(set(bins).union(*(re.findall(r'\./(tests/[\w/]+)', c) for c in commands)))
     units = make('-k', '-j%d' % args.jobs, 'CC=' + str(out / 'shim/cc'), *bins, 'decoder-bins', 'efs-kv-bench')
