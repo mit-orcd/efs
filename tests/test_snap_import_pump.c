@@ -17,6 +17,8 @@ static int imported_rc = EFS_OK;
 static struct efs_raft_host *obs_h;
 static int mark_at_sync1, mark_at_step1, mark_at_imported;
 static int mark_present_h(struct efs_raft_host *h, int gi);
+static uint64_t stub_applied;
+#define fixture_make(f) (stub_applied = 0, fixture_make(f)) /* a fresh member has applied nothing */
 int __wrap_efs_raft_snap_imported(struct efs_raft *r, uint64_t incl, uint64_t term)
 {
     (void)r;
@@ -25,6 +27,8 @@ int __wrap_efs_raft_snap_imported(struct efs_raft *r, uint64_t incl, uint64_t te
     imported_calls++;
     imported_incl = incl;
     imported_term = term;
+    if (imported_rc == EFS_OK && stub_applied < incl)
+        stub_applied = incl; /* the core's install moves applied to the image */
     return imported_rc;
 }
 
@@ -71,7 +75,7 @@ static int mark_present(struct fixture *f, int gi)
 
 /* K113 round 3: the Raft core's position and role, and the core's record of
  * the dropped image. */
-static uint64_t stub_applied, stub_snap_index;
+static uint64_t stub_snap_index;
 static int stub_role = EFS_RAFT_FOLLOWER;
 static int drop_calls;
 static int stub_resync_pending;
@@ -554,6 +558,7 @@ static void test_durable_mark(void)
         CHECK(snap_import_mark_clear(f.h, g) == EFS_OK && !g->import_dirty, "reset");
     }
     /* restart with the mark in the store: dirty, one resync, a new image repairs it */
+    stub_resync_pending = 1; /* the image below is a resync's: the fake core does not record the request */
     {
         uint8_t key[7], one = 1;
 
@@ -570,6 +575,7 @@ static void test_durable_mark(void)
     pump_until_installed(&f, 64);
     CHECK(imported_calls == 1 && !mark_present(&f, 0) && !g->import_dirty &&
           host_apply(g, 1, 1, NULL, 0) == EFS_OK, "the completed import clears mark and flag");
+    stub_resync_pending = 0;
     close(f.h->pump_efd);
     fixture_free(&f);
 }
@@ -624,6 +630,8 @@ static void test_settle_rewinds_cursor(uint64_t cursor, uint64_t applied, uint64
     host_kv_cursor(0, cursor, key, v);
     CHECK(efs_kv_put(f.h->kv, key, sizeof(key), v, sizeof(v)) == EFS_OK, "cursor planted");
     CHECK(drive(&f, 8) == EFS_OK, "the retry path completes the import");
+    if (cursor > applied) /* the import wrote its own cursor: this is a job dispatched before it, writing late */
+        CHECK(efs_kv_put(f.h->kv, key, sizeof(key), v, sizeof(v)) == EFS_OK, "late cursor");
     stub_snap_index = INCL;
     stub_applied = applied;
     host_snap_import_pump(f.h);
@@ -646,9 +654,10 @@ static void test_settle_rewind_failure_keeps_mark(void)
     g = &f.h->g[0];
     g->r = (struct efs_raft *)&f;
     f.h->pump_efd = -1;
+    CHECK(drive(&f, 8) == EFS_OK, "the retry path completes the import");
+    /* the import wrote its own cursor: this is a job dispatched before it, writing late */
     host_kv_cursor(0, INCL + 5, key, v);
     CHECK(efs_kv_put(f.h->kv, key, sizeof(key), v, sizeof(v)) == EFS_OK, "cursor planted");
-    CHECK(drive(&f, 8) == EFS_OK, "the retry path completes the import");
     stub_snap_index = INCL;
     stub_applied = INCL;
     resync_calls = 0;
@@ -1389,7 +1398,7 @@ int main(void)
     test_retry_completion_settles(INCL, 1);
     test_retry_completion_settles(INCL - 1, 0);
     test_settle_rewinds_cursor(INCL + 5, INCL, INCL);
-    test_settle_rewinds_cursor(INCL - 3, INCL, INCL - 3);
+    test_settle_rewinds_cursor(INCL - 3, INCL, INCL); /* the import itself raises an older cursor to the image */
     test_settle_rewind_failure_keeps_mark();
     test_settle_rewinds_applied_file(1);
     test_settle_rewinds_applied_file(0);

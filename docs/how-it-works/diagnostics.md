@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 161 diagnostic keys in 408 (key, function) rows, 38 error codes; 502 `fprintf(stderr` calls carry no key and are not listed.
+Found: 161 diagnostic keys in 410 (key, function) rows, 38 error codes; 502 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -379,7 +379,9 @@ Found: 161 diagnostic keys in 408 (key, function) rows, 38 error codes; 502 `fpr
 | `raft-log` | `src/raft/raft_log.c` | `rotate_run` | `raft/raft_log` |
 | `raft-session` | `src/mgmt/efs_mgmt.c` | `cmd_raft_session` | `mgmt/efs_mgmt` |
 | `raft-snap` | `src/raft/raft_disk.c` | `raft_group_snap` | `raft/raft_disk` |
+| `raft-snap` | `src/server/raft_host.c` | `host_cursor_behind` | `server/raft_host` |
 | `raft-snap` | `src/server/raft_host.c` | `host_maybe_snapshot` | `server/raft_host` |
+| `raft-snap` | `src/server/raft_host.c` | `host_snap_barrier` | `server/raft_host` |
 | `raft-snap` | `src/server/raft_host.c` | `host_snap_export_pass` | `server/raft_host` |
 | `raft-snap` | `src/server/raft_host.c` | `host_snap_import_pass` | `server/raft_host` |
 | `raft-snap` | `src/server/raft_host.c` | `host_snap_import_pump` | `server/raft_host` |

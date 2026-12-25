@@ -16,6 +16,7 @@ harness = r'''
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
+#define EFS_ERR_IO (-1)
 #define EFS_ERR_STORE (-38)
 #define efs_telemetry_log(level, ...) printf(__VA_ARGS__)
 struct host_group { int incompatible, damaged_row, halt_txn; unsigned group, damaged_key_len; void *host;
