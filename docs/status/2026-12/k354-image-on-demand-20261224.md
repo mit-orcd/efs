@@ -33,7 +33,7 @@ export (205 s at 2^27 files).
    the ask whatever its `ni`; today only `ni <= 1` does (`snap_want`). Today's direct path in `send_snap` ("no file:
    export at the applied index") **does not converge while writes flow**: the next call asks for the cut point again,
    then for the newer applied index, and starts another export instead of sending the finished one. It is reached only
-   after a restart, until the next 512 MiB.
+   after a restart, until the next 512 MiB. This is [K461](../k/K461.md), open.
 3. **Only a peer that answers may ask.** `send_snap` is also reached for a silent peer; without this a dead member
    causes export after export. The image is deleted when no asking peer is left (today the newest file of each group
    stays on disk for good).
@@ -52,11 +52,11 @@ bytes a second, it lands only if `R x T` stays inside that. The export alone is 
 (export about 1.8 h) it is under about 760 creates a second. With the pin it converges while `R x T` is under the image
 size; above that the member cannot be caught up and the leader must say so.
 
-**Seen on the way, not proven (needs a red unit).** `host_maybe_snapshot` runs while the pump holds the KV WAL's fsync
+**Seen on the way, since shown red** (branch `claude/snap-cut-unsynced`, its page). `host_maybe_snapshot` runs while the pump holds the KV WAL's fsync
 (`efs_kv_lsm_sync_hold`; released later in the same cycle), and it cuts at the applied index, not at `cursor_durable`.
 `efs_kv_lsm_flush_nowait` only freezes the memtable, or returns `BUSY` when it cannot, which `efs_raft_snapshot` takes
 as "export queued". If the log's SNAP record reaches disk before that WAL does and the host then loses power, the
-member restarts with applied raised past what its store holds. Not traced: when the SNAP record is synced.
+member restarts with applied raised past what its store holds.
 
 ## Bytes per 512 MiB of a group's commands, at 2^27 (134,217,728) files
 
