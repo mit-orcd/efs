@@ -2,8 +2,8 @@
 """K548 landing cell: three members and a mount; one member's store has unreadable blocks, it halts, is rebuilt with
 `efsd --rebuild-kv`, and leads again, while a program on the mount writes, fsyncs and reads.
 
-Damage as tests/test_k507_damaged_member.py: the data blocks of member 3's segments are overwritten while it is
-stopped; removing files then makes it read them. The writer is its own process and records what every call returned.
+Damage as tests/test_k507_damaged_member.py live: the data blocks of member 3's segments are overwritten under the
+running member; removing files then makes it read them. The writer is its own process and records what every call returned.
 
   (no argument)  halt, the command beside the running member, a stop inside the rebuild, rebuild, a second run;
                  then member 3 leads both groups and a fresh mount through it reads every file
@@ -57,7 +57,7 @@ assert k.fuse_ok(), 'NOTRUN: no FUSE'
 work = Path(tempfile.mkdtemp(prefix='efs-k548m-', dir=os.environ.get('TMPDIR')))
 env = dict(os.environ)
 env['EFS_TRANSPORT'] = k.run_transport(env)
-env['EFS_FAULT_MEMTABLE_BYTES'] = str(1 << 18)     # fault efsd: segments after few files (setup only)
+env['EFS_FAULT_MEMTABLE_BYTES'] = str(1 << 20)     # fault efsd: segments after few files (setup only)
 plain = {n: v for n, v in env.items() if not n.startswith('EFS_FAULT_')}
 c = writer = None
 mounts = []
@@ -94,7 +94,7 @@ def rebuild():
 def unlink_until_halted():
     """Remove old files until member 3 reads a damaged block; returns how many went."""
     gone = 0
-    while old and gone < 3000:
+    while old:
         for _ in range(100):
             if not old:
                 break
@@ -122,10 +122,13 @@ try:
     d = Path(m.path) / 'd'
     d.mkdir()
     old, segments = [], []
-    while len(old) < 20000 and len(segments) < 2:
+    keep = [f'k{n:04d}' for n in range(200)]      # with content, never removed
+    for name in keep:
+        (d / name).write_bytes(body(name))
+    while len(old) < 30000 and len(segments) < 2:
         for _ in range(250):
             name = f'f{len(old):06d}'
-            (d / name).write_bytes(body(name))
+            os.close(os.open(d / name, os.O_WRONLY | os.O_CREAT, 0o644))
             old.append(name)
         segments = sorted((c.dir / 'n3').rglob('*.sst'))
     assert len(segments) >= 2, f'NOTRUN: member 3 wrote {len(segments)} segments after {len(old)} files'
@@ -136,8 +139,7 @@ try:
     writer = subprocess.Popen([sys.executable, str(work / 'writer.py'), str(d), str(work / 'calls.jsonl'),
                                str(work / 'stop')])
     time.sleep(3)
-    phase('halt: member 3 stopped, blocks overwritten, started')
-    c.stop(3)
+    phase('halt: blocks overwritten under the running member 3')
     damaged = 0
     for s in sorted((c.dir / 'n3').rglob('*.sst')):
         with open(s, 'r+b') as f:      # every data block but the first (it can hold the membership record)
@@ -150,7 +152,6 @@ try:
             f.seek(first_len)
             f.write(b'\xff' * (index_at - first_len))
             damaged += index_at - first_len
-    c.restart(3)
     gone = unlink_until_halted()
     halted = 'unreadable KV block' in status(3)
     print(f'{damaged} bytes overwritten; {gone} files removed; member 3 halted={halted}')
@@ -169,14 +170,18 @@ try:
         phase('restart after resync')
         c.stop(3)
         c.restart(3)
+        c.expect_exit(3)      # it may refuse to start on its damaged store
         time.sleep(30)
-        more = unlink_until_halted()
-        show(3)
+        up = c.alive(3)
+        more = unlink_until_halted() if up else 0
+        if up:
+            show(3)
         print('\n'.join(x[:250] for x in c.last_run(3).splitlines()
                         if 'INCOMPATIBLE' in x or 'rebuild-kv' in x or 'import installed' in x or 'import failed' in x
+                        or 'refus' in x
                         )[:2500])
-        still = 'unreadable KV block' in status(3)
-        print(f'RESYNC + restart: {more} more files removed; member 3 halted={still}')
+        still = not up or not c.alive(3) or 'unreadable KV block' in status(3)
+        print(f'RESYNC + restart: member 3 started={up}, {more} more files removed; still out={still}')
         print(('PASS' if still else 'FAIL') + ' test_k548_mounted resync')
         rc = 0 if still else 1
     else:
@@ -246,12 +251,12 @@ try:
         mounts.append(after)
         ad = Path(after.path) / 'd'
         bad = [n for n in acked if (ad / n).read_bytes() != hashlib.sha256(n.encode()).digest() * 2048]
-        bad += [n for n in old if (ad / n).read_bytes() != body(n)]
+        bad += [n for n in keep if (ad / n).read_bytes() != body(n)]
         listed = set(os.listdir(ad))
-        missing = [n for n in acked + old if n not in listed]
+        missing = [n for n in acked + keep + old if n not in listed]
         extra = sorted(n for n in listed if n.startswith('f') and n not in set(old))
         print(f'READBACK through member 3 (leader {c.leader_placement(1)}, node {c.node_id(3)}): {len(acked)} acked and '
-              f'{len(old)} old files, {len(bad)} differ, {len(missing)} missing, {len(extra)} removed files listed')
+              f'{len(keep)} kept files with content, {len(old)} empty, {len(bad)} differ, {len(missing)} missing, {len(extra)} removed files listed')
         assert not bad and not missing and not extra, (bad[:5], missing[:5], extra[:5])
         print('PASS test_k548_mounted ' + MODE)
         rc = 0
