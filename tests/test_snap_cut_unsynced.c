@@ -81,6 +81,13 @@ static void set_armed(int on)
     pthread_mutex_unlock(&shim_mu);
 }
 
+static void set_fail(int on)
+{
+    pthread_mutex_lock(&shim_mu); /* a flusher's barrier may be reading it */
+    fail_kv = on;
+    pthread_mutex_unlock(&shim_mu);
+}
+
 static int walk_base(const char *p, const struct stat *st, int type, struct FTW *f)
 {
     (void)st; (void)f;
@@ -205,7 +212,8 @@ static unsigned scenario(int cut)
     if (cut == 2)
         MUST(efs_kv_lsm_sync_release(h.kv) == EFS_OK);
     if (cut == 3) {
-        window_full = fail_kv = 1;
+        window_full = 1;
+        set_fail(1);
         MUST(host_maybe_snapshot(&h, 0) == EFS_ERR_IO);
         window_full = 0;
         MUST(efs_raft_snap_index(h.g[0].r) == 0);
@@ -221,7 +229,7 @@ static unsigned scenario(int cut)
         MUST(efs_kv_lsm_sync_release(h.kv) == EFS_ERR_IO);
     else if (cut != 2)
         MUST(efs_kv_lsm_sync_release(h.kv) == EFS_OK);
-    fail_kv = 0;
+    set_fail(0);
     stop(&h, d);
     kept[0] = 0;
 
