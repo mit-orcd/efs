@@ -6,7 +6,8 @@ Production efs_client_conn_await_reply / node_exchange (src/client/node_cache.c)
 500 ms a session command on a second held connection is answered. Stubbed: the declaration (unanswered until its
 deadline), the connection object, send and recv. Operation deadline 12 s: one probe verdict falls inside it.
 Usage: test_k538_unnoted_reply.py unnoted|noted|silent
- unnoted  the answers go through rpc_mkfs_exchange only. Asserts the member is not marked down.
+ unnoted  the answers go through rpc_mkfs_exchange and the connection's release, as session_command_reply() does:
+          the shape of every await-recv-release caller. Asserts the member is not marked down.
  noted    control: the same, each answer also noted as the inode paths do. Not marked down.
  silent   control: no answers at all. Marked down."""
 from pathlib import Path
@@ -97,7 +98,7 @@ int efs_conn_recv_msg(struct efs_conn *c,uint8_t *t,void **p,uint32_t *n){(void)
 ''' + func(rpc, 'static int rpc_mkfs_exchange(') + r'''
 static volatile int stop;static struct efs_conn *second;static int noted,answered;
 static void *others(void *p){(void)p;while(!__atomic_load_n(&stop,__ATOMIC_ACQUIRE)){uint8_t t=0;void *r=NULL;uint32_t n=0;
-  if(!rpc_mkfs_exchange(3,second,(const uint8_t *)"x",1,&t,&r,&n))answered++;
+  if(!rpc_mkfs_exchange(3,second,(const uint8_t *)"x",1,&t,&r,&n)){answered++;efs_client_conn_release(3,second);}
   if(noted)efs_client_node_note_ok(3);
   usleep(500000);}
  return NULL;}
