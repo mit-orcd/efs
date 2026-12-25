@@ -1,6 +1,6 @@
 # The final 1.0.1 gate run (Dec 25, 2026)
 
-**Verdict: none yet.** Draft written while parts were still running (Dec 25, 04:38 EST). One part has failed:
+**Verdict: none yet.** Draft written while parts were still running (Dec 25, 04:45 EST). One part has failed:
 part 1 on fstor007. The first release head is `8bf5a1cf3fb3d401c8490465d66623904e9bb9c9`; every `RESULT` here is of a release
 run (`GATE_RELEASE`). Lines, hosts and holds: [the plan](gate101-final-run-plan-20261224.md).
 
@@ -23,7 +23,7 @@ efs4. One row per part and head: a later run of a part is a new row with its own
 | 5 | `8bf5a1cf3fb3` | node9901 | 01:58 | 03:19 | `p5/015841` | passed | 29 gates, 29 passed | one SKIP inside a gate, the same; `k13-tickets`, `fragment-integrity`, `d5-expiry` run on TCP (no RDMA mode) |
 | 6a | `8bf5a1cf3fb3` | node9900 | 04:24 | 04:26 | `p6a/042414` | passed | `k22-leader-admission` 3 of 3 | none in the count lines |
 | 6b | `8bf5a1cf3fb3` | fcstor006 | 02:27 | 04:12 | `p6b/022707` | passed | `k22-snapshot-import-1gib` 1 of 1 | none in the count lines |
-| 6c | `8bf5a1cf3fb3` | node9900 | 04:26 | | `p6c/042642` | no result | | |
+| 6c | `8bf5a1cf3fb3` | node9900 | 04:26 | 04:44 | `p6c/042642` | passed | K106 30 runs, 30 passed | none |
 | 6d | `8bf5a1cf3fb3` | node9900 | | | | no result | | |
 | 6e | `8bf5a1cf3fb3` | node9900 | | | | no result | | |
 | 7a | `8bf5a1cf3fb3` | fcstor006 | 01:58 | 02:25 | `p7a/015825` | passed | 3 lines, 3 passed | none |
@@ -33,7 +33,7 @@ efs4. One row per part and head: a later run of a part is a new row with its own
 | 7e | `8bf5a1cf3fb3` | efs4 | 01:58 | 02:02 | `gp7e-8bf5a1-015840` | passed | 1 line (`k508`), 2 of 2 | none |
 | 7f | `8bf5a1cf3fb3` | node9900 | 03:52 | 04:22 | `p7f/035204` | passed | 1 line (`k465-pairs`), 5 of 5 | none |
 | 8 | `8bf5a1cf3fb3` | fcstor006; servers fcstor008, 009, 011 | 04:19 | 04:36 | `p8/g101p8-8bf5a1cf-041926` | passed | 11 steps, 11 passed | none |
-| 8b | `8bf5a1cf3fb3` | fcstor006; servers fcstor008, 009, 011 | 04:37 | | `p9/g101p9-8bf5a1cf-043720` | no result | | |
+| 8b | `8bf5a1cf3fb3` | fcstor006; servers fcstor008, 009, 011 | 04:37 | 04:44 | `p9/g101p9-8bf5a1cf-043720` | passed | 5 steps, 5 passed | none |
 | 9 | `8bf5a1cf3fb3` | fcstor006; members fcstor008, 009, 011 | 04:13 | 04:19 | `p9/k475-20261225-041321` | passed | K475 take-over, 9 of 9 arms | none |
 | 10a | `8bf5a1cf3fb3` | fcstor005 | 02:54 | 03:28 | `p10a/025322` | passed | 41 items, 41 PASS, 0 FAIL, 0 NOTRUN | none among the items; see note |
 
@@ -53,6 +53,7 @@ RESULT p4 8bf5a1cf3fb3 passed (rc 0, 03:50)
 RESULT p5 8bf5a1cf3fb3 passed (rc 0, 03:19)
 RESULT p6a 8bf5a1cf3fb3 passed (rc 0, 04:26)
 RESULT p6b 8bf5a1cf3fb3 passed (rc 0, 04:12)
+RESULT p6c 8bf5a1cf3fb3 passed (rc 0, 04:44)
 RESULT p7a 8bf5a1cf3fb3 passed (rc 0, 02:25)
 RESULT p7b 8bf5a1cf3fb3 passed (rc 0, 02:03)
 RESULT p7c 8bf5a1cf3fb3 passed (rc 0, 02:27)
@@ -60,6 +61,7 @@ RESULT p7d 8bf5a1cf3fb3 passed (rc 0, 04:01)
 RESULT p7e 8bf5a1cf3fb3 passed (rc 0, 02:02)
 RESULT p7f 8bf5a1cf3fb3 passed (rc 0, 04:22)
 RESULT p8 8bf5a1cf3fb3 passed (rc 0, 04:36)
+RESULT p8b 8bf5a1cf3fb3 passed (rc 0, 04:44)
 RESULT p9 8bf5a1cf3fb3 passed (rc 0, 04:19)
 RESULT p10a 8bf5a1cf3fb3 passed (rc 0, 03:28)
 ```
@@ -102,7 +104,7 @@ K213).
 ## Lines and trees
 
 The first line of `log.txt` and `run.sh` against the plan's line (host, slot, commit, `GATE_RELEASE`): compared here and
-matching for 1 (both hosts), 4, 6a, 6b and 7a to 7f; for 9, which writes no `run.sh`, the first line of `log.txt` only
+matching for 1 (both hosts), 4, 6a, 6b, 6c and 7a to 7f; for 9, which writes no `run.sh`, the first line of `log.txt` only
 (host, commit, members and mount defaulted). Reported by `local_bac30908` for 5, and by `local_277c4315` for 2, 3 and
 10a; not compared here.
 
