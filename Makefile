@@ -195,6 +195,7 @@ TEST_BINS += tests/test_wb_interface tests/test_open_interface tests/test_find_r
 TEST_BINS += tests/test_crc32 tests/test_kv_seg_stdio tests/test_kv_compact_manifest_view tests/test_kv_snap_import tests/test_kv_manifest_order tests/test_kv_fold_reopen tests/test_kv_manifest_open tests/test_kv_seg_open_errno tests/test_k503_export_memory tests/test_k503_merge
 TEST_BINS += tests/test_snap_import_host tests/test_snap_import_pump
 TEST_BINS += tests/test_snap_cut_unsynced
+TEST_BINS += tests/test_snap_offered_unsynced
 TEST_BINS += tests/test_k176_full_verdict
 
 SERVER_SRCS = src/server/put_fence.c src/server/put_upload.c src/server/put_orphan.c src/server/efsd.c src/server/store.c src/server/store_nvme.c src/server/storage_roots.c \
@@ -1327,6 +1328,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_snap_import_host
 	./tests/test_snap_import_pump
 	./tests/test_snap_cut_unsynced
+	./tests/test_snap_offered_unsynced
 	./tests/test_kv_compact_manifest_view
 	./tests/test_kv_manifest_order
 	./tests/test_kv_manifest_open
@@ -2344,7 +2346,6 @@ tests/test_snap_import_pump: tests/test_snap_import_pump.c tests/test_snap_impor
 tests/test_snap_cut_unsynced: override LDFLAGS += -Wl,--wrap=fsync -Wl,--wrap=fdatasync -Wl,--wrap=efs_raft_log_new_bytes
 tests/test_snap_cut_unsynced: tests/test_snap_cut_unsynced.c src/server/raft_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_snap_cut_unsynced.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB) $(LDFLAGS)
-# Red on purpose until raft.c:2365 is repaired: not in TEST_BINS.
 tests/test_snap_offered_unsynced: override LDFLAGS += -Wl,--wrap=fsync -Wl,--wrap=fdatasync -Wl,--wrap=efs_raft_log_new_bytes
 tests/test_snap_offered_unsynced: tests/test_snap_offered_unsynced.c tests/test_snap_cut_unsynced.c src/server/raft_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_snap_offered_unsynced.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB) $(LDFLAGS)

@@ -1,5 +1,7 @@
 /* The second path of the log cut (raft.c, on_snap_req "already applied"): an InstallSnapshot offered to a follower at
- * snap_idx < incl <= last_applied makes it save a SNAP record at incl while the pump still holds the KV WAL's fsync.
+ * snap_idx < incl <= last_applied makes it save a SNAP record at incl while the pump still holds the KV WAL's fsync, so
+ * the core asks cfg.snap_barrier (host_snap_barrier) first. With the KV's fdatasync failing: no record, no success
+ * answer, one line over two offers, and the rows come back from the log.
  *
  * Real, beyond test_snap_cut_unsynced.c (whose power-loss shim and stand-ins this includes): drain_inbox, the wire
  * decode, efs_raft_recv_batch, on_snap_req, snap_installed; a follower of three voters.
@@ -40,7 +42,8 @@ static void drain(struct efs_raft_host *h)
     pthread_mutex_unlock(&h->mu);
 }
 
-/* image: 0 none, 1 offered under the same hold as the applies (one drain), 2 offered after the release. */
+/* image: 0 none, 1 offered under the same hold as the applies (one drain), 2 offered after the release, 3 offered twice
+ * under the hold with the KV sync failing. */
 static unsigned offered(int image, unsigned *bad)
 {
     static struct efs_raft_host h; /* large */
@@ -73,7 +76,30 @@ static unsigned offered(int image, unsigned *bad)
     offer(&h, &ae);
     if (image == 1)
         offer(&h, &snap);
-    drain(&h);
+    if (image == 3) {
+        char path[EFS_MAX_PATH + 16], line[256];
+        unsigned said = 0;
+        offer(&h, &snap);
+        offer(&h, &snap);
+        snprintf(path, sizeof(path), "%s/offer.err", base);
+        int err = dup(2), out = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        MUST(err >= 0 && out >= 0 && dup2(out, 2) == 2);
+        set_fail(1);
+        drain(&h);
+        MUST(dup2(err, 2) == 2);
+        close(err);
+        close(out);
+        FILE *f = fopen(path, "r");
+        MUST(f != NULL);
+        while (fgets(line, sizeof(line), f))
+            if (strstr(line, "kv wal sync failed, log not cut"))
+                said++;
+        fclose(f);
+        printf("image=3: lines logged=%u\n", said);
+        if (said != 1)
+            (*bad)++;
+    } else
+        drain(&h);
     MUST(efs_raft_applied(h.g[0].r) == ROWS);
     if (image == 2) {
         MUST(efs_kv_lsm_sync_release(h.kv) == EFS_OK);
@@ -82,13 +108,18 @@ static unsigned offered(int image, unsigned *bad)
     }
     printf("image=%d: before the loss log snap=%llu, image acks=%u\n", image,
            (unsigned long long)efs_raft_snap_index(h.g[0].r), image_acks);
-    if (image_acks != (image ? 1u : 0u))
-        (*bad)++; /* the offer was not answered: the path under test was not taken */
+    /* an offer is answered with success exactly when its record was written */
+    unsigned want = image == 1 || image == 2;
+    if (image_acks != want || efs_raft_snap_index(h.g[0].r) != (want ? ROWS : 0))
+        (*bad)++;
     image_acks = 0;
     MUST(nftw(live, walk_lose, 16, FTW_PHYS) == 0); /* power goes here */
     set_armed(0);
-    if (image != 2)
+    if (image == 3)
+        MUST(efs_kv_lsm_sync_release(h.kv) == EFS_ERR_IO);
+    else if (image != 2)
         MUST(efs_kv_lsm_sync_release(h.kv) == EFS_OK);
+    set_fail(0);
     stop(&h, d);
     kept[0] = 0;
 
@@ -127,10 +158,10 @@ int main(void)
     unsigned bad = 0;
     unsigned none = offered(0, &bad), after = offered(2, &bad);
     MUST(none == 0 && after == 0); /* the loss model and the log replay are sound */
-    unsigned inside = offered(1, &bad);
-    if (inside || bad) {
-        printf("FAIL: applied rows gone with nothing reporting it: image offered under the hold %u; %u broken"
-               " expectations (files under %s)\n", inside, bad, base);
+    unsigned inside = offered(1, &bad), failed = offered(3, &bad);
+    if (inside || failed || bad) {
+        printf("FAIL: applied rows gone with nothing reporting it: image offered under the hold %u, sync failing %u;"
+               " %u broken expectations (files under %s)\n", inside, failed, bad, base);
         return 1;
     }
     printf("PASS\n");

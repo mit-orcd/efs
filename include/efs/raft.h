@@ -255,6 +255,10 @@ struct efs_raft_cfg {
     efs_raft_snap_read_fn snap_read;
     efs_raft_snap_close_fn snap_close;
     efs_raft_snap_chunk_fn snap_chunk;
+    /* Optional. Called before every save_snap at an index this member applied itself (efs_raft_snapshot, and an
+     * image offered at an index already applied): what it applied must be durable when this returns EFS_OK,
+     * because the record is. Any other return: no record is written and, for an offered image, no success answer. */
+    int (*snap_barrier)(void *app);
     /* User bytes per chunk. 0 → EFS_RAFT_SNAP_CHUNK. Chunk 0 also
      * carries the 8-byte config prefix inside the same 4 MiB cap. */
     uint32_t snap_chunk_bytes;

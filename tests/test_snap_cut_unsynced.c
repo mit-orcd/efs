@@ -188,6 +188,7 @@ static struct efs_raft_disk *start(struct efs_raft_host *h, const char *root)
     cfg.snap_open = host_snap_open;
     cfg.snap_read = host_snap_read;
     cfg.snap_close = host_snap_close;
+    cfg.snap_barrier = host_snap_barrier;
     MUST((h->g[0].r = efs_raft_new(&cfg)) != NULL);
     return d;
 }
