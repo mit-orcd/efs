@@ -46,15 +46,17 @@ Followers: 0 samples above on all three members.
 
 Not measured: an idle cluster, FUSE report traffic (nested log holds, where the leader's fsync is owed by another caller), RDMA, slower disks, and how often both leaders are above at the same instant.
 
-## How many members one power cut can catch: one
+## How many members one power cut can catch: one of three; two is possible from four members on
 
-By source, three members. This corrects an earlier version of this page and the report that two leaders could refuse at one cut.
+By source, not run. Three members, both groups on voters `0x7`. This corrects an earlier version of this page and the report that two leaders could refuse at one cut.
 
-Suppose A, leading group 0, has applied `e` past its synced log, and B, leading group 2, has applied `f` past its own, at the same instant. Each member has one `raft.log` for both groups, written at append (`raft_log.c` 280), and an fsync makes a prefix of it durable. `e` committed without A's own vote, so B had synced it; likewise A had synced `f`. So A wrote `f` before `e`, and B wrote `e` before `f`. A leader writes before its followers do: A wrote `e` before B did, B wrote `f` before A did. That is a cycle. The premises: one file descriptor for both groups (`raft_disk_internal.h`, `struct efs_raft_disk`), followers fsync before they ack (`raft.c` 342 and 2962, `raft_log.c` 326-339), a rotation fsyncs before its rename, and a drive that keeps what it said it synced.
+Suppose A, leading group 0, has applied `e` past its synced log, and B, leading group 2, has applied `f` past its own, at the same instant. Each member has one `raft.log` for both groups, written at append (`raft_log.c` 280), and an fsync makes a prefix of it durable. `e` committed without A's own vote, so B had synced it; likewise A had synced `f`. So A wrote `f` before `e`, and B wrote `e` before `f`. A leader writes before its followers do: A wrote `e` before B did, B wrote `f` before A did. That is a cycle. The premises: one file descriptor for both groups (`raft_disk_internal.h`, `struct efs_raft_disk`), followers fsync before they ack (`raft.c` 342 and 2962, `raft_log.c` 326-339), a rotation fsyncs before its rename (seen by grep, `rotate_run` not read end to end), and a drive that keeps what it said it synced.
 
 A second cut cannot add a second member while the first is down: the remaining leader needs its own vote for a majority, and that vote counts only up to its synced log (`raft.c` 1363).
 
-So one member refuses, the other two keep a majority (not run as a test of its own; they served through the recovery runs below), and every file stays available. The next member failure stops the cluster.
+So on three members one member refuses, the other two keep a majority (not run as a test of its own; they served through the recovery runs below), and every file stays available. The next member failure stops the cluster.
+
+**Four or more members** (`efs_md_group_voters`, `raft.h` 73): group 0 has members 1-3 and group 2 has members 2-4. The cycle needs each leader to be a voter of the other's group. With member 1 leading group 0 and member 2 or 3 leading group 2 it does not close, both can be ahead at one cut, and group 0 is left with one voter of three: no majority. The same holds for group 2 with member 4 leading it and member 2 or 3 leading group 0. With leaders 1 and 4 each group keeps two. So the alpha sizes 6 and 9 can lose a group to one cut. Not run.
 
 Leaders in a running cluster (`leaders.py`, `8bf5a1cf3fb3`, one run): right after formation member 1 led both groups; after 10 full restarts of all three, two different members led in 8 and one member led both in 2. There are two groups (`groups=2`).
 
@@ -71,22 +73,24 @@ No documented way, no start option and no command does it for a stopped member: 
 | nothing | rc=-7 | rc=-7 |
 | `applied.*` moved aside | rc=-7 (the KV row alone is ahead) | rc=-7 |
 | member 3's `log/raft.log` copied over its own | starts; 10/10 files answer | starts; 10/10 |
-| `kv/` and `applied.*` moved aside | starts, replays; 10/10 | **starts and answers "not found" (status 1) for 10/10 older files, with no log line** |
+| `kv/` and `applied.*` moved aside | starts, replays; 10/10 | **starts and answers "not found" (`EFS_INODE_RPC_NOT_FOUND`) for 10/10 older files; no line says rows are missing** |
 | the same, then `raft-resync` on groups 0 and 2 | 10/10 | image installed, 10/10 |
 | `kv/`, `applied.*` and `log/` moved aside, identity kept | starts, installs images, catches up | starts; applied still 0 after about 30 s, no image |
+
+That starred row is K563's known start below the log cut, reached by hand: `8bf5a1cf3fb3` does not check it, and the replayed creates only log `apply create rc=-3`.
 
 - **Copy of a follower's log.** Removes nothing. Risks: the donor must be stopped or quiet while copying (the run stopped it, so the cluster had no majority for that time); it brings the donor's term and vote; if the donor's log were cut above this member's KV cursor, rows would be missing and `8bf5a1cf3fb3` does not check that. In the run both cuts were equal.
 - **KV aside, then resync.** Needs a running leader. From the start until the image is in, the member is hollow and nothing stops it answering reads or being elected. It drops the KV rows no image carries: the two I found are the cursor and the import mark (`\xff\xff` keys).
 - **Log aside.** Forgets term, vote and acked entries. Not a way to use.
-- **One member refused:** either of the first two. **Two or three:** cannot happen from a power cut, by the argument above. If it did (a drive that loses synced writes), two refused leave no majority and resync has no source; all three leave nobody to copy from.
+- **One member refused:** either of the first two. **Two refused** (not from one cut on three members; possible from four members on, or with a drive that loses synced writes): a group without a majority has no leader, so resync has no source; a copy of the log from that group's third voter is the only one of these that would apply, not tried. **All three of three:** nobody to copy from. The tries ran at `8bf5a1cf3fb3` only; whether `raft-change` could drop a voter was not tried.
 
 The getattr counts are what member 1's socket answered; `efs-mgmt` follows no redirect, but the server may forward a read, so a `0` is not proof the row is local. The "not found" row is: the same files answered 0 before the cut and after the resync.
 
 ## Design note
 
-**(A) A leader does not expose its KV ahead of its own log.** Two forms. A1: the pump fsyncs `raft.log` before the KV release in each cycle. It adds up to one fsync per cycle in series with the KV fsync (the run had about 400 KV syncs/s per leader). A2: cap a leader's apply at `durable_idx`. No new fsync; apply of a follower-committed entry waits for the fsync the proposer already owes. Measured: the cursor was above in 1.4% and 0.7% of KV syncs, which is how often either form would have made something wait; the wait and the fsync cost are not measured. A2 is the one I would take.
+**(A) A leader does not expose its KV ahead of its own log.** Two forms. A1: the pump fsyncs `raft.log` before the KV release in each cycle. It adds up to one fsync per cycle in series with the KV fsync (the run had about 400 KV syncs/s per leader). A2: cap a leader's apply at `durable_idx`. No new fsync; apply of a follower-committed entry waits for the fsync the proposer already owes. Measured: the cursor was above in 1.4% and 0.7% of KV syncs, which is how often either form would have made something wait; the wait and the fsync cost are not measured. A2 is the one I would take. The cap has to sit in `apply_committed` for any role, since a leader that steps down keeps a commit index above its synced log (by source, not worked through).
 
-**(B) A start that accepts a KV ahead of the log** clamps to the log end and takes the tail from the leader, with the KV cursor suppressing entries it already holds (that suppression is from the pump's comment, not checked here). It also accepts a log that lost synced entries for any other reason, with no bound on the gap, so it hides damage the refusal now shows. With one member affected the leader has the tail. With all three (only possible with a drive that lies) the members would start with KV rows no log holds and could disagree. With A in place, B serves only stores already hit under an older build; under the no-compatibility rule that is the owner's call.
+**(B) A start that accepts a KV ahead of the log** clamps to the log end and takes the tail from the leader, with the KV cursor suppressing entries it already holds (that suppression is from the pump's comment, not checked here). It also accepts a log that lost synced entries for any other reason, with no bound on the gap, so it hides damage the refusal now shows. With one member affected the leader has the tail. With two refused on a larger cluster the group has no leader to give the tail until a refused member is admitted, and then the tail has to come from the third voter. With all three (only possible with a drive that lies) the members would start with KV rows no log holds and could disagree. With A in place, B serves only stores already hit under an older build; under the no-compatibility rule that is the owner's call.
 
 ## Reproduce
 
