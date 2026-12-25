@@ -5109,6 +5109,16 @@ static int snap_import_poll(struct efs_raft_host *h, struct host_group *g,
     return 1;
 }
 
+/* Pump, h->mu held. None is asked for once the KV WAL has failed: this store takes no image, and a resync-pending
+ * member rejects every entry. The WAL is asked, not halt_txn: the failing step can come before the halt is marked. */
+static void snap_import_ask(struct efs_raft_host *h, struct host_group *g)
+{
+    int covered;
+
+    if (efs_kv_lsm_sync_covered(h->kv, 0, &covered) != EFS_ERR_IO)
+        (void)efs_raft_request_resync(g->r);
+}
+
 /* Pump, h->mu held. A failed import (pass: FAIL, nothing written; or a step
  * that failed after batches: import_failed, store dirty) is reported once and
  * the leader asked for an image. FAIL goes to IDLE and applies resume; a dirty
@@ -5148,7 +5158,7 @@ static int snap_import_failed(struct efs_raft_host *h, struct host_group *g)
      * leader's snapshot mode or log catches it up. A resync would make it
      * reject every AppendEntries and not campaign. */
     if (dirty && g->halt_txn != EFS_ERR_STORE)
-        (void)efs_raft_request_resync(g->r);
+        snap_import_ask(h, g);
     return 1;
 }
 
@@ -5183,7 +5193,7 @@ static int snap_import_settle(struct efs_raft_host *h, struct host_group *g,
         efs_telemetry_log(0, "raft-snap: group=%u import incl=%llu installed but "
                 "the applied checkpoint could not be lowered: store changed, "
                 "waiting for an image\n", g->group, (unsigned long long)incl);
-        (void)efs_raft_request_resync(g->r);
+        snap_import_ask(h, g);
         return 1;
     }
     if (ok && snap_import_mark_clear(h, g) == EFS_OK)
@@ -5191,7 +5201,7 @@ static int snap_import_settle(struct efs_raft_host *h, struct host_group *g,
     efs_telemetry_log(0, "raft-snap: group=%u import incl=%llu %s: store changed, "
             "waiting for an image\n", g->group, (unsigned long long)incl,
             ok ? "installed but the mark could not be removed" : "not installed");
-    (void)efs_raft_request_resync(g->r);
+    snap_import_ask(h, g);
     return 1;
 }
 
