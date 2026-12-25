@@ -736,6 +736,7 @@ test-bins: all $(TEST_SPECIAL_BINS) decoder-bins tests/test_apply_wait tests/tes
 test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_applied_checkpoint_processes.py
 	python3 tests/test_applied_checkpoint_oracle.py
+	python3 tests/test_k566_perror_export.py
 	./tests/test_telemetry
 	./tests/test_k176_full_verdict
 	python3 tests/test_k176_full_ask.py
