@@ -174,3 +174,43 @@ right for a sound store that is behind.
 ## Upgrade from 1.0 or 1.0.1
 
 A fresh cluster (AGENTS.md). The store format does not change; the status reply does.
+
+## The three-member cell (Dec 25): PASS, with one limit on the red-before
+
+`tests/test_k548_three.py` on the 1.0.2 join `834f127326` plus the cell (run at `23d665fc51`, which changes only
+`tests/`, `Makefile` and `tests/budgets.tsv`). fcstor009, shared, three loopback efsd (TCP, 256M quota, stores on
+`/data1/06`), no mount. Members run the fault build with `EFS_FAULT_SNAP_BYTES=8192` only, so logs are cut (snapshot
+index 690 to 710 on all three before the rebuild); `--rebuild-kv` is `./efsd`. 200 empty files per group.
+
+Reproduce: `make -j16 FUSE_ROOTS=$HOME/efs/libfuse all tests/faults/efsd`, then with `EFS_STORE_ROOT` and `TMPDIR`
+in a run directory on the data volume, `python3 tests/test_k548_three.py` and `... test_k548_three.py resync`.
+
+Damage: one inode row deleted from member 3's stopped store, so that applying an unlink meets "inconsistent rows".
+The log line names `efsd --rebuild-kv STORAGE`; member 3 leads no group.
+
+Two runs of each arm, both PASS. "Converged" means: images installed for both groups; key digests equal on the three
+members for both groups; `raft-lookup` and `raft-getattr` of every name equal at members 1, 2 and 3 (each in turn
+leading both groups); member 3 then led both and committed a create in each.
+
+| Step | Result |
+|---|---|
+| Command beside the halted member, and beside a sound one | refused "owned by a running efsd", nothing written |
+| Stopped after step 3 (old engine not yet moved) and after step 4 (between the renames) | start refused; the re-run completes |
+| Second run before and after the start | refused, `kv.damaged` is left; engine untouched |
+| Rebuild, start | converged |
+| `kv.damaged` moved aside, second rebuild of the now sound store | converged: nothing but that directory stops a second rebuild |
+| Member 2 down (member 1 leads) during the start | images installed from member 1; member 3 answered only NOT_PRIMARY for 30 s; converged after 2 returned |
+| Member 2 down and it led both groups | images installed, a create committed within 30 s; converged after 2 returned |
+
+The stop inside the rebuild is the shipped `kv_rebuild.c` compiled with its `REBUILD_CUT` hook, run on member 3's real
+store; the refused start and the finishing run are the real binary. The command's warning says both other members must
+be up; here one healthy member was enough in both one-down cases.
+
+**Red-before (`resync` arm), weaker than the landing condition wants.** Plain `raft-resync` on both groups leaves
+member 3 unable to lead: group 2 installs an image, group 0 installs none in 30 s and rejects AppendEntries
+(165,514 rejects in one run). **A restart after it repairs this damage**: group 0 installs an image, digests are equal
+and member 3 leads both groups. So this cell shows that the rebuild works, not that it is the only way for a dropped
+row. Damage that resync plus restart cannot repair (hidden rows, `tests/test_k548_resync.c`) is shown by unit only.
+
+Also seen: `raft-status` prints no `halted:` line for a rows halt, only for an unreadable block or an unsupported
+entry; the operator learns it from the log.
