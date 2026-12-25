@@ -1,5 +1,5 @@
-/* Preload for red.py. After each successful fdatasync of raft.log, a KV wal or applied.*, $K563_DIR keeps the file's
- * content as it was when the call was made: what a power cut is sure to leave. While $K563_DIR/hold exists, an
+/* Preload for red.py. After each successful fdatasync of raft.log, a KV wal or applied.*, $K567_DIR keeps the file's
+ * content as it was when the call was made: what a power cut is sure to leave. While $K567_DIR/hold exists, an
  * fdatasync of raft.log does not return. */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -31,7 +31,7 @@ static void copy(int in, const char *to)
 int fdatasync(int fd)
 {
     static int (*real)(int);
-    const char *dir = getenv("K563_DIR");
+    const char *dir = getenv("K567_DIR");
     char link[64], path[512], name[128], tmp[768], to[768], hold[768];
     ssize_t n;
     if (!real) real = (int (*)(int))dlsym(RTLD_NEXT, "fdatasync");

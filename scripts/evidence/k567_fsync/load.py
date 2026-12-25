@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""K563: one minute of creates on three probe daemons on loopback, no mount; prints the probes' last totals.
+"""K567: one minute of creates on three probe daemons on loopback, no mount; prints the probes' last totals.
 EFS_STORE_ROOT=... python3 load.py TREE PROBE_EFSD [seconds] [threads]"""
 import os, re, sys, tempfile, threading, time
 from pathlib import Path
@@ -10,7 +10,7 @@ import k33_daemons as k  # noqa: E402
 k.EFSD = Path(sys.argv[2]).resolve()
 secs, threads = int(sys.argv[3]) if len(sys.argv) > 3 else 60, int(sys.argv[4]) if len(sys.argv) > 4 else 32
 
-work = Path(tempfile.mkdtemp(prefix='k563load-', dir=os.environ['TMPDIR']))
+work = Path(tempfile.mkdtemp(prefix='k567load-', dir=os.environ['TMPDIR']))
 env = dict(os.environ, EFS_TRANSPORT='tcp')
 c = k.Cluster(work, 'c', [1, 2, 3], env)
 
@@ -24,7 +24,7 @@ def create(i, parent, name, mode):
 
 try:
     for i in (1, 2, 3):
-        c.start(i, join=1 if i > 1 else None, quota='1G')
+        c.start(i, join=1 if i > 1 else None, quota='1G', extra_env={'K567_EPISODES': str(work / f'ep{i}')})
     for i in (1, 2, 3):
         c.wait_log(i, r'raft-host: formed: 3 members', timeout=120)
     c.wait_voters([1, 2, 3], lambda i, v: v == {0: (1, 7), 2: (1, 7)})
@@ -58,7 +58,19 @@ try:
     time.sleep(2)
     print(f'{sum(done)} creates in {secs} s by {threads} clients')
     for i in (1, 2, 3):
-        lines = [l for l in c.log(i).splitlines() if 'K563PROBE leader' in l or 'K563PROBE follower' in l]
+        lines = [l for l in c.log(i).splitlines() if 'K567PROBE leader' in l or 'K567PROBE follower' in l]
         print(f'member {i}:', *lines[-2:], sep='\n  ')
+    eps = {i: [tuple(map(int, l.split())) for l in (work / f'ep{i}').read_text().splitlines() if len(l.split()) == 2]
+           for i in (1, 2, 3)}
+    for i, e in eps.items():
+        d = sorted((b - a) / 1e6 for a, b in e)
+        if d:
+            print(f'member {i} leader above: {len(e)} episodes, {sum(d):.0f} ms in all; each ms median {d[len(d) // 2]:.2f} '
+                  f'p90 {d[len(d) * 9 // 10]:.2f} p99 {d[len(d) * 99 // 100]:.2f} max {d[-1]:.1f}')
+    for x, y in ((1, 2), (1, 3), (2, 3)):
+        both = [min(b, q) - max(a, p) for a, b in eps[x] for p, q in eps[y] if min(b, q) > max(a, p)]
+        if eps[x] and eps[y]:
+            print(f'members {x} and {y} above at the same instant: {len(both)} overlaps, {sum(both) / 1e6:.2f} ms in all, '
+                  f'longest {max(both, default=0) / 1e6:.2f} ms')
 finally:
     c.stop_all()

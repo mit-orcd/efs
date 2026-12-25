@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""K563: who leads which group in a three-member cluster nobody places. EFS_STORE_ROOT=... python3 leaders.py TREE"""
+"""K567: who leads which group in a three-member cluster nobody places. EFS_STORE_ROOT=... python3 leaders.py TREE"""
 import os, signal, sys, tempfile, time
 from pathlib import Path
 
@@ -7,7 +7,7 @@ tree = Path(sys.argv[1]).resolve()
 sys.path.insert(0, str(tree / 'tests'))
 import k33_daemons as k  # noqa: E402
 
-work = Path(tempfile.mkdtemp(prefix='k563lead-', dir=os.environ['TMPDIR']))
+work = Path(tempfile.mkdtemp(prefix='k567lead-', dir=os.environ['TMPDIR']))
 c = k.Cluster(work, 'c', [1, 2, 3], dict(os.environ, EFS_TRANSPORT='tcp'))
 counts = {}
 

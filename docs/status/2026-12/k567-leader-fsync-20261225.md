@@ -1,6 +1,6 @@
-# K563: a leader's KV cursor can outlive its own log at a power cut
+# K567: a leader's KV cursor can outlive its own log at a power cut
 
-Verdict: **FAIL** (red) at `8bf5a1cf3fb3` and `d6c2a095ec2a`. No fix yet. Linked: K563.
+Verdict: **FAIL** (red) at `8bf5a1cf3fb3` and `d6c2a095ec2a`. No fix yet. Linked: K567 (found reading K563's repair).
 
 ## Effect
 
@@ -44,6 +44,8 @@ Shim control (`NOHOLD=1`, `8bf5a1cf3fb3` probe build, one run): no fsync held, s
 
 Followers: 0 samples above on all three members.
 
+Seven later runs on the same host, the same binary among them, showed none (see "Both leaders at the same instant"): do not read the table as a rate.
+
 Not measured: an idle cluster, FUSE report traffic (nested log holds, where the leader's fsync is owed by another caller), RDMA, slower disks, and how often both leaders are above at the same instant.
 
 ## How many members one power cut can catch: one of three; two is possible from four members on
@@ -66,7 +68,7 @@ By source no committed row: each entry applied ahead was fsynced by both followe
 
 ## The way back at 1.0.1
 
-No documented way, no start option and no command does it for a stopped member: `raft-resync` and `raft-change` need a running cluster and do not repair a member that cannot start; `--no-persist` is gone; the operations guide says a member with a lost store cannot be replaced (K495). Two ways by moving files aside worked in runs on this session's own copies of the cut store (`recover.py`, probe build, members 2 and 3 running). Nothing here is a tested procedure.
+No documented way and no start option. The first round, on copies of the cut store (`recover.py`, probe build, members 2 and 3 running), is below; the second round after it compares rows and finds that replacement works too. Nothing here is a tested procedure.
 
 | What was done to the refused member's `mdraft` | Log not cut | Log cut (snapshot point above 0) |
 |---|---|---|
@@ -86,26 +88,50 @@ That starred row is K563's known start below the log cut, reached by hand: `8bf5
 
 The getattr counts are what member 1's socket answered; `efs-mgmt` follows no redirect, but the server may forward a read, so a `0` is not proof the row is local. The "not found" row is: the same files answered 0 before the cut and after the resync.
 
-## Design note
+## Second round: the ways back with every row compared
 
-**(A) A leader does not expose its KV ahead of its own log.** Two forms. A1: the pump fsyncs `raft.log` before the KV release in each cycle. It adds up to one fsync per cycle in series with the KV fsync (the run had about 400 KV syncs/s per leader). A2: cap a leader's apply at `durable_idx`. No new fsync; apply of a follower-committed entry waits for the fsync the proposer already owes. Measured: the cursor was above in 1.4% and 0.7% of KV syncs, which is how often either form would have made something wait; the wait and the fsync cost are not measured. A2 is the one I would take. The cap has to sit in `apply_committed` for any role, since a leader that steps down keeps a commit index above its synced log (by source, not worked through).
+`scripts/evidence/k567_fsync/recover.py` at `8bf5a1cf3fb3`, same host, on copies of its own cut store. After each try all members were stopped and each one's rows of both groups (`efs_kv_group_export` on a copy of its `kv/`, `kvdump.c`) compared byte for byte with member 2's. Members 2 and 3 alone were equal before the first try.
 
-**(B) A start that accepts a KV ahead of the log** clamps to the log end and takes the tail from the leader, with the KV cursor suppressing entries it already holds (that suppression is from the pump's comment, not checked here). It also accepts a log that lost synced entries for any other reason, with no bound on the gap, so it hides damage the refusal now shows. With one member affected the leader has the tail. With two refused on a larger cluster the group has no leader to give the tail until a refused member is admitted, and then the tail has to come from the third voter. With all three (only possible with a drive that lies) the members would start with KV rows no log holds and could disagree. With A in place, B serves only stores already hit under an older build; under the no-compatibility rule that is the owner's call.
+| one member refused, two healthy | result |
+|---|---|
+| as cut | refuses, `rc=-7` |
+| member 3's `raft.log` copied over (donor stopped) | starts; rows equal. Also equal when done 300 creates later, after the log had been cut again |
+| `kv/` + `applied.*` aside, then `raft-resync` 0 and 2 | starts, images installed, rows equal |
+| `kv/`, `applied.*`, `log/` aside, identity kept | starts, image installed, rows equal; also with `raft-resync`. The first round's cut-log try installed no image in 30 s; why the two differ is not known |
+| whole `mdraft/` aside, same start command | refused: "holds EFS data but no member identity"; nothing changed |
+| **replacement:** member 4 joins (`--join-with-member-down`), then `raft-change GROUP 14` for both groups | voters `0xe` in both groups, rows equal on members 2, 3, 4; with member 2 stopped too, 3 and 4 applied 5 more creates |
+
+So replacement works with 1.0.1's commands while member 1 stays refused. This corrects the first round, which called it unsupported from `operations.md` (K495) without trying it. It needs a fourth server or a fresh store, and was tried once on loopback with no file data: what happens to fragments the old member held was not looked at.
+
+**Two refused members:** by source, no command. The group has no majority, so it has no leader, and `raft-resync`, `raft-change` and a join all need one. What is left is by hand: give a refused member the log of the group's healthy voter (the copy above, not tried with two refused). If that third voter is also gone, there is no way back.
+
+## Both leaders at the same instant
+
+`load.py`, the probe now also writing each "leader is above" interval with `CLOCK_MONOTONIC` (one clock on one host); leaders on members 1 and 2.
+
+- Unchanged daemons: 7 runs of 60 s today (87,000 to 88,000 creates each), including the first round's probe binary again: **no leader sample above at all**. The first round's one run (56,953 creates, same host, binary and placement) had 1.1% and 0.6%. The share depends on something about the host that these runs did not record; neither figure is a rate to plan by.
+- With an artificial slow log drive (`jitter.c`: 0 to 4 ms before each `raft.log` fdatasync, all members; 51,000 creates): 4 to 12 intervals per leader per minute, 3 to 15 ms in all, median 0.5 to 1.3 ms. **No two leaders overlapped** in either run. At these shares independent chance would also give none, so the runs neither test nor support the ordering argument.
+
+## Design note: two repairs
+
+**A. The leader does not apply past its own synced log** (cap in `apply_committed`, any role). No new fsync. A create pays nothing extra in its own reply: the propose path already waits for the leader's log sync (`efs_raft_disk_sync_release_wait`, `raft_host.c`) before it returns, and the red saw no answer while that sync was held. What moves is when the row becomes visible to others: by the rest of one log fsync, only in the cycles where the followers answer first (1.4% and 0.7% of KV syncs in the first round's run, none today). Not measured: the length of that wait on a real drive. The other form of A, the pump syncing `raft.log` before every KV release, costs up to one extra fsync per cycle (about 400 KV syncs/s per leader in that run) and is not worth it.
+
+**B. A start accepts a KV ahead of its log** and takes the tail from the leader. No cost in service. It hides any other loss of the log, needs re-applying suppressed by the KV cursor (read from a comment, not checked), and with a group without majority it starts members whose rows no log holds. With A in, B only serves stores already hit; under the no-compat rule that is the owner's call.
 
 ## Reproduce
 
 From a built tree at either commit (`make tests/faults/efsd efs-mgmt`), with `EFS_STORE_ROOT` and `TMPDIR` under the host's data volume:
 
 ```bash
-cc -shared -fPIC -O2 -pthread -o durable_shim.so scripts/evidence/k563_fsync/durable_shim.c -ldl
+cc -shared -fPIC -O2 -pthread -o durable_shim.so scripts/evidence/k567_fsync/durable_shim.c -ldl
 ```
 
 ```bash
-EFS_EVIDENCE_PORTS=19100-19199 EFS_EVIDENCE_REUSE=1 python3 scripts/evidence/k563_fsync/red.py . durable_shim.so
+EFS_EVIDENCE_PORTS=19100-19199 EFS_EVIDENCE_REUSE=1 python3 scripts/evidence/k567_fsync/red.py . durable_shim.so
 ```
 
-`red.py` exits 0 while the defect is present; a fix turns that round. Recovery and leader runs: `python3 scripts/evidence/k563_fsync/recover.py . durable_shim.so PROBE/tests/faults/efsd [cut]` (probe: `probe.py COPY attach-only`), and `python3 scripts/evidence/k563_fsync/leaders.py .`. The first three red runs deleted the failing start's store (the synced copies and the as-written store were kept); `red.py` now renames it aside. `python3 scripts/evidence/k563_fsync/records.py SYNCED WRITTEN` lists the records past the synced log (`raft.log.synced` and `n1.written/mdraft/log/raft.log` in the run's work directory).
+`red.py` exits 0 while the defect is present; a fix turns that round. Recovery and leader runs: `python3 scripts/evidence/k567_fsync/recover.py . durable_shim.so PROBE/tests/faults/efsd ./kvdump` (the first round's table is from the version at `dbf3fd48c4`), and `python3 scripts/evidence/k567_fsync/leaders.py .`. `kvdump` is `cc -std=gnu11 -O2 -D_GNU_SOURCE -Iinclude -o kvdump scripts/evidence/k567_fsync/kvdump.c libefs.a -pthread -lm -ldl -libverbs` after `make libefs.a`. For the slow-drive load, `cc -shared -fPIC -O2 -o jitter.so scripts/evidence/k567_fsync/jitter.c -ldl` and run `load.py` with `LD_PRELOAD=$PWD/jitter.so K567_JITTER_US=4000`. The first three red runs deleted the failing start's store (the synced copies and the as-written store were kept); `red.py` now renames it aside. `python3 scripts/evidence/k567_fsync/records.py SYNCED WRITTEN` lists the records past the synced log (`raft.log.synced` and `n1.written/mdraft/log/raft.log` in the run's work directory).
 
-Probe build (a copy of the tree at `8bf5a1cf3fb3`): `python3 scripts/evidence/k563_fsync/probe.py COPY`, build it, then `python3 scripts/evidence/k563_fsync/load.py . COPY/tests/faults/efsd 60 32`. The daemons are stopped by the scripts; the run's stores and logs stay under the run directory.
+Probe build (a copy of the tree at `8bf5a1cf3fb3`): `python3 scripts/evidence/k567_fsync/probe.py COPY`, build it, then `python3 scripts/evidence/k567_fsync/load.py . COPY/tests/faults/efsd 60 32`. The daemons are stopped by the scripts; the run's stores and logs stay under the run directory.
 
-Raw output, kept while this is open: fcstor012 `/data1/01/k485-halt/k563fs`.
+Raw output, kept while this is open: fcstor012 `/data1/01/k485-halt/k563fs` (second round: `rec7.log`, `load7*.log`, build `p7` = `probe.py` on `8bf5a1cf3fb3`).

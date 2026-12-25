@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""K563: a leader applies what its two followers committed before its own log fsync; power is then cut.
+"""K567: a leader applies what its two followers committed before its own log fsync; power is then cut.
 Three real efsd on loopback, no mount. From a tree with efsd (tests/faults/efsd), efs-mgmt and libefs built:
     cc -shared -fPIC -O2 -pthread -o durable_shim.so durable_shim.c -ldl
     EFS_STORE_ROOT=... EFS_EVIDENCE_PORTS=19100-19199 python3 red.py TREE durable_shim.so [efsd]
@@ -15,7 +15,7 @@ import k33_daemons as k  # noqa: E402
 if len(sys.argv) > 3:
     k.EFSD = Path(sys.argv[3]).resolve()
 
-work = Path(tempfile.mkdtemp(prefix='k563fs-', dir=os.environ['TMPDIR']))
+work = Path(tempfile.mkdtemp(prefix='k567fs-', dir=os.environ['TMPDIR']))
 env = dict(os.environ, EFS_TRANSPORT='tcp', LD_PRELOAD=shim)
 menv = dict(os.environ, EFS_TRANSPORT='tcp')
 c = k.Cluster(work, 'c', [1, 2, 3], env)
@@ -35,7 +35,7 @@ def create(name, **kw):
 try:
     for i in (1, 2, 3):
         ctl[i].mkdir()
-        c.start(i, join=1 if i > 1 else None, extra_env={'K563_DIR': str(ctl[i])}, quota='256M')
+        c.start(i, join=1 if i > 1 else None, extra_env={'K567_DIR': str(ctl[i])}, quota='256M')
     for i in (1, 2, 3):
         c.wait_log(i, r'raft-host: formed: 3 members', timeout=120)
     c.wait_voters([1, 2, 3], lambda i, v: v == {0: (1, 7), 2: (1, 7)})
@@ -79,7 +79,7 @@ try:
     def start(secs):
         log = work / 'start.log'
         with open(log, 'w') as f:
-            d = subprocess.Popen(argv, stdout=f, stderr=subprocess.STDOUT, env=env | {'K563_DIR': str(ctl[1])})
+            d = subprocess.Popen(argv, stdout=f, stderr=subprocess.STDOUT, env=env | {'K567_DIR': str(ctl[1])})
         try:
             rc = d.wait(timeout=secs)
         except subprocess.TimeoutExpired:
@@ -87,7 +87,7 @@ try:
         return d, rc, log.read_text()
 
     d, rc, text = start(60)
-    said = [l for l in text.splitlines() if re.search(r'attach failed|start failed|K563PROBE|KV behind|raft-snap', l)]
+    said = [l for l in text.splitlines() if re.search(r'attach failed|start failed|K567PROBE|KV behind|raft-snap', l)]
     print('CUT start: exit', rc, *said, sep='\n  ')
     refused = rc not in (None, 0)
     if d.poll() is None:
