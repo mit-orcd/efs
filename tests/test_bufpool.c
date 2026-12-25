@@ -71,13 +71,15 @@ static void writer_state_lifetime(void)
     assert(state && g_metadata == before + sizeof(*state));
     memset(state, 0, sizeof(*state));
     state->ranges.bytes.chunk_size = EFS_CHUNK_SIZE;
-    struct efs_msg_inode_writer_view_reply view = {.ino = 100, .generation = 1};
-    assert(efs_writer_ranges_admit(&state->ranges, &view, 0, 100) == EFS_OK);
-    struct efs_writer_plan plan;
-    assert(efs_writer_ranges_plan(&state->ranges, &view, 0, &plan) == EFS_OK);
+    state->ranges.ino = 100; state->ranges.generation = 1;
+    state->ranges.bytes.mutation = state->ranges.bytes.count = 1;
+    state->ranges.bytes.ranges[0] = (struct efs_fence_part){.len = 100};
+    struct efs_writer_plan plan = {.ino = 100, .generation = 1,
+        .original = state->ranges.bytes, .surviving = state->ranges.bytes};
     assert(efs_writer_state_free(state) == EFS_ERR_BUSY);
     assert(efs_writer_state_report(state, 1000, 1, EFS_OK) == EFS_ERR_INVAL);
-    assert(efs_writer_publication_bind(&plan, 1000, 1, &state->publication) == EFS_OK);
+    state->publication = (struct efs_writer_publication){.plan = plan,
+        .object_generation = 1000, .snapshot_sequence = 1};
     state->after_publication = (struct efs_dirty_ranges){.chunk_size = EFS_CHUNK_SIZE,
                                                          .mutation = state->ranges.bytes.mutation};
     state->has_publication = 1;
@@ -95,6 +97,9 @@ static void writer_state_lifetime(void)
     *state = intact; state->ranges.bytes.count = EFS_DIRTY_RANGE_MAX + 1;
     assert(efs_writer_state_report(state, 1000, 1, EFS_OK) == EFS_ERR_INVAL);
     assert(state->has_publication);
+    *state = intact; state->ranges.bytes.mutation++; state->after_publication.mutation++;
+    assert(efs_writer_state_report(state, 1000, 1, EFS_OK) == EFS_ERR_STALE);
+    assert(!state->has_publication && state->ranges.bytes.count == 0); /* a newer write's bytes are after_publication's */
     *state = intact;
     assert(efs_writer_state_report(state, 1000, 1, EFS_OK) == EFS_OK);
     assert(!state->has_publication && !efs_writer_state_owned(state));

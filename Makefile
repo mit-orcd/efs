@@ -92,7 +92,7 @@ META_APPLY_SRCS = src/meta/meta_apply/rows.c \
                   src/meta/meta_apply/pack.c \
                   src/meta/meta_apply/tsweep.c
 
-COMMON_SRCS = src/meta/append_plan.c $(COMMON_DIR)/publication.c $(COMMON_DIR)/publication_ack.c \
+COMMON_SRCS = src/meta/append_plan.c $(COMMON_DIR)/publication.c \
               $(COMMON_DIR)/common.c $(COMMON_DIR)/frag_record.c $(COMMON_DIR)/packed_segment.c $(COMMON_DIR)/pack_ledger.c $(COMMON_DIR)/packed_reader.c \
               $(COMMON_DIR)/log_ts.c \
               $(COMMON_DIR)/telemetry.c $(COMMON_DIR)/metrics.c \
@@ -515,20 +515,6 @@ test-fence-read:
 
 test-fence-view: tests/test_fence_view
 	./tests/test_fence_view
-
-.PHONY: test-dirty-ranges
-test-dirty-ranges:
-	@set -e; ranges_test=$$(mktemp "$${TMPDIR:-/tmp}/efs-test-dirty-ranges.XXXXXX"); \
-	trap 'rm -f "$$ranges_test"' EXIT; \
-	$(CC) $(CFLAGS) $(INCLUDES) -o "$$ranges_test" tests/test_dirty_ranges.c; \
-	"$$ranges_test"
-
-.PHONY: test-writer-ranges
-test-writer-ranges:
-	@set -e; writer_test=$$(mktemp "$${TMPDIR:-/tmp}/efs-test-writer-ranges.XXXXXX"); \
-	trap 'rm -f "$$writer_test"' EXIT; \
-	$(CC) $(CFLAGS) $(INCLUDES) -o "$$writer_test" tests/test_writer_ranges.c src/common/common.c; \
-	"$$writer_test"
 
 .PHONY: test-wb-recovery test-wb-runtime test-stop-control
 test-stop-control:
@@ -1075,8 +1061,6 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_d39_parallel.py
 	$(MAKE) test-fence-read
 	$(MAKE) test-fence-view
-	$(MAKE) test-dirty-ranges
-	$(MAKE) test-writer-ranges
 	$(MAKE) test-wb-recovery
 	$(MAKE) test-wb-runtime
 	$(MAKE) test-stop-control

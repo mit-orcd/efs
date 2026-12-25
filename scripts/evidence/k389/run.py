@@ -16,7 +16,7 @@ def sources(work):
         ('src/meta', 'append_plan dir_layout dir_spread expiry lock metadata name_index '
                      'pack_mapping put_orphan put_ticket session txn delegation'),
         ('src/kv', 'kv_mem kv_key kv_lsm kv_compact kv_wal kv_seg kv_snap'),
-        ('src/common', 'publication publication_ack common request_receipt record_decode '
+        ('src/common', 'publication common request_receipt record_decode '
                        'protocol packed_segment pack_ledger placement batch_obs telemetry checksum'),
         ('src/sim', 'opid'), ('src/data', 'erasure'),
         ('deps/blake3', 'blake3 blake3_dispatch blake3_portable'),

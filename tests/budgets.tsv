@@ -476,8 +476,6 @@ python3 tests/test_memory_rule.py	5	1	fast suite, 5 s ceiling	test	harness	The s
 python3 tests/test_fence_read.py	30	1	fast suite, 30 s ceiling	test	client/read,common/common	Exercise production captured-view reads with deterministic object/GC stubs
 python3 tests/test_read_cache_reuse.py	30	1	fast suite, 30 s ceiling	test	client/ops	Production mapping equality: unchanged views reuse, every byte identity change evicts
 ./tests/test_fence_view	30	1	fast suite, 30 s ceiling	test	harness	Fence view capture and comparison
-set -e; ranges_test=$(mktemp "${TMPDIR:-/tmp}/efs-test-dirty-ranges.XXXXXX"); \	30	1	fast suite, 30 s ceiling	test	client/write	Dirty-range tracker, compiled standalone
-set -e; writer_test=$(mktemp "${TMPDIR:-/tmp}/efs-test-writer-ranges.XXXXXX"); \	30	1	fast suite, 30 s ceiling	test	client/write,common/common	Writer range coalescing, compiled standalone
 set -e; wb_test=$(mktemp "${TMPDIR:-/tmp}/efs-test-wb-recovery.XXXXXX"); \	30	1	fast suite, 30 s ceiling	test	client/write	Write-back recovery, compiled standalone
 python3 tests/test_wb_runtime.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.write,client/write	Run production D27 registry, cycle verdict and file-handle helpers
 python3 tests/test_wb_fault.py	30	1	fast suite, 30 s ceiling	test	client/write	WITHHOLD must filter the outgoing records, never send a fabricated failure
@@ -786,7 +784,7 @@ python3 tests/test_raft_append_offsets.py	30	1	fast suite, 30 s ceiling	test	raf
 ./tests/test_session_owned_capture	30	1	fast suite, 30 s ceiling	test	meta/meta_apply	K5 / I23 review finding S2: a session-owned executor checks the session (efs_session_accept), then captures
 python3 scripts/reviews/k05_mtime_fence_capture.py	30	1	fast suite, 30 s ceiling	test	meta/append_plan	K5 review finding S2, kept as a regression check (run by `make test`)
 ./tests/test_publication_session	30	1	fast suite, 30 s ceiling	test	common/publication	I23 admission, apply-order races, receipt retention and durable fences
-./tests/test_publication_ack	30	1	fast suite, 30 s ceiling	test	common/publication_ack	Publication ACK encoding and replay
+./tests/test_publication_ack	30	1	fast suite, 30 s ceiling	test	common/publication	Publication identity and ordered retirement
 ./tests/test_publication_recovery	30	1	fast suite, 30 s ceiling	test	common/publication	Exact outcomes survive lost replies, superseding writes, fences and crash
 ./tests/test_meta_apply test_k114_truncate_identity	30	1	fast suite, 30 s ceiling	test	meta/meta_apply	K114 fix 1: a truncate sent twice under one identity has one effect, in the three orders of a false cut
 ./tests/test_meta_apply test_k121_truncate_precond test_k121_session_at_apply test_k121_guard test_k121_window_open test_k121_unlink_guard	30	1	fast suite, 30 s ceiling	test	meta/meta_apply	K121: a truncate names the revision, epoch and size its caller observed; the leader check refuses a moved state with no effect and no receipt; K121 guard (stages 2 and 3): the decision entry compares the captured row digest and own-lane seqs and writes its COMMIT decision with the effect, a mismatch or fenced session decides ABORT, a pinned lane refuses publication until RESOLVE; a held late copy is refused
