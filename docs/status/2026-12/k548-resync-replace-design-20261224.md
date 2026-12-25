@@ -333,5 +333,5 @@ ruling. No real drive was filled.
   start with room serves the same store, key digests equal at the three members.
 
 At the same head `test_k102_join_bad_block.py` (34 s) and `test_k548_rebuild_named.py` PASS. The bad-block run's setup
-reports NOTRUN at times (no segment of member 3 holds the row outside a first block): 2 of the 5 runs on Dec 25 from
+reports NOTRUN at times (no segment of member 3 holds the row outside a first block): 2 of the 4 runs on Dec 25 from
 `082963e4aa` on.
