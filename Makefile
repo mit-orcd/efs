@@ -1938,6 +1938,10 @@ k122-retained-cleanup-check: efsd efs-fuse efs-mgmt tests/faults/efsd tests/faul
 
 test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memory
 	./tests/test_k503_export_memory late
+	python3 tests/test_k102_join_bad_block.py
+	python3 tests/test_k102_join_leader_other_group.py
+	python3 tests/test_k102_join_row_eio.py
+	python3 tests/test_k102_join_segment_guard.py
 	python3 tests/test_put_quota_reclaim.py
 	python3 tests/test_k176_full_store.py
 	python3 tests/test_k423_burst_space.py
