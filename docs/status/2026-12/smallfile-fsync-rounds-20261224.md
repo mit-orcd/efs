@@ -46,20 +46,80 @@ rest of T's 14 I did not match one by one.
 round) and D173 (metadata-only cluster) remove none of R1 to R10. "DIR_LANE" I did not find as a plan item; the
 directory's lane stamp is inside R4's own batch.
 
-## The two changes with the largest gain not already scheduled
+## The floor: what has to be waited for
 
-Larger than change 2 but scheduled: R6 (885 us, and 2 commits per file) is K345 option B.
+"Waited" counts steps the program sits through; a commit is one quorum-durable Raft command. Times add T's
+medians (round trips above) and T's client remainder, which is not in any round trip: 0.33 ms in `open()`,
+0.62 ms in `fsync()` (used for `close()` too), plus `write()` and `close()`. Floors are sums of parts, not
+measurements. **Standing** = no decision of Mike's reopened and no ticket change. **Idea** = also a put ticket
+handed out by the CREATE, which changes K13.
+
+| per file | today: rounds / commits / ms | floor, standing | floor, idea | today / floor | D5: NFS ahead, today -> at floor |
+| --- | --- | --- | --- | --- | --- |
+| (a) create + close, 0 bytes | R1-R5: 5 / 2 / 1.67 | R1, R4: 2 / 1 / 1.00 | same | 1.7x | 6.92x -> 4.1x |
+| (b) 4 KiB + close | R1-R9: 9 / 6 / 5.20 (from source; T has no close without fsync) | R1, R4, R7, R8, R9: 5 / 3 / 3.66 | R1, R4, R8, R9: 4 / 2 / 3.02 | 1.4x, idea 1.7x | 8.10x -> 5.7x, idea 4.7x |
+| (c) 4 KiB + fsync | R1-R10: 10 / 6 / 6.37 | R1, R4, R7, R8, max(R9, R10): 5 / 3 / 4.21 | R1, R4, R8, max(R9, R10): 4 / 2 / 3.58 | 1.5x, idea 1.8x | no D5 row |
+
+**The floor is still slower than NFS, by about 4x to 6x, and the part is the commit and the data steps.**
+The D5 column assumes D5's run behaves like T (other commit and hosts; D5 keeps ratios, not times). Under
+that assumption NFS takes about 0.24 ms per 0-byte file, and EFS's one CREATE commit alone is 0.54 ms. A member
+`fdatasync()` in T's cell has a median of 0.25 ms (p90 0.62), so drive sync is about half a commit; a whole
+read round (LOOKUP) is 0.10 ms, so network is not what keeps the floor up. FUSE and client work (about 1 ms in
+(b)) matter next. Even data carried inside the REPORT commit (no ticket, PUT or barrier; not studied) leaves (b)
+at about 2.3 ms, NFS still about 3.5x ahead.
+
+### What each removal needs
+
+| removed | how | needs | stops or risks |
+| --- | --- | --- | --- |
+| R2, R3 | client keeps the directory's layout and computes the CREATE's shard; the server applies setgid | wire change | a moved layout is already sealed and retried (K184, `raft_host.c:22558`); a cached setgid or group would be stale, so inheritance has to move to the apply |
+| R5 wait | CREATE's apply writes the grant; R5 is sent behind the reply | D83 already says "in the create itself" | change 1 below |
+| R6 wait | wait for the rights query before R9, not before R7 | client only | change 3 below |
+| R6 commits (MIRROR, SYNC) | none while the file has no lane in the other group | **K345 option B, alpha 1.3, Mike's word** | one commit cannot write both groups: MIRROR goes to group home^2, SYNC home. A new file's inode takes the dentry's shard (`create.c:230`) and lane 0 is the inode's shard, so a one-chunk file never publishes there. The mirror row's readers are publication (`publish.c:890`, `raft_host.c:3941`) and the SYNC proof; a missing row reads as "shared", so a later chunk in the other group needs it written first |
+| R7 | CREATE reserves a ticket for chunk 0 (same group as the inode, so one commit) | **K13 change** | see below |
+| R10 as a separate step | beside R9 | client only | change 2 below |
+
+**A ticket handed out at create.**
+- K13: the ticket holds the body's digest, checksums and nodes (`put_ticket.h`), none known before `write()`. A blank
+  reservation means the member can no longer check the bytes against the ticket.
+- Unused tickets: every 0-byte file leaves one to reject and settle (a commit nobody waits for, batched), and a stream
+  retires only from its head (`put_ticket.c:444`), so a file held open without a write holds every later ticket; 4096
+  live tickets per session and lane shard.
+- K372 (abandoned create): the seal has to reject the reservation too.
+- A second mount opening in between does not stop it: a ticket is no permission, publication checks the right.
+- D83 does not stop it. Metadata against data group does not for chunk 0; chunks 1 and up can be in the other group.
+
+Also in R8: each member asks the lane leader for the ticket's state before storing (`put_upload.c:122`); that
+read stays in every floor.
+
+## Changes (numbered as sent first)
+
+Change 1 is worth building alone: nothing above absorbs it. **Change 3 is new and the largest without a decision**
+(0.89 ms of each new file's first `close()` or `fsync()` on T's TCP cell; its RDMA cell shows a median of 0, not
+explained, so the gain depends on how long ago the query was started).
+
+### 3. The rights query is waited for before REPORT, not before the ticket
+
+`put_ticket_owner.c:257` calls `file_grant()`, which blocks until both groups know the create's grant. Admission
+checks no right (`put_ticket.c:368-391`); publication does (`delegation.c:181`), and the grant's value is known
+before the query. So R7 and R8 can run while the query does (1.39 ms against 0.89 on T).
+- **Keeps:** nothing is published under a grant the members have not confirmed; a failed query sends no REPORT and
+  the tickets are settled as rejected.
+- **Touches:** `put_ticket_owner.c`, `efs_fuse/delegation.c`, the REPORT send.
+- **Red unit:** hold the query's reply (the `grant-view` fault hold exists): PUT_TICKET_ADMIT must be sent. Mutants:
+  REPORT sent before the answer; a failed query still publishes.
 
 ### 1. open() does not wait for R5
 
-R4's apply already writes the lease, pending under the create's token, and the grant (D83). R5 turns the pending
-lease into an open one and answers "the rights are yours" (`raft_host.c:17892`). The pending form is what lets a
-create with a lost reply be sealed or abandoned (K372); after a good reply only R5's two effects are left.
+R4's apply writes the lease, pending under the create's token. **It does not write the grant** (an earlier version of
+this page said it did): R5's apply does, in `efs_delegation_created()` from `session.c:1496`, when the edge is OPEN
+with CLEAR_PENDING. So the change moves that row into CREATE's batch, and K372's seal of an abandoned create has to
+remove it; a create whose reply is lost must not leave a right no handle knows about.
 
 - **Gain:** one of two waited commits of `open()`: 3.4 of 7.0 ms (K), 0.47 of 1.65 ms (T). Every create, with or
   without fsync(), so D5's create rows too. In one directory the kernel runs creates one at a time, so the rate
   rises by the same share. It does not come near 7x alone.
-- **Needed, or the wait only moves to close():** R4's reply carries the grant bit R5 carries now (wire change);
+- **Needed, or the wait only moves to close():** the grant in R4's apply and its bit in R4's reply (wire change);
   R5 goes behind the reply in the order `open.c` already keeps with OPEN and CLOSE of the inode.
 - **fsync() returning 0:** unchanged, it waits for none of this. **To show before building:** a pending lease holds
   an unlinked file against reclaim as an open lease does, and a mount that dies before R5 leaves nothing behind.
