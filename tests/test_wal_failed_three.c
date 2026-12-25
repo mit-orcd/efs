@@ -361,7 +361,7 @@ static void install_arm(void)
     verdict("install", bad);
 }
 
-static void behind_arm(void)
+static void behind_arm(int quiet) /* quiet: nothing is proposed after the restart */
 {
     int l = cluster_start(), f = (l + 1) % 3, bad = 0;
     for (int i = 0; i < 20; i++) {
@@ -391,16 +391,16 @@ static void behind_arm(void)
     printf("behind: record at %llu, cursor 0, restarted: refused %d\n", (unsigned long long)snap, refused);
     bad = !refused;
     /* an image repairs it: the leader has one at or above the member's record */
-    for (int i = 0; i < 10; i++) {
+    for (int i = 0; i < (quiet ? 0 : 10); i++) {
         MUST(propose());
         beats(1);
     }
     for (int n = 0; n < 400 * (int)HB && (dirty(f) || !has_row(f, last)); n++)
         tick();
-    printf("behind: after the leader's image: refused %d, the lost row %d, cursor %llu\n", dirty(f), has_row(f, last),
+    printf("behind%s: after the leader's image: refused %d, the lost row %d, cursor %llu\n", quiet ? " (quiet)" : "", dirty(f), has_row(f, last),
            (unsigned long long)kv_cursor(f));
     bad |= dirty(f) || !has_row(f, last);
-    verdict("behind", bad);
+    verdict(quiet ? "behind (quiet)" : "behind", bad);
 }
 
 #define W 200u /* heartbeats in a window: 10 s on the host */
@@ -506,7 +506,8 @@ int main(int argc, char **argv)
         arm("leader", 1, 0);
         noop_arm();
         install_arm();
-        behind_arm();
+        behind_arm(0);
+        behind_arm(1);
         if (failures)
             return 1;
     }
