@@ -182,4 +182,9 @@ returned. The fragments are already recorded at PUT acknowledgement (`efs_client
   (today: never). Mutants: return 0 before the REPORT's answer; mark degraded before publication; skip the second
   proof after a replay.
 
+Red unit for change 2, no repair: `tests/test_fsync_commit_beside_report.py` on `claude/k-fsync-commit-red` (not in the
+Makefile). Red on `053dd76e95bb` in its `beside` arm only. With a throwaway repair it passes; skipping the second proof
+turns `replay` red and ignoring the REPORT's answer turns `fail` red. The third mutant, a degraded mark before
+publication, lives in `data_commit.c`; `test_data_commit.c` already asserts it and was not re-run here.
+
 Smaller, not designed: R2 and R3 are reads in front of the create (0.21 ms of T's 1.65).
