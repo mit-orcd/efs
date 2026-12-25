@@ -81,6 +81,17 @@ static int route_send(void *net, const struct efs_raft_msg *msg)
     return EFS_OK;
 }
 
+/* command v adds one inode row of the group, so that the group's image carries it */
+static uint32_t row_key(uint32_t v, uint8_t *key)
+{
+    static uint32_t shard;
+    uint32_t len = 0;
+    while (efs_raft_shard_group(shard) != EFS_RAFT_GROUP_SHARD)
+        shard++;
+    MUST(efs_kv_key_inode(shard, 1000u + v, key, &len) == EFS_OK);
+    return len;
+}
+
 static int member_apply(void *app, uint64_t index, uint64_t term, const uint8_t *cmd, uint32_t clen)
 {
     struct host_group *g = app;
@@ -93,7 +104,13 @@ static int member_apply(void *app, uint64_t index, uint64_t term, const uint8_t 
     int rc = efs_kv_lsm_apply_begin(kv);
     if (rc != EFS_OK)
         return rc;
-    MUST(clen != 4 || efs_kv_put(kv, cmd, 4, cmd, 4) == EFS_OK);
+    if (clen == 4) {
+        uint8_t row[64];
+        uint32_t v;
+        memcpy(&v, cmd, 4);
+        uint32_t len = row_key(v >> 8, row);
+        MUST(efs_kv_put(kv, row, len, cmd, 4) == EFS_OK);
+    }
     host_kv_cursor(g->group, index, key, value);
     struct efs_kv_item cursor = {EFS_KV_PUT, key, sizeof(key), value, sizeof(value)};
     return efs_kv_lsm_apply_end(kv, &cursor);
@@ -224,9 +241,8 @@ static int propose_to(int l)
 {
     uint8_t cmd[4];
     uint64_t ix;
-    uint32_t v = ++next_row;
+    uint32_t v = ++next_row << 8 | 0x80; /* first byte 0x80: never a configuration command */
     memcpy(cmd, &v, 4);
-    cmd[0] |= 0x80; /* never a configuration command's first byte */
     return efs_raft_propose(R(l), cmd, 4, &ix) == EFS_OK;
 }
 
@@ -266,11 +282,9 @@ static uint64_t kv_cursor(int i)
 
 static int has_row(int i, uint32_t v)
 {
-    uint8_t cmd[4], got[4];
-    uint32_t len = sizeof(got);
-    memcpy(cmd, &v, 4);
-    cmd[0] |= 0x80;
-    return efs_kv_get(m[i].h->kv, cmd, 4, got, &len) == EFS_OK;
+    uint8_t key[64], got[64];
+    uint32_t len = sizeof(got), klen = row_key(v, key);
+    return efs_kv_get(m[i].h->kv, key, klen, got, &len) == EFS_OK;
 }
 
 static int cluster_start(void)
@@ -359,10 +373,9 @@ static void behind_arm(void)
     MUST(has_row(f, last) && efs_raft_snapshot(R(f)) == EFS_OK);
     uint64_t snap = efs_raft_snap_index(R(f));
     /* the store as a loss would leave it: the rows' last one and the cursor gone, applied.N still at the record */
-    uint8_t cmd[4], key[7], value[16];
-    memcpy(cmd, &last, 4);
-    cmd[0] |= 0x80;
-    MUST(efs_kv_del(m[f].h->kv, cmd, 4) == EFS_OK);
+    uint8_t row[64], key[7], value[16];
+    uint32_t rlen = row_key(last, row);
+    MUST(efs_kv_del(m[f].h->kv, row, rlen) == EFS_OK);
     host_kv_cursor(EFS_RAFT_GROUP_SHARD, 0, key, value);
     MUST(efs_kv_put(m[f].h->kv, key, sizeof(key), value, sizeof(value)) == EFS_OK);
     MUST(efs_kv_lsm_sync_now(m[f].h->kv) == EFS_OK);
