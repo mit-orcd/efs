@@ -917,6 +917,7 @@ int server_gc_superseded_delete(struct efsd_server *s, efs_export_id_t eid, efs_
 struct efs_pack_object;
 pthread_rwlock_t *server_segment_guard(uint32_t group, uint64_t id);
 void server_segment_fence_note(uint32_t group, uint64_t id);
+extern __thread int server_pack_absent_by_majority;
 void server_segment_path(const struct efsd_server *s, uint32_t group, uint64_t id, uint64_t gen,
                          uint32_t fi, char *out, size_t n);
 int server_segment_put(struct efsd_server *s, const uint8_t *body, uint32_t bytes);

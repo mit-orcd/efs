@@ -77,6 +77,7 @@ static uint64_t sg_get64(const uint8_t *p) { uint64_t v = 0; for (int i = 0; i <
 /* Builds without the raft host (storage unit tests) have no authority:
  * every PUT is refused and no segment is ever acceptable for reclaim. A
  * test that includes this file may supply its own oracle instead. */
+__attribute__((weak)) __thread int server_pack_absent_by_majority; /* strong in raft_host.c */
 #ifndef EFS_SEGMENT_TEST_AUTHORITY
 __attribute__((weak)) int server_raft_host_pack_object(uint32_t group, uint64_t id, uint64_t gen,
                                                        struct efs_pack_object *out)
@@ -322,8 +323,10 @@ int server_segment_put(struct efsd_server *s, const uint8_t *body, uint32_t byte
     for (int round = 0;; round++) {
         uint64_t before = __atomic_load_n(fences, __ATOMIC_RELAXED);
         degraded = EFS_PACK_READ_DEGRADED_BAD;
+        server_pack_absent_by_majority = 1;
         rc = rebuild ? server_raft_host_pack_state(group, id, gen, o, &degraded)
                      : server_raft_host_pack_object(group, id, gen, o);
+        server_pack_absent_by_majority = 0;
         pthread_rwlock_wrlock(g);
         if (__atomic_load_n(fences, __ATOMIC_RELAXED) == before) break;
         pthread_rwlock_unlock(g);

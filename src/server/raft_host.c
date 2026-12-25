@@ -20603,6 +20603,7 @@ _Static_assert(EFS_PACK_OBJECT_READ_BYTES == EFS_PACK_OBJECT_MAX_BYTES,
  * stays BUSY. */
 /* K37: the degraded-mark mask beside the object, at the same linearizable
  * point (EFS_PACK_READ_DEGRADED_BAD for an unreadable mark row). */
+__thread int server_pack_absent_by_majority; /* set by the segment PUT around its authority read */
 static uint32_t host_pack_degraded_mask(struct efs_raft_host *h, uint32_t group, uint64_t id,
                                         uint64_t gen)
 {
@@ -20637,7 +20638,9 @@ static int host_pack_object_remote(struct efs_raft_host *h, uint32_t group, uint
         if (r->group != group || r->id != id || r->generation != gen)
             continue;
         if (r->rc == EFS_ERR_NOT_FOUND) {
-            if (++absent > have / 2) break; /* proven: do not wait for a silent voter */
+            /* A PUT only refuses on absence, so it does not wait for a silent voter once a majority has said so. Who
+             * may delete on absence asks every voter: one that holds the object wins (two stores may hide a row). */
+            if (++absent > have / 2 && server_pack_absent_by_majority) break;
             continue;
         }
         if (r->rc != EFS_OK || !r->len || r->len > sizeof(r->object) ||
