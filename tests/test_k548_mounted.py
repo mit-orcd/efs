@@ -99,7 +99,8 @@ def unlink_until_halted():
         for _ in range(100):
             if not old:
                 break
-            (d / old.pop()).unlink()
+            removed.append(old.pop())
+            (d / removed[-1]).unlink()
             gone += 1
         if 'unreadable KV block' in status(3):
             break
@@ -109,7 +110,7 @@ def unlink_until_halted():
     return gone
 
 
-marks = []
+marks, removed = [], []
 try:
     c = k.Cluster(work, 'k548m', list(ALL), env)
     for i in ALL:
@@ -169,6 +170,9 @@ try:
             print(f'raft-resync {g}:', k.mgmt(env, 'raft-resync', c.ep(3), str(g))[1].strip(), flush=True)
         time.sleep(30)
         show(3)
+        # the resync itself must fail: a restart alone can already leave this member refusing to start
+        assert 'unreadable KV block' in status(3) and 'import installed' not in c.last_run(3), 'resync healed it'
+        print('RESYNC alone: member 3 still halted, no image installed', flush=True)
         phase('restart after resync')
         c.stop(3)
         c.restart(3)
@@ -258,6 +262,16 @@ try:
     ad = Path(after.path) / 'd'
     bad = [n for n in acked if (ad / n).read_bytes() != hashlib.sha256(n.encode()).digest() * 2048]
     bad += [n for n in keep if (ad / n).read_bytes() != body(n)]
+    bad += [n for n in old if (ad / n).read_bytes() != b'']
+    back = []
+    for n in removed:
+        try:
+            (ad / n).read_bytes()
+            back.append(n)
+        except FileNotFoundError:
+            pass
+    assert not back, ('removed files open again', back[:5])
+    print(f'{len(old)} empty files read empty; {len(removed)} removed names give ENOENT')
     listed = set(os.listdir(ad))
     missing = [n for n in acked + keep + old if n not in listed]
     extra = sorted(n for n in listed if n.startswith('f') and n not in set(old))
