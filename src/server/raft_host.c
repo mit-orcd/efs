@@ -274,6 +274,7 @@ struct host_group {
     uint64_t applied_saved;
     uint64_t applied_saved_us; /* checkpoint owner: last recovery-prefix save */
     uint64_t cursor_durable;   /* atomic: validated KV cursor after a successful barrier */
+    uint8_t cut_sync_failed;   /* host_snap_barrier has said it; pump, h->mu */
     int applied_fd;            /* checkpoint owner: applied.<g>, held open; -1 */
     /* Snapshot file for this group. The pump pins a view and the GC
      * thread writes snap-<group>-<incl>.kvx. part_* is the follower's
@@ -5276,6 +5277,19 @@ static uint64_t host_snap_window_bytes(void)
         return fault_window;
 #endif
     return EFS_RAFT_SNAP_BYTES;
+}
+
+/* The core's snap_barrier: a SNAP record is durable as soon as it is written, and the pump holds the KV WAL's fsync
+ * while it applies, so what the record covers is synced first (raft_disk.h). Caller holds h->mu. A failed WAL stays
+ * failed, so the line is said once. */
+static int host_snap_barrier(void *app)
+{
+    struct host_group *g = app;
+    int rc = efs_kv_lsm_sync_now(g->host->kv);
+    if (rc != EFS_OK && !g->cut_sync_failed)
+        efs_telemetry_log(0, "raft-snap: kv wal sync failed, log not cut group=%u rc=%d\n", g->group, rc);
+    g->cut_sync_failed = rc != EFS_OK;
+    return rc;
 }
 
 static int host_maybe_snapshot(struct efs_raft_host *h, int gi)
@@ -11000,6 +11014,7 @@ static int attach_replica(struct efs_raft_host *h, int gi, uint32_t cfg_voters)
     cfg.snap_read = host_snap_read;
     cfg.snap_close = host_snap_close;
     cfg.snap_chunk = host_snap_chunk;
+    cfg.snap_barrier = host_snap_barrier;
     h->g[gi].r = efs_raft_new(&cfg);
     if (!h->g[gi].r)
         return EFS_ERR_NOMEM;

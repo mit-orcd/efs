@@ -335,6 +335,8 @@ stop_blocked_stderr|tests/test_stop_blocked_stderr.py
 # K446: fenced mount refuses every session-owned mutation and latches (the refused call sets the fenced latch).
 k005_fence|tests/test_k005_fenced_mutations.py
 snap_import_host|tests/test_snap_import_host
+snap_cut_unsynced|tests/test_snap_cut_unsynced
+snap_offered_unsynced|tests/test_snap_offered_unsynced
 snap_import_pump|tests/test_snap_import_pump
 k500_base_label|tests/test_k500_base_label.py
 # K485: a reader's pull beside this mount's commit, both on the row floors.
@@ -529,6 +531,8 @@ kv_fold_reopen|tests/test_kv_fold_reopen
 kv_manifest_open|tests/test_kv_manifest_open
 kv_snap_import|tests/test_kv_snap_import
 snap_import_host|tests/test_snap_import_host
+snap_cut_unsynced|tests/test_snap_cut_unsynced
+snap_offered_unsynced|tests/test_snap_offered_unsynced
 snap_import_pump|tests/test_snap_import_pump
 raft|tests/test_raft
 wal_failed_halt|tests/test_wal_failed_halt

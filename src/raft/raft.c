@@ -138,6 +138,7 @@ struct efs_raft {
     efs_raft_snap_read_fn snap_read;
     efs_raft_snap_close_fn snap_close;
     efs_raft_snap_chunk_fn snap_chunk;
+    int (*snap_barrier)(void *app);
     uint32_t snap_chunk_bytes;
     void *snap_handle;
     uint64_t snap_total;
@@ -2415,6 +2416,9 @@ static int on_snap_req(struct efs_raft *r, const struct efs_raft_msg *in)
     /* Already applied through incl: truncate, do not import an older
      * image over a newer KV. */
     if (!repair && r->last_applied >= incl) {
+        /* The record names rows this member applied; they may not be durable yet. */
+        if (r->snap_barrier && (rc = r->snap_barrier(r->app)) != EFS_OK)
+            return rc;
         return snap_installed(r, &m, incl, incl_t, 0, 0, 0);
     }
     if (offset == 0) {
@@ -2646,6 +2650,7 @@ struct efs_raft *efs_raft_new(const struct efs_raft_cfg *cfg)
     r->snap_read = cfg->snap_read;
     r->snap_close = cfg->snap_close;
     r->snap_chunk = cfg->snap_chunk;
+    r->snap_barrier = cfg->snap_barrier;
     r->snap_chunk_bytes = cfg->snap_chunk_bytes;
     rc = r->store->load_hard(r->store_ctx, &r->current_term, &r->voted_for);
     if (rc != EFS_OK) {
@@ -3444,6 +3449,8 @@ int efs_raft_snapshot(struct efs_raft *r)
         return EFS_OK;
     if (r->last_applied <= r->snap_idx)
         return EFS_OK;
+    if (r->snap_barrier && (rc = r->snap_barrier(r->app)) != EFS_OK)
+        return rc;
     if (r->snap_open) {
         void *h = NULL;
         uint64_t total = 0;
