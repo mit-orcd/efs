@@ -239,30 +239,40 @@ Damage (as K507 live): the data blocks of the running member 3's segments are ov
 it halts (`INCOMPATIBLE ... unreadable block`). A program on the mount, in its own process, creates, writes, fsyncs,
 reads and closes 64 KiB files throughout and records every call.
 
-**Red-before (`resync` arm).** Plain `raft-resync` of both groups, then a restart: the import fails (`rc=-7`) and member
-3 then **refuses to start** (`committed membership record ... is unreadable or malformed; refusing to start`). The
-rebuild from that state brings it back.
+**Red-before (`resync` arm).** Plain `raft-resync` of both groups: after 30 s member 3 is still halted and has installed
+no image (`import failed group=0 ... rc=-7`); both are asserted. A restart then makes it **refuse to start**
+(`committed membership record ... is unreadable or malformed; refusing to start`; a restart alone can do that too, so
+the assert before it is the red). The rebuild from that state brings it back.
 
-| Arm | Calls recorded | Failed | Files acked, read back through member 3 leading both groups |
-|---|---|---|---|
-| rebuild | 6,500 | none | 1,300 equal |
-| down (member 2 stopped while member 3 starts) | 9,860 | one `read` EIO | 1,972 equal |
-| resync, then rebuild | 14,880 | none | 2,976 equal |
+Final run of the three arms at `95fd463353` (binaries as above), all PASS:
 
-In every arm the 200 kept files with content and the 1,150 empty files were there, no removed file was listed, and key
-digests were equal on both groups. No read returned wrong bytes. The command was refused beside the running member, a
-stop after step 3 and after step 4 left a start refused, and a second run was refused.
+| Arm | Calls recorded | Failed | Files acked | Read back through member 3 leading both groups |
+|---|---|---|---|---|
+| rebuild | 6,410 | none | 1,282 | equal |
+| down (member 2 stopped while member 3 starts) | 9,410 | none | 1,882 | equal |
+| resync, then rebuild | 14,875 | none | 2,975 | equal |
 
-The EIO: the read started 06:58:13.30 and returned after 0.48 s; member 2 shut down at 13.46 and member 3 started at
-13.51, so for that moment only member 1 was up. An earlier run of the three arms at `2e7a377b93` had no failed call
-(6,445, 9,705 and 13,015 calls).
+In every arm: the acked files and the 200 kept 4 KiB files read equal, the 1,150 empty files read empty, the 100
+removed names give ENOENT, key digests are equal on both groups. The command was refused beside the running member, a
+stop after step 3 and after step 4 left a start refused (the shipped `kv_rebuild.c` with its stop hook, not a killed
+`efsd`), and a second run was refused. Each member holds the same number of fragment files at the end.
 
-Raw lines: `/data1/06/k548m-014655` on fcstor005: `log/<arm>.log`, call records `tmp/efs-k548m-*/calls.jsonl`, daemon
-logs `stores/k548m-*/n*.log`; earlier runs in `log.first`, `log.short`, `log.three`. The loopback cell passed again
-there with its moved helper (`log/three.log`).
+**One failed call in an earlier run** (`down` at `31c1c23eee`; 1 of 3 runs of that arm): `pread` of 64 KiB on a
+descriptor just written and fsynced returned EIO after 0.48 s. The file had been published without member 3's
+fragment (member 3 stopped, "no-spare"), and member 2 shut down during the read, so only member 1's was left:
+`fetch published ino=9606762 ci=0 rc=-9`, `read: decode error (efs_rc=-9)`, `reply-eio call=ll_read_body ms=478`.
+The call table files it under "member 3 stopped"; it falls where two members were down.
+
+`gc-health removed=200` on all three members in the longer arms is the packer: the 200 small files reach its 60 s age
+(`packer: ... backlog=200`), are packed, and their standalone fragments are removed.
+
+Raw lines: `/data1/06/k548m-014655` on fcstor005 (mounts were under `/tmp/efs/mounts/k548m-014655`): `log/<arm>.log`,
+call records `tmp/efs-k548m-*/calls.jsonl`, daemon and mount logs `stores/k548m-*/`; earlier runs in `log.first`,
+`log.short`, `log.three`, `log.four`. The loopback cell passed again there with its moved helper (`log.four/three.log`).
 
 Found on the way:
-- A halt for an unreadable block does not name `efsd --rebuild-kv`; the command is named only after an image import
-  fails. The "refusing to start" line does not name it either.
-- That halt stopped one group (group 2); group 0 went on applying over the same store until a resync touched it.
+- A halt for an unreadable block does not name `efsd --rebuild-kv`, and neither does the "refusing to start" line; the
+  command is named for a rows halt and after a failed image import.
+- That halt stopped one group (group 2); group 0 showed no halt line until a resync made it read.
 - With the member stopped when its blocks are damaged, it can refuse to start at once (first try, `log.first`).
+- Loopback only: the case with the leader member down, and the second rebuild of a sound store.
