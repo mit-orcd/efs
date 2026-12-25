@@ -1,6 +1,6 @@
 # A log cut ahead of the KV WAL's barrier loses applied rows at power loss (Dec 24 2026)
 
-**Verdict: FAIL (red unit) on `053dd76e95bb`.** The smallest repair is prepared on `claude/snap-cut-sync`: **PASS there, not landing** without fable's go. The code path is in 1.0
+**Verdict: FAIL (red unit) on `053dd76e95bb`.** A second path with the same order, `raft.c:2365`, is **red on the repaired `src`** and not repaired (below). The smallest repair is prepared on `claude/snap-cut-sync`: **PASS there, not landing** without fable's go. The code path is in 1.0
 (`host_maybe_snapshot`, `efs_raft_snapshot` at `v1.0.0-alpha`, the tech lead's check); the unit was not run there.
 Found while writing the K354 form (branch `claude/k354-image-on-demand`). No K row yet.
 
@@ -144,14 +144,11 @@ else one more round (up to two `fdatasync`s). Neither barrier takes `h->mu` and 
 `fdatasync`, so no lock order is reversed. It is not the memtable flush wait that `bbcbcb5ad7` took off the pump.
 `efs_raft_snapshot` has this one caller. The other `save_snap` is `snap_installed` (`raft.c:2235`):
 - after a finished import (`raft.c:2448`), behind the import's own `efs_kv_lsm_sync_now` (K108): safe in this order;
-- **the same order, not repaired: `raft.c:2365`**, a received image at `snap_idx < incl <= last_applied` ("already
-  applied: truncate, do not import"), inside `drain_inbox` under the pump's KV hold, and `snap_installed` makes the
-  record durable even while the raft sync is held. By source, **not run**; how often a leader sends such an image is
-  not traced.
+- **the same order, not repaired: `raft.c:2365`**, the "already applied" image: see the second path below.
 
 **Owed**
 - **The sync's length on the pump, measured once under load on a physical member.**
-- A ruling on `raft.c:2365`.
+- A repair of `raft.c:2365` (the second path below), and the ruling on its form.
 
 - **The new log line shown printing on a mounted run.** It prints only when the KV WAL's sync fails: one member with an
   `fdatasync` failure injected on its WAL at a cut.
@@ -240,7 +237,7 @@ The order to keep: a SNAP record at index N may reach the disk only after the KV
 | regular cut, `efs_raft_snapshot` (`raft.c:3407`, one caller `raft_host.c:5250`; a cut asked for by `send_snap` comes the same way) | advances to `last_applied` | `raft_host.c:5241` (the repair); **none in 1.0** | 1.0: yes (red unit). Repair: no |
 | installed image, chunk path (`raft.c:2437`): `host_snap_chunk` answers OK only from a finished import | advances to the image | the import's `sync_now` on its last step (4877, K108) | no |
 | installed image, finished on the pump (`raft.c:2462`, `raft_host.c:5186`) | advances to the image | the same, 4877 | no |
-| `on_snap_req` "already applied", `snap_idx < incl <= last_applied` (`raft.c:2365`, from `drain_inbox` under the pump's hold) | advances to `incl` | **none** | **yes: open** |
+| `on_snap_req` "already applied", `snap_idx < incl <= last_applied` (`raft.c:2365`, from `drain_inbox` under the pump's hold) | advances to `incl` | **none** | **yes: red** (below) |
 | `on_snap_req`, image at or below `snap_idx`, or below the applied index and `snap_idx` | none; answers success | | |
 | restart: `efs_raft_new` reads it (`raft.c:2601`), and `efs_raft_restore_applied` raises `last_applied` to at least it (3351) | no advance: what an earlier cut or install wrote | | the loss shows here, silently |
 | raft log replay and rotation (`raft_log.c:436`, 916) | the SNAP record as written | | |
@@ -265,8 +262,8 @@ Text search only: a write through another name of the struct field would not sho
 `tests/test_snap_offered_unsynced.c` (branch `claude/snap-cut-offered`, built by `make tests/test_snap_offered_unsynced`,
 **not** in `make test`: red on purpose). A follower of three voters; one `drain_inbox` takes the leader's
 AppendEntries (100 rows, committed) and then an InstallSnapshot at `incl` = 100, under the pump's KV WAL hold; then
-power is lost. Real: `drain_inbox`, the wire decode, the receive batch, `on_snap_req`, `snap_installed`. Stand-ins are
-named in its header (`host_receive_persist` among them). fcstor009 at `e0ee5bf19bd8`, one run:
+power is lost. Real: `drain_inbox`, the wire decode, the receive batch, `on_snap_req`, `snap_installed`. The test tells the path was taken by the member's answer to the offer. Stand-ins are
+named in its header (`host_receive_persist` among them). fcstor009 at `f35d3fc961aa`, three runs, each the same:
 
 | arm | SNAP record | rows gone after the loss |
 |---|---|---|
@@ -276,16 +273,20 @@ named in its header (`host_receive_persist` among them). fcstor009 at `e0ee5bf19
 
 ### When a leader offers such an image (by source)
 
-Any `SNAP_REQ`, whatever its offset, at `snap_idx < incl <= last_applied` with no resync pending takes this path. A
-leader sends one when it holds the peer in `snap_pending` or believes `next_index` is below its log floor; so it needs
-the leader's knowledge of the peer to be **behind** the peer:
+Two things must meet. **The offer:** any `SNAP_REQ`, whatever its offset, at `snap_idx < incl <= last_applied` with
+no resync pending takes this path. A leader sends one when it holds the peer in `snap_pending` or believes `next_index`
+is below its log floor, so its knowledge of the peer is **behind** the peer. **The loss:** rows at or below `incl` must
+still be unsynced. The pump takes the hold before `drain_inbox` (`raft_host.c:10601`) and releases once per cycle
+(10726), or hands the release to the KV worker; so those rows were applied in the offer's own cycle, or in one whose
+barrier is still running. An offer later than that loses nothing (the control arm).
 
 - **AppendEntries delayed past the image.** They move the member past a queued image; the host drops the queued import
-  (`raft_host.c:13432`), and the leader, still `snap_pending`, retries the closing chunk. That retry lands here.
+  (`raft_host.c:13432`, state back to idle), and the leader, still `snap_pending`, retries the chunk. The top of
+  `on_snap_req` sends that retry here.
 - **Replies lost or late** while the leader cuts: its `next_index` for a peer that did apply falls below its floor.
-- `on_snap_rep`'s reject sets `next_index = snap_idx`; `become_leader` clears `snap_pending` and sets `next_index` past
-  its own log, so a leader change alone does not make one (a peer that applied through `incl` answers with a hint at or
-  above it).
+- **A stale AppendEntries below the follower's own `snap_idx`** is answered with hint = that `snap_idx`
+  (`raft.c:1831`), which can lie below `incl`. The other rejections hint at or above what the member applied
+  (`last_i`, or a walk that stops at the commit). `become_leader` clears `snap_pending`.
 - A repeat of the image the member **installed** does not: then `incl <= snap_idx`, answered without a cut.
 - The comment at `on_ae_rep` says a commit probe with a compacted prefix can rebase the leader to a snapshot; not
   traced.
@@ -301,10 +302,13 @@ changes, no sync is added.
 
 - **The leader** does the same as today: that reply is what an install sends (`vote_granted`, `match_index = incl`), so
   `snap_pending` is released, `match_index` rises, `next_index = incl + 1`.
-- **What relies on `snap_idx = incl` afterwards:** `test_resync_between_snapshot_and_applied`
-  (`tests/test_raft.c:3180`, K127) asserts it: "clean member: image 6 not imported ... `efs_raft_snap_index(r) == 6`".
-  That line would change. Its other assertion (applied does not move back) stays. No K127 or K113 repair path goes
-  through it (both are excluded by `repair` or are installs).
+- **What relies on `snap_idx = incl` afterwards:** one assertion, `test_resync_between_snapshot_and_applied`
+  (`tests/test_raft.c:3188`, K127): "clean member: image 6 not imported ... `efs_raft_snap_index(r) == 6`". Its other
+  halves (no import, applied does not move back) hold. No K127 or K113 repair path goes through it (excluded by
+  `repair`, or installs). The D39 model already answers "no-import" without truncating (`tests/d39_model.py:805`);
+  `src/sim/` has no such offer.
+- **Run with the form** (a throwaway edit of the one call, fcstor009, not committed): `tests/test_raft.c` fails that
+  line and no other, `tests/test_raft_store.c` passes, and the unit above is **PASS**, 0 of 100 gone.
 - **Not looked at:** whether a member that keeps the longer log can hit its log bound sooner under repeated offers.
 
 **The other form, a sync from the core before every `save_snap` at an index it applied itself:** one `cfg` hook,
