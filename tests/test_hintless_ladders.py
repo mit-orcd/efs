@@ -56,6 +56,7 @@ struct efs_conn *efs_client_conn_get(efs_node_id_t n){(void)n;return &c2;}
 int efs_conn_send_msg(struct efs_conn *c,uint8_t t,const void *b,uint32_t l){(void)c;(void)t;(void)b;(void)l;return 0;}
 void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}
 void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}
+void efs_client_node_note_reply(efs_node_id_t n){(void)n;} /* K538 */
 void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}
 void efs_readdir_trace(const char *w,uint32_t p,uint64_t pa,uint32_t m,uint32_t a,const char *n,int rc,const struct efs_msg_inode_readdir_reply *r){(void)w;(void)p;(void)pa;(void)m;(void)a;(void)n;(void)rc;(void)r;}
 int efs_chunk_size_valid(uint32_t c){return c==4194304u;}
