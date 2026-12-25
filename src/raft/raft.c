@@ -91,7 +91,7 @@ struct efs_raft {
     int listener_starved;      /* host (K106): the member's listener cannot take a connection: it refuses a TimeoutNow */
     int apply_failed, apply_lost; /* apply_lost: an image went over a failing store; only a rebuild ends it */
     uint64_t apply_try_tick;
-    int apply_try_io;        /* the last apply returned EIO */
+    int apply_try_io;        /* the last apply returned EIO, or no memory since one did */
     uint64_t pressure_ticks;   /* consecutive low-capacity leader ticks */
     uint64_t campaigns_held, capacity_stepdowns, capacity_log_tick;
     unsigned last_commit_bits; /* W145: quorum that made the last leader commit */
@@ -710,7 +710,8 @@ static int apply_committed(struct efs_raft *r)
             }
             r->apply_try_tick = r->ticks;
             rc = r->apply(r->app, idx, term, cmd, clen);
-            r->apply_try_io = rc == EFS_ERR_IO || rc == EFS_RAFT_APPLY_ROWS;
+            r->apply_try_io = rc == EFS_ERR_IO || rc == EFS_RAFT_APPLY_ROWS ||
+                              (rc == EFS_ERR_NOMEM && r->apply_try_io); /* no memory after EIO stays throttled */
             apply_note(r, rc, idx);
             if (rc == EFS_RAFT_APPLY_ROWS)
                 rc = EFS_ERR_IO;
