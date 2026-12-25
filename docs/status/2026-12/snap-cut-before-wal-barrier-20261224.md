@@ -2,7 +2,7 @@
 
 **Verdict: FAIL (red unit) on `053dd76e95bb`.** The smallest repair is prepared on `claude/snap-cut-sync`: **PASS there, not landing** without fable's go. The code path is in 1.0
 (`host_maybe_snapshot`, `efs_raft_snapshot` at `v1.0.0-alpha`, the tech lead's check); the unit was not run there.
-Found while writing the K354 form (branch `claude/k354-image-on-demand`). No K row yet.
+Found while writing the K354 form (branch `claude/k354-image-on-demand`). Rows: [K562](../k/K562.md), and [K563](../k/K563.md) for the second path.
 
 **In POSIX terms:** after a power loss a member comes back without metadata it had applied (a created file is
 `ENOENT` there, a written size is old) and nothing reports it. A leader elected from such a member answers from it.

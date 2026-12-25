@@ -685,8 +685,10 @@ Historical October 22 legend (retained):
 | K559 | read() returns EIO after about 11 s when two of three fragments cannot be fetched in time | client, false error on read(); no wrong byte | OPEN | no | [K559](k/K559.md) |
 | K560 | read() can return old bytes after another client rewrote them in place and closed the file | wrong data returned with success; reachable by source, never seen on a mount | FIXED | no | [K560](k/K560.md) |
 | K561 | the client crashes when a late chunk map answer is refused during a flush, and the whole mount is gone | client crash, possible silent memory overwrite; new in 1.0.1 | FIXED | yes | [K561](k/K561.md) |
+| K562 | a Raft log cut is durable before the rows it covers: after a power loss a server lacks metadata it had applied and does not notice | silent loss of metadata on one member at a power loss or kernel crash; also in 1.0 | FIXED | yes | [K562](k/K562.md) |
+| K563 | a snapshot image offered to a server that has applied past it can hide unsaved metadata, and a start does not check for it | silent loss of metadata on one member at a power loss or kernel crash; also in 1.0 | OPEN | no | [K563](k/K563.md) |
 
-Current counts: 72 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 189 OPEN (561 rows).
+Current counts: 73 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 190 OPEN (563 rows).
 <!-- K-REGISTER:END -->
 
 

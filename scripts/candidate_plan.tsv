@@ -338,3 +338,4 @@ K514	c	-	-	-	-	tcp	0	0
 K558	b	G	test_k558_replay_close	-	-	tcp	3	30
 K560	b	G	test_stale_pull_order	-	-	tcp	3	30
 K561	b	G	test_stale_pull_order	-	-	tcp	3	30
+K562	b	G	test_snap_cut_unsynced	-	-	tcp	3	30
