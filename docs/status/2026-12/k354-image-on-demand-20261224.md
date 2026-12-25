@@ -27,7 +27,7 @@ export (205 s at 2^27 files).
 
 1. **The periodic cut** is `save_snap` alone, at `min(applied, cursor_durable)`: at restart `efs_raft_restore_applied`
    raises applied to the cut point, so a cut past the KV's durable cursor would skip entries.
-   How to hold the cut there is to be ruled on the cut find's page (branch `claude/snap-cut-unsynced`), which proposes
+   How to hold the cut there is to be ruled on the cut find's page (branch `claude/snap-cut-sync`), which proposes
    a KV WAL sync before the cut in place of the `min`.
 2. **The ask does not cut.** It exports at the applied index X of that moment, and that X is held with the transfer
    until it ends; `send_snap` sends it, not an image named after the cut point (today it also sends nothing while
@@ -54,7 +54,7 @@ bytes a second, it lands only if `R x T` stays inside that. The export alone is 
 (export about 1.8 h) it is under about 760 creates a second. With the pin it converges while `R x T` is under the image
 size; above that the member cannot be caught up and the leader must say so.
 
-**Seen on the way, since shown red** (branch `claude/snap-cut-unsynced`, its page). `host_maybe_snapshot` runs while the pump holds the KV WAL's fsync
+**Seen on the way, since shown red** (branch `claude/snap-cut-sync`, its page). `host_maybe_snapshot` runs while the pump holds the KV WAL's fsync
 (`efs_kv_lsm_sync_hold`; released later in the same cycle), and it cuts at the applied index, not at `cursor_durable`.
 `efs_kv_lsm_flush_nowait` only freezes the memtable, or returns `BUSY` when it cannot, which `efs_raft_snapshot` takes
 as "export queued". If the log's SNAP record reaches disk before that WAL does and the host then loses power, the
