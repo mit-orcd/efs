@@ -6,6 +6,7 @@
 #include "efs/kv_key.h"
 #include "efs/kv_lsm.h"
 #include "efs/meta_apply.h"
+#include "efs/session.h"
 #include "../src/kv/kv_lsm_internal.h"
 #include <assert.h>
 #include <dirent.h>
