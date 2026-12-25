@@ -143,7 +143,7 @@ COMMON_SRCS = src/meta/append_plan.c $(COMMON_DIR)/publication.c $(COMMON_DIR)/p
               src/client/read.c \
               src/client/write.c \
               src/client/degraded_reason.c \
-              src/client/bufpool.c src/client/writer_state.c src/client/publication_ack_owner.c src/client/publication_writeback.c src/client/put_ticket_owner.c src/client/stop_phase.c src/client/data_commit.c src/client/put_window.c src/client/put_phase.c src/client/progress.c src/client/rw_span.c \
+              src/client/bufpool.c src/client/writer_state.c src/client/put_ticket_owner.c src/client/stop_phase.c src/client/data_commit.c src/client/put_window.c src/client/put_phase.c src/client/progress.c src/client/rw_span.c \
               src/client/inode_rpc.c \
               src/client/stage_evict.c \
               src/client/node_cache.c
@@ -350,8 +350,6 @@ test-report-pressure:
 	python3 tests/test_k114_read_sites.py mkdir
 	python3 tests/test_k114_read_sites.py bounded
 	python3 tests/test_k114_read_sites.py view
-	python3 tests/test_k114_read_sites.py lane_view
-	python3 tests/test_k114_read_sites.py publication
 	python3 tests/test_k106_commit_cut.py
 	python3 tests/test_k106_poke_wait.py
 	python3 tests/test_k160_hosted_slot.py
@@ -488,11 +486,8 @@ test-fold-observation:
 	python3 tests/test_partial_uncond.py
 	python3 tests/test_writer_fence_merge.py
 	python3 tests/test_writer_view_rpc.py
-	python3 tests/test_lane_writer_view_rpc.py
 	python3 tests/test_lane_writer_host.py
-	python3 tests/test_lane_bootstrap_rpc.py
 	python3 tests/test_lane_bootstrap_host.py
-	python3 tests/test_writer_admission_rpc.py
 	python3 tests/test_writer_deadline.py
 	python3 tests/test_truncate_admission.py
 	python3 tests/test_truncate_read_reuse.py
@@ -1105,7 +1100,6 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_recorder_stop.py
 	python3 tests/test_recorder_start.py
 	python3 tests/test_address_parser.py
-	python3 tests/test_publication_writeback.py
 	python3 tests/test_lane_bootstrap_export.py
 	./tests/test_wire
 	./tests/test_tcp_counts
@@ -1421,7 +1415,7 @@ efs-mgmt: $(MGMT_OBJ) $(LIB)
 tests/test_reply_buffers: tests/test_reply_buffers.c src/client/reply_buffers.h
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< -lpthread
 
-tests/test_bufpool: tests/test_bufpool.c src/common/common.c src/common/settings.c src/client/publication_ack_owner.c include/efs/publication_ack.h src/client/bufpool.c src/client/buf_memory_limit.h src/client/writer_state.c include/efs/writer_state.h include/efs/writer_ranges.h src/client/client_internal.h src/client/progress.c src/client/progress.h
+tests/test_bufpool: tests/test_bufpool.c src/common/common.c src/common/settings.c src/client/bufpool.c src/client/buf_memory_limit.h src/client/writer_state.c include/efs/writer_state.h include/efs/writer_ranges.h src/client/client_internal.h src/client/progress.c src/client/progress.h
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/client/progress.c src/common/common.c src/common/settings.c src/common/version.c -lpthread
 
 tests/test_buf_memory_limit: tests/test_buf_memory_limit.c src/client/buf_memory_limit.h
@@ -1453,7 +1447,6 @@ test-client-memory: tests/test_reply_buffers tests/test_bufpool tests/test_buf_m
 	python3 tests/test_recorder_stop.py
 	python3 tests/test_recorder_start.py
 	python3 tests/test_address_parser.py
-	python3 tests/test_publication_writeback.py
 	python3 tests/test_lane_bootstrap_export.py
 
 $(filter src/client/%.o,$(COMMON_OBJS)) $(CLIENT_OBJS) $(BENCH_CLIENT_OBJ): src/client/client_internal.h include/efs/wb_recovery.h src/client/progress.h

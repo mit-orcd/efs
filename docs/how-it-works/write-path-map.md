@@ -26,7 +26,7 @@ State: `g_dcache` (`shard[]` via `dcache_mu`, `shard_io[]` via `dcache_io_mu`, `
 
 Entry points: `efs_dcache_init`, `efs_dcache_ino_pinned`, `efs_dcache_trace_on`. Also called from other files: `efs_dcache_init` `efs_dcache_ino_pinned` `efs_dcache_trace_on` `now_ns`
 
-Functions: `now_ns` `dcache_since_reset` `dcache_seq_next` `efs_client_seq_next` `dcache_seq_now` `dcache_trace_on` `efs_dcache_trace_on` `dcache_trace_ranges` `dcache_pin_ensure` `dcache_pin_add` `dcache_pin_release` `efs_dcache_ino_pinned` `dcache_note_dirty_bytes` `dcache_init` `dcache_ensure` `efs_dcache_init` `dcache_slot` `dcache_mu` `dcache_io_mu` `dcache_index_set` `dcache_dirty_link` `dcache_dirty_unlink` `dcache_set_dirty` `dcache_find` `dcache_metadata_idle` `dcache_chain_reuse` `dcache_find_meta` `dcache_keep_on_drop` `dcache_typed_admission_idle` `idx_mu_not_mine` `dcache_uncount_extra` `dcache_drop_held`, `dcache_drop_locked` `dcache_apply_init`
+Functions: `now_ns` `dcache_since_reset` `dcache_seq_next` `efs_client_seq_next` `dcache_seq_now` `dcache_trace_on` `efs_dcache_trace_on` `dcache_trace_ranges` `dcache_pin_ensure` `dcache_pin_add` `dcache_pin_release` `efs_dcache_ino_pinned` `dcache_note_dirty_bytes` `dcache_init` `dcache_ensure` `efs_dcache_init` `dcache_slot` `dcache_mu` `dcache_io_mu` `dcache_index_set` `dcache_dirty_link` `dcache_dirty_unlink` `dcache_set_dirty` `dcache_find` `dcache_metadata_idle` `dcache_chain_reuse` `dcache_find_meta` `dcache_keep_on_drop` `idx_mu_not_mine` `dcache_uncount_extra` `dcache_drop_held`, `dcache_drop_locked` `dcache_apply_init`
 
 Logs: `EFS_DCACHE_TRACE=1` prints one `dcache ino= ci=` line per slot transition (`dcache_trace_ranges`); `client: sparse metadata small-page hint unavailable`.
 
@@ -38,9 +38,9 @@ Does: Writes land here: a write is merged into the slot body (`dcache_add_range`
 
 State: slot fields of `g_dcache.e[]` under the slot's `dcache_mu`; the local chunk map is read under `g_client.idx_mu`, taken outside the slot lock (never under it).
 
-Entry points: `efs_dcache_try_patch`, `efs_dcache_store_full_owned`, `efs_dcache_admit_lane_write`, `efs_dcache_write_lane`, `efs_dcache_copy`, `efs_dcache_overlay`, `efs_dcache_drop_if_clean`, `efs_dcache_has`, `efs_dcache_get`. Also called from other files: `dcache_image_current` `dcache_note_size` `efs_dcache_admit_lane_write` `efs_dcache_bind_writer` `efs_dcache_copy` `efs_dcache_copy_kept` `efs_dcache_copy_unpub` `efs_dcache_drop_if_clean` `efs_dcache_get` `efs_dcache_has` `efs_dcache_overlay` `efs_dcache_overlay_lane` `efs_dcache_retire_clipped` `efs_dcache_store_full_owned` `efs_dcache_trim_metadata` `efs_dcache_try_patch` `efs_dcache_write_lane` `efs_dcache_yield_extra`
+Entry points: `efs_dcache_try_patch`, `efs_dcache_store_full_owned`, `efs_dcache_copy`, `efs_dcache_overlay`, `efs_dcache_drop_if_clean`, `efs_dcache_has`, `efs_dcache_get`. Also called from other files: `dcache_image_current` `dcache_note_size` `efs_dcache_copy` `efs_dcache_copy_kept` `efs_dcache_copy_unpub` `efs_dcache_drop_if_clean` `efs_dcache_get` `efs_dcache_has` `efs_dcache_overlay` `efs_dcache_store_full_owned` `efs_dcache_trim_metadata` `efs_dcache_try_patch` `efs_dcache_yield_extra`
 
-Functions: `chunk_obs_has_live_spans` `chunk_obs_masked` `efs_dcache_trim_metadata` `dcache_full_overwrite` `efs_dcache_has` `efs_dcache_get` `dcache_range_covered` `dcache_unpublished` `dcache_written_end` `efs_client_ino_written_end` `dcache_image_current` `dcache_look` `efs_dcache_copy` `efs_dcache_probe_mark` `efs_dcache_copy_kept` `efs_dcache_copy_unpub` `efs_dcache_overlay` `efs_dcache_own_aside` `efs_dcache_aside_paint` `efs_dcache_overlay_lane` `efs_dcache_retire_clipped` `efs_dcache_bind_writer` `efs_dcache_write_lane` `efs_dcache_drop_if_clean` `dcache_store_owned_locked` `dcache_merge_owned` `dcache_add_range` `dcache_run` `dcache_own_mark` `dcache_one_run` `dcache_overlay_own` `dcache_own_new` `dcache_own_unused` `dcache_own_drop` `dcache_own_give` `dcache_lazy_open` `dcache_lazy_takes` `dcache_lazy_settle` `dcache_patch_full` `dcache_patch` `base_step_begin` `base_step_end` `dcache_load_and_patch` `dcache_note_unreserved` `dcache_note_size` `dcache_store_full_chunk` `dcache_store_full_owned_run` `efs_dcache_store_full_owned` `dcache_try_patch_run` `efs_dcache_try_patch` `dcache_patch_sparse` `dcache_take` `dcache_account_extra` `efs_dcache_yield_extra` `efs_dcache_admit_lane_write` `dcache_install_image` `dcache_body_to_rdcache` `dcache_img_to_rdcache` `dcache_fetch_merge_base` `span_of` `efs_dcache_bind_writer_run` `efs_dcache_write_lane_run` `efs_dcache_admit_lane_write_run` `shared_call_locked` `efs_dcache_shared_write_begin` `efs_dcache_shared_write_end` `shared_take_back_chunk` `efs_dcache_taken_back_pending` `efs_dcache_take_back`
+Functions: `chunk_obs_has_live_spans` `chunk_obs_masked` `efs_dcache_trim_metadata` `dcache_full_overwrite` `efs_dcache_has` `efs_dcache_get` `dcache_range_covered` `dcache_unpublished` `dcache_written_end` `efs_client_ino_written_end` `dcache_image_current` `dcache_look` `efs_dcache_copy` `efs_dcache_probe_mark` `efs_dcache_copy_kept` `efs_dcache_copy_unpub` `efs_dcache_overlay` `efs_dcache_own_aside` `efs_dcache_aside_paint` `efs_dcache_drop_if_clean` `dcache_store_owned_locked` `dcache_merge_owned` `dcache_add_range` `dcache_run` `dcache_own_mark` `dcache_one_run` `dcache_overlay_own` `dcache_own_new` `dcache_own_unused` `dcache_own_drop` `dcache_own_give` `dcache_lazy_open` `dcache_lazy_takes` `dcache_lazy_settle` `dcache_patch_full` `dcache_patch` `base_step_begin` `base_step_end` `dcache_load_and_patch` `dcache_note_unreserved` `dcache_note_size` `dcache_store_full_chunk` `dcache_store_full_owned_run` `efs_dcache_store_full_owned` `dcache_try_patch_run` `efs_dcache_try_patch` `dcache_patch_sparse` `dcache_take` `dcache_account_extra` `efs_dcache_yield_extra` `dcache_install_image` `dcache_body_to_rdcache` `dcache_img_to_rdcache` `dcache_fetch_merge_base` `span_of` `shared_call_locked` `efs_dcache_shared_write_begin` `efs_dcache_shared_write_end` `shared_take_back_chunk` `efs_dcache_taken_back_pending` `efs_dcache_take_back`
 
 Logs: none.
 
@@ -74,19 +74,17 @@ Logs: none.
 
 Tests: `tests/test_put_window_interface.c` `tests/test_put_window_callers.py` `tests/test_put_window_deadline.py` `tests/test_writer_fence_merge.py` `tests/test_read_failure_admission.py` `tests/test_read_refs_window.py` `tests/test_client_memory.py` `tests/test_put_window_chunk.py`
 
-## Dcache publication hand-off
+## Report sequence and shared snapshot
 
-Does: The writer-state (D25) side of publication: snapshot a lane of the body, begin and finish a publication, report the result and consume it. These calls move a slot between 'accepted', 'sent' and 'published' for epoch-owned writers.
+Does: The last REPORT sequence of the mount and the check that a shared snapshot still matches.
 
-State: slot and `efs_writer_state` fields under the slot's `dcache_mu`; no file-scope state.
+State: none of its own.
 
-Entry points: `efs_dcache_snapshot_lane`, `efs_dcache_snapshot_publication`, `efs_dcache_begin_publication`, `efs_dcache_finish_publication`, `efs_dcache_publication_report`, `efs_dcache_complete_publication`, `efs_dcache_publication_request`, `efs_dcache_consume_publication`, `efs_dcache_publication_result`. Also called from other files: `efs_dcache_begin_publication` `efs_dcache_complete_publication` `efs_dcache_consume_publication` `efs_dcache_finish_publication` `efs_dcache_publication_report` `efs_dcache_publication_request` `efs_dcache_publication_request_ticketed` `efs_dcache_publication_result` `efs_dcache_snapshot_lane` `efs_dcache_snapshot_publication`
-
-Functions: `dcache_snapshot_lane` `efs_dcache_snapshot_lane` `efs_dcache_snapshot_publication` `efs_dcache_begin_publication` `efs_dcache_finish_publication` `efs_dcache_publication_report` `efs_dcache_complete_publication` `efs_dcache_publication_request_ticketed` `efs_dcache_publication_request` `efs_dcache_consume_publication` `efs_dcache_publication_result` `efs_client_last_report_sequence` `efs_client_shared_snapshot_matches`
+Functions: `efs_client_last_report_sequence` `efs_client_shared_snapshot_matches`
 
 Logs: none.
 
-Tests: `tests/test_client_memory.py` `tests/test_publication_writeback.py`
+Tests: `tests/test_client_memory.py`
 
 ## Reclaim
 
