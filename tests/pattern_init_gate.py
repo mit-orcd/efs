@@ -171,6 +171,10 @@ def main():
         if verdict != 'FAIL':
             continue
         unattributed.write_text('')
+        # The rerun writes the same files: keep the failing attempt's, which is what the FAIL line stands for.
+        for kind in ('out', 'compile'):
+            os.replace(out / ('%d.%s' % (i + 1, kind)), out / ('%d.first.%s' % (i + 1, kind)))
+        results[i] = verdict, '%s [%d.first.out]' % (why, i + 1)
         again = run_one(i + 1, commands[i], env, out, args.timeout)
         started = sorted(set(re.findall(r'^DAEMON (\S+)', unattributed.read_text(), re.M)))
         if started and again[0] != 'PASS':

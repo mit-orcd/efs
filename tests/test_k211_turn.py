@@ -230,7 +230,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k211-turn-') as d:
         subprocess.run(cc + ([] if name == 'real' else ['-w']) + [str(c), '-o', str(Path(d) / name)], check=True)
         return subprocess.run(wrap() + [str(Path(d) / name)], capture_output=True, text=True, timeout=timeout(limit))
     ok = build('real', code, 60)
-    print(ok.stdout.strip() or ok.stderr.strip())
+    print((ok.stdout + ok.stderr).strip())  # both: a failed assert() is on stderr, and lost if stdout had a line
     assert ok.returncode == 0, 'K211 turn: the production functions fail their cases'
     def kill(item):
         name, (old, new) = item
