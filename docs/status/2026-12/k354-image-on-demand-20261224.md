@@ -27,6 +27,8 @@ export (205 s at 2^27 files).
 
 1. **The periodic cut** is `save_snap` alone, at `min(applied, cursor_durable)`: at restart `efs_raft_restore_applied`
    raises applied to the cut point, so a cut past the KV's durable cursor would skip entries.
+   How to hold the cut there is to be ruled on the cut find's page (branch `claude/snap-cut-unsynced`), which proposes
+   a KV WAL sync before the cut in place of the `min`.
 2. **The ask does not cut.** It exports at the applied index X of that moment, and that X is held with the transfer
    until it ends; `send_snap` sends it, not an image named after the cut point (today it also sends nothing while
    `snap_idx` is 0). X is at or above the cut, so the floor is never past X + 1. A follower behind the floor must raise
