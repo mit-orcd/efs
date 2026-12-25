@@ -48,12 +48,12 @@ def script(path, body):
 
 
 def make_shim(directory, flags):
-    """cc, gcc, clang: the real compiler with `flags` last, a failed call noted in $EFS_PI_LOG."""
+    """cc, gcc, clang: the real compiler with `flags` last, each call's outcome noted in $EFS_PI_LOG."""
     for name in ('cc', 'gcc', 'clang'):
         real = shutil.which(name)
         if real:
             script(directory / name, '"%s" "$@" %s\nrc=$?\n'
-                   '[ $rc = 0 ] || echo "BUILDFAIL" >> "${EFS_PI_LOG:-/dev/null}"\nexit $rc\n' % (real, flags))
+                   'echo "CC $rc" >> "${EFS_PI_LOG:-/dev/null}"\nexit $rc\n' % (real, flags))
 
 
 def mounted_here():
@@ -91,7 +91,8 @@ def run_one(index, command, env, out, timeout):
     started = sorted(set(re.findall(r'^DAEMON (\S+)', notes, re.M)))
     if started:
         return 'NOTRUN', 'starts ' + ' '.join(started)
-    if 'BUILDFAIL' in notes:
+    # The last compiler call: a harness may first try a link that is meant to fail.
+    if re.findall(r'^CC (\d+)', notes, re.M)[-1:] not in ([], ['0']):
         error = next((l for l in text.splitlines() if 'error' in l), text.strip().rsplit('\n', 1)[-1])
         return 'NOTRUN', 'cannot build: ' + error[:160]
     last = text.strip().splitlines()[-1][:160] if text.strip() else ''
