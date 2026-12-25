@@ -167,6 +167,33 @@ T does it in 1.67 ms alone and the floor is 1.00 ms, so it is possible only if t
 time; today it is 14 times that. No kept run says which of the pump, `h->mu`, the sync or the directory lock takes the
 20 ms. One 48-rank run with the existing batch counters (`EFS_BATCH_OBS`) and in-flight counts would.
 
+## The client's own time: 0.36 and 1.03 ms per file
+
+Time of a call that is in no waited round trip, from T's per-frame send and reply times (medians of 5 files; medians
+do not add exactly). No client profile of these calls was kept that I found; which function spends it is not measured.
+
+| part | us | note |
+| --- | --- | --- |
+| `open()`: call start to the first send (LOOKUP) | 264 | kernel entry, FUSE dispatch to a worker, client code before the send; not split |
+| `open()`: between its five rounds | 63 | 23, 14, 7, 19 |
+| `open()`: last reply to return | 17 | K256 saw about 25 |
+| `close()` | 20 | |
+| **(a) create + close** | **364** | the 0.36 |
+| `write()` of 4 KiB | 58 | waits for no reply |
+| `fsync()`: call start to the first send (rights query) | 380 | one FUSE request on an open file: `efs_append_flush_report()` before its first request; not split |
+| `fsync()`: between its rounds | 140 | 20, 22, 36, 62 |
+| `fsync()`: last reply to return | about 110 | derived from the call's median |
+| **(b) 4 KiB + close** | **about 1,000** | the 1.03 |
+
+- **Waiting to start is most of it:** 264 us and 380 us before the first send. The `fsync()` one is 367 us with 16
+  processes too, which suggests work rather than a cold wake-up. `open()`'s cannot be checked that way: with 16
+  processes in one directory it waits 22.5 ms for the directory lock.
+- **Tracing:** T's client ran with a preload that writes one log line per frame (a formatted `write()` under a mutex)
+  and copies each frame. An `open()` logs about 10 lines. At an assumed 2 to 5 us a line that is under 50 us of
+  `open()`'s 344 and similar for `fsync()`: **an estimate, there is no untraced arm.** The untraced D4 run was slower
+  per call than T, on other hosts, so it does not bound it either way.
+- One run with `perf` on `efs-fuse`, and the same cell with and without the preload, would answer both.
+
 ## Changes (numbered as sent first)
 
 Change 1 is worth building alone: nothing above absorbs it. Its price is more than the first
