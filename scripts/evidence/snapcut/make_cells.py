@@ -18,6 +18,9 @@ cut = once((t / 'test_k106_halt_fsync_live.py').read_text(), line, f"    env['EF
 cut = once(cut, 'c.procs[STOP].send_signal(signal.SIGSTOP)', "c.stop(STOP, signal.SIGKILL); print('  member killed', flush=True)")
 (t / 'cell_cut_killed.py').write_text(once(cut, 'c.procs[STOP].send_signal(signal.SIGCONT)\n        th.join', 'pass\n        th.join'))
 
+# WRONG as run at 7693136610: only the boot elections log "became leader", so the victim is the boot leader of group 2,
+# not the leader at the kill. K106 itself places groups 0 and 2 on member STOP (3): only runs with victim 3 count.
+# The "leaders at the stop" column of slow.py has the same defect.
 # cell_cut_leader2.py: the member that leads group 2 at the kill (by the members' logs) is SIGKILLed, not member 3
 HELP = '''def leaders(c):
     """{group: (term, member, epoch of the line)} by the members' "became leader" lines."""

@@ -38,10 +38,10 @@ for run in sys.argv[1:]:
     print(f'{run.rsplit("/", 1)[1]}: calls above 6 s: {len(slow)} of {len(ops)}, longest {max(o[3] for o in ops)} s; stop {stamp(stop)}')
     for thread, op, t0, dur, err in slow[:12]:
         end = t0 + dur
-        rec = [f'{n} {x[25:175]}' for n in sorted(logs) for t, x in logs[n] if 'txn-recover' in x and end - 0.5 <= t <= end + 0.1]
         cut = {n: max((t for t, x in logs[n] if 'raft-snap: start' in x and t <= end), default=None) for n in sorted(logs) if re.fullmatch(r'n\d', n)}
         print(f'  {op} thread={thread} dur={dur} errno={err} start={stamp(t0)} ({t0 - stop:+.2f} s of the stop) end={stamp(end)}')
-        print(f'    ENDED BY txn-recover: {rec[0] if rec else "none"}')
+        last = max(((t, n) for n in logs for t, x in logs[n] if 'txn-recover' in x and t <= end + 0.05), default=None)
+        print(f'    last txn-recover before the end: ' + (f'{end - last[0]:.2f} s before, on {last[1]}' if last else 'none') + ' (client BUSY pause at most 0.8 s)')
         print('    last cut before the end: ' + ' '.join(f'{n}={stamp(t)}' for n, t in cut.items() if t))
         for name in sorted(logs):
             if re.fullmatch(r'n\d', name):
