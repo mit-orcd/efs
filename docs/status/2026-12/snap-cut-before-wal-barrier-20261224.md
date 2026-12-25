@@ -444,3 +444,33 @@ unit's recipe and budget row are unchecked; a member of three; a daemon; the oth
 The restart-time `send_snap` path that does not converge is [K461](../k/K461.md) (open).
 
 Owed with the repair: the unit in the test lists, its budget row and sanitizer entries.
+
+## Joined with the halt; three voters; the start side built
+
+Branch `claude/102-halt-callback` (base `b626d8c634`, the server join): `claude/wal-failed-halt` plus the callback form. Code under test `a923599f78`. fcstor009, mount-free, stores and temporaries under `/data1/07/k485-join`. Nothing merged or pushed.
+
+**Three voters, one member's KV WAL fails** (`tests/test_wal_failed_three.c`, in `make test` and both sanitizer lists; 0.9 s alone, row ceiling 5 s).
+
+- Inside the log window the halted member is sent AppendEntries only: 600 in 200 heartbeats at one proposal a heartbeat (1,200 entry bytes), 200 (0 bytes) when quiet, no InstallSnapshot. It acknowledges and applies nothing. The other two go on. After a restart with a sound WAL it catches up from the log. The same with the failed member as leader.
+- Below the floor (cell `image`, outside `make test`, red by design): 163 InstallSnapshot in 200 heartbeats, each answered "still importing" (3.0 MB in this run, up to 4 MiB a chunk). With the `raft.c` change of `claude/k515-resend-pause` applied as a throwaway: 10 in 200 heartbeats, one image after the restart. No second pause built: the join wants K515.
+- By source, not in the unit: an offered image at or below the applied index of a halted member (a leader with a stale view) fails the barrier, so that member stays silent to it.
+
+**The LSM's own `io_failed`** does not lead to this halt: the barrier reads only the WAL's flag, and `kv_compact.c` never sets that one. By source, after a failed flush or compaction a writing apply gets `EFS_ERR_IO` (on the join the leader steps down, "apply-failed"), reads go on being served, and with nothing proposed nothing happens.
+
+**Start side.** The barrier and the import write the KV cursor, so each `SNAP` record has a cursor at or above it. At attach, a cursor below `snap_idx` sets the import-dirty state, logs `store cursor N is behind the log's snapshot point M` and asks for an image. It compares the KV cursor, not `applied.N`, which is written without the rows.
+
+- Red (`raft_host.c` of `34de29c92e`): a cut on a no-op entry leaves cursor 0 under record 1; an installed image leaves cursor 0 under record 21; a store that lost a row under record 21 is served and the row never returns.
+- Green: the first two restart served; the third is refused and an image brings the row back, with and without traffic.
+- Removing any one of the barrier write, the import write or the start check turns the unit red.
+- One promise changed: a forward install now raises an older cursor to the image (`test_snap_import_pump`, `INCL - 3` case); it used to leave it. Removing the lowering in `host_applied_rewind` still turns that unit red.
+
+Not built from the ten lines: line 8 (the silent raise in `efs_raft_restore_applied` is unchanged) and a cell for line 9 (every voter below). The check runs only when there is no import mark, which already refuses.
+
+**Checks.** 233 Python source-slicing units, 0 failed; the C units of `raft_host.c`, `test_raft`, `test_raft_store` pass; ASan and TSan on six entries pass. `tests/test_make_test_recipe.py` fails on the base's `tests/pattern_init_gate.py` (K416); with that one name excluded it passes (gate budget 1,431 s of 1,750 s). NOTRUN: daemon restart cells, `make test` and the new log line on a real mount (all need a mount host, after the gate).
+
+Reproduce:
+
+```sh
+make -j16 tests/test_wal_failed_three tests/test_snap_import_pump && ./tests/test_wal_failed_three && ./tests/test_snap_import_pump
+./tests/test_wal_failed_three image   # red without K515
+```
