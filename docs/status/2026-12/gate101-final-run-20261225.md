@@ -155,7 +155,7 @@ and that no script has its first run here: the new K566 cell and the export test
 | 7a | `83754554ee21` | fcstor006 | 17:35 | 18:02 | `p7a/173535` | passed | k503-rate 2/2, k503-compact 4/4, k503-memory 2+2 |
 | 7b | `83754554ee21` | fcstor003 | 17:35 | 17:40 | `p7b/173541` | passed | k518-frozen reached 5 of 3-5, k500 2 of 2 |
 | 7c | `83754554ee21` | fcstor003 | 17:40 | 18:04 | `p7c/174059` | passed | 8 of 9 lines; k501-mounted NOTRUN, reached 0 of 10 (the row passes by its units) |
-| 1b | `83754554ee21` | fstor007 | 18:03 | | `p1b/180334` | running | the rerun |
+| 1b | `83754554ee21` | fstor007 | 18:03 | | `p1b/180334` | passed | the rerun, 55 of 55 (the tech lead's figure) |
 
 ### The ORCD scratch quota (Dec 25, 11:01)
 
@@ -199,3 +199,14 @@ As the tech lead reports it: 6b was started three times by mistake on fcstor006 
 `p6b/180329`, 18:03; old copies of the chain script were still alive on the Mac). `180324` and `180329` were stopped at
 18:34 without a result: neither reds nor passes. `180321` goes on alone and is the one that counts; it shared the host
 and drive with the other two from 18:04 to 18:34. No source or script of the gate changed.
+
+Why `180321` counts: the three copies had their own trees, stores, mounts and ports (180321: 45485, 45665, 46485;
+180324: 35379, 39283, 60253; 180329: 50887, 51143, 52535); they shared the host, drive `/data1/09` and the time 18:04 to
+18:34. The other two were stopped by exact pid. Cause: `chain.sh` copies on the Mac from 10:58 and 17:37 outlived
+`screen -X quit`; there is now one per host with a pid file.
+
+### Two reds outside the gate
+
+`test_k384c_report_race` and `test_u1_flush_direct_mounted` are red at `83754554ee21` in a hand run on fcstor004. They
+are **not parts of this gate**: the first is K384's cell under D150 (ruled Dec 18), the second an outdated test, repaired
+after the cut.
