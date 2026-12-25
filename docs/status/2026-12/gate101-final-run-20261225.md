@@ -147,6 +147,13 @@ and that no script has its first run here: the new K566 cell and the export test
 |---|---|---|---|---|---|---|---|
 | 7a | `83754554ee21` | fcstor006 | 11:01 | | `p7a/110052` | no result: environment | [quota](#the-orcd-scratch-quota-dec-25-1101) |
 | 7b | `83754554ee21` | fcstor003 | 11:01 | | `p7b/110100` | no result: environment | the same |
+| 1 | `83754554ee21` | fstor007 | 17:35 | 17:58 | `p1/173534` | passed | 1260 passed, 1 known red K388, 15 NOTRUN to be covered |
+| 1 | `83754554ee21` | fcstor004 | 17:38 | 18:02 | `p1/173750` | passed | 1260 passed, 1 known red K388, 1 K122 reading, 14 NOTRUN to be covered |
+| 1b | `83754554ee21` | fstor007 | 18:01 | 18:01 | `p1b/180126` | **failed** | red before any test, [below](#part-1b-p1b180126) |
+| 1c | `83754554ee21` | fstor007 | 17:59 | 18:01 | `p1c/175853` | passed |  |
+| 2 | `83754554ee21` | fcstor005 | 17:38 | 17:54 | `p2/173751` | passed |  |
+| 7a | `83754554ee21` | fcstor006 | 17:35 | 18:02 | `p7a/173535` | passed | k503-rate 2/2, k503-compact 4/4, k503-memory 2+2 |
+| 7b | `83754554ee21` | fcstor003 | 17:35 | 17:40 | `p7b/173541` | passed | k518-frozen reached 5 of 3-5, k500 2 of 2 |
 
 ### The ORCD scratch quota (Dec 25, 11:01)
 
@@ -161,3 +168,21 @@ tar: docs/status/2026-10/intel-opid-report-correctness-20261014.md: Cannot open:
 
 Their `LINE` entries read `failed: build`. Both screens had ended by 11:03; no process or mount of these runs was left;
 the run directories are kept. 7c, 7d and 7f were not started.
+
+### Before the repeat (17:34)
+
+The 119 old source copies were deleted (119 of 119, rc 0; the yes typed by Mike). A create-and-remove probe on
+`~/orcd/scratch/efs/gate101` at 17:34:10 was ok from fcstor003, 004, 005, 006, 008, 009, 011, fstor007, node9900 and
+node9901; 20,000 new files were created and removed on fcstor009 without a refusal. Entries in `~/orcd/scratch/efs`:
+1,888 before the deletion, 1,769 after (the tech lead's figures). The runs of the quota stop (p1/105844, p1/105846,
+p2/105844, p7a/110052, p7b/110100; p4/110110 and p5/110103 never started) are environment reds and do not count.
+I probed again before each of my parts and searched each of my finished run directories for `Storage quota`,
+`Disk quota exceeded` and `EDQUOT`: no log, output or result holds one (the source copies inside hold the words in docs
+and tests).
+
+### Part 1b, `p1b/180126`
+
+A red before any test; the reason as the tech lead wrote it before the rerun: `run_fault_gate.py` refuses an existing
+mount directory, and the trial `p1b/133302` of Dec 24 had left the fixed name `/data1/efs/mounts/fgrun` of `p1b.sh`
+(55 empty directories, nothing mounted). It is renamed to `fgrun-b79b11-133302`, with no source change, and 1b runs
+again whole. Whether 1 and 1c repeat is asked of fable: **open**.
