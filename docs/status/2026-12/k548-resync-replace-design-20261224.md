@@ -182,9 +182,11 @@ A fresh cluster (AGENTS.md). The store format does not change; the status reply 
 `/data1/06`), no mount; `--rebuild-kv` is `./efsd`, members run the fault build. 200 empty files per group.
 Two runs of each arm with `EFS_FAULT_SNAP_BYTES=8192` (logs cut, snapshot index about 690 to 710 on all three) and
 one with `EFS_FAULT_SNAP_BYTES=1073741824` (no log cut, snapshot index 0): all PASS. Raw lines:
-`/data1/06/k548c-012142` on fcstor009: `log.run1`, `log.run2` (8 KiB), `log` (no cut), daemon logs in
+`/data1/06/k548c-012142` on fcstor009: `log.run1`, `log.run2` (8 KiB), `log.nocut` (no cut), daemon logs in
 `stores/k548-*/n*.log`; `log.first` is a NOTRUN at `0ee672618c` (the cell waited for a `halted:` line that a rows
 halt does not print).
+Both arms passed again (8 KiB window, `log`) at `df54fbd6e9`, which adds the assert that member 3 leads no group before
+its image; the no-cut run's lines are then in `log.nocut`.
 
 Reproduce: `make -j16 FUSE_ROOTS=$HOME/efs/libfuse all tests/faults/efsd`, then with `EFS_STORE_ROOT` and `TMPDIR`
 in a run directory on the data volume, `python3 tests/test_k548_three.py` and `... test_k548_three.py resync`.
