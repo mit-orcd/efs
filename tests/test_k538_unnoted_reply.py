@@ -96,7 +96,7 @@ int efs_conn_send_msg(struct efs_conn *c,uint8_t t,const void *b,uint32_t n){(vo
 int efs_conn_recv_msg(struct efs_conn *c,uint8_t *t,void **p,uint32_t *n){(void)c;(void)t;(void)p;(void)n;return 0;}
 ''' + func(rpc, 'static int rpc_mkfs_exchange(') + r'''
 static volatile int stop;static struct efs_conn *second;static int noted,answered;
-static void *others(void *p){(void)p;while(!stop){uint8_t t=0;void *r=NULL;uint32_t n=0;
+static void *others(void *p){(void)p;while(!__atomic_load_n(&stop,__ATOMIC_ACQUIRE)){uint8_t t=0;void *r=NULL;uint32_t n=0;
   if(!rpc_mkfs_exchange(3,second,(const uint8_t *)"x",1,&t,&r,&n))answered++;
   if(noted)efs_client_node_note_ok(3);
   usleep(500000);}
@@ -114,7 +114,7 @@ int main(int argc,char **argv){
  pthread_t t;t0=monotonic_ms();if(!silent)assert(!pthread_create(&t,NULL,others,NULL));
  efs_client_rpc_set_deadline_ms((uint64_t)t0+12000);
  efs_client_conn_await_reply(3,c);
- int64_t ms=monotonic_ms()-t0;stop=1;if(!silent)pthread_join(t,NULL);
+ int64_t ms=monotonic_ms()-t0;__atomic_store_n(&stop,1,__ATOMIC_RELEASE);if(!silent)pthread_join(t,NULL);
  pthread_mutex_lock(&g_client.conn_lock[0]);
  int down=g_client.node_down_until_ms[0]>0,mute=g_client.node_mute[0],noaccept=g_client.node_noaccept[0];
  pthread_mutex_unlock(&g_client.conn_lock[0]);
