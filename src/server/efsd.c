@@ -13,6 +13,7 @@
 #include "discovery.h"
 #include <arpa/inet.h>
 #include "storage_roots.h"
+#include "kv_rebuild.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1410,6 +1411,25 @@ static int cut_short(const char *meta_root, const char *names)
     return boot;
 }
 
+/* efsd --rebuild-kv STORAGE: K548, once, with the member stopped. Returns the exit status. */
+static int rebuild_member_kv(const char *meta_root)
+{
+    char mdraft[EFS_MAX_PATH + 16], err[EFS_MAX_PATH + 256];
+    snprintf(mdraft, sizeof(mdraft), "%s/mdraft", meta_root);
+    /* sync: startup, before the reporter exists */
+    fprintf(stderr, "rebuild: this member's metadata is taken from the other two members; both must be up and their "
+            "stores sound.\nrebuild: the old engine is kept at %s/kv.damaged and is never deleted by the server.\n"
+            "rebuild: two engines are on this drive until you remove that directory by hand.\n", mdraft);
+    if (efs_kv_rebuild(mdraft, err, sizeof(err)) != EFS_OK) {
+        /* sync: startup, before the reporter exists */
+        fprintf(stderr, "--rebuild-kv refused: %s\n", err);
+        return 1;
+    }
+    /* sync: startup, before the reporter exists */
+    fprintf(stderr, "rebuild: done. Start the member as before; it takes each group's image from its leader.\n");
+    return 0;
+}
+
 /* efsd --init-cluster ADDR:PORT STORAGE [ROOT...]: write the first member's identity, once, and exit. ROOT repeats a
  * storage root that is a plain directory beside mount points. Returns the exit status. */
 static int init_new_cluster(struct efsd_server *s, const char *meta_root, const char **again, int nagain)
@@ -1552,7 +1572,7 @@ int main(int argc, char **argv)
     server_peer_pool_init();
 
     const char *pos[2 + EFS_MAX_STORAGE_PATHS], *listen_ep = NULL;
-    int join = 0, init_cluster = 0, npos = 0;
+    int join = 0, init_cluster = 0, rebuild = 0, npos = 0;
     char seed_host[64] = "";
     uint16_t seed_port = 0;
     server.discovery_port = EFS_DISCOVERY_PORT;
@@ -1564,6 +1584,8 @@ int main(int argc, char **argv)
             g_join_member_down = 1;
         } else if (strcmp(argv[i], "--init-cluster") == 0) {
             init_cluster = 1;
+        } else if (strcmp(argv[i], "--rebuild-kv") == 0) {
+            rebuild = 1;
         } else if (strcmp(argv[i], "--listen") == 0 && i + 1 < argc) {
             listen_ep = argv[++i];
         } else if (strcmp(argv[i], "--discovery-port") == 0 && i + 1 < argc) {
@@ -1646,7 +1668,10 @@ int main(int argc, char **argv)
      * efsd ADDR:PORT STORAGE      start a node that STORAGE already names
      * efsd --join [SEED] STORAGE  join (SEED, or discovery) or restart */
     const char *storage = NULL, *endpoint = NULL;
-    if (join && npos == 2) {
+    if (rebuild) {
+        if (!join && !init_cluster && npos == 1)
+            storage = pos[0];
+    } else if (join && npos == 2) {
         storage = pos[1];
         if (parse_host_port(pos[0], seed_host, sizeof(seed_host), &seed_port) != 0) {
             /* sync: startup, before the reporter exists */
@@ -1729,6 +1754,8 @@ int main(int argc, char **argv)
     /* K498: forming a cluster is a one-time act. A start on a store that names no member (an empty drive, a
      * directory under a drive that did not mount) must not become a new cluster's first node. Before anything is
      * created, so a refusal leaves the directory as it was. */
+    if (rebuild)
+        return rebuild_member_kv(server.meta_storage[0] ? server.meta_storage : server.storage_path);
     if (!join) {
         const char *meta_root = server.meta_storage[0] ? server.meta_storage : server.storage_path;
         if (init_cluster)
@@ -1885,6 +1912,14 @@ int main(int argc, char **argv)
                               sizeof(err)) != EFS_OK) {
             /* sync: startup, before the reporter exists */
             fprintf(stderr, "member store refused: %s\n", err);
+            return 1;
+        }
+        /* Looked at under the store lock, which --rebuild-kv holds while it works. */
+        if (efs_kv_rebuild_pending(mdraft) != 0) {
+            /* sync: startup, before the reporter exists */
+            fprintf(stderr, "member store refused: %s holds an unfinished rebuild; run efsd --rebuild-kv again\n",
+                    mdraft);
+            member_store_close(&server.mstore);
             return 1;
         }
         struct timespec ts;

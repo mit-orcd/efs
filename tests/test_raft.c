@@ -1750,6 +1750,58 @@ static void test_resync_fences_elections(void)
     }
 }
 
+/* K548: a rebuilt member keeps its cut log over an empty store. It starts at its own snapshot index, not 0, so
+ * only the resync request (from the import mark) holds it; an image older than that index is not installed, and the
+ * one the leader cuts once asked is. */
+static void test_resync_cut_log_empty_store(void)
+{
+    struct net n;
+    struct efs_raft_store *st[3];
+    struct app app[3];
+    struct efs_raft_cfg cfg;
+    uint8_t cmd = 'a';
+    uint64_t idx = 0;
+    boot_n(&n, st, app, &cfg, 3, 0x7);
+    cfg.snap_open = snap_open; cfg.snap_read = snap_read; cfg.snap_close = snap_close; cfg.snap_chunk = snap_chunk;
+    for (int i = 0; i < 3; i++) {
+        efs_raft_free(n.r[i]);
+        cfg.id = i; cfg.store = cfg.store_ctx = st[i]; cfg.app = &app[i];
+        cfg.election_ticks = (uint32_t)(4 + i * 4);
+        n.r[i] = test_raft_new(&cfg);
+    }
+    CHECK(elect(&n, 40) == 1, "k548 fixture elected");
+    int lid = leader_id(&n);
+    if (lid < 0) { free_n(&n, st, 3); return; }
+    int f = (lid + 1) % 3;
+    CHECK(efs_raft_propose(n.r[lid], &cmd, 1, &idx) == EFS_OK, "k548 write 1");
+    elect(&n, 4);
+    CHECK(efs_raft_snapshot(n.r[lid]) == EFS_OK, "leader cuts early");
+    cmd = 'b';
+    CHECK(efs_raft_propose(n.r[lid], &cmd, 1, &idx) == EFS_OK, "k548 write 2");
+    elect(&n, 4);
+    CHECK(efs_raft_snapshot(n.r[f]) == EFS_OK &&
+          efs_raft_snap_index(n.r[f]) > efs_raft_snap_index(n.r[lid]), "member's cut is past the leader's");
+    uint64_t cut = efs_raft_snap_index(n.r[f]);
+
+    efs_raft_free(n.r[f]);
+    memset(&app[f], 0, sizeof(app[f]));
+    cfg.id = f; cfg.store = cfg.store_ctx = st[f]; cfg.app = &app[f];
+    cfg.election_ticks = (uint32_t)(4 + f * 4);
+    n.r[f] = test_raft_new(&cfg);
+    CHECK(n.r[f] && efs_raft_applied(n.r[f]) == cut && app[f].n == 0,
+          "a cut log attaches at its snapshot index over an empty store");
+    CHECK(efs_raft_request_resync(n.r[f]) == EFS_OK, "the import mark's request");
+    elect(&n, 20);
+    CHECK(efs_raft_resync_pending(n.r[f]) && app[f].n == 0 && app[f].part_resets == 0,
+          "an image older than the member's cut is not installed");
+    CHECK(efs_raft_snap_wanted(n.r[lid]), "the leader is asked for a newer image");
+    CHECK(efs_raft_snapshot(n.r[lid]) == EFS_OK && efs_raft_snap_index(n.r[lid]) >= cut, "leader cuts again");
+    elect(&n, 40);
+    CHECK(!efs_raft_resync_pending(n.r[f]) && app[f].n == app[lid].n && app[f].last == app[lid].last &&
+          app[f].n > 0, "the current image installs");
+    free_n(&n, st, 3);
+}
+
 /* K106: a member whose listener cannot accept refuses the leader's hand-over, and still campaigns on its own timer. */
 static void test_listener_starved(void)
 {
@@ -5965,6 +6017,7 @@ int main(int argc, char **argv)
         RUN(test_k399_duplicate_limit);
         RUN(test_k399_old_term_not_contact);
         RUN(test_resync_fences_elections);
+        RUN(test_resync_cut_log_empty_store);
         RUN(test_snapshot_rejects_delayed_compacted_prefix);
         RUN(test_read_probe_compacted_follower);
         RUN(test_read_probe_compacted_reply);

@@ -6,6 +6,7 @@
 #include "../common/query_stage_trace.h"
 #include "efs/query_policy.h"
 #include "server_internal.h"
+#include "kv_rebuild.h"
 #include "group_view.h"
 #include "read_proof.h"
 #include "append_queue.h"
@@ -300,13 +301,14 @@ struct host_group {
      * group returns BUSY. The other group keeps applying: the scan is a
      * pinned view and does not hold the LSM lock. */
     int import_block;
-    /* K119: mirrors the durable import mark (host_import_mark_key): set
+    /* K119: mirrors the durable import mark (efs_import_mark_key): set
      * before the first batch of an import is written, cleared after the Raft
      * core has installed the image. While set the store may be partly at an
      * image: host_apply, host_query_capable and the election veto refuse. It
      * is set again at startup when the mark is found. import_failed hands a
      * failure to the pump once (log, resync request if dirty). */
     int import_dirty;
+    int rebuild_named;
     uint64_t import_marked_gen; /* import_gen whose first batch found the mark synced */
     int import_settle;       /* snap_mu: a finished import awaits its install check */
     uint64_t import_settle_incl;
@@ -4716,18 +4718,12 @@ static void snap_import_free_diff(struct host_group *g)
  * image. The delete is not synced: a lost delete restarts the member dirty
  * and it asks for a resync; an image at its own applied index then imports
  * (K127). */
-static void host_import_mark_key(uint8_t group, uint8_t key[7])
-{
-    memcpy(key, "\xff\xffimpt", 6);
-    key[6] = group;
-}
-
 static int snap_import_mark_set(struct efs_raft_host *h, struct host_group *g)
 {
     uint8_t key[7], one = 1;
     int rc;
 
-    host_import_mark_key(g->group, key);
+    efs_import_mark_key(g->group, key);
     rc = efs_kv_put(h->kv, key, sizeof(key), &one, 1);
     if (rc == EFS_OK)
         rc = efs_kv_lsm_sync_now(h->kv);
@@ -4743,12 +4739,13 @@ static int snap_import_mark_clear(struct efs_raft_host *h, struct host_group *g)
     uint8_t key[7];
     int rc;
 
-    host_import_mark_key(g->group, key);
+    efs_import_mark_key(g->group, key);
     rc = efs_kv_del(h->kv, key, sizeof(key));
     if (rc == EFS_ERR_NOT_FOUND)
         rc = EFS_OK;    /* already gone: cleared */
     if (rc == EFS_OK)
         __atomic_store_n(&g->import_dirty, 0, __ATOMIC_RELEASE);
+        g->rebuild_named = 0;
     return rc;
 }
 
@@ -4779,7 +4776,7 @@ static int snap_import_mark_load(struct efs_raft_host *h, struct host_group *g)
     uint32_t vl = sizeof(v);
     int rc;
 
-    host_import_mark_key(g->group, key);
+    efs_import_mark_key(g->group, key);
     rc = efs_kv_get(h->kv, key, sizeof(key), v, &vl);
     if (rc == EFS_ERR_NOT_FOUND)
         return EFS_OK;
@@ -4939,7 +4936,7 @@ static int snap_import_poll(struct efs_raft_host *h, struct host_group *g,
                 uint8_t key[7];
 
                 /* A clean store: no mark may be left unsynced behind. */
-                host_import_mark_key(g->group, key);
+                efs_import_mark_key(g->group, key);
                 (void)efs_kv_del(h->kv, key, sizeof(key));
             }
         }
@@ -5084,6 +5081,12 @@ static int snap_import_failed(struct efs_raft_host *h, struct host_group *g)
     efs_telemetry_log(0, "raft-snap: import failed group=%u incl=%llu rc=%d: "
             "%s\n", g->group, (unsigned long long)incl, rc, dirty ?
             "store changed, waiting for an image" : "cleared");
+    /* K548: once, until an image installs: the command for a store that cannot take one. */
+    if (!g->rebuild_named) {
+        g->rebuild_named = 1;
+        efs_telemetry_log(0, "raft-snap: group=%u if imports keep failing, stop this member and run "
+                "efsd --rebuild-kv STORAGE\n", g->group);
+    }
     /* Untouched store: the member is an ordinary follower again and the
      * leader's snapshot mode or log catches it up. A resync would make it
      * reject every AppendEntries and not campaign. */

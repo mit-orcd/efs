@@ -202,7 +202,7 @@ SERVER_SRCS = src/server/put_fence.c src/server/put_upload.c src/server/put_orph
               src/server/peer_pool.c src/server/writer.c \
               src/server/iostats.c src/server/thread.c \
               src/server/raft_host.c src/server/append_queue.c src/server/group_view.c src/server/read_proof.c src/server/reclaim.c src/server/segment_store.c src/server/segment_rebuild.c \
-              src/server/packer.c src/server/member_store.c src/server/discovery.c \
+              src/server/packer.c src/server/member_store.c src/server/discovery.c src/server/kv_rebuild.c \
               src/server/recovery.c
 SERVER_OBJS = $(SERVER_SRCS:.c=.o)
 
@@ -1738,6 +1738,7 @@ src/server/read_proof.o: src/server/read_index_pair_remote.h
 src/server/raft_host.o src/server/group_view.o src/server/read_proof.o: src/server/group_view.h src/server/group_view_impl.h
 src/server/raft_host.o src/server/read_proof.o: src/server/read_proof.h src/server/read_proof_impl.h src/server/read_proof_host.h
 src/server/raft_host.o: src/server/write_prof.h src/server/apply_ring.h
+src/server/raft_host.o src/server/kv_rebuild.o src/server/efsd.o: src/server/kv_rebuild.h
 
 # Ticket wire changes must rebuild both endpoints and their actual handler.
 src/client/put_upload.o src/server/put_upload.o src/server/handler.o: include/efs/put_upload.h include/efs/put_ticket.h
@@ -1972,6 +1973,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memo
 	python3 tests/test_mkfs_salt_race.py
 	python3 tests/test_k498_unformed_inbox.py
 	python3 tests/test_k498_init_once.py
+	python3 tests/test_k548_rebuild.py
 	python3 tests/test_k33_autoid.py
 	python3 tests/test_k33_client_view.py
 	python3 tests/test_k33_interrupt.py

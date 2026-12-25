@@ -61,7 +61,7 @@ static int mark_present_h(struct efs_raft_host *h, int gi)
     uint8_t key[7], v[4];
     uint32_t vl = sizeof(v);
 
-    host_import_mark_key((uint8_t)gi, key);
+    efs_import_mark_key((uint8_t)gi, key);
     return efs_kv_get(h->kv, key, sizeof(key), v, &vl) == EFS_OK;
 }
 static int mark_present(struct fixture *f, int gi)
@@ -557,7 +557,7 @@ static void test_durable_mark(void)
     {
         uint8_t key[7], one = 1;
 
-        host_import_mark_key(0, key);
+        efs_import_mark_key(0, key);
         CHECK(efs_kv_put(f.h->kv, key, sizeof(key), &one, 1) == EFS_OK, "plant the mark");
     }
     resync_calls = 0;
@@ -864,7 +864,7 @@ static void test_unreadable_mark_is_written(void)
     {
         uint8_t key[7], one = 1;
 
-        host_import_mark_key(0, key);
+        efs_import_mark_key(0, key);
         CHECK(efs_kv_put(f.h->kv, key, sizeof(key), &one, 1) == EFS_OK, "plant the mark");
     }
     bad.put = bad_put;
@@ -951,7 +951,7 @@ static void test_failed_mark_set_keeps_existing_mark(void)
     g = &f.h->g[0];
     g->r = (struct efs_raft *)&f;
     f.h->pump_efd = -1;
-    host_import_mark_key(0, key);
+    efs_import_mark_key(0, key);
     CHECK(efs_kv_put(f.h->kv, key, sizeof(key), &one, 1) == EFS_OK, "plant the mark");
     CHECK(snap_import_mark_load(f.h, g) == EFS_OK && g->import_dirty, "load: dirty");
     CHECK(send_chunk(&f) == EFS_ERR_BUSY, "an image is accepted");
