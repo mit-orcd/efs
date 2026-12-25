@@ -202,8 +202,20 @@ and drive with the other two from 18:04 to 18:34. No source or script of the gat
 
 Why `180321` counts: the three copies had their own trees, stores, mounts and ports (180321: 45485, 45665, 46485;
 180324: 35379, 39283, 60253; 180329: 50887, 51143, 52535); they shared the host, drive `/data1/09` and the time 18:04 to
-18:34. The other two were stopped by exact pid. Cause: `chain.sh` copies on the Mac from 10:58 and 17:37 outlived
+18:34. The other two were stopped by exact pid (below). Cause: `chain.sh` copies on the Mac from 10:58 and 17:37 outlived
 `screen -X quit`; there is now one per host with a pid file.
+
+The stops, as session 277c4315 reports them: Dec 25 about 18:34 (between its listings at 18:33:42 and 18:34:54), all
+`SIGKILL` by exact pid.
+
+- `p6b/180324` (screen 984625): 984625 984627 984867 988055 988060 988066 988067 988068 988160 1974317 1978897 1979056
+  1979338 1979342.
+- `p6b/180329` (screen 984800): 984800 984802 984874 990724 990729 990735 990736 990737 990769 1976711 1980784 1980888
+  1980960 1981238.
+
+988160 and 990769 are each run's janitor; the 7-digit pids are short-lived children (`efs-bench`, `sleep`), not listed
+one by one by role. Not killed by that session but gone by its next look, with their mounts: `efsd` 988159 988184 988185
+and `efs-fuse` 989524 (180324); `efsd` 990768 990894 990895 and `efs-fuse` 992629 (180329). `180321` was not touched.
 
 ### Two reds outside the gate
 
