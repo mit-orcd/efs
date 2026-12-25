@@ -6,7 +6,7 @@ is unlinked on members 1 and 2 (status 0: the entry is in the log), the symlink'
 store and member 3 starts again: its apply of the unlink resolves a directory entry without a row (EFS_ERR_IO,
 lookup.c I9; the orphan repair declines a symlink, namespace.c:226).
 PASS: member 3 still answers a GETATTR and a CREATE in group B, which has no damaged row.
-At b626d8c634 it latches APPLY_IO and refuses both groups. The rows are the same for every member that holds them, so
+At b626d8c634 it latches APPLY_IO and no CREATE in B sent to it succeeds (its own GETATTR may still be forwarded). The rows are the same for every member that holds them, so
 the same entry over the same damage does this on each.
 
 Reaching this needs a row that is already broken: the leader's request path reads the rows before it proposes, so the
