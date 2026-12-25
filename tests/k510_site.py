@@ -82,6 +82,9 @@ static int silent, reply_err;
 /* K398: LL_REPLACED's question; no other cluster here. */
 static __attribute__((unused)) int efs_client_other_cluster(void){return 0;}
 static uint64_t stats_now_ms(void){return now;}
+/* K490: the truncate step's two cache calls; no cache here. */
+static __attribute__((unused)) void efs_dcache_truncate_scope(int on){(void)on;}
+static __attribute__((unused)) void efs_dcache_truncate_unread(efs_ino_t i, uint64_t n){(void)i;(void)n;}
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 /* K510: the unfixed head still calls this (a no-op here); the fixed tree never does. */
 static __attribute__((unused)) void efs_client_rpc_set_busy_end_ms(uint64_t e){(void)e;}
