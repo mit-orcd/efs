@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""K102 join red 3 (K545): an EIO that one member's apply computes from rows must not stop the other group.
+"""K102 join red 3 (K545): a member whose apply meets broken rows of one group counts as a failed store as a whole.
 
 Three loopback efsd, a directory with a symlink in group A, a directory in group B. Member 3 is stopped, the symlink
 is unlinked on members 1 and 2 (status 0: the entry is in the log) and the symlink's inode row is deleted from member
 3's store. Member 3 starts again with its apply of A held (EFS_FAULT_GROUP_APPLY_FILE), takes B's lead, and the hold is
 lifted: its apply of the unlink resolves a directory entry without a row (EFS_ERR_IO, lookup.c I9; the orphan repair
 declines a symlink, namespace.c:226; the log says "apply unlink rc=-1").
-PASS: then every member answers a GETATTR and a CREATE in group B (its own status 0, or a refusal naming a member that
-answers 0). Group A's GETATTR is printed for all three and not judged.
-At b626d8c634 member 3 latches APPLY_IO for A, stays B's leader and refuses B's CREATEs naming no one, so no member
-gets one through. The damage is to one member's rows; the leader's request path reads the rows before it proposes, so
-a broken row is needed. No mount. NOTRUN states exit 2.
+The groups share one KV store, so rows of A found broken mean that store cannot be trusted for B either (ruled Dec 24
+after review; the earlier form of this cell wanted member 3 to keep serving B, and that expectation is gone).
+PASS: member 3 gives up both leads and B has another leader; members 1 and 2 answer GETATTR and CREATE in B; with
+member 2 stopped, creates still commit in both groups (member 3 goes on storing and acknowledging log entries); and
+member 3's log line names group, index and the way back. No mount. NOTRUN states exit 2.
 """
 import os, re, sys, tempfile, time
 from pathlib import Path
@@ -62,15 +62,33 @@ try:
     if not lines and ap >= t.applied(1)[a][0]:
         print('NOTRUN: member 3 applied the unlink cleanly')
         sys.exit(2)
+    me, end = t.c.node_id(3), time.monotonic() + 15 * h.k.SLOW
+    while True:
+        lead = t.c.leader_placement(1)
+        if lead.get(a) not in (None, me) and lead.get(b) not in (None, me):
+            break
+        if time.monotonic() > end:
+            break
+        time.sleep(0.2)
+    print(f'leaders afterwards: {lead} (member 3 is node {me})')
+    bad = [f'group {g} leader is {lead.get(g)}' for g in (a, b) if lead.get(g) in (None, me)]
     want = {}
-    for i in (1, 2, 3):
-        want[(i, 'getattr A')] = ('getattr', lambda n: (d,))
+    for i in (1, 2):
         want[(i, 'getattr B')] = ('getattr', lambda n: (dirb,))
         want[(i, 'create B')] = ('create', lambda n: (dirb, f'after{n}', 0o100644))
     _, ok = t.sample(want, 10)
-    print(f'group B leader afterwards: node {t.c.leader_placement(1)[b]} (member 3 is node {t.c.node_id(3)})')
-    missing = sorted(k for k in set(want) - ok if k[1] != 'getattr A')   # A's own reads are printed, not judged
-    print('PASS' if not missing else f'FAIL never answered within 10 s: {missing}', 'test_k102_join_row_eio')
-    sys.exit(1 if missing else 0)
+    bad += [f'never answered within 10 s: {k}' for k in sorted(set(want) - ok)]
+    t.c.stop(2)   # one healthy member left: a commit now needs member 3's acknowledgement
+    for g in (a, b):
+        try:
+            t.make(1, dirs[g], f'quorum{g}')
+        except AssertionError as e:
+            bad.append(f'group {g}: no create with member 2 stopped: {e}')
+    said = [l for l in t.c.last_run(3).splitlines() if 'inconsistent rows' in l]
+    print(said[:1])
+    if not said or not all(w in said[0] for w in (f'group={a}', 'index=', 'efsd --rebuild-kv')):
+        bad.append('the log line does not name group, index and the way back')
+    print(f'FAIL {bad}' if bad else 'PASS', 'test_k102_join_row_eio')
+    sys.exit(1 if bad else 0)
 finally:
     t.stop()
