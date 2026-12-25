@@ -194,6 +194,7 @@ static void tick_without(int gone) /* gone: a stopped member, -1 none */
         if (i == gone)
             continue;
         host_halt_marked_groups(m[i].h);
+        MUST(host_maybe_snapshot(m[i].h, 0) != EFS_ERR_INVAL); /* cuts when the core asks for an image */
         host_snap_import_pump(m[i].h);
         host_snap_export_pass(m[i].h);
         host_snap_import_pass(m[i].h);
