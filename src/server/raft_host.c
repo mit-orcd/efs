@@ -10607,6 +10607,27 @@ static int host_heartbeat_due(uint64_t now, uint64_t *previous, uint64_t tick_ga
     return 1;
 }
 
+/* Pump thread, h->mu held. Halts the groups marked for their store: a damaged row, or a failed KV WAL. */
+static void host_halt_marked_groups(struct efs_raft_host *h)
+{
+    /* A failed KV WAL append or fsync is sticky: nothing can be applied until a restart, and a quiet group would
+     * never find out. Halt as for an unreadable store. A lock-only probe: no I/O. */
+    int covered, wal_failed = efs_kv_lsm_sync_covered(h->kv, 0, &covered) == EFS_ERR_IO;
+
+    for (unsigned di = 0; di < HOST_NGROUPS; ++di) {
+        struct host_group *dg = &h->g[di];
+        if (wal_failed && dg->r && !__atomic_load_n(&dg->incompatible, __ATOMIC_ACQUIRE)) {
+            dg->halt_txn = EFS_ERR_IO;
+            __atomic_store_n(&dg->damaged_row, 2, __ATOMIC_RELEASE);
+        }
+        if (dg->r && !__atomic_load_n(&dg->incompatible, __ATOMIC_ACQUIRE) &&
+            __atomic_load_n(&dg->damaged_row, __ATOMIC_ACQUIRE) == 2) {
+            host_mark_incompatible(dg, efs_raft_applied(dg->r), efs_raft_term(dg->r), NULL, 0);
+            host_publish_group(h, dg->group);
+        }
+    }
+}
+
 /* K475: one line when a voter falls silent or stops storing, one when it returns; by change of state, so a
  * flapping voter logs each change and a steady one nothing more. */
 static void host_silent_log(struct efs_raft_host *h, int i)
@@ -10647,27 +10668,6 @@ static void host_silent_log(struct efs_raft_host *h, int i)
             /* queued for the log reporter, never written here: host_pump holds h->mu, stderr may be a full pipe */
             efs_telemetry_log(0, "raft-host: group %u: voter node %d%s %s\n", h->g[i].group, p + 1, image ? ":" : "",
                     image ? image_msg[pp.image - 2] : msg[k][now[k]]);
-        }
-    }
-}
-
-/* Pump thread, h->mu held. Halts the groups marked for their store: a damaged row, or a failed KV WAL. */
-static void host_halt_marked_groups(struct efs_raft_host *h)
-{
-    /* A failed KV WAL append or fsync is sticky: nothing can be applied until a restart, and a quiet group would
-     * never find out. Halt as for an unreadable store. A lock-only probe: no I/O. */
-    int covered, wal_failed = efs_kv_lsm_sync_covered(h->kv, 0, &covered) == EFS_ERR_IO;
-
-    for (unsigned di = 0; di < HOST_NGROUPS; ++di) {
-        struct host_group *dg = &h->g[di];
-        if (wal_failed && dg->r && !__atomic_load_n(&dg->incompatible, __ATOMIC_ACQUIRE)) {
-            dg->halt_txn = EFS_ERR_IO;
-            __atomic_store_n(&dg->damaged_row, 2, __ATOMIC_RELEASE);
-        }
-        if (dg->r && !__atomic_load_n(&dg->incompatible, __ATOMIC_ACQUIRE) &&
-            __atomic_load_n(&dg->damaged_row, __ATOMIC_ACQUIRE) == 2) {
-            host_mark_incompatible(dg, efs_raft_applied(dg->r), efs_raft_term(dg->r), NULL, 0);
-            host_publish_group(h, dg->group);
         }
     }
 }

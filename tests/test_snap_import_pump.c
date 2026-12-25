@@ -17,6 +17,7 @@ static int imported_rc = EFS_OK;
 static struct efs_raft_host *obs_h;
 static int mark_at_sync1, mark_at_step1, mark_at_imported;
 static int mark_present_h(struct efs_raft_host *h, int gi);
+static uint64_t stub_applied;
 int __wrap_efs_raft_snap_imported(struct efs_raft *r, uint64_t incl, uint64_t term)
 {
     (void)r;
@@ -25,6 +26,8 @@ int __wrap_efs_raft_snap_imported(struct efs_raft *r, uint64_t incl, uint64_t te
     imported_calls++;
     imported_incl = incl;
     imported_term = term;
+    if (imported_rc == EFS_OK && stub_applied < incl)
+        stub_applied = incl; /* the core's install moves applied to the image */
     return imported_rc;
 }
 
@@ -71,7 +74,7 @@ static int mark_present(struct fixture *f, int gi)
 
 /* K113 round 3: the Raft core's position and role, and the core's record of
  * the dropped image. */
-static uint64_t stub_applied, stub_snap_index;
+static uint64_t stub_snap_index;
 static int stub_role = EFS_RAFT_FOLLOWER;
 static int drop_calls;
 static int stub_resync_pending;
