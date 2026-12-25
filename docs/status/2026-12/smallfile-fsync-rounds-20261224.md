@@ -66,8 +66,8 @@ An earlier version put NFS at 0.24 and 0.64 ms a file, taken from T's times; tha
 150/s at 4 KiB (6.67 ms). With D5's ratios, NFS is about **0.46 ms** and **0.82 ms** a file (derived: D4's binary is
 `1e6cabc97`, D5's `f3ef950d96`; D5's own E0 rates are only in its raw logs). T did the same calls in 1.67 and
 5.22 ms, 1.9x and 1.3x faster than D4; not explained. See the NFS caveat below before reading any of these.
-- Client remainder, time in no round trip: 0.36 ms in (a), under NFS's 0.46; 1.03 ms in (b), over NFS's 0.82. It
-  includes T's per-frame trace.
+- The remainder the floors keep (0.36 ms in (a), 1.03 ms in (b)) is mostly two reads outside R1-R10 and about 0.17
+  and 0.5 ms of the client's own time (below).
 - The CREATE commit is 0.54 ms. A member `fdatasync()` in T's cell has a median of 0.25 ms (p90 0.62), about half
   of it; a whole read round (LOOKUP) is 0.10 ms. Network is not what keeps the floor up.
 
@@ -140,59 +140,69 @@ about 1 Raft log sync per file per member, so about one create (5 entries) per s
 | one directory | 372 creates/s at 48 ranks; NFS derived 3,100/s (8.34x). A floor create holds the lock for a lookup and one commit, at least 0.64 ms on T: **at most about 1,500/s, so one directory cannot reach NFS by sharing commits** | per directory |
 | one group per directory | 64 directories spread over both groups; not the limit here | |
 | one pump thread and one `h->mu` per member, for both groups | `host_pump()`; hold times not counted at this load | unknown |
-| the client (one mount) | the same mount did 20,000 stats/s at 48 ranks; 128 FUSE threads, 128 pending creates, 64 replies in flight per session and shard: none below 48 | not below 20,000 requests/s for reads; creates unknown |
+| the client (one mount) | the same mount did 20,000 stats/s at 48 ranks; limits by constant: 128 FUSE threads, 128 pending creates, a 64-slot opid window per session and shard (equal to the rank count at 64). Whether session commands go out one at a time: **not read** | reads not below 20,000 requests/s; creates unknown |
 | the second commit of `open()` | inside the lock hold | change 1 |
 
-**If one drive sync carried N creates.** mdtest is a closed loop, so N is at most the ranks in flight, and the rate is
-the least of:
+**Creates in service are fewer than ranks.** mdtest 4.0.0 releases all ranks together and each walks the same 64
+directories in the same order. In an ideal train of R ranks the mean number of creates holding a directory is
+64R / (63 + R): **7.2 at 8 ranks, 27.7 at 48, 32.3 at 64**; variation only lowers it. So the time one create holds its
+directory is at most:
 
-| bound | formula | with today's figures |
+| ranks | creates/s | hold, at most | NFS would need |
+| --- | --- | --- | --- |
+| 1 | 224.6 | 4.5 ms | |
+| 8 | 1,201.6 | 6.0 ms | |
+| 48 | 2,155.7 | 12.8 ms | 0.91 ms |
+| 64 | 2,573.9 | 12.5 ms | 0.82 ms |
+
+**If one drive sync carried N creates** (N is at most 28 at 48 ranks and 32 at 64), the rate is the least of:
+
+| bound | formula | with today's figures, 48 ranks |
 | --- | --- | --- |
-| waiting | ranks / (waited commits x commit time) | 48 ranks: at 0.54 ms (T, unloaded) 44,000/s with 2 commits, 89,000/s with 1; at 4.2 to 5 ms (the loaded one-drive runs below) 5,000 to 11,000/s |
+| waiting | creates in service / (waited commits x commit time) | at 0.54 ms (T, unloaded) 25,600/s with 2 commits, 51,000/s with 1; at 4.2 to 5 ms (loaded one-drive runs below) 2,800 to 6,600/s |
 | drive | syncs/s x N | N = 24: 16,000/s at 1.5 ms a sync (one drive shared, K256), 90,000/s at 0.26 ms (idle drive) |
-| apply, one lane per member | 47,795/s for one create with its chunk, **the store alone** (`efs-kv-bench`, no Raft, no RPC, 8 million files; 17,609/s at 134 million; `claude/d184-store-fill:docs/status/2026-12/d184-store-fill-20261224.md`, `d6ce31876b`, not on devel) | below 47,795/s: a FUSE create is five commands, not one |
+| apply, one lane per member | 47,795/s for one create with its chunk, **the store alone** (`efs-kv-bench`, no Raft, no RPC, 8 million files; 17,609/s at 134 million; `claude/d184-store-fill:docs/status/2026-12/d184-store-fill-20261224.md`, `d6ce31876b`, not on devel) | below 47,795/s: a FUSE create is several commands, not one |
 
-Kept rates by rung, with commits per create:
+Kept rates by rung:
 
 | rung | creates/s | commits/s | conditions |
 | --- | --- | --- | --- |
 | store alone | 47,795 | none (47,795 applies/s) | one applier |
-| cluster, no FUSE | 6,330 | 6,330 (1 each: no lease, no rights rows) | 32 loaders, 32 directories, TCP loopback, one drive (`claude/d178-fill-state:docs/status/2026-12/d178-fill-plan-20261223.md`, `d43be23a31`) |
-| cluster, no FUSE | 3,832 | 3,832 | 16 workers, 64 directories, RDMA loopback, one drive (d173-on-devel page, not on devel) |
-| FUSE (D4, 48 ranks) | 2,156 | about 10,800 (5 each, counted from source) | TCP, a drive per member |
+| cluster, no FUSE | 6,330 | 6,330 (one commit a create assumed) | 32 loaders, 32 directories, TCP loopback, one drive (`claude/d178-fill-state:docs/status/2026-12/d178-fill-plan-20261223.md`, `d43be23a31`) |
+| cluster, no FUSE | 3,832 | 3,832 (one a create assumed) | 16 workers, 64 directories, RDMA loopback, one drive (d173-on-devel page, not on devel) |
+| FUSE (D4, 48 ranks) | 2,156 | about 10,800 if each file's 5 commands are 5 commits (counted from source for one file) | TCP, a drive per member |
 
-**Answer.** Today's commit pipeline already carries more commits a second under FUSE than under the loaders; what FUSE
-spends is five of them per create. NFS's 30,500 needs a whole create and close in 1.57 ms **with 48 ranks in flight**.
-T does it in 1.67 ms alone and the floor is 1.00 ms, so it is possible only if time under load stays near the unloaded
-time; today it is 14 times that. No kept run says which of the pump, `h->mu`, the sync or the directory lock takes the
-20 ms. One 48-rank run with the existing batch counters (`EFS_BATCH_OBS`) and in-flight counts would.
+**Answer.** Load adds about 3x to the time a create holds its directory (4.5 ms alone, 12.8 ms at 48 ranks); the rest
+of the 22 ms per rank is queueing behind the other ranks in the same walk, which NFS pays too. NFS's rate at 48 ranks
+needs a hold of at most 0.91 ms. T holds 1.65 ms alone and the standing floor about 1.0 ms, so **with today's walk
+the floor is at or above the whole budget before any load.** Sharing commits raises the drive bound, not the hold.
+No kept run says which of the pump, `h->mu` or the sync adds the load part. One 48-rank run with the batch counters
+(`EFS_BATCH_OBS`) and in-flight counts would.
 
-## The client's own time: 0.36 and 1.03 ms per file
+## The client's own time: about 0.17 ms (create) and 0.5 ms (4 KiB), not 0.36 and 1.03
 
-Time of a call that is in no waited round trip, from T's per-frame send and reply times (medians of 5 files; medians
-do not add exactly). No client profile of these calls was kept that I found; which function spends it is not measured.
+**Correction.** The 0.36 and 1.03 ms were "call time minus the rounds R1-R10", and R1-R10 is not all the waited
+traffic. Every frame in T's `tcp-1` cell shows two more waited reads: an `open()` sends a LOOKUP about 200 us long
+**before** R1 (R1 is its second LOOKUP, as K256 also saw), and `fsync()` waits for a GETCHUNKS of about 130 to 230 us
+before the rights query. Own time below is the call minus the union of every request-reply interval started in it
+(medians, 5 files).
 
-| part | us | note |
-| --- | --- | --- |
-| `open()`: call start to the first send (LOOKUP) | 264 | kernel entry, FUSE dispatch to a worker, client code before the send; not split |
-| `open()`: between its five rounds | 63 | 23, 14, 7, 19 |
-| `open()`: last reply to return | 17 | K256 saw about 25 |
-| `close()` | 20 | |
-| **(a) create + close** | **364** | the 0.36 |
-| `write()` of 4 KiB | 58 | waits for no reply |
-| `fsync()`: call start to the first send (rights query) | 380 | one FUSE request on an open file: `efs_append_flush_report()` before its first request; not split |
-| `fsync()`: between its rounds | 140 | 20, 22, 36, 62 |
-| `fsync()`: last reply to return | about 110 | derived from the call's median |
-| **(b) 4 KiB + close** | **about 1,000** | the 1.03 |
+| call | call time, us | own, us | where |
+| --- | --- | --- | --- |
+| `open()` | 1,649 | 149 | about 25 to the first LOOKUP, 36 between the two LOOKUPs, the rest between rounds and 28 after the last reply |
+| `write()` | 58 | 15 | |
+| `fsync()` | 4,642 | 305 | about 70 to GETCHUNKS, 145 from its reply to the rights query, the rest between rounds |
+| `close()` | 20 | 20 | no request |
 
-- **Waiting to start is most of it:** 264 us and 380 us before the first send. The `fsync()` one is 367 us with 16
-  processes too, which suggests work rather than a cold wake-up. `open()`'s cannot be checked that way: with 16
-  processes in one directory it waits 22.5 ms for the directory lock.
+- **(a)** about 170 us; **(b)** under 500 us. The floors (1.00, 3.66, 3.02 ms) are unchanged, because they kept the old
+  remainder, which contains the two reads. Removing those too could take about 0.3 ms more from (b) and 0.2 ms from
+  (a); whether each can be removed is not examined.
+- The 16-process cell cannot be split this way: other processes' requests cover the gaps.
 - **Tracing:** T's client ran with a preload that writes one log line per frame (a formatted `write()` under a mutex)
-  and copies each frame. An `open()` logs about 10 lines. At an assumed 2 to 5 us a line that is under 50 us of
-  `open()`'s 344 and similar for `fsync()`: **an estimate, there is no untraced arm.** The untraced D4 run was slower
-  per call than T, on other hosts, so it does not bound it either way.
-- One run with `perf` on `efs-fuse`, and the same cell with and without the preload, would answer both.
+  and copies each frame. An `open()` logs about 12 lines. At an assumed 2 to 5 us a line that is under 60 us of the
+  149: **an estimate, there is no untraced arm.**
+- No profile of the client's CPU in these calls was found. Board thread 656 read the same logs and closed with "the
+  client's own work between them is small".
 
 ## Changes (numbered as sent first)
 
