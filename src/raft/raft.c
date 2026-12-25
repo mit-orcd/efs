@@ -90,7 +90,8 @@ struct efs_raft {
     int pressure;              /* host: state machine at its watermark */
     int listener_starved;      /* host (K106): the member's listener cannot take a connection: it refuses a TimeoutNow */
     int apply_failed, apply_lost; /* apply_lost: an image went over a failing store; only a rebuild ends it */
-    uint64_t apply_try_tick; /* the last apply returned EIO */
+    uint64_t apply_try_tick;
+    int apply_try_io;        /* the last apply returned EIO */
     uint64_t pressure_ticks;   /* consecutive low-capacity leader ticks */
     uint64_t campaigns_held, capacity_stepdowns, capacity_log_tick;
     unsigned last_commit_bits; /* W145: quorum that made the last leader commit */
@@ -702,12 +703,13 @@ static int apply_committed(struct efs_raft *r)
             maybe_leave(r);
         } else if (r->apply && clen > 0) {
             /* K545/K507: a failed apply is retried once per election timeout; heartbeats call here far more often. */
-            if (r->apply_failed == APPLY_IO && !r->apply_lost && r->ticks - r->apply_try_tick < (uint64_t)r->election_ticks) {
+            if (r->apply_try_io && r->ticks - r->apply_try_tick < (uint64_t)r->election_ticks) {
                 free(cmd);
                 return EFS_ERR_IO;
             }
             r->apply_try_tick = r->ticks;
             rc = r->apply(r->app, idx, term, cmd, clen);
+            r->apply_try_io = rc == EFS_ERR_IO;
             apply_note(r, rc, idx);
             if (rc != EFS_OK) {
                 free(cmd);

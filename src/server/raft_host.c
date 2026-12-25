@@ -4215,6 +4215,7 @@ static int apply_put_ticket_batch_cmd(struct efs_raft_host *h, const uint8_t *cm
 
 static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t term, uint8_t group,
                                const uint8_t *cmd, uint32_t clen);
+static void host_store_damaged(struct host_group *g);
 
 /* W127/B4: stop serving the group. No campaign, step down, refuse its
  * proposals and reads; keep the diagnostic. KV cursor and applied stay put. */
@@ -4376,7 +4377,7 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         host_beat_progress(h); /* K367: the previous step of this pass returned */
     uint64_t a0 = 0;
     uint64_t wp0 = write_prof_on() ? wprof_now() : 0;
-    int rc, ret;
+    int rc, ret, injected = 0;
 
     if (g && (__atomic_load_n(&g->import_block, __ATOMIC_ACQUIRE) ||
               __atomic_load_n(&g->import_dirty, __ATOMIC_ACQUIRE)))
@@ -4441,6 +4442,7 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         fprintf(stderr,"txn-fault: refused persistence index=%llu tag=%u group=%u\n",
                 (unsigned long long)index,cmd[0],g->group);
         rc=EFS_ERR_IO;
+        injected=1; /* stands for a failed store */
     } else
 #endif
     rc = host_apply_dispatch(h, index, term, g->group, cmd, clen);
@@ -4533,6 +4535,17 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         host_kv_cursor(g->group,index,key,value);
         struct efs_kv_item cursor={EFS_KV_PUT,key,sizeof(key),value,sizeof(value)};
         int committed=efs_kv_lsm_apply_end(h->kv,ret==EFS_OK?&cursor:NULL);
+        /* A failed store read or write marks the scope, and apply_end returns the
+         * mark. EIO without it was computed from rows that every member holds:
+         * drop the staged writes and commit the cursor alone, so no member latches. */
+        if (ret==EFS_ERR_IO && committed==EFS_OK && !injected) {
+            efs_telemetry_log(0,"raft-host: group=%u index=%llu tag=%u: inconsistent rows, answered EIO\n",
+                    g->group,(unsigned long long)index,(unsigned)cmd[0]);
+            efs_meta_gc_pending_apply_abort();
+            committed=efs_kv_lsm_apply_begin(h->kv);
+            if (committed==EFS_OK) committed=efs_kv_lsm_apply_end(h->kv,&cursor);
+            ret=EFS_OK;
+        }
         if (committed!=EFS_OK) ret=rc=committed;
         if (ret!=EFS_OK) efs_meta_gc_pending_apply_abort();
     }
@@ -4569,6 +4582,8 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
          * process state (see apply-visibility.md). Applied does not move (the core retries and
          * meets the sticky state). */
         host_mark_incompatible(g, index, term, cmd, clen);
+        if (ret == EFS_ERR_STORE)
+            host_store_damaged(g); /* the other group and reclaim use the same store */
         return ret;
     }
     if (ret == EFS_OK)
@@ -10714,7 +10729,9 @@ static void *host_pump(void *arg)
                         /* K113: a member whose KV is mid-import (or whose
                          * Raft position lags the finished import) must not
                          * campaign: the same veto as KV pressure. */
-                        efs_raft_set_pressure(h->g[i].r, kv_over ||
+                        /* K545: a failed store refuses reads in every group,
+                         * so this member must lead none of them. */
+                        efs_raft_set_pressure(h->g[i].r, kv_over || host_store_failed(h) ||
                                 snap_import_pending(h, &h->g[i]));
                         (void)efs_raft_tick(h->g[i].r);
                         host_silent_log(h, i);
