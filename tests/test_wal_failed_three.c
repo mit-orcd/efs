@@ -321,13 +321,21 @@ static void verdict(const char *name, int bad)
 }
 
 /* one member halted, then one of the other two is gone: does the group still take writes? */
-static void second_loss_arm(int lose_leader)
+static void second_loss_arm(int lose_leader, int full) /* full: the halted member is at its unapplied-log bound */
 {
     int l = cluster_start(), h = (l + 1) % 3, gone = lose_leader ? l : (l + 2) % 3, now = -1;
     fail_member = h;
     (void)propose();
     beats(30);
     MUST(halted(h));
+    if (full) {
+        efs_raft_set_max_unapplied(R(h), 2u * EFS_RAFT_AE_MAX);
+        for (unsigned i = 0; i < 6u * EFS_RAFT_AE_MAX; i++) {
+            MUST(propose());
+            tick();
+        }
+        beats(10);
+    }
     for (unsigned t = 0; t < 40u * HB; t++) {
         tick_without(gone);
         if (t % HB == 0) {
@@ -346,10 +354,10 @@ static void second_loss_arm(int lose_leader)
             (void)propose_to(now);
     }
     int takes = now >= 0 && efs_raft_applied(R(now)) > at;
-    printf("second loss (%s): the leader after it %d, writes go on %d\n", lose_leader ? "the leader" : "a follower",
-           now >= 0, takes);
+    printf("second loss (%s%s): the leader after it %d, writes go on %d\n", lose_leader ? "the leader" : "a follower",
+           full ? ", halted member at its bound" : "", now >= 0, takes);
     fail_member = -1;
-    verdict("second loss", takes != !lose_leader);
+    verdict("second loss", takes != !full);
 }
 
 /* a cut whose last applied entry is the election's no-op: the apply writes no cursor for it */
@@ -540,8 +548,8 @@ int main(int argc, char **argv)
         install_arm();
         behind_arm(0);
         behind_arm(1);
-        second_loss_arm(0);
-        second_loss_arm(1);
+        for (int k = 0; k < 4; k++)
+            second_loss_arm(k & 1, k >> 1);
         if (failures)
             return 1;
     }
