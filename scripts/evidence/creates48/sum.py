@@ -31,8 +31,9 @@ def bursts(entries, floor=500):
 
 def member(path, cells):
     bo, kp = obs(path, 'batch-obs'), obs(path, 'kp-obs')
-    n = min(len(bo), len(kp))
-    bo, kp = bo[:n], kp[:n]
+    pair = [(b, min(kp, key=lambda k: abs(k['mono_us'] - b['mono_us']))) for b in bo]
+    pair = [(b, k) for b, k in pair if abs(k['mono_us'] - b['mono_us']) < 1_000_000]
+    bo, kp = [b for b, _ in pair], [k for _, k in pair]
     found = bursts([b['hist']['wal_entries']['sum'] for b in bo])
     assert len(found) == len(cells), (path, 'bursts', len(found), 'cells', len(cells))
     for cell, (i, j) in zip(cells, found):
@@ -47,7 +48,10 @@ def member(path, cells):
         def busy(p):
             return round(p[1] / 1e6 / secs, 2)
         ent, syncs = h('wal_entries'), h('wal_entries')[0]
+        assert busy(s('s7')) <= 1.05, (path, cell['name'], 'h->mu held more than the cell', busy(s('s7')))
         yield {'cell': cell['name'], 'rate': cell['rate'], 'secs': round(secs, 1),
+               'log_entries_per_create': round(sum(v - bo[i]['commands'][k]
+                                                for k, v in bo[j]['commands'].items()) / cell['files'], 1),
                'entries_per_sync': round(ent[1] / syncs, 1) if syncs else None, 'syncs_per_s': round(syncs / secs),
                'log_sync_us': mean(h('sync_us')), 'log_sync_busy': busy(h('sync_us')),
                'kv_sync_us': mean(h('kv_release_us')), 'kv_sync_busy': busy(h('kv_release_us')),
@@ -97,7 +101,7 @@ if __name__ == '__main__':
         at = args.index('--wire')
         w = args[at + 1]
         del args[at:at + 2]
-    cells = [c for c in map(json.loads, open(args[0])) if c['pass'] == 'probe']
+    cells = [c for c in map(json.loads, open(args[0])) if c['pass'] != 'stock']  # one cluster: smoke, then probe
     for log in args[1:]:
         for row in member(log, cells):
             print(json.dumps({'member': log, **row}))

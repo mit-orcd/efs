@@ -118,4 +118,12 @@ s = s[:end] + '''        if (kp_r.type == 125)
             kp_add(&kp_stage[9], 1000ull * __atomic_add_fetch(&kp_serving, 1, __ATOMIC_RELAXED));
 ''' + s[end:]
 p.write_text(s)
+s = p.read_text()
+s = sub(s, '        if (kp_r.type == 125)\n            kp_add', '''        if (kp_r.type == 125)
+            kp_r.op = payload_len > 4444 && !((const uint8_t *)payload)[4444]; /* 1 = submit, 0 = probe */
+        if (kp_r.type == 125 && kp_r.op)
+            kp_add''')
+p.write_text(s)
+h = t / 'src/server/kp_probe.h'
+h.write_text(sub(h.read_text(), 'if (r->type == 125)\n        __atomic_sub', 'if (r->type == 125 && r->op)\n        __atomic_sub'))
 print('probe48 patched')

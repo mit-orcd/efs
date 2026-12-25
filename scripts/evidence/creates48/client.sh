@@ -1,6 +1,7 @@
 #!/bin/bash
-# client.sh OUT TREE probe|stock   on the client host; MEMBERS="ip:port ..." (seed first), cluster started and empty.
-# probe: TREE is the patched build, rpcwire.so preloaded on efs-fuse. stock: unpatched build, no preload.
+# client.sh OUT TREE smoke|probe|stock   on the client host; MEMBERS="ip:port ..." (seed first), cluster started and empty.
+# smoke, probe: TREE is the patched build with rpcwire.so in it, preloaded on efs-fuse; probe after smoke with
+# KEEP=1 (same cluster, no mkfs) and the same OUT. stock: unpatched build, no preload.
 # One mount for the whole pass; each cell is mdtest create (0 bytes) into a fresh parent, then 12 s of idle so the
 # members' 5 s counter lines separate the cells. MDTEST, MPIRUN, MROOT, RUN, LOGDIR from the environment.
 set -euo pipefail
@@ -13,21 +14,24 @@ MNT=${MROOT:-/data1/efs/mounts}/${RUN:-creates48}
 LOGDIR=${LOGDIR:-/data1/efs/runs/${RUN:-creates48}/logs}
 mkdir -p "$OUT" "$MNT" "$LOGDIR"
 ! mountpoint -q "$MNT" || { echo "$MNT already mounted" >&2; exit 1; }
-formed=
-for _ in $(seq 120); do "$TREE/efs-mgmt" raft-mkfs "${M[0]}" >>"$OUT/mkfs-$PASS.log" 2>&1 && { formed=1; break; }; sleep 0.5; done
-[ -n "$formed" ] || { tail -3 "$OUT/mkfs-$PASS.log"; exit 1; }
 pre=
-if [ "$PASS" = probe ]; then
-    cc -O2 -shared -fPIC "$(dirname "$0")/rpcwire.c" -o "$OUT/rpcwire.so" -ldl -libverbs
-    pre="env LD_PRELOAD=$OUT/rpcwire.so RPCWIRE_LOG=$LOGDIR/rpcwire"
+if [ "$PASS" != stock ]; then
+    [ -f "$TREE/rpcwire.so" ] || { echo "build $TREE/rpcwire.so first" >&2; exit 1; }
+    pre="env LD_PRELOAD=$TREE/rpcwire.so RPCWIRE_LOG=$LOGDIR/rpcwire"
 fi
+if [ -z "${KEEP:-}" ]; then
+    formed=
+    for _ in $(seq 120); do "$TREE/efs-mgmt" raft-mkfs "${M[0]}" >>"$OUT/mkfs-$PASS.log" 2>&1 && { formed=1; break; }; sleep 0.5; done
+    [ -n "$formed" ] || { tail -3 "$OUT/mkfs-$PASS.log"; exit 1; }
+fi
+"$TREE/efs-mgmt" status "${M[0]}" >"$OUT/status-$PASS-before.txt" # group leaders; the mount dials ${M[0]}
 $pre "$TREE/efs-fuse" "${M[0]}" "$MNT" -f >"$LOGDIR/fuse-$PASS.log" 2>&1 </dev/null &
 fuse=$!
 trap '! mountpoint -q "$MNT" || fusermount3 -u "$MNT"' EXIT
 for _ in $(seq 300); do mountpoint -q "$MNT" && break; kill -0 $fuse; sleep 0.1; done
 mountpoint -q "$MNT"
 now() { python3 -c 'import time;print(time.monotonic_ns())'; }
-cell() { # name ranks mdtest-args...
+cell() { # name ranks mdtest-args... (the last one is the -i count)
     local name=$1 ranks=$2 t0 t1 out
     shift 2
     mkdir "$MNT/$PASS-$name"
@@ -35,26 +39,33 @@ cell() { # name ranks mdtest-args...
     out=$("$MPIRUN" -np "$ranks" "$MDTEST" -a POSIX -F -C -w 0 -b 1 -z 0 -i 1 "$@" -d "$MNT/$PASS-$name" </dev/null)
     t1=$(now)
     printf '%s\n' "$out" >"$OUT/$PASS-$name.txt"
-    python3 - "$OUT/$PASS-$name.txt" "$PASS" "$name" "$ranks" "$t0" "$t1" >>"$OUT/runs.jsonl" <<'PY'
+    python3 - "$OUT/$PASS-$name.txt" "$PASS" "$name" "$ranks" "$t0" "$t1" "${!#}" >>"$OUT/runs.jsonl" <<'PY'
 import json, re, sys
-path, pas, name, ranks, t0, t1 = sys.argv[1:]
+path, pas, name, ranks, t0, t1, iters = sys.argv[1:]
 m = re.search(r'^\s*File creation\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)', open(path).read(), re.M)
 print(json.dumps({'pass': pas, 'name': name, 'ranks': int(ranks), 't0': int(t0), 't1': int(t1),
-                  'rate': float(m.group(3))}))
+                  'files': int(ranks) * 64 * int(iters), 'rate': m and float(m.group(3))}))
 PY
     tail -1 "$OUT/runs.jsonl"
     sleep 12
 }
 sleep 12
-if [ "$PASS" = probe ]; then
+# every cell is D4's walk (-n 64), lengthened by -i: each iteration has its own test-dir.<i>-<loop>
+shared="-n 64 -I 1"
+uniq="-u -n 64"
+case $PASS in
+smoke) cell smoke 2 $shared -i 8 ;;
+probe)
     for r in 1 2 3; do
-        cell shared48-r$r 48 -n 1024 -I 16
-        cell uniq48-r$r 48 -u -n 1024
+        cell shared48-r$r 48 $shared -i 16
+        cell uniq48-r$r 48 $uniq -i 16
     done
-    cell shared1 1 -n 1024 -I 16
-    cell uniq1 1 -u -n 1024
-    cell tie48 48 -n 64 -I 1   # D4's own shape, to tie the rate to 2,156/s
-else
-    cell shared48 48 -n 1024 -I 16
-    cell uniq48 48 -u -n 1024
-fi
+    cell shared1 1 $shared -i 16
+    cell uniq1 1 $uniq -i 16 ;;
+stock)
+    cell shared48 48 $shared -i 16
+    cell uniq48 48 $uniq -i 16
+    cell shared1 1 $shared -i 16
+    cell uniq1 1 $uniq -i 16 ;;
+esac
+"$TREE/efs-mgmt" status "${M[0]}" >"$OUT/status-$PASS-after.txt"
