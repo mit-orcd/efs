@@ -29,6 +29,13 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D216 (Dec 24, 2026): K510 and K395 are known limits in the final gate run of 1.0.1
+
+The user: "K510 and K395: yes, accept as known limits." In the `K387C` cell (parts 10a and 7c) a red in exactly the shape of
+[K510](k/K510.md) or [K395](k/K395.md) is named, is not counted as a pass and does not stop the run; any other failure, a longer wait or
+more than four failed calls in a run does. The rule is in the header of `scripts/evidence/gate101/k510_judge.py`. Both are to be
+repaired in 1.0.2.
+
 ## D215 (Dec 24, 2026): the client crash repair joins 1.0.1
 
 The user: "K561: yes, into 1.0.1." The repair of [K561](k/K561.md) (the client ends with SIGSEGV when a late chunk map answer is refused
