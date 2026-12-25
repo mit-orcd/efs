@@ -1,5 +1,5 @@
 """What the K102 join reds share: three loopback efsd, calls made with efs-mgmt (no mount), offline row damage."""
-import os, re, shlex, subprocess, sys, tempfile, time
+import os, re, shlex, socket, struct, subprocess, sys, tempfile, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -17,6 +17,29 @@ def build(work, name):
         '-std=gnu11', '-D_GNU_SOURCE', '-I' + str(ROOT / 'include'), str(ROOT / 'tests' / f'{name}.c'), libefs(),
         '-pthread', '-lm', '-ldl', *([] if sys.platform != 'linux' else ['-libverbs']), '-o', str(out)], check=True)
     return str(out)
+
+
+VERSION = int(re.search(r'define EFS_PROTOCOL_VERSION +(\d+)u', (ROOT / 'include/efs/protocol.h').read_text()).group(1))
+HELLO = struct.pack('>IB', 25, 165) + b'EFSP' + struct.pack('=IQQ', VERSION, 2, 0)   # as tests/test_expiry_policy_live.py
+PUT, PUT_REPLY, GCSEG, GCSEG_REPLY, GEOMETRY = 157, 158, 161, 162, 8192
+
+
+def exact(s, n):
+    b = b''
+    while len(b) < n:
+        part = s.recv(n - len(b))
+        assert part, 'connection closed'
+        b += part
+    return b
+
+
+def ask(port, kind, body):
+    with socket.create_connection(('127.0.0.1', port), timeout=200) as s:
+        s.sendall(HELLO)
+        exact(s, struct.unpack('>I', exact(s, 4))[0])
+        s.sendall(struct.pack('>IB', len(body) + 1, kind) + body)
+        reply = exact(s, struct.unpack('>I', exact(s, 4))[0])
+        return reply[0], reply[1:]
 
 
 class Three:

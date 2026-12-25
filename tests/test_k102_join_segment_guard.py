@@ -10,33 +10,11 @@ exclusively. put Y, on another segment, pays only the ~2 s of a new dial; put2 X
 until put1 lets go, and delete Z waits behind delete X (accept takes the guard with the reclaim journal's mutex held).
 d051859e2379 answers from member 1's store. No mount. NOTRUN states exit 2.
 """
-import re, signal, socket, struct, subprocess, sys, threading, time
+import signal, struct, subprocess, sys, threading, time
 import k102_cluster as h
+from k102_cluster import ask, GCSEG, GEOMETRY, PUT, PUT_REPLY
 
 BOUND_S = 5.0
-VERSION = int(re.search(r'define EFS_PROTOCOL_VERSION +(\d+)u', (h.ROOT / 'include/efs/protocol.h').read_text()).group(1))
-HELLO = struct.pack('>IB', 25, 165) + b'EFSP' + struct.pack('=IQQ', VERSION, 2, 0)   # as tests/test_expiry_policy_live.py
-PUT, PUT_REPLY, GCSEG, GCSEG_REPLY, GEOMETRY = 157, 158, 161, 162, 8192
-
-
-def exact(s, n):
-    b = b''
-    while len(b) < n:
-        part = s.recv(n - len(b))
-        assert part, 'connection closed'
-        b += part
-    return b
-
-
-def ask(port, kind, body):
-    with socket.create_connection(('127.0.0.1', port), timeout=200) as s:
-        s.sendall(HELLO)
-        exact(s, struct.unpack('>I', exact(s, 4))[0])
-        s.sendall(struct.pack('>IB', len(body) + 1, kind) + body)
-        reply = exact(s, struct.unpack('>I', exact(s, 4))[0])
-        return reply[0], reply[1:]
-
-
 t = h.Three('k102b')
 try:
     h.k.place_leaders(t.c, 1)

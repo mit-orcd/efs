@@ -3,6 +3,7 @@
  *   k102_rows garble KVDIR INO     the inode row becomes one byte: a stored row that does not decode
  *   k102_rows drop KVDIR INO       the inode row is deleted: a directory entry without its row
  *   k102_rows sum LEN              hex of the fragment checksum of LEN zero bytes
+ *   k102_rows key INO              hex of the inode row's key
  */
 #include "efs/checksum.h"
 #include "efs/common.h"
@@ -30,8 +31,18 @@ int main(int argc, char **argv)
         return 0;
     }
     int group = !strcmp(argv[1], "group");
-    efs_ino_t ino = strtoull(argv[group ? 2 : 3], NULL, 0);
+    efs_ino_t ino = strtoull(argv[group || argc < 4 ? 2 : 3], NULL, 0);
     uint32_t shard = efs_kv_inode_shard(ino), kl = 0, vl = 512;
+    if (!strcmp(argv[1], "key")) {
+        uint8_t key[EFS_KV_KEY_MAX];
+        ino = strtoull(argv[2], NULL, 0);
+        shard = efs_kv_inode_shard(ino);
+        assert(!efs_kv_key_inode(shard, ino, key, &kl));
+        for (uint32_t i = 0; i < kl; i++)
+            printf("%02x", key[i]);
+        putchar('\n');
+        return 0;
+    }
     if (group) {
         printf("%u\n", efs_raft_shard_group(shard));
         return 0;
