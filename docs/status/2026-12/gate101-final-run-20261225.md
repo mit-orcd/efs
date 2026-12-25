@@ -1,19 +1,20 @@
 # The final 1.0.1 gate run (Dec 25, 2026)
 
-**Verdict: none yet.** Draft written while parts were still running (Dec 25, about 04:27 EST). One part has failed:
-part 1 on fstor007. The release head is `8bf5a1cf3fb3d401c8490465d66623904e9bb9c9`; every `RESULT` here is of a release
+**Verdict: none yet.** Draft written while parts were still running (Dec 25, 04:29 EST). One part has failed:
+part 1 on fstor007. The first release head is `8bf5a1cf3fb3d401c8490465d66623904e9bb9c9`; every `RESULT` here is of a release
 run (`GATE_RELEASE`). Lines, hosts and holds: [the plan](gate101-final-run-plan-20261224.md).
 
 Times are EST, from the first line of the run's `log.txt` (start) and the modification time of its `result.txt` (end).
 Run directories are `~/orcd/scratch/efs/gate101/<head, 12 characters>/<run id>`; 7e's is `/data1/efs/runs/<run id>` on
 efs4. One row per part and head: a later run of a part is a new row with its own head; no row is rewritten.
+"none" means no `SKIP` or `NOTRUN` line that was found in the run's `log.txt`.
 
 ## Parts
 
 | Part | Head | Host | Start | End | Run id | Result | Count | NOTRUN, SKIP, FAIL |
 |---|---|---|---|---|---|---|---|---|
-| 1 | `8bf5a1cf3fb3` | fcstor004 | 01:58 | 02:23 | `p1/015833` | passed | 1274 commands, 1258 passed | 14 NOTRUN ([below](#part-1s-notrun)); K388 known red; K122 reading |
-| 1 (AVX-512) | `8bf5a1cf3fb3` | fstor007 | 01:59 | 02:21 | `p1/015849` | **FAILED** | 1274 commands, 3 FAIL | [two reds](#part-1-on-fstor007-failed) and K388; 14 NOTRUN, the same names |
+| 1 | `8bf5a1cf3fb3` | fcstor004 | 01:58 | 02:23 | `p1/015833` | passed | 1274 commands, 1258 passed | 14 NOTRUN ([below](#part-1s-notrun-at-8bf5a1cf3fb3)); K388 known red; K122 reading |
+| 1 (AVX-512) | `8bf5a1cf3fb3` | fstor007 | 01:59 | 02:21 | `p1/015849` | **FAILED** | 1274 commands, 3 FAIL | [two reds](#part-1-on-fstor007-at-8bf5a1cf3fb3-p1015849-failed) and K388; 14 NOTRUN, the same names |
 | 1b | `8bf5a1cf3fb3` | fstor007 | | | | no result | | no run directory |
 | 1c | `8bf5a1cf3fb3` | fstor007 | | | | no result | | no run directory |
 | 2 | `8bf5a1cf3fb3` | fcstor005 | 02:04 | 02:21 | `p2/020405` | passed | 185 run, 0 failed | none |
@@ -22,7 +23,7 @@ efs4. One row per part and head: a later run of a part is a new row with its own
 | 5 | `8bf5a1cf3fb3` | node9901 | 01:58 | 03:19 | `p5/015841` | passed | 29 gates, 29 passed | one SKIP inside a gate, the same; `k13-tickets`, `fragment-integrity`, `d5-expiry` run on TCP (no RDMA mode) |
 | 6a | `8bf5a1cf3fb3` | node9900 | 04:24 | 04:26 | `p6a/042414` | passed | `k22-leader-admission` 3 of 3 | none in the count lines |
 | 6b | `8bf5a1cf3fb3` | fcstor006 | 02:27 | 04:12 | `p6b/022707` | passed | `k22-snapshot-import-1gib` 1 of 1 | none in the count lines |
-| 6c | `8bf5a1cf3fb3` | node9900 | | | | no result | | |
+| 6c | `8bf5a1cf3fb3` | node9900 | 04:26 | | `p6c/042642` | no result | | |
 | 6d | `8bf5a1cf3fb3` | node9900 | | | | no result | | |
 | 6e | `8bf5a1cf3fb3` | node9900 | | | | no result | | |
 | 7a | `8bf5a1cf3fb3` | fcstor006 | 01:58 | 02:25 | `p7a/015825` | passed | 3 lines, 3 passed | none |
@@ -41,7 +42,7 @@ skipped or did not run); those rows are not the part's 41 items.
 
 ## RESULT lines
 
-As written in `result.txt` (the path after `log` is left out; it is the run directory above).
+From each `result.txt`, without its closing `log <run directory>`; the host names after the two p1 lines are added here.
 
 ```
 RESULT p1 8bf5a1cf3fb3 passed, 1258 passed, 1 known red K388, 1 K122 reading, 14 NOTRUN to be covered (rc 0, 02:23)   fcstor004
@@ -62,7 +63,7 @@ RESULT p9 8bf5a1cf3fb3 passed (rc 0, 04:19)
 RESULT p10a 8bf5a1cf3fb3 passed (rc 0, 03:28)
 ```
 
-## Part 1 on fstor007: FAILED
+## Part 1 on fstor007 at 8bf5a1cf3fb3 (p1/015849): FAILED
 
 `TOTAL 1274 FAIL 3 NOTRUN 14 STATUS FAIL`. One of the three is the known red [K388](../k/K388.md); the judge names the
 other two:
@@ -73,7 +74,7 @@ other two:
 
 Kept: stores under `/data1/efs/runs/gp1-8bf5a1-015849` on fstor007.
 
-## Part 1's NOTRUN
+## Part 1's NOTRUN at 8bf5a1cf3fb3
 
 The same 14 commands on both hosts, with the same reasons in each run's `src/summary.txt`:
 
@@ -85,6 +86,10 @@ The same 14 commands on both hosts, with the same reasons in each run's `src/sum
 | `test_declaration_gate`, `test_rdma_xprt`, `test_rdma_segmented` (7 forms) | no usable RDMA device |
 | `test_k252_mounted.py` | plain build, no fault hook |
 | `test_k249_close_slot_put.py` | driver exit 77 |
+
+The plan covers 13 of the 14 by other parts: 1c the nine RDMA commands, `test_efs_build.py` and
+`test_rdma_memcheck.py`; 1b the two that need the fault build. `test_cluster_stop.py` is a Mac run by the tech lead.
+Neither 1b nor 1c has a run at this head, and this page holds no Mac output: the cover is open.
 
 On fcstor004 the two `FAIL` of 1274 are K388 and the K122 reading (longest call 1.10 s, bound 1.00 s, not judged here,
 K213).
