@@ -81,6 +81,13 @@ try:
     h.k.place_leaders(t.c, 3, groups=(b,))
     h.k.place_leaders(t.c, 1, groups=(a,))
     end = time.monotonic() + 30 * h.k.SLOW
+    while t.call(3, 'create', dirb, f'w{time.monotonic_ns()}', 0o100644)[0] != 0:
+        if time.monotonic() > end:
+            print('NOTRUN: member 3 did not serve group B before the block was read'); sys.exit(2)
+        time.sleep(0.2)
+    if t.c.leader_placement(1)[b] != t.c.node_id(3):
+        print('NOTRUN: member 3 does not lead group B before the block is read'); sys.exit(2)
+    end = time.monotonic() + 30 * h.k.SLOW
     while True:
         st, _, out = t.call(1, 'setattr', f, 1, 0o100600)
         if st == 0 or time.monotonic() > end:
