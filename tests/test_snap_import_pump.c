@@ -558,6 +558,7 @@ static void test_durable_mark(void)
         CHECK(snap_import_mark_clear(f.h, g) == EFS_OK && !g->import_dirty, "reset");
     }
     /* restart with the mark in the store: dirty, one resync, a new image repairs it */
+    stub_applied = 0; /* the image below is a resync's: the fake core does not record the request */
     {
         uint8_t key[7], one = 1;
 
