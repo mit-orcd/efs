@@ -10607,6 +10607,27 @@ static void host_silent_log(struct efs_raft_host *h, int i)
     }
 }
 
+/* Pump thread, h->mu held. Halts the groups marked for their store: a damaged row, or a failed KV WAL. */
+static void host_halt_marked_groups(struct efs_raft_host *h)
+{
+    /* A failed KV WAL append or fsync is sticky: nothing can be applied until a restart, and a quiet group would
+     * never find out. Halt as for an unreadable store. A lock-only probe: no I/O. */
+    int covered, wal_failed = efs_kv_lsm_sync_covered(h->kv, 0, &covered) == EFS_ERR_IO;
+
+    for (unsigned di = 0; di < HOST_NGROUPS; ++di) {
+        struct host_group *dg = &h->g[di];
+        if (wal_failed && dg->r && !__atomic_load_n(&dg->incompatible, __ATOMIC_ACQUIRE)) {
+            dg->halt_txn = EFS_ERR_IO;
+            __atomic_store_n(&dg->damaged_row, 2, __ATOMIC_RELEASE);
+        }
+        if (dg->r && !__atomic_load_n(&dg->incompatible, __ATOMIC_ACQUIRE) &&
+            __atomic_load_n(&dg->damaged_row, __ATOMIC_ACQUIRE) == 2) {
+            host_mark_incompatible(dg, efs_raft_applied(dg->r), efs_raft_term(dg->r), NULL, 0);
+            host_publish_group(h, dg->group);
+        }
+    }
+}
+
 static void *host_pump(void *arg)
 {
     struct efs_raft_host *h = arg;
@@ -10649,22 +10670,7 @@ static void *host_pump(void *arg)
             t_wait = now_us_() - c0;
             c0 = now_us_();
         }
-        /* A failed KV WAL append or fsync is sticky: nothing can be applied until a restart, and a quiet group would
-         * never find out. Halt as for an unreadable store. A lock-only probe: no I/O. */
-        int covered, wal_failed = efs_kv_lsm_sync_covered(h->kv, 0, &covered) == EFS_ERR_IO;
-        for (unsigned di = 0; di < HOST_NGROUPS; ++di) {
-            struct host_group *dg = &h->g[di];
-            if (wal_failed && dg->r && !__atomic_load_n(&dg->incompatible, __ATOMIC_ACQUIRE)) {
-                dg->halt_txn = EFS_ERR_IO;
-                __atomic_store_n(&dg->damaged_row, 2, __ATOMIC_RELEASE);
-            }
-            if (dg->r && !__atomic_load_n(&dg->incompatible, __ATOMIC_ACQUIRE) &&
-                __atomic_load_n(&dg->damaged_row, __ATOMIC_ACQUIRE) == 2) {
-                host_mark_incompatible(dg, efs_raft_applied(dg->r),
-                                       efs_raft_term(dg->r), NULL, 0);
-                host_publish_group(h, dg->group);
-            }
-        }
+        host_halt_marked_groups(h);
         host_stop_leading(h, server_stop_requested());
         host_pending_reads(h);
         /* Readers queued for a fresh round since the last cycle. */

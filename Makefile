@@ -2425,6 +2425,9 @@ tests/test_k507_damaged_apply: override LDFLAGS += -Wl,--wrap=pread
 tests/test_wal_failed_halt: tests/test_wal_failed_halt.c src/server/raft_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_wal_failed_halt.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB) $(LDFLAGS)
 tests/test_wal_failed_halt: override LDFLAGS += -Wl,--wrap=fsync -Wl,--wrap=fdatasync
+tests/test_wal_failed_three: tests/test_wal_failed_three.c src/server/raft_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_wal_failed_three.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB) $(LDFLAGS)
+tests/test_wal_failed_three: override LDFLAGS += -Wl,--wrap=fsync -Wl,--wrap=fdatasync
 tests/test_kv_compact_manifest_view: override LDFLAGS += -Wl,--wrap=fsync
 # The wrap holds the fold at its first input row, before it takes its output number.
 tests/test_kv_fold_reopen: override LDFLAGS += -Wl,--wrap=kv_seg_iter_next
