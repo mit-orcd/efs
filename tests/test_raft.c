@@ -88,7 +88,7 @@ static struct efs_raft_msg *msg_copy_deep(const struct efs_raft_msg *src)
 
 struct app {
     int n;
-    int park_apply, apply_eio, eio_tries, apply_nomem;
+    int park_apply, apply_eio, eio_tries, apply_nomem, apply_rows;
     void (*hold)(struct app *); /* K545: the apply's read blocks before it answers */
     int k545_g; /* K545: the state machine's storage has failed */
     int hold_snapshot, snapshot_busy_calls;
@@ -320,6 +320,7 @@ static int apply_cmd(void *app, uint64_t index, uint64_t term, const uint8_t *cm
     struct app *a = app;
     if (a->apply_eio) { a->eio_tries++; if (a->hold) a->hold(a); return EFS_ERR_IO; }
     if (a->apply_nomem) return EFS_ERR_NOMEM;
+    if (a->apply_rows) return EFS_RAFT_APPLY_ROWS;
     if (a->park_apply || (a->apply_limit && index > a->apply_limit)) return EFS_ERR_BUSY;
     (void)index;
     (void)term;
@@ -3209,7 +3210,9 @@ static void test_snapshot_imported_without_retry(void)
     free_n(&n,st,3);
 }
 
-static void test_k545_import_keeps_failed_state(void)
+/* rows: the follower's rows contradict the entry, so the image that replaces them ends the state; else its store
+ * fails, and no image does. */
+static void k545_import(int rows)
 {
     struct net n; struct efs_raft_store *st[3]; struct app app[3];
     struct efs_raft_cfg cfg;
@@ -3226,10 +3229,12 @@ static void test_k545_import_keeps_failed_state(void)
     if(leader<0){free_n(&n,st,3);return;}
     int follower=(leader+1)%3;
     uint8_t first=72;uint64_t at=0;
-    app[follower].apply_eio=1; /* the store fails */
+    if(rows) app[follower].apply_rows=1;
+    else app[follower].apply_eio=1; /* the store fails */
     CHECK(!efs_raft_propose(n.r[leader],&first,1,&at),"entry the follower cannot apply");
     for(int i=0;i<3;i++)tick_all(&n,1);
-    CHECK(efs_raft_apply_failed(n.r[follower]),"follower's store has failed");
+    CHECK(efs_raft_applied(n.r[follower])<at,"follower is stopped at the entry");
+    CHECK(efs_raft_apply_failed(n.r[follower])==!rows,"only a failed store counts as one");
     app[follower].park_apply=1;app[follower].hold_snapshot=1;
     n.defer_on=1;n.defer_to=follower;
     uint8_t cmd=73;uint64_t index=0;
@@ -3239,17 +3244,29 @@ static void test_k545_import_keeps_failed_state(void)
     CHECK(app[follower].snapshot_busy_calls>0,"receiver prepares import");
     uint64_t incl=efs_raft_snap_index(n.r[leader]),term=efs_raft_term(n.r[leader]);
     CHECK(efs_raft_snap_imported(n.r[follower],incl,term)==EFS_OK,"the running import finishes");
-    /* The store answers again and a later entry applies: the member stays failed until it is rebuilt. */
+    app[follower].apply_rows=0;
     app[follower].apply_eio=0;app[follower].park_apply=0;n.defer_on=0;
+    if(rows) {
+        /* No entry after the image: the image alone must end the stop. */
+        for(int i=0;i<200;i++)tick_all(&n,1);
+        CHECK(!efs_raft_transfer(n.r[leader],follower),"hand the lead to the rebuilt member");
+        for(int i=0;i<200;i++)tick_all(&n,1);
+        CHECK(leader_id(&n)==follower,"k545 the image ends the rows stop: the member may lead again");
+    }
+    /* The store answers again and a later entry applies: a failed store stays failed until it is rebuilt. */
+    if(rows) { leader=leader_id(&n); CHECK(leader>=0,"a leader"); if(leader<0) leader=0; }
     uint8_t after=74;
     CHECK(!efs_raft_propose(n.r[leader],&after,1,&at),"entry after the image");
     for(int i=0;i<200;i++)tick_all(&n,1);
     CHECK(efs_raft_applied(n.r[follower])>=at,"later entries still apply");
-    CHECK(efs_raft_apply_failed(n.r[follower]),"k545 an import does not end the failed state");
+    CHECK(efs_raft_apply_failed(n.r[follower])==!rows,"k545 an import does not end the failed state");
     for(int i=0;i<n.ndeferred;i++){msg_free_deep(n.deferred[i]);n.deferred[i]=NULL;}
     n.ndeferred=0;
     free_n(&n,st,3);
 }
+static void test_k545_import_keeps_failed_state(void) { k545_import(0); }
+
+static void test_k545_import_ends_rows_stop(void) { k545_import(1); }
 
 /* K113 round 2: the host answers the refusal code to chunk 0 of a newer image
  * while another one is still importing. The core must keep the image whose
@@ -5938,6 +5955,7 @@ int main(int argc, char **argv)
         RUN(test_k545_apply_retry_paced);
         RUN(test_k545_apply_nomem_leader_gives_up);
         RUN(test_k545_import_keeps_failed_state);
+        RUN(test_k545_import_ends_rows_stop);
         RUN(test_k545_first_failed_read_steps_down);
         RUN(test_k545_append_failed_leader_leaves);
     RUN(test_k545_apply_retry_paced);
