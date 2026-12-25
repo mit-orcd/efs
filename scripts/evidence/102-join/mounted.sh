@@ -91,7 +91,7 @@ python3 tests/test_k329_stat.py lag
 python3 tests/test_k329_stat.py busy
 python3 tests/test_k329_stat.py signal
 python3 tests/test_k329_stat.py silent
-python3 tests/test_k384c_report_race.py
+d=$(mktemp -d "$TMPDIR/faults-XXXXXX") && cp -a . "$d" && cd "$d" && make -s clean && make -j16 EFS_FAULTS=1 all > build.log 2>&1 && python3 tests/test_k384c_report_race.py
 python3 tests/test_k397_fsync_budget.py sixfsync
 python3 tests/test_k414_boot_bound.py
 python3 tests/test_k414_held_status.py
@@ -113,8 +113,10 @@ case $1 in
 asan) EFS_SAN_ONLY="$ASAN" EFS_SAN_LOGDIR="$TMPDIR/san-asan" exec bash tests/sanitizer_check.sh asan;;
 tsan) EFS_SAN_ONLY="$TSAN" EFS_SAN_LOGDIR="$TMPDIR/san-tsan" exec bash tests/sanitizer_check.sh tsan;;
 esac
-make -j16 --eval 'mounted-prereqs: all $(TEST_SPECIAL_BINS) tests/faults/efsd tests/faults/fullwait-client' mounted-prereqs \
-    > "$TMPDIR/mounted-build.log" 2>&1 || { echo "build failed: $TMPDIR/mounted-build.log" >&2; exit 1; }
+# The list is read back first: in an --eval rule the variable would expand before the Makefile defines it.
+bins=$(make -s --eval='mounted-bins: ; @echo $(TEST_SPECIAL_BINS)' mounted-bins)
+[ -n "$bins" ] || { echo "no TEST_SPECIAL_BINS" >&2; exit 1; }
+make -j16 all $bins > "$TMPDIR/mounted-build.log" 2>&1 || { echo "build failed: $TMPDIR/mounted-build.log" >&2; exit 1; }
 out=$(mktemp -d "$TMPDIR/mounted-XXXXXX"); n=0; bad=0
 while IFS= read -r cmd; do
     n=$((n + 1))
