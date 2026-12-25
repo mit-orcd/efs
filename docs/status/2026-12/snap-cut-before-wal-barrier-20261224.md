@@ -85,14 +85,31 @@ fails. Nothing else in `src`. The image index and the cut stay equal, so [K461](
   (`src/kv/kv_wal.c:235-240`). Only one replaced file can hold unsynced rows: `kv_wal_switch` refuses while `old_fd` is
   unsynced (401). `kv_wal_drop_old` closes it without a sync only after segments and `MANIFEST` are durable
   (`kv_compact.c:239-262`). A new file's name is directory-synced before use (382); replay syncs what it reads.
-- **A failed sync** latches the WAL, so the same cycle's pump release fails and logs
-  `raft-host: kv wal fsync failed at pump release`. No line of its own: it would print on every cycle.
+- **A failed sync** latches the WAL. The pump discards `host_maybe_snapshot`'s return (`raft_host.c:10664`); the same
+  cycle's release fails and logs `raft-host: kv wal fsync failed at pump release` (10721). No line of its own: it
+  would print on every cycle.
 - **Under the pump's hold and `h->mu`** it takes only the WAL's mutex. It waits for a barrier in flight (the worker's or
-  the flusher's) and then does its own `fdatasync`. Neither barrier takes `h->mu`, and the WAL mutex is dropped during
-  the `fdatasync`; no lock order is reversed. At most two `fdatasync` waits, once per cut; **not timed**.
-- **Other callers:** `efs_raft_snapshot` has this one caller. The other `save_snap` (`src/raft/raft.c:2235`, a received
-  image) is reached after the import's own `efs_kv_lsm_sync_now` (K108). It still writes no local cursor.
+  the flusher's) and returns if that covered it; else one more round runs, its own or another waiter's (each up to two
+  `fdatasync`s). Neither barrier takes `h->mu`, and the WAL mutex is dropped during the `fdatasync`, so no lock order
+  is reversed. It is a WAL sync, not the memtable flush wait that `bbcbcb5ad7` took off the pump. **Not timed.**
+- **Other callers.** `efs_raft_snapshot` has this one caller. The other `save_snap` is `snap_installed`
+  (`src/raft/raft.c:2235`):
+  - after a finished import: `raft_host.c:5185` `efs_raft_snap_imported` (`raft.c:2448`), behind the import's own
+    `efs_kv_lsm_sync_now` (K108). Safe in this order; it still writes no local cursor.
+  - **the same order, not repaired:** `raft.c:2365`, a received image at `snap_idx < incl <= last_applied` ("already
+    applied: truncate, do not import"). It runs inside `drain_inbox` under the pump's KV hold, and `snap_installed`
+    makes the record durable even while the raft sync is held. By source, **not run**; how often a leader sends an
+    image to such a member is not traced.
 - **Not in this repair:** the silent raise at restore, and the refusal of a cursor below `snap_idx`.
+
+**For the later form** (cut at `min(applied, durable cursor)`, refuse at start):
+
+- The cut index and the image index must stay equal, or [K461](../k/K461.md) becomes the normal case: the durable cursor
+  is below applied at every cut under load, `host_snap_open` exports only at applied, so with a lower cut `send_snap`
+  finds no file for `snap_idx` and exports again at the newest applied index each time (`raft.c:824`). One form: export
+  at X and `save_snap(X)` only once the durable cursor reaches X.
+- The import writes no local cursor, so the refusal would stop a healthy member restarted after an install and before
+  its next apply. The import has to write it, durably, before the snapshot record.
 
 fcstor009, mount-free, `/data1/07/k485-snapsync/`. The unit now has four scenarios (the fourth: the KV WAL's
 `fdatasync` fails at the cut; no SNAP record, rows replayed, the release reports `EFS_ERR_IO`).
@@ -105,7 +122,18 @@ fcstor009, mount-free, `/data1/07/k485-snapsync/`. The unit now has four scenari
 | TSan, x86: the same three | `5ba54b4037`, then `1b3c80c975` | one report in the test's own flag; then PASS 3/3 |
 | `tests/test_sanitizer_run.py`, `make docs-check` | `5ba54b4037` | PASS |
 
-Sanitizer counts 184/177 to 185/178. `make test` as a whole and a mounted run: not run.
+Sanitizer counts 184/177 to 185/178. Sanitizer command, on x86, from the tree (`TMPDIR` and `EFS_STORE_ROOT` on the
+data disk), for `asan` and for `tsan`:
+
+```bash
+EFS_SAN_LOGDIR=$PWD/../san-tsan EFS_SAN_ONLY='snap_cut_unsynced snap_import_host snap_import_pump' bash tests/sanitizer_check.sh tsan
+```
+
+The 86 `tests/test_*.py` that name `raft_host.c`, on the Mac, `053dd76e95bb` against the repair: the same exit status
+in every one (12 nonzero in both). **NOTRUN:** `make test` as a whole (no mount host named);
+`tests/test_k22_snapshot_import.py` (needs daemons and mounts), which sets a small snapshot window and so takes the new
+sync at every cut; any mounted run; the time window. The failing-sync arm was **never shown red**: the run with the
+line removed stopped at the third scenario.
 
 ## The other find on the K354 page
 
