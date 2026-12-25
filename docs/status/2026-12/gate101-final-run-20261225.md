@@ -1,0 +1,120 @@
+# The final 1.0.1 gate run (Dec 25, 2026)
+
+**Verdict: none yet.** Draft written while parts were still running (Dec 25, about 04:26 EST). One part has failed:
+part 1 on fstor007. The release head is `8bf5a1cf3fb3d401c8490465d66623904e9bb9c9`; every `RESULT` here is of a release
+run (`GATE_RELEASE`). Lines, hosts and holds: [the plan](gate101-final-run-plan-20261224.md).
+
+Times are EST, from the first line of the run's `log.txt` (start) and the modification time of its `result.txt` (end).
+Run directories are `~/orcd/scratch/efs/gate101/<head, 12 characters>/<run id>`; 7e's is `/data1/efs/runs/<run id>` on
+efs4. One row per part and head: a later run of a part is a new row with its own head; no row is rewritten.
+
+## Parts
+
+| Part | Head | Host | Start | End | Run id | Result | Count | NOTRUN, SKIP, FAIL |
+|---|---|---|---|---|---|---|---|---|
+| 1 | `8bf5a1cf3fb3` | fcstor004 | 01:58 | 02:23 | `p1/015833` | passed | 1274 commands, 1258 passed | 14 NOTRUN ([below](#part-1s-notrun)); K388 known red; K122 reading |
+| 1 (AVX-512) | `8bf5a1cf3fb3` | fstor007 | 01:59 | 02:21 | `p1/015849` | **FAILED** | 1274 commands, 3 FAIL | [two reds](#part-1-on-fstor007-failed) and K388; 14 NOTRUN, the same names |
+| 1b | `8bf5a1cf3fb3` | fstor007 | | | | no result | | no run directory |
+| 1c | `8bf5a1cf3fb3` | fstor007 | | | | no result | | no run directory |
+| 2 | `8bf5a1cf3fb3` | fcstor005 | 02:04 | 02:21 | `p2/020405` | passed | 185 run, 0 failed | none |
+| 3 | `8bf5a1cf3fb3` | fcstor005 | 02:21 | 02:52 | `p3/022117` | passed | 178 entries, 177 passed | `tsan_tsd_destructor` NOTRUN, allowed: the toolchain does not show the case |
+| 4 | `8bf5a1cf3fb3` | node9900 | 02:30 | 03:50 | `p4/023019` | passed | 28 gates, 28 passed | one SKIP inside a gate: `mmap_write_read`, `ENODEV` (mmap unsupported) |
+| 5 | `8bf5a1cf3fb3` | node9901 | 01:58 | 03:19 | `p5/015841` | passed | 29 gates, 29 passed | one SKIP inside a gate, the same; `k13-tickets`, `fragment-integrity`, `d5-expiry` run on TCP (no RDMA mode) |
+| 6a | `8bf5a1cf3fb3` | node9900 | 04:24 | | `p6a/042414` | no result | | |
+| 6b | `8bf5a1cf3fb3` | fcstor006 | 02:27 | 04:12 | `p6b/022707` | passed | `k22-snapshot-import-1gib` 1 of 1 | none in the count lines |
+| 6c | `8bf5a1cf3fb3` | node9900 | | | | no result | | |
+| 6d | `8bf5a1cf3fb3` | node9900 | | | | no result | | |
+| 6e | `8bf5a1cf3fb3` | node9900 | | | | no result | | |
+| 7a | `8bf5a1cf3fb3` | fcstor006 | 01:58 | 02:25 | `p7a/015825` | passed | 3 lines, 3 passed | none |
+| 7b | `8bf5a1cf3fb3` | fcstor003 | 01:58 | 02:03 | `p7b/015833` | passed | 2 lines, 2 passed | none |
+| 7c | `8bf5a1cf3fb3` | fcstor003 | 02:04 | 02:27 | `p7c/020418` | passed | 9 lines, 8 passed | K501 mounted NOTRUN: state reached 0 of 10; not a pass, the row passes by its units |
+| 7d | `8bf5a1cf3fb3` | fcstor005 | 03:29 | 04:01 | `p7d/032903` | passed | 8 lines, 8 passed | none |
+| 7e | `8bf5a1cf3fb3` | efs4 | 01:58 | 02:02 | `gp7e-8bf5a1-015840` | passed | 1 line (`k508`), 2 of 2 | none |
+| 7f | `8bf5a1cf3fb3` | node9900 | 03:52 | 04:22 | `p7f/035204` | passed | 1 line (`k465-pairs`), 5 of 5 | none |
+| 8 | `8bf5a1cf3fb3` | fcstor006; servers fcstor008, 009, 011 | 04:19 | | `p8/g101p8-8bf5a1cf-041926` | no result | | |
+| 8b | `8bf5a1cf3fb3` | fcstor006; servers fcstor008, 009, 011 | | | | no result | | |
+| 9 | `8bf5a1cf3fb3` | fcstor006; members fcstor008, 009, 011 | 04:13 | 04:19 | `p9/k475-20261225-041321` | passed | K475 take-over, 9 of 9 arms | none |
+| 10a | `8bf5a1cf3fb3` | fcstor005 | 02:54 | 03:28 | `p10a/025322` | passed | 41 items, 41 PASS, 0 FAIL, 0 NOTRUN | none among the items; see note |
+
+Note to 10a: `candidate_run-tcp.out` also prints a table of K rows in which 18 read `NOTRUN` (groups the attempt
+skipped or did not run); those rows are not the part's 41 items.
+
+## RESULT lines
+
+As written in `result.txt` (the path after `log` is left out; it is the run directory above).
+
+```
+RESULT p1 8bf5a1cf3fb3 passed, 1258 passed, 1 known red K388, 1 K122 reading, 14 NOTRUN to be covered (rc 0, 02:23)   fcstor004
+RESULT p1 8bf5a1cf3fb3 failed (rc 1, 02:21)                                                                          fstor007
+RESULT p2 8bf5a1cf3fb3 passed (rc 0, 02:21)
+RESULT p3 8bf5a1cf3fb3 passed allowed: tsan_tsd_destructor NOTRUN (toolchain does not show the case) (rc 0, 02:52)
+RESULT p4 8bf5a1cf3fb3 passed (rc 0, 03:50)
+RESULT p5 8bf5a1cf3fb3 passed (rc 0, 03:19)
+RESULT p6b 8bf5a1cf3fb3 passed (rc 0, 04:12)
+RESULT p7a 8bf5a1cf3fb3 passed (rc 0, 02:25)
+RESULT p7b 8bf5a1cf3fb3 passed (rc 0, 02:03)
+RESULT p7c 8bf5a1cf3fb3 passed (rc 0, 02:27)
+RESULT p7d 8bf5a1cf3fb3 passed (rc 0, 04:01)
+RESULT p7e 8bf5a1cf3fb3 passed (rc 0, 02:02)
+RESULT p7f 8bf5a1cf3fb3 passed (rc 0, 04:22)
+RESULT p9 8bf5a1cf3fb3 passed (rc 0, 04:19)
+RESULT p10a 8bf5a1cf3fb3 passed (rc 0, 03:28)
+```
+
+## Part 1 on fstor007: FAILED
+
+`TOTAL 1274 FAIL 3 NOTRUN 14 STATUS FAIL`. One of the three is the known red [K388](../k/K388.md); the judge names the
+other two:
+
+- `tests/test_k457_eio_mounted.py`, cell e: `b: 1 files wrong, first f5=Input/output error fsync=Input/output error`
+  ([K457](../k/K457.md); the tech lead's reading: the test's race).
+- `tests/test_k432_k425_mounted.py lazy`: `the old efs-fuse did not end after its last file was closed` (K566).
+
+Kept: stores under `/data1/efs/runs/gp1-8bf5a1-015849` on fstor007.
+
+## Part 1's NOTRUN
+
+The same 14 commands on both hosts, with the same reasons in each run's `src/summary.txt`:
+
+| Command | Reason |
+|---|---|
+| `test_efs_build.py` | the tree has no `.git` |
+| `test_cluster_stop.py` | the cluster scripts (`EFS_CLUSTER_SCRIPTS`) are not on the host |
+| `test_rdma_memcheck.py` | `valgrind/memcheck.h` is not installed |
+| `test_declaration_gate`, `test_rdma_xprt`, `test_rdma_segmented` (7 forms) | no usable RDMA device |
+| `test_k252_mounted.py` | plain build, no fault hook |
+| `test_k249_close_slot_put.py` | driver exit 77 |
+
+On fcstor004 the two `FAIL` of 1274 are K388 and the K122 reading (longest call 1.10 s, bound 1.00 s, not judged here,
+K213).
+
+## Lines and trees
+
+For 4 and 7a to 7f the first line of `log.txt` and `run.sh` match the plan's line (host, slot, commit,
+`GATE_RELEASE`). For the other parts this page's writer did not make the comparison.
+Before 7f (the plan's hand step), the 1.0 tree `pairload/t-047beaae139948ba72bb2c132e571ab438aa4e3d` differed from
+`v1.0.0-alpha` in one file, the expected one:
+
+```
+TREE-MISMATCH /home/erbmi1/orcd/scratch/efs/pairload/t-047beaae139948ba72bb2c132e571ab438aa4e3d
+2138c2138
+< c8e0e00734b75d80ef42cf1c6c36e0dd47798252 src/client/inode_rpc.c
+---
+> 4fae62e5f532efd9792cd59d4896a3e409cf10d3 src/client/inode_rpc.c
+```
+
+## Dead mounts on the gate hosts
+
+FUSE mounts with no process behind them, seen before or during the run; none was unmounted.
+
+| Host | Mount point | Directory above it last modified |
+|---|---|---|
+| node9900 | `/data1/efs/mounts/k498-tl/k432-t4ez5xqb/.m/c/race` | Dec 23 15:25 |
+| node9900 | `/data1/efs/mounts/k510-172ee3e805/tmp/k432-z2critn3/.m/c/race` | Dec 25 01:34 |
+| node9900 | `/data1/efs/mounts/k510-d051859e2379/tmp/k432-c5_7eq7y/.m/c/race` | Dec 25 02:16 |
+| fcstor003 | `/orcd/scratch/orcd/001/erbmi1/efs/ac32822df97b-k489/tmp/efs-direct-required-zu3c006x/mnt` (`fuse.nodirect_fs`) | Dec 23 10:48 |
+| fcstor005 | `/orcd/scratch/orcd/001/erbmi1/efs/2211f3c7bb8e-k503mt/tmp/efs-direct-required-z5p_zuhx/mnt` (`fuse.nodirect_fs`) | Dec 23 10:49 |
+
+No node9900 mount is named in part 4's gate logs or in 7f's `log.txt` and `.out` files. Part 4's
+`k14-torn-read` writer logs hold `Transport endpoint is not connected` lines, 20 each in `w-aligned` and `w-straddle`,
+the same count as in the passed trial `8d2136228f2d/p4/131140`.
