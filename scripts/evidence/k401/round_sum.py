@@ -12,7 +12,8 @@ NOT_SLOWER = ('stride-12', 'streams5-1fd', 'shuf-r1-128k')
 
 def judge(ratios):
     """[lo, hi] = the order-statistic interval that holds the median per-round ratio with 95% or more.
-    faster: lo > 1.03. slower: hi < 0.97. not slower: lo >= 0.90. Else, or under 8 rounds: not decided."""
+    faster: lo > 1.03. slower: hi < 0.97. not slower: median >= 1.00 and lo >= 0.95. more rounds: median >= 1.00
+    and only lo misses. below 1: the median is under 1.00. Under 8 rounds: not decided."""
     n, s = len(ratios), sorted(ratios)
     if n < 8:
         return 'not decided'
@@ -25,7 +26,9 @@ def judge(ratios):
         return 'faster'
     if hi < 0.97:
         return 'slower'
-    return 'not slower' if lo >= 0.90 else 'not decided'
+    if st.median(s) < 1.0:
+        return 'below 1'
+    return 'not slower' if lo >= 0.95 else 'more rounds'
 
 
 def main(paths):
@@ -61,9 +64,11 @@ def self_check():
     assert judge([1.0] * 12) == 'not slower'
     assert judge([0.6] * 10 + [1.2] * 2) == 'slower'
     assert judge([1.5] * 12) == 'faster'
-    assert judge([0.8] * 6 + [1.2] * 6) == 'not decided'
-    assert judge([0.8] * 2 + [1.5] * 10) == 'faster'  # n=12: the 3rd and 10th of the sorted ratios
-    assert judge([0.8] * 3 + [1.5] * 9) == 'not decided'
+    assert judge([0.8] * 6 + [1.2] * 6) == 'more rounds'
+    assert judge([0.96] * 2 + [1.01] * 10) == 'not slower'  # n=12: lo is the 3rd of the sorted ratios
+    assert judge([0.94] * 3 + [1.01] * 9) == 'more rounds'
+    assert judge([0.99] * 7 + [1.2] * 5) == 'below 1'
+    assert judge([0.8] * 2 + [1.5] * 10) == 'faster'
     assert judge([1.5] * 7) == 'not decided'
 
 
