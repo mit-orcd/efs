@@ -120,7 +120,7 @@ file: `tick`, `propose`, `change`, `read_begin`, `recv`, `recv_batch`, `durable`
 | `efs_raft_durable` | `host_durable_synced`, from `host_pump` 10663 | the same |
 | `efs_raft_durable` | `host_mark_durable_covered`, from the propose path 7322 | taken 7302 |
 | `efs_raft_propose` | 7286 | taken 7152, retaken 7184 |
-| `efs_raft_change` | 11046 (`host_cfg`), 17571 (voter reconcile) | 11038; the reconcile's lock above it |
+| `efs_raft_change` | 11046 (`host_cfg`), 17571 (voter reconcile) | 11038 and 17564 |
 | `efs_raft_read_begin` | `read_proof_begin`: 34314; `host_read_start_requested`: 6851, 9352, 10569, 10614, 10684, 16842 | 34308; trylock 6849, 16811; held at 9352 (`host_receive_persist`); the pump's |
 | `efs_raft_recv` | no caller in `src/` | |
 
