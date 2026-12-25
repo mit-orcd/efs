@@ -386,6 +386,59 @@ The two cut units set the callback themselves and the core takes none as no barr
 
 **NOTRUN:** `make test` as a whole, any daemon or mounted test of this form, the fault-build units, the simulator.
 
+## After the callback form: the failed barrier, a failed WAL, the start side
+
+### What the leader does with the silence (by source, `claude/snap-cut-callback` `8a4acbcd84`; not run)
+
+A failed barrier on the offered image sends no reply, and the step's error is dropped (`raft_host.c`, `(void)efs_raft_recv_batch`).
+- **It resends, at heartbeat spacing, for good.** `send_snap` leaves the peer `snap_pending` and marked in flight; only a
+  SNAP reply clears it. No give-up, no growing pause. Offset stays 0, so each round reads and ships chunk 0 (at most
+  4 MiB; a smaller image whole). No new export: the handle is cached.
+- **The member gets the image in place of entries**, so it appends and applies nothing new. `on_snap_req` resets its
+  election timer before the barrier: it never campaigns.
+- **Quorum: the core alone would not hear it; the server may.** No image reply means no `heard_stamp`. But the K367
+  probe (`efs_raft_beat`, sent beside SNAP traffic, which does not count as a probe, `raft_host.c:1845`) is answered, and
+  that reply does count, when the leader's `match_index` for the peer is 0 or still has a term. With a compacted
+  match no probe is built, and the peer is absent from check-quorum. It proves no new match either way: no commit, no
+  read.
+- **A whole image every round** is possible once the leader cuts above the member's frozen applied index: that goes to
+  the import, whose mark is a KV write, fails on the failed WAL, is reported "cleared", and the leader starts again.
+
+### A member whose KV WAL has failed (`claude/wal-failed-halt`, from the join `b626d8c634`; not landing)
+
+On the join, K545 halts service only after an **apply** fails (`apply_committed`), so with nothing proposed nothing
+ends it, whatever the number of voters (by source). The branch halts it as for an unreadable store: the pump asks the
+WAL once per cycle (`efs_kv_lsm_sync_covered`, lock only) and marks each group: no leading, no campaign, no apply, no
+image; line `this member's KV WAL failed; apply halted, group not served`. Only a restart ends it.
+
+`tests/test_wal_failed_halt.c`: the real `server_raft_host_start`, one voter, the KV's fdatasync failing once, nothing
+proposed. fcstor009, `/data1/07/k485-walhalt/`, head `f7c02e37a6`:
+
+| check | result |
+|---|---|
+| `raft_host.c` of `b626d8c634` | FAIL 3/3: both groups lead and serve; `efs_raft_apply_failed` 0 0, `host_store_failed` 0 (K545 not engaged) |
+| with the halt | PASS 3/3: halted 2 of 2 |
+| `test_k507_damaged_apply`, `test_raft` | rc 0 |
+| 231 `tests/test_*.py` that read `raft_host.c` and start no daemon | 230 pass; `test_k507_import_halt.py` failed to compile (its stub lacked `EFS_ERR_IO`; added, then PASS on the Mac only) |
+| ASan and TSan, entries `wal_failed_halt` and `raft_store` | PASS 2/2 each |
+
+**Not covered:** the LSM's own failed flag (`kv_compact.c`, a failed flush or compaction) is not asked. **NOTRUN:**
+`make test`; `test_make_test_recipe.py` asserts at `b626d8c634` itself on `tests/pattern_init_gate.py` (K416), so the new
+unit's recipe and budget row are unchecked; a member of three; a daemon; the other sanitizer entries.
+
+### The start side: design, no code
+
+1. Invariant: when a SNAP record at N is durable, the store's durable cursor is at least N.
+2. Regular cut and offered image: `host_snap_barrier` puts the cursor at `efs_raft_applied` (never lower), then syncs.
+3. So a no-op or config entry at the cut, which writes no cursor, is covered at the one place that cuts.
+4. Installed image: the import puts the cursor at incl in its last batch, synced before `snap_installed` saves the record.
+5. A K127 resync installs at or above `snap_idx`: rule 4 applies; `host_applied_rewind` still lowers the checkpoints.
+6. Start (`attach_replica`): compare what `load_applied` returns (the higher of KV cursor and `applied.N`) with `snap_idx`.
+7. Below: say group, cursor and `snap_idx`; set the existing import-dirty state and request a resync: no serve until it.
+8. An unreadable or malformed cursor fails the attach, as now. The silent raise in `efs_raft_restore_applied` becomes a refusal.
+9. If every voter is below, none has an image to give: the group stays down and says why. That is intended.
+10. No old stores: a fresh format. Red first: a cut at a no-op, restart, must serve; a lost row under a record, restart, must not.
+
 ## The other find on the K354 page
 
 The restart-time `send_snap` path that does not converge is [K461](../k/K461.md) (open).
