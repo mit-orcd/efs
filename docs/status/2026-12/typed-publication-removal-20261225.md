@@ -65,8 +65,10 @@ On a mount host: the mounted tests above and the full `asan-check` and `tsan-che
 
 Owner's yes of 2026-12-25 for the `src/common` and `include` code only the typed-publication client used.
 Removed: 505 lines there (`publication_ack.{h,c}`; nine `writer_ranges.h` helpers; three `dirty_ranges.h`
-helpers), 14 files in all, +32 -1025. `test_writer_ranges.c` and `test_dirty_ranges.c` tested only these and are
-gone with their Makefile targets and budget rows. `test_publication_ack.c` keeps the digest, ticket-identity
+helpers), 14 files in all, +32 -1025. `test_writer_ranges.c` and `test_dirty_ranges.c` are gone with their
+Makefile targets and budget rows. They also asserted on the kept `ack`, `valid`, `plan_valid` and
+`publication_complete` functions; the only unit coverage of those is now `writer_state_lifetime` in
+`test_bufpool.c` (with a STALE case added). `test_publication_ack.c` keeps the digest, ticket-identity
 and ordered-retirement checks, now through `efs_publication_from_request` and the apply functions.
 
 Proof, per name, `git grep -ow NAME -- src include tests scripts Makefile`: 0 hits for
@@ -79,14 +81,16 @@ Kept, with the user that keeps it:
 
 - `efs_writer_state_report` is still called by `write.c` (`e->writer`, the second step), so it stays with what it
   calls: `efs_writer_publication_complete`, `efs_writer_ranges_ack`, `efs_dirty_ranges_ack`,
-  `efs_writer_plan_valid`, `efs_dirty_ranges_valid` and the structs. Nothing in `src` attaches an `e->writer`.
+  `efs_writer_plan_valid`, `efs_dirty_ranges_valid` and the structs. Nothing in `src` attaches an `e->writer`, so this never runs; it goes
+  with the `e->writer` branches, which this yes does not cover.
 - `efs_writer_view_reply_valid`: `src/client/inode_rpc.c`.
 - `efs_lane_writer_view_reply_valid`: `tests/test_lane_writer_host.py` checks the server's reply with it.
 - Publication parsing, digest, retire and the wire messages: the server.
 
 Local checks (Mac, `-O0`, ad-hoc flags): `test_shared_primitives`, `test_bufpool` and `test_publication_ack`
 pass (the last with a stub for `efs_log_timestamps_enabled`); `-fsyntax-only` over `src` and `tests` adds no
-error against the base; nine Python tests of the recipe, budgets and selector give the same results as the base
+error against the base; the 22 Python tests that name these headers or `writer_state` pass on base and head;
+the sanitizer lists name none of the removed files or targets; nine Python tests of the recipe, budgets and selector give the same results as the base
 (`test_k109_stalled_member_unmount` fails on both); `make docs-check` passes. NOTRUN: the Linux builds, `make test`,
 the sanitizer entries.
 
@@ -108,4 +112,4 @@ where `test_publication_ack` then passed:
 
 `tests/sanitizer_run.py` `EXPECTED` also conflicts there, with or without this branch: merge base 183/176, the
 devel base 185/178, `c3-joint` 184/177, so 186/179 if the entries are independent (not run). The second commit
-adds no conflicting file to the `102-trial-join2` merge (same 40 files with and without it).
+adds no conflicting file to the `102-trial-join2` merge (same 40 files with and without it; hunks not compared).
