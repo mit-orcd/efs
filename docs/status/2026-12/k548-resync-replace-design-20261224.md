@@ -257,11 +257,21 @@ removed names give ENOENT, key digests are equal on both groups. The command was
 stop after step 3 and after step 4 left a start refused (the shipped `kv_rebuild.c` with its stop hook, not a killed
 `efsd`), and a second run was refused. Each member holds the same number of fragment files at the end.
 
-**One failed call in an earlier run** (`down` at `31c1c23eee`; 1 of 3 runs of that arm): `pread` of 64 KiB on a
-descriptor just written and fsynced returned EIO after 0.48 s. The file had been published without member 3's
-fragment (member 3 stopped, "no-spare"), and member 2 shut down during the read, so only member 1's was left:
-`fetch published ino=9606762 ci=0 rc=-9`, `read: decode error (efs_rc=-9)`, `reply-eio call=ll_read_body ms=478`.
-The call table files it under "member 3 stopped"; it falls where two members were down.
+**One failed call in an earlier run** (`down` at `31c1c23eee`, binaries `98bdb8ef91`; 1 of 3 runs of that arm): `pread`
+of 64 KiB at offset 0 of `w00894`, just written and fsynced, returned EIO after 0.48 s (`fetch published ... rc=-9`,
+`decode error`, `reply-eio call=ll_read_body ms=478`). The data is one delta span, fragments 0, 1, 2 on members 3, 1, 2;
+it was published without fragment 0 (member 3 stopped). During the read member 2 was stopping (store stopped clean
+13.350, shutdown done 13.464) and member 3 was starting (process up 13.511, listening 13.531). The mount logs no
+per-fragment answer for a span, so from source and timing: member 1 holds fragment 1; member 2 refused or closed the
+connection; member 3 was not reachable or, once up, did not have fragment 0. Only member 2 could have given the second
+fragment, and the test restarted it about 20 s later, past a `read()`'s 16 s bound (`LL_DATA_DEADLINE_MS`).
+
+Why the call did not wait: `overlay_one_delta_ex` asks each holder once, probes a down-marked one again and then fails;
+a refused connect is a verdict at once, and only a member that is connected and silent is waited for
+([K449](../k/K449.md)). D64 (wait on progress) is a rule for writes and `close()`. `src/client/read.c`,
+`src/client/node_cache.c` and `src/common/rpc.c` are the same at devel `8bf5a1cf3fb3` (not run there). The call table
+files it under "member 3 stopped"; it falls where two members were out. Two members out is a documented limit (`EIO` or
+timeouts).
 
 `gc-health removed=200` on all three members in the longer arms is the packer: the 200 small files reach its 60 s age
 (`packer: ... backlog=200`), are packed, and their standalone fragments are removed.
@@ -271,8 +281,31 @@ call records `tmp/efs-k548m-*/calls.jsonl`, daemon and mount logs `stores/k548m-
 `log.short`, `log.three`, `log.four`. The loopback cell passed again there with its moved helper (`log.four/three.log`).
 
 Found on the way:
-- A halt for an unreadable block does not name `efsd --rebuild-kv`, and neither does the "refusing to start" line; the
-  command is named for a rows halt and after a failed image import.
+- A halt for an unreadable block did not name `efsd --rebuild-kv`, nor did the "refusing to start" line (next
+  section).
 - That halt stopped one group (group 2); group 0 showed no halt line until a resync made it read.
 - With the member stopped when its blocks are damaged, it can refuse to start at once (first try, `log.first`).
 - Loopback only: the case with the leader member down, and the second rebuild of a sound store.
+
+## Halt and start lines name the way back (Dec 25): PASS on fcstor012
+
+The unreadable block is always in the KV store: `EFS_ERR_STORE` is raised by `kv_lsm.c` (a block that does not
+validate, or a read error that lasts) and by a KV view export, never by the Raft log. So the rebuild is the way out of
+that halt. These lines now name it (`src/server/raft_host.c`):
+
+| Line | Advice | Shown by a run |
+|---|---|---|
+| `INCOMPATIBLE ... unreadable block` | stop the member, `efsd --rebuild-kv STORAGE` | line and, in the mounted cell, rebuild |
+| membership record unreadable; `refusing to start` | `efsd --rebuild-kv STORAGE`; for a newer encoding: run the cluster's build | line and rebuild; the newer-encoding branch not run |
+| membership diverges, or does not hold this node; `refusing to start` | the rebuild only if this store's KV record is the wrong one | not run, by reading |
+| `kv_lsm_open ... failed; refusing to start` (new words) | the rebuild if the KV store is damaged | line and rebuild |
+
+Unit: `tests/test_k102_join_bad_block.py` (three loopback efsd, no mount) reads the halt line, damages every data block
+and starts the member (membership refusal), rebuilds, then damages the table footers (open failure) and rebuilds again;
+key digests equal at the three members after each. Red at `75d70a1200` (all three lines), PASS at `5bdeb0bf3c` (15 s),
+with the `row` control, `test_apply_unsupported.py` and `test_txn_apply_exact.py`. Run: build
+`make FUSE_ROOTS=$HOME/efs/libfuse all tests/faults/efsd`, then `python3 tests/test_k102_join_bad_block.py` with
+`EFS_STORE_ROOT` on the data volume. Raw output: `/data1/06/k548h-022205` on fcstor012.
+
+Not covered: a damaged Raft log (`raft_disk_open ... failed`). The rebuild keeps the log, so it is not the way out, and
+I found no command that is.
