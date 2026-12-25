@@ -1,0 +1,213 @@
+# A log cut ahead of the KV WAL's barrier loses applied rows at power loss (Dec 24 2026)
+
+**Verdict: FAIL (red unit) on `053dd76e95bb`.** The smallest repair is prepared on `claude/snap-cut-sync`: **PASS there, not landing** without fable's go. The code path is in 1.0
+(`host_maybe_snapshot`, `efs_raft_snapshot` at `v1.0.0-alpha`, the tech lead's check); the unit was not run there.
+Found while writing the K354 form (branch `claude/k354-image-on-demand`). No K row yet.
+
+**In POSIX terms:** after a power loss a member comes back without metadata it had applied (a created file is
+`ENOENT` there, a written size is old) and nothing reports it. A leader elected from such a member answers from it.
+
+## The rule, and where it was broken
+
+`include/efs/raft_disk.h`: "never call efs_raft_snapshot() until the applied KV is durable through last_applied
+(efs_kv_lsm_flush())". `bbcbcb5ad7` (Sep 28, a refused flush kept off the Raft pump) changed that call in
+`host_snap_open` to `efs_kv_lsm_flush_nowait`. That commit is an ancestor of `v1.0.0-alpha`.
+
+The import side had the same hole and was repaired with `efs_kv_lsm_sync_now`
+([K108's page](../2026-11/k108-snapshot-import-memory-20261110.md), point 2; `test_snap_import_host` case 2).
+
+## By source (`053dd76e95bb`)
+
+1. The pump takes the KV WAL hold (`src/server/raft_host.c:10589`), applies, calls `host_maybe_snapshot` (10660) and
+   only then gives the barrier (10710 `host_kv_dispatch`, or 10714). Between 10589 and 10662 the pump calls no
+   `sync_now`, `sync_prefix`, `lsm_flush` or release (an image import's own `sync_now` aside).
+2. The cut is at `last_applied`: `efs_raft_snapshot` (`src/raft/raft.c`, `save_snap` at 3407) takes the `BUSY` of
+   `host_snap_open` as "export queued" (3389).
+3. **The SNAP record is durable when `save_snap` returns:** `disk_save_snap` (`src/raft/raft_disk.c:512`) appends through
+   `raft_log_append`, which ends in `log_sync_locked` (`src/raft/raft_log.c:318`) unless some thread holds the raft sync;
+   then the next release or rotation syncs it.
+4. **Nothing on the way syncs the old WAL:** `kv_freeze_locked` (`src/kv/kv_compact.c:1049`) and `kv_wal_switch`
+   (`src/kv/kv_wal.c:394`) have no fsync; the switch writes a header and keeps the old descriptor. So the hole is there
+   when the freeze succeeds as well as when it returns `BUSY`.
+5. At start the core sets applied to `snap_idx` itself (`raft.c:2624`); `load_applied` (10919) can only raise it
+   (`efs_raft_restore_applied`, 10922). A KV cursor below `snap_idx`, or absent, is not noticed. The entries are still
+   in the log (the retained window) and are never applied.
+
+## The unit
+
+`tests/test_snap_cut_unsynced.c` (commit `d0d64fd1fd`, branch `claude/snap-cut-unsynced`): the real `raft_host.c`
+functions, real `raft_disk` and LSM store, one voter, 100 rows applied under the hold, then the cut. The power loss is a
+copy of the directory in which each file has only what its last `fsync`/`fdatasync` covered; names are taken as
+durable, and the flusher's barriers are held (a flush that has not finished). Not in the test lists while red.
+
+```bash
+make tests/test_snap_cut_unsynced && ./tests/test_snap_cut_unsynced
+```
+
+fcstor009 (x86_64, RHEL 9.8, xfs under `/data1/07`, no daemon, no mount), one run:
+
+| scenario | KV cursor after the loss | log `snap_idx` | member says applied | rows missing |
+|---|---|---|---|---|
+| loss, no cut | 0 | 0 | 102 | 0 of 100 (replayed) |
+| loss, cut after the barrier | 101 | 101 | 102 | 0 of 100 |
+| loss, cut in the pump's order | 0 | 101 | 102 | **100 of 100** |
+
+The build and run logs are in `/data1/07/k485-snapcut/` (commit `d0d64fd1fd`, three scenarios).
+
+## The window
+
+**In time: not measured.** It needs a mounted run on a host with the pump's timings on: the time from the `save_snap`
+return to the end of that cycle's KV barrier (`BH_KV_RELEASE_US` has the barrier's part; no committed page gives it).
+By source it runs from the SNAP record's `fdatasync` to the first of: that barrier (the rest of the cycle and one WAL
+`fdatasync`, behind the worker's previous one) or the flush of the just-frozen memtable.
+
+How often: once per 512 MiB of a group's commands, about 4.9 million creates at [K354](../k/K354.md)'s 109 command
+bytes a create (derived). What is lost is what was applied since the last finished KV barrier, not the whole 512 MiB.
+Members cross the threshold at the same log position, so their windows are close together and one power cut over the
+cluster is not three independent chances.
+
+Not run: `attach_group` itself (its lines are repeated in the unit) and a real `efsd` start. The unit ran once, on one
+host. The POSIX sentence above is derived; the unit asserts on store rows.
+
+## The silent raise is a defect by itself
+
+`efs_raft_restore_applied` (`src/raft/raft.c:3351`) sets `idx = r->snap_idx` when the caller's applied index is below it
+(3367) and says nothing; with no cursor at all the core already starts at `snap_idx`. So a store behind its log, from
+this hole or any other, serves. The other direction is refused (`raft_host.c:10924`, `EFS_ERR_PROTO`, after 3365 clamps
+to the log's end). The K354, K469 and K507 rows do not mention the restore path or a restart.
+
+## The smallest repair (`claude/snap-cut-sync`, code at `823356de37`)
+
+`host_maybe_snapshot` calls `efs_kv_lsm_sync_now(h->kv)` (`raft_host.c:5241`) before `efs_raft_snapshot` (5250). When
+the sync fails there is no cut, and one line, once (`host_group.cut_sync_failed`):
+`raft-snap: kv wal sync failed, log not cut group=N rc=R`. The cut stays at applied, so the image index and the cut
+stay equal and [K461](../k/K461.md) is not made worse. Line numbers below are at `823356de37`.
+
+**(a) Nothing applies between the sync and the index `efs_raft_snapshot` reads.** Both calls are consecutive on the
+pump thread (`host_pump`, the only caller of `host_maybe_snapshot`, 10672), under `h->mu` taken at 10551 and released at
+10710. Between them there is only the failure test. `efs_kv_lsm_sync_now` takes the WAL's mutex alone, and
+`host_snap_open` takes `snap_mu` and store locks; neither releases `h->mu`. Every path that applies holds it (g).
+
+**(b) The freeze in `host_snap_open`: the sync before it suffices.** The sync makes every appended record durable,
+rows up to applied among them. The freeze (`flush_nowait`, 4583) only switches files and moves the memtable; a
+replaced WAL file is kept until its rows are in segments and `MANIFEST` is durable (`kv_compact.c:239-262`). When the
+freeze is refused (`BUSY`) nothing moves at all. Both are arms of the unit.
+`kv_wal_sync_now` also covers a file `kv_wal_switch` already replaced: `kv_wal.c:235-240` syncs `old_fd` and then the
+current file; at most one replaced file can hold unsynced rows (`kv_wal_switch` refuses otherwise, 401); only
+`kv_wal_drop_old` closes it without a sync, after the segments; a new file's name is directory-synced (382) and replay
+syncs what it reads.
+
+**(c) With the raft sync hold on, the SNAP record is durable later.** It can reach the disk only after `save_snap` has
+written it (by the release, a batch end, the rotation, or the kernel's own writeback), and `save_snap` runs after
+`efs_kv_lsm_sync_now` has returned. So the order holds whenever the record lands; the repair does not depend on it.
+
+**(d) A failed sync** skips the cut and is said once. The WAL stays failed, so every later cycle skips too, and the
+pump's release fails and logs `raft-host: kv wal fsync failed at pump release`. Arm: two cycles, `EFS_ERR_IO` both, no
+SNAP record, one line.
+
+**(e) The unit** (`tests/test_snap_cut_unsynced.c`; its header names what each stand-in replaces). **Modelled:** the
+pump's order is called by hand; the flusher's barriers are held during the window; `attach_group`'s restore lines are
+repeated; power loss is the durable-content copy; no real `efsd` start.
+
+**(g) Who reaches `apply_committed()`**, with `h->mu`. Public entries of `raft.c` that reach it, by a call graph of the
+file (by name; callbacks are not followed): `tick`, `propose`, `change`, `read_begin`, `recv`, `recv_batch`, `durable`,
+`snap_imported`. Callers searched in all of `src/`; `src/sim/` is the simulator, not `efsd`.
+
+| entry | caller in `raft_host.c` (or `read_proof.c`) | `h->mu` |
+|---|---|---|
+| `efs_raft_tick` | `host_pump` 10641 | 10551 to 10710 |
+| `efs_raft_recv_batch` | 9447 `drain_inbox`, from `host_pump` 10603 | the same, but see below |
+| `efs_raft_snap_imported` | 5186, `host_snap_import_pump`, from `host_pump` 10604 | the same |
+| `efs_raft_durable` | `host_durable_synced`, from `host_pump` 10663 | the same |
+| `efs_raft_durable` | `host_mark_durable_covered`, from the propose path 7322 | held from the propose path's lock below |
+| `efs_raft_propose` | 7286 | taken 7152, retaken 7184 (a fault build also retakes at 7302) |
+| `efs_raft_change` | 11046 (`host_cfg`), 17571 (voter reconcile) | 11038 and 17564 |
+| `efs_raft_read_begin` | `read_proof_begin`: 34314; `host_read_start_requested`: 6851, 9352, 10569, 10614, 10684, 16842 | 34308; trylock 6849, 16811; held at 9352 (`host_receive_persist`); the pump's |
+| `efs_raft_recv` | `src/sim/` only | |
+
+One place leaves `h->mu` inside `drain_inbox`: `host_receive_persist` unlocks around the store call of a received batch.
+It cannot fall between 5241 and 5250: it runs on the pump thread inside the receive, which is over before the pump
+reaches `host_maybe_snapshot`, and `efs_raft_snapshot` itself answers `BUSY` while `recv_persisting` is set.
+
+**(h) Rows are in the WAL before `last_applied` moves.** `apply_committed` calls `r->apply` (`raft.c:682`) and sets
+`last_applied` only after it returns OK (689). `host_apply` ends its scope with `efs_kv_lsm_apply_end` (4503), which
+goes through `lsm_batch` (`kv_lsm.c:2135`) to `kv_wal_append` (1366) before the memtable.
+
+**(i) `EFS_KV_LSM_NOSYNC`:** `efs_kv_lsm_sync_now` syncs nothing in that mode. `efsd` opens its store with
+`EFS_KV_LSM_SYNC` (`raft_host.c:16498`); the unit asserts that mode.
+
+**Cost and callers.** Under the hold and `h->mu` the sync waits for a barrier in flight and returns if that covered it;
+else one more round (up to two `fdatasync`s). Neither barrier takes `h->mu` and the WAL mutex is dropped during the
+`fdatasync`, so no lock order is reversed. It is not the memtable flush wait that `bbcbcb5ad7` took off the pump.
+`efs_raft_snapshot` has this one caller. The other `save_snap` is `snap_installed` (`raft.c:2235`):
+- after a finished import (`raft.c:2448`), behind the import's own `efs_kv_lsm_sync_now` (K108): safe in this order;
+- **the same order, not repaired: `raft.c:2365`**, a received image at `snap_idx < incl <= last_applied` ("already
+  applied: truncate, do not import"), inside `drain_inbox` under the pump's KV hold, and `snap_installed` makes the
+  record durable even while the raft sync is held. By source, **not run**; how often a leader sends such an image is
+  not traced.
+
+**Owed**
+- **The sync's length on the pump, measured once under load on a physical member.**
+- A ruling on `raft.c:2365`.
+
+- **The new log line shown printing on a mounted run.** It prints only when the KV WAL's sync fails: one member with an
+  `fdatasync` failure injected on its WAL at a cut.
+- **A fresh-tree pooled run for the new test binary**, with the whole `make test`.
+
+**1.0.2, not here:** a start whose KV cursor lies below `snap_idx` should refuse to serve and ask for an image, instead
+of the silent raise. That needs the import to write its cursor, durably, before the snapshot record; today it writes
+none, and the refusal alone would stop a healthy member restarted after an install. **A second healthy case:**
+`apply_committed` calls `r->apply` only for non-config entries with `clen > 0` (`raft.c:682`), so a cut that lands on a
+no-op or config entry leaves the cursor below `snap_idx` too (a cut asked for right after a join can).
+
+## Checks
+
+fcstor009, mount-free, no daemon; `/data1/07/k485-snapsync3/`.
+
+| check at `823356de37` | result |
+|---|---|
+| unit, five runs | PASS 5/5 |
+| the same with the sync and its failure branch removed, one run | FAIL: 100 of 100 gone in the pump's order, with the freeze refused, and with the sync failing |
+| the 222 `tests/test_*.py` that read `raft_host.c` and start no daemon | 221 pass; `test_k389_held_slice.py` exits 2 here and on `053dd76e95bb` (it needs the fault-build `libefs.a`) |
+| ASan, the 26 entries of its list that read or include `raft_host.c` | PASS 26/26 |
+| TSan, the 15 of its list | PASS 15/15 |
+
+**The selection.** Units: every `tests/test_*.py` with `raft_host.c` or a `csrc.…('raft_host'` read in its text, unless
+it starts a daemon or a mount. Of the 256 test files that say `raft_host`: these 222; 3 unit binaries of the entries
+below; 6 daemon, mount or recipe tests (below); 5 that only declare a stand-in struct or read `read_proof`; 8 that only
+name it; 12 other C tests that do not compile `raft_host.c` into their text. `tests/test_make_test_recipe.py` (it
+starts nothing) was run by itself: PASS, 956 Python tests and 117 unit binaries in the recipe, budgets within both
+totals; `make -n test` builds and runs the new binary.
+
+The sanitizer command, on x86, from the tree with `TMPDIR` and `EFS_STORE_ROOT` on the data disk:
+
+```bash
+EFS_SAN_LOGDIR=$PWD/../san-tsan EFS_SAN_ONLY="<names below>" bash tests/sanitizer_check.sh tsan
+```
+
+ASan (26):
+
+```text
+k383_recovery_forward deferred_close_route readindex_pair raft_ack_window host_outbox append_cohort
+applied_interval checkpoint_worker cursor_checkpoint host_inbox k211_turn session_combined_group report_resolve
+put_ticket_batch storage_fence_members k165_report_wait k171_fixture_barrier k379_trunc_unhosted k_trunc_pick
+k381_stage_hint_unhosted snap_import_host snap_cut_unsynced snap_import_pump raft append_transaction k190_cut
+```
+
+TSan (15):
+
+```text
+k383_recovery_forward deferred_close_route append_transaction k379_trunc_unhosted k_trunc_pick
+k381_stage_hint_unhosted apply_ring k165_report_wait k171_fixture_barrier put_ticket_batch storage_fence_members
+k211_turn snap_import_host snap_cut_unsynced snap_import_pump
+```
+
+Sanitizer counts 184/177 to 185/178. **NOTRUN:** `make test` as a whole, the member cells (frozen, stalled, killed),
+test-all and the gate parts (the tech lead places them after the ruling); `tests/test_k22_snapshot_import.py` (needs
+daemons and mounts; it sets a small snapshot window, so it takes the sync at every cut); the time window.
+
+## The other find on the K354 page
+
+The restart-time `send_snap` path that does not converge is [K461](../k/K461.md) (open).
+
+Owed with the repair: the unit in the test lists, its budget row and sanitizer entries.
