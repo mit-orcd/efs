@@ -13,7 +13,7 @@ start)
     mountpoint -q /data1/$slot && [ -w /data1/$slot ] && [ ! -e "$d" ] || { echo "slot /data1/$slot unmounted, unwritable or $d exists" >&2; exit 1; }
     mkdir "$d" "$d/store"
     mkdir -p $log
-    if [ "$seed" = - ]; then args="$ip:$port"; else args="--join $seed --listen $ip:$port"; fi
+    if [ "$seed" = - ]; then args="--init-cluster $ip:$port"; else args="--join $seed --listen $ip:$port"; fi
     [ "$obs" = 1 ] && export EFS_BATCH_OBS=1
     EFS_STORE_ROOT=$d nohup "$tree/efsd" $args "$d/store" --quota 20G --discovery-port 0 >$log/efsd-$port.log 2>&1 </dev/null &
     echo $! >$log/efsd-$port.pid
