@@ -20621,6 +20621,9 @@ static int host_pack_object_remote(struct efs_raft_host *h, uint32_t group, uint
     uint32_t voters = host_route_voters(h, (uint8_t)group), tried = 0;
     int first = host_fwd_leader_pick(h, (uint8_t)group, -1), rc = EFS_ERR_BUSY;
     if (!r) return EFS_ERR_BUSY;
+    int have = 0;
+    for (int i = 0; i < EFS_RAFT_MAX_PEERS; i++)
+        have += hosts_group(i, voters);
     for (int k = -1; k < EFS_RAFT_MAX_PEERS; k++) {
         int rid = k < 0 ? first : k;
         if (rid < 0 || rid >= EFS_RAFT_MAX_PEERS || rid == h->raft_id ||
@@ -20633,7 +20636,10 @@ static int host_pack_object_remote(struct efs_raft_host *h, uint32_t group, uint
             continue;
         if (r->group != group || r->id != id || r->generation != gen)
             continue;
-        if (r->rc == EFS_ERR_NOT_FOUND) { absent++; continue; }
+        if (r->rc == EFS_ERR_NOT_FOUND) {
+            if (++absent > have / 2) break; /* proven: do not wait for a silent voter */
+            continue;
+        }
         if (r->rc != EFS_OK || !r->len || r->len > sizeof(r->object) ||
             efs_pack_object_decode(r->object, r->len, out) != EFS_OK ||
             out->ledger.segment_id != id || out->ledger.segment_generation != gen ||
@@ -20644,9 +20650,6 @@ static int host_pack_object_remote(struct efs_raft_host *h, uint32_t group, uint
         break;
     }
     free(r);
-    int have = 0;
-    for (int i = 0; i < EFS_RAFT_MAX_PEERS; i++)
-        have += hosts_group(i, voters);
     if (rc != EFS_OK && absent > have / 2)
         rc = EFS_ERR_NOT_FOUND;
     return rc;
