@@ -168,6 +168,9 @@ fcstor009, mount-free, no daemon; `/data1/07/k485-snapsync3/`.
 |---|---|
 | unit, five runs | PASS 5/5 |
 | the same with the sync and its failure branch removed, one run | FAIL: 100 of 100 gone in the pump's order, with the freeze refused, and with the sync failing |
+| at `95e0476154` (a fifth arm: the sync fails and the freeze is refused), the mutant that calls `sync_now`, ignores its result and cuts, fcstor004, one run | FAIL: that arm cuts (returns 0, `snap=101`) and 100 of 100 are gone. The other arms keep their rows: with no freeze refusal the failed WAL also fails the freeze, so there only the missing log line shows |
+| `tests/test_k22_snapshot_import.py`, fcstor004, TCP, three daemons and mounts, at `95e0476154` | PASS, 61 s: node 3 installed an image, 834 files byte-exact |
+| the same on `053dd76e95bb`, control | PASS, 59 s. It does not tell the two apart: no power loss in it |
 | the 222 `tests/test_*.py` that read `raft_host.c` and start no daemon | 221 pass; `test_k389_held_slice.py` exits 2 here and on `053dd76e95bb` (it needs the fault-build `libefs.a`) |
 | ASan, the 26 entries of its list that read or include `raft_host.c` | PASS 26/26 |
 | TSan, the 15 of its list | PASS 15/15 |
@@ -203,8 +206,33 @@ k211_turn snap_import_host snap_cut_unsynced snap_import_pump
 ```
 
 Sanitizer counts 184/177 to 185/178. **NOTRUN:** `make test` as a whole, the member cells (frozen, stalled, killed),
-test-all and the gate parts (the tech lead places them after the ruling); `tests/test_k22_snapshot_import.py` (needs
-daemons and mounts; it sets a small snapshot window, so it takes the sync at every cut); the time window.
+test-all and the gate parts (the tech lead places them after the ruling); the time window.
+
+## Every place that moves `snap_idx`
+
+The order to keep: a SNAP record at index N may reach the disk only after the KV rows through N have. Lines at
+`95e0476154` (`src/` as at `823356de37`).
+
+| place | what it does to `snap_idx` | KV sync before it | rows applied under the hold, unsynced, at or below the index |
+|---|---|---|---|
+| regular cut, `efs_raft_snapshot` (`raft.c:3407`, one caller `raft_host.c:5250`; a cut asked for by `send_snap` comes the same way) | advances to `last_applied` | `raft_host.c:5241` (the repair); **none in 1.0** | 1.0: yes (red unit). Repair: no |
+| installed image, chunk path (`raft.c:2437`): `host_snap_chunk` answers OK only from a finished import | advances to the image | the import's `sync_now` on its last step (4877, K108) | no |
+| installed image, finished on the pump (`raft.c:2462`, `raft_host.c:5186`) | advances to the image | the same, 4877 | no |
+| `on_snap_req` "already applied", `snap_idx < incl <= last_applied` (`raft.c:2365`, from `drain_inbox` under the pump's hold) | advances to `incl` | **none** | **yes: open** |
+| `on_snap_req`, image at or below `snap_idx`, or below the applied index and `snap_idx` | none; answers success | | |
+| restart: `efs_raft_new` reads it (`raft.c:2601`), and `efs_raft_restore_applied` raises `last_applied` to at least it (3351) | no advance: what an earlier cut or install wrote | | the loss shows here, silently |
+| raft log replay and rotation (`raft_log.c:436`, 916) | the SNAP record as written | | |
+| resync (K127): the request sets a flag; its image goes through the two install rows; `host_applied_rewind` lowers the KV cursor and syncs (10334) | advances only through an install; `save_snap` refuses to go back (`raft_disk.c`) | as the install rows | no |
+| membership and retire: `host_cfg`, voter reconcile, retired replica, attach of a hosted group | none (they write `CFG`, gate the group, or call `efs_raft_new`) | | |
+
+**Why the list is complete** (greps over `src` and `include`, `*.c` and `*.h`; the simulator's and `raft_mem.c`'s are
+not `efsd`'s disk store):
+- every assignment to `snap_idx`, `=`, `+=`, `++` or its address taken: `raft.c:2263` (`snap_installed`), 2601 (load),
+  3412 (cut); `raft_disk.c:279` (`raft_group_snap`); `raft_log.c:876` (a rotation's copy);
+- `save_snap`: called at `raft.c:2235` (`snap_installed`) and 3407; `raft_group_snap`: from `disk_save_snap` and the
+  replay;
+- `snap_installed`: called at 2365, 2437, 2462; `efs_raft_snapshot`: once outside `src/sim/`.
+Text search only: a write through another name of the struct field would not show; none was found by reading these.
 
 ## The other find on the K354 page
 
