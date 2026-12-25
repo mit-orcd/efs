@@ -642,11 +642,11 @@ static int read_own_term_committed(struct efs_raft *r)
 
 /* K545: why the last apply could not run. Only a failed store also stops reads and reclaim (efs_raft_apply_failed);
  * both causes give up the lead. Only a success ends it: another refusal of the same entry is not "works again". */
-enum { APPLY_OK, APPLY_IO, APPLY_NOMEM, APPLY_ROWS };
+enum { APPLY_OK, APPLY_IO, APPLY_NOMEM };
 
 static void apply_note(struct efs_raft *r, int rc, uint64_t idx)
 {
-    int now = rc == EFS_OK ? APPLY_OK : rc == EFS_ERR_IO ? APPLY_IO : rc == EFS_RAFT_APPLY_ROWS ? APPLY_ROWS :
+    int now = rc == EFS_OK ? APPLY_OK : rc == EFS_ERR_IO ? APPLY_IO :
               rc == EFS_ERR_NOMEM && r->apply_failed == APPLY_OK ? APPLY_NOMEM : r->apply_failed;
 
     if (now == r->apply_failed || r->apply_lost)
@@ -654,7 +654,6 @@ static void apply_note(struct efs_raft *r, int rc, uint64_t idx)
     __atomic_store_n(&r->apply_failed, now, __ATOMIC_RELEASE);
     efs_telemetry_log(0, "raft: group=%u apply %s at index=%llu\n", r->group,
             now == APPLY_IO ? "fails with an I/O error; this member does not lead until it works" :
-            now == APPLY_ROWS ? "finds inconsistent rows; this member does not lead this group until it works" :
             now == APPLY_NOMEM ? "fails for lack of memory; this member does not lead until it works" : "works again",
             (unsigned long long)idx);
 }
@@ -710,11 +709,8 @@ static int apply_committed(struct efs_raft *r)
             }
             r->apply_try_tick = r->ticks;
             rc = r->apply(r->app, idx, term, cmd, clen);
-            r->apply_try_io = rc == EFS_ERR_IO || rc == EFS_RAFT_APPLY_ROWS ||
-                              (rc == EFS_ERR_NOMEM && r->apply_try_io); /* no memory after EIO stays throttled */
+            r->apply_try_io = rc == EFS_ERR_IO || (rc == EFS_ERR_NOMEM && r->apply_try_io); /* no memory after EIO stays throttled */
             apply_note(r, rc, idx);
-            if (rc == EFS_RAFT_APPLY_ROWS)
-                rc = EFS_ERR_IO;
             if (rc != EFS_OK) {
                 free(cmd);
                 /* K545: a failed read on a leader does not wait out low_capacity's dwell: the same read blocking may
@@ -2275,12 +2271,6 @@ static int snap_installed(struct efs_raft *r, struct efs_raft_msg *m,
         efs_telemetry_log(0, "raft: group=%u snapshot image at index=%llu installed over a failing store; this member "
                 "stays out until it is rebuilt: efsd --rebuild-kv\n", r->group, (unsigned long long)incl);
     }
-    /* K545: rows that contradicted an entry are replaced by the image; nothing is left to retry, and on an idle group
-     * no later apply would end the state. */
-    if (r->apply_failed == APPLY_ROWS) {
-        r->apply_try_io = 0;
-        __atomic_store_n(&r->apply_failed, APPLY_OK, __ATOMIC_RELEASE);
-    }
     /* Persist membership before save_snap may discard its log entries. */
     if (take_cfg) {
         __atomic_store_n(&r->app_old, cfg_old, __ATOMIC_RELEASE);
@@ -2775,7 +2765,7 @@ int efs_raft_tick(struct efs_raft *r)
         if (!solo(r) && low_capacity(r)) {
             if (++r->pressure_ticks >= 4u * (uint64_t)r->election_ticks) {
                 r->capacity_stepdowns++;
-                const char *why = r->apply_failed == APPLY_IO || r->apply_failed == APPLY_ROWS ? "apply-failed" :
+                const char *why = r->apply_failed == APPLY_IO ? "apply-failed" :
                         r->apply_failed == APPLY_NOMEM ? "apply-failed: no memory" : "capacity";
                 efs_telemetry_log(0, "raft: group=%u leader steps down: %s "
                         "for %llu ticks (pressure=%d applied=%llu commit=%llu)\n",

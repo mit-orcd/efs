@@ -4586,15 +4586,14 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         host_note_verdict(rc, cmd, clen);
     efs_arc_store(&g->arc[index & HOST_APPLY_RC_MASK], index, term, rc,
                   h->apply_extra, apply_us);
-    if (rows) {
-        if (g->rows_index != index) { /* retried once per election timeout */
-            g->rows_index = index;
-            efs_telemetry_log(0, "raft-host: group=%u index=%llu tag=%u sub=%u: inconsistent rows, ino=%llu "
-                    "is missing or wrong (0: not named); entry not applied, group stopped on this member\n",
-                    g->group, (unsigned long long)index, (unsigned)cmd[0], clen > 1 ? cmd[1] : 0u,
-                    (unsigned long long)efs_meta_apply_rows_ino);
-        }
-        return EFS_RAFT_APPLY_ROWS;
+    /* K545: the groups share one store, so broken rows of one make it a failed store (the EIO returned below). */
+    if (rows && g->rows_index != index) { /* retried once per election timeout */
+        g->rows_index = index;
+        efs_telemetry_log(0, "raft-host: group=%u index=%llu tag=%u sub=%u: inconsistent rows, ino=%llu is missing "
+                "or wrong (0: not named); entry not applied, and this member leads and answers no group. To bring it "
+                "back, stop this member and run efsd --rebuild-kv STORAGE\n",
+                g->group, (unsigned long long)index, (unsigned)cmd[0], clen > 1 ? cmd[1] : 0u,
+                (unsigned long long)efs_meta_apply_rows_ino);
     }
     return ret;
 }

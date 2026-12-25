@@ -373,9 +373,6 @@ int efs_raft_log_progress(struct efs_raft *r, struct efs_raft_log_progress *out)
  * a follower refuses an AppendEntries batch that would cross it (busy
  * reply, no drop), a leader refuses proposals with EFS_ERR_BUSY. Heartbeats
  * and commit/apply always proceed, so the backlog drains. 0 = unbounded. */
-/* What the apply callback returns when its rows contradict each other: this group gives up the lead and retries as
- * for EFS_ERR_IO, but efs_raft_apply_failed() stays 0: the store itself has not failed. */
-#define EFS_RAFT_APPLY_ROWS 1
 /* K545: 1 from an apply that returned EFS_ERR_IO until one succeeds (not for lack of memory). */
 int efs_raft_apply_failed(const struct efs_raft *r);
 void efs_raft_set_max_unapplied(struct efs_raft *r, uint64_t max);
