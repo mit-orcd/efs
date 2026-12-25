@@ -313,7 +313,9 @@ the log there without a refusal.
 
 Unit: `tests/test_k102_join_bad_block.py` (three loopback efsd, no mount) reads the halt line, damages every data block
 and starts the member (membership refusal), rebuilds, then damages the table footers (open failure) and rebuilds again;
-key digests equal at the three members after each. Red at `75d70a1200` (all three lines), PASS at `@@HEAD@@`,
-with the `row` control, `test_apply_unsupported.py` and `test_txn_apply_exact.py`. Run: build
+key digests equal at the three members after each. Red at `75d70a1200` (all three lines), PASS at `082963e4aa` (14 s; a first run of that build was NOTRUN after 128 s, its setup never placing the row where it can be damaged, before any line under test),
+with the `row` control, `test_apply_unsupported.py` and `test_txn_apply_exact.py`
+(those three at `5bdeb0bf3c`), and at `082963e4aa` `test_k548_rebuild_named.py`, `test_query_page_barriers.py`,
+`test_shutdown_bounded.py` and `test_txn_stack_frames.py`; `test_k548_three.py` passed at `5bdeb0bf3c`. Run: build
 `make FUSE_ROOTS=$HOME/efs/libfuse all tests/faults/efsd`, then `python3 tests/test_k102_join_bad_block.py` with
 `EFS_STORE_ROOT` on the data volume. Raw output: `/data1/06/k548h-022205` on fcstor012.
