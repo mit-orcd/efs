@@ -24,7 +24,8 @@ ends in `efs_client_conn_release()`. The wait flags the slot, the release notes 
 ends in a drop, which notes nothing.
 
 **Two paths differ**: `publication` with `query_only==2` (retire) and the pinned snapshot query read their reply
-without the await, so the release has nothing to note. Each notes on its own line. **No unit arm drives these two.**
+without the await, so the release has nothing to note. Each notes on its own line, with an arm each, red with the line removed: `test_publication_rpc.py` (retire) and
+`test_query_snapshot_failover.py` (pinned).
 
 The release notes what `efs_client_node_note_reply` notes (a time stamp), not what `efs_client_node_note_ok` does:
 it does not clear `mute`, the fail streak or a down mark. Left so (tech lead): the time stamp answers the one question
@@ -48,5 +49,5 @@ Unit, `python3 tests/test_k538_unnoted_reply.py CASE` (Linux only), fcstor009:
 
 TSan: unnoted and silent, 0 warnings. The 30 `tests/test_node_waiter_cut.py` lines: 30 pass.
 
-Not covered: the two unawaited paths; the member stays "mute" after the fix in
+Not covered: the member stays "mute" after the fix in
 `unnoted` (no new traffic is sent to probe it), as `noted` does not. No mounted run.
