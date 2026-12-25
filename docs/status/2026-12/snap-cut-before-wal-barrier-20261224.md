@@ -447,11 +447,13 @@ Owed with the repair: the unit in the test lists, its budget row and sanitizer e
 
 ## Joined with the halt; three voters; the start side built
 
-Branch `claude/102-halt-callback` (base `b626d8c634`, the server join): `claude/wal-failed-halt` plus the callback form. Code under test `a923599f78`. fcstor009, mount-free, stores and temporaries under `/data1/07/k485-join`. Nothing merged or pushed.
+Branch `claude/102-halt-callback` (base `b626d8c634`, the server join): `claude/wal-failed-halt` plus the callback form. Code under test `a923599f78` (second-loss cells: test `018fe5208b`, same source). fcstor009, mount-free, stores and temporaries under `/data1/07/k485-join`. Nothing merged or pushed.
 
-**Three voters, one member's KV WAL fails** (`tests/test_wal_failed_three.c`, in `make test` and both sanitizer lists; 0.9 s alone, row ceiling 5 s).
+**Three voters, one member's KV WAL fails** (`tests/test_wal_failed_three.c`, in `make test` and both sanitizer lists; 3 s alone, row ceiling 5 s).
 
 - Inside the log window the halted member is sent AppendEntries only: 600 in 200 heartbeats at one proposal a heartbeat (1,200 entry bytes), 200 (0 bytes) when quiet, no InstallSnapshot. It acknowledges and applies nothing. The other two go on. After a restart with a sound WAL it catches up from the log. The same with the failed member as leader.
+- Quorum: two of three still commit, and the halted member still counts for commit, so losing a second member (follower or leader) does not stop writes while it takes entries, leaving one member that applies them; once it is at its unapplied-log bound, the second loss stops the group (unit, four cells; the bound is set small there).
+- Way back: a restart once the WAL is sound catches it up from the log (shown here); a store that is not sound needs K548's rebuild, which is not built (today: bring the member in with an empty store directory).
 - Below the floor (cell `image`, outside `make test`, red by design): 163 InstallSnapshot in 200 heartbeats, each answered "still importing" (3.0 MB in this run, up to 4 MiB a chunk). With the `raft.c` change of `claude/k515-resend-pause` applied as a throwaway: 10 in 200 heartbeats, one image after the restart. No second pause built: the join wants K515.
 - By source, not in the unit: an offered image at or below the applied index of a halted member (a leader with a stale view) fails the barrier, so that member stays silent to it.
 
