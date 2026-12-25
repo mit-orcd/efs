@@ -722,6 +722,22 @@ Part 5 is the one part known to cut a Raft log at the shipped window of 512 MiB:
 Note I is closed: only part 1 runs `test_k498_init_once`, and both of its rows have the directory and the store on one file
 system.
 
+## Trials with the power-loss repair ([K562](../k/K562.md), [D217](../decisions.md))
+
+`src`, `include`, `tests` and `Makefile` of the head that lands equal `a91858deaf7f`; `d21129394c29` has the same source. The parts the
+repair can reach, each whole, RESULT lines read by the tech lead:
+
+| part | head | result |
+|---|---|---|
+| 2 | `d21129394c29` | passed, 185 of 185 |
+| 7c | `d21129394c29` | passed |
+| 10a | `d21129394c29` | red, 40 of 41: K125's report took 5,635 ms, [K148](../k/K148.md)'s stated exception; no log cut on any member |
+| 10a | `a91858deaf7f` | passed, 41 of 41 |
+| 5 | `a91858deaf7f` | passed, two log cuts on each member ([the figures](snap-cut-before-wal-barrier-20261224.md)) |
+
+`make test-all` at `a91858deaf7f`: 1,259 passed, [K388](../k/K388.md) red as known, 14 NOTRUN. The other parts' trials are those at the
+heads above; the repair's one new call is on the log cut, which only part 5 is known to reach.
+
 ## After the green run: the tag and main (PROPOSED; Mike decides, nothing here is ordered)
 
 `H` is the gated commit, `T` the tagged one. The notes at `H` still say DRAFT and carry **[NOT RUN]** marks that only this run can clear.
