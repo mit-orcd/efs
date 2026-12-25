@@ -60,17 +60,16 @@ handed out by the CREATE, which changes K13.
 | (b) 4 KiB + close | R1-R9: 9 / 6 / 5.22 (from source; T has no close without fsync) | R1, R4, R7, R8, R9: 5 / 3 / 3.66 | R1, R4, R8, R9: 4 / 2 / 3.02 | 1.4x, idea 1.7x | 8.10x -> 5.7x, idea 4.7x |
 | (c) 4 KiB + fsync | R1-R10: 10 / 6 / 6.37 | R1, R4, R7, R8, max(R9, R10): 5 / 3 / 4.21 | R1, R4, R8, max(R9, R10): 4 / 2 / 3.58 | 1.5x, idea 1.8x | no D5 row |
 
-**The floor is still slower than NFS, by about 4x to 6x as a best case. Two parts keep it there: commit time and
-the client's own time. Not the network.** The D5 column assumes D5's run behaves like T (other commit and hosts;
-D5 keeps ratios, not times). Under that assumption NFS takes about 0.24 ms per 0-byte file and 0.64 ms per 4 KiB
-file.
-- Client remainder alone: 0.36 ms in (a) and 1.03 ms in (b), both above NFS's whole file. So no change to the number
-  of commits reaches NFS by itself. The remainder is time in no round trip (about 0.26 ms before `open()`'s first
-  send, 0.38 ms before R6); T's build writes a trace line per frame, so it is an upper bound.
-- The CREATE commit alone is 0.54 ms. A member `fdatasync()` in T's cell has a median of 0.25 ms (p90 0.62), about
-  half a commit; a whole read round (LOOKUP) is 0.10 ms.
-- Even with data carried inside the REPORT commit (no ticket, PUT or barrier; not studied), (b) is about 2.3 ms,
-  NFS still about 3.5x ahead.
+**The floor is still slower than NFS: 2.2x to 4.5x on T's hosts, 4x to 6x if D5's hosts keep their factor over T.**
+An earlier version put NFS at 0.24 and 0.64 ms a file, taken from T's times; that was wrong.
+[d4-mdtest.md](d4-mdtest.md) has E0's own rates in D5's set-up: 316.5 creates/s at 1 rank, 0 bytes (3.16 ms) and
+150/s at 4 KiB (6.67 ms). With D5's ratios, NFS is about **0.46 ms** and **0.82 ms** a file (derived: D4's binary is
+`1e6cabc97`, D5's `f3ef950d96`; D5's own E0 rates are only in its raw logs). T did the same calls in 1.67 and
+5.22 ms, 1.9x and 1.3x faster than D4; not explained. See the NFS caveat below before reading any of these.
+- Client remainder, time in no round trip: 0.36 ms in (a), under NFS's 0.46; 1.03 ms in (b), over NFS's 0.82. It
+  includes T's per-frame trace.
+- The CREATE commit is 0.54 ms. A member `fdatasync()` in T's cell has a median of 0.25 ms (p90 0.62), about half
+  of it; a whole read round (LOOKUP) is 0.10 ms. Network is not what keeps the floor up.
 
 **These figures are for one isolated file; D5 is a stream of 64.** In T only 7 of the 14 Raft log syncs per member
 fall inside the calls; in a stream the rest land on the next file's CREATE. The steady-state figure on hand is
@@ -114,6 +113,59 @@ creator has attached it. By source, the creator's watcher then makes a record fo
 recall (`delegation.c:783`), and `efs_delegation_attach()` afterwards sets grant 1 and exclusive regardless
 (`:893`), a stale right. The same window exists today between R5's apply and its reply; change 1 widens it and has to
 make attach check for it. Not tested.
+
+## Many processes: 48 and 64 ranks, 64 directories, 0 bytes
+
+**NFS caveat.** D5 records only the client's mount line (`vers=4.2,...,proto=rdma`). The server's export option
+(`sync` or `async`), where it logs, and its drive cache are not recorded and cannot be read from the client. **We do
+not know that this NFS server makes a create durable before it answers. If it does not, every ratio on this page
+compares a durable create with one that is not.** `exportfs -v` and the drive settings on the server would settle it.
+
+| | 48 ranks | 64 ranks (hardware threads) |
+| --- | --- | --- |
+| EFS today, creates/s (D4) | 2,156 | 2,574 |
+| NFS, derived with D5's 14.17x and 15.32x | 30,500 | 39,400 |
+| time per create in a rank, EFS / NFS | 22 ms / 1.57 ms | 25 ms / 1.6 ms |
+| creates per Raft log entry | 1: CREATE is not batched (batches exist for tickets, transactions, lease cleanup) | 1 |
+| creates per drive sync, per member | not counted: D4 ran the stock build | not counted |
+
+Nearest counts: [K256](k256-create-steps-20261223.md), 8 processes, a directory each, one drive for three members:
+about 1 Raft log sync per file per member, so about one create (5 entries) per sync; with one process 5 syncs. T's
+16-file cell: about 6.5 log syncs per file against 14 alone. A member has one log store for both groups
+(`raft_host.c:16494`), so the groups share syncs.
+
+| what limits it | what is known | bound |
+| --- | --- | --- |
+| kernel lock on the directory, held across the whole create | VFS, so it binds NFS's client too. mdtest 4.0.0 source: without `-u`, `-I 1` makes 64 directory loops, every rank walks them in the same order with no barrier between, so ranks queue behind one another; not a directory per rank | today R1 to R5 are held (R1 LOOKUP inside it) |
+| one directory | 372 creates/s at 48 ranks; NFS derived 3,100/s (8.34x). A floor create holds the lock for a lookup and one commit, at least 0.64 ms on T: **at most about 1,500/s, so one directory cannot reach NFS by sharing commits** | per directory |
+| one group per directory | 64 directories spread over both groups; not the limit here | |
+| one pump thread and one `h->mu` per member, for both groups | `host_pump()`; hold times not counted at this load | unknown |
+| the client (one mount) | the same mount did 20,000 stats/s at 48 ranks; 128 FUSE threads, 128 pending creates, 64 replies in flight per session and shard: none below 48 | not below 20,000 requests/s for reads; creates unknown |
+| the second commit of `open()` | inside the lock hold | change 1 |
+
+**If one drive sync carried N creates.** mdtest is a closed loop, so N is at most the ranks in flight, and the rate is
+the least of:
+
+| bound | formula | with today's figures |
+| --- | --- | --- |
+| waiting | ranks / (waited commits x commit time) | 48 ranks: at 0.54 ms (T, unloaded) 44,000/s with 2 commits, 89,000/s with 1; at 4.2 to 5 ms (the loaded one-drive runs below) 5,000 to 11,000/s |
+| drive | syncs/s x N | N = 24: 16,000/s at 1.5 ms a sync (one drive shared, K256), 90,000/s at 0.26 ms (idle drive) |
+| apply, one lane per member | 47,795/s for one create with its chunk, **the store alone** (`efs-kv-bench`, no Raft, no RPC, 8 million files; 17,609/s at 134 million; `claude/d184-store-fill:docs/status/2026-12/d184-store-fill-20261224.md`, `d6ce31876b`, not on devel) | below 47,795/s: a FUSE create is five commands, not one |
+
+Kept rates by rung, with commits per create:
+
+| rung | creates/s | commits/s | conditions |
+| --- | --- | --- | --- |
+| store alone | 47,795 | none (47,795 applies/s) | one applier |
+| cluster, no FUSE | 6,330 | 6,330 (1 each: no lease, no rights rows) | 32 loaders, 32 directories, TCP loopback, one drive (`claude/d178-fill-state:docs/status/2026-12/d178-fill-plan-20261223.md`, `d43be23a31`) |
+| cluster, no FUSE | 3,832 | 3,832 | 16 workers, 64 directories, RDMA loopback, one drive (d173-on-devel page, not on devel) |
+| FUSE (D4, 48 ranks) | 2,156 | about 10,800 (5 each, counted from source) | TCP, a drive per member |
+
+**Answer.** Today's commit pipeline already carries more commits a second under FUSE than under the loaders; what FUSE
+spends is five of them per create. NFS's 30,500 needs a whole create and close in 1.57 ms **with 48 ranks in flight**.
+T does it in 1.67 ms alone and the floor is 1.00 ms, so it is possible only if time under load stays near the unloaded
+time; today it is 14 times that. No kept run says which of the pump, `h->mu`, the sync or the directory lock takes the
+20 ms. One 48-rank run with the existing batch counters (`EFS_BATCH_OBS`) and in-flight counts would.
 
 ## Changes (numbered as sent first)
 
@@ -167,6 +219,9 @@ remove it; a create whose reply is lost must not leave a right no handle knows a
 - **Red unit:** in `test_meta_apply`, CREATE's apply must write the EXCLUSIVE rights row (today it writes none);
   the seal must remove it. In a client slice with the lease RPC held, `open()` must return. Mutants: CLOSE passes R5;
   a ticket goes before the grant is known.
+
+**Build with it:** the rights query has only to finish before REPORT, not before the ticket (change 3 below).
+Moving the grant into CREATE starts that query earlier; waiting for it later takes it off the path.
 
 ### 2. fsync() sends DATA_COMMIT when the PUTs are answered, beside REPORT
 
