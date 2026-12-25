@@ -86,9 +86,12 @@ struct host_group {
     int damaged_row;uint32_t damaged_key_len;uint8_t damaged_key[EFS_KV_KEY_MAX];
     uint64_t incompat_index,incompat_term;uint32_t incompat_len;uint8_t incompat_tag,incompat_sub;
     int halt_txn;uint32_t halt_shard;struct efs_txid halt_txid;
+    uint64_t rows_index;
     struct efs_raft *r;struct efs_raft_host *host;struct efs_arc_slot arc[HOST_APPLY_RC_RING];
 };
 struct efs_raft_host {struct efs_kv *kv;int snap_batch;uint64_t apply_extra,obs_apply_cnt,obs_apply_cycle_us,apply_progress;uint32_t full_shard;struct efs_txid full_txid;};
+#define EFS_RAFT_APPLY_ROWS 1
+static void host_store_damaged(struct host_group *g){g->damaged_row=2;g->halt_txn=EFS_ERR_STORE;}
 static int write_prof_on(void){return 0;}
 static uint64_t wprof_now(void){return 0;}
 static void wprof_add(int k,uint64_t v){(void)k;(void)v;}
