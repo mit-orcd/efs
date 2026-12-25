@@ -143,9 +143,10 @@ static void put_end(const struct efs_put_ticket *tk,uint64_t snap_seq,int span){
 static const efs_node_id_t nodes[3]={1,2,3};
 static uint8_t cks[3][EFS_SUM_SIZE];
 static uint32_t peak;
+static __thread uint32_t delta; /* a span's bytes, 0 for a full image */
 static int admit(struct efs_put_ticket *t,uint64_t ms){ /* one thread at a time but for peak */
  deadline=efs_wait_now_ms()+ms; /* the operation's own bound */
- int rc=efs_client_put_admit(C_INO,C_CI,nodes,(const uint8_t (*)[EFS_SUM_SIZE])cks,32,0,0,t);
+ int rc=efs_client_put_admit(C_INO,C_CI,nodes,(const uint8_t (*)[EFS_SUM_SIZE])cks,32,0,delta,t);
  if(efs_client_put_outstanding()>peak)peak=efs_client_put_outstanding();
  deadline=0;return rc;
 }
@@ -154,6 +155,40 @@ static int admit(struct efs_put_ticket *t,uint64_t ms){ /* one thread at a time 
 struct flush_arg { uint64_t seq; int rc; struct efs_put_ticket t; };
 static void *flush_one(void *p){struct flush_arg *f=p; /* a new thread: not a background upload */
  f->rc=admit(&f->t,1000);return NULL;}
+static void *back_one(void *p){struct flush_arg *f=p;BACKGROUND(1);f->rc=admit(&f->t,100);return NULL;}
+static int race_arm(void){
+ struct efs_put_ticket t;BACKGROUND(1);
+ while(efs_client_put_outstanding()<MARK-1){uint64_t s=dcache_seq_next(&ent);assert(!admit(&t,500));(void)dcache_seq_next(&ent);put_end(&t,s,0);}
+ struct flush_arg f[2]={{0}};pthread_t th[2];
+ for(int k=0;k<2;k++)assert(!pthread_create(&th[k],NULL,back_one,&f[k]));
+ for(int k=0;k<2;k++)pthread_join(th[k],NULL);
+ printf("race: two background writers at the mark: rc %d and %d, peak %u\n",f[0].rc,f[1].rc,peak);
+ if((!f[0].rc)+(!f[1].rc)!=1){fprintf(stderr,"K531: not exactly one passes the mark\n");return 1;}
+ puts("K531: one of two passes the mark PASS");return 0;
+}
+static int other_arm(void){
+ struct efs_put_ticket t,o,o2;BACKGROUND(1);
+ while(efs_client_put_outstanding()<MARK-2){uint64_t s=dcache_seq_next(&ent);assert(!admit(&t,500));(void)dcache_seq_next(&ent);put_end(&t,s,0);}
+ const efs_ino_t own=C_INO;const uint32_t sh=efs_kv_lane_shard(own,C_CI),own_ci=C_CI;
+ C_INO=(1u<<20)|sh;C_CI=0;assert(efs_kv_lane_shard(C_INO,0)==sh);
+ const int same=getenv("K531_SAMEFILE")!=NULL,span=getenv("K531_SPANPASS")!=NULL;
+ if(same){C_INO=own;C_CI=own_ci+EFS_META_LANES;assert(efs_kv_lane_shard(own,C_CI%EFS_META_LANES)==sh);}
+ const int orc=admit(&o,100); /* left under way; it takes the last ordinary slot */
+ if(span){C_INO=own;C_CI=own_ci;} /* the second asks for the pass: the writer's chunk as a span, or again not the head's chunk */
+ delta=span?16:0;
+ const uint64_t ss=span?dcache_seq_next(&ent):0;
+ const int orc2=admit(&o2,100);
+ delta=0;
+ if(span && !orc2){(void)dcache_seq_next(&ent);put_end(&o2,ss,1);}
+ C_INO=own;C_CI=own_ci;
+ unsigned in=0;
+ for(int k=0;k<400;k++){uint64_t s=dcache_seq_next(&ent);if(!admit(&t,100)){in++;(void)dcache_seq_next(&ent);put_end(&t,s,0);}
+  efs_client_put_settle_kick();usleep(2000);}
+ for(int w=0;w<20;w++){efs_client_put_settle_kick();usleep(250000);}
+ printf("other: the two at the slot rc=%d and %d, the writer admitted %u of 400, holds %u, peak %u\n",orc,orc2,in,efs_client_put_outstanding(),peak);
+ if(efs_client_put_outstanding()>=MARK/2){fprintf(stderr,"K531: an upload that frees nothing took the pass and the writer stays at the mark\n");return 1;}
+ puts("K531: the pass goes to the head's chunk PASS");return 0;
+}
 static int pool_arm(void){
  struct efs_put_ticket t,late[EFS_WRITE_PIPELINE];uint64_t seqs[EFS_WRITE_PIPELINE];
  BACKGROUND(1);
@@ -164,16 +199,22 @@ static int pool_arm(void){
  unsigned over=0;
  for(int k=0;k<4*EFS_WRITE_PIPELINE;k++){uint64_t s=dcache_seq_next(&ent); /* the writer goes on */
   if(!admit(&t,100)){over++;(void)dcache_seq_next(&ent);put_end(&t,s,0);}}
- struct flush_arg f[2]={{0}};pthread_t th[2];
+ struct flush_arg f[EFS_WRITE_PIPELINE]={{0}};pthread_t th[EFS_WRITE_PIPELINE];
  const int two=getenv("K531_TWO")!=NULL;
- for(int k=0;k<1+two;k++){f[k].seq=dcache_seq_next(&ent);assert(!pthread_create(&th[k],NULL,flush_one,&f[k]));}
- for(int k=0;k<1+two;k++)pthread_join(th[k],NULL);
+ const int nf=getenv("K531_MANY")?EFS_WRITE_PIPELINE:1+two;
+ for(int k=0;k<nf;k++){f[k].seq=dcache_seq_next(&ent);assert(!pthread_create(&th[k],NULL,flush_one,&f[k]));}
+ for(int k=0;k<nf;k++)pthread_join(th[k],NULL);
  (void)dcache_seq_next(&ent); /* the writer took again before the flush's upload ended */
  int noted=0;
- for(int k=0;k<1+two;k++)if(!f[k].rc){put_end(&f[k].t,f[k].seq,0);noted+=ent.object_gen==f[k].t.object;}
+ int refused_f=0;for(int k=0;k<nf;k++)refused_f+=f[k].rc!=0;
+ for(int k=0;k<nf;k++)if(!f[k].rc){put_end(&f[k].t,f[k].seq,0);noted+=ent.object_gen==f[k].t.object;}
  printf("pool: %d under way at the mark, %u more admitted past it, flush rc=%d%s%d, image recorded %d, peak %u\n",
         EFS_WRITE_PIPELINE,over,f[0].rc,two?" and ":" /",two?f[1].rc:0,noted,peak);
- if(f[0].rc || (two && f[1].rc)){fprintf(stderr,"K531: a flush beside the pool's uploads gets no place\n");return 1;}
+ printf("pool: %d flushes, %d refused\n",nf,refused_f);
+ if(refused_f){fprintf(stderr,"K531: a flush beside the pool's uploads gets no place\n");return 1;}
+ if(nf==EFS_WRITE_PIPELINE && getenv("K531_SENT")){ /* every place used: one more waits, then says which stream */
+  struct flush_arg x={0};pthread_t xt;x.seq=dcache_seq_next(&ent);assert(!pthread_create(&xt,NULL,flush_one,&x));pthread_join(xt,NULL);
+  printf("pool: one flush more rc=%d\n",x.rc);assert(x.rc);}
  if(!noted){fprintf(stderr,"K531: the flush's image is not recorded\n");return 1;}
  if(getenv("K531_SENT")){ /* the head is held: the stream cannot empty, the flush's place is all there is */
   puts("K531: the flush beside the pool's uploads, behind a held head, PASS");return 0;}
@@ -203,6 +244,8 @@ int main(void){
  assert(ent.object_gen==t.object);
  const uint64_t L=getenv("K531_HELD")?held.object_gen:t.object;
  if(getenv("K531_SENT")) ent.sent_object=L;
+ if(getenv("K531_OTHER")){int bad=other_arm();efs_client_put_settle_stop();return bad;}
+ if(getenv("K531_RACE")){int bad=race_arm();efs_client_put_settle_stop();return bad;}
  if(getenv("K531_POOL")){int bad=pool_arm();efs_client_put_settle_stop();return bad;}
  BACKGROUND(1);
  assert(!admit(&prev,3000));uint64_t prev_seq=dcache_seq_next(&ent);
@@ -217,6 +260,7 @@ int main(void){
   const uint64_t seq=dcache_seq_next(&ent);
   const int span=getenv("K531_SPANS")!=NULL && !(SPAN_BOUND && CROWDED(C_INO,C_CI));
   spans+=span;
+  delta=span?16:0;
   usleep(1000); /* about 1,000 uploads a second; the mount that stuck made about 800 */
   rc=admit(&t,500);
   if(rc==EFS_ERR_BUSY && KEPT){ /* refused at the mark: the bytes stay dirty; the older upload still ends */
@@ -233,6 +277,11 @@ int main(void){
  if(have)put_end(&prev,prev_seq,prev_span);
  efs_client_put_settle_kick();usleep(500000);
  const uint32_t writer_peak=peak;
+ delta=0;
+ /* no flush from outside yet: a writer that only rewrote must not be left at the mark */
+ for(int w=0;w<20;w++){efs_client_put_settle_kick();usleep(250000);if(efs_client_put_outstanding()<MARK/2)break;}
+ const uint32_t unflushed=efs_client_put_outstanding();
+ printf("before any flush: client holds %u\n",unflushed);
  /* The flush: fsync()/close() upload the chunk's current bytes. */
  const uint64_t fseq=dcache_seq_next(&ent);
  BACKGROUND(0);
@@ -264,6 +313,7 @@ int main(void){
  BACKGROUND(1);
  int after=admit(&t,1000);
  printf("under the mark: %u admissions, digest %llu\n",below_n,(unsigned long long)below);
+  if(getenv("K531_SPANS") && !getenv("K531_SENT") && !getenv("K531_HELD") && unflushed>=MARK/2){fprintf(stderr,"K531: with no flush the stream stays at the mark (%u)\n",unflushed);return 1;}
  printf("refused at the mark %u\n",refused);
  /* A rewrite stands for 1 MiB written and is uploaded once while the stream admits it; the writer goes on for
   * 3 streams' worth whether or not it does. */
@@ -281,7 +331,7 @@ int main(void){
 }
 '''
 # K501's reset of the written-since map: this model keeps no written ranges.
-body = ('static void dcache_since_reset(struct dcache_ent *e, uint64_t s) { (void)e; (void)s; }\n' if 'dcache_since_reset(' in write else '') + ''.join(func(s) for s in ('static uint64_t dcache_seq_next(', 'static int dcache_snapshot_superseded(', 'static uint64_t dcache_newest_stored(',
+body = ('static void dcache_since_reset(struct dcache_ent *e) { (void)e; }\n' if 'dcache_since_reset(' in write else '') + ''.join(func(s) for s in ('static uint64_t dcache_seq_next(', 'static int dcache_snapshot_superseded(', 'static uint64_t dcache_newest_stored(',
                                  'int efs_client_put_referenced(', 'int efs_client_put_held('))
 code += body + tail.replace('DROP', drop[0]).replace('NOTE', note[0]).replace('OWNED', owned[0]) \
     .replace('SPAN_BOUND', str(int(span_bound))).replace('CROWDED', 'efs_client_put_stream_crowded' if span_bound else 'never')

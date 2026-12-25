@@ -248,21 +248,33 @@ __thread const struct efs_chunk_rec *efs_replay_source;
 __thread int efs_put_background;
 
 /* 1 while the chunk's ticket stream has PUT_STREAM_MARK tickets or more in this ledger. Under g_ledger.mu. */
-static int stream_at_mark(uint32_t shard)
+static int stream_at(uint32_t shard, uint32_t n)
 {
     uint32_t live = 0;
     /* shortcut: walks the ledger once per call while it holds that many; keep a count per stream if a rate run
      * shows it. */
-    if (g_ledger.n >= PUT_STREAM_MARK)
+    if (g_ledger.n >= n)
         for (uint32_t i = g_ledger.head; i < g_ledger.end; i++)
             live += !g_ledger.e[i].gone && ticket_shard(&g_ledger.e[i].ticket) == shard;
-    return live >= PUT_STREAM_MARK;
+    return live >= n;
+}
+
+/* The one place left below the mark: it goes to a full image of the chunk at the stream's head, whose record frees the
+ * stream with no flush. Another chunk's, or a span's, would free nothing. Under g_ledger.mu. */
+static int stream_pass(uint32_t shard, efs_ino_t ino, uint32_t ci, uint32_t delta_len)
+{
+    if (delta_len || stream_at(shard, PUT_STREAM_MARK))
+        return 0;
+    for (uint32_t i = g_ledger.head; i < g_ledger.end; i++)
+        if (!g_ledger.e[i].gone && ticket_shard(&g_ledger.e[i].ticket) == shard)
+            return g_ledger.e[i].ticket.ino == ino && g_ledger.e[i].ticket.ci == ci;
+    return 0;
 }
 
 int efs_client_put_stream_crowded(efs_ino_t ino, uint32_t ci)
 {
     pthread_mutex_lock(&g_ledger.mu);
-    int at = stream_at_mark(efs_kv_lane_shard(ino, ci % EFS_META_LANES));
+    int at = stream_at(efs_kv_lane_shard(ino, ci % EFS_META_LANES), PUT_STREAM_MARK - 1);
     pthread_mutex_unlock(&g_ledger.mu);
     return at;
 }
@@ -313,7 +325,8 @@ static int ledger_add(efs_ino_t ino, uint32_t ci, uint64_t gen,
     }
     /* Under the insert's own lock, so uploads under way cannot pass the mark together. At once, not waiting: a
      * waiting background upload would hold a pool thread a flush needs. */
-    if (efs_put_background && stream_at_mark(efs_kv_lane_shard(ino, ci % EFS_META_LANES))) {
+    const uint32_t shard = efs_kv_lane_shard(ino, ci % EFS_META_LANES);
+    if (efs_put_background && stream_at(shard, PUT_STREAM_MARK - 1) && !stream_pass(shard, ino, ci, delta_len)) {
         pthread_mutex_unlock(&g_ledger.mu);
         return EFS_ERR_BUSY;
     }
@@ -386,6 +399,21 @@ static void stream_unlist(struct stream_wait *me)
     while (*at != me) at = &(*at)->next;
     *at = me->next;
     pthread_mutex_unlock(&g_ledger.mu);
+}
+
+/* K531: an admission that waited for room in its stream and got none; names the stream and the ticket at its head. */
+static void stream_full_report(const struct efs_put_ticket *t, int rc)
+{
+    uint32_t shard = ticket_shard(t), live = 0;
+    struct efs_put_ticket head = {0};
+    pthread_mutex_lock(&g_ledger.mu);
+    for (uint32_t i = g_ledger.head; i < g_ledger.end; i++)
+        if (!g_ledger.e[i].gone && ticket_shard(&g_ledger.e[i].ticket) == shard && !live++)
+            head = g_ledger.e[i].ticket;
+    pthread_mutex_unlock(&g_ledger.mu);
+    fprintf(stderr, "put-stream-full shard=%u live=%u head_ino=%llu head_ci=%u head_object=%llu ino=%llu ci=%u rc=%d\n",
+            shard, live, (unsigned long long)head.ino, head.ci, (unsigned long long)head.object,
+            (unsigned long long)t->ino, t->ci, rc);
 }
 
 /* EFS_OK: a ticket older than me's was retired, ask again. K347: on any lane shard, not only me's stream: the
@@ -654,6 +682,7 @@ int efs_client_put_admit(efs_ino_t ino, uint32_t ci,
     if (enlisted) {
         efs_wait_end(&wait, NULL);
         stream_unlist(&full);
+        if (rc != EFS_OK) stream_full_report(out, rc);
     }
     if (rc == EFS_OK && state != EFS_PUT_TICKET_ADMITTED) rc = EFS_ERR_STALE;
     if (rc != EFS_OK) efs_client_put_release(out->id.seq, 0);
