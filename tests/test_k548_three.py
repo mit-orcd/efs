@@ -4,7 +4,8 @@ others again. Loopback efsd (the fault build only for a small snapshot window, s
 no mount. The damage is one inode row deleted offline, as in tests/test_k102_join_row_eio.py.
 
   (no argument)  the halt, the command beside a running efsd, a stop inside the rebuild, a second run, one peer down
-  resync         red-before: plain `efs-mgmt raft-resync` on the halted member, then a restart; reports what it did
+  resync         plain `efs-mgmt raft-resync` on the halted member leaves it unable to lead; a restart after it is
+                 only reported (it repairs a dropped row, so this is no proof that only a rebuild can)
 
 Exit 0 PASS, 1 FAIL, 2 NOTRUN (the member did not halt).
 """
@@ -86,6 +87,10 @@ def converged(what):
         assert time.monotonic() < end, f'{what}: no image installed for both groups\n{c.last_run(3)[-3000:]}'
         c.check_alive()
         time.sleep(0.2)
+    log = c.last_run(3)      # this start: before any transfer below, member 3 must not have led a group with no image
+    for g in (0, 2):
+        led = log.find(f'group={g} became leader')
+        assert led < 0 or log.find(f'import installed group={g} ') < led, f'{what}: led group {g} before its image'
     h.k.assert_replicas_identical(c, nodes=[1, 2, 3])
     assert 'inconsistent rows' not in c.last_run(3), c.last_run(3)[-3000:]
     answers = {i: point(i) for i in (1, 2, 3)}

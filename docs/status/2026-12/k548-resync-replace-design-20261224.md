@@ -175,12 +175,16 @@ right for a sound store that is behind.
 
 A fresh cluster (AGENTS.md). The store format does not change; the status reply does.
 
-## The three-member cell (Dec 25): PASS, with one limit on the red-before
+## The three-member cell (Dec 25): rebuild arm PASS; red-before NOT met
 
 `tests/test_k548_three.py` on the 1.0.2 join `834f127326` plus the cell (run at `23d665fc51`, which changes only
 `tests/`, `Makefile` and `tests/budgets.tsv`). fcstor009, shared, three loopback efsd (TCP, 256M quota, stores on
-`/data1/06`), no mount. Members run the fault build with `EFS_FAULT_SNAP_BYTES=8192` only, so logs are cut (snapshot
-index 690 to 710 on all three before the rebuild); `--rebuild-kv` is `./efsd`. 200 empty files per group.
+`/data1/06`), no mount; `--rebuild-kv` is `./efsd`, members run the fault build. 200 empty files per group.
+Two runs of each arm with `EFS_FAULT_SNAP_BYTES=8192` (logs cut, snapshot index about 690 to 710 on all three) and
+one with `EFS_FAULT_SNAP_BYTES=1073741824` (no log cut, snapshot index 0): all PASS. Raw lines:
+`/data1/06/k548c-012142` on fcstor009: `log.run1`, `log.run2` (8 KiB), `log` (no cut), daemon logs in
+`stores/k548-*/n*.log`; `log.first` is a NOTRUN at `0ee672618c` (the cell waited for a `halted:` line that a rows
+halt does not print).
 
 Reproduce: `make -j16 FUSE_ROOTS=$HOME/efs/libfuse all tests/faults/efsd`, then with `EFS_STORE_ROOT` and `TMPDIR`
 in a run directory on the data volume, `python3 tests/test_k548_three.py` and `... test_k548_three.py resync`.
@@ -206,11 +210,14 @@ The stop inside the rebuild is the shipped `kv_rebuild.c` compiled with its `REB
 store; the refused start and the finishing run are the real binary. The command's warning says both other members must
 be up; here one healthy member was enough in both one-down cases.
 
-**Red-before (`resync` arm), weaker than the landing condition wants.** Plain `raft-resync` on both groups leaves
-member 3 unable to lead: group 2 installs an image, group 0 installs none in 30 s and rejects AppendEntries
-(165,514 rejects in one run). **A restart after it repairs this damage**: group 0 installs an image, digests are equal
-and member 3 leads both groups. So this cell shows that the rebuild works, not that it is the only way for a dropped
-row. Damage that resync plus restart cannot repair (hidden rows, `tests/test_k548_resync.c`) is shown by unit only.
+**Red-before: not met with this damage.** Plain `raft-resync` alone leaves member 3 unable to lead: group 2
+installs an image, group 0 installs none in 30 s and rejects AppendEntries (165,514 and 278,611 rejects in two runs).
+**Resync followed by a restart repairs it**, with and without a cut log: group 0 installs an image, digests are equal
+and member 3 leads both groups. So the cell shows that the rebuild works, not that a dropped row needs it. Damage
+that resync cannot repair (hidden rows, `tests/test_k548_resync.c`) is shown by unit only; a three-member cell for
+it is not written.
 
 Also seen: `raft-status` prints no `halted:` line for a rows halt, only for an unreadable block or an unsupported
-entry; the operator learns it from the log.
+entry. In the one-down starts member 3 never led a group before that group's image was installed (checked in every
+start); it did grant a pre-vote before its images were in, with its log intact. Member 1 led both groups after the
+window with the old leader down.
