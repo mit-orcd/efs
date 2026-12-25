@@ -260,6 +260,59 @@ not `efsd`'s disk store: `src/server` names nothing of `raft_mem.c`):
 - `snap_installed`: called at 2365, 2437, 2462; `efs_raft_snapshot`: once outside `src/sim/`.
 Text search only: a write through another name of the struct field would not show; none was found by reading these.
 
+## The second path (`raft.c:2365`): red, not repaired
+
+`tests/test_snap_offered_unsynced.c` (branch `claude/snap-cut-offered`, built by `make tests/test_snap_offered_unsynced`,
+**not** in `make test`: red on purpose). A follower of three voters; one `drain_inbox` takes the leader's
+AppendEntries (100 rows, committed) and then an InstallSnapshot at `incl` = 100, under the pump's KV WAL hold; then
+power is lost. Real: `drain_inbox`, the wire decode, the receive batch, `on_snap_req`, `snap_installed`. Stand-ins are
+named in its header (`host_receive_persist` among them). fcstor009 at `e0ee5bf19bd8`, one run:
+
+| arm | SNAP record | rows gone after the loss |
+|---|---|---|
+| no image offered (control) | none | 0 of 100 |
+| image offered after the release (control) | 100 | 0 of 100 |
+| image offered under the hold | 100 | **100 of 100**, KV cursor 0, member says applied 100 |
+
+### When a leader offers such an image (by source)
+
+Any `SNAP_REQ`, whatever its offset, at `snap_idx < incl <= last_applied` with no resync pending takes this path. A
+leader sends one when it holds the peer in `snap_pending` or believes `next_index` is below its log floor; so it needs
+the leader's knowledge of the peer to be **behind** the peer:
+
+- **AppendEntries delayed past the image.** They move the member past a queued image; the host drops the queued import
+  (`raft_host.c:13432`), and the leader, still `snap_pending`, retries the closing chunk. That retry lands here.
+- **Replies lost or late** while the leader cuts: its `next_index` for a peer that did apply falls below its floor.
+- `on_snap_rep`'s reject sets `next_index = snap_idx`; `become_leader` clears `snap_pending` and sets `next_index` past
+  its own log, so a leader change alone does not make one (a peer that applied through `incl` answers with a hint at or
+  above it).
+- A repeat of the image the member **installed** does not: then `incl <= snap_idx`, answered without a cut.
+- The comment at `on_ae_rep` says a commit probe with a compacted prefix can rebase the leader to a snapshot; not
+  traced.
+
+**How often:** no number. In the two k22 runs above, with a stalled and resumed member, the daemons' logs hold 121 and
+80 `on_snap_req` lines and **none** at `snap_idx < incl <= my_applied`.
+
+### A form on paper, 1.0.2
+
+**The member cuts nothing there**: at `incl <= last_applied` with no resync it answers success with
+`match_index = incl` and returns, keeping its log `(snap_idx, applied]`; its own cadence cuts later. One condition
+changes, no sync is added.
+
+- **The leader** does the same as today: that reply is what an install sends (`vote_granted`, `match_index = incl`), so
+  `snap_pending` is released, `match_index` rises, `next_index = incl + 1`.
+- **What relies on `snap_idx = incl` afterwards:** `test_resync_between_snapshot_and_applied`
+  (`tests/test_raft.c:3180`, K127) asserts it: "clean member: image 6 not imported ... `efs_raft_snap_index(r) == 6`".
+  That line would change. Its other assertion (applied does not move back) stays. No K127 or K113 repair path goes
+  through it (both are excluded by `repair` or are installs).
+- **Not looked at:** whether a member that keeps the longer log can hit its log bound sooner under repeated offers.
+
+**The other form, a sync from the core before every `save_snap` at an index it applied itself:** one `cfg` hook,
+called by `efs_raft_snapshot` (replacing the host's line) and by this path; `raft.c` and the host change, the simulator
+and tests leave it unset. Cost: one `efs_kv_lsm_sync_now` on the pump under `h->mu` per such offer, the same as a cut;
+offers were not seen in the runs above. It keeps K127's assertion. One place states the rule, and a third caller would
+have to remember it either way.
+
 ## The other find on the K354 page
 
 The restart-time `send_snap` path that does not converge is [K461](../k/K461.md) (open).
