@@ -950,6 +950,10 @@ int efs_dcache_drain_pending(void);
 int efs_dcache_flush_pressure_ino(efs_ino_t ino);
 uint64_t efs_dcache_puts_done(void); /* snapshots whose PUT succeeded, process-wide */
 int efs_dcache_flush_ino(efs_ino_t ino);
+/* K490: a truncate's flush steps past a chunk whose old data cannot be read (scope), and after the cut drops the
+ * unflushed bytes of it at and past `size`. */
+void efs_dcache_truncate_scope(int on);
+void efs_dcache_truncate_unread(efs_ino_t ino, uint64_t size);
 void efs_dcache_reclaim_stop(void);
 /* Drop a cached chunk only if it is not dirty (peer layout change). */
 void efs_dcache_drop_if_clean(efs_ino_t ino, uint32_t ci);

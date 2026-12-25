@@ -447,7 +447,7 @@ static void flush_pipe_reap(struct flush_pipe *p,int wait){(void)p;(void)wait;ab
 static void flush_pipe_start(struct flush_pipe *p){(void)p;abort();}
 ''' + \
     function('dcache_flush_complete') + function('flush_pipe_init') + function('flush_pipe_unsent') + function('flush_pipe_retire') + function('flush_pipe_drain') + \
-    function('flush_pipe_add') + function('dcache_flush_ino_pass') + \
+    function('flush_pipe_add') + 'static int dcache_truncate_skips(efs_ino_t i, uint32_t c) { (void)i; (void)c; return 0; } /* K490: not a truncate */\n' + function('dcache_flush_ino_pass') + \
     (function('dcache_flush_needed_pass') if 'dcache_flush_needed_pass(' in write else '') + \
     (function('dcache_flush_ino_devel') if 'dcache_flush_ino_devel(' in write else '') + \
     (CAPTURE + own_pass() + function('dcache_flush_ci') if STEP1 else '') + \

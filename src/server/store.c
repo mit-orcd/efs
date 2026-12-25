@@ -1689,7 +1689,7 @@ static int fragment_root_lookup(struct efsd_server *s, const char *path,
  * (recovery.c) proves the store and calls server_put_sync_recovered.
  * Metadata-table fragments keep their per-file barriers. */
 #define PUT_SYNC_RECORD ".efs-durable-epoch"
-#define PUT_SYNC_RECORD_LEN 200
+#define PUT_SYNC_RECORD_LEN 208
 #define PUT_SYNC_BACKOFF_MIN_NS 50000000ull
 #define PUT_SYNC_BACKOFF_MAX_NS 2000000000ull
 #define PUT_SYNC_FAIL_LOG_NS 60000000000ull
@@ -1702,6 +1702,7 @@ struct put_sync_root {
     int thread_started;
     uint32_t boot, root_count, index; /* index: this root's place in the storage list */
     uint64_t verifier; /* retained only across a proven all-root clean stop */
+    const uint64_t *finds; /* K490: the server's put_lost_finds, carried by the record */
     uint64_t seq, durable_seq;            /* open epoch, last durable epoch */
     uint64_t cur_bytes, cur_frags, cur_first_ns;
     uint64_t inflight_bytes, inflight_frags, inflight_first_ns;
@@ -1752,16 +1753,16 @@ static uint64_t put_sync_wall_ns(void)
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
 }
 
-/* V3 is a fixed, checksummed record: the barrier state plus the barrier
- * history ring (K110). Clean-restart reuse must not trust a torn
+/* V4 is a fixed, checksummed record: the barrier state, the barrier history
+ * ring (K110) and the count of reads that found no fragment (K490). Clean-restart reuse must not trust a torn
  * combination of old clean state and a new verifier. A malformed record, or
- * an older version (v1 text, EFSDUR02: no migration), fails closed.
+ * an older version (v1 text, EFSDUR02, EFSDUR03: no migration), fails closed.
  *   0 magic  8 boot  16 clean  24 seq  32 time_ns  40 verifier  48 roots
  *   56 ring_ok  64 ring_n  72+16*i {verifier, position}  184 root index
- *   192 crc32 of bytes 0..191 */
+ *   192 finds  200 crc32 of bytes 0..199 */
 struct put_sync_record {
     uint32_t boot, clean, roots, index, ring_ok, ring_n;
-    uint64_t seq, time_ns, verifier;
+    uint64_t seq, time_ns, verifier, finds;
     struct { uint64_t verifier, position; } ring[EFS_DATA_COMMIT_RING];
 };
 static int put_sync_record_read(int fd, struct put_sync_record *out)
@@ -1771,8 +1772,8 @@ static int put_sync_record_read(int fd, struct put_sync_record *out)
     do { n=pread(fd,rec,PUT_SYNC_RECORD_LEN+1,0); } while(n<0 && errno==EINTR);
     if(n!=PUT_SYNC_RECORD_LEN)return EFS_ERR_IO;
     memset(out,0,sizeof(*out));
-    if(memcmp(rec,"EFSDUR03",8))return EFS_ERR_IO;
-    if(efs_put_epoch_read(rec+192)!=efs_crc32(rec,192))return EFS_ERR_IO;
+    if(memcmp(rec,"EFSDUR04",8))return EFS_ERR_IO;
+    if(efs_put_epoch_read(rec+200)!=efs_crc32(rec,200))return EFS_ERR_IO;
     uint64_t boot=efs_put_epoch_read(rec+8),clean=efs_put_epoch_read(rec+16);
     uint64_t roots=efs_put_epoch_read(rec+48),index=efs_put_epoch_read(rec+184);
     uint64_t ok=efs_put_epoch_read(rec+56),rn=efs_put_epoch_read(rec+64);
@@ -1783,6 +1784,7 @@ static int put_sync_record_read(int fd, struct put_sync_record *out)
     out->index=(uint32_t)index;out->ring_ok=(uint32_t)ok;out->ring_n=(uint32_t)rn;
     out->seq=efs_put_epoch_read(rec+24);out->time_ns=efs_put_epoch_read(rec+32);
     out->verifier=efs_put_epoch_read(rec+40);
+    out->finds=efs_put_epoch_read(rec+192);
     for(uint32_t i=0;i<rn;i++) {
         out->ring[i].verifier=efs_put_epoch_read(rec+72+16*i);
         out->ring[i].position=efs_put_epoch_read(rec+80+16*i);
@@ -1798,7 +1800,7 @@ static int put_sync_record_put(struct put_sync_root *r, uint64_t seq, int clean,
 {
     uint8_t rec[PUT_SYNC_RECORD_LEN]={0};
     if(!r->verifier || !r->root_count)return EFS_ERR_IO;
-    memcpy(rec,"EFSDUR03",8);
+    memcpy(rec,"EFSDUR04",8);
     efs_put_epoch_write(rec+8,r->boot);efs_put_epoch_write(rec+16,clean);
     efs_put_epoch_write(rec+32,put_sync_wall_ns());
     efs_put_epoch_write(rec+40,r->verifier);efs_put_epoch_write(rec+48,r->root_count);
@@ -1815,7 +1817,8 @@ static int put_sync_record_put(struct put_sync_root *r, uint64_t seq, int clean,
         efs_put_epoch_write(rec+80+16*i,r->ring[i].position);
     }
     efs_put_epoch_write(rec+184,r->index);
-    efs_put_epoch_write(rec+192,efs_crc32(rec,192));
+    efs_put_epoch_write(rec+192,r->finds?__atomic_load_n(r->finds,__ATOMIC_ACQUIRE):0);
+    efs_put_epoch_write(rec+200,efs_crc32(rec,200));
     ssize_t w;
     do { w = pwrite(r->record_fd, rec, sizeof(rec), 0); } while (w < 0 && errno == EINTR);
     int rc = w != (ssize_t)sizeof(rec);
@@ -1834,7 +1837,7 @@ static int put_sync_record_write(struct put_sync_root *r, uint64_t seq, int clea
 
 static int put_sync_reuse_epoch(struct efsd_server *s,uint64_t *epoch)
 {
-    uint64_t saved=0;int reusable=s->storage_path_count>0;
+    uint64_t saved=0,finds=0;int reusable=s->storage_path_count>0;
     *epoch=0;
     if(s->storage_path_count>EFS_MAX_STORAGE_PATHS)return EFS_ERR_INVAL;
     for(uint32_t i=0;i<s->storage_path_count;i++) {
@@ -1842,13 +1845,21 @@ static int put_sync_reuse_epoch(struct efsd_server *s,uint64_t *epoch)
         snprintf(path,sizeof(path),"%s/%s",s->storage_paths[i],PUT_SYNC_RECORD);
         int fd=open(path,O_RDONLY|O_CLOEXEC);
         if(fd<0){if(errno==ENOENT){reusable=0;continue;}return EFS_ERR_IO;}
-        struct put_sync_record rec;int rc=put_sync_record_read(fd,&rec);close(fd);
-        if(rc)return rc;
+        struct put_sync_record rec;char magic[9]={0};int rc=put_sync_record_read(fd,&rec);
+        if(rc && pread(fd,magic,8,0)!=8)memset(magic,0,sizeof(magic));
+        close(fd);
+        if(rc) {
+            /* sync: startup, before the reporter exists */
+            fprintf(stderr,"store: %s is not a valid EFSDUR04 durability record (starts \"%.8s\"); this build "
+                    "reads no older store; refusing startup, the record was not changed\n",path,magic);
+            return rc;
+        }
         if(!rec.clean || !rec.verifier || rec.roots!=s->storage_path_count)reusable=0;
         if(saved && saved!=rec.verifier)reusable=0;
         if(!saved)saved=rec.verifier;
+        if(finds<rec.finds)finds=rec.finds;
     }
-    if(reusable)*epoch=saved;
+    if(reusable){*epoch=saved;s->put_lost_finds=finds;} /* K490: the count lives as long as the verifier */
     return EFS_OK;
 }
 
@@ -2114,6 +2125,7 @@ static struct put_sync_root *put_sync_root_for(struct efsd_server *s, const char
         return NULL;
     pthread_mutex_lock(&put_sync_mu);
     if (!put_sync_state[idx]) {
+        put_sync_roots[idx].finds = &s->put_lost_finds;
         put_sync_attach(&put_sync_roots[idx], root, s->put_boot_epoch, s->storage_path_count, (uint32_t)idx);
         put_sync_state[idx] = put_sync_roots[idx].fd >= 0 ? 1 : -1;
         if (put_sync_state[idx] < 0)
@@ -3141,6 +3153,8 @@ static int read_fragment_verified(struct efsd_server *s, struct efs_export *ex,
             (failed == EFS_ERR_NOT_FOUND && rc != EFS_ERR_NOT_FOUND))
             failed = rc;
     }
+    /* K490: every miss counts, whatever was asked for: a member cannot tell a lost fragment from one it never had. */
+    __atomic_add_fetch(&s->put_lost_finds, 1, __ATOMIC_ACQ_REL);
     return failed;
 }
 

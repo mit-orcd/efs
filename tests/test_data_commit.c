@@ -35,6 +35,7 @@ static int commits[NN], fail_io[NN], fail_net[NN], die_in_commit[NN];
 static int hold[NN];          /* reply withheld while set */
 static int down[NN];          /* in cooldown and not listening */
 static uint64_t epochs[NN];
+static uint32_t finds[NN];    /* K490: copies the node says it has found lost (the reply's reserved word) */
 static uint64_t reply_at[NN], commit_deadlines[NN], mark_at;
 static int expire_commit[NN];
 static struct efs_data_commit_history hist[NN][EFS_DATA_COMMIT_RING + 1]; /* a restarted node's barrier history (K110) */
@@ -128,6 +129,7 @@ int efs_conn_recv_msg(struct efs_conn *c, uint8_t *type, void **p, uint32_t *n)
     struct efs_msg_data_commit_reply *r = calloc(1, sizeof(*r) + nh * sizeof(hist[id][0]));
     r->rc = __atomic_load_n(&fail_io[id], __ATOMIC_ACQUIRE) ? EFS_ERR_IO : EFS_OK;
     r->roots = 1;
+    r->reserved = finds[id];
     r->boot_epoch = epochs[id];
     r->history = nh;
     memcpy(r + 1, hist[id], nh * sizeof(hist[id][0]));
