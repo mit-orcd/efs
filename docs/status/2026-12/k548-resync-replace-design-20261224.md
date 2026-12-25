@@ -270,8 +270,9 @@ Why the call did not wait: `overlay_one_delta_ex` asks each holder once, probes 
 a refused connect is a verdict at once, and only a member that is connected and silent is waited for
 ([K449](../k/K449.md)). D64 (wait on progress) is a rule for writes and `close()`. `src/client/read.c`,
 `src/client/node_cache.c` and `src/common/rpc.c` are the same at devel `8bf5a1cf3fb3` (not run there). The call table
-files it under "member 3 stopped"; it falls where two members were out. Two members out is a documented limit (`EIO` or
-timeouts).
+files it under "member 3 stopped"; it falls where two members were out. My reading: it is within the documented limit of
+two members out (`EIO` or timeouts); the ruling is the tech lead's. The arm counts failed calls and does not assert
+none, so this does not turn it red.
 
 `gc-health removed=200` on all three members in the longer arms is the packer: the 200 small files reach its 60 s age
 (`packer: ... backlog=200`), are packed, and their standalone fragments are removed.
@@ -295,17 +296,24 @@ that halt. These lines now name it (`src/server/raft_host.c`):
 
 | Line | Advice | Shown by a run |
 |---|---|---|
-| `INCOMPATIBLE ... unreadable block` | stop the member, `efsd --rebuild-kv STORAGE` | line and, in the mounted cell, rebuild |
-| membership record unreadable; `refusing to start` | `efsd --rebuild-kv STORAGE`; for a newer encoding: run the cluster's build | line and rebuild; the newer-encoding branch not run |
-| membership diverges, or does not hold this node; `refusing to start` | the rebuild only if this store's KV record is the wrong one | not run, by reading |
-| `kv_lsm_open ... failed; refusing to start` (new words) | the rebuild if the KV store is damaged | line and rebuild |
+| `INCOMPATIBLE ... unreadable block` | stop the member, `efsd --rebuild-kv STORAGE` | line: unit; rebuild out of this halt: the mounted cell, with the old line |
+| membership record unreadable; `refusing to start` | `efsd --rebuild-kv STORAGE`; for a newer encoding: run the cluster's build | line and rebuild: unit; the newer-encoding branch not run |
+| `kv_lsm_open ... failed; refusing to start` (new words) | the rebuild if the KV store is damaged | line and rebuild: unit |
+
+The mounted proof of the new lines is NOTRUN: no run on the mount hosts during the 1.0.1 final run.
+
+Left as they were, **for a ruling**: the two identity refusals (membership diverges; membership does not hold this node
+with this token). A rebuilt KV store holds no membership record, so the start skips both checks, and I have not shown
+what then stops a replaced or foreign store from taking part. Also `raft_disk_open ... failed`: the rebuild keeps the
+log, so it is not the way out, and [operations](../../operations/operations.md#a-member-whose-store-is-lost) has no
+repair for a lost store (keep the other members running).
+
+Found by reading, not tested: `raft_log_replay` takes a record with a bad CRC as a torn tail wherever it lies, and cuts
+the log there without a refusal.
 
 Unit: `tests/test_k102_join_bad_block.py` (three loopback efsd, no mount) reads the halt line, damages every data block
 and starts the member (membership refusal), rebuilds, then damages the table footers (open failure) and rebuilds again;
-key digests equal at the three members after each. Red at `75d70a1200` (all three lines), PASS at `5bdeb0bf3c` (15 s),
+key digests equal at the three members after each. Red at `75d70a1200` (all three lines), PASS at `@@HEAD@@`,
 with the `row` control, `test_apply_unsupported.py` and `test_txn_apply_exact.py`. Run: build
 `make FUSE_ROOTS=$HOME/efs/libfuse all tests/faults/efsd`, then `python3 tests/test_k102_join_bad_block.py` with
 `EFS_STORE_ROOT` on the data volume. Raw output: `/data1/06/k548h-022205` on fcstor012.
-
-Not covered: a damaged Raft log (`raft_disk_open ... failed`). The rebuild keeps the log, so it is not the way out, and
-I found no command that is.

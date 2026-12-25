@@ -11415,8 +11415,7 @@ static int host_membership_reconcile(struct efs_raft_host *h)
             if (!efs_membership_extends(&m, &h->members)) {
                 efs_telemetry_log(0, "raft-host: committed membership on anchor %u (%u members, "
                         "cluster %016llx) diverges from the member store's (%u members, "
-                        "cluster %016llx); refusing to start. If this store's KV record is the wrong one, run "
-                        "efsd --rebuild-kv STORAGE\n", anchors[i], m.count,
+                        "cluster %016llx); refusing to start\n", anchors[i], m.count,
                         (unsigned long long)m.cluster, h->members.count,
                         (unsigned long long)h->members.cluster);
                 return EFS_ERR_FENCED;
@@ -11426,8 +11425,7 @@ static int host_membership_reconcile(struct efs_raft_host *h)
         if (!self || self->port != h->s->port || strcmp(self->addr, h->s->addr) ||
             self->token != h->s->mstore.token) {
             efs_telemetry_log(0, "raft-host: committed membership does not hold node %u at %s:%u with "
-                    "this store (token %016llx); refusing to start. If this store's KV record is the wrong one, "
-                    "run efsd --rebuild-kv STORAGE\n", h->s->id, h->s->addr,
+                    "this store (token %016llx); refusing to start\n", h->s->id, h->s->addr,
                     h->s->port, (unsigned long long)h->s->mstore.token);
             return EFS_ERR_FENCED;
         }
