@@ -8,7 +8,10 @@
  * healthy_apply() for host_apply's scope; start() for attach_replica; a log_floor above the peer for 512 MiB of log
  * written since (EFS_RAFT_SNAP_BYTES).
  *
- * ./test_wal_failed_three          both arms (the failed member a follower, then the leader) inside the log window
+ * ./test_wal_failed_three          the failed member a follower, then the leader, inside the log window; then the
+ *                                  start side: a cut on a no-op entry restarts and serves, a member restarted after an
+ *                                  installed image serves, and a store whose cursor is below its log's snapshot point
+ *                                  (applied.N left at it) does not serve until an image has repaired it
  * ./test_wal_failed_three image    the failed follower is left below the floor: images must not come every heartbeat */
 #include "../src/server/raft_host.c"
 #include "efs/kv_lsm.h"
@@ -175,23 +178,29 @@ static void stop(int i)
 static struct efs_raft *R(int i) { return m[i].h->g[0].r; }
 static int halted(int i) { return m[i].h->g[0].incompatible; }
 
-static void tick(void)
+static void tick_without(int gone) /* gone: a stopped member, -1 none */
 {
     for (int i = 0; i < 3; i++)
-        (void)efs_raft_tick(R(i));
+        if (i != gone)
+            (void)efs_raft_tick(R(i));
     for (unsigned end = qtail; qhead != end; qhead++) {
         struct efs_raft_msg *c = &q[qhead % QSIZE];
-        (void)efs_raft_recv(R(c->to), c);
+        if (c->to != gone)
+            (void)efs_raft_recv(R(c->to), c);
         for (uint32_t i = 0; i < c->nentries; i++)
             free((void *)c->entries[i].cmd);
     }
     for (int i = 0; i < 3; i++) {
+        if (i == gone)
+            continue;
         host_halt_marked_groups(m[i].h);
         host_snap_import_pump(m[i].h);
         host_snap_export_pass(m[i].h);
         host_snap_import_pass(m[i].h);
     }
 }
+
+static void tick(void) { tick_without(-1); }
 
 static int leader(void)
 {
@@ -210,18 +219,17 @@ static int elect(void)
 }
 
 static uint32_t next_row;
-static int propose(void)
+static int propose_to(int l)
 {
     uint8_t cmd[4];
     uint64_t ix;
-    int l = leader();
-    if (l < 0)
-        return 0;
     uint32_t v = ++next_row;
     memcpy(cmd, &v, 4);
     cmd[0] |= 0x80; /* never a configuration command's first byte */
     return efs_raft_propose(R(l), cmd, 4, &ix) == EFS_OK;
 }
+
+static int propose(void) { return leader() >= 0 && propose_to(leader()); }
 
 static void beats(unsigned n)
 {
@@ -243,6 +251,140 @@ static void counted(const char *what, unsigned window)
            (unsigned long long)sent_n[EFS_RAFT_MSG_SNAP_REQ],
            (unsigned long long)sent_bytes[EFS_RAFT_MSG_SNAP_REQ]);
     watch = -1;
+}
+
+static int dirty(int i) { return __atomic_load_n(&m[i].h->g[0].import_dirty, __ATOMIC_ACQUIRE); }
+
+static uint64_t kv_cursor(int i)
+{
+    uint8_t key[7], value[16], got[16];
+    uint32_t len = sizeof(got);
+    host_kv_cursor(EFS_RAFT_GROUP_SHARD, 0, key, value);
+    return efs_kv_get(m[i].h->kv, key, sizeof(key), got, &len) == EFS_OK && len == 16 ? rd64be(got) : 0;
+}
+
+static int has_row(int i, uint32_t v)
+{
+    uint8_t cmd[4], got[4];
+    uint32_t len = sizeof(got);
+    memcpy(cmd, &v, 4);
+    cmd[0] |= 0x80;
+    return efs_kv_get(m[i].h->kv, cmd, 4, got, &len) == EFS_OK;
+}
+
+static int cluster_start(void)
+{
+    efs_test_path(base, sizeof(base), "efs-wal3-XXXXXX");
+    MUST(efs_test_mkdtemp(base));
+    qhead = qtail = 0;
+    floor_at = 0;
+    for (int i = 0; i < 3; i++) {
+        m[i].boot = 0;
+        start(i);
+    }
+    return elect();
+}
+
+static void cluster_stop(void)
+{
+    for (int i = 0; i < 3; i++)
+        stop(i);
+    for (unsigned end = qtail; qhead != end; qhead++)
+        for (uint32_t i = 0; i < q[qhead % QSIZE].nentries; i++)
+            free((void *)q[qhead % QSIZE].entries[i].cmd);
+}
+
+static void verdict(const char *name, int bad)
+{
+    cluster_stop();
+    if (bad) {
+        printf("FAIL %s (files under %s)\n", name, base);
+        exit(1);
+    }
+}
+
+/* a cut whose last applied entry is the election's no-op: the apply writes no cursor for it */
+static void noop_arm(void)
+{
+    int l = cluster_start(), f = (l + 1) % 3;
+    beats(5);
+    MUST(efs_raft_snapshot(R(f)) == EFS_OK);
+    uint64_t snap = efs_raft_snap_index(R(f));
+    MUST(snap > 0);
+    stop(f);
+    start(f);
+    printf("noop: cut at %llu, restarted: cursor %llu, refused %d\n", (unsigned long long)snap,
+           (unsigned long long)kv_cursor(f), dirty(f));
+    verdict("noop", dirty(f) || kv_cursor(f) < snap);
+}
+
+/* a member that was away, got an image, and restarts again */
+static void install_arm(void)
+{
+    int l = cluster_start(), f = (l + 1) % 3, bad = 0;
+    stop(f);
+    for (int i = 0; i < 20; i++) {
+        MUST(propose_to(l));
+        for (unsigned t = 0; t < HB; t++)
+            tick_without(f);
+    }
+    MUST(efs_raft_snapshot(R(l)) == EFS_OK);
+    floor_at = efs_raft_snap_index(R(l)) + 1;
+    start(f);
+    for (int n = 0; n < 400 * (int)HB && efs_raft_applied(R(f)) < efs_raft_applied(R(l)); n++)
+        tick();
+    beats(5);
+    uint64_t snap = efs_raft_snap_index(R(f));
+    MUST(snap > 0 && !dirty(f));
+    stop(f);
+    start(f);
+    printf("install: image at %llu installed, restarted: cursor %llu, refused %d\n", (unsigned long long)snap,
+           (unsigned long long)kv_cursor(f), dirty(f));
+    bad = dirty(f) || kv_cursor(f) < snap;
+    verdict("install", bad);
+}
+
+static void behind_arm(void)
+{
+    int l = cluster_start(), f = (l + 1) % 3, bad = 0;
+    for (int i = 0; i < 20; i++) {
+        MUST(propose());
+        beats(1);
+    }
+    beats(5);
+    uint32_t last = next_row;
+    MUST(has_row(f, last) && efs_raft_snapshot(R(f)) == EFS_OK);
+    uint64_t snap = efs_raft_snap_index(R(f));
+    /* the store as a loss would leave it: the rows' last one and the cursor gone, applied.N still at the record */
+    uint8_t cmd[4], key[7], value[16];
+    memcpy(cmd, &last, 4);
+    cmd[0] |= 0x80;
+    MUST(efs_kv_del(m[f].h->kv, cmd, 4) == EFS_OK);
+    host_kv_cursor(EFS_RAFT_GROUP_SHARD, 0, key, value);
+    MUST(efs_kv_put(m[f].h->kv, key, sizeof(key), value, sizeof(value)) == EFS_OK);
+    MUST(efs_kv_lsm_sync_now(m[f].h->kv) == EFS_OK);
+    char path[EFS_MAX_PATH];
+    uint8_t be[8];
+    applied_path(m[f].h, EFS_RAFT_GROUP_SHARD, path, sizeof(path));
+    wr64be(be, snap);
+    int fd = open(path, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+    MUST(fd >= 0 && write(fd, be, sizeof(be)) == sizeof(be) && close(fd) == 0);
+    stop(f);
+    start(f);
+    int refused = dirty(f);
+    printf("behind: record at %llu, cursor 0, restarted: refused %d\n", (unsigned long long)snap, refused);
+    bad = !refused;
+    /* an image repairs it: the leader has one at or above the member's record */
+    for (int i = 0; i < 10; i++) {
+        MUST(propose());
+        beats(1);
+    }
+    for (int n = 0; n < 400 * (int)HB && (dirty(f) || !has_row(f, last)); n++)
+        tick();
+    printf("behind: after the leader's image: refused %d, the lost row %d, cursor %llu\n", dirty(f), has_row(f, last),
+           (unsigned long long)kv_cursor(f));
+    bad |= dirty(f) || !has_row(f, last);
+    verdict("behind", bad);
 }
 
 #define W 200u /* heartbeats in a window: 10 s on the host */
@@ -346,6 +488,9 @@ int main(int argc, char **argv)
     else {
         arm("follower", 0, 0);
         arm("leader", 1, 0);
+        noop_arm();
+        install_arm();
+        behind_arm();
     }
     puts("PASS a member with a failed KV WAL: the others go on, and it catches up after a restart");
     return 0;
