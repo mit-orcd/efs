@@ -63,6 +63,7 @@ CELLS=(
     "stride-12h stridekib 1 1600" "slow21 sparse 1 21"
     "seq-r1-1m seq 1 1048576" "seq-r8-1m seq 8 1048576" "seq-r16-1m seq 16 1048576" "seq-r32-1m seq 32 1048576"
     "seq-r16-1m-8g seq 16 1048576 8192" "reread-64m seq 1 1048576 64"
+    "shuf-r1-128k shuffle 1 131072"
 )
 cell() { # round tree-name tree name mode readers arg span-MiB
     local g0 d0 c0 g1 d1 c1 out
@@ -94,10 +95,12 @@ print(json.dumps(j))' $(for i in $(seq $n); do echo $W/cells-$i.json; done))
         FUSE_PID=${fpids[i]}; unmnt
     done
     MNT=$base
-    # count_map.py trees only: each mount's exit line, summed; absent without the patch
+    # count_map.py and waits_patch.py trees only: each mount's exit line, summed; absent without the patch
     out=$(python3 -c 'import json,re,sys
 j=json.loads(sys.argv[1]); m=[x for f in sys.argv[2:] for x in re.findall(r"efs: map (\d+) (\d+)$",open(f).read(),re.M)]
 if m: j.update(map_drops=sum(int(a) for a,b in m),read_map_pulls=sum(int(b) for a,b in m))
+w=[x for f in sys.argv[2:] for x in re.findall(r"efs: waits (\d+) (\d+)$",open(f).read(),re.M)]
+if w: j.update(waits_fetched=sum(int(a) for a,b in w),waits_blocked=sum(int(b) for a,b in w))
 print(json.dumps(j))' "$out" $(for i in $(seq ${MOUNTS:-1}); do [ ${MOUNTS:-1} = 1 ] && echo $W/fuse-${MNT##*/}.log || echo $W/fuse-${MNT##*/}-$i.log; done))
     python3 -c '
 import json,sys
@@ -116,7 +119,7 @@ fi
 n=${#CELLS[@]}
 for r in $(seq "${FIRST:-0}" "$ROUNDS"); do
     for i in $(seq 0 $((n - 1))); do
-        read -r name mode readers arg span <<<"${CELLS[$(((i + r * 6) % n))]}"
+        read -r name mode readers arg span <<<"${CELLS[$(((i + r * (n > 6 ? 6 : 1)) % n))]}"
         for k in $(seq 0 $((${#TREES[@]} - 1))); do
             t=${TREES[$(((k + r) % ${#TREES[@]}))]}
             cell "$r" "${t%%=*}" "${t#*=}" "$name" "$mode" "$readers" "$arg" "$span"

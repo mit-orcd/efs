@@ -2,6 +2,7 @@
  * Usage: cells MODE FILE SPAN SECONDS [READERS [BLOCK|K]]
  * seq     READERS threads, each its own descriptor and lane of SPAN/READERS, pread() BLOCK in order, wrapping
  * abandon READERS threads: 8 preads of 128 KiB in order (1 MiB), then the next place 5 MiB on, in its lane
+ * shuffle one reader, BLOCK preads in order, each window of 8 of them in a random order (a fixed seed)
  * stride  one reader, 128 KiB every K-th chunk; each pass starts one chunk later than the one before
  * stride2 one thread, one descriptor, two such strided readers in turn, each in its half of SPAN
  * stridekib one reader, 128 KiB every K KiB (a step that is not a whole number of chunks)
@@ -66,6 +67,8 @@ static void *run(void *arg)
     struct worker *w = arg;
     uint64_t lane = span / readers, base = lane * w->n, pos = 0, pass = 0, at[17] = {0};
     unsigned seed = 401 + w->n;
+    unsigned perm[8] = {0};
+    uint64_t shuffled = 0;
     char *buf = NULL;
     int fd = open(path, O_RDONLY);
     if (!strcmp(mode, "rand1m"))
@@ -82,6 +85,17 @@ static void *run(void *arg)
             len = block;
             off = base + pos;
             pos = (pos + len) % (lane / len * len);
+        } else if (!strcmp(mode, "shuffle")) {
+            len = block;
+            unsigned k = shuffled++ % 8;
+            for (unsigned i = 0; !k && i < 8; i++) { /* inside-out Fisher-Yates */
+                unsigned j = (unsigned)rand_r(&seed) % (i + 1);
+                perm[i] = perm[j];
+                perm[j] = i;
+            }
+            off = base + pos + perm[k] * len;
+            if (k == 7)
+                pos = (pos + 8 * len) % (lane / (8 * len) * (8 * len));
         } else if (!strcmp(mode, "abandon")) {
             off = base + pos;
             pos += CHUNK;
@@ -166,7 +180,7 @@ int main(int argc, char **argv)
         readers = atoi(argv[5]);
     if (argc > 6)
         block = stride = strtoull(argv[6], NULL, 0);
-    if (strcmp(mode, "seq"))
+    if (strcmp(mode, "seq") && strcmp(mode, "shuffle"))
         block = CHUNK;
     if (readers < 1 || readers > 64 || (!strcmp(mode, "streams") && (stride < 1 || stride > 17)))
         return 2;
