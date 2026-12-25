@@ -322,6 +322,7 @@ test-report-pressure:
 	python3 tests/test_k538_unnoted_reply.py unnoted
 	python3 tests/test_k538_unnoted_reply.py noted
 	python3 tests/test_k538_unnoted_reply.py silent
+	python3 tests/test_k538_unnoted_reply.py redial
 	python3 tests/test_node_waiter_cut.py halted
 	python3 tests/test_node_waiter_cut.py slow
 	python3 tests/test_node_waiter_cut.py two

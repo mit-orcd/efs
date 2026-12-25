@@ -5,16 +5,18 @@ Production efs_client_conn_await_reply / node_exchange (src/client/node_cache.c)
 (src/client/inode_rpc.c, the session command reply) on a real loopback listener. One request is never answered; every
 500 ms a session command on a second held connection is answered. Stubbed: the declaration (unanswered until its
 deadline), the connection object, send and recv. Operation deadline 12 s: one probe verdict falls inside it.
-Usage: test_k538_unnoted_reply.py unnoted|noted|silent
+Usage: test_k538_unnoted_reply.py unnoted|noted|silent|redial
  unnoted  the answers go through rpc_mkfs_exchange and the connection's release, as session_command_reply() does:
           the shape of every await-recv-release caller. Asserts the member is not marked down.
+ redial   a wait that ends at its deadline flags the slot, the caller drops the conn, the slot is dialled again and
+          released without a wait: nothing is noted (the dial clears the flag).
  noted    control: the same, each answer also noted as the inode paths do. Not marked down.
  silent   control: no answers at all. Marked down."""
 from pathlib import Path
 import os, shlex, subprocess, sys, tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent)); from sanitize_env import cflags, wrap
 from harness_build import build_harness
-case = sys.argv[1]; assert case in ('unnoted', 'noted', 'silent'), case
+case = sys.argv[1]; assert case in ('unnoted', 'noted', 'silent', 'redial'), case
 if not sys.platform.startswith('linux'):
     print('NOTRUN: needs Linux (pthread_condattr_setclock)'); sys.exit(0)
 root = Path(__file__).resolve().parents[1]
@@ -65,7 +67,8 @@ int efs_set_send_timeout(int fd,int ms){(void)fd;(void)ms;return 0;}
 struct efs_conn *efs_conn_wrap_tcp(int fd,int server){(void)server;struct efs_conn *c=calloc(1,sizeof *c);c->fd=fd;return c;}
 void efs_conn_destroy(struct efs_conn *c){close(c->fd);free(c);}
 /* the member never answers a declaration: it ends at the exchange's deadline */
-int efs_conn_declare(struct efs_conn *c){struct pollfd p={.fd=c->fd,.events=POLLIN};while(efs_net_remaining_ms(INT_MAX))poll(&p,1,efs_net_remaining_ms(100));return EFS_ERR_NET;}
+static int answers;
+int efs_conn_declare(struct efs_conn *c){if(answers)return EFS_OK;struct pollfd p={.fd=c->fd,.events=POLLIN};while(efs_net_remaining_ms(INT_MAX))poll(&p,1,efs_net_remaining_ms(100));return EFS_ERR_NET;}
 int efs_conn_peer_closed(const struct efs_conn *c){(void)c;return 0;}
 void efs_conn_bind_gen(struct efs_conn *c,uint64_t *slot){(void)c;(void)slot;}
 void efs_conn_note_ok(struct efs_conn *c){(void)c;}
@@ -112,6 +115,10 @@ int main(int argc,char **argv){
  int sp[2];assert(!socketpair(AF_UNIX,SOCK_STREAM,0,sp)&&write(sp[1],"r",1)==1); /* a reply is always queued here */
  struct efs_conn *c=efs_conn_wrap_tcp(fd,0);second=efs_conn_wrap_tcp(sp[0],0);
  g_client.conn[0][0]=c;g_client.conn_busy[0][0]=1;g_client.conn[0][1]=second;g_client.conn_busy[0][1]=1;
+ if(!strcmp(argv[1],"redial")){efs_client_rpc_set_deadline_ms((uint64_t)monotonic_ms()+500);efs_client_conn_await_reply(3,c);
+  assert(g_client.conn_awaited[0][0]);efs_client_conn_drop_one(3,c);efs_client_rpc_set_deadline_ms(0);answers=1;
+  struct efs_conn *again=efs_client_conn_get(3);assert(again&&again==g_client.conn[0][0]);efs_client_conn_release(3,again);
+  printf("redial: noted at %lld\n",(long long)g_client.node_reply_ms[0]);assert(!g_client.node_reply_ms[0]);return 0;}
  pthread_t t;t0=monotonic_ms();if(!silent)assert(!pthread_create(&t,NULL,others,NULL));
  efs_client_rpc_set_deadline_ms((uint64_t)t0+12000);
  efs_client_conn_await_reply(3,c);

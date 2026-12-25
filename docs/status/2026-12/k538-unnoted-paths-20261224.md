@@ -27,7 +27,13 @@ ends in a drop, which notes nothing.
 without the await, so the release has nothing to note. Each notes on its own line. **No unit arm drives these two.**
 
 The release notes what `efs_client_node_note_reply` notes (a time stamp), not what `efs_client_node_note_ok` does:
-it does not clear `mute`, the fail streak or a down mark. Whether it should is open.
+it does not clear `mute`, the fail streak or a down mark. Left so (tech lead): the time stamp answers the one question
+the verdict asks, and clearing `mute` on every reply would move verdicts in cases nobody has tested.
+
+The await also flags the slot when it ends by deadline or end of file. Every caller of an await (namespace shard,
+getattr, readdir, both writer views, publication, chunk query, dual exchange, query snapshot, data commit, and the
+callers of `rpc_mkfs_exchange`) **drops** the conn when the receive fails and releases only after a successful one, so
+none notes a silent member. A drop leaves the flag; the slot's next dial clears it (arm `redial`).
 
 One unit arm covers the awaited ones: they have the same await, receive, release shape (checked by listing each
 function's release). The arm drives `rpc_mkfs_exchange` and the release.
