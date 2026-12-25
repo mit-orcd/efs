@@ -173,7 +173,8 @@ int main(int argc,char **argv){
         create[0]=(uint8_t)tags[t];
         for(unsigned f=0;f<sizeof(failures)/sizeof(failures[0]);f++) {
             verdict=failures[f];
-            assert(host_apply(&g0,at,3,create,40)==verdict);
+            /* EIO the store did not mark reaches raft as the rows verdict; the entry is not applied either way. */
+            assert(host_apply(&g0,at,3,create,40)==(verdict==EFS_ERR_IO?EFS_RAFT_APPLY_ROWS:verdict));
             assert(!row(kv,at) && cursor_at(kv,0,at-1) && !g0.incompatible);
             efs_kv_lsm_close(kv);kv=efs_kv_lsm_open(argv[1],&cfg);assert(kv);
             h.kv=kv;

@@ -91,14 +91,14 @@ python3 tests/test_k329_stat.py lag
 python3 tests/test_k329_stat.py busy
 python3 tests/test_k329_stat.py signal
 python3 tests/test_k329_stat.py silent
-d=$(mktemp -d "$TMPDIR/faults-XXXXXX") && cp -a . "$d" && cd "$d" && make -s clean && make -j16 EFS_FAULTS=1 all > build.log 2>&1 && python3 tests/test_k384c_report_race.py
+cd "$F" && python3 tests/test_k384c_report_race.py
 python3 tests/test_k397_fsync_budget.py sixfsync
 python3 tests/test_k414_boot_bound.py
 python3 tests/test_k414_held_status.py
 python3 tests/test_r6_k383_mounted_restart.py --members 4
 python3 tests/test_r6_k383_mounted_restart.py --members 6
-python3 tests/test_k249_slot_put_mounted.py --work "$(mktemp -d "$TMPDIR/efs-K249-XXXXXX")" --out "$(mktemp -d "$TMPDIR/k249-out-XXXXXX")"
-python3 tests/test_u1_flush_direct_mounted.py --work "$(mktemp -d "$TMPDIR/efs-U1-XXXXXX")" --out "$(mktemp -d "$TMPDIR/u1-out-XXXXXX")"
+cd "$F" && python3 tests/test_k249_slot_put_mounted.py --work "$(mktemp -u -d "$TMPDIR/efs-K249-XXXXXX")" --out "$(mktemp -u -d "$TMPDIR/k249-out-XXXXXX")"
+cd "$F" && python3 tests/test_u1_flush_direct_mounted.py --work "$(mktemp -u -d "$TMPDIR/efs-U1-XXXXXX")" --out "$(mktemp -u -d "$TMPDIR/u1-out-XXXXXX")"
 CMDS
 }
 case "${1:-}" in
@@ -118,11 +118,15 @@ bins=$(make -s --eval='mounted-bins: ; @echo $(TEST_SPECIAL_BINS)' mounted-bins)
 [ -n "$bins" ] || { echo "no TEST_SPECIAL_BINS" >&2; exit 1; }
 make -j16 all $bins > "$TMPDIR/mounted-build.log" 2>&1 || { echo "build failed: $TMPDIR/mounted-build.log" >&2; exit 1; }
 out=$(mktemp -d "$TMPDIR/mounted-XXXXXX"); n=0; bad=0
+# Entries that need the fault hooks in efs-fuse itself run from a second build of this tree. MOUNTED_ONLY=regex picks.
+export F="$out/faults-tree"
+mkdir "$F" && cp -a . "$F" && make -C "$F" -s clean && make -C "$F" -j16 EFS_FAULTS=1 all > "$out/faults-build.log" 2>&1 \
+    || { echo "fault build failed: $out/faults-build.log" >&2; exit 1; }
 while IFS= read -r cmd; do
     n=$((n + 1))
     timeout 900 bash -c "$cmd" > "$out/$n.log" 2>&1 < /dev/null; rc=$?
     echo "$rc $cmd"
     [ $rc = 0 ] || { bad=$((bad + 1)); grep -E 'FAIL|Error|NOTRUN' "$out/$n.log" | tail -2 | cut -c1-200; }
-done < <(cmds)
+done < <(cmds | grep -E "${MOUNTED_ONLY:-.}")
 echo "ran $n nonzero $bad, logs $out"
 [ $bad = 0 ]
