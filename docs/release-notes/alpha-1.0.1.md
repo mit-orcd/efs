@@ -219,7 +219,7 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
 - **A server can refuse to start after a power loss** ([K567](../status/k/K567.md), test that puts the files back as a power loss would
   leave them; 1.0 has it too). *When:* a server loses power, or its operating system crashes. *You see:*
   `raft-host: attach failed`. With three servers, the other two keep serving. With four or more, two can refuse at once, and the
-  cluster then stays down; how likely that is has not been measured. *Do:* do not delete or move files in the server's store to make
+  cluster can then stop serving; how likely that is has not been measured. *Do:* do not delete or move files in the server's store to make
   it start: it can then report existing files as missing. If only one server refuses, leave it stopped; the others do not need it.
   A way to bring it back is planned for 1.0.2.
 - **Connection limit: 4,096 per server; it cannot be changed** ([K480](../status/k/K480.md), [K502](../status/k/K502.md)). *When:*

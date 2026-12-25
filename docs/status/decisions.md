@@ -29,6 +29,12 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D218 (Dec 25, 2026): the repair of the client that never ends joins 1.0.1; the refused start after a power loss is a known limit
+
+The user: "K566: yes, repair in 1.0.1. K567: known limit in 1.0.1, repair in 1.0.2." The repair of [K566](k/K566.md) (an `efs-fuse` process that
+stays after its unmount) moves the tested head, so every part of the final gate run is run again. [K567](k/K567.md) (a server refuses to
+start because its metadata store is ahead of its own log) stands in 1.0.1's known limits.
+
 ## D217 (Dec 25, 2026): the power-loss repair joins 1.0.1; its rarer second case is 1.0.2 work
 
 Asked whether the power-loss repair may go into 1.0.1 with the rarer second case left for 1.0.2, the user: "Yes, into 1.0.1". The
