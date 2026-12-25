@@ -107,6 +107,22 @@ SNAP record, one line. A second arm adds a refused freeze to the failing sync: i
 return code is what stops the cut. Elsewhere the freeze also fails on the failed WAL (observed with the mutant below,
 not traced to its line).
 
+**After a failed cut (by source, not run).** The pump drops the error, `(void)host_maybe_snapshot(h, i)`
+(`raft_host.c:10672`), and asks again on every later pass while the window is full. Each time the sync fails, so there is
+no cut until the process restarts: the KV WAL's failure is sticky (`kv_wal.c:243`, `io_failed`), and every later append
+is refused (263), so this member's apply stops too (`apply_committed` leaves `last_applied` where it is,
+`raft.c:682-689`).
+- **The Raft log grows, but to a bound.** At `applied + max_unapplied` entries (memory budget / 256, `raft.c:3114`) a
+  follower answers busy and appends nothing (`raft.c:1933`), and a leader refuses proposals (3133, 3181).
+- **What ends leadership:** a leader whose committed, unapplied backlog stays at three quarters of that bound for
+  4 election ticks steps down, "low capacity" (`raft.c:1470`, 2708), and it then does not campaign (`capacity_hold`,
+  1478). Below that backlog, on a quiet group, **nothing here ends its leadership**: it keeps sending heartbeats while
+  it applies nothing. Losing a quorum or a higher term would, as for any leader.
+- **What ends the member:** nothing found. The raft log is a separate file and its store is not fenced by a KV failure;
+  no exit on a failed KV WAL was found in `src/server`. It logs the line above once and
+  `raft-host: kv wal fsync failed at pump release` (10729) when a release fails. What a client sees there: not traced.
+This is what a failed KV WAL does with or without the repair; the repair adds only that no cut is made.
+
 **(e) The unit** (`tests/test_snap_cut_unsynced.c`, five arms and the control; its header names what each stand-in
 replaces). **Modelled:** the
 pump's order is called by hand; the flusher's barriers are held during the window; `attach_group`'s restore lines are
@@ -159,7 +175,7 @@ else one more round (up to two `fdatasync`s). Neither barrier takes `h->mu` and 
 
 **1.0.2, not here:** a start whose KV cursor lies below `snap_idx` should refuse to serve and ask for an image, instead
 of the silent raise. That needs the import to write its cursor, durably, before the snapshot record; today it writes
-none, and the refusal alone would stop a healthy member restarted after an install. **A second healthy case:**
+none, and the refusal alone would stop a healthy member restarted after an install. **Constraint for that check, a second healthy case:**
 `apply_committed` calls `r->apply` only for non-config entries with `clen > 0` (`raft.c:682`), so a cut that lands on a
 no-op or config entry leaves the cursor below `snap_idx` too (a cut asked for right after a join can).
 
@@ -176,7 +192,8 @@ Rows without a sha in them ran at `823356de37`. `src/` is the same at `95e047615
 | at `95e0476154` (a fifth arm: the sync fails and the freeze is refused), the mutant that calls `sync_now`, ignores its result and cuts, fcstor004, one run | FAIL: that arm cuts (returns 0, `snap=101`) and 100 of 100 are gone. The other arms keep their rows: with no freeze refusal the failed WAL also fails the freeze, so there only the missing log line shows |
 | `tests/test_k22_snapshot_import.py`, fcstor004, TCP, three daemons and mounts, at `95e0476154` | PASS, 61 s: node 3 installed an image, 834 files byte-exact |
 | the same on `053dd76e95bb`, control | PASS, 59 s. It does not tell the two apart: no power loss in it |
-| the 222 `tests/test_*.py` that read `raft_host.c` and start no daemon | 221 pass; `test_k389_held_slice.py` exits 2 here and on `053dd76e95bb` (it needs the fault-build `libefs.a`) |
+| the same test on the merge, `d21129394c29`, and on `053dd76e95bb`, fcstor003, `/data1/07/k485-k22b/` | PASS, 60 s; PASS, 60 s (834 files byte-exact each) |
+| the 222 `tests/test_*.py` that read `raft_host.c` and start no daemon | 221 pass. `test_k389_held_slice.py`: **NOTRUN**, not a pass: it exits 2 because it needs the fault-build `libefs.a` (`make EFS_FAULTS=1 all`), which these trees did not build |
 | ASan, the 26 entries of its list that read or include `raft_host.c` | PASS 26/26 |
 | TSan, the 15 of its list | PASS 15/15 |
 
@@ -245,7 +262,25 @@ The order to keep: a SNAP record at index N may reach the disk only after the KV
 | restart: `efs_raft_new` reads it (`raft.c:2601`), and `efs_raft_restore_applied` raises `last_applied` to at least it (3351) | no advance: what an earlier cut or install wrote | | the loss shows here, silently |
 | raft log replay and rotation (`raft_log.c:436`, 916) | the SNAP record as written | | |
 | resync (K127): the request sets a flag; its image goes through the two install rows; `host_applied_rewind` lowers the KV cursor and syncs (10334) | advances only through an install; `save_snap` refuses to go back (`raft_disk.c`) | as the install rows | no |
-| membership and retire: `host_cfg`, voter reconcile, retired replica, attach of a hosted group | none, **by exclusion**: the greps below find no write of `snap_idx` outside the rows above; those host paths were not read line by line | | |
+| membership and retire (read path by path, below) | none | | no |
+
+**The membership and retire paths, read** (question: can one create, copy or reset a log or a store so that
+`snap_idx` is ahead of the store's cursor?):
+- `host_cfg` (`raft_host.c:11004-11054`): **no**; it saves the desired set, attaches a replica only for a group that has
+  none (11031) and appends a configuration entry (`efs_raft_change`, 11046).
+- Voter reconcile (`host_voter_reconcile`, 17560): **no**; it only calls `efs_raft_change` (17571).
+- Retired replica (`host_retire_check`, 11069-11087): **no**; it sets a flag, stops campaigning and steps down, and
+  deletes no row and no file.
+- Attach of a hosted group (`attach_replica` 10871-10944, `attach_group` 10946-10980, from start 16518-16520, a learned
+  membership 11166 and `host_cfg`): **no**; it opens the group's existing log (10877), `efs_raft_new` reads its
+  `snap_idx`, and `load_applied` (9607) reads the cursor; it writes neither.
+- Deleting or resetting a group's raft files: **no code does**; the raft store renames a rewrite of the same state over
+  `raft.log` (`raft_log.c:895-1016`, the SNAP record as held) and removes its own temporaries (`raft_disk.c:93`,
+  `raft_log.c:1059`); `efsd` only makes missing directories (`efsd.c:1670-1675`), and start removes only image parts
+  (`host_snap_drop_parts`, 13261). A founding or join cut short is retried only over a meta root with no log and no store
+  (`efsd.c:1249-1270`).
+- **Outside the code:** if `kv/` were removed by hand and `log/` kept, start would make an empty store under an old
+  `snap_idx`.
 
 A crash between an install and `host_applied_rewind` leaves the cursor above a rolled-back KV, but also the import
 mark: `snap_import_settle` removes the mark only after the rewind returned OK, so the restart is dirty and asks for an
