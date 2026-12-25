@@ -97,8 +97,8 @@ python3 tests/test_k414_boot_bound.py
 python3 tests/test_k414_held_status.py
 python3 tests/test_r6_k383_mounted_restart.py --members 4
 python3 tests/test_r6_k383_mounted_restart.py --members 6
-cd "$F" && python3 tests/test_k249_slot_put_mounted.py --work "$(mktemp -u -d "$TMPDIR/efs-K249-XXXXXX")" --out "$(mktemp -u -d "$TMPDIR/k249-out-XXXXXX")"
-cd "$F" && python3 tests/test_u1_flush_direct_mounted.py --work "$(mktemp -u -d "$TMPDIR/efs-U1-XXXXXX")" --out "$(mktemp -u -d "$TMPDIR/u1-out-XXXXXX")"
+cd "$F" && python3 tests/test_k249_slot_put_mounted.py --source-id "${EFS_SOURCE_ID:-git-archive}" --work "$(mktemp -u -d "$TMPDIR/efs-K249-XXXXXX")" --out "$(mktemp -u -d "$TMPDIR/k249-out-XXXXXX")"
+cd "$F" && python3 tests/test_u1_flush_direct_mounted.py --source-id "${EFS_SOURCE_ID:-git-archive}" --work "$(mktemp -u -d "$TMPDIR/efs-U1-XXXXXX")" --out "$(mktemp -u -d "$TMPDIR/u1-out-XXXXXX")"
 CMDS
 }
 case "${1:-}" in
