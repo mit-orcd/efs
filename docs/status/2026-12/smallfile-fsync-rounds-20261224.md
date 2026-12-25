@@ -117,7 +117,8 @@ make attach check for it. Not tested.
 
 ## Changes (numbered as sent first)
 
-Change 1 is worth building alone: nothing above absorbs it. Change 3 has the largest possible gain without a
+Change 1 is worth building alone: nothing above absorbs it. Its price is more than the first
+estimate (grant moved into CREATE's apply, the seal, the attach check, a longer P25 window) for 0.47 of 1.65 ms on T. Change 3 has the largest possible gain without a
 decision; I found no row or page that proposes it.
 
 ### 3. The rights query is waited for before REPORT, not before the ticket
@@ -156,8 +157,9 @@ remove it; a create whose reply is lost must not leave a right no handle knows a
   and fencing the session deletes the lease with its other lease rows (`efs_session_cleanup_select()` takes them by
   owner, whatever their value). With the grant in CREATE's batch it also leaves an exclusive right: another mount's
   `stat()`, `open()` or `unlink()` of that file returns -1 `EIO` after 30 s until the operator fences the mount
-  ([limits page](../../using/alpha-1.0-posix.md), P25). Today that needs a mount to die with the file's right already
-  handed to it; change 1 adds the time between R4 and R5 to that window. Session cleanup does not touch rights rows.
+  ([limits page](../../using/alpha-1.0-posix.md), P25). The completed fence releases it by owner, whatever lease the
+  session holds (D92, `session.c:365`). Today that window needs a mount to die with the right already handed to it;
+  change 1 adds the time between R4 and R5.
 
 - **Touches:** `meta_apply/create.c`, `session.c` and `delegation.c` (`efs_delegation_created`), the abandon seal, the
   CREATE_RETAINED reply in `raft_host.c` and `protocol.h`, `efs_fuse/namespace.c` and `open.c`,
@@ -175,16 +177,22 @@ returned. The fragments are already recorded at PUT acknowledgement (`efs_client
   fsync() only: nothing for D5's create rows. I found no row or plan that has it.
 - **fsync() returning 0 still means both:** the REPORT accepted, and every fragment proven durable or its stripe
   marked degraded. The same messages go to the same members (the Dec 8 ruling on K35/K106 timing is untouched).
-  A degraded mark needs a published object (`data_commit.c:759`), so a proof that finds a member missing waits for
-  the REPORT and runs again; a REPORT that is replayed with new objects is proven again.
+- **As first written here it was unsafe with a member down.** An earlier version said such a proof "waits for the
+  REPORT and runs again". Today's proof does not: when the mark answers NOT_FOUND for an unpublished stripe it calls
+  `stripe_close_for_absence()` (`data_commit.c:759-770`, `:481`), which settles the ticket on the lane group and fences
+  a later publication, here the REPORT in flight. A scratch run of `test_data_commit.c` showed one
+  `efs_client_put_terminal()` call for an unpublished stripe with one member down. **Rule for the change:** the early
+  proof sends COMMIT only; marking and closing wait for the REPORT's answer, and a REPORT replayed with new objects is
+  proven again.
 - **Touches:** a start point after the PUT phase inside the flush, `data_commit.c`, `efs_fuse/write.c`.
 - **Red unit:** slice `fuse_fsync_run` with stubs whose flush holds the REPORT until DATA_COMMIT has been asked
   (today: never). Mutants: return 0 before the REPORT's answer; mark degraded before publication; skip the second
   proof after a replay.
 
 Red unit for change 2, no repair: `tests/test_fsync_commit_beside_report.py` on `claude/k-fsync-commit-red` (not in the
-Makefile). Red on `053dd76e95bb` in its `beside` arm only. With a throwaway repair it passes; skipping the second proof
-turns `replay` red and ignoring the REPORT's answer turns `fail` red. The third mutant, a degraded mark before
-publication, lives in `data_commit.c`; `test_data_commit.c` already asserts it and was not re-run here.
+Makefile). Red on `053dd76e95bb` in its `beside` arm only, which asks for the REPORT and the proof under way together:
+a proof that merely moves before the REPORT stays red. A throwaway overlapping repair passes; with it, skipping the
+second proof turns `replay` red and ignoring the REPORT's answer turns `fail` red. It does **not** pin the member-down
+rule above (no arm with a member down yet). About 4 s on today's tree (two 2 s waits); not run with gcc or Python 3.9.
 
 Smaller, not designed: R2 and R3 are reads in front of the create (0.21 ms of T's 1.65).
