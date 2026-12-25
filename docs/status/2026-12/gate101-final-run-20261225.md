@@ -1,6 +1,6 @@
 # The final 1.0.1 gate run (Dec 25, 2026)
 
-**Verdict: none yet.** Draft written while parts were still running (Dec 25, about 04:26 EST). One part has failed:
+**Verdict: none yet.** Draft written while parts were still running (Dec 25, about 04:27 EST). One part has failed:
 part 1 on fstor007. The release head is `8bf5a1cf3fb3d401c8490465d66623904e9bb9c9`; every `RESULT` here is of a release
 run (`GATE_RELEASE`). Lines, hosts and holds: [the plan](gate101-final-run-plan-20261224.md).
 
@@ -20,7 +20,7 @@ efs4. One row per part and head: a later run of a part is a new row with its own
 | 3 | `8bf5a1cf3fb3` | fcstor005 | 02:21 | 02:52 | `p3/022117` | passed | 178 entries, 177 passed | `tsan_tsd_destructor` NOTRUN, allowed: the toolchain does not show the case |
 | 4 | `8bf5a1cf3fb3` | node9900 | 02:30 | 03:50 | `p4/023019` | passed | 28 gates, 28 passed | one SKIP inside a gate: `mmap_write_read`, `ENODEV` (mmap unsupported) |
 | 5 | `8bf5a1cf3fb3` | node9901 | 01:58 | 03:19 | `p5/015841` | passed | 29 gates, 29 passed | one SKIP inside a gate, the same; `k13-tickets`, `fragment-integrity`, `d5-expiry` run on TCP (no RDMA mode) |
-| 6a | `8bf5a1cf3fb3` | node9900 | 04:24 | | `p6a/042414` | no result | | |
+| 6a | `8bf5a1cf3fb3` | node9900 | 04:24 | 04:26 | `p6a/042414` | passed | `k22-leader-admission` 3 of 3 | none in the count lines |
 | 6b | `8bf5a1cf3fb3` | fcstor006 | 02:27 | 04:12 | `p6b/022707` | passed | `k22-snapshot-import-1gib` 1 of 1 | none in the count lines |
 | 6c | `8bf5a1cf3fb3` | node9900 | | | | no result | | |
 | 6d | `8bf5a1cf3fb3` | node9900 | | | | no result | | |
@@ -50,6 +50,7 @@ RESULT p2 8bf5a1cf3fb3 passed (rc 0, 02:21)
 RESULT p3 8bf5a1cf3fb3 passed allowed: tsan_tsd_destructor NOTRUN (toolchain does not show the case) (rc 0, 02:52)
 RESULT p4 8bf5a1cf3fb3 passed (rc 0, 03:50)
 RESULT p5 8bf5a1cf3fb3 passed (rc 0, 03:19)
+RESULT p6a 8bf5a1cf3fb3 passed (rc 0, 04:26)
 RESULT p6b 8bf5a1cf3fb3 passed (rc 0, 04:12)
 RESULT p7a 8bf5a1cf3fb3 passed (rc 0, 02:25)
 RESULT p7b 8bf5a1cf3fb3 passed (rc 0, 02:03)
