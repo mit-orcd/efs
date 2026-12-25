@@ -9,8 +9,10 @@ logs that the command started it, so what a unit needs is observed, not guessed 
 this tree fails the gate.
 
   PASS    exit 0
-  FAIL    any other exit of a unit that built and started no daemon (timeout included)
-  NOTRUN  named one by one: cannot build (a compile or link failed), starts a daemon, or says NOTRUN itself (exit 77)
+  FAIL    any other exit of a unit that started no daemon (timeout included), and a build that failed: a unit binary
+          that is not there, or a failed last compiler call, whatever the harness then answered
+  NOTRUN  named one by one: a toolchain piece the compiler or linker names as missing (MISSING), starts a daemon, or
+          says NOTRUN itself (exit 77)
 Exit 0 only with no FAIL, the library built, no mount seen and at least one PASS.
 
 Run it from a fresh `git archive` tree with deps/ in place, TMPDIR and EFS_STORE_ROOT on the data volume:
@@ -45,6 +47,9 @@ DAEMONS = ('efsd', 'efs-fuse', 'efs-mgmt', 'tests/faults/efsd', 'tests/nodirect_
 NOT_HERE = {'test_build_libfuse.py': 'checks the build commands, which the shim changes',
             'test_harness_build.py': 'checks the build commands, which the shim changes',
             'test_txn_stack_frames.py': 'a stack frame limit; the flag changes frame sizes'}
+# The only build failures that are the host's and not the tree's, by the compiler's or linker's own words.
+MISSING = (r'cannot find -l(a|t|l|ub)san\b|cannot find lib(a|t|l)san_preinit\.o'
+           r'|fatal error: (valgrind|fuse3?)[A-Za-z0-9_./]*\.h: No such file or directory')
 COMMAND = re.compile(r'^(?:\w+=\S* )*(?:timeout \S+ )?(?:(?:python3|bash) (?:-\S+ )*(?:tests|scripts)/|\./tests/)')
 
 
@@ -59,8 +64,9 @@ def make_shim(directory, flags):
     for name in ('cc', 'gcc', 'clang'):
         real = shutil.which(name)
         if real:
-            script(directory / name, '"%s" "$@" %s\nrc=$?\n'
-                   'echo "CC $rc" >> "${EFS_PI_LOG:-/dev/null}"\nexit $rc\n' % (real, flags))
+            script(directory / name, 'err=$(mktemp) || exit 1\n"%s" "$@" %s 2>"$err"\nrc=$?\ncat "$err" >&2\n'
+                   'why=\nif [ $rc != 0 ]; then why=$(grep -m1 -oE \'%s\' "$err"); fi\nrm -f "$err"\n'
+                   'echo "CC $rc $why" >> "${EFS_PI_LOG:-/dev/null}"\nexit $rc\n' % (real, flags, MISSING))
 
 
 def mounted_here():
@@ -91,8 +97,13 @@ def run_one(index, command, env, out, timeout):
         text = fh.read()
     notes = log.read_text()
     missing = [b for b in re.findall(r'\./(tests/[\w/]+)', command) if not (ROOT / b).exists()]
-    if missing:
-        return 'NOTRUN', 'cannot build ' + ' '.join(missing)
+    if missing:  # built again alone, for the compiler's own words on why
+        said = subprocess.run(['make', '-k', *missing], cwd=ROOT, env=env, capture_output=True, text=True,
+                              errors='replace').stderr
+        piece = re.search(MISSING, said)
+        if piece:
+            return 'NOTRUN', 'missing toolchain: ' + piece.group(0)
+        return 'FAIL', 'cannot build ' + ' '.join(missing)
     if rc == 0 and not re.search(r'^NOTRUN', text, re.M):
         return 'PASS', ''
     started = sorted(set(re.findall(r'^DAEMON (\S+)', notes, re.M)))
@@ -102,10 +113,13 @@ def run_one(index, command, env, out, timeout):
     if said and rc in (0, 77):
         return 'NOTRUN', 'says ' + said[-1][:160]
     # The last compiler call: a harness may first try a link that is meant to fail.
-    if re.findall(r'^CC (\d+)', notes, re.M)[-1:] not in ([], ['0']):
+    final = re.findall(r'^CC (\d+) (.*)$', notes, re.M)[-1:]
+    if final and final[0][0] != '0':
+        if final[0][1]:
+            return 'NOTRUN', 'missing toolchain: ' + final[0][1]
         errors = [l for l in text.splitlines() if re.search(r'error:|undefined reference|cannot find', l)]
         error = next((l for l in errors if 'collect2' not in l), text.strip().rsplit('\n', 1)[-1])
-        return 'NOTRUN', 'cannot build: ' + error[:160]
+        return 'FAIL', 'cannot build: ' + error[:160]
     last = text.strip().splitlines()[-1][:160] if text.strip() else ''
     if rc in (0, 77):
         return 'NOTRUN', last
