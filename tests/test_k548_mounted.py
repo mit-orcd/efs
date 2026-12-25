@@ -8,7 +8,8 @@ running member; removing files then makes it read them. The writer is its own pr
   (no argument)  halt, the command beside the running member, a stop inside the rebuild, rebuild, a second run;
                  then member 3 leads both groups and a fresh mount through it reads every file
   down           the same with member 2 stopped while member 3 is rebuilt and started
-  resync         red-before: plain `efs-mgmt raft-resync`, then a restart; exit 0 only if member 3 is still halted
+  resync         red-before: plain `efs-mgmt raft-resync`, then a restart, must leave member 3 out; then the
+                 rebuild from that state, with the same checks as above
 """
 import hashlib, json, os, re, struct, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -182,9 +183,13 @@ try:
                         or 'refus' in x
                         )[:2500])
         still = not up or not c.alive(3) or 'unreadable KV block' in status(3)
-        print(f'RESYNC + restart: member 3 started={up}, {more} more files removed; still out={still}')
-        print(('PASS' if still else 'FAIL') + ' test_k548_mounted resync')
-        rc = 0 if still else 1
+        print(f'RESYNC + restart: member 3 started={up}, {more} more files removed; still out={still}', flush=True)
+        assert still, 'raft-resync and a restart brought member 3 back: no red-before'
+        phase('rebuild from there: member 3 stopped')
+        c.stop(3)
+        assert rebuild().returncode == 0
+        phase('member 3 started')
+        c.restart(3)
     else:
         r = rebuild()
         assert r.returncode == 1 and 'running efsd' in r.stderr, r.stderr
@@ -213,19 +218,19 @@ try:
             show(3)
             phase('member 2 started')
             c.restart(2)
-        end = time.monotonic() + 180 * k.SLOW
-        while not all(f'import installed group={g} ' in c.last_run(3) for g in (0, 2)):
-            assert time.monotonic() < end, c.last_run(3)[-3000:]
-            c.check_alive()
-            time.sleep(0.2)
-        log = c.last_run(3)
-        for g in (0, 2):
-            led = log.find(f'group={g} became leader')
-            assert led < 0 or log.find(f'import installed group={g} ') < led, f'led group {g} before its image'
-        time.sleep(3)
-        phase('member 3 leads both groups')
-        k.place_leaders(c, 3)
-        time.sleep(10)
+    end = time.monotonic() + 180 * k.SLOW
+    while not all(f'import installed group={g} ' in c.last_run(3) for g in (0, 2)):
+        assert time.monotonic() < end, c.last_run(3)[-3000:]
+        c.check_alive()
+        time.sleep(0.2)
+    log = c.last_run(3)
+    for g in (0, 2):
+        led = log.find(f'group={g} became leader')
+        assert led < 0 or log.find(f'import installed group={g} ') < led, f'led group {g} before its image'
+    time.sleep(3)
+    phase('member 3 leads both groups')
+    k.place_leaders(c, 3)
+    time.sleep(10)
     (work / 'stop').touch()
     writer.wait(timeout=300)
     calls = records()
@@ -243,25 +248,24 @@ try:
     print(f'CALLS total {sum(1 for x in calls if "t" in x)}, files acked (write, fsync, close all good) {len(acked)}, '
           f'wrong reads {len(wrong)}; record {work / "calls.jsonl"}')
     assert not wrong, wrong[:5]
-    if MODE != 'resync':
-        k.assert_replicas_identical(c, nodes=list(ALL), timeout=120)
-        assert 'halted' not in status(3), status(3)
-        k.place_leaders(c, 3)
-        m.close()
-        mounts.remove(m)
-        after = k.Mount(c, 3, 'after')      # fresh: nothing cached, and member 3 leads both groups
-        mounts.append(after)
-        ad = Path(after.path) / 'd'
-        bad = [n for n in acked if (ad / n).read_bytes() != hashlib.sha256(n.encode()).digest() * 2048]
-        bad += [n for n in keep if (ad / n).read_bytes() != body(n)]
-        listed = set(os.listdir(ad))
-        missing = [n for n in acked + keep + old if n not in listed]
-        extra = sorted(n for n in listed if n.startswith('f') and n not in set(old))
-        print(f'READBACK through member 3 (leader {c.leader_placement(1)}, node {c.node_id(3)}): {len(acked)} acked and '
-              f'{len(keep)} kept files with content, {len(old)} empty, {len(bad)} differ, {len(missing)} missing, {len(extra)} removed files listed')
-        assert not bad and not missing and not extra, (bad[:5], missing[:5], extra[:5])
-        print('PASS test_k548_mounted ' + MODE)
-        rc = 0
+    k.assert_replicas_identical(c, nodes=list(ALL), timeout=120)
+    assert 'halted' not in status(3), status(3)
+    k.place_leaders(c, 3)
+    m.close()
+    mounts.remove(m)
+    after = k.Mount(c, 3, 'after')      # fresh: nothing cached, and member 3 leads both groups
+    mounts.append(after)
+    ad = Path(after.path) / 'd'
+    bad = [n for n in acked if (ad / n).read_bytes() != hashlib.sha256(n.encode()).digest() * 2048]
+    bad += [n for n in keep if (ad / n).read_bytes() != body(n)]
+    listed = set(os.listdir(ad))
+    missing = [n for n in acked + keep + old if n not in listed]
+    extra = sorted(n for n in listed if n.startswith('f') and n not in set(old))
+    print(f'READBACK through member 3 (leader {c.leader_placement(1)}, node {c.node_id(3)}): {len(acked)} acked and '
+          f'{len(keep)} kept files with content, {len(old)} empty, {len(bad)} differ, {len(missing)} missing, {len(extra)} removed files listed')
+    assert not bad and not missing and not extra, (bad[:5], missing[:5], extra[:5])
+    print('PASS test_k548_mounted ' + MODE)
+    rc = 0
 finally:
     if writer and writer.poll() is None:
         (work / 'stop').touch()
