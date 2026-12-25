@@ -154,6 +154,8 @@ and that no script has its first run here: the new K566 cell and the export test
 | 2 | `83754554ee21` | fcstor005 | 17:38 | 17:54 | `p2/173751` | passed |  |
 | 7a | `83754554ee21` | fcstor006 | 17:35 | 18:02 | `p7a/173535` | passed | k503-rate 2/2, k503-compact 4/4, k503-memory 2+2 |
 | 7b | `83754554ee21` | fcstor003 | 17:35 | 17:40 | `p7b/173541` | passed | k518-frozen reached 5 of 3-5, k500 2 of 2 |
+| 7c | `83754554ee21` | fcstor003 | 17:40 | 18:04 | `p7c/174059` | passed | 8 of 9 lines; k501-mounted NOTRUN, reached 0 of 10 (the row passes by its units) |
+| 1b | `83754554ee21` | fstor007 | 18:03 | | `p1b/180334` | running | the rerun |
 
 ### The ORCD scratch quota (Dec 25, 11:01)
 
@@ -185,4 +187,8 @@ and tests).
 A red before any test; the reason as the tech lead wrote it before the rerun: `run_fault_gate.py` refuses an existing
 mount directory, and the trial `p1b/133302` of Dec 24 had left the fixed name `/data1/efs/mounts/fgrun` of `p1b.sh`
 (55 empty directories, nothing mounted). It is renamed to `fgrun-b79b11-133302`, with no source change, and 1b runs
-again whole. Whether 1 and 1c repeat is asked of fable: **open**.
+again whole. fable's ruling: only 1b repeats; 1 (`p1/173534`) and 1c (`p1c/175853`) stand.
+
+1b ran twice: p1b/180126 ran zero tests, the gate's script refused a mount directory left by the trial p1b/133302; /data1/efs/mounts/fgrun was renamed to /data1/efs/mounts/fgrun-b79b11-133302, no script and no source changed. The rerun is `p1b/180334` (18:03).
+
+`test_sparse_metadata` was NOTRUN on fstor007 (no free huge page given) and is covered by `p1/173750` on fcstor004, passed 18:02. K249 and K252 are covered by 1b and 7d.
