@@ -136,3 +136,28 @@ FUSE mounts with no process behind them, seen before or during the run; none was
 No node9900 mount is named in part 4's gate logs or in 7f's `log.txt` and `.out` files. Part 4's
 `k14-torn-read` writer logs hold `Transport endpoint is not connected` lines, 20 each in `w-aligned` and `w-straddle`,
 the same count as in the passed trial `8d2136228f2d/p4/131140`.
+
+## H2: the second head, `83754554ee21ec0f123dc0cd7e8381bc00bdc63f`
+
+K566's repair; the tech lead's word is that the whole final run repeats on it, chains and rules as at the first head,
+and that no script has its first run here: the new K566 cell and the export test ran at `cafa0ee6ec56`. The run at
+`8bf5a1cf3fb3` above stays as history, with its two reds (K457 cell e, K566).
+
+| Part | Head | Host | Start | End | Run id | Result | Note |
+|---|---|---|---|---|---|---|---|
+| 7a | `83754554ee21` | fcstor006 | 11:01 | | `p7a/110052` | no result: environment | [quota](#the-orcd-scratch-quota-dec-25-1101) |
+| 7b | `83754554ee21` | fcstor003 | 11:01 | | `p7b/110100` | no result: environment | the same |
+
+### The ORCD scratch quota (Dec 25, 11:01)
+
+The ORCD scratch refused new files (`Disk quota exceeded`). The source trees did not unpack whole, the builds failed, and
+neither run wrote a `result.txt`: these are not results of the head. `log.txt` held 7167 such lines in 7a and 7760 in 7b.
+The first of each:
+
+```
+tar: src/common/packed_reader.c: Cannot open: Disk quota exceeded
+tar: docs/status/2026-10/intel-opid-report-correctness-20261014.md: Cannot open: Disk quota exceeded
+```
+
+Their `LINE` entries read `failed: build`. Both screens had ended by 11:03; no process or mount of these runs was left;
+the run directories are kept. 7c, 7d and 7f were not started.
