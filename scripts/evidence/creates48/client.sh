@@ -62,3 +62,4 @@ probe|stock|wire) # the same four cells in every arm; the driver repeats the pai
     cell uniq1 1 $uniq -i 16 ;;
 esac
 "$TREE/efs-mgmt" status "${M[0]}" >"$OUT/status-$PASS-after.txt"
+[ "$PASS" != wire ] || { fusermount3 -u "$MNT"; wait $fuse || true; } # so the preload flushes its log
