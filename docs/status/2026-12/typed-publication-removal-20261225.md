@@ -10,7 +10,7 @@ Every function below was absent from `efs-fuse`, `efsd`, `efs-mgmt` and `efs-ben
 dcache typed writer and publication calls, the publication, lane writer view, lane bootstrap and writer admission RPCs,
 `writer_state.c` apart from `free`, `owned` and `report`, `publication_writeback.c`, `publication_ack_owner.c`, and their
 prototypes (`client_internal.h`; 42 lines of `include/efs/writer_state.h`). `src/common`, the rest of `include/` and the
-server handlers stay (separate question). The `e->writer` branches in `write.c` stay (second step).
+server handlers stay. The shared code only that client used went in a second commit (below). The `e->writer` branches in `write.c` stay (second step).
 
 Tests deleted: `test_publication_writeback.py`, `test_lane_writer_view_rpc.py`, `test_lane_bootstrap_rpc.py`,
 `test_writer_admission_rpc.py`. Cases cut: the typed blocks of `test_client_memory.py`, three functions of
@@ -61,9 +61,51 @@ commit differs by a docs link, a docstring and one evidence-script line). Trees 
 
 On a mount host: the mounted tests above and the full `asan-check` and `tsan-check`.
 
+## Second commit: the shared code (abc27dea33)
+
+Owner's yes of 2026-12-25 for the `src/common` and `include` code only the typed-publication client used.
+Removed: 505 lines there (`publication_ack.{h,c}`; nine `writer_ranges.h` helpers; three `dirty_ranges.h`
+helpers), 14 files in all, +32 -1025. `test_writer_ranges.c` and `test_dirty_ranges.c` tested only these and are
+gone with their Makefile targets and budget rows. `test_publication_ack.c` keeps the digest, ticket-identity
+and ordered-retirement checks, now through `efs_publication_from_request` and the apply functions.
+
+Proof, per name, `git grep -ow NAME -- src include tests scripts Makefile`: 0 hits for
+`efs_publication_ack_{admit,request,consumed,rejected,next,complete,queue,entry}`, `same_stream`,
+`intent_digest`, `EFS_PUBLICATION_ACK_H`, `efs_writer_ranges_{authority,admit,plan,plan_base}`,
+`efs_writer_plan_{base_valid,materialize,report}`, `efs_writer_buffers_overlap`,
+`efs_writer_publication_bind`, `efs_dirty_ranges_{write,clip,overlay}`.
+
+Kept, with the user that keeps it:
+
+- `efs_writer_state_report` is still called by `write.c` (`e->writer`, the second step), so it stays with what it
+  calls: `efs_writer_publication_complete`, `efs_writer_ranges_ack`, `efs_dirty_ranges_ack`,
+  `efs_writer_plan_valid`, `efs_dirty_ranges_valid` and the structs. Nothing in `src` attaches an `e->writer`.
+- `efs_writer_view_reply_valid`: `src/client/inode_rpc.c`.
+- `efs_lane_writer_view_reply_valid`: `tests/test_lane_writer_host.py` checks the server's reply with it.
+- Publication parsing, digest, retire and the wire messages: the server.
+
+Local checks (Mac, `-O0`, ad-hoc flags): `test_shared_primitives`, `test_bufpool` and `test_publication_ack`
+pass (the last with a stub for `efs_log_timestamps_enabled`); `-fsyntax-only` over `src` and `tests` adds no
+error against the base; nine Python tests of the recipe, budgets and selector give the same results as the base
+(`test_k109_stalled_member_unmount` fails on both); `make docs-check` passes. NOTRUN: the Linux builds, `make test`,
+the sanitizer entries.
+
 ## Later merges
 
 `claude/102-trial-join2` (`585c0fe9ef`): drop its K538 line in `efs_client_rpc_publication` and its 6 lines in
 `test_publication_rpc.py`. `claude/c3-joint` (`64e189470e`): drop its `put_stored_mask` line in
 `efs_dcache_publication_request_ticketed`. `scripts/evidence/k171/handover_units.txt` still names the four deleted tests
 (a dated K171 page replays it).
+
+With the second commit, the `c3-joint` merge also conflicts in two places. Resolution, tried in a scratch merge
+where `test_publication_ack` then passed:
+
+- `Makefile` `COMMON_SRCS`: the first line without `publication_ack.c`, the second line as `c3-joint` has it
+  (with `fragment_layout.c`).
+- `tests/test_publication_ack.c`: not "its 9 lines stay". Keep this branch's `ticket_identity`, set
+  `put_fragment_len=4096` and add `r.put_stored_mask=5;`, then
+  `r.put_stored_mask=8;assert(parse(&r)==EFS_ERR_INVAL);r.put_stored_mask=5;` before `assert(parse(&r)==EFS_OK);`.
+
+`tests/sanitizer_run.py` `EXPECTED` also conflicts there, with or without this branch: merge base 183/176, the
+devel base 185/178, `c3-joint` 184/177, so 186/179 if the entries are independent (not run). The second commit
+adds no conflicting file to the `102-trial-join2` merge (same 40 files with and without it).
