@@ -192,6 +192,7 @@ Rows without a sha in them ran at `823356de37`. `src/` is the same at `95e047615
 | at `95e0476154` (a fifth arm: the sync fails and the freeze is refused), the mutant that calls `sync_now`, ignores its result and cuts, fcstor004, one run | FAIL: that arm cuts (returns 0, `snap=101`) and 100 of 100 are gone. The other arms keep their rows: with no freeze refusal the failed WAL also fails the freeze, so there only the missing log line shows |
 | `tests/test_k22_snapshot_import.py`, fcstor004, TCP, three daemons and mounts, at `95e0476154` | PASS, 61 s: node 3 installed an image, 834 files byte-exact |
 | the same on `053dd76e95bb`, control | PASS, 59 s. It does not tell the two apart: no power loss in it |
+| the same test on the merge, `d21129394c29`, and on `053dd76e95bb`, fcstor003, `/data1/07/k485-k22b/` | PASS, 60 s; PASS, 60 s (834 files byte-exact each) |
 | the 222 `tests/test_*.py` that read `raft_host.c` and start no daemon | 221 pass. `test_k389_held_slice.py`: **NOTRUN**, not a pass: it exits 2 because it needs the fault-build `libefs.a` (`make EFS_FAULTS=1 all`), which these trees did not build |
 | ASan, the 26 entries of its list that read or include `raft_host.c` | PASS 26/26 |
 | TSan, the 15 of its list | PASS 15/15 |
