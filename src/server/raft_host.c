@@ -4234,7 +4234,8 @@ static void host_mark_incompatible(struct host_group *g, uint64_t index, uint64_
     if (g->halt_txn == EFS_ERR_STORE) {
         efs_telemetry_log(0,
                 "raft-host: group=%u INCOMPATIBLE entry index=%llu term=%llu tag=%u sub=%u: this member's KV store holds "
-                "an unreadable block (see the kv-store line); apply halted, group not served\n",
+                "an unreadable block (see the kv-store line); apply halted, group not served. To bring it back, stop this "
+                "member and run efsd --rebuild-kv STORAGE\n",
                 g->group, (unsigned long long)index, (unsigned long long)term,
                 (unsigned)g->incompat_tag, (unsigned)g->incompat_sub);
     } else if (g->halt_txn == EFS_ERR_IO) {
@@ -11403,7 +11404,9 @@ static int host_membership_reconcile(struct efs_raft_host *h)
             rc = efs_membership_decode(rec, len, &m);
         if (rc != EFS_OK) {
             efs_telemetry_log(0, "raft-host: committed membership record on anchor %u is unreadable "
-                    "or malformed (rc=%d); refusing to start\n", anchors[i], rc);
+                    "or malformed (rc=%d); refusing to start. %s\n", anchors[i], rc,
+                    rc == EFS_ERR_UNSUPPORTED ? "This build does not read it: run the build the cluster runs"
+                                              : "To bring it back, run efsd --rebuild-kv STORAGE");
             return rc == EFS_ERR_UNSUPPORTED ? rc : EFS_ERR_DECODE;
         }
         if (h->formed) {
@@ -11412,7 +11415,8 @@ static int host_membership_reconcile(struct efs_raft_host *h)
             if (!efs_membership_extends(&m, &h->members)) {
                 efs_telemetry_log(0, "raft-host: committed membership on anchor %u (%u members, "
                         "cluster %016llx) diverges from the member store's (%u members, "
-                        "cluster %016llx); refusing to start\n", anchors[i], m.count,
+                        "cluster %016llx); refusing to start. If this store's KV record is the wrong one, run "
+                        "efsd --rebuild-kv STORAGE\n", anchors[i], m.count,
                         (unsigned long long)m.cluster, h->members.count,
                         (unsigned long long)h->members.cluster);
                 return EFS_ERR_FENCED;
@@ -11422,7 +11426,8 @@ static int host_membership_reconcile(struct efs_raft_host *h)
         if (!self || self->port != h->s->port || strcmp(self->addr, h->s->addr) ||
             self->token != h->s->mstore.token) {
             efs_telemetry_log(0, "raft-host: committed membership does not hold node %u at %s:%u with "
-                    "this store (token %016llx); refusing to start\n", h->s->id, h->s->addr,
+                    "this store (token %016llx); refusing to start. If this store's KV record is the wrong one, "
+                    "run efsd --rebuild-kv STORAGE\n", h->s->id, h->s->addr,
                     h->s->port, (unsigned long long)h->s->mstore.token);
             return EFS_ERR_FENCED;
         }
@@ -16701,7 +16706,8 @@ int server_raft_host_start(struct efsd_server *s)
         h->kv = efs_kv_lsm_open(kvdir, &kcfg);
         if (!h->kv) {
             /* sync: startup, before the reporter exists */
-            fprintf(stderr, "raft-host: kv_lsm_open %s failed\n", kvdir);
+            fprintf(stderr, "raft-host: kv_lsm_open %s failed; refusing to start. If the KV store is damaged, run "
+                    "efsd --rebuild-kv STORAGE\n", kvdir);
                 free(h);
             return EFS_ERR_IO;
         }
