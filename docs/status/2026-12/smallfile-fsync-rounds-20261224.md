@@ -148,9 +148,17 @@ remove it; a create whose reply is lost must not leave a right no handle knows a
   rises by the same share. It does not come near 7x alone.
 - **Needed, or the wait only moves to close():** the grant in R4's apply and its bit in R4's reply (wire change);
   R5 goes behind the reply in the order `open.c` already keeps with OPEN and CLOSE of the inode.
-- **fsync() returning 0:** unchanged, it waits for none of this. **To show before building:** a pending lease holds
-  an unlinked file against reclaim as an open lease does, and a mount that dies before R5 leaves nothing behind.
-  Neither was checked.
+- **fsync() returning 0:** unchanged, it waits for none of this.
+- **A pending lease against reclaim: it holds the file, by source.** `efs_lease_any()` counts every lease row but a
+  closed replay record (`session.c:890-908`), and reclaim asks it (`reclaim.c:28`, `sweep.c:427`).
+  `test_create_initial_lease_atomic` already unlinks a pending-created file and finds it surviving with `nlink` 0.
+- **A mount dying before R5.** Today: a linked, empty file and a pending lease, no right; other mounts use the file,
+  and fencing the session deletes the lease with its other lease rows (`efs_session_cleanup_select()` takes them by
+  owner, whatever their value). With the grant in CREATE's batch it also leaves an exclusive right: another mount's
+  `stat()`, `open()` or `unlink()` of that file returns -1 `EIO` after 30 s until the operator fences the mount
+  ([limits page](../../using/alpha-1.0-posix.md), P25). Today that needs a mount to die with the file's right already
+  handed to it; change 1 adds the time between R4 and R5 to that window. Session cleanup does not touch rights rows.
+
 - **Touches:** `meta_apply/create.c`, `session.c` and `delegation.c` (`efs_delegation_created`), the abandon seal, the
   CREATE_RETAINED reply in `raft_host.c` and `protocol.h`, `efs_fuse/namespace.c` and `open.c`,
   `efs_fuse/delegation.c` (attach).
