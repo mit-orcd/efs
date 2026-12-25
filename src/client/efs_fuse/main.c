@@ -16,7 +16,7 @@
 #include "../stop_control.h"
 #include "../put_phase.h"
 #include <dlfcn.h>
-#include <fuse_log.h>
+#include <errno.h>
 #include <poll.h>
 #include <pthread.h>
 
@@ -59,15 +59,17 @@ static void unmount_unclean(const char *reason)
     g_unmount_unclean = 1;
 }
 
-/* K566: libfuse logs a failed read of /dev/fuse from a worker that its loop may cancel. A cancel inside the print left
- * stderr locked for good, and the unmount then hung before its flush. The cancel now waits for the end of the line. */
-static void fuse_log_whole_line(enum fuse_log_level level, const char *fmt, va_list ap)
+/* K566: libfuse calls perror() when a read of /dev/fuse fails, in a worker its loop may cancel, and glibc's perror()
+ * keeps stderr locked for good when it is cancelled: the unmount then hung before its flush. This one, which libfuse
+ * binds to because the program defines it, ends its line first. */
+void perror(const char *s)
 {
-    int was;
-    (void)level;
+    int err = errno, was;
     pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &was);
-    vfprintf(stderr, fmt, ap);
+    errno = err;
+    fprintf(stderr, "%s%s%m\n", s && *s ? s : "", s && *s ? ": " : "");
     pthread_setcancelstate(was, NULL);
+    errno = err;
 }
 
 /* K444 (D64: the wait itself is unchanged): what the unmount drain is waiting for, said once when the wait starts and
@@ -1565,7 +1567,6 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
     }
     (void)ll_inval_start();
     efs_client_size_cut_hook = ll_inval_cut;
-    fuse_set_log_func(fuse_log_whole_line);
     ret = fuse_session_loop_mt(g_fuse_se, config);
     efs_delegation_stop_callbacks();
     fuse_loop_cfg_destroy(config);
