@@ -32,7 +32,7 @@ def region(s, first, end):
 pred = ''.join(cut(host, h) for h in (
     'static int host_store_failed(', 'static int host_refuse_failed_store(',
     'static int host_read_index(struct efs_raft_host *h,uint8_t group,int *hint)\n{') if h in host)
-a = host.index('void server_raft_host_inode_rows_serve(')
+a = host.index('static int host_inode_row_state(')
 verdict = host[a:host.index('\n}\n', host.index('int server_raft_host_inode_reaped(')) + 3]
 cands = reclaim[reclaim.index('static struct efs_reclaim_item cand['):reclaim.index('/* What cannot be told is listed')]
 scan = cands + ''.join(cut(reclaim, h) for h in ('static void und_decide(', 'static int decode_seg4(',

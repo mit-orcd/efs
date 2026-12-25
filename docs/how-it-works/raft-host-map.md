@@ -518,7 +518,7 @@ State: `struct recovery_page` per call; the resync request itself lives in the r
 
 Entry points: `server_raft_host_resync` `server_raft_host_recovery_group` `server_raft_host_recovery_prove` `server_raft_host_recovery_scan` `server_raft_host_recovery_scan_serve` `server_raft_host_recovery_mark` `server_raft_host_inode_reaped` `server_raft_host_inode_rows_serve` `server_raft_host_inodes_reaped`
 
-Functions: `server_raft_host_resync` `server_raft_host_recovery_group` `server_raft_host_recovery_prove` `recovery_rec_len` `recovery_segment_cb` `recovery_chunk_cb` `recovery_ticket_cb` `host_recovery_scan_local` `host_recovery_scan_remote` `server_raft_host_recovery_scan` `server_raft_host_recovery_scan_serve` `server_raft_host_recovery_mark` `server_raft_host_inode_rows_serve` `host_inode_row_dead` `host_inode_rows_ask` `server_raft_host_inodes_reaped` `server_raft_host_inode_reaped`
+Functions: `server_raft_host_resync` `server_raft_host_recovery_group` `server_raft_host_recovery_prove` `recovery_rec_len` `recovery_segment_cb` `recovery_chunk_cb` `recovery_ticket_cb` `host_recovery_scan_local` `host_recovery_scan_remote` `server_raft_host_recovery_scan` `server_raft_host_recovery_scan_serve` `server_raft_host_recovery_mark` `server_raft_host_inode_rows_serve` `host_inode_row_state`, `host_inode_row_dead` `host_inode_rows_ask` `server_raft_host_inodes_reaped` `server_raft_host_inode_reaped`
 
 Logs: no keyed lines in [diagnostics](diagnostics.md).
 

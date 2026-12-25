@@ -9,6 +9,8 @@ import csrc
 from sanitize_env import cflags
 
 s = csrc.module('raft_host')
+a = s.index('static int host_inode_row_state(')
+state = s[a:s.index('\n}\n', a) + 3]
 a = s.index('void server_raft_host_inode_rows_serve(')
 serve = s[a:s.index('\n}\n', a) + 3]
 a = s.index('static void host_inode_rows_ask(')
@@ -95,7 +97,7 @@ int main(void)
 
 with tempfile.TemporaryDirectory() as d:
     src = Path(d) / 't.c'
-    src.write_text(C.replace('@FN@', serve + ask))
+    src.write_text(C.replace('@FN@', state + serve + ask))
     subprocess.run(['cc', *cflags(), '-std=c99', '-D_GNU_SOURCE', '-I', str(csrc.root / 'include'), '-o', d + '/t', str(src)],
                    check=True)
     subprocess.run([d + '/t'], check=True, timeout=10)

@@ -172,3 +172,17 @@ Source `claude/k546-on-k545`; fcstor008 (RHEL 9.8, x86_64, `make -j16`), store a
   reclaim entries pass under ASan and under TSan, `EFS_SAN_ONLY=...`, the tree of `acb5d1e3eb` with `62ff33d7e2`'s
   one-line count change, run from a copy under `/data1/07/k485-k546-san/` (ORCD scratch was over quota). This replaces
   "`raft_host.c`'s batch code has no sanitizer run" above.
+
+## A RESOLVE between the two reads (Dec 24, found while writing the lost-row page)
+
+Both ends read the row, then asked for an intent. A RESOLVE applying in between showed neither: a live file read as
+"absent", which is what lets its fragments go. Now a missing row is read again **after** the intent
+(`host_inode_row_state`); a row found by the first read costs nothing extra. No gap the other way, by source: a number
+collected before the ReadIndex has its create prepared, a removal between the reads is a true absence, a rename rewrites
+the row in one apply and numbers are not reused. A pinned view would not serve: it holds no memtable.
+
+Red on `5bd01db70e`, both ends: `tests/test_k546_resolve_between.py`. On fcstor009 (`/data1/07/k485-k546-fix/`, no
+daemon, no mount) the seven K545/K546 sliced units pass under ASan and under TSan; 24 other slice tests that were red on
+the Mac on both trees pass on head and base, except `test_k389_held_slice` (rc 2 on both, needs a fault build).
+Not run: `make test`, any mounted cell.
+

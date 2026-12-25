@@ -161,7 +161,7 @@ int main(void)
 
 bad = 0
 with tempfile.TemporaryDirectory() as d:
-    for name, c, fn in (('verdict', VERDICT, pred + ''.join(cut(host, h) for h in ('static int host_inode_row_dead(', 'static void host_inode_rows_ask(',
+    for name, c, fn in (('verdict', VERDICT, pred + ''.join(cut(host, h) for h in ('static int host_inode_row_state(', 'static int host_inode_row_dead(', 'static void host_inode_rows_ask(',
                                                                  'void server_raft_host_inodes_reaped(',
                                                                  'int server_raft_host_inode_reaped('))),
                         ('delete', DELETE, cut(reclaim, 'static void *deleter_main(')),

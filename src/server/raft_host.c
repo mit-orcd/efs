@@ -20426,6 +20426,23 @@ static int host_inode_rpc_peer(struct efs_raft_host *h, int rid, uint8_t req_typ
                                const void *req, uint32_t reqlen,
                                uint8_t reply_type, void *out, uint32_t outlen);
 
+/* Is the file's row in this store? A RESOLVE installs the row and drops the intent in one apply, so "no row" counts
+ * only when the row is read after the intent; a row found by the first read needs no intent scan. After a ReadIndex a
+ * number collected before it has its create prepared, numbers are not reused and a rename rewrites the row in one apply,
+ * so no intent and then no row means it is gone or this store lost it. EFS_OK: present. EFS_ERR_NOT_FOUND: absent.
+ * Anything else proves nothing. */
+static int host_inode_row_state(struct efs_raft_host *h, efs_ino_t ino, uint8_t *key, uint32_t *kl)
+{
+    struct efs_meta_row row;
+    int busy, rc = efs_meta_apply_get_inode(h->kv, ino, &row);
+    if (rc != EFS_ERR_NOT_FOUND) return rc;
+    rc = efs_kv_key_inode(efs_kv_inode_shard(ino), ino, key, kl);
+    if (rc != EFS_OK) return rc;
+    busy = efs_txn_key_busy(h->kv, key, *kl);
+    rc = efs_meta_apply_get_inode(h->kv, ino, &row);
+    return rc == EFS_ERR_NOT_FOUND && busy != EFS_OK ? busy : rc;
+}
+
 /* K546: the group's other voters answer for a batch of rows, each from its own store after its own ReadIndex. */
 void server_raft_host_inode_rows_serve(const struct efs_msg_inode_rows_read *q,
                                        struct efs_msg_inode_rows_read_reply *r)
@@ -20443,18 +20460,14 @@ void server_raft_host_inode_rows_serve(const struct efs_msg_inode_rows_read *q,
     r->rc = rc;
     if (rc != EFS_OK) return;
     for (uint32_t i = 0; i < q->count; i++) {
-        struct efs_meta_row row;
         uint8_t key[EFS_KV_KEY_MAX];
         uint32_t kl = 0;
         efs_ino_t ino = q->ino[i];
         r->row[i] = EFS_INODE_ROW_UNKNOWN; /* a failed read or a pending intent proves nothing */
         if (ino <= EFS_ROOT_INO || efs_raft_shard_group(efs_kv_inode_shard(ino)) != q->group) continue;
-        rc = efs_meta_apply_get_inode(h->kv, ino, &row);
+        rc = host_inode_row_state(h, ino, key, &kl);
         if (rc == EFS_OK) r->row[i] = EFS_INODE_ROW_PRESENT;
-        else if (rc == EFS_ERR_NOT_FOUND &&
-                 efs_kv_key_inode(efs_kv_inode_shard(ino), ino, key, &kl) == EFS_OK &&
-                 efs_txn_key_busy(h->kv, key, kl) == EFS_OK)
-            r->row[i] = EFS_INODE_ROW_ABSENT;
+        else if (rc == EFS_ERR_NOT_FOUND) r->row[i] = EFS_INODE_ROW_ABSENT;
     }
 }
 
@@ -20462,18 +20475,14 @@ void server_raft_host_inode_rows_serve(const struct efs_msg_inode_rows_read *q,
  * (inode numbers are never reallocated) and no intent is pending. */
 static int host_inode_row_dead(struct efs_raft_host *h, efs_ino_t ino, int *dead)
 {
-    struct efs_meta_row row;
     uint8_t key[EFS_KV_KEY_MAX];
     uint32_t kl = 0;
     uint64_t version = 0;
     int rc;
     *dead = 0;
-    rc = efs_meta_apply_get_inode(h->kv, ino, &row);
+    rc = host_inode_row_state(h, ino, key, &kl);
     if (rc == EFS_OK) return EFS_OK;
     if (rc != EFS_ERR_NOT_FOUND) return rc;
-    rc = efs_kv_key_inode(efs_kv_inode_shard(ino), ino, key, &kl);
-    if (rc == EFS_OK) rc = efs_txn_key_busy(h->kv, key, kl);
-    if (rc != EFS_OK) return rc;
     rc = efs_txn_ver_get(h->kv, key, kl, &version);
     if (rc != EFS_OK) return rc;
     *dead = version > 0;
