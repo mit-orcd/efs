@@ -209,6 +209,15 @@ case leave `mdraft/` alone.
 A store that started before and lost `identity.bin`, or a wiped store at a
 member's endpoint, is refused.
 
+### A member whose metadata store is damaged
+
+Its log says so (`inconsistent rows` or an apply I/O error) and it then leads
+and answers no group. With the other two members up and their stores sound,
+stop it and run `efsd --rebuild-kv STORAGE` (add `--meta-storage PATH` if you
+start it with one), then start it as before. Identity, vote, log and data are
+kept; the old metadata engine stays in `mdraft/kv.damaged`, taking space on the
+same drive, until you remove it by hand.
+
 ### A member whose store is lost
 
 This version cannot repair it: there is no rebuild onto another server and no
