@@ -193,6 +193,6 @@ Red unit for change 2, no repair: `tests/test_fsync_commit_beside_report.py` on 
 Makefile). Red on `053dd76e95bb` in its `beside` arm only, which asks for the REPORT and the proof under way together:
 a proof that merely moves before the REPORT stays red. A throwaway overlapping repair passes; with it, skipping the
 second proof turns `replay` red and ignoring the REPORT's answer turns `fail` red. It does **not** pin the member-down
-rule above (no arm with a member down yet). About 4 s on today's tree (two 2 s waits); not run with gcc or Python 3.9.
+rule above (no arm with a member down yet). About 6 s on today's tree (its 2 s waits); not run with gcc or Python 3.9.
 
 Smaller, not designed: R2 and R3 are reads in front of the create (0.21 ms of T's 1.65).
