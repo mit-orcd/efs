@@ -125,7 +125,8 @@ compares a durable create with one that is not.** `exportfs -v` and the drive se
 | --- | --- | --- |
 | EFS today, creates/s (D4) | 2,156 | 2,574 |
 | NFS, derived with D5's 14.17x and 15.32x | 30,500 | 39,400 |
-| time per create in a rank, EFS / NFS | 22 ms / 1.57 ms | 25 ms / 1.6 ms |
+| time per create in a rank, queueing included, EFS / NFS | 22 ms / 1.57 ms | 25 ms / 1.6 ms |
+| time one create holds its directory, EFS at most / NFS needs (see below) | 12.8 ms / 0.91 ms | 12.5 ms / 0.82 ms |
 | creates per Raft log entry | 1: CREATE is not batched (batches exist for tickets, transactions, lease cleanup) | 1 |
 | creates per drive sync, per member | not counted: D4 ran the stock build | not counted |
 
