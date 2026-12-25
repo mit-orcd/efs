@@ -737,6 +737,7 @@ test-bins: all $(TEST_SPECIAL_BINS) decoder-bins tests/test_apply_wait tests/tes
 # make test: the fast, CPU-bound unit suite for every edit (each command well
 # under a second; about a minute in all). Slow tests belong in test-long.
 test: all $(TEST_SPECIAL_BINS) decoder-bins
+	python3 tests/test_k548_rebuild_named.py
 	python3 tests/test_applied_checkpoint_processes.py
 	python3 tests/test_applied_checkpoint_oracle.py
 	./tests/test_telemetry

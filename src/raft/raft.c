@@ -2269,7 +2269,7 @@ static int snap_installed(struct efs_raft *r, struct efs_raft_msg *m,
     if (r->apply_failed == APPLY_IO && !r->apply_lost) {
         r->apply_lost = 1;
         efs_telemetry_log(0, "raft: group=%u snapshot image at index=%llu installed over a failing store; this member "
-                "stays out until it is rebuilt: efsd --rebuild-kv\n", r->group, (unsigned long long)incl);
+                "stays out until it is rebuilt: efsd --rebuild-kv STORAGE\n", r->group, (unsigned long long)incl);
     }
     /* Persist membership before save_snap may discard its log entries. */
     if (take_cfg) {

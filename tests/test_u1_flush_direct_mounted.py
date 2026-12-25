@@ -126,10 +126,12 @@ def main():
         logs.until(lambda: re.search(r'report ino=%d ci=0 .*rc=0\n' % ino, m.text()))
         # Real REPORT acknowledgment plus exact bytes from a separate mount;
         # fsync may not finish yet because old A still owns a PUT window.
+        # Release first: the other mount's read waits for the writer's held flush, so reading under the hold only
+        # outlasts the hold's own 8 s (rc=-13). The newer bytes are already acknowledged, so the order still counts.
+        os.write(releasefd, b'R')
         before = (before_mount.path / 'f').read_bytes()
         assert before == new, 'newer acknowledged publication not exact before release'
         result['before_sha256'] = hashlib.sha256(before).hexdigest()
-        os.write(releasefd, b'R')
         logs.until(lambda: re.search(r'u1-released phase=detached .*rc=0\n', m.text()))
         os.fsync(fd)
         os.close(fd)
