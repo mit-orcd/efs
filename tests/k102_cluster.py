@@ -76,7 +76,9 @@ class Three:
     def make(self, i, parent, name, mode=0o100644, timeout=30):
         end = time.monotonic() + timeout * k.SLOW
         while True:
-            st, _, out = self.call(i, 'create', parent, name, mode)
+            st, primary, out = self.call(i, 'create', parent, name, mode)
+            if st == 7 and primary:
+                i = next(j for j in (1, 2, 3) if self.c.node_id(j) == primary)
             if st == 0:
                 return int(re.search(r'ino=(\d+)', out).group(1))
             assert time.monotonic() < end, out
@@ -108,6 +110,30 @@ class Three:
         rc, out = k.mgmt(self.env, 'raft-status', self.c.ep(i))
         return {int(g): (int(a), int(b))
                 for g, a, b in re.findall(r'group (\d+) hosted=1 .*?commit=(\d+) applied=(\d+)', out)}
+
+    def sample(self, want, bound):
+        """Ask every {(member, label): (op, args_of(n))} until each was answered or bound seconds passed.
+
+        Answered: status 0 from the member, or a refusal naming another member which then answers 0. Returns
+        ({key: {(status, primary): times}}, set of answered keys)."""
+        t0, seen, ok, n = time.monotonic(), {}, set(), 0
+        while ok != set(want) and time.monotonic() - t0 < bound * k.SLOW:
+            for key, (op, args) in sorted(want.items()):
+                i = key[0]
+                n += 1
+                st, primary, _ = self.call(i, op, *args(n))
+                seen.setdefault(key, {}).setdefault((st, primary), 0)
+                seen[key][(st, primary)] += 1
+                if st == 7 and primary and primary != self.c.node_id(i):
+                    other = next(j for j in (1, 2, 3) if self.c.node_id(j) == primary)
+                    n += 1
+                    st = self.call(other, op, *args(n))[0]
+                if st == 0:
+                    ok.add(key)
+            time.sleep(0.2)
+        for key, v in sorted(seen.items()):
+            print(f'member {key[0]} {key[1]:10s} (status, primary) -> times: {v}')
+        return seen, ok
 
     def stop(self):
         self.c.stop_all()

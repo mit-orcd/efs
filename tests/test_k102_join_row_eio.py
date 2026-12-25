@@ -1,34 +1,22 @@
 #!/usr/bin/env python3
-"""K102 join red 3 (K545): an EIO that apply computes from rows must not stop both groups on every member.
+"""K102 join red 3 (K545): an EIO that one member's apply computes from rows must not stop the other group.
 
 Three loopback efsd, a directory with a symlink in group A, a directory in group B. Member 3 is stopped, the symlink
-is unlinked on members 1 and 2 (status 0: the entry is in the log), the symlink's inode row is deleted from member 3's
-store and member 3 starts again: its apply of the unlink resolves a directory entry without a row (EFS_ERR_IO,
-lookup.c I9; the orphan repair declines a symlink, namespace.c:226).
-PASS: member 3 still answers a GETATTR and a CREATE in group B, which has no damaged row.
-At b626d8c634 it latches APPLY_IO and no CREATE in B sent to it succeeds (its own GETATTR may still be forwarded). The rows are the same for every member that holds them, so
-the same entry over the same damage does this on each.
-
-Reaching this needs a row that is already broken: the leader's request path reads the rows before it proposes, so the
-damage is made on a member that has yet to apply. No mount. NOTRUN (exit 2) when member 3 applied the entry cleanly.
+is unlinked on members 1 and 2 (status 0: the entry is in the log) and the symlink's inode row is deleted from member
+3's store. Member 3 starts again with its apply of A held (EFS_FAULT_GROUP_APPLY_FILE), takes B's lead, and the hold is
+lifted: its apply of the unlink resolves a directory entry without a row (EFS_ERR_IO, lookup.c I9; the orphan repair
+declines a symlink, namespace.c:226; the log says "apply unlink rc=-1").
+PASS: then every member answers a GETATTR and a CREATE in group B (its own status 0, or a refusal naming a member that
+answers 0). Group A's GETATTR is printed for all three and not judged.
+At b626d8c634 member 3 latches APPLY_IO for A, stays B's leader and refuses B's CREATEs naming no one, so no member
+gets one through. The damage is to one member's rows; the leader's request path reads the rows before it proposes, so
+a broken row is needed. No mount. NOTRUN states exit 2.
 """
-import re, sys, time
+import os, re, sys, tempfile, time
+from pathlib import Path
 import k102_cluster as h
 
 ALL = (1, 2, 3)
-
-
-def answers(i, dirb):
-    """(GETATTR answered, CREATE answered) at member i."""
-    got = t.read_at(i, dirb, timeout=10)
-    end = time.monotonic() + 10 * h.k.SLOW
-    n = 0
-    while time.monotonic() < end:
-        n += 1
-        if t.call(i, 'create', dirb, f'after{n}', 0o100644)[0] == 0:
-            return got, True
-        time.sleep(0.2)
-    return got, False
 
 
 t = h.Three('k102c')
@@ -54,7 +42,16 @@ try:
             sys.exit(2)
         time.sleep(0.2)
     t.damage('drop', 3, link)
-    t.restart(3)
+    # member 3 comes back holding its apply of A, takes B's lead, and only then meets its broken row
+    hold = Path(tempfile.mkdtemp(prefix='efs-k102c-hold-', dir=os.environ.get('TMPDIR'))) / 'group'
+    hold.write_text(f'{a}\n')
+    t.restart(3, extra_env={'EFS_FAULT_GROUP_APPLY_FILE': str(hold)})
+    t.c.wait_voters([1, 2, 3], lambda i, v: v == {0: (1, 7), 2: (1, 7)})
+    h.k.place_leaders(t.c, 3, groups=(b,))
+    if not t.read_at(3, dirb) or t.c.leader_placement(1)[b] != t.c.node_id(3):
+        print('NOTRUN: member 3 does not lead and serve group B before the entry is applied')
+        sys.exit(2)
+    hold.write_text('')
     end = time.monotonic() + 15 * h.k.SLOW
     while time.monotonic() < end and 'apply fails with an I/O error' not in t.c.last_run(3):
         time.sleep(0.2)
@@ -64,9 +61,15 @@ try:
     if not lines and ap >= t.applied(1)[a][0]:
         print('NOTRUN: member 3 applied the unlink cleanly')
         sys.exit(2)
-    after = answers(3, dirb)
-    print(f'member 3, group {b} (GETATTR, CREATE): {after}')
-    print('PASS' if all(after) else 'FAIL', 'test_k102_join_row_eio')
-    sys.exit(0 if all(after) else 1)
+    want = {}
+    for i in (1, 2, 3):
+        want[(i, 'getattr A')] = ('getattr', lambda n: (d,))
+        want[(i, 'getattr B')] = ('getattr', lambda n: (dirb,))
+        want[(i, 'create B')] = ('create', lambda n: (dirb, f'after{n}', 0o100644))
+    _, ok = t.sample(want, 10)
+    print(f'group B leader afterwards: node {t.c.leader_placement(1)[b]} (member 3 is node {t.c.node_id(3)})')
+    missing = sorted(k for k in set(want) - ok if k[1] != 'getattr A')   # A's own reads are printed, not judged
+    print('PASS' if not missing else f'FAIL never answered within 10 s: {missing}', 'test_k102_join_row_eio')
+    sys.exit(1 if missing else 0)
 finally:
     t.stop()
