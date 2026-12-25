@@ -155,7 +155,7 @@ and that no script has its first run here: the new K566 cell and the export test
 | 7a | `83754554ee21` | fcstor006 | 17:35 | 18:02 | `p7a/173535` | passed | k503-rate 2/2, k503-compact 4/4, k503-memory 2+2 |
 | 7b | `83754554ee21` | fcstor003 | 17:35 | 17:40 | `p7b/173541` | passed | k518-frozen reached 5 of 3-5, k500 2 of 2 |
 | 7c | `83754554ee21` | fcstor003 | 17:40 | 18:04 | `p7c/174059` | passed | 8 of 9 lines; k501-mounted NOTRUN, reached 0 of 10 (the row passes by its units) |
-| 1b | `83754554ee21` | fstor007 | 18:03 | | `p1b/180334` | passed | the rerun, 55 of 55 (the tech lead's figure) |
+| 1b | `83754554ee21` | fstor007 | 18:03 | 18:36 | `p1b/180334` | passed | the rerun; TOTAL 55 PASS=55 FAIL=0 NOTRUN=0 |
 
 ### The ORCD scratch quota (Dec 25, 11:01)
 
