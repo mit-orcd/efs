@@ -93,7 +93,7 @@ try:
     if d.poll() is None:
         d.kill()
         d.wait()
-    shutil.rmtree(store)
+    store.rename(work / 'n1.cut-start')  # the failing start's store is kept
     shutil.copytree(written, store, symlinks=True)
     d, rc, text = start(15)
     now = status(1)

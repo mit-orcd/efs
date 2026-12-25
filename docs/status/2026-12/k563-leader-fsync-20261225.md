@@ -46,13 +46,47 @@ Followers: 0 samples above on all three members.
 
 Not measured: an idle cluster, FUSE report traffic (nested log holds, where the leader's fsync is owed by another caller), RDMA, slower disks, and how often both leaders are above at the same instant.
 
+## How many members one power cut can catch: one
+
+By source, three members. This corrects an earlier version of this page and the report that two leaders could refuse at one cut.
+
+Suppose A, leading group 0, has applied `e` past its synced log, and B, leading group 2, has applied `f` past its own, at the same instant. Each member has one `raft.log` for both groups, written at append (`raft_log.c` 280), and an fsync makes a prefix of it durable. `e` committed without A's own vote, so B had synced it; likewise A had synced `f`. So A wrote `f` before `e`, and B wrote `e` before `f`. A leader writes before its followers do: A wrote `e` before B did, B wrote `f` before A did. That is a cycle. The premises: one file descriptor for both groups (`raft_disk_internal.h`, `struct efs_raft_disk`), followers fsync before they ack (`raft.c` 342 and 2962, `raft_log.c` 326-339), a rotation fsyncs before its rename, and a drive that keeps what it said it synced.
+
+A second cut cannot add a second member while the first is down: the remaining leader needs its own vote for a majority, and that vote counts only up to its synced log (`raft.c` 1363).
+
+So one member refuses, the other two keep a majority (not run as a test of its own; they served through the recovery runs below), and every file stays available. The next member failure stops the cluster.
+
+Leaders in a running cluster (`leaders.py`, `8bf5a1cf3fb3`, one run): right after formation member 1 led both groups; after 10 full restarts of all three, two different members led in 8 and one member led both in 2. There are two groups (`groups=2`).
+
 ## What is lost
 
-One leader, one power cut: that member cannot start; the other two keep quorum (not run). A three-member cluster has two groups, so at most two members are leaders and can refuse at one cut, and two refusals leave no quorum in either group. By source no committed row is lost: each entry applied ahead was fsynced by both followers before their acks. Neither commit has `--rebuild-kv` (grep), and where it exists it needs a leader's image, which needs two members up. No manual recovery was tried.
+By source no committed row: each entry applied ahead was fsynced by both followers before their acks.
 
-## A fix, in two sentences
+## The way back at 1.0.1
 
-A leader must not apply past its own fsynced log (cap apply at `durable_idx`), so neither the KV cursor nor `applied.N` can pass it. For a store already in this state, the start should clamp to the log end and let the KV cursor suppress the re-applied entries, instead of refusing; that second part is unchecked.
+No documented way, no start option and no command does it for a stopped member: `raft-resync` and `raft-change` need a running cluster and do not repair a member that cannot start; `--no-persist` is gone; the operations guide says a member with a lost store cannot be replaced (K495). Two ways by moving files aside worked in runs on this session's own copies of the cut store (`recover.py`, probe build, members 2 and 3 running). Nothing here is a tested procedure.
+
+| What was done to the refused member's `mdraft` | Log not cut | Log cut (snapshot point above 0) |
+|---|---|---|
+| nothing | rc=-7 | rc=-7 |
+| `applied.*` moved aside | rc=-7 (the KV row alone is ahead) | rc=-7 |
+| member 3's `log/raft.log` copied over its own | starts; 10/10 files answer | starts; 10/10 |
+| `kv/` and `applied.*` moved aside | starts, replays; 10/10 | **starts and answers "not found" (status 1) for 10/10 older files, with no log line** |
+| the same, then `raft-resync` on groups 0 and 2 | 10/10 | image installed, 10/10 |
+| `kv/`, `applied.*` and `log/` moved aside, identity kept | starts, installs images, catches up | starts; applied still 0 after about 30 s, no image |
+
+- **Copy of a follower's log.** Removes nothing. Risks: the donor must be stopped or quiet while copying (the run stopped it, so the cluster had no majority for that time); it brings the donor's term and vote; if the donor's log were cut above this member's KV cursor, rows would be missing and `8bf5a1cf3fb3` does not check that. In the run both cuts were equal.
+- **KV aside, then resync.** Needs a running leader. From the start until the image is in, the member is hollow and nothing stops it answering reads or being elected. It drops the KV rows no image carries: the two I found are the cursor and the import mark (`\xff\xff` keys).
+- **Log aside.** Forgets term, vote and acked entries. Not a way to use.
+- **One member refused:** either of the first two. **Two or three:** cannot happen from a power cut, by the argument above. If it did (a drive that loses synced writes), two refused leave no majority and resync has no source; all three leave nobody to copy from.
+
+The getattr counts are what member 1's socket answered; `efs-mgmt` follows no redirect, but the server may forward a read, so a `0` is not proof the row is local. The "not found" row is: the same files answered 0 before the cut and after the resync.
+
+## Design note
+
+**(A) A leader does not expose its KV ahead of its own log.** Two forms. A1: the pump fsyncs `raft.log` before the KV release in each cycle. It adds up to one fsync per cycle in series with the KV fsync (the run had about 400 KV syncs/s per leader). A2: cap a leader's apply at `durable_idx`. No new fsync; apply of a follower-committed entry waits for the fsync the proposer already owes. Measured: the cursor was above in 1.4% and 0.7% of KV syncs, which is how often either form would have made something wait; the wait and the fsync cost are not measured. A2 is the one I would take.
+
+**(B) A start that accepts a KV ahead of the log** clamps to the log end and takes the tail from the leader, with the KV cursor suppressing entries it already holds (that suppression is from the pump's comment, not checked here). It also accepts a log that lost synced entries for any other reason, with no bound on the gap, so it hides damage the refusal now shows. With one member affected the leader has the tail. With all three (only possible with a drive that lies) the members would start with KV rows no log holds and could disagree. With A in place, B serves only stores already hit under an older build; under the no-compatibility rule that is the owner's call.
 
 ## Reproduce
 
@@ -66,7 +100,7 @@ cc -shared -fPIC -O2 -pthread -o durable_shim.so scripts/evidence/k563_fsync/dur
 EFS_EVIDENCE_PORTS=19100-19199 EFS_EVIDENCE_REUSE=1 python3 scripts/evidence/k563_fsync/red.py . durable_shim.so
 ```
 
-`red.py` exits 0 while the defect is present; a fix turns that round. `python3 scripts/evidence/k563_fsync/records.py SYNCED WRITTEN` lists the records past the synced log (`raft.log.synced` and `n1.written/mdraft/log/raft.log` in the run's work directory).
+`red.py` exits 0 while the defect is present; a fix turns that round. Recovery and leader runs: `python3 scripts/evidence/k563_fsync/recover.py . durable_shim.so PROBE/tests/faults/efsd [cut]` (probe: `probe.py COPY attach-only`), and `python3 scripts/evidence/k563_fsync/leaders.py .`. The first three red runs deleted the failing start's store (the synced copies and the as-written store were kept); `red.py` now renames it aside. `python3 scripts/evidence/k563_fsync/records.py SYNCED WRITTEN` lists the records past the synced log (`raft.log.synced` and `n1.written/mdraft/log/raft.log` in the run's work directory).
 
 Probe build (a copy of the tree at `8bf5a1cf3fb3`): `python3 scripts/evidence/k563_fsync/probe.py COPY`, build it, then `python3 scripts/evidence/k563_fsync/load.py . COPY/tests/faults/efsd 60 32`. The daemons are stopped by the scripts; the run's stores and logs stay under the run directory.
 

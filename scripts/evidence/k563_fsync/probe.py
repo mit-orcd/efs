@@ -15,7 +15,11 @@ def put(before, new):
 
 put('            if (efs_raft_applied(h->g[gi].r)<applied) return EFS_ERR_PROTO;\n',
     '            fprintf(stderr, "K563PROBE group=%u loaded applied=%llu, log ends at or applies to %llu\\n",\n'
-    '                    h->g[gi].group, (unsigned long long)applied, (unsigned long long)efs_raft_applied(h->g[gi].r));\n')
+    '                    h->g[gi].group, (unsigned long long)applied, (unsigned long long)efs_raft_applied(h->g[gi].r));\n'
+    '            { uint8_t k_[7], v_[16]; uint32_t n_ = sizeof(v_); host_kv_cursor(h->g[gi].group, 0, k_, v_);\n'
+    '              fprintf(stderr, "K563PROBE group=%u KV row=%llu log cut at %llu\\n", h->g[gi].group,\n'
+    '                      efs_kv_get(h->kv, k_, sizeof(k_), v_, &n_) ? 0ULL : (unsigned long long)rd64be(v_),\n'
+    '                      (unsigned long long)efs_raft_snap_index(h->g[gi].r)); }\n')
 if len(sys.argv) > 2:  # start line only (any commit)
     open(p, 'w').write(s)
     sys.exit()
