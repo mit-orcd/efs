@@ -27,7 +27,7 @@ int __wrap_fsync(int fd) { return barrier(fd, __real_fsync); }
 int __wrap_fdatasync(int fd) { return barrier(fd, __real_fdatasync); }
 
 /* groups leading and not halted / halted and not leading, as the pump left them */
-static void look(struct efs_raft_host *h, int *serving, int *halted)
+static void look(struct efs_raft_host *h, int *serving, int *halted, int say)
 {
     *serving = *halted = 0;
     pthread_mutex_lock(&h->mu);
@@ -37,6 +37,9 @@ static void look(struct efs_raft_host *h, int *serving, int *halted)
         *serving += lead && !bad;
         *halted += !lead && bad;
     }
+    if (say) /* K545's predicates: they see a failed apply, and nothing is applied after the failure here */
+        printf("apply_failed %d %d, store_failed %d\n", efs_raft_apply_failed(h->g[0].r),
+               efs_raft_apply_failed(h->g[1].r), host_store_failed(h));
     pthread_mutex_unlock(&h->mu);
 }
 
@@ -45,11 +48,12 @@ static int await(struct efs_raft_host *h, int want_halted)
 {
     int serving = 0, halted = 0;
     for (int n = 0; n < 500; n++) {
-        look(h, &serving, &halted);
+        look(h, &serving, &halted, 0);
         if ((want_halted ? halted : serving) == HOST_NGROUPS)
             break;
         nanosleep(&(struct timespec){0, 10 * 1000 * 1000}, NULL);
     }
+    look(h, &serving, &halted, 1);
     printf("leading and served %d, halted %d of %d\n", serving, halted, HOST_NGROUPS);
     return (want_halted ? halted : serving) == HOST_NGROUPS;
 }
