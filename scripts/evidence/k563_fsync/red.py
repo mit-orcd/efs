@@ -3,7 +3,9 @@
 Three real efsd on loopback, no mount. From a tree with efsd (tests/faults/efsd), efs-mgmt and libefs built:
     cc -shared -fPIC -O2 -pthread -o durable_shim.so durable_shim.c -ldl
     EFS_STORE_ROOT=... EFS_EVIDENCE_PORTS=19100-19199 python3 red.py TREE durable_shim.so [efsd]
-Exits 0 when member 1 refuses to start from the synced files and starts from the files as written."""
+Exits 0 while the defect is there: member 1 refuses to start from the synced files and starts from the files as
+written. A fix turns the first of these round. NOHOLD=1 is the shim's own control (no log fsync held, same kill and
+restore: must start, exit 0)."""
 import os, re, shutil, signal, subprocess, sys, tempfile, time
 from pathlib import Path
 
@@ -43,7 +45,9 @@ try:
         assert 'status=0' in out, out
     time.sleep(3)
     before = status(1)
-    (ctl[1] / 'hold').touch()
+    nohold = os.environ.get('NOHOLD') == '1'
+    if not nohold:
+        (ctl[1] / 'hold').touch()
     p = create('heldentry')
     end = time.monotonic() + 30
     while True:
@@ -53,12 +57,14 @@ try:
         assert time.monotonic() < end, f'applied did not move under the hold: {before} {now}'
         time.sleep(0.1)
     time.sleep(3)
-    print(f'member 1 log fsync held: (commit, applied) {before} -> {status(1)}; client answered: {p.poll() is not None}')
+    print(f'member 1 log fsync {"not " if nohold else ""}held: (commit, applied) {before} -> {status(1)}; '
+          f'client answered: {p.poll() is not None}')
+    print('at the kill: member 2', status(2), 'member 3', status(3))
     argv = c.procs[1].args
     c.stop(1, signal.SIGKILL)
     p.kill()
     p.wait()
-    (ctl[1] / 'hold').unlink()
+    (ctl[1] / 'hold').unlink(missing_ok=True)
     store = Path(argv[[i for i, a in enumerate(argv) if a.endswith('/n1')][-1]])
     written = work / 'n1.written'
     shutil.copytree(store, written, symlinks=True)
@@ -66,6 +72,8 @@ try:
         path = Path(note.read_text())
         if path.exists():
             shutil.copyfile(note.with_suffix('.durable'), path)
+            if path.name == 'raft.log':
+                shutil.copyfile(path, work / 'raft.log.synced')  # for records.py
             print('cut to synced content:', path.relative_to(path.parents[2]))
 
     def start(secs):
@@ -92,8 +100,8 @@ try:
     print('AS WRITTEN start (control): running', rc is None, '(commit, applied)', now)
     d.kill()
     d.wait()
-    ok = refused and rc is None and bool(now)
-    print('RED' if ok else 'NOT REPRODUCED')
+    ok = (refused != nohold) and rc is None and bool(now)
+    print(('CONTROL PASS' if ok else 'CONTROL FAIL') if nohold else ('RED' if ok else 'NOT REPRODUCED'))
     sys.exit(0 if ok else 1)
 finally:
     c.stop_all()

@@ -16,6 +16,9 @@ def put(before, new):
 put('            if (efs_raft_applied(h->g[gi].r)<applied) return EFS_ERR_PROTO;\n',
     '            fprintf(stderr, "K563PROBE group=%u loaded applied=%llu, log ends at or applies to %llu\\n",\n'
     '                    h->g[gi].group, (unsigned long long)applied, (unsigned long long)efs_raft_applied(h->g[gi].r));\n')
+if len(sys.argv) > 2:  # start line only (any commit)
+    open(p, 'w').write(s)
+    sys.exit()
 put('static void host_publish_cursor(struct efs_raft_host *h,const uint64_t *cursor,int kv_rc)\n{',
     r'''/* K563 probe. [0] follower, [1] leader */
 static unsigned long long k563_n[2], k563_bad[2], k563_pub[2], k563_pub_bad[2], k563_ahead[2];
