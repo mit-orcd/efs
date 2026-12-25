@@ -20603,7 +20603,6 @@ _Static_assert(EFS_PACK_OBJECT_READ_BYTES == EFS_PACK_OBJECT_MAX_BYTES,
  * stays BUSY. */
 /* K37: the degraded-mark mask beside the object, at the same linearizable
  * point (EFS_PACK_READ_DEGRADED_BAD for an unreadable mark row). */
-__thread int server_pack_absent_by_majority; /* set by the segment PUT around its authority read */
 static uint32_t host_pack_degraded_mask(struct efs_raft_host *h, uint32_t group, uint64_t id,
                                         uint64_t gen)
 {
@@ -20613,6 +20612,7 @@ static uint32_t host_pack_degraded_mask(struct efs_raft_host *h, uint32_t group,
     return rc == EFS_OK ? mask : EFS_PACK_READ_DEGRADED_BAD;
 }
 
+__thread int server_pack_absent_by_majority; /* set by the segment PUT around its authority read */
 static int host_pack_object_remote(struct efs_raft_host *h, uint32_t group, uint64_t id,
                                    uint64_t gen, struct efs_pack_object *out, uint32_t *degraded,
                                    int absent)
