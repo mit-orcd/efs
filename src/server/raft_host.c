@@ -4755,6 +4755,33 @@ static void host_store_damaged(struct host_group *g)
     host_pump_kick(g->host);
 }
 
+/* attach_replica, g->r set and no import mark: a store whose cursor is below the log's snapshot point has lost rows the
+ * log no longer holds. It is not served: applies and elections stay off and an image is asked for, as after a cut-off
+ * import. applied.N is not asked: it is written without the rows. */
+static int host_cursor_behind(struct efs_raft_host *h, struct host_group *g)
+{
+    uint8_t key[7], value[16], got[16];
+    uint32_t len = sizeof(got);
+    uint64_t cursor = 0, snap = efs_raft_snap_index(g->r);
+
+    host_kv_cursor(g->group, 0, key, value);
+    int rc = efs_kv_get(h->kv, key, sizeof(key), got, &len);
+    if (rc == EFS_OK) {
+        if (len != sizeof(got) || rd64be(got + 8) != ~rd64be(got))
+            return EFS_ERR_PROTO;
+        cursor = rd64be(got);
+    } else if (rc != EFS_ERR_NOT_FOUND)
+        return rc;
+    if (cursor >= snap)
+        return EFS_OK;
+    __atomic_store_n(&g->import_dirty, 1, __ATOMIC_RELEASE);
+    efs_telemetry_log(0, "raft-snap: group=%u store cursor %llu is behind the log's snapshot point %llu: rows are "
+            "missing, not served, waiting for an image\n", g->group, (unsigned long long)cursor,
+            (unsigned long long)snap);
+    (void)efs_raft_request_resync(g->r);
+    return EFS_OK;
+}
+
 /* attach_replica, g->r set: a mark found at startup means an import was cut
  * off. The group does not apply or campaign until a new image completes. */
 static int snap_import_mark_load(struct efs_raft_host *h, struct host_group *g)
@@ -4766,7 +4793,7 @@ static int snap_import_mark_load(struct efs_raft_host *h, struct host_group *g)
     host_import_mark_key(g->group, key);
     rc = efs_kv_get(h->kv, key, sizeof(key), v, &vl);
     if (rc == EFS_ERR_NOT_FOUND)
-        return EFS_OK;
+        return host_cursor_behind(h, g);
     /* Unreadable mark: unknown, so treated as present (fail closed). */
     __atomic_store_n(&g->import_dirty, 1, __ATOMIC_RELEASE);
     efs_telemetry_log(0, "raft-snap: group=%u %s: store may be partly at an "
@@ -4932,6 +4959,8 @@ static int snap_import_poll(struct efs_raft_host *h, struct host_group *g,
         /* The pump's KV WAL hold defers this fsync past the ack, and the
          * ack saves the Raft snapshot record at once: the last batch must
          * be durable first, or a crash leaves a record over a stale KV. */
+        if (*rc == EFS_OK && done)
+            *rc = host_cursor_put(h, g->group, g->import_incl);
         if (*rc == EFS_OK && done)
             *rc = efs_kv_lsm_sync_now(h->kv);
         step_us = now_us_() - step_t0;
@@ -5279,13 +5308,28 @@ static uint64_t host_snap_window_bytes(void)
     return EFS_RAFT_SNAP_BYTES;
 }
 
+/* The KV cursor without an entry: what the store holds where no apply wrote it (a no-op or configuration entry, an
+ * installed image). The start check needs it at or above every SNAP record. The caller syncs. */
+static int host_cursor_put(struct efs_raft_host *h, uint8_t group, uint64_t index)
+{
+    uint8_t key[7], value[16];
+
+    host_kv_cursor(group, index, key, value);
+    return efs_kv_put(h->kv, key, sizeof(key), value, sizeof(value));
+}
+
 /* The core's snap_barrier: a SNAP record is durable as soon as it is written, and the pump holds the KV WAL's fsync
  * while it applies, so what the record covers is synced first (raft_disk.h). Caller holds h->mu. A failed WAL stays
  * failed, so the line is said once. */
 static int host_snap_barrier(void *app)
 {
     struct host_group *g = app;
-    int rc = efs_kv_lsm_sync_now(g->host->kv);
+    int rc = EFS_OK;
+    /* a store that may be partly at an image says nothing about what it holds */
+    if (!__atomic_load_n(&g->import_dirty, __ATOMIC_ACQUIRE))
+        rc = host_cursor_put(g->host, g->group, efs_raft_applied(g->r));
+    if (rc == EFS_OK)
+        rc = efs_kv_lsm_sync_now(g->host->kv);
     if (rc != EFS_OK && !g->cut_sync_failed)
         efs_telemetry_log(0, "raft-snap: kv wal sync failed, log not cut group=%u rc=%d\n", g->group, rc);
     g->cut_sync_failed = rc != EFS_OK;
