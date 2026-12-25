@@ -4,7 +4,7 @@
 Three loopback efsd; member 1 leads group A, member 3 leads group B and is the one damaged. A file in A is made, then
 enough others that member 3 has its inode row in a segment. Member 3 is stopped, the data block holding that row is
 overwritten, it starts again and takes B's lead back. A chmod of the file through member 1 makes member 3's apply read
-the block: group A halts there ("unreadable KV block").
+the block: group A halts there ("damaged KV store").
 PASS: member 3 no longer serves group B as its leader (a CREATE sent to it is refused, or it does not lead B), and its
 reclaim deleter keeps a segment file it has accepted for deletion: an unreadable block is a failed store.
 With the argument "row" the damage is a stored row that does not decode, which is NOT a failed store: only group A halts
@@ -12,7 +12,7 @@ With the argument "row" the damage is a stored row that does not decode, which i
 "rebuild" is "leads" followed by K548: the member is brought back with `efsd --rebuild-kv`.
 No mount. NOTRUN states exit 2.
 """
-import datetime, struct, subprocess, sys, time
+import datetime, hashlib, re, resource, signal, struct, subprocess, sys, time
 import k102_cluster as h
 from k102_cluster import ask, GCSEG
 
@@ -22,6 +22,84 @@ LEADS = REBUILD or sys.argv[1:] == ['leads']   # member 3 applies the unreadable
 BOUND_S = 10.0
 env = {'EFS_FAULT_MEMTABLE_BYTES': str(1 << 20)}   # segments after a few thousand files
 MAX_FILES = 20000
+
+
+BACK = 'efsd --rebuild-kv STORAGE'
+
+
+def said(pattern):
+    """Member 3's lines of its last start that match."""
+    return [x for x in t.c.last_run(3).splitlines() if re.search(pattern, x)]
+
+
+def rebuild_and_check(what):
+    (mdraft / 'kv.damaged').rename(mdraft / f'kv.damaged.{what}') if (mdraft / 'kv.damaged').exists() else None
+    r = subprocess.run([str(h.ROOT / 'efsd'), '--rebuild-kv', str(t.c.dir / 'n3')], capture_output=True, text=True,
+                       timeout=120 * h.k.SLOW)
+    assert r.returncode == 0, f'{what}: {r.stderr}'
+    t.restart(3, extra_env=env)
+    end = time.monotonic() + 120 * h.k.SLOW
+    while not all(f'import installed group={g} ' in t.c.last_run(3) for g in (0, 2)):
+        assert time.monotonic() < end, f'{what}: no image\n{t.c.last_run(3)[-3000:]}'
+        t.c.check_alive()
+        time.sleep(0.2)
+    h.k.assert_replicas_identical(t.c, nodes=[1, 2, 3])
+    print(f'K548 {what}: rebuilt; images installed for both groups; key digests equal at the three members')
+
+
+def refused(pattern):
+    """Start member 3, which must exit; its line that matches pattern."""
+    t.restart(3, extra_env=env)
+    t.c.expect_exit(3)
+    t.c.wait_log(3, pattern, timeout=60)
+    t.c.procs[3].wait(timeout=60 * h.k.SLOW)
+    line = said(pattern)[0]
+    print(line[:300])
+    return line
+
+
+def no_room(dirs):
+    """K548, argument "full": member 3 is started where no file can grow (a file size limit of 0, standing for a full
+    drive; its stderr is a pipe). It says why it cannot start, and the next start with room finds the store it had."""
+    def limit():
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+    mdraft = t.c.dir / 'n3' / 'mdraft'
+
+    def stored():
+        return {str(p.relative_to(mdraft)): (p.stat().st_size, len(p.read_bytes().rstrip(b'\0')),
+                                             hashlib.sha256(p.read_bytes()).hexdigest()[:12])
+                for p in sorted(mdraft.rglob('*')) if p.is_file()}
+
+    shim = t.c.dir / 'noroom.so'
+    subprocess.run(['cc', '-shared', '-fPIC', '-o', str(shim), str(h.ROOT / 'tests' / 'k548_noroom.c'), '-ldl'],
+                   check=True)
+    for n in range(50):
+        t.make(1, dirs[0], f'n{n}')
+    argv = list(t.c.procs[3].args)
+    t.c.stop(3)
+    before = stored()
+    r = subprocess.run(argv, env=dict(t.c.env, **env), preexec_fn=limit, capture_output=True, text=True,
+                       timeout=60 * h.k.SLOW)
+    after = stored()
+    print(f'no room: rc={r.returncode}')
+    print('\n'.join(x[:300] for x in r.stderr.splitlines()[-8:]))
+    assert r.returncode == 1 and 'kv_lsm_open' not in r.stderr and after == before, sorted(before.items() ^ after.items())
+    # the KV directory alone without room: the start gets as far as the KV engine
+    r = subprocess.run(argv, env=dict(t.c.env, **env, LD_PRELOAD=str(shim), K548_NOROOM=str(mdraft / 'kv')),
+                       capture_output=True, text=True, timeout=60 * h.k.SLOW)
+    print(f'kv without room: rc={r.returncode}')
+    print('\n'.join(x[:400] for x in r.stderr.splitlines() if 'noroom' in x or 'kv_lsm' in x))
+    assert r.returncode == 1 and re.search('kv_lsm_open .* failed; refusing to start. Check the data drive and its free '
+                                           'space first; if the KV store is damaged, run ' + BACK, r.stderr), r.stderr
+    after = stored()
+    print('changed (size, bytes before the zero tail, hash):',
+          {k: (before.get(k), after.get(k)) for k in sorted(set(before) | set(after)) if before.get(k) != after.get(k)})
+    t.restart(3, extra_env=env)      # with room again
+    t.make(1, dirs[0], 'back')
+    h.k.assert_replicas_identical(t.c, nodes=[1, 2, 3])
+    print('with room: member 3 started on the same store; key digests equal at the three members')
+    print('PASS test_k102_join_bad_block full')
 
 
 def key_places(key):
@@ -52,6 +130,19 @@ def key_places(key):
 
 def stamp(line):
     return datetime.datetime.fromisoformat(line.split()[0].replace('Z', '+00:00')).timestamp()
+
+
+def served(g, ino):
+    """True once the member that leads g now answers a GETATTR of ino. Not a fixed member: one that leads neither group
+    while the other of 1 and 2 leads both answers NOT_PRIMARY with that hint, every time."""
+    end = time.monotonic() + 30 * h.k.SLOW
+    while time.monotonic() < end:
+        rid = t.c.leader_placement(1)[g]
+        lead = next((i for i in (1, 2) if t.c.node_id(i) == rid), None)
+        if lead and t.call(lead, 'getattr', ino)[0] == 0:
+            return True
+        time.sleep(0.2)
+    return False
 
 
 def leads_after_failed_store():
@@ -87,7 +178,7 @@ def leads_after_failed_store():
     if led: fails.append(f'member 3 led again: {led[:3]}')
     for g, d_g in ((a, d), (b, dirb)):      # one write and one read through each group, from the other two
         ino = t.make(1, d_g, 'after')
-        ok = t.read_at(1, d_g) or t.read_at(2, d_g)
+        ok = served(g, d_g)
         print(f'group {g} from members 1 and 2: created ino={ino}, getattr ok={ok}')
         if not ok: fails.append(f'group {g} not served by the others')
     rc, out = h.k.mgmt(t.env, 'raft-status', t.c.ep(3))
@@ -114,6 +205,9 @@ def notrun(why):
 try:
     h.k.place_leaders(t.c, 1)
     dirs = t.one_per_group()
+    if sys.argv[1:] == ['full']:
+        no_room(dirs)
+        sys.exit(0)
     a, b = 0, 2
     d, dirb = dirs[a], dirs[b]
     filled = t.fill(dirs) if REBUILD else []
