@@ -141,7 +141,15 @@ static int row_apply(void *app, uint64_t index, uint64_t term, const uint8_t *cm
 
 static uint32_t start_voters = 1; /* test_snap_offered_unsynced.c: a follower of 3 */
 
-static int no_send(void *net, const struct efs_raft_msg *m) { (void)net; (void)m; return EFS_OK; }
+static unsigned image_acks; /* replies that say "I hold the state at ROWS" */
+
+static int no_send(void *net, const struct efs_raft_msg *m)
+{
+    (void)net;
+    if (m->type == EFS_RAFT_MSG_SNAP_REP && m->success && m->vote_granted && m->match_index == ROWS)
+        image_acks++;
+    return EFS_OK;
+}
 
 static struct efs_raft_disk *start(struct efs_raft_host *h, const char *root)
 {

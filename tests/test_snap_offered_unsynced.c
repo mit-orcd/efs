@@ -80,9 +80,11 @@ static unsigned offered(int image, unsigned *bad)
         offer(&h, &snap);
         drain(&h);
     }
-    printf("image=%d: before the loss log snap=%llu\n", image, (unsigned long long)efs_raft_snap_index(h.g[0].r));
-    if (efs_raft_snap_index(h.g[0].r) != (image ? ROWS : 0))
-        (*bad)++; /* the path under test was not taken */
+    printf("image=%d: before the loss log snap=%llu, image acks=%u\n", image,
+           (unsigned long long)efs_raft_snap_index(h.g[0].r), image_acks);
+    if (image_acks != (image ? 1u : 0u))
+        (*bad)++; /* the offer was not answered: the path under test was not taken */
+    image_acks = 0;
     MUST(nftw(live, walk_lose, 16, FTW_PHYS) == 0); /* power goes here */
     set_armed(0);
     if (image != 2)
