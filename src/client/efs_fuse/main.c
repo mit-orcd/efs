@@ -16,7 +16,9 @@
 #include "../stop_control.h"
 #include "../put_phase.h"
 #include <dlfcn.h>
+#include <fuse_log.h>
 #include <poll.h>
+#include <pthread.h>
 
 #ifdef EFS_TABLE_CHECK
 #include <sys/syscall.h>
@@ -55,6 +57,17 @@ static void unmount_unclean(const char *reason)
     if (!g_unmount_unclean && reason && *reason)
         snprintf(g_unclean_reason, sizeof(g_unclean_reason), "%s", reason);
     g_unmount_unclean = 1;
+}
+
+/* K566: libfuse logs a failed read of /dev/fuse from a worker that its loop may cancel. A cancel inside the print left
+ * stderr locked for good, and the unmount then hung before its flush. The cancel now waits for the end of the line. */
+static void fuse_log_whole_line(enum fuse_log_level level, const char *fmt, va_list ap)
+{
+    int was;
+    (void)level;
+    pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &was);
+    vfprintf(stderr, fmt, ap);
+    pthread_setcancelstate(was, NULL);
 }
 
 /* K444 (D64: the wait itself is unchanged): what the unmount drain is waiting for, said once when the wait starts and
@@ -1552,6 +1565,7 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
     }
     (void)ll_inval_start();
     efs_client_size_cut_hook = ll_inval_cut;
+    fuse_set_log_func(fuse_log_whole_line);
     ret = fuse_session_loop_mt(g_fuse_se, config);
     efs_delegation_stop_callbacks();
     fuse_loop_cfg_destroy(config);
