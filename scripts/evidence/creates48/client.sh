@@ -1,5 +1,5 @@
 #!/bin/bash
-# client.sh OUT TREE smoke|probe|stock   on the client host; MEMBERS="ip:port ..." (seed first), cluster started and empty.
+# client.sh OUT TREE smoke|probe|stock|wire   on the client host; MEMBERS="ip:port ..." (seed first), cluster started and empty.
 # smoke, probe: TREE is the patched build with rpcwire.so in it, preloaded on efs-fuse; probe after smoke with
 # KEEP=1 (same cluster, no mkfs) and the same OUT. stock: unpatched build, no preload.
 # One mount for the whole pass; each cell is mdtest create (0 bytes) into a fresh parent, then 12 s of idle so the
@@ -15,7 +15,7 @@ LOGDIR=${LOGDIR:-/data1/efs/runs/${RUN:-creates48}/logs}
 mkdir -p "$OUT" "$MNT" "$LOGDIR"
 ! mountpoint -q "$MNT" || { echo "$MNT already mounted" >&2; exit 1; }
 pre=
-if [ "$PASS" != stock ]; then
+if [ "$PASS" = wire ]; then # its own pass: the preload slowed the first counter pass four times
     [ -f "$TREE/rpcwire.so" ] || { echo "build $TREE/rpcwire.so first" >&2; exit 1; }
     pre="env LD_PRELOAD=$TREE/rpcwire.so RPCWIRE_LOG=$LOGDIR/rpcwire"
 fi
@@ -55,7 +55,7 @@ shared="-n 64 -I 1"
 uniq="-u -n 64"
 case $PASS in
 smoke) cell smoke 2 $shared -i 8 ;;
-probe|stock) # the same four cells in both arms; the driver repeats the pair on new clusters
+probe|stock|wire) # the same four cells in every arm; the driver repeats the pair on new clusters
     cell shared48 48 $shared -i 16
     cell uniq48 48 $uniq -i 16
     cell shared1 1 $shared -i 16
