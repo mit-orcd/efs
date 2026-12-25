@@ -1,6 +1,6 @@
 # A log cut ahead of the KV WAL's barrier loses applied rows at power loss (Dec 24 2026)
 
-**Verdict: FAIL (red unit) on `053dd76e95bb`.** A second path with the same order, `raft.c:2365`, is **red on the repaired `src`** and not repaired (below). The smallest repair is prepared on `claude/snap-cut-sync`: **PASS there, not landing** without fable's go. The code path is in 1.0
+**Verdict: FAIL (red unit) on `053dd76e95bb`.** A second path with the same order, `raft.c:2365`, is **red on the repaired `src`** (`f35d3fc961aa`); it is repaired only on `claude/snap-cut-callback` (1.0.2, not landing, below). The smallest repair is prepared on `claude/snap-cut-sync`: **PASS there, not landing** without fable's go. The code path is in 1.0
 (`host_maybe_snapshot`, `efs_raft_snapshot` at `v1.0.0-alpha`, the tech lead's check); the unit was not run there.
 Found while writing the K354 form (branch `claude/k354-image-on-demand`). No K row yet.
 
@@ -164,7 +164,7 @@ else one more round (up to two `fdatasync`s). Neither barrier takes `h->mu` and 
 
 **Owed**
 - **The sync's length on the pump, measured once under load on a physical member.**
-- A repair of `raft.c:2365` (the second path below), and the ruling on its form.
+- `raft.c:2365`: built on `claude/snap-cut-callback` (below); fable's ruling on it, and landing it in 1.0.2.
 
 - **The new log line shown printing on a mounted run.** It prints only when the KV WAL's sync fails: one member with an
   `fdatasync` failure injected on its WAL at a cut.
@@ -292,7 +292,9 @@ not `efsd`'s disk store: `src/server` names nothing of `raft_mem.c`):
 - `snap_installed`: called at 2365, 2437, 2462; `efs_raft_snapshot`: once outside `src/sim/`.
 Text search only: a write through another name of the struct field would not show; none was found by reading these.
 
-## The second path (`raft.c:2365`): red, not repaired
+## The second path (`raft.c:2365`): red before the callback form
+
+This section describes the tree without that form.
 
 `tests/test_snap_offered_unsynced.c` (branch `claude/snap-cut-offered`, built by `make tests/test_snap_offered_unsynced`,
 **not** in `make test`: red on purpose). A follower of three voters; one `drain_inbox` takes the leader's
@@ -373,7 +375,14 @@ fcstor009 at `e0cd60f61c05`, `/data1/07/k485-callback/`:
 | mutant: the offered path does not call it | offered unit FAIL (100 gone under the hold and with the sync failing); cut unit PASS |
 | mutant: the offered path ignores its result | offered unit FAIL (100 gone with the sync failing); cut unit PASS |
 | 224 `tests/test_*.py` that read `raft_host.c` or `raft.c` and start no daemon | 223 pass; `test_k389_held_slice.py` NOTRUN (needs the fault build) |
-| ASan 28 entries, TSan 17 (those reading either file, and the raft units) | PASS 28/28, 17/17 |
+| ASan 28 entries, TSan 17 (those reading either file, `raft`, `raft_store` and both cut units) | PASS 28/28, 17/17 |
+
+The form built is not the one on paper above (a success answer with `match_index` and no record): the path still cuts,
+after the barrier. **Ruling on 2365's form and the sha: fable's.** What the leader does when a failed barrier sends it no
+reply: not traced.
+
+The two cut units set the callback themselves and the core takes none as no barrier, so
+`tests/test_k367_retract.py` now asserts the host's wiring: red with the line removed.
 
 **NOTRUN:** `make test` as a whole, any daemon or mounted test of this form, the fault-build units, the simulator.
 
