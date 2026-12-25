@@ -36,7 +36,7 @@ cell() { # name ranks mdtest-args... (the last one is the -i count)
     shift 2
     mkdir "$MNT/$PASS-$name"
     t0=$(now)
-    out=$("$MPIRUN" -np "$ranks" "$MDTEST" -a POSIX -F -C -w 0 -b 1 -z 0 -i 1 "$@" -d "$MNT/$PASS-$name" </dev/null)
+    out=$("$MPIRUN" --nooversubscribe -np "$ranks" "$MDTEST" -a POSIX -F -C -w 0 -b 1 -z 0 -i 1 "$@" -d "$MNT/$PASS-$name" </dev/null)
     t1=$(now)
     printf '%s\n' "$out" >"$OUT/$PASS-$name.txt"
     python3 - "$OUT/$PASS-$name.txt" "$PASS" "$name" "$ranks" "$t0" "$t1" "${!#}" >>"$OUT/runs.jsonl" <<'PY'
@@ -55,14 +55,7 @@ shared="-n 64 -I 1"
 uniq="-u -n 64"
 case $PASS in
 smoke) cell smoke 2 $shared -i 8 ;;
-probe)
-    for r in 1 2 3; do
-        cell shared48-r$r 48 $shared -i 16
-        cell uniq48-r$r 48 $uniq -i 16
-    done
-    cell shared1 1 $shared -i 16
-    cell uniq1 1 $uniq -i 16 ;;
-stock)
+probe|stock) # the same four cells in both arms; the driver repeats the pair on new clusters
     cell shared48 48 $shared -i 16
     cell uniq48 48 $uniq -i 16
     cell shared1 1 $shared -i 16

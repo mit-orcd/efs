@@ -8,6 +8,7 @@ case $1 in
 start)
     tree=$2 slot=$3 port=$4 seed=$5 obs=$6
     ip=$(ip -4 -o addr show ibs1f0 | awk '{sub("/.*","",$4); print $4}')
+    [ -n "$ip" ] || { echo "no address on ibs1f0" >&2; exit 1; }
     d=/data1/$slot/creates48-$port
     mountpoint -q /data1/$slot && [ -w /data1/$slot ] && [ ! -e "$d" ] || { echo "slot /data1/$slot unmounted, unwritable or $d exists" >&2; exit 1; }
     mkdir "$d" "$d/store"
