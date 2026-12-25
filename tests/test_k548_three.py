@@ -9,11 +9,11 @@ no mount. The damage is one inode row deleted offline, as in tests/test_k102_joi
 
 Exit 0 PASS, 1 FAIL, 2 NOTRUN (the member did not halt).
 """
-import os, re, shutil, subprocess, sys, tempfile, time
+import os, re, subprocess, sys, time
 from pathlib import Path
 
 import k102_cluster as h
-from sanitize_env import cflags, libefs
+from k548_cut import build_cut
 
 ALL = (1, 2, 3)
 N = int(os.environ.get('K548_FILES', '200'))     # per group
@@ -21,21 +21,6 @@ MODE = sys.argv[1] if len(sys.argv) > 1 else 'rebuild'
 REBUILD = h.ROOT / 'efsd'                         # the operator's binary, not the fault build
 os.environ.setdefault('EFS_FAULT_SNAP_BYTES', '8192')
 assert REBUILD.exists(), 'NOTRUN: run make first'
-
-# The shipped command stopped after step K548_STEP, on a real member store (REBUILD_CUT is compile-time only).
-CUT = r'''
-#include <stdlib.h>
-#include <unistd.h>
-static int stop_at;
-#define REBUILD_CUT(step) do { if ((step) == stop_at) _exit(7); } while (0)
-#include "server/kv_rebuild.c"
-int main(int argc, char **argv)
-{
-    char err[512];
-    stop_at = atoi(argv[2]);
-    return efs_kv_rebuild(argv[1], err, sizeof(err));
-}
-'''
 
 t = h.Three('k548')
 c = t.c
@@ -234,18 +219,14 @@ try:
 
     argv = list(c.procs[3].args)
     c.stop(3)
-    with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as d:
-        (Path(d) / 'cut.c').write_text(CUT)
-        subprocess.run(['cc', '-std=gnu11', '-w', *cflags(), '-I', str(h.ROOT / 'include'), '-I', str(h.ROOT / 'src'),
-                        '-I', str(h.ROOT / 'src/common'), f'{d}/cut.c', libefs(), '-lpthread', '-o', f'{d}/cut'],
-                       check=True)
-        for step in (3, 4):      # before the old engine is moved, then between the two renames
-            assert subprocess.run([f'{d}/cut', str(mdraft()), str(step)]).returncode == 7
-            left = untouched(3) + (['kv'] if (mdraft() / 'kv').exists() else [])
-            r = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=60 * h.k.SLOW)
-            print(f'stopped after step {step}: mdraft holds {left}; start rc={r.returncode} '
-                  f'{r.stderr.strip().splitlines()[-1]}', flush=True)
-            assert r.returncode == 1 and 'unfinished rebuild' in r.stderr, r.stderr
+    cut = build_cut(os.environ.get('TMPDIR'))
+    for step in (3, 4):      # before the old engine is moved, then between the two renames
+        assert subprocess.run([cut, str(mdraft()), str(step)]).returncode == 7
+        left = untouched(3) + (['kv'] if (mdraft() / 'kv').exists() else [])
+        r = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=60 * h.k.SLOW)
+        print(f'stopped after step {step}: mdraft holds {left}; start rc={r.returncode} '
+              f'{r.stderr.strip().splitlines()[-1]}', flush=True)
+        assert r.returncode == 1 and 'unfinished rebuild' in r.stderr, r.stderr
     assert rebuild().returncode == 0 and untouched(3) == ['kv.damaged']
 
     kv = (mdraft() / 'kv').stat().st_ino
