@@ -192,3 +192,10 @@ again whole. fable's ruling: only 1b repeats; 1 (`p1/173534`) and 1c (`p1c/17585
 1b ran twice: p1b/180126 ran zero tests, the gate's script refused a mount directory left by the trial p1b/133302; /data1/efs/mounts/fgrun was renamed to /data1/efs/mounts/fgrun-b79b11-133302, no script and no source changed. The rerun is `p1b/180334` (18:03).
 
 `test_sparse_metadata` was NOTRUN on fstor007 (no free huge page given) and is covered by `p1/173750` on fcstor004, passed 18:02. K249 and K252 are covered by 1b and 7d.
+
+### Part 6b, started three times
+
+As the tech lead reports it: 6b was started three times by mistake on fcstor006 (`p6b/180321`, `p6b/180324`,
+`p6b/180329`, 18:03; old copies of the chain script were still alive on the Mac). `180324` and `180329` were stopped at
+18:34 without a result: neither reds nor passes. `180321` goes on alone and is the one that counts; it shared the host
+and drive with the other two from 18:04 to 18:34. No source or script of the gate changed.
