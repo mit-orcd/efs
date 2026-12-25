@@ -298,7 +298,7 @@ that halt. These lines now name it (`src/server/raft_host.c`):
 |---|---|---|
 | `INCOMPATIBLE ... unreadable block` | stop the member, `efsd --rebuild-kv STORAGE` | line: unit; rebuild out of this halt: the mounted cell, with the old line |
 | membership record unreadable; `refusing to start` | `efsd --rebuild-kv STORAGE`; for a newer encoding: run the cluster's build | line and rebuild: unit; the newer-encoding branch not run |
-| `kv_lsm_open ... failed; refusing to start` (new words) | the rebuild if the KV store is damaged | line and rebuild: unit |
+| `kv_lsm_open ... failed; refusing to start` (new words) | check the data drive and its free space first; the rebuild if the KV store is damaged | line, rebuild and the no-room start: unit |
 
 The mounted proof of the new lines is NOTRUN: no run on the mount hosts during the 1.0.1 final run.
 
@@ -319,3 +319,19 @@ with the `row` control, `test_apply_unsupported.py` and `test_txn_apply_exact.py
 `test_shutdown_bounded.py` and `test_txn_stack_frames.py`; `test_k548_three.py` passed at `5bdeb0bf3c`. Run: build
 `make FUSE_ROOTS=$HOME/efs/libfuse all tests/faults/efsd`, then `python3 tests/test_k102_join_bad_block.py` with
 `EFS_STORE_ROOT` on the data volume. Raw output: `/data1/06/k548h-022205` on fcstor012.
+
+### A start with no room (Dec 25, `6bb87ea176`, fcstor012): PASS
+
+`tests/test_k102_join_bad_block.py full` (three loopback efsd, no mount, 4 s); the order of the advice is the tech lead's
+ruling. No real drive was filled.
+
+- No file can grow at all (file size limit 0): the start is refused at the data directory's O_DIRECT probe, before the KV
+  engine, so the line is not printed; nothing under `mdraft` changed.
+- No room in `mdraft/kv` only (`tests/k548_noroom.c`, `ENOSPC` by `LD_PRELOAD`): the write to `wal.1` and the creation
+  of `wal.2` are refused and the line is printed. The failed start is not byte for byte neutral: it cuts `wal.1` to its
+  used length (the reserved zero tail goes), removes the empty reserved `wal.2` and counts a boot in `boot.bin`. The next
+  start with room serves the same store, key digests equal at the three members.
+
+At the same head `test_k102_join_bad_block.py` (34 s) and `test_k548_rebuild_named.py` PASS. The bad-block run's setup
+reports NOTRUN at times (no segment of member 3 holds the row outside a first block): 2 of the 5 runs on Dec 25 from
+`082963e4aa` on.
