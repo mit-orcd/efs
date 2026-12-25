@@ -135,6 +135,8 @@ def main():
     def make(*a):
         return subprocess.run(['make', *a], cwd=ROOT, env=env, capture_output=True, text=True, errors='replace')
 
+    for name in ('PKG_CONFIG_PATH', 'LD_LIBRARY_PATH'):  # make's exports: the private libfuse, as under make test
+        env[name] = make('-s', '--eval=pi-env: ; @echo "$(%s)"' % name, 'pi-env').stdout.strip()
     dry = make('-n', 'test').stdout
     commands = list(dict.fromkeys(l.strip() for l in dry.splitlines() if COMMAND.match(l.strip())))
     commands = [c for c in commands if re.search(args.k, c)]
