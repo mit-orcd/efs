@@ -1,6 +1,6 @@
 # The final 1.0.1 gate run (Dec 25, 2026)
 
-**Verdict: none yet.** Draft written while parts were still running (Dec 25, 04:48 EST). One part has failed:
+**Verdict: none yet.** Draft written while parts were still running (Dec 25, 04:56 EST). One part has failed:
 part 1 on fstor007. The first release head is `8bf5a1cf3fb3d401c8490465d66623904e9bb9c9`; every `RESULT` here is of a release
 run (`GATE_RELEASE`). Lines, hosts and holds: [the plan](gate101-final-run-plan-20261224.md).
 
@@ -25,7 +25,7 @@ efs4. One row per part and head: a later run of a part is a new row with its own
 | 6b | `8bf5a1cf3fb3` | fcstor006 | 02:27 | 04:12 | `p6b/022707` | passed | `k22-snapshot-import-1gib` 1 of 1 | none in the count lines |
 | 6c | `8bf5a1cf3fb3` | node9900 | 04:26 | 04:44 | `p6c/042642` | passed | K106 30 runs, 30 passed | none |
 | 6d | `8bf5a1cf3fb3` | node9900 | 04:45 | 04:47 | `p6d/044513` | passed | K109: 4 of 4, 2 of 2, 2 of 2, 1 of 1 | none |
-| 6e | `8bf5a1cf3fb3` | node9900 | | | | no result | | |
+| 6e | `8bf5a1cf3fb3` | node9900 | 04:48 | 04:54 | `p6e/044803` | passed | K111: arm 3 60 of 60 run, arm 5 60 of 63 run (target 60, failures 0) | none |
 | 7a | `8bf5a1cf3fb3` | fcstor006 | 01:58 | 02:25 | `p7a/015825` | passed | 3 lines, 3 passed | none |
 | 7b | `8bf5a1cf3fb3` | fcstor003 | 01:58 | 02:03 | `p7b/015833` | passed | 2 lines, 2 passed | none |
 | 7c | `8bf5a1cf3fb3` | fcstor003 | 02:04 | 02:27 | `p7c/020418` | passed | 9 lines, 8 passed | K501 mounted NOTRUN: state reached 0 of 10; not a pass, the row passes by its units |
@@ -55,6 +55,7 @@ RESULT p6a 8bf5a1cf3fb3 passed (rc 0, 04:26)
 RESULT p6b 8bf5a1cf3fb3 passed (rc 0, 04:12)
 RESULT p6c 8bf5a1cf3fb3 passed (rc 0, 04:44)
 RESULT p6d 8bf5a1cf3fb3 passed (rc 0, 04:47)
+RESULT p6e 8bf5a1cf3fb3 passed (rc 0, 04:54)
 RESULT p7a 8bf5a1cf3fb3 passed (rc 0, 02:25)
 RESULT p7b 8bf5a1cf3fb3 passed (rc 0, 02:03)
 RESULT p7c 8bf5a1cf3fb3 passed (rc 0, 02:27)
@@ -105,7 +106,7 @@ K213).
 ## Lines and trees
 
 The first line of `log.txt` and `run.sh` against the plan's line (host, slot, commit, `GATE_RELEASE`): compared here and
-matching for 1 (both hosts), 4, 6a to 6d and 7a to 7f; for 9, which writes no `run.sh`, the first line of `log.txt` only
+matching for 1 (both hosts), 4, 6a to 6e and 7a to 7f; for 9, which writes no `run.sh`, the first line of `log.txt` only
 (host, commit, members and mount defaulted). Reported by `local_bac30908` for 5, and by `local_277c4315` for 2, 3 and
 10a; not compared here.
 
