@@ -226,7 +226,7 @@ window with the old leader down.
 
 ## The mounted three-member cell (Dec 25, landing condition 4): PASS, with its red-before
 
-`tests/test_k548_mounted.py` on the join `834f127326` plus the cell, run at `31c1c23eee` (changes `tests/`, `Makefile`
+`tests/test_k548_mounted.py` on the join `834f127326` plus the cell, final run at `95fd463353` (changes `tests/`, `Makefile`
 and `tests/budgets.tsv` only; binaries built at `98bdb8ef91`, same sources). fcstor005, shared, three loopback efsd
 (TCP, 1G quota, stores on `/data1/06`), a mount through member 1, mounts under `/tmp/efs/mounts`. Members are the fault
 build with `EFS_FAULT_MEMTABLE_BYTES=1048576` only; `--rebuild-kv` is `./efsd`.
