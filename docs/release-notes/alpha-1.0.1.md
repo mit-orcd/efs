@@ -207,7 +207,9 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
 - **A server can lack metadata after a power loss** ([K562](../status/k/K562.md), [K563](../status/k/K563.md), small tests; no power was cut;
   1.0 has it too, in more cases). *When:* a server loses power, or its operating system crashes, just after it has shortened its metadata
   log. *You see:* no error. That server can lack its latest metadata changes, such as a created file or a new size, although the calls had
-  returned 0, and it does not notice at its start. The other servers normally still have them. The regular case is repaired in 1.0.1, checked
+  returned 0, and it does not notice at its start. The other servers normally still have them. If that
+  server then leads, a file created shortly before the power loss can be missing (`ENOENT`) or show an older size, for every
+  client, with no error. The regular case is repaired in 1.0.1, checked
   by reading the code and by a small test. A rarer case stays: the server had caught up, and another server still sent it a full copy.
   *Do:* there is no tested way to find or repair such a server.
 - **Connection limit: 4,096 per server; it cannot be changed** ([K480](../status/k/K480.md), [K502](../status/k/K502.md)). *When:*
