@@ -228,9 +228,9 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
 - **17 or more waiting locks** ([K520](../status/k/K520.md)). *When:* 16 lock calls (`flock()` or `fcntl(F_SETLKW)`) of one mount already wait. *You see:* the next blocking
   `flock()` returns `EAGAIN` at once. A blocking `fcntl()` lock on another, free file also did not return within 30 s while 16
   others waited. *Do:* treat `EAGAIN` as "try again"; keep fewer waiters.
-- **Two mounts writing the same place** ([K527](../status/k/K527.md), small test; not seen on a mount). *When:* a mount sends a
-  128 KiB part a second time before the first send is settled; the first is stored; another mount then changes bytes of the first
-  and saves them; the second is refused and stored again. *You see:* no error; the other mount's saved bytes are replaced by
+- **Two mounts writing the same place** ([K527](../status/k/K527.md), small test; not seen on a mount). *When:* a mount
+  has stored a 128 KiB part, but the server's answer has not reached it yet or is lost; another mount then changes bytes of
+  that part and saves them; the first mount then sends the part again. *You see:* no error; the other mount's saved bytes are replaced by
   older ones. By reading the code, 1.0 has it too, in more cases. *Do:* no tested way around it is known.
 - **A save ends in `EIO` when the servers accept no new connection** ([K538](../status/k/K538.md), mount test; 1.0 has it too).
   *When:* the servers answer on the connections a mount already holds but accept no new one (the test forces this).
