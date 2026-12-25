@@ -1,6 +1,7 @@
 # K354: a group image only when a member needs one (form for 1.1, Dec 24 2026)
 
-No code. By source at `claude/k546-on-k545` `f870585dbb` (devel's cadence code), nothing run. Row:
+No code. By source, nothing run. Read at `claude/k546-on-k545` `f870585dbb`; `host_maybe_snapshot`, `host_snap_open`,
+`host_snap_export_pass`, `send_snap`, `snap_ensure` and `efs_raft_snapshot` are the same text on devel. Row:
 [K354](../k/K354.md). Its Disposition names two forms: an incremental image, or export only on need.
 
 **Pick: cut the log without an image; make the image when a member asks; keep the log while that image is in flight.**
@@ -24,16 +25,15 @@ export (205 s at 2^27 files).
 
 ## Can the cut and the image be parted? Yes, with four changes
 
-1. **The cut** is `save_snap` alone. It is safe only up to the KV's durable position, `cursor_durable`: at restart
-   `efs_raft_restore_applied` raises applied to the cut point, so a cut past it would skip entries.
-   *Seen on the way, not proven:* today `host_snap_open` can return `BUSY` from `efs_kv_lsm_flush_nowait` before
-   anything is flushed, `efs_raft_snapshot` reads `BUSY` as "export queued" and cuts anyway, and nothing compares the
-   cut with `cursor_durable`.
-2. **The ask** goes through `snap_want`, so `efs_raft_snapshot` sets the cut point and the export to the same index.
-   Today only `ni <= 1` sets it; a peer behind the floor with `ni > 1` must too. The direct path in `send_snap` ("no
-   file: export at the applied index") **does not converge while writes flow**: the next call asks for the cut point
-   again, then for a newer applied index, and starts another export instead of sending the finished one. It exists today
-   only until the first 512 MiB after a restart.
+1. **The periodic cut** is `save_snap` alone, at `min(applied, cursor_durable)`: at restart `efs_raft_restore_applied`
+   raises applied to the cut point, so a cut past the KV's durable cursor would skip entries.
+2. **The ask does not cut.** It exports at the applied index X of that moment, and that X is held with the transfer
+   until it ends; `send_snap` sends it, not an image named after the cut point (today it also sends nothing while
+   `snap_idx` is 0). X is at or above the cut, so the floor is never past X + 1. A follower behind the floor must raise
+   the ask whatever its `ni`; today only `ni <= 1` does (`snap_want`). Today's direct path in `send_snap` ("no file:
+   export at the applied index") **does not converge while writes flow**: the next call asks for the cut point again,
+   then for the newer applied index, and starts another export instead of sending the finished one. It is reached only
+   after a restart, until the next 512 MiB.
 3. **Only a peer that answers may ask.** `send_snap` is also reached for a silent peer; without this a dead member
    causes export after export. The image is deleted when no asking peer is left (today the newest file of each group
    stays on disk for good).
@@ -42,11 +42,21 @@ export (205 s at 2^27 files).
 
 No wire change (a follower already takes an image at any index at or past its own) and no disk format change.
 
+Change 4 has a price: restart reads the whole log, so while an image is in flight a restart reads up to an image's
+size of it.
+
 **Why 4 is needed, today as well as after.** After installing index X the member needs X+1 from the log. The log keeps
 between 512 MiB and 1 GiB. With `T` = export + send + the receiver's own export and diff + import, and `R` command
-bytes a second, it lands only if `R x T` stays inside that. The export alone is 205 s at 2^27 files (`R` under
-2.6 MB/s) and about 1.8 h at 2^32 (`R` under 0.1 MB/s). `R` per create in a cluster is not measured. With the pin it
-converges while `R x T` is under the image size; above that the member cannot be caught up and the leader must say so.
+bytes a second, it lands only if `R x T` stays inside that. The export alone is 205 s at 2^27 files: `R` under
+2.6 MB/s, about **24,000 creates a second** in the group at [K354](../k/K354.md)'s 109 command bytes a create. At 2^32
+(export about 1.8 h) it is under about 760 creates a second. With the pin it converges while `R x T` is under the image
+size; above that the member cannot be caught up and the leader must say so.
+
+**Seen on the way, not proven (needs a red unit).** `host_maybe_snapshot` runs while the pump holds the KV WAL's fsync
+(`efs_kv_lsm_sync_hold`; released later in the same cycle), and it cuts at the applied index, not at `cursor_durable`.
+`efs_kv_lsm_flush_nowait` only freezes the memtable, or returns `BUSY` when it cannot, which `efs_raft_snapshot` takes
+as "export queued". If the log's SNAP record reaches disk before that WAL does and the host then loses power, the
+member restarts with applied raised past what its store holds. Not traced: when the SNAP record is synced.
 
 ## Bytes per 512 MiB of a group's commands, at 2^27 (134,217,728) files
 
@@ -55,7 +65,7 @@ a store with no Raft; **M** = measured there, **D** = derived.
 
 | | today | pick, nobody asks | pick, one ask: leader | receiver |
 |---|---|---|---|---|
-| image bytes written | 34.4 GB (M) | 0 | 34.4 GB | 34.4 GB received + 34.4 GB its own export for the diff (D) |
+| image bytes written | 34.4 GB (M) | 0 | 34.4 GB | 34.4 GB received, plus its own export for the diff: near 0 if empty, up to 34.4 GB if returning (D) |
 | store bytes read | about the whole shared store, 69 GB (D) | 0 | about 69 GB | about 69 GB |
 | GC thread busy | 205 s (M) | 0 | 205 s | export and import, not measured |
 | image kept on disk | 34.4 GB, twice during an export (D) | 0 | until the peer is caught up | until imported |
@@ -90,7 +100,12 @@ member asks. K352 has to be fixed with or before this. The export's second descr
 1. The ask and the pin (changes 2 to 4), with the periodic export still there. Red: a lagging follower under a moving
    applied index is never sent an image right after a restart; a cut drops the log under an image in flight; a silent
    peer starts exports.
-2. The cut without an export (change 1). Red: no file is written with every member current; a cut past `cursor_durable`.
+2. The cut without an export (change 1). Red: no file is written with every member current; a cut past
+   `cursor_durable`. The no-log-bytes path (`HOST_SNAP_MIN`) cuts the same way.
 3. A mounted cell: a member stopped past the window under load rejoins (K113's cell), one wiped member, one K548 rebuild.
 
-Not measured: import and diff time, command bytes per create, replay speed against import speed.
+Tests that name the image path and must be re-read: `test_raft.c`, `test_raft_store.c`, `test_snap_import_host.c`,
+`test_snap_import_pump.c`, `test_wire.c`, `test_k22_snapshot_import.py`, `live/k475_silent_live.py`,
+`live/rdma_snapshot_lag.py`, `measure/k22_stalled_follower.sh`, `measure/raft_snap_state.sh`.
+
+Not measured: import and diff time, replay speed against import speed.
