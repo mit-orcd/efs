@@ -57,25 +57,42 @@ handed out by the CREATE, which changes K13.
 | per file | today: rounds / commits / ms | floor, standing | floor, idea | today / floor | D5: NFS ahead, today -> at floor |
 | --- | --- | --- | --- | --- | --- |
 | (a) create + close, 0 bytes | R1-R5: 5 / 2 / 1.67 | R1, R4: 2 / 1 / 1.00 | same | 1.7x | 6.92x -> 4.1x |
-| (b) 4 KiB + close | R1-R9: 9 / 6 / 5.20 (from source; T has no close without fsync) | R1, R4, R7, R8, R9: 5 / 3 / 3.66 | R1, R4, R8, R9: 4 / 2 / 3.02 | 1.4x, idea 1.7x | 8.10x -> 5.7x, idea 4.7x |
+| (b) 4 KiB + close | R1-R9: 9 / 6 / 5.22 (from source; T has no close without fsync) | R1, R4, R7, R8, R9: 5 / 3 / 3.66 | R1, R4, R8, R9: 4 / 2 / 3.02 | 1.4x, idea 1.7x | 8.10x -> 5.7x, idea 4.7x |
 | (c) 4 KiB + fsync | R1-R10: 10 / 6 / 6.37 | R1, R4, R7, R8, max(R9, R10): 5 / 3 / 4.21 | R1, R4, R8, max(R9, R10): 4 / 2 / 3.58 | 1.5x, idea 1.8x | no D5 row |
 
-**The floor is still slower than NFS, by about 4x to 6x, and the part is the commit and the data steps.**
-The D5 column assumes D5's run behaves like T (other commit and hosts; D5 keeps ratios, not times). Under
-that assumption NFS takes about 0.24 ms per 0-byte file, and EFS's one CREATE commit alone is 0.54 ms. A member
-`fdatasync()` in T's cell has a median of 0.25 ms (p90 0.62), so drive sync is about half a commit; a whole
-read round (LOOKUP) is 0.10 ms, so network is not what keeps the floor up. FUSE and client work (about 1 ms in
-(b)) matter next. Even data carried inside the REPORT commit (no ticket, PUT or barrier; not studied) leaves (b)
-at about 2.3 ms, NFS still about 3.5x ahead.
+**The floor is still slower than NFS, by about 4x to 6x as a best case. Two parts keep it there: commit time and
+the client's own time. Not the network.** The D5 column assumes D5's run behaves like T (other commit and hosts;
+D5 keeps ratios, not times). Under that assumption NFS takes about 0.24 ms per 0-byte file and 0.64 ms per 4 KiB
+file.
+- Client remainder alone: 0.36 ms in (a) and 1.03 ms in (b), both above NFS's whole file. So no change to the number
+  of commits reaches NFS by itself. The remainder is time in no round trip (about 0.26 ms before `open()`'s first
+  send, 0.38 ms before R6); T's build writes a trace line per frame, so it is an upper bound.
+- The CREATE commit alone is 0.54 ms. A member `fdatasync()` in T's cell has a median of 0.25 ms (p90 0.62), about
+  half a commit; a whole read round (LOOKUP) is 0.10 ms.
+- Even with data carried inside the REPORT commit (no ticket, PUT or barrier; not studied), (b) is about 2.3 ms,
+  NFS still about 3.5x ahead.
+
+**These figures are for one isolated file; D5 is a stream of 64.** In T only 7 of the 14 Raft log syncs per member
+fall inside the calls; in a stream the rest land on the next file's CREATE. The steady-state figure on hand is
+K256's 7.0 ms per `open()`. Commits per file, waited or not, counted from source (T's 14 syncs say the count is
+not complete):
+
+| per file | today | floor, standing | floor, idea |
+| --- | --- | --- | --- |
+| (a) 0 bytes: CREATE, R5, MIRROR, SYNC, lease close | 5 | 5 | 6 (the unused ticket is settled) |
+| (b), (c): those, admit, REPORT, ticket settle | 8 | 8 | 7 |
+
+So the standing floor cuts no commit; it only stops waiting for them. Mike's answer under D83 was "Cut commits
+first". Only K345 option B (MIRROR and SYNC, 2 per file) and the ticket idea remove any.
 
 ### What each removal needs
 
 | removed | how | needs | stops or risks |
 | --- | --- | --- | --- |
-| R2, R3 | client keeps the directory's layout and computes the CREATE's shard; the server applies setgid | wire change | a moved layout is already sealed and retried (K184, `raft_host.c:22558`); a cached setgid or group would be stale, so inheritance has to move to the apply |
+| R2, R3 | client keeps the directory's layout and computes the CREATE's shard; the server does the parent checks and setgid | wire change | a moved layout is already sealed and retried (K184, `raft_host.c:22572`); the directory write-and-search check and setgid use the fresh parent today (`namespace.c`, `check_dir_wx`), so both have to move to the server |
 | R5 wait | CREATE's apply writes the grant; R5 is sent behind the reply | D83 already says "in the create itself" | change 1 below |
 | R6 wait | wait for the rights query before R9, not before R7 | client only | change 3 below |
-| R6 commits (MIRROR, SYNC) | none while the file has no lane in the other group | **K345 option B, alpha 1.3, Mike's word** | one commit cannot write both groups: MIRROR goes to group home^2, SYNC home. A new file's inode takes the dentry's shard (`create.c:230`) and lane 0 is the inode's shard, so a one-chunk file never publishes there. The mirror row's readers are publication (`publish.c:890`, `raft_host.c:3941`) and the SYNC proof; a missing row reads as "shared", so a later chunk in the other group needs it written first |
+| R6 commits (MIRROR, SYNC) | none while the file has no lane in the other group | **K345 option B, alpha 1.3, Mike's word** | one commit cannot write both groups: MIRROR goes to group home^2, SYNC home. A new file's inode takes the dentry's shard (`create.c:230`) and lane 0 is the inode's shard, so a one-chunk file never publishes there; publication at home also refuses while the mirror is pending (`delegation.c:181`), so B changes that too. The mirror row's readers are publication (`publish.c:890`, `raft_host.c:3941`) and the SYNC proof; a missing row reads as "shared", so a later chunk in the other group needs it written first |
 | R7 | CREATE reserves a ticket for chunk 0 (same group as the inode, so one commit) | **K13 change** | see below |
 | R10 as a separate step | beside R9 | client only | change 2 below |
 
@@ -92,13 +109,23 @@ at about 2.3 ms, NFS still about 3.5x ahead.
 Also in R8: each member asks the lane leader for the ticket's state before storing (`put_upload.c:122`); that
 read stays in every floor.
 
+**A second mount and the rights.** With the grant in CREATE's apply, another mount can open the file before the
+creator has attached it. By source, the creator's watcher then makes a record for the unknown file and answers the
+recall (`delegation.c:783`), and `efs_delegation_attach()` afterwards sets grant 1 and exclusive regardless
+(`:893`), a stale right. The same window exists today between R5's apply and its reply; change 1 widens it and has to
+make attach check for it. Not tested.
+
 ## Changes (numbered as sent first)
 
-Change 1 is worth building alone: nothing above absorbs it. **Change 3 is new and the largest without a decision**
-(0.89 ms of each new file's first `close()` or `fsync()` on T's TCP cell; its RDMA cell shows a median of 0, not
-explained, so the gain depends on how long ago the query was started).
+Change 1 is worth building alone: nothing above absorbs it. Change 3 has the largest possible gain without a
+decision; I found no row or page that proposes it.
 
 ### 3. The rights query is waited for before REPORT, not before the ticket
+
+Gain: **0 to 0.9 ms** of a new file's first `close()` or `fsync()`. T's TCP cell waits 0.89 ms; its RDMA cell shows a
+median of 0 for the same round while `fsync()` still takes 4.12 ms, so the query had often been answered already.
+K397 ([by-hand page](byhand-checks-20261214.md), part 1b) rules that a publication must not go out after a failed
+query, and that admission does not check the grant; the change keeps the first and relies on the second.
 
 `put_ticket_owner.c:257` calls `file_grant()`, which blocks until both groups know the create's grant. Admission
 checks no right (`put_ticket.c:368-391`); publication does (`delegation.c:181`), and the grant's value is known
@@ -124,11 +151,12 @@ remove it; a create whose reply is lost must not leave a right no handle knows a
 - **fsync() returning 0:** unchanged, it waits for none of this. **To show before building:** a pending lease holds
   an unlinked file against reclaim as an open lease does, and a mount that dies before R5 leaves nothing behind.
   Neither was checked.
-- **Touches:** `efs_fuse/namespace.c` (about line 256), `efs_fuse/open.c` (`efs_open_acquire_created`), the
-  CREATE_RETAINED reply in `raft_host.c` and `protocol.h`.
-- **Red unit:** slice the create path with the lease RPC held: `open()` must return (today it does not). Mutants:
-  CLOSE passes R5; a ticket goes before the grant is known. `test_meta_apply` `test_create_initial_lease_atomic`
-  already pins that R4 writes the lease; add the reclaim arm there.
+- **Touches:** `meta_apply/create.c`, `session.c` and `delegation.c` (`efs_delegation_created`), the abandon seal, the
+  CREATE_RETAINED reply in `raft_host.c` and `protocol.h`, `efs_fuse/namespace.c` and `open.c`,
+  `efs_fuse/delegation.c` (attach).
+- **Red unit:** in `test_meta_apply`, CREATE's apply must write the EXCLUSIVE rights row (today it writes none);
+  the seal must remove it. In a client slice with the lease RPC held, `open()` must return. Mutants: CLOSE passes R5;
+  a ticket goes before the grant is known.
 
 ### 2. fsync() sends DATA_COMMIT when the PUTs are answered, beside REPORT
 
