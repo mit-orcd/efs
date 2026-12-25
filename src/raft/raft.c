@@ -2275,6 +2275,12 @@ static int snap_installed(struct efs_raft *r, struct efs_raft_msg *m,
         efs_telemetry_log(0, "raft: group=%u snapshot image at index=%llu installed over a failing store; this member "
                 "stays out until it is rebuilt: efsd --rebuild-kv\n", r->group, (unsigned long long)incl);
     }
+    /* K545: rows that contradicted an entry are replaced by the image; nothing is left to retry, and on an idle group
+     * no later apply would end the state. */
+    if (r->apply_failed == APPLY_ROWS) {
+        r->apply_try_io = 0;
+        __atomic_store_n(&r->apply_failed, APPLY_OK, __ATOMIC_RELEASE);
+    }
     /* Persist membership before save_snap may discard its log entries. */
     if (take_cfg) {
         __atomic_store_n(&r->app_old, cfg_old, __ATOMIC_RELEASE);
