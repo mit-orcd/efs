@@ -156,21 +156,21 @@ and that no script has its first run here: the new K566 cell and the export test
 | 7a | `83754554ee21` | fcstor006 | 17:35 | 18:02 | `p7a/173535` | passed | k503-rate 2/2, k503-compact 4/4, k503-memory 2+2 |
 | 7b | `83754554ee21` | fcstor003 | 17:35 | 17:40 | `p7b/173541` | passed | k518-frozen reached 5 of 3-5, k500 2 of 2 |
 | 7c | `83754554ee21` | fcstor003 | 17:41 | 18:04 | `p7c/174059` | passed | 8 of 9 lines; k501-mounted NOTRUN, reached 0 of 10 (the row passes by its units) |
-| 4 | `83754554ee21` | node9900 | 17:36 | 18:55 | `p4/173547` | passed | as reported by session bac30908 and its result.txt |
+| 4 | `83754554ee21` | node9900 | 17:36 | 18:55 | `p4/173547` | passed | 28 of 28 gates |
 | 7f | `83754554ee21` | node9900 | 18:57 | 19:27 | `p7f/185703` | passed | k465-pairs reached 10 of 10, passed 5 of 5; pairload tree check: exactly one difference, `src/client/inode_rpc.c` |
 | 7d | `83754554ee21` | fcstor005 | 19:01 | 19:33 | `p7d/190149` | passed | 8 of 8 lines (k475, k470, k520-waiters, k520, k473-nopause, k473-killed, k249, k252) |
 | 3 | `83754554ee21` | fcstor005 | 17:55 | 18:26 | `p3/175531` | passed | `tsan_tsd_destructor` NOTRUN, allowed; session 277c4315's part |
-| 5 | `83754554ee21` | node9901 | 17:35 | 18:55 | `p5/173541` | passed | session bac30908's part |
-| 6a | `83754554ee21` | node9900 | 19:29 | 19:30 | `p6a/192905` | passed | session 277c4315's part |
-| 7e | `83754554ee21` | efs4 | 17:42 |  | `gp7e-837545-174246` | passed | session 277c4315's part; as reported by the tech lead |
-| 6b | `83754554ee21` | | | | | NOT RUN | no line received yet from the tech lead |
-| 6c | `83754554ee21` | | | | | NOT RUN | no line received yet from the tech lead |
-| 6d | `83754554ee21` | | | | | NOT RUN | no line received yet from the tech lead |
-| 6e | `83754554ee21` | | | | | NOT RUN | no line received yet from the tech lead |
-| 8 | `83754554ee21` | | | | | NOT RUN | no line received yet from the tech lead |
+| 5 | `83754554ee21` | node9901 | 17:35 | 18:55 | `p5/173541` | passed | 29 of 29; RDMA shown on 27 steps |
+| 6a | `83754554ee21` | node9900 | 19:29 | 19:30 | `p6a/192905` | passed | 3 of 3 |
+| 7e | `83754554ee21` | efs4 | 17:42 |  | `gp7e-837545-174246` | passed | k508 2 of 2 |
+| 6b | `83754554ee21` | fcstor006 | 18:03 | 20:04 | `p6b/180321` | passed | `k22-snapshot-import-1gib` 1 of 1, 7205 s; 894 files read back exact through member 3 |
+| 6c | `83754554ee21` | node9900 | 19:31 | 19:49 | `p6c/193125` | passed | K106 30 of 30 |
+| 6d | `83754554ee21` | node9900 | 19:50 | 19:51 | `p6d/195007` | passed | K109 4 of 4, 2 of 2, 2 of 2, 1 of 1 |
+| 6e | `83754554ee21` | node9900 | 19:52 | 19:57 | `p6e/195226` | passed | K111: arm 3 60 reached of 60 run, arm 5 60 reached of 63 run, 0 failures |
+| 8 | `83754554ee21` | fcstor006; servers fcstor008, 009, 011 | 20:05 | 20:22 | `p8/g101p8-83754554-200541` | passed | 11 of 11 steps, TCP; the three 1.0 sums OK; 20,302 entries, 0 read errors, no difference |
 | 8b | `83754554ee21` | | | | | NOT RUN | no line received yet from the tech lead |
 | 9 | `83754554ee21` | | | | | NOT RUN | no line received yet from the tech lead |
-| 10a | `83754554ee21` | fcstor005 | 18:27 | 19:01 | `p10a/182750` | passed | session 277c4315's part |
+| 10a | `83754554ee21` | fcstor005 | 18:27 | 19:01 | `p10a/182750` | passed | 41 of 41 items |
 | 1b | `83754554ee21` | fstor007 | 18:03 | 18:36 | `p1b/180334` | passed | the rerun; TOTAL 55 PASS=55 FAIL=0 NOTRUN=0 |
 
 ### The ORCD scratch quota (Dec 25, 11:01)
@@ -258,4 +258,5 @@ TREE-MISMATCH /home/erbmi1/orcd/scratch/efs/pairload/t-047beaae139948ba72bb2c132
 P99 `open()` of the five K465 pairs (`p7f/185703`, `k465-pairs.out`): median 0.058 s at H2 (0.062, 0.045, 0.042, 0.058,
 0.080) and 0.055 s for 1.0 (0.088, 0.055, 0.050, 0.059, 0.045); the ranges overlap.
 
-6b, 6c, 6d, 6e, 8, 8b and 9 are marked NOT RUN until their lines arrive. No H2 verdict is stated here.
+8b and 9 are marked NOT RUN until their lines arrive. No H2 verdict is stated here. The lines of 6b to 6e and 8 are as the
+tech lead read them; end times from the runs' `result.txt`.
