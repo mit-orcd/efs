@@ -211,16 +211,17 @@ def run_overwrite(cell, work, shim):
                   f'{len(first) - len(silent)}', flush=True)
             if silent:
                 bad.append(f'no degraded acknowledgement for {silent} with the first drive failing')
-            # Member 3 is stopped only once the missing fragments are written again (seconds after the drive answers;
-            # the bound keeps the cell inside its budget row). Marks that stay, or a status never readable, fail it.
-            end = time.time() + REWRITE_S
-            while (marks := degraded_chunks(c)) != 0 and time.time() < end:
-                time.sleep(1)
-            if marks != 0:
-                bad.append(f'the missing fragments were not written again: {marks} degraded marks after {REWRITE_S} s '
-                           f'(first-drive files {sorted(first)}, K504)')
         if cell == 'e' and not failed:
             bad.append('no fsync() failed, the error case was not driven')
+        # Member 3 is stopped only once the missing fragments are written again (seconds after the drives answer;
+        # the bound keeps the cell inside its budget row). Marks that stay, or a status never readable, fail it.
+        # e too: the flush at unmount can store two of three, and a stop before the rebuild reads EIO.
+        end = time.time() + REWRITE_S
+        while (marks := degraded_chunks(c)) != 0 and time.time() < end:
+            time.sleep(1)
+        if marks != 0:
+            bad.append(f'the missing fragments were not written again: {marks} degraded marks after {REWRITE_S} s '
+                       f'(first-drive files {sorted(first)}, K504)')
         read_round('b', old, new, errs)
         c.stop(2)
         start(2)
