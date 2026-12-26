@@ -117,11 +117,13 @@ These say how it was shown, not how often it happens in use.
   saved a second time, over another mount's newer write, with every call returning 0. One way is now fixed: the server's answer
   arrives while the mount has more to write in the same part, before it has sent that part again. Other ways stay, shown by a
   small test; see the limits ([K527](../status/k/K527.md)).
-- **An append lost after a failed write** (test on a mounted cluster in which a test thread started one of the uploads; 1.0 has it too,
-  by reading). Two mounts have the file open, and one of them has much unsaved data. A `write()` to the file's last 128 KiB part
-  returned `EIO` after 30 s while the mount was still uploading that part in the background; an `O_APPEND` `write()` right after it
-  returned its count and `fsync()` returned 0, but the appended bytes were gone for every client. Now that append waits for the
-  upload and is kept, or returns `EIO` after 30 s.
+- **An append lost after a failed write** ([page](../status/2026-12/k574-taken-back-20261226.md), test on a mounted cluster in which a
+  test thread started one of the uploads; 1.0 has it too, by reading). Two mounts have the file open, and one of them has more than
+  128 MiB of unsaved data. A `write()` to the file's last 128 KiB part returned `EIO` after 30 s while the mount was still uploading
+  that part in the background; an `O_APPEND` `write()` right after it returned its count and `fsync()` returned 0, but the appended
+  bytes were gone for every client. Now that append waits for the upload and is kept, or returns `EIO` after 30 s. The same loss was
+  possible, also with one mount, for a `write()` right after an `fsync()` that returned `EIO` because the servers refused the data
+  for good (small test); that `write()` now returns `EIO` until the old upload has ended.
 - **`read()` returning the previous version** ([K485](../status/k/K485.md), mount test). A `read()` on the same mount, after a `write()` had
   returned, could give the bytes of the write before. Now it gives the written bytes.
 - **Zeros after `ftruncate()` and rewrite** ([K482](../status/k/K482.md), mount test). For up to about 100 ms `read()` of a part just written again
