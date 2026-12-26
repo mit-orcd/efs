@@ -1160,6 +1160,37 @@ int kv_freeze_locked(struct kv_lsm *l)
     return EFS_OK;
 }
 
+static void compact_failed(struct kv_lsm *l, int rc)
+{
+        /* K545: an unreadable segment; EIO and EROFS of the writes are noted where they fail. */
+        if (l->bad_seg[0])
+            __atomic_store_n(&l->store_bad, 1, __ATOMIC_RELEASE);
+        /* A merge that failed after it started has set io_failed and printed its "end rc=" line. */
+        if (!l->io_failed && l->bad_seg[0])
+            efs_telemetry_log(0, "kv-lsm: %s: compaction failed (rc %d) %s: this server takes no more metadata"
+                    " changes; stop this server and do not let it supply its metadata to another (K543)\n",
+                    l->dir, rc, l->bad_seg);
+        else if (!l->io_failed && __atomic_load_n(&l->store_bad, __ATOMIC_ACQUIRE))
+            /* A restart does not mend a store K545 calls bad. */
+            efs_telemetry_log(0, "kv-lsm: %s: compaction failed (rc %d): this server takes no more metadata"
+                    " changes and leads no group; check its metadata drive, then stop it and run efsd --rebuild-kv"
+                    " STORAGE\n", l->dir, rc);
+        else if (!l->io_failed)
+            efs_telemetry_log(0, "kv-lsm: %s: compaction failed (rc %d): this server takes no more metadata"
+                    " changes until it is restarted; if this line comes back, check its metadata drive\n",
+                    l->dir, rc);
+        l->io_failed = 1;
+}
+
+/* K580: a merge run here, without the compactor thread, fails like the thread's: nothing retries it without end. */
+static int compact_inline(struct kv_lsm *l)
+{
+    int rc = kv_compact_locked(l, 0);
+    if (rc != EFS_OK && rc != EFS_ERR_BUSY)
+        compact_failed(l, rc);
+    return rc;
+}
+
 int kv_maybe_flush_locked(struct kv_lsm *l)
 {
     uint32_t mmax = l->cfg.memtable_max ? l->cfg.memtable_max : KV_LSM_MEM_DEFAULT;
@@ -1179,12 +1210,12 @@ int kv_maybe_flush_locked(struct kv_lsm *l)
         }
         compact_kick(l);
         if (!l->compact_started)
-            return kv_compact_locked(l, 0);
+            return compact_inline(l);
         return EFS_OK;
     }
     l->bp_logged = 0;
     if (l->n_l0 >= l0max && !l->compact_started) {
-        rc = kv_compact_locked(l, 0);
+        rc = compact_inline(l);
         if (rc != EFS_OK)
             return rc;
     }
@@ -1336,24 +1367,7 @@ static void *compactor_main(void *arg)
                 (l->cfg.memtable_max ? l->cfg.memtable_max : KV_LSM_MEM_DEFAULT))
             rc = kv_maybe_flush_locked(l);
         if (rc != EFS_OK && rc != EFS_ERR_BUSY) {
-            /* K545: an unreadable segment; EIO and EROFS of the writes are noted where they fail. */
-            if (l->bad_seg[0])
-                __atomic_store_n(&l->store_bad, 1, __ATOMIC_RELEASE);
-            /* A merge that failed after it started has set io_failed and printed its "end rc=" line. */
-            if (!l->io_failed && l->bad_seg[0])
-                efs_telemetry_log(0, "kv-lsm: %s: compaction failed (rc %d) %s: this server takes no more metadata"
-                        " changes; stop this server and do not let it supply its metadata to another (K543)\n",
-                        l->dir, rc, l->bad_seg);
-            else if (!l->io_failed && __atomic_load_n(&l->store_bad, __ATOMIC_ACQUIRE))
-                /* A restart does not mend a store K545 calls bad. */
-                efs_telemetry_log(0, "kv-lsm: %s: compaction failed (rc %d): this server takes no more metadata"
-                        " changes and leads no group; check its metadata drive, then stop it and run efsd --rebuild-kv"
-                        " STORAGE\n", l->dir, rc);
-            else if (!l->io_failed)
-                efs_telemetry_log(0, "kv-lsm: %s: compaction failed (rc %d): this server takes no more metadata"
-                        " changes until it is restarted; if this line comes back, check its metadata drive\n",
-                        l->dir, rc);
-            l->io_failed = 1;
+            compact_failed(l, rc);
         }
         pthread_cond_broadcast(&l->cv);
         /* A failed merge must not spin. The next flush or quiesce kicks. */
