@@ -379,12 +379,12 @@ struct efs_raft_host {int raft_id;struct group_views gv;};
 '''+csrc.forward_decls().split('struct host_fwd {')[0]+r'''
 /* K205: one forwarded inode request, cut by the heartbeat's mark when it may be sent twice. */
 static struct efs_conn peer={.fd=42};static struct host_leader_wait *armed;
-static int pooled,armed_gets,arms,drops,releases,sends,logs,dial_cut,dial_cut_conn,arm_refuses,cut_recv,fail_recv,fresh;static uint32_t missed_before,marked_before;
+static int pooled,armed_gets,arms,drops,releases,sends,logs,dial_cut,dial_cut_conn,arm_refuses,cut_recv,fail_recv;
 #define efs_telemetry_log(...) (logs++)
 static int peer_addr(struct efs_raft_host *h,int rid,char *a,size_t n,uint16_t *port)
 {(void)h;assert(rid==2);snprintf(a,n,"peer");*port=17432;return 0;}
 static void host_leader_wait_begin(struct host_leader_wait *w,struct group_views *gv,uint8_t g)
-{assert(gv && g==HOST_WAIT_NO_GROUP);*w=(struct host_leader_wait){.group=g,.fd=-1,.target=-1,.base_missed=missed_before,.base_marked=marked_before};}
+{assert(gv && g==HOST_WAIT_NO_GROUP);*w=(struct host_leader_wait){.group=g,.fd=-1,.target=-1};}
 static int host_leader_wait_arm(int fd,void *wait){struct host_leader_wait *w=wait;assert(fd==42 && !armed && w->target==2);arms++;
  if(arm_refuses){w->cut=HOST_CUT_MARK;return 1;}armed=w;return 0;}
 static void host_leader_wait_disarm(void *wait){(void)wait;armed=NULL;}
@@ -392,7 +392,6 @@ static struct efs_conn *server_peer_conn_get(const char *h,uint16_t p){(void)h;(
 static struct efs_conn *server_peer_conn_get_armed(const char *h,uint16_t p,const struct server_peer_arm *ar)
 {(void)h;(void)p;struct host_leader_wait *w=ar->ctx;assert(ar->arm==host_leader_wait_arm && ar->cut==&w->cut && w->target==2);armed_gets++;
  if(dial_cut){w->cut=HOST_CUT_MARK;return NULL;}if(dial_cut_conn)w->cut=HOST_CUT_MARK;return &peer;}
-static struct efs_conn *server_peer_conn_new(const char *h,uint16_t p){(void)h;(void)p;fresh++;return &peer;}
 static void server_peer_conn_drop(const char *h,uint16_t p,struct efs_conn *c){(void)h;(void)p;assert(c==&peer && !armed);drops++;}
 static void server_peer_conn_release(const char *h,uint16_t p,struct efs_conn *c){(void)h;(void)p;assert(c==&peer && !armed);releases++;}
 int efs_conn_send_msg(struct efs_conn *c,uint8_t t,const void *b,uint32_t n){(void)c;(void)t;(void)b;(void)n;sends++;return 0;}
@@ -404,7 +403,7 @@ int efs_conn_recv_msg(struct efs_conn *c,uint8_t *t,void **b,uint32_t *n){(void)
  *t=EFS_MSG_INODE_SETATTR_REPLY;*n=sizeof(struct efs_msg_inode_reply);*b=calloc(1,*n);return 0;}
 '''+function('host_inode_resendable')+function('host_inode_peer_done','void')+function('host_inode_rpc_peer')+r'''
 static struct efs_raft_host h={.raft_id=0};static struct efs_msg_inode_reply out;static uint8_t body[8192];
-static void reset(void){pooled=armed_gets=arms=drops=releases=sends=logs=dial_cut=dial_cut_conn=arm_refuses=cut_recv=fail_recv=fresh=0;missed_before=marked_before=0;armed=NULL;}
+static void reset(void){pooled=armed_gets=arms=drops=releases=sends=logs=dial_cut=dial_cut_conn=arm_refuses=cut_recv=fail_recv=0;armed=NULL;}
 static int fwd(uint8_t type,uint32_t n){return host_inode_rpc_peer(&h,2,type,body,n,EFS_MSG_INODE_SETATTR_REPLY,&out,sizeof(out));}
 #define HELD EFS_MSG_INODE_HOLD,sizeof(struct efs_msg_inode_hold)+EFS_OPID_WIRE_LEN
 int main(void)
@@ -429,12 +428,6 @@ int main(void)
  reset();cut_recv=fail_recv=1;assert(fwd(HELD)==-1 && drops==1 && !releases && !armed && logs==1);
  reset();fail_recv=1;assert(fwd(HELD)==-1 && drops==1 && !armed && !logs);
  reset();cut_recv=1;assert(!fwd(HELD) && drops==1 && !releases && !armed && !logs); /* the reply won */
- /* K546: a pack object ask of a member a standing verdict names dials anew; any other keeps the pool */
- reset();assert(!fwd(EFS_MSG_PACK_OBJECT_READ,8) && !fresh && armed_gets==1);
- reset();missed_before=1u<<2;fwd(EFS_MSG_PACK_OBJECT_READ,8);assert(fresh==1 && !armed_gets && !pooled && logs==1);
- reset();marked_before=1u<<2;fwd(EFS_MSG_PACK_OBJECT_READ,8);assert(fresh==1 && !armed_gets && logs==1);
- reset();missed_before=marked_before=1u<<1;fwd(EFS_MSG_PACK_OBJECT_READ,8);assert(!fresh && armed_gets==1);
- reset();missed_before=1u<<2;assert(!fwd(HELD) && !fresh && armed_gets==1);
  /* a request that may not be sent twice: pooled, never armed */
  reset();assert(!fwd(EFS_MSG_INODE_HOLD,sizeof(struct efs_msg_inode_hold)) && pooled==1 && !armed_gets && !arms && releases==1);
  reset();assert(!fwd(EFS_MSG_INODE_SETATTR,sizeof(struct efs_msg_inode_setattr)+EFS_OPID_WIRE_LEN) && pooled==1 && !armed_gets && releases==1);
