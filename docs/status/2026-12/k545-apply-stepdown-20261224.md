@@ -308,6 +308,8 @@ restart and logs `kv-flush: no memory to read back` (accepted for 1.0.2; a merge
 Two more from the P2 reading (source `5ce5004b59`): a level 0 file the merge's range step cannot read now marks the store
 failed and is named (`R-level0-last-key-EIO`). A record that swallows its neighbour was answered by a snapshot point get
 with rc 0, skipped two rows in a live scan with rc 0, and a merge published without them; every block read now gets the
-point get's whole-block check (`D-swallow-get-scan-merge` in `tests/test_k543_lastkey_fault`). The cost of that check on
-scans and merges is not measured.
+point get's whole-block check (`D-swallow-get-scan-merge` in `tests/test_k543_lastkey_fault`). Run on `99b14b1145ca` too: its scan returns rc 0 two rows short and its merge
+publishes without them. Cost (fcstor008 alone, 4,000,000 rows of 100 B, three rounds in turn, `a286c772f2b6` against
+`8a23ae2c70`): merge 0.83 to 0.88 s (+6 %), full scan 0.336 to 0.363 s (+8 %; +11 % while the check also built an
+index). The cost is the walk itself.
 
