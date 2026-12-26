@@ -4220,6 +4220,7 @@ static int apply_put_ticket_batch_cmd(struct efs_raft_host *h, const uint8_t *cm
 static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t term, uint8_t group,
                                const uint8_t *cmd, uint32_t clen);
 static void host_store_damaged(struct host_group *g, int why);
+static void host_set_halt(struct host_group *g, int why);
 
 /* W127/B4: stop serving the group. No campaign, step down, refuse its
  * proposals and reads; keep the diagnostic. KV cursor and applied stay put. */
