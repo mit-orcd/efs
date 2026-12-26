@@ -194,7 +194,7 @@ stopped, two "absent" of three (this member counted) decide and the delete goes 
 refused for silence: that would stop space being freed for as long as one member is down.
 
 **The cut.** On a pooled connection to a stopped member that ask sat out the 30 s receive timeout
-(`GC_SEGMENT_BATCH` accept; one handler thread, no client call). `PACK_OBJECT_READ` is now in
+(`GC_SEGMENT_BATCH` accept; who waits on it: below). `PACK_OBJECT_READ` is now in
 `host_inode_resendable` (the served side only reads), so the ask ends when the member fails its heartbeat probe.
 
 **Outcome change, accepted by the tech lead (Dec 26).** A voter silent past one probe counts as a stopped one, so
@@ -208,6 +208,15 @@ process or link stalls past a probe and would have answered before 30 s is no lo
 after a missed probe, 30 s once the member is marked down (measured, delete `X` and `Z`). A restarted holder is not
 skipped: the pool drops a connection idle over 1 s whose peer closed it (`peer_conn_get`), and the case restarts the
 holder with member 1 running and has the delete refused.
+
+**Who waits for that batch.** No `unlink` does: the only chain to the batch is `host_gc_thread` →
+`host_pack_retire_pass` → `host_gc_segment_nodes_batch` (`raft_host.c`), and on the leader its own share
+(`server_reclaim_accept`, no receive bound) runs on that thread. **A write to a full store can.** The same thread runs
+the reap and fragment passes, so while it sits in the batch no new delete is accepted. A writer refused as full waits
+for reclaimed room (`server_full_answer`, `reclaim.c`) and gives up `EFS_WAIT_B_MS`, 30 s, after the last rise
+(`put_full_final`, `put_full.h`): a 30 to 38 s stall with nothing else freeing room can end that `write()` with the full
+error. Read in the source, not measured. The expiry, close-step, orphan and truncate passes of the same thread are
+postponed once too; whether a call waits on any of them was not traced.
 
 **Tried and left out (`90eeec1b4a`, reverted).** An ask that starts while a standing verdict names the member dials
 anew. Its own cases passed (7 to 30 s became the 2 s hello). But the fresh dial does not use the pool's dial cooldown:
