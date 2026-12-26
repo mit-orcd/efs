@@ -73,6 +73,7 @@ static int shared_write_refresh(efs_ino_t ino, struct fuse_file_info *fi, off_t 
     assert(0 && "sole writer entered shared refresh");
     return EFS_ERR_IO;
 }
+static int write_taken_back(efs_ino_t i,const struct fuse_file_info *f,off_t o,size_t n){(void)i;(void)f;(void)o;(void)n;return 0;}
 int efs_append_flush_report(const char *, efs_ino_t);
 static int efs_rc_to_errno(int rc) { assert(rc == EFS_OK); return 0; }
 '''

@@ -58,7 +58,7 @@ entries = '\n'.join(fn(n) for n in ['efs_fuse_write', 'efs_fuse_write_buf', 'll_
                                     'efs_fuse_truncate_run', 'truncate_same_size_own', 'efs_fuse_truncate_ino'])
 with tempfile.TemporaryDirectory(prefix='efs-write-taken-back-') as d:
     c = Path(d) / 'a.c'
-    c.write_text(ns['pre'] + body + cache + pending + '\n' + helper + entries + main)
+    c.write_text(re.sub(r'static int write_taken_back\([^\n]*\n', '', ns['pre']) + body + cache + pending + '\n' + helper + entries + main)
     subprocess.run([os.environ.get('CC', 'cc')] + ns['cflags']() + ['-O1', '-g', '-Wall', '-Wextra', '-Werror',
                     '-Wno-unused-function', '-pthread', '-I' + str(root / 'include'), '-I' + str(root / 'src/client'),
                     str(c), '-o', d + '/a'], check=True, timeout=120)

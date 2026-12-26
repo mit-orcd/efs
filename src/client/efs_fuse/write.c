@@ -662,6 +662,16 @@ static int fills_chunk(size_t size)
     return cs && size >= cs;
 }
 
+/* Exclusive rights read the mark too: fsync() on a record refused for good (D86) sets it in any mode, with a failed
+ * upload still out whose end drops the whole part. The shared path asks in shared_write_refresh(). */
+static int write_taken_back(efs_ino_t ino, const struct fuse_file_info *fi, off_t offset, size_t size)
+{
+    uint32_t cs = fuse_chunk_size();
+    if (!cs || !size || offset < 0 || (fi && (fi->flags & O_APPEND))) /* O_APPEND: efs_client_append_stage_enter */
+        return 0;
+    return efs_dcache_taken_back_pending(ino, (uint64_t)offset / cs, ((uint64_t)offset + size - 1) / cs + 1) ? -EIO : 0;
+}
+
 static int shared_write_refresh(efs_ino_t ino, struct fuse_file_info *fi, off_t offset, size_t size,
                                 uint64_t *cookie)
 {
@@ -758,6 +768,8 @@ int efs_fuse_write(fuse_ino_t ino, const char *buf, size_t size,
         rc = efs_rc_to_errno(efs_delegation_write_begin(&use));
     if (rc == 0 && use.shared)
         rc = shared_write_refresh(ino, fi, offset, size, &shared_cookie);
+    if (rc == 0 && !use.shared)
+        rc = write_taken_back(ino, fi, offset, size);
     int staged = rc == 0 && use.shared, listed = staged ? efs_dcache_shared_write_begin(ino) : -1;
     if (staged && listed < 0) /* K236: no cell of the call table came free: nothing is staged */
         staged = 0, rc = -EIO;
@@ -1048,6 +1060,8 @@ int efs_fuse_write_buf(fuse_ino_t ino, struct fuse_bufvec *buf,
         rc = efs_rc_to_errno(efs_delegation_write_begin(&use));
     if (rc == 0 && use.shared)
         rc = shared_write_refresh(ino, fi, offset, buf ? fuse_buf_size(buf) : 0, &shared_cookie);
+    if (rc == 0 && !use.shared)
+        rc = write_taken_back(ino, fi, offset, buf ? fuse_buf_size(buf) : 0);
     int staged = rc == 0 && use.shared, listed = staged ? efs_dcache_shared_write_begin(ino) : -1;
     if (staged && listed < 0) /* K236: no cell of the call table came free: nothing is staged */
         staged = 0, rc = -EIO;
