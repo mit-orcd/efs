@@ -47,9 +47,9 @@ int main(void){
    }
   }
  }
- /* Past the last part number there is: refused as the shared path refuses it. */
+ /* Past the last part number there is: left to the store path, which answers -EFBIG (stubbed here). */
  g_taken_back=0;writes=reply=0;ll_write_run((void*)1,42,"abc",3,(off_t)UINT32_MAX*131072,&f);
- if(reply!=-EOVERFLOW||writes){printf("past the last part: write() returned %d, staged %d\n",reply,writes);bad=1;}
+ if(reply!=3||!writes){printf("past the last part: write() returned %d, staged %d\n",reply,writes);bad=1;}
  puts(bad?"a write() under exclusive rights was staged into a taken-back part":"PASS a taken-back part refuses both write callbacks under exclusive rights");
  return bad;
 }

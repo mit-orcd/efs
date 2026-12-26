@@ -681,8 +681,8 @@ static int write_taken_back(efs_ino_t ino, const struct fuse_file_info *fi, off_
     if (!size || offset < 0 || (fi && (fi->flags & O_APPEND))) /* O_APPEND: efs_client_append_stage_enter */
         return 0;
     int rc = write_parts(offset, size, fuse_chunk_size(), &first, &end);
-    if (rc)
-        return rc;
+    if (rc) /* no such part: the store path answers as it did */
+        return 0;
     return efs_dcache_taken_back_pending(ino, first, end) ? -EIO : 0;
 }
 
