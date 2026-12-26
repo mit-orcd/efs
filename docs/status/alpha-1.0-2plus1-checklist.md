@@ -696,7 +696,7 @@ Historical October 22 legend (retained):
 | K570 | a write() under memory pressure walks the whole dirty cache, up to 2 processor cores at 24 writers | client hot path (speed): a search whose cost grows with the data waiting in the client's cache | OPEN | no | [K570](k/K570.md) |
 | K571 | fsync() waits for data of other programs written to the same drive as a member's store | server, durability barrier (speed): the wait depends on data that is not EFS's | OPEN | no | [K571](k/K571.md) |
 | K572 | a member answers that a fence floor is sealed from a file whose directory sync never happened | server, storage fence durability (fragments); by reading, not reproduced | OPEN | no | [K572](k/K572.md) |
-| K573 | a file created and unlinked by a mount that is then killed keeps its metadata for good | metadata store, space never freed; no file data lost or held; by reading, not run | OPEN | unstated | [K573](k/K573.md) |
+| K573 | a file created and unlinked by a mount that is then killed keeps its metadata for good | metadata store, space never freed; no file data lost or held; by reading, not run | OPEN | no | [K573](k/K573.md) |
 
 Current counts: 73 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 200 OPEN (573 rows).
 <!-- K-REGISTER:END -->
