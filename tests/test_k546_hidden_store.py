@@ -76,7 +76,7 @@ static int read_proof_read(int *rp, uint8_t g, int *hint) { (void)rp; (void)g; (
 static int host_accepting(struct efs_raft_host *h) { (void)h; return 1; }
 static struct host_group *group_slot(struct efs_raft_host *h, uint8_t g) { return &h->g[g != EFS_RAFT_GROUP_SHARD]; }
 static struct efs_raft *host_slot_raft(struct host_group *s) { return (struct efs_raft *)s; }
-static uint32_t efs_raft_voters(const struct efs_raft *r) { (void)r; return 3u; }
+#define efs_raft_voters(r) ((void)(r), 3u)
 static int hosts_group(int id, uint32_t voters);
 __attribute__((unused)) static uint32_t host_route_voters(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 3u; }
 __attribute__((unused)) static int hosts_group(int id, uint32_t voters) { return id >= 0 && (voters >> id & 1u); }
