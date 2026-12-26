@@ -3253,7 +3253,20 @@ static void test_snapshot_refused(int refusal)
     app[follower].refuse_image=refusal;
     n.drop[follower]=0;
     n.snap_chunks=0;n.ae_requests[follower]=0;
-    for(int i=0;i<1000;i++)(void)efs_raft_tick(n.r[leader]);
+    /* an append takes time on the wire (a tenth of a tick): a heartbeat then meets a chunk not yet due again */
+    n.defer_on=1;n.defer_to=follower;
+    for(int i=0;i<1000;i++) {
+        (void)efs_raft_tick(n.r[leader]);
+        for(int round=0;round<10;round++) {
+            struct efs_raft_msg *now[64];
+            int cnt=n.ndeferred;
+            memcpy(now,n.deferred,sizeof(now[0])*(size_t)cnt);
+            n.ndeferred=0;
+            for(int m=0;m<cnt;m++){(void)efs_raft_recv(n.r[follower],now[m]);msg_free_deep(now[m]);}
+        }
+    }
+    for(int m=0;m<n.ndeferred;m++){msg_free_deep(n.deferred[m]);n.deferred[m]=NULL;}
+    n.ndeferred=0;n.defer_on=0;
     printf("refused image (%d): %d chunks, %d AEs in 1000 ticks, heartbeat 10\n",
            refusal,n.snap_chunks,n.ae_requests[follower]);
     if(refusal==EFS_ERR_STORE) {
