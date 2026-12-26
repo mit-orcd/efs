@@ -197,6 +197,7 @@ k263_read_pair|tests/test_read_refs_window.py
 k264_rdcache|tests/test_rdcache_steal.py
 # K401: several threads noting reads on one open file's cursors.
 k401_prefetch|tests/test_k401_prefetch.py
+k401_stale_image|tests/test_k401_stale_image.py
 # K262: read() against write() spans of one mount.
 k262_rw_span|tests/test_k262_rw_span.py
 # K473: read() beside PUT windows that never stop opening.
@@ -563,6 +564,7 @@ put_retry_two_full_held|tests/test_put_retry_budget.py two_full_held
 put_retry_one_down_one_full|tests/test_put_retry_budget.py one_down_one_full
 # K401: several threads noting reads on one open file's cursors.
 k401_prefetch|tests/test_k401_prefetch.py
+k401_stale_image|tests/test_k401_stale_image.py
 # K344: the store's proof and durability cases (threaded sync roots).
 store_durability|tests/test_store_durability
 LEOF
