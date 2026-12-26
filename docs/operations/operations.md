@@ -209,6 +209,14 @@ case leave `mdraft/` alone.
 A store that started before and lost `identity.bin`, or a wiped store at a
 member's endpoint, is refused.
 
+### A member whose metadata writes stopped
+
+`efs-mgmt raft-status` says `store writes stopped` and `restart efsd`: a full
+drive, no memory or a failed write stopped its metadata engine, and nothing on
+the drive is marked bad. It leads nothing. Free the space or memory and restart
+it; do not rebuild it. A flush that finds no memory to read its new file back
+ends the same way (`kv-flush: no memory to read back`).
+
 ### A member whose metadata store is damaged
 
 Its log says so (`inconsistent rows` or an apply I/O error) and it then leads

@@ -834,7 +834,7 @@ struct efs_raft_group_status {
     uint32_t voters; /* committed voting-set bitmask (app_old) */
     uint8_t retired; /* K33: not a target voter; never campaigns or serves */
     uint8_t young;   /* K475: the leader began under 2 s ago: an unanswered voter is not yet known */
-    uint8_t halted;  /* K507: 1 halted, unreadable KV block; 2 halted, any other cause; 3 the member's store failed (K545) */
+    uint8_t halted;  /* K507: 1 halted, unreadable KV block; 2 halted, any other cause; 3 the member's store failed (K545); 4 its writes stopped, the store not marked bad: a restart ends it */
     uint8_t pad2[1];
     uint64_t term;
     uint64_t commit_index;

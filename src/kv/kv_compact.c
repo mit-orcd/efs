@@ -156,8 +156,12 @@ static int kv_flush_finish_jobs(struct kv_lsm *l, struct seg_slot *neu,
         struct kv_seg *seg = NULL;
         kv_seg_path(l, 0, neu[slot].seq, path, sizeof(path));
         rc = seg_open_new(l, path, &seg);
-        if (rc != EFS_OK)
+        if (rc != EFS_OK) {
+            if (rc == EFS_ERR_NOMEM)
+                efs_telemetry_log(0, "kv-flush: no memory to read back %s: this server takes no more metadata changes"
+                        " until it is restarted\n", path);
             return rc;
+        }
         seg_slot_set(&neu[slot], seg);
         neu[slot].level = 0;
     }

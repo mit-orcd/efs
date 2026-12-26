@@ -19766,7 +19766,7 @@ void server_raft_host_status(struct efs_msg_raft_status_reply *out)
         if (__atomic_load_n(&h->g[i].incompatible, __ATOMIC_ACQUIRE))
             gs->halted = h->g[i].halt_txn == EFS_ERR_STORE ? 1 : 2;
         if (h->g[i].hosted && gs->halted != 1 && host_store_failed(h))
-            gs->halted = 3; /* every group of the member, for as long as it lasts */
+            gs->halted = efs_kv_lsm_store_bad(h->kv) ? 3 : 4; /* every group of the member, for as long as it lasts */
         gs->leader = -1;
         gs->joint = 0;
         if (h->g[i].hosted && h->g[i].r) {

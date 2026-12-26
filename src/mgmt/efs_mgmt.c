@@ -296,6 +296,13 @@ static const char *halted_text(const struct efs_raft_group_status *g)
 {
     if (g->halted == 2)
         return "entry or row it cannot apply";
+    if (g->halted == 4) /* a full drive or no memory: nothing on the drive is bad */
+        return g->max_unapplied && g->unapplied + EFS_RAFT_AE_MAX > g->max_unapplied
+                       ? "store writes stopped, not leading, votes, no longer takes entries; free space or memory, "
+                         "then restart efsd"
+                       : "store writes stopped, not leading, still voting; free space or memory, then restart efsd";
+    if (g->halted != 1 && g->halted != 3)
+        return "unknown state";
     if (g->max_unapplied && g->unapplied + EFS_RAFT_AE_MAX > g->max_unapplied)
         return g->halted == 1 ? "unreadable KV block; store failed, not leading, votes, no longer takes entries; "
                                 "rebuild from a sound member: efsd --rebuild-kv"

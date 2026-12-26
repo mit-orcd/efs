@@ -246,6 +246,12 @@ int main(void)
     if (!strstr(halted_text(&g), "still voting")) { puts("FAIL text: a member that takes entries"); return 1; }
     g.unapplied++;
     if (!strstr(halted_text(&g), "no longer takes entries")) { puts("FAIL text: a member at its bound"); return 1; }
+    if (!strstr(halted_text(&g), "--rebuild-kv")) { puts("FAIL text: a bad store is rebuilt"); return 1; }
+    g.halted = 4; /* store_bad 0: full drive or no memory */
+    for (int past = 0; past < 2; past++, g.unapplied--)
+        if (strstr(halted_text(&g), "rebuild") || !strstr(halted_text(&g), "restart efsd")) {
+            puts("FAIL text: a full drive is never told to rebuild"); return 1;
+        }
     return 0;
 }
 '''
