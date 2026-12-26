@@ -163,6 +163,13 @@ and that no script has its first run here: the new K566 cell and the export test
 | 5 | `83754554ee21` | node9901 | 17:35 | 18:55 | `p5/173541` | passed | session bac30908's part |
 | 6a | `83754554ee21` | node9900 | 19:29 | 19:30 | `p6a/192905` | passed | session 277c4315's part |
 | 7e | `83754554ee21` | efs4 | 17:42 |  | `gp7e-837545-174246` | passed | session 277c4315's part; as reported by the tech lead |
+| 6b | `83754554ee21` | | | | | NOT RUN | no line received yet from the tech lead |
+| 6c | `83754554ee21` | | | | | NOT RUN | no line received yet from the tech lead |
+| 6d | `83754554ee21` | | | | | NOT RUN | no line received yet from the tech lead |
+| 6e | `83754554ee21` | | | | | NOT RUN | no line received yet from the tech lead |
+| 8 | `83754554ee21` | | | | | NOT RUN | no line received yet from the tech lead |
+| 8b | `83754554ee21` | | | | | NOT RUN | no line received yet from the tech lead |
+| 9 | `83754554ee21` | | | | | NOT RUN | no line received yet from the tech lead |
 | 10a | `83754554ee21` | fcstor005 | 18:27 | 19:01 | `p10a/182750` | passed | session 277c4315's part |
 | 1b | `83754554ee21` | fstor007 | 18:03 | 18:36 | `p1b/180334` | passed | the rerun; TOTAL 55 PASS=55 FAIL=0 NOTRUN=0 |
 
@@ -248,4 +255,7 @@ TREE-MISMATCH /home/erbmi1/orcd/scratch/efs/pairload/t-047beaae139948ba72bb2c132
 > 4fae62e5f532efd9792cd59d4896a3e409cf10d3 src/client/inode_rpc.c
 ```
 
-Not on this page yet: the results of 6b, 6c, 6d, 6e, 8, 8b and 9 at H2. No H2 verdict is stated here.
+P99 `open()` of the five K465 pairs (`p7f/185703`, `k465-pairs.out`): median 0.058 s at H2 (0.062, 0.045, 0.042, 0.058,
+0.080) and 0.055 s for 1.0 (0.088, 0.055, 0.050, 0.059, 0.045); the ranges overlap.
+
+6b, 6c, 6d, 6e, 8, 8b and 9 are marked NOT RUN until their lines arrive. No H2 verdict is stated here.
