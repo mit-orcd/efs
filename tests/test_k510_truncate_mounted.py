@@ -84,16 +84,7 @@ def main():
         # Arm B: a moving file, a blocked truncate caller, SIGKILL to the caller.
         stop = threading.Event()
         writes = [0]
-        def appender():
-            fd = os.open(m2.path / 'f', os.O_WRONLY | os.O_APPEND)
-            try:
-                while not stop.is_set():
-                    os.write(fd, b'B' * 4096)
-                    writes[0] += 1
-                    time.sleep(0.02)
-            finally:
-                os.close(fd)
-        w = threading.Thread(target=appender, daemon=True)
+        w = threading.Thread(target=appender, args=(m2.path / 'f', stop, writes), daemon=True)
         w.start()
         child = subprocess.Popen([sys.executable, '-c', 'import os,sys; os.truncate(sys.argv[1], 0)', str(m1.path / 'f')])
         time.sleep(3)
