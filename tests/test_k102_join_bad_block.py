@@ -102,6 +102,15 @@ def leads_after_failed_store():
 if REBUILD:
     h.cut_logs()
 t = h.Three('k102d', extra_env=env)
+
+
+def notrun(why):
+    """Every NOTRUN names the state that made it one."""
+    print(f'NOTRUN: {why}; placement {t.c.leader_placement(1)}; (commit, applied) per group: member 1 {t.applied(1)}, member 3 {t.applied(3)}')
+    for line in t.c.last_run(3).splitlines()[-15:]:
+        print('  member 3:', line[:200])
+    sys.exit(2)
+
 try:
     h.k.place_leaders(t.c, 1)
     dirs = t.one_per_group()
@@ -124,7 +133,7 @@ try:
         n = 0
         while not list(key_places(key)):
             if n >= MAX_FILES:
-                print(f'NOTRUN: {n} files and no segment of member 3 holds the row'); sys.exit(2)
+                notrun(f'{n} files and no segment of member 3 holds the row')
             for _ in range(200):
                 t.make(1, d, f'p{n}')
                 n += 1
@@ -148,10 +157,10 @@ try:
     end = time.monotonic() + 30 * h.k.SLOW
     while t.call(3, 'create', dirb, f'w{time.monotonic_ns()}', 0o100644)[0] != 0:
         if time.monotonic() > end:
-            print('NOTRUN: member 3 did not serve group B before the block was read'); sys.exit(2)
+            notrun('member 3 did not serve group B before the block was read')
         time.sleep(0.2)
     if t.c.leader_placement(1)[b] != t.c.node_id(3):
-        print('NOTRUN: member 3 does not lead group B before the block is read'); sys.exit(2)
+        notrun('member 3 does not lead group B before the block is read')
     end = time.monotonic() + 30 * h.k.SLOW
     while True:
         st, _, out = t.call(1, 'setattr', f, 1, 0o100600)
@@ -163,7 +172,7 @@ try:
     try:
         t.c.wait_log(3, want if ROW else r'INCOMPATIBLE entry index=\d+ .*unreadable block', timeout=30)
     except AssertionError:
-        print('NOTRUN: group A did not halt on member 3'); sys.exit(2)
+        notrun('group A did not halt on member 3')
     for line in t.c.last_run(3).splitlines():
         if 'INCOMPATIBLE' in line or 'does not validate' in line:
             print(line[:200])
