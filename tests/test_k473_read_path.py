@@ -238,7 +238,8 @@ static void *writer_thread(void *a) { for (unsigned g = 2; !__atomic_load_n(&sto
     store((uint8_t)g, (uint32_t)(uintptr_t)a); usleep(200); } return NULL; }
 static void *put_thread(void *a) { (void)a; for (unsigned n = 0; !__atomic_load_n(&stop, __ATOMIC_ACQUIRE); n++) {
     take(); usleep(500); if (n % 7 == 6) fail(); else put_win_close(1, 0); } return NULL; }
-static void *overlap_thread(void *a) { (void)a; take(); while (!__atomic_load_n(&stop, __ATOMIC_ACQUIRE)) {
+static int overlapping;
+static void *overlap_thread(void *a) { (void)a; take(); __atomic_store_n(&overlapping, 1, __ATOMIC_RELEASE); while (!__atomic_load_n(&stop, __ATOMIC_ACQUIRE)) {
     usleep(1000); take(); put_win_close(1, 0); } put_win_close(1, 0); return NULL; }
 int main(void) {
     uint8_t out[CS]; ent.own = own; ent.data = body; ent.len = CS; ent.base_gen = 4;
@@ -254,7 +255,8 @@ int main(void) {
     put_win_close(1, 0); ent.have_base = 0; ent.base_gen = 4; row_gen = 5;
     /* a part of the chunk, overwritten under windows that always overlap: a wait for every open window ends BUSY, the
      * wait to the mark ends and the bytes come over the base */
-    { pthread_t p; stop = 0; store(9, CS / 4); assert(!pthread_create(&p, NULL, overlap_thread, NULL)); usleep(5000);
+    { pthread_t p; stop = 0; store(9, CS / 4); assert(!pthread_create(&p, NULL, overlap_thread, NULL));
+      while (!__atomic_load_n(&overlapping, __ATOMIC_ACQUIRE)) usleep(100); /* a window is open from here on */
       assert(put_win_wait(1, 50) == EFS_ERR_BUSY);
       rd(out); assert(out[0] == 9 && out[CS / 4] == 1);
       __atomic_store_n(&stop, 1, __ATOMIC_RELEASE); pthread_join(p, NULL); }
