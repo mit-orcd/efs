@@ -36,6 +36,7 @@ static uint32_t sa_sec[CAP], sa_nsec[CAP];
 static unsigned pause_att[CAP];
 static int req_scope, getattrs, setattrs, pauses, capped, mover;
 static int stale_left, stale_moves, stale_forever;
+static int cancelled, cancel_after = -1; /* a SIGKILL to the caller after this many SETATTRs */
 static uint64_t stale_until;
 static int report_rc = EFS_OK, dropped_from = -1, invalidated, map_fenced, reports;
 static uint32_t nsec_ctr;
@@ -62,6 +63,7 @@ int efs_client_rpc_setattr(efs_export_id_t e, efs_ino_t i, uint32_t mask, uint32
     (void)e;(void)i;(void)mask;(void)mode;(void)uid;(void)gid;(void)size;(void)at;(void)an;
     memset(out,0,sizeof(*out));
     if (setattrs >= CAP) { capped = 1; return EFS_OK; }
+    if (cancel_after >= 0 && setattrs == cancel_after) cancelled = 1;
     sa_ms[setattrs] = now_ms; memcpy(sa_exp[setattrs], ex, sizeof(sa_exp[0]));
     sa_sec[setattrs] = (uint32_t)mt; sa_nsec[setattrs] = mn;
     setattrs++;
@@ -83,7 +85,7 @@ int efs_client_retry_pause(unsigned attempt) {
     return EFS_OK;
 }
 uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}
-int efs_client_rpc_past_deadline(void) {return deadline && now_ms >= deadline;}
+int efs_client_rpc_past_deadline(void) {return (deadline && now_ms >= deadline) || (req_scope && req_end && cancelled);}
 void efs_export_drop_chunks_from(struct efs_export *e, efs_ino_t i, uint32_t ci) {(void)e;(void)i;dropped_from = (int)ci;}
 int efs_export_upsert_inode(struct efs_export *e, const struct efs_inode *r) {(void)e;(void)r;return 0;}
 void efs_client_stage_touch(efs_ino_t i) {(void)i;}
@@ -96,7 +98,7 @@ static void reset(uint64_t start)
     now_ms = start; req_end = 0; deadline = 0; cur_rev = 1; cur_epoch = 7; cur_size = 42;
     getattrs = setattrs = pauses = capped = mover = 0;
     stale_left = stale_moves = stale_forever = 0; stale_until = 0;
-    req_scope = 1; nsec_ctr = 0;
+    req_scope = 1; nsec_ctr = 0; cancelled = 0; cancel_after = -1;
 }
 int main(void)
 {
@@ -140,6 +142,18 @@ int main(void)
     assert(now_ms >= 1000 + B_MS);
     printf("(b) STALE while moving past the bound, then OK: rc %d after %llu ms, %d SETATTRs\n", rc,
            (unsigned long long)(now_ms - 1000), setattrs);
+
+    /* (e) SIGKILL to the caller while the file keeps moving and every answer is STALE: the call ends at the next look
+     * (no bound, no deadline), and no pause runs after the kill. */
+    reset(1000);
+    stale_forever = 1; stale_moves = 1; mover = 0; cancel_after = 3;
+    rc = efs_client_truncate(1, 100);
+    assert(!capped);
+    assert(rc == EFS_ERR_STALE);
+    assert(setattrs == 4 && cancelled);                 /* the kill is seen at the look after the third refusal */
+    assert(pauses <= 2);                                /* pauses only before the kill: attempts 0 and 1 */
+    assert(now_ms - 1000 <= 2 * EFS_BUSY_PACE_MS(0) + 2 * EFS_BUSY_PACE_MS(1));
+    printf("(e) SIGKILL mid-loop, always STALE and moving: rc %d, SETATTRs %d, pauses %d\n", rc, setattrs, pauses);
 
     /* (d) a caller's own deadline (fallocate: 8 s) still ends the loop at that deadline. */
     reset(1000);
