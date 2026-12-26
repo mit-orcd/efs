@@ -20,7 +20,7 @@ for a flush. A repair that tells admission about a flush changes the flush call 
 With the bound in the tree the stream must also stay under three quarters of its size.
 K531_PAUSE=1 is the control: one upload, half way, ends with no newer snapshot taken, and the stream drains.
 K531_SENT=1: L's record was sent and has had no answer, so on K527's tree L is held and stays; only the flush is asserted.
-Without K527's hold (this tree) a later settle may retire L, so no arm asserts that a 65th flush is refused.
+Without K527's hold (this tree) nothing holds L, so no make row runs K531_SENT here.
 K531_POOL=1: as many uploads under way at the mark as the PUT pool has threads, all ending late, and a flush beside them
 (K531_TWO=1: two flushes of the chunk from two threads; K531_SENT=1: the head held, so only the kept places can give
 the flush a ticket). Red without the kept places and without the mark.
