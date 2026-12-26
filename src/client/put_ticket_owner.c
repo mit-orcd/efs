@@ -718,7 +718,8 @@ void efs_client_put_release(uint64_t seq, int landed)
     struct ledger_entry *e = ledger_find(seq);
     if (e && !landed && !e->sent) {
         /* Never offered to any server: nothing to settle. One a broken index
-         * keeps stays `putting`, which no settle sweeps. */
+         * keeps stays `putting`, which no settle sweeps. No efs_client_put_retired here (K531): this ends a failed
+         * admission, no progress, and failing sweeps would wake each other (K176); the sent tickets call it. */
         if (ledger_remove(e)) efs_line_wake(&g_ledger.room);
     } else if (e) {
         e->putting = 0;
