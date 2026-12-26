@@ -384,7 +384,7 @@ Historical October 22 legend (retained):
 | K258 | fsync()/close() scan other files' dirty chunks | Alpha 1.3 (moved Dec 13); was Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K258](k/K258.md) |
 | K259 | One file's fsync() preparation can delay another file's cached I/O | Alpha 1.3 (moved Dec 13); was Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K259](k/K259.md) |
 | K260 | Dirty-cache insertion stalls sequential FUSE writes | Alpha 1.1, measured first (D169, Dec 21); was 1.3 (Dec 13) and before that a 1.1 blocker (D95), foreground client write latency | OPEN | no | [K260](k/K260.md) |
-| K261 | PUT ticket admission dominates the write drain | client PUT admission throughput; done, owes its run on the 1.2 candidate | FIXED | no | [K261](k/K261.md) |
+| K261 | PUT ticket admission dominates the write drain | client PUT admission throughput; one proof per batch owed (1.1) | OPEN | no | [K261](k/K261.md) |
 | K262 | A read on the writer's own mount can return part of a concurrent multi-chunk write | client, read and write atomicity on one mount (two processes, one file) | OPEN | yes | [K262](k/K262.md) |
 | K263 | Serial inode and layout validation limits one sequential reader | Alpha 1.1, client speed (D158, D161) read performance, single-stream latency | OPEN | no | [K263](k/K263.md) |
 | K264 | Aligned readers collide in the same decoded-cache buckets | Alpha 1.1, client speed (D158, D161) read performance, decoded-cache placement | CLOSED | no | [K264](k/K264.md) |
@@ -695,8 +695,10 @@ Historical October 22 legend (retained):
 | K569 | truncate() to a size can lose to a steady writer on another mount for as long as that writer runs | client and server, fairness of truncate() between mounts | OPEN | no | [K569](k/K569.md) |
 | K570 | a write() under memory pressure walks the whole dirty cache, up to 2 processor cores at 24 writers | client hot path (speed): a search whose cost grows with the data waiting in the client's cache | OPEN | no | [K570](k/K570.md) |
 | K571 | fsync() waits for data of other programs written to the same drive as a member's store | server, durability barrier (speed): the wait depends on data that is not EFS's | OPEN | no | [K571](k/K571.md) |
+| K572 | a member answers that a fence floor is sealed from a file whose directory sync never happened | server, storage fence durability (fragments); by reading, not reproduced | OPEN | no | [K572](k/K572.md) |
+| K573 | a file created and unlinked by a mount that is then killed keeps its metadata for good | metadata store, space never freed; no file data lost or held; by reading, not run | OPEN | unstated | [K573](k/K573.md) |
 
-Current counts: 74 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 197 OPEN (571 rows).
+Current counts: 73 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 200 OPEN (573 rows).
 <!-- K-REGISTER:END -->
 
 
