@@ -252,8 +252,11 @@ redirect", 3 of 10 under load, 0 of 10 on `81e91a0462c0`).
 ## A failed flush or merge, and what stays (Dec 26, second reading and rulings)
 
 - A failed flush or merge of the KV store is a failed store at once (`efs_kv_lsm_store_bad`, probed where the WAL is),
-  only for an unreadable segment or errno EIO. The KV returns EIO for every write error, so the errno is read at the
-  failure; no space and no memory do not count and behave as before. The pressure rule (`host_kv_pressure`) bounds
+  only for an unreadable segment or errno EIO or EROFS (a file system turned read-only by a write error). The KV
+  returns EIO for every write error, so errno is noted where the call fails (`kv_note_bad`), before any clean-up and
+  on the thread that failed: a flush finishes its segments on threads of their own, and reading errno at the end of
+  the flush missed their EIO (test_k543_lastkey_fault W-EIO, red before). No space and no memory do not count and
+  behave as before. The pressure rule (`host_kv_pressure`) bounds
   memory only, there is no drive reserve that would stop writes before a merge runs out of space.
 - `halt_txn` has one writer: STORE and IO are never replaced by TXN_FULL, TXN_VALUE or a heal.
 - Reclaim asks again for the inodes of a halted group instead of taking them as alive.
