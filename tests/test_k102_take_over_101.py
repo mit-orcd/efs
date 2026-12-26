@@ -29,7 +29,9 @@ def function(head):
 
 
 sliced = (span('#define PUT_SYNC_RECORD ', '/* One barrier for everything') +
-          function('static void put_sync_attach(') + function('void server_put_sync_abandon(void)'))
+          function('static void put_sync_attach(') +
+          function('int server_put_sync_serving(void)\n{') +
+          function('void server_put_sync_abandon(void)'))
 
 sums = (root / 'src/common/checksum.c').read_text()
 crc = sums[sums.index('static uint32_t crc_tab'):sums.index('\n}\n', sums.index('uint32_t efs_crc32(')) + 3]
@@ -169,12 +171,38 @@ int main(int argc, char **argv)
         struct put_sync_record now;
         CHECK(get_file(got, sizeof(got)) == 208 && !memcmp(got, "EFSDUR04", 8));
         int fd = open(rec, O_RDONLY);
-        CHECK(put_sync_record_read(fd, &now) == EFS_OK && now.verifier == 202 && !now.clean && !now.finds);
+        /* Nothing was written yet: a clean root keeps its clean mark until the daemon serves. */
+        CHECK(put_sync_record_read(fd, &now) == EFS_OK && now.verifier == 202 && (int)now.clean == clean && !now.finds);
         close(fd);
         server_put_sync_abandon(); /* refused before serving: the 1.0.1 record again, byte for byte */
         CHECK(get_file(got, sizeof(got)) == 200 && !memcmp(got, old, 200));
         close(r->fd);
         close(r->record_fd);
+    }
+
+    /* A cut before serving, then the next start: a root that was clean is not fenced, an unclean one still is.
+     * After serving, a cut fences it as after any start; a root whose record cannot be written refuses to serve. */
+    for (int clean = 1; clean >= 0; clean--) {
+        old_record(old, clean, 101);
+        put_file(old, 200);
+        struct put_sync_root *r = attach(202);
+        CHECK(r->fd >= 0);
+        detach(r); /* killed: nothing more is written */
+        r = attach(303);
+        CHECK(r->fd >= 0 && r->recovery_uncertain == !clean);
+        detach(r);
+        put_file(old, 200);
+        r = attach(202);
+        int rw = r->record_fd;
+        r->record_fd = open(rec, O_RDONLY);
+        if (clean) CHECK(server_put_sync_serving() != EFS_OK && !put_sync_serving);
+        close(r->record_fd);
+        r->record_fd = rw;
+        CHECK(server_put_sync_serving() == EFS_OK && put_sync_serving);
+        detach(r);
+        r = attach(303);
+        CHECK(r->fd >= 0 && r->recovery_uncertain);
+        detach(r);
     }
 
     /* A first start stopped part way: one root already new, one still 1.0.1's, same verifier, both clean. */

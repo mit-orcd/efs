@@ -1450,7 +1450,8 @@ int server_reclaim_init(struct efsd_server *s)
                 efs_telemetry_log(0, "reclaim: first start on a 1.0.1 store: %s/" RJ_UNDECIDED_FILE " is not there "
                                   "yet; judging the drives, data writes are refused until that ends\n", rj.root);
             else
-                efs_telemetry_log(0, "reclaim: %s/" RJ_UNDECIDED_FILE " is missing or damaged\n", rj.root);
+                efs_telemetry_log(0, "reclaim: %s/" RJ_UNDECIDED_FILE " is missing or damaged (expected if the first "
+                                  "start on a 1.0.1 store did not finish)\n", rj.root);
             if (recovering_set() != EFS_OK) return EFS_ERR_IO;
             resume = 1;
         }

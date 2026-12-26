@@ -2331,7 +2331,11 @@ int main(int argc, char **argv)
     }
     /* Past this point use the serving shutdown path. A concurrent stop
      * leaves running false and cannot enter the accept loop. */
-    server_put_sync_serving();
+    if (server_put_sync_serving() != EFS_OK) {
+        /* sync: startup, before the reporter exists */
+        fprintf(stderr, "store: cannot write a durability record; not serving\n");
+        return 1;
+    }
     if (server_writer_pool_start(&server) != 0) {
         /* sync: startup, before the reporter exists */
         fprintf(stderr, "Failed to start writer pool (%d threads, %u paths)\n",

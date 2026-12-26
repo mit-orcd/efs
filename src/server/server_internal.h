@@ -796,7 +796,7 @@ void server_put_sync_stats(struct efsd_server *s, struct efs_msg_sync_stats_repl
 int server_put_sync_stop(struct efsd_server *s);
 /* Mark the start of serving; before it, an exit restores each untouched
  * root's previous durability record (server_put_sync_abandon, atexit). */
-void server_put_sync_serving(void);
+int server_put_sync_serving(void);
 void server_put_sync_abandon(void);
 
 /* K36 verified recovery after an unclean stop (recovery.c drives it; the

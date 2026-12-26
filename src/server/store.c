@@ -1715,6 +1715,7 @@ struct put_sync_root {
      * resets on success; the log repeats at most once a minute with a count. */
     uint64_t retry_delay_ns, retry_at_ns, fail_log_ns, fail_unlogged;
     uint32_t prev_clean;
+    int holds_clean; /* a clean 1.0.1 root keeps its clean mark until the daemon serves */
     /* The record as found at attach, restored if startup is abandoned
      * before this boot could acknowledge any PUT (see put_sync_abandon). */
     uint8_t prev_record[PUT_SYNC_RECORD_LEN];
@@ -2119,7 +2120,9 @@ static void put_sync_attach(struct put_sync_root *r, const char *root,
     }
     r->seq = 1;
     r->durable_seq = 0;
-    if ((previous.old && put_sync_record_beside(r) != EFS_OK) || put_sync_record_write(r, 0, 0) != EFS_OK ||
+    /* Nothing is written before serving, so a cut in the first start of a clean 1.0.1 root must not fence it. */
+    r->holds_clean = previous.old && previous.clean && !put_sync_serving;
+    if ((previous.old && put_sync_record_beside(r) != EFS_OK) || put_sync_record_write(r, 0, r->holds_clean) != EFS_OK ||
         (previous.old && put_sync_record_over(r) != EFS_OK)) {
         close(r->record_fd);
         close(r->fd);
@@ -2328,12 +2331,19 @@ void server_put_sync_stats(struct efsd_server *s, struct efs_msg_sync_stats_repl
 }
 
 /* From here PUTs may be acknowledged; an exit can no longer prove that
- * this boot changed nothing, so put_sync_abandon becomes a no-op. */
-void server_put_sync_serving(void)
+ * this boot changed nothing, so put_sync_abandon becomes a no-op. A root that
+ * still carries its clean mark loses it here, durably, or nothing is served. */
+int server_put_sync_serving(void)
 {
+    int rc = EFS_OK;
     pthread_mutex_lock(&put_sync_mu);
-    put_sync_serving = 1;
+    for (uint32_t i = 0; i < EFS_MAX_STORAGE_PATHS && rc == EFS_OK; ++i)
+        if (put_sync_state[i] > 0 && put_sync_roots[i].holds_clean)
+            rc = put_sync_record_put(&put_sync_roots[i], PUT_SYNC_KEEP_SEQ, 0, 1);
+    if (rc == EFS_OK)
+        put_sync_serving = 1;
     pthread_mutex_unlock(&put_sync_mu);
+    return rc;
 }
 
 /* Startup refused after the roots were attached (quota, listen, join...).
