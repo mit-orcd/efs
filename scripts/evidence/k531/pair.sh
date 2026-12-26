@@ -24,10 +24,16 @@ mac "$C/send-src.sh" "$H"
 mac "$C/checkout.sh" "$SID" "K531 pair" "K531 base/head rates" "$CL" performance
 mac "$C/checkout.sh" "$SID" "K531 pair" "K531 base/head rates, members" "$MH" performance
 
-say "preflight: nothing of the run exists, the slots are mounted, the RDMA device is there, nobody else has mounts or efsd"
+say "preflight: nothing of the run exists, the slots are mounted, nobody else has mounts or efsd"
+NET=${EXPECT_NET:-172.16.223.}
 for x in "$CL $CD 03 mlx5_0" "$MH $MD 02 mlx5_2"; do
   set -- $x
-  on "$1" "test ! -e $2 && mountpoint -q /data1/$3 && test -w /data1/$3 && ls -d /sys/class/infiniband/$4 && ! pgrep -x efsd && ! pgrep -x efs-fuse"
+  say "$1: RDMA device $4 and the address, printed; anything but ACTIVE and $NET* stops the run"
+  on "$1" "test ! -e $2 && mountpoint -q /data1/$3 && test -w /data1/$3 && ! pgrep -x efsd && ! pgrep -x efs-fuse && cat /sys/class/infiniband/$4/ports/1/state | tee /dev/stderr | grep -q ACTIVE && ip -4 -o addr show | awk '\$2 ~ /^ib/ {print \$2, \$4}' | tee /dev/stderr | grep -q ' $NET'"
+done
+say "$MH slots 02-07: one ls each; an entry of another owner stops the run"
+for s in 02 03 04 05 06 07; do
+  on $MH "ls -l /data1/$s && test -z \"\$(ls -l /data1/$s | awk -v me=\$USER 'NR>1 && \$3!=me && \$NF!=\"lost+found\"')\""
 done
 
 build='git -C $HOME/orcd/scratch/efs/efs-src.git archive'
@@ -57,7 +63,9 @@ EOF
 wait_for $CL $CD/done; wait_for $MH $MD/done
 
 say "members up, then the drive sampler (epoch, sectors written on slots 02-07, bytes written by the three efsd)"
-IP=$([ "${DRY:-}" = 1 ] && echo MEMBER_IP || "$C/orcd" $MH "ip -4 -o addr show | awk '\$2 ~ /^ib/ {split(\$4,a,\"/\"); print a[1]; exit}'")
+IP=$([ "${DRY:-}" = 1 ] && echo MEMBER_IP || "$C/orcd" $MH "ip -4 -o addr show | awk -v n=$NET '\$2 ~ /^ib/ && index(\$4,n)==1 {split(\$4,a,\"/\"); print a[1]; exit}'")
+[ -n "$IP" ] || { say "STOP: no member address in $NET*"; exit 1; }
+echo "member address $IP"
 on $MH "cd $MD && IP=$IP PORT=$PORT T=$MD/base TAG=-p K531_TREE=$MD EFS_RDMA_DEV=mlx5_2 bash members.sh start"
 UP=$(date +%s)
 on $MH "cat > $MD/drives.sh && screen -dmS $RUN-d bash $MD/drives.sh" <<EOF
@@ -81,7 +89,7 @@ EOF
 wait_for $CL $CD/results
 
 say "results; members are stopped only after a whole run with no mount left"
-on $CL "grep -h '^CELL\|^DRIVES\|^VERDICT\|^PERF\|^RUN_DONE\|^DONE' $CD/results"
+on $CL "grep -h '^CELL\|^DRIVES\|^PEAK\|^VERDICT\|^PERF\|^RUN_DONE\|^DONE' $CD/results"
 on $CL "grep -q '^DONE rc=0' $CD/results && ! grep -q efs/mounts/$RUN /proc/mounts" || { say "STOP: run not whole or a mount left; members and holds left as they are"; exit 1; }
 say "stop members and sampler, release"
 on $MH "screen -S $RUN-d -X quit; cd $MD && K531_TREE=$MD T=$MD/base TAG=-p bash members.sh stop"

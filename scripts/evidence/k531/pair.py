@@ -2,10 +2,11 @@
 """K531 on a two-host RDMA pair, client side (run on the client host by pair.sh).
 usage: pair.py SEED RUNDIR DRIVES_FILE        env: CLUSTER_UP (epoch the members came up), ROUNDS (5), DRY=1
 After the counted rounds: one extra seq round per arm under perf record (not judged), if perf is installed.
-Live tickets have no counter in a plain build: the members' PUTs per cell are recorded, not the streams' fill.
+Head prints at unmount the highest live ticket count any stream reached (of 4,096; the mark is 4,031): 'far below the
+mark' is read from that, per cell. The base build has no such counter.
 RUNDIR holds base/efs-fuse (the tree without the fix, with k531_line.patch), head/efs-fuse and k473_load.
 
-Cells, base and head alternating: stuck20, stuck60 (the 1 MiB cell of cost.py, writer 20 s and 60 s, two mounts),
+Cells, each round both builds, base first in odd rounds and head first in even ones (a drive's state drifts): stuck20, stuck60 (the 1 MiB cell of cost.py, writer 20 s and 60 s, two mounts),
 rate (the same writer for 5 s, a stream far below its mark), seq (4 GiB sequential 1 MiB write() and fsync()).
 THE BAR, fixed before any figure:
   rate, seq: median head / median base >= 0.97 (wherever no stream is near full).
@@ -108,6 +109,10 @@ def run_cell(what, r, arm, profile):
     assert 'rdma on ' in text, 'the mount did not use RDMA: ' + log
     res['log_eio'] = len(re.findall('reply-eio call=ll_(?:flush|fsync)', text))
     res['stream_full_lines'] = text.count('put-stream-full')
+    peaks = [int(n) for l in (log, log[:-4] + '-b.log') if os.path.exists(l)
+             for n in re.findall(r'put stream peak: (\d+)', open(l, errors='replace').read())]
+    assert arm == 'base' or peaks, 'head printed no stream peak: ' + log
+    res['stream_peak'] = max(peaks, default=None)
     res['stuck'] = bool(res['log_eio'] or res['client_exit'] or res['stream_full_lines'])
     res['t1'] = time.time()
     print('CELL ' + json.dumps(res), flush=True)
@@ -137,6 +142,7 @@ def verdict(rows):
             v = 'FAIL' if stuck['head'] else 'NOTRUN (base never stuck)' if not stuck['base'] else 'PASS'
         else:
             v = 'NOTRUN (a round is stuck)' if stuck['base'] or stuck['head'] else 'PASS' if ratio >= 0.97 else 'FAIL'
+        print('PEAK %s: head highest live tickets of a stream, by round: %s' % (what, ' '.join(str(x['stream_peak']) for x in by['head'])))
         print('VERDICT %s %s: stuck base %d head %d of %d; median base %.1f head %.1f %s (ratio %.3f); by round %s' % (
             what, v, stuck['base'], stuck['head'], len(by['head']), med['base'], med['head'], by['head'][0]['unit'], ratio,
             ' '.join('%.0f/%.0f' % (p['rate'], q['rate']) for p, q in zip(by['base'], by['head']))))
@@ -145,7 +151,8 @@ def verdict(rows):
 if not DRY:
     os.makedirs(RUN + '/out', exist_ok=True); os.makedirs(RUN + '/t', exist_ok=True)
     time.sleep(max(0, 61 - (time.time() - float(os.environ['CLUSTER_UP']))))  # the cell condition: cluster age over 60 s
-rows = [cell(what, r, arm) for what in CELLS for r in range(1, ROUNDS + 1) for arm in ('base', 'head')]
+rows = [cell(what, r, arm) for what in CELLS for r in range(1, ROUNDS + 1)
+        for arm in (('base', 'head') if r % 2 else ('head', 'base'))]
 if not DRY:
     drives(rows)
     verdict(rows)
