@@ -162,7 +162,7 @@ and that no script has its first run here: the new K566 cell and the export test
 | 3 | `83754554ee21` | fcstor005 | 17:55 | 18:26 | `p3/175531` | passed | `tsan_tsd_destructor` NOTRUN, allowed; session 277c4315's part |
 | 5 | `83754554ee21` | node9901 | 17:35 | 18:55 | `p5/173541` | passed | 29 of 29; RDMA shown on 27 steps |
 | 6a | `83754554ee21` | node9900 | 19:29 | 19:30 | `p6a/192905` | passed | 3 of 3 |
-| 7e | `83754554ee21` | efs4 | 17:42 |  | `gp7e-837545-174246` | passed | k508 2 of 2 |
+| 7e | `83754554ee21` | efs4 | 17:42 | 15:39 by efs4's own clock, which runs about two hours behind | `gp7e-837545-174246` | passed | k508 2 of 2 |
 | 6b | `83754554ee21` | fcstor006 | 18:03 | 20:04 | `p6b/180321` | passed | `k22-snapshot-import-1gib` 1 of 1, 7205 s; 894 files read back exact through member 3 |
 | 6c | `83754554ee21` | node9900 | 19:31 | 19:49 | `p6c/193125` | passed | K106 30 of 30 |
 | 6d | `83754554ee21` | node9900 | 19:50 | 19:51 | `p6d/195007` | passed | K109 4 of 4, 2 of 2, 2 of 2, 1 of 1 |
