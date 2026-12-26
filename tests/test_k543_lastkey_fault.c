@@ -621,9 +621,19 @@ static int short_arm(const char *root, const char *name, int tail)
     }
     efs_kv_lsm_snapshot_release(snap);
     printf("K543-lastkey %-26s snapshot scan rc %d after %u rows\n", name, sscan, snapped);
-    row(0, k, &kl, v, 'n');
-    assert(efs_kv_put(kv, k, kl, v, VAL) == EFS_OK && efs_kv_lsm_flush(kv) == EFS_OK);
+    for (uint32_t i = 0; i < ROWS / 2; i++) { /* enough new rows that the merge is due and reads the old file */
+        row(i, k, &kl, v, 'n');
+        assert(efs_kv_put(kv, k, kl, v, VAL) == EFS_OK);
+    }
+    assert(efs_kv_lsm_flush(kv) == EFS_OK);
     int merge = efs_kv_lsm_compact(kv);
+    assert(merge != EFS_ERR_BUSY); /* a merge that is not due proves nothing */
+    if (merge == EFS_OK) {
+        uint32_t after = 0;
+        int rc = efs_kv_scan(kv, count_cb, &after);
+        printf("K543-lastkey %-26s the merge PUBLISHED: then scan rc %d, %u of %u rows\n", name, rc, after, ROWS);
+    }
+    fflush(stdout);
     int bad = get == EFS_OK || get == EFS_ERR_NOT_FOUND || scan == EFS_OK || sscan == EFS_OK || sget || merge == EFS_OK;
     printf("K543-lastkey %-26s get rc %d, scan rc %d after %u of %u rows, merge rc %d: %s\n", name, get, scan, seen,
            ROWS, merge, bad ? "FAIL" : "PASS");
