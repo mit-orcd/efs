@@ -266,7 +266,11 @@ def build(code):
   q=subprocess.run(wrap()+[str(p.with_suffix(''))],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=90)
   print(q.stdout,end='');assert q.returncode==0,(q.returncode,q.stderr)
 if DUAL:
- dual=(cut(r,'static int rpc_identified(','/* G1/G4')+cut(r,'static int rpc_type_mutates(','static int rpc_send_recv_shard_once(')+
+ # K395's skip record, from the source.
+ dual=('struct efs_client g_client = {.node_count = 4};\nint efs_client_node_is_down(efs_node_id_t n){(void)n;return 0;}\n'
+       'static uint32_t raft_group_voters(uint8_t g,int n){(void)g;(void)n;return 3;}\n'+
+       r[r.index('struct rpc_busy_skip {'):r.index('\n}',r.index('void rpc_busy_skip_ends('))+3]+
+       cut(r,'static int rpc_identified(','/* G1/G4')+cut(r,'static int rpc_type_mutates(','static int rpc_send_recv_shard_once(')+
        cut(r,'static int rpc_send_recv_dual_once(','static int rpc_send_recv_dual('))
  # one send/receive attempt per voter, every receive fails (the member is silent); a call runs two attempts, then the deadline ends it
  calls={'report':'''
