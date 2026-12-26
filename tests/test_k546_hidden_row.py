@@ -37,6 +37,7 @@ struct efs_raft_host { struct efs_kv *kv; int raft_id; };
 static struct efs_raft_host host = { (struct efs_kv *)1 }, *g_host = &host;
 static int host_accepting(struct efs_raft_host *h) { (void)h; return 1; }
 static int host_hosts(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 1; }
+static int host_group_incompatible(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 0; }
 static int host_read_index(struct efs_raft_host *h, uint8_t g, int *hint) { (void)h; (void)g; (void)hint; return EFS_OK; }
 /* this member's store: the inode row is not there, the version key is, no intent */
 __attribute__((unused)) static uint32_t host_route_voters(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 7u; }

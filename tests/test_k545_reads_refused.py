@@ -87,6 +87,8 @@ int main(void)
 
 a = s.index('static void host_remove_reply(')
 fn += s[a:s.index('\n}\n', a) + 3]  # a replayed remove: attributes read with no proof of the inode's group
+fn = ('static int host_group_incompatible(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 0; }\n'
+      '#define efs_kv_inode_shard(i) 0u\n#define efs_raft_shard_group(s) 0\n') + fn
 
 with tempfile.TemporaryDirectory() as d:
     src = Path(d) / 't.c'
