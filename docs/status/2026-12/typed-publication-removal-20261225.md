@@ -1,8 +1,8 @@
 # Removal of the unlinked typed publication client code
 
 Lands after the 1.0.1 cut, last (after C3 and the 1.0.2 join). Commit `68e4a39a73` on devel `8bf5a1cf3fb3`;
-basis [dead-code review](../../reviews/dead-code-review-20261021.md) section 4, W1. Verdict: PASS for what was run; mounted
-tests NOTRUN.
+basis [dead-code review](../../reviews/dead-code-review-20261021.md) section 4, W1. Verdict: PASS for what was run, both
+commits on Linux (below); the mounted tests in `test-long` and in no target, and full `asan-check`/`tsan-check`, NOTRUN.
 
 ## What went
 
@@ -93,6 +93,30 @@ error against the base; the 22 Python tests that name these headers or `writer_s
 the sanitizer lists name none of the removed files or targets; nine Python tests of the recipe, budgets and selector give the same results as the base
 (`test_k109_stalled_member_unmount` fails on both); `make docs-check` passes. NOTRUN: the Linux builds, `make test`,
 the sanitizer entries.
+
+## Linux run of both commits (Dec 25 and 26)
+
+Base `8bf5a1cf3fb3`, head `a4dd3ede56`, trees from `git archive`, libfuse 3.18.3, RHEL 9.8, 24 cpus.
+
+**fcstor007 (server only):** `make -j8 all`, `make -i -j8 test-bins decoder-bins`, `make -i -j8 test` without
+`EFS_STORE_ROOT` and with `efs-fuse` made non-executable.
+
+- Both build with 23 warnings; `test-bins` has no ignored failure.
+- `make -i test`: the same 13 recipes fail on both (they need a test store or a client); compared by recipe line.
+- ASan 8 of 8 (`client_memory`, `k170_*`, `k226_record_lock_release`, `write_gate_refusal`,
+  `slot_flush_node_move(_third)`) and TSan 13 of 13 (the same without `client_memory`, and `read_sites_*`) PASS.
+- `test_bufpool`, `test_publication_ack`, `test_shared_primitives` PASS under ASan+UBSan and under TSan.
+- A first run there, with `EFS_STORE_ROOT` set, built and mounted client binaries on that server-only host. It was
+  stopped by process id, checked for leftovers and run again without the variable; its figures are not used.
+
+**fcstor003 (mount host):** the 13, each as `python3 tests/test_NAME.py` with `EFS_STORE_ROOT=/data1/06/k423-rm`,
+`EFS_MOUNT_ROOT` and `TMPDIR` under `/tmp/efs/mounts/k423-rm`. **All 13 PASS on base and on head** (26 runs, rc 0):
+`env_removed`, `cli_surface`, `direct_io_required`, `transport_select`, `retired_root_markers`, `k293_rename_cells`,
+`k38_swept_hint_live`, `k190_swept_base_live`, `k88_chunk_hints_live`, `client_stop`, `client_ready`,
+`stop_dirty_drain`, `k398_ten_store`. No mount, `efsd` or `efs-fuse` left.
+
+Still NOTRUN: `make test-long`, the four mounted tests in no target (listed above), full `asan-check` and `tsan-check`,
+and the mounted K217 tests.
 
 ## Later merges
 
