@@ -1417,8 +1417,8 @@ static int rebuild_ask(const struct efs_member *m, struct efs_msg_raft_status_re
     int fd = efs_connect_tcp(m->addr, m->port);
     if (fd < 0)
         return 0;
-    efs_set_recv_timeout(fd, EFS_STATUS_PROBE_MS);
-    efs_set_send_timeout(fd, EFS_STATUS_PROBE_MS);
+    efs_set_recv_timeout(fd, 2000);
+    efs_set_send_timeout(fd, 2000);
     uint8_t type = 0;
     void *reply = NULL;
     uint32_t len = 0;
