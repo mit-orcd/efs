@@ -28,6 +28,9 @@ assert 'assert(!stage_active);id_waits++' in c
 for old in ('assert(ino==1 && owed_now && !file_held && !inflight);','assert(o==&owe_rec && inflight==1 && file_held);'):
     assert old in c
     c=c.replace(old,'assert(!stage_active);'+old)
+fw=(root/'src/client/efs_fuse/write.c').read_text()
+a=fw.index('static int fuse_write_errno(')
+c+=fw[a:fw.index('\n}',a)+2].replace('const struct fuse_file_info *fi','int nonblock').replace('!(fi && (fi->flags & O_NONBLOCK))','!nonblock')+'\n'
 c+=r'''
 static void finish(struct efs_append_stage *stage){
  assert(stage_active);efs_client_append_stage_leave(stage);pthread_mutex_unlock(&stripe.m);free_stripe();
@@ -79,6 +82,13 @@ int main(void){
  reset();stage_calls=0;deadline=now+30000;owed_now=1;accept_after=1;
  assert(!append_reserve_offset(1,8,&off,&stage)&&owed_waits==1&&stage_calls==2&&calls==1);
  finish(&stage);
+ /* K574: a taken-back part whose upload is out past the wait's bound. The stage answers AGAIN, the "reserve" flush
+  * waits the bound out (30 s here) and gives up BUSY: one round, nothing staged or reserved, and never 0. write()
+  * returns -1 EIO on a blocking descriptor, EAGAIN with O_NONBLOCK. */
+ reset();stage_calls=0;deadline=now+120000;stage_drain=100000;flush_takes=30000;flush_rc=EFS_ERR_BUSY;
+ {uint64_t from=now;int rc=append_reserve_offset(1,8,&off,&stage);
+  assert(rc==-EAGAIN&&stage_calls==1&&unit_waits==1&&flush_calls==1&&!calls&&!begins&&!stage_active&&now-from==30000);
+  assert(fuse_write_errno(rc,0)==-EIO&&fuse_write_errno(rc,1)==-EAGAIN);}free_stripe();stage_drain=0;flush_takes=0;
  puts("prepared reserve: slot refusal ends it, counted old-unit drain after its writers, RPC retry and foreign-owner abandon release own acceptor; grant retains it without reflecting EOF PASS");
 }
 '''
