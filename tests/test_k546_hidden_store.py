@@ -33,9 +33,7 @@ pred = ''.join(cut(host, h) for h in (
     'static int host_store_failed(', 'static int host_refuse_failed_store(',
     'static int host_read_index(struct efs_raft_host *h,uint8_t group,int *hint)\n{') if h in host)
 a = host.index('static int host_inode_row_state(')
-pred += '''static int host_group_incompatible(struct efs_raft_host *h, uint8_t g)
-{ return h->g[g != EFS_RAFT_GROUP_SHARD].damaged_row != 0; }
-'''
+pred += ''.join(cut(host, h) for h in ('static int host_group_incompatible(', 'static int host_hosts('))  # the real gate
 verdict = host[a:host.index('\n}\n', host.index('int server_raft_host_inode_reaped(')) + 3]
 cands = reclaim[reclaim.index('static struct efs_reclaim_item cand['):reclaim.index('/* What cannot be told is listed')]
 scan = cands + ''.join(cut(reclaim, h) for h in ('static void und_decide(', 'static int decode_seg4(',
@@ -70,13 +68,16 @@ code = r'''
 #define EFS_RECLAIM_SEGMENT_EID(g) (0xffffff00u | (g))
 #define RJ_RECOVERING_FILE "recovering"
 #define efs_raft_apply_failed(r) 0
-struct host_group { struct efs_raft *r; int hosted, damaged_row, halt_txn; };
+struct host_group { struct efs_raft *r; int hosted, damaged_row, halt_txn, incompatible, retired; };
 struct efs_raft_host { struct host_group g[HOST_NGROUPS]; int rp, raft_id; struct efs_kv *kv; };
 static struct efs_raft_host own = {.raft_id = 0}, peer = {.raft_id = 1}, *g_host = &own;
 __attribute__((unused)) static int host_halted_hint(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return -1; }
 static int read_proof_read(int *rp, uint8_t g, int *hint) { (void)rp; (void)g; (void)hint; return EFS_OK; }
 static int host_accepting(struct efs_raft_host *h) { (void)h; return 1; }
-static int host_hosts(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 1; }
+static struct host_group *group_slot(struct efs_raft_host *h, uint8_t g) { return &h->g[g != EFS_RAFT_GROUP_SHARD]; }
+static struct efs_raft *host_slot_raft(struct host_group *s) { return (struct efs_raft *)s; }
+static uint32_t efs_raft_voters(const struct efs_raft *r) { (void)r; return 3u; }
+static int hosts_group(int id, uint32_t voters);
 __attribute__((unused)) static uint32_t host_route_voters(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 3u; }
 __attribute__((unused)) static int hosts_group(int id, uint32_t voters) { return id >= 0 && (voters >> id & 1u); }
 __attribute__((unused)) static int host_inode_rpc_peer(struct efs_raft_host *h, int rid, uint8_t qt, const void *q,
@@ -237,6 +238,10 @@ int main(int argc, char **argv)
     rc = server_raft_host_inode_reaped(gone, &dead);
     EXPECT(rc != EFS_OK || !dead, "dead from another voter whose group is halted");
     peer.g[of].damaged_row = 0;
+    own.g[of].damaged_row = 1;             /* this member's own group halted: ask again, never "not mine" */
+    rc = server_raft_host_inode_reaped(gone, &dead);
+    EXPECT(rc != EFS_OK && rc != EFS_ERR_INVAL, "a halted group's inode was judged, or taken as alive");
+    own.g[of].damaged_row = 0;
     dead = 0;
     EXPECT(server_raft_host_inode_reaped(gone, &dead) == EFS_OK && dead, "both stores agree and it is not dead");
     asked = 0;

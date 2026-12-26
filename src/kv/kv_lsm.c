@@ -2237,6 +2237,13 @@ int efs_kv_lsm_sync_now(struct efs_kv *kv)
     return l->magic!=KV_LSM_MAGIC || !l->wal?EFS_OK:kv_wal_sync_now(l->wal);
 }
 
+int efs_kv_lsm_store_bad(struct efs_kv *kv)
+{
+    if (!kv || kv->ops != &lsm_ops || !kv->ctx)
+        return 0;
+    return __atomic_load_n(&((struct kv_lsm *)kv->ctx)->store_bad, __ATOMIC_ACQUIRE);
+}
+
 int efs_kv_lsm_sync_covered(struct efs_kv *kv,uint64_t prefix,int *covered)
 {
     if(!covered)return EFS_ERR_INVAL;

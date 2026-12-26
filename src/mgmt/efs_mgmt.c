@@ -291,6 +291,21 @@ static void status_protection(uint32_t down, const struct status_health *h, int 
     }
 }
 
+/* K545: what raft-status says of a halted group. A failed member past its apply bound takes no more entries. */
+static const char *halted_text(const struct efs_raft_group_status *g)
+{
+    if (g->halted == 2)
+        return "entry or row it cannot apply";
+    if (g->max_unapplied && g->unapplied + EFS_RAFT_AE_MAX > g->max_unapplied)
+        return g->halted == 1 ? "unreadable KV block; store failed, not leading, votes, no longer takes entries; "
+                                "rebuild from a sound member: efsd --rebuild-kv"
+                              : "store failed, not leading, votes, no longer takes entries; "
+                                "rebuild from a sound member: efsd --rebuild-kv";
+    return g->halted == 1 ? "unreadable KV block; store failed, not leading, still voting; "
+                            "rebuild from a sound member: efsd --rebuild-kv"
+                          : "store failed, not leading, still voting; rebuild from a sound member: efsd --rebuild-kv";
+}
+
 /* A9/D42: actual metadata leader placement, as each member reports its own
  * role (elections only; no placement policy moves leaders). A group with no
  * self-reported leader, or with two in different terms, is shown as such. */
@@ -330,9 +345,8 @@ static void status_leader_placement(const struct efs_node *nodes, const uint8_t 
         printf("  node %u: leads %s\n", nodes[i].id, used ? list : "none");
         for (uint32_t g = 0; g < r->ngroups && g < EFS_RAFT_HOST_MAX_GROUPS; g++)
             if (r->groups[g].halted)
-                printf("  node %u: BAD: group %u halted%s\n", nodes[i].id, r->groups[g].group,
-                       r->groups[g].halted == 1 ? ", its KV store has an unreadable block" :
-                       r->groups[g].halted == 3 ? ", store failed, not leading, still voting; rebuild: efsd --rebuild-kv" : "");
+                printf("  node %u: BAD: group %u halted: %s\n", nodes[i].id, r->groups[g].group,
+                       halted_text(&r->groups[g]));
         if (r->kv_read_pass)
             printf("  node %u: BAD: KV read error on %.64s at %llu (errno %u), pass %u\n", nodes[i].id,
                    r->kv_read_file, (unsigned long long)r->kv_read_off, r->kv_read_errno, r->kv_read_pass);
@@ -1355,9 +1369,7 @@ static int cmd_raft_status(int argc, char **argv)
                g->resync_pending ? " resync=1" : "", g->young ? " young=1" : "",
                (unsigned long long)g->log_floor);
         if (g->halted)
-            printf("    halted: %s\n", g->halted == 2 ? "entry or row it cannot apply" :
-                   g->halted == 1 ? "unreadable KV block; store failed, not leading, still voting; rebuild: efsd --rebuild-kv" :
-                   "store failed, not leading, still voting; rebuild: efsd --rebuild-kv");
+            printf("    halted: %s\n", halted_text(g));
         /* W145: replication progress per peer, as this node sees it. */
         for (uint32_t p = 0; g->hosted && g->role == EFS_RAFT_LEADER &&
                              p < g->npeers && p < EFS_RAFT_STATUS_PEERS; p++) {

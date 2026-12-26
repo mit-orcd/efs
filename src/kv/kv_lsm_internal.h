@@ -307,6 +307,7 @@ struct kv_lsm {
     int room_logged;
     uint64_t apply_next; /* WAL seq whose turn it is to hit the memtable */
     int io_failed;
+    int store_bad;   /* K545: a failed flush or merge that says the store is bad, not full or out of memory; atomic */
     char bad_seg[32]; /* K543: the segment whose unread last key failed a compaction, for the line that says so */
     int fail_next_batch;
     /* Process-local dirty hints, not Raft watermarks. Incremented under mu

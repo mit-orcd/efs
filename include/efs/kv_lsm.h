@@ -140,6 +140,8 @@ int efs_kv_lsm_sync_prefix(struct efs_kv *kv,uint64_t prefix);
 int efs_kv_lsm_sync_now(struct efs_kv *kv);
 /* Nonblocking probe of the actual durable WAL frontier. Unknown/future
  * prefixes and sticky storage failures never produce covered=true. */
+/* K545: a flush or merge failed for an unreadable segment or EIO (not for no space or no memory). Lock-free. */
+int efs_kv_lsm_store_bad(struct efs_kv *kv);
 int efs_kv_lsm_sync_covered(struct efs_kv *kv,uint64_t prefix,int *covered);
 
 /* One bounded Raft entry: reads/scans see this thread's staged changes;

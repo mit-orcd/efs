@@ -4241,7 +4241,7 @@ static void host_mark_incompatible(struct host_group *g, uint64_t index, uint64_
                 g->group, (unsigned long long)index, (unsigned long long)term,
                 (unsigned)g->incompat_tag, (unsigned)g->incompat_sub);
     } else if (g->halt_txn == EFS_ERR_IO) {
-        efs_telemetry_log(0, "raft-host: group=%u INCOMPATIBLE at applied=%llu term=%llu: this member's KV WAL failed; "
+        efs_telemetry_log(0, "raft-host: group=%u INCOMPATIBLE at applied=%llu term=%llu: this member's KV store failed (WAL, flush or merge); "
                 "apply halted, group not served\n", g->group, (unsigned long long)index, (unsigned long long)term);
     } else if (!cmd) {
         efs_telemetry_log(0,
@@ -4582,7 +4582,7 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         wprof_add(WP_APPLY, apply_us - wp0);
     }
     if (ret == EFS_ERR_TXN_FULL || ret == EFS_ERR_TXN_VALUE || ret == EFS_ERR_STORE) {
-        __atomic_store_n(&g->halt_txn, ret, __ATOMIC_RELEASE);
+        host_set_halt(g, ret);
         g->halt_shard = h->full_shard;
         g->halt_txid = h->full_txid;
     }
@@ -4606,7 +4606,7 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         g->rows_index = index;
         efs_telemetry_log(0, "raft-host: group=%u index=%llu tag=%u sub=%u: inconsistent rows, ino=%llu is missing "
                 "or wrong (0: not named); entry not applied, and this member leads and answers no group. To bring it "
-                "back, stop this member and run efsd --rebuild-kv STORAGE\n",
+                "back, stop this member and run efsd --rebuild-kv STORAGE (needs a member that is not failed)\n",
                 g->group, (unsigned long long)index, (unsigned)cmd[0], clen > 1 ? cmd[1] : 0u,
                 (unsigned long long)efs_meta_apply_rows_ino);
     }
@@ -4767,6 +4767,17 @@ static int host_applied_rewind(struct efs_raft_host *h, struct host_group *g);
 
 static void host_pump_kick(struct efs_raft_host *h);
 
+/* K545: the one writer of halt_txn. STORE and IO say the store is bad and stay: TXN_FULL, TXN_VALUE or a heal do not
+ * replace them (STORE replaces IO). */
+static void host_set_halt(struct host_group *g, int why)
+{
+    int old = __atomic_load_n(&g->halt_txn, __ATOMIC_ACQUIRE);
+
+    while (old != why && old != EFS_ERR_STORE && (old != EFS_ERR_IO || why == EFS_ERR_STORE))
+        if (__atomic_compare_exchange_n(&g->halt_txn, &old, why, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            return;
+}
+
 /* "This member's store has failed", the one place that says so: why is EFS_ERR_STORE (a block cannot be read, K507) or
  * EFS_ERR_IO (the KV WAL). Halt the group (the pump marks it, as for a stored row) and stop asking for images: one is
  * installed by comparing it with this store, so a new one meets the same failure for ever. A failed read stays named.
@@ -4775,8 +4786,7 @@ static void host_store_damaged(struct host_group *g, int why)
 {
     int empty = 0;
 
-    if (__atomic_load_n(&g->halt_txn, __ATOMIC_ACQUIRE) != EFS_ERR_STORE)
-        __atomic_store_n(&g->halt_txn, why, __ATOMIC_RELEASE);
+    host_set_halt(g, why);
     if (__atomic_compare_exchange_n(&g->damaged_row, &empty, 2, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
         g->damaged_key_len = 0;
     host_pump_kick(g->host);
@@ -5076,7 +5086,7 @@ static int snap_import_poll(struct efs_raft_host *h, struct host_group *g,
             g->import_incl >= g->incompat_index) {
             __atomic_store_n(&g->damaged_row, 0, __ATOMIC_RELEASE);
             __atomic_store_n(&g->incompatible, 0, __ATOMIC_RELEASE);
-            __atomic_store_n(&g->halt_txn, 0, __ATOMIC_RELEASE);
+            host_set_halt(g, 0);
             efs_telemetry_log(0,
                     "raft-host: group=%u snapshot import incl=%llu covers the "
                     "halted entry %llu: halt cleared, group served again\n",
@@ -6839,7 +6849,7 @@ static int host_store_failed(const struct efs_raft_host *h)
     for (int i = 0; i < HOST_NGROUPS; i++) {
         if (!h->g[i].hosted)
             continue;
-        /* A malformed row is not this: the store read it and its checksum held, so only that group halts (W165). */
+        /* A malformed row is not this: the store read it, so only that group halts (W165). */
         int why = __atomic_load_n(&h->g[i].halt_txn, __ATOMIC_ACQUIRE);
         if ((h->g[i].r && efs_raft_apply_failed(h->g[i].r)) || why == EFS_ERR_STORE || why == EFS_ERR_IO)
             return 1;
@@ -10639,7 +10649,9 @@ static void host_halt_marked_groups(struct efs_raft_host *h)
 {
     /* A failed KV WAL append or fsync is sticky: nothing can be applied until a restart, and a quiet group would
      * never find out. Halt as for an unreadable store. A lock-only probe: no I/O. */
-    int covered, wal_failed = efs_kv_lsm_sync_covered(h->kv, 0, &covered) == EFS_ERR_IO;
+    /* A failed flush or merge that says the store is bad counts the same, with no apply after it. */
+    int covered, wal_failed = efs_kv_lsm_sync_covered(h->kv, 0, &covered) == EFS_ERR_IO ||
+                              efs_kv_lsm_store_bad(h->kv);
 
     for (unsigned di = 0; di < HOST_NGROUPS; ++di) {
         struct host_group *dg = &h->g[di];
@@ -20567,7 +20579,6 @@ void server_raft_host_inode_rows_serve(const struct efs_msg_inode_rows_read *q,
     if (q->count > EFS_INODE_ROWS_MAX ||
         (q->group != EFS_RAFT_GROUP_SHARD && q->group != EFS_RAFT_GROUP_SHARD2)) { r->rc = EFS_ERR_INVAL; return; }
     if (!host_hosts(h, (uint8_t)q->group)) return; /* never forward: only this member's own read counts */
-    if (host_group_incompatible(h, (uint8_t)q->group)) return; /* halted (W165): its rows prove nothing */
     rc = host_read_index(h, (uint8_t)q->group, &hint);
     r->rc = rc;
     if (rc != EFS_OK) return;
@@ -20657,8 +20668,8 @@ void server_raft_host_inodes_reaped(const efs_ino_t *ino, uint32_t n, int *rc, u
         q->count = 0;
         for (uint32_t i = 0; i < n; i++) {
             if (ino[i] <= EFS_ROOT_INO || efs_raft_shard_group(efs_kv_inode_shard(ino[i])) != groups[g]) continue;
+            if (host_group_incompatible(h, groups[g])) continue; /* halted (W165): no verdict from its rows, ask again */
             if (!host_hosts(h, groups[g])) { rc[i] = EFS_ERR_INVAL; continue; } /* cannot judge here */
-            if (host_group_incompatible(h, groups[g])) continue; /* halted (W165): no verdict from its rows */
             if (!proven) { ri = host_read_index(h, groups[g], &hint); proven = 1; }
             int d = 0;
             rc[i] = ri != EFS_OK ? ri : host_inode_row_dead(h, ino[i], &d);

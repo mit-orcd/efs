@@ -15,6 +15,8 @@
 #include <assert.h>
 #include <dirent.h>
 #include <fcntl.h>
+#include <signal.h>
+#include <sys/resource.h>
 #include <errno.h>
 #include <execinfo.h>
 #include <stdio.h>
@@ -323,12 +325,46 @@ static int background_arm(const char *root, const char *name, int nfail, int eio
     int put = efs_kv_put(kv, k, kl, v, VAL);
     printf("K543-lastkey %-26s %u allocations failed, flush rc %d, quiesce rc %d, then put() rc %d\n", name,
            failed_allocs, flush, quiesce, put);
-    int bad = look(kv, name, "after it") | (said != want);
+    /* K545: only an unreadable segment or EIO makes the store bad; a failed malloc does not. */
+    printf("K543-lastkey %-26s store_bad %d, expected %d\n", name, efs_kv_lsm_store_bad(kv), eio);
+    int bad = look(kv, name, "after it") | (said != want) | (efs_kv_lsm_store_bad(kv) != eio);
     efs_kv_lsm_close(kv);
     kv = efs_kv_lsm_open(dir, &cfg);
     assert(kv);
     printf("K543-lastkey %-26s after reopen put() rc %d\n", name, efs_kv_put(kv, k, kl, v, VAL));
     bad |= look(kv, name, "after reopen");
+    efs_kv_lsm_close(kv);
+    return bad;
+}
+
+/* K545: a flush refused room (the file size limit standing in for a full drive: EFBIG) fails the flush and takes no
+ * more writes, but says nothing against the store. */
+static int full_arm(const char *root)
+{
+    char dir[EFS_TEST_PATH + 64];
+    uint8_t k[EFS_KV_KEY_MAX], v[VAL];
+    uint32_t kl = 0;
+    struct rlimit was, small;
+
+    snprintf(dir, sizeof(dir), "%s/full", root);
+    struct efs_kv *kv = efs_kv_lsm_open(dir, &cfg);
+    assert(kv);
+    for (uint32_t i = 0; i < ROWS; i++) {
+        row(i, k, &kl, v, 'o');
+        assert(efs_kv_put(kv, k, kl, v, VAL) == EFS_OK);
+    }
+    signal(SIGXFSZ, SIG_IGN);
+    assert(!getrlimit(RLIMIT_FSIZE, &was));
+    small = was;
+    small.rlim_cur = 4096;
+    fflush(stdout);
+    assert(!setrlimit(RLIMIT_FSIZE, &small));
+    int rc = efs_kv_lsm_flush(kv);
+    if (rc == EFS_OK)
+        rc = efs_kv_lsm_quiesce(kv);
+    assert(!setrlimit(RLIMIT_FSIZE, &was));
+    int bad = rc == EFS_OK || efs_kv_lsm_store_bad(kv);
+    printf("K543-lastkey %-26s flush rc %d, store_bad %d\n", "F-no-room", rc, efs_kv_lsm_store_bad(kv));
     efs_kv_lsm_close(kv);
     return bad;
 }
@@ -350,6 +386,7 @@ int main(void)
     failed |= background_arm(root, "E1-ENOMEM-once", 1, 0);
     failed |= background_arm(root, "E2-ENOMEM-twice", 2, 0);
     failed |= background_arm(root, "E3-EIO", 0, 1);
+    failed |= full_arm(root);
     printf("K543-lastkey %s\n", failed ? "FAIL" : "PASS");
     return failed;
 }

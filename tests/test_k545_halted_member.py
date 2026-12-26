@@ -6,6 +6,8 @@ Three checks, each over the real function and stubs:
  verdict  server_raft_host_inode_reaped, the damaged row in the OTHER group (red without the member-wide predicate)
  delete   deleter_main: a journaled record stays on the drive while the store has failed
  complete recover_main: the store fails during the scan; the recovering mark is not removed
+ halt     a failed flush or merge alone fails the store in the next pass; STORE and IO are never replaced
+ text     raft-status says a failed member at its apply bound no longer takes entries
  lead     the pump's pressure call: a failed store, a full KV and an unfinished import each hold it, and one of them
           ending does not release it while another stands (a failed apply and the backlog are separate fields in raft.c)
 """
@@ -50,6 +52,7 @@ static struct efs_raft_host host = {{{&sound, 1, 0, 1}, {&sound, 1, 0, 2}}, (str
 __attribute__((unused)) static int efs_raft_apply_failed(const struct efs_raft *r) { return r->failed; }
 static int read_proof_read(int *rp, uint8_t g, int *hint) { (void)rp; (void)g; (void)hint; return EFS_OK; }
 static int host_accepting(struct efs_raft_host *h) { (void)h; return 1; }
+static int host_group_incompatible(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 0; }
 static int host_hosts(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 1; }
 static int efs_meta_apply_get_inode(struct efs_kv *kv, efs_ino_t i, struct efs_meta_row *r)
 { (void)kv; (void)i; (void)r; return EFS_ERR_NOT_FOUND; }
@@ -187,6 +190,68 @@ int main(void)
     return 0;
 }
 '''
+HALT = r'''
+#include <stdint.h>
+#include <stdio.h>
+#include "efs/common.h"
+#include "efs/protocol.h"
+#define HOST_NGROUPS 2
+struct efs_raft { int failed; };
+struct host_group { struct efs_raft *r; int hosted, damaged_row, incompatible, halt_txn, group; uint32_t damaged_key_len; struct efs_raft_host *host; };
+struct efs_raft_host { struct host_group g[HOST_NGROUPS]; void *kv; };
+static struct efs_raft sound;
+static int bad_store;
+static int efs_kv_lsm_sync_covered(void *kv, uint64_t p, int *c) { (void)kv; (void)p; *c = 1; return EFS_OK; }
+static int efs_kv_lsm_store_bad(void *kv) { (void)kv; return bad_store; }
+__attribute__((unused)) static int efs_raft_apply_failed(const struct efs_raft *r) { return r->failed; }
+uint64_t efs_raft_applied(struct efs_raft *r) { (void)r; return 1; }
+uint64_t efs_raft_term(struct efs_raft *r) { (void)r; return 1; }
+static void host_mark_incompatible(struct host_group *g, uint64_t i, uint64_t t, const uint8_t *c, uint32_t n)
+{ (void)i; (void)t; (void)c; (void)n; g->incompatible = 1; }
+static void host_publish_group(struct efs_raft_host *h, int g) { (void)h; (void)g; }
+static void host_pump_kick(struct efs_raft_host *h) { (void)h; }
+@FN@
+#define CHECK(c, what) do { if (!(c)) { puts("FAIL halt: " what); return 1; } } while (0)
+int main(void)
+{
+    static struct efs_raft_host h;
+    for (int i = 0; i < HOST_NGROUPS; i++) h.g[i] = (struct host_group){&sound, 1, 0, 0, 0, i, 0, &h};
+    host_halt_marked_groups(&h);
+    CHECK(!host_store_failed(&h), "a sound store is called failed");
+    bad_store = 1;             /* a failed merge, no apply after it */
+    host_halt_marked_groups(&h);
+    CHECK(host_store_failed(&h), "a failed flush or merge is not a failed store in the next pass");
+    CHECK(h.g[0].incompatible && h.g[1].incompatible, "a group is still served");
+    host_set_halt(&h.g[0], EFS_ERR_TXN_FULL);
+    CHECK(h.g[0].halt_txn == EFS_ERR_IO, "TXN_FULL replaced IO");
+    host_set_halt(&h.g[0], 0);
+    CHECK(h.g[0].halt_txn == EFS_ERR_IO, "a heal cleared IO");
+    host_set_halt(&h.g[0], EFS_ERR_STORE);
+    host_set_halt(&h.g[0], EFS_ERR_TXN_VALUE);
+    CHECK(h.g[0].halt_txn == EFS_ERR_STORE, "STORE was replaced");
+    return 0;
+}
+'''
+
+TEXT = r'''
+#include <stdio.h>
+#include <string.h>
+#include "efs/protocol.h"
+#include "efs/raft.h"
+@FN@
+int main(void)
+{
+    struct efs_raft_group_status g = {0};
+    g.halted = 3; g.max_unapplied = 1000; g.unapplied = 1000 - EFS_RAFT_AE_MAX;   /* one more batch still fits */
+    if (!strstr(halted_text(&g), "still voting")) { puts("FAIL text: a member that takes entries"); return 1; }
+    g.unapplied++;
+    if (!strstr(halted_text(&g), "no longer takes entries")) { puts("FAIL text: a member at its bound"); return 1; }
+    return 0;
+}
+'''
+mgmt = (csrc.root / 'src/mgmt/efs_mgmt.c').read_text()
+halt = ''.join(cut(host, h) for h in ('static void host_set_halt(', 'static void host_store_damaged(struct host_group *g, int why)\n{',
+                                    'static int host_store_failed(', 'static void host_halt_marked_groups(struct efs_raft_host *h)\n{'))
 a = host.index('int failed = host_store_failed(h);')
 b = 'efs_raft_store_failed(h->g[i].r);'
 call = host[a:host.index(b, a) + len(b)]
@@ -194,7 +259,8 @@ assert 'if (r->pressure || r->apply_failed)' in (csrc.root / 'src/raft/raft.c').
 
 bad = 0
 with tempfile.TemporaryDirectory() as d:
-    for name, c, fn in (('verdict', VERDICT, pred + ''.join(cut(host, h) for h in ('static int host_inode_row_state(', 'static int host_inode_row_dead(', 'static void host_inode_rows_ask(',
+    for name, c, fn in (('halt', HALT, halt), ('text', TEXT, cut(mgmt, 'static const char *halted_text(')),
+                        ('verdict', VERDICT, pred + ''.join(cut(host, h) for h in ('static int host_inode_row_state(', 'static int host_inode_row_dead(', 'static void host_inode_rows_ask(',
                                                                  'void server_raft_host_inodes_reaped(',
                                                                  'int server_raft_host_inode_reaped('))),
                         ('lead', LEAD, call),

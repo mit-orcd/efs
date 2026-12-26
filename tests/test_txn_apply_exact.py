@@ -90,6 +90,7 @@ struct host_group {
     struct efs_raft *r;struct efs_raft_host *host;struct efs_arc_slot arc[HOST_APPLY_RC_RING];
 };
 struct efs_raft_host {struct efs_kv *kv;int snap_batch;uint64_t apply_extra,obs_apply_cnt,obs_apply_cycle_us,apply_progress;uint32_t full_shard;struct efs_txid full_txid;};
+static void host_set_halt(struct host_group *g,int why){g->halt_txn=why;} /* the rule: test_k545_halted_member */
 static void host_store_damaged(struct host_group *g,int why){g->damaged_row=2;g->halt_txn=why;}
 static int write_prof_on(void){return 0;}
 static uint64_t wprof_now(void){return 0;}

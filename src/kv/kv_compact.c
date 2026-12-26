@@ -16,6 +16,7 @@
  * is what production uses; the synchronous call remains for tests and
  * for the case where the thread failed to start. */
 
+#include <errno.h>
 #include "kv_lsm_internal.h"
 #include "efs/telemetry.h"
 
@@ -215,6 +216,8 @@ static void flush_one(struct kv_lsm *l, struct kv_imm *im)
     int prev = -1, rc = EFS_OK, published = 0;
     uint64_t t0 = mono_ms(), t_io, first;
 
+    errno = 0;
+
     for (i = 0; i < im->mt.n; i++) {
         int r = key_range(im->mt.e[i]->key, im->mt.e[i]->klen);
 
@@ -262,6 +265,9 @@ static void flush_one(struct kv_lsm *l, struct kv_imm *im)
         rc = kv_wal_drop_old(l->wal);
     if (rc == EFS_OK)
         rc = kv_wal_prepare_next(l->wal); /* so the next freeze finds it */
+    /* K545: only EIO. A full drive (ENOSPC, EDQUOT) or no memory says nothing against what the store holds. */
+    if (rc != EFS_OK && errno == EIO)
+        __atomic_store_n(&l->store_bad, 1, __ATOMIC_RELEASE);
     if (!published)
         flush_drop_new(l, neu, nneu);
     const uint64_t ms = mono_ms() - t0;
@@ -1251,6 +1257,7 @@ static void *compactor_main(void *arg)
             break;
         }
         l->compact_busy = 1;
+        errno = 0;
         rc = kv_compact_locked(l, 1);
         l->compact_busy = 0;
         /* Writes deferred at the L0 byte cap remain in the memtable. Once
@@ -1260,6 +1267,9 @@ static void *compactor_main(void *arg)
                 (l->cfg.memtable_max ? l->cfg.memtable_max : KV_LSM_MEM_DEFAULT))
             rc = kv_maybe_flush_locked(l);
         if (rc != EFS_OK && rc != EFS_ERR_BUSY) {
+            /* K545: an unreadable segment or EIO; never no space or no memory. */
+            if (l->bad_seg[0] || errno == EIO)
+                __atomic_store_n(&l->store_bad, 1, __ATOMIC_RELEASE);
             /* A merge that failed after it started has set io_failed and printed its "end rc=" line. */
             if (!l->io_failed && l->bad_seg[0])
                 efs_telemetry_log(0, "kv-lsm: %s: compaction failed (rc %d) %s: this server takes no more metadata"
