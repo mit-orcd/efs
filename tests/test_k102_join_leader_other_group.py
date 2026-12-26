@@ -36,6 +36,19 @@ try:
     except AssertionError:
         print('NOTRUN: group A did not halt on member 1'); sys.exit(2)
     lead = t.c.leader_placement(2)[b]
+    # A malformed row is that group's trouble alone: the store read it and its checksum held. Member 1 keeps B's lead
+    # and answers B itself, at once and past low_capacity's 2 s dwell.
+    own = []
+    for when in (0, 3):
+        time.sleep(when)
+        for op, args in (('getattr', (ino[b],)), ('lookup', (ino[b], 'x')), ('readdir', (ino[b],)),
+                         ('create', (ino[b], f'own{when}', 0o100644))):
+            st, primary, _ = t.call(1, op, *args)
+            if st != 0:
+                own.append((f'+{when}s', op, st, primary))
+        if t.c.leader_placement(2)[b] != t.c.node_id(1):
+            own.append((f'+{when}s', 'member 1 no longer leads B'))
+    print(f'member 1 itself, group B after A halted: {own or "all status 0, still leads"}')
     want = {}
     for i in (1, 2, 3):
         want[(i, 'create')] = ('create', lambda n: (ino[b], f'y{n}', 0o100644))
@@ -45,7 +58,7 @@ try:
     _, ok = t.sample(want, BOUND_S)
     print(f'group B leader before the calls: node {lead} (member 1 is node {t.c.node_id(1)}), after: node '
           f'{t.c.leader_placement(2)[b]}')
-    missing = sorted(set(want) - ok)
+    missing = sorted(set(want) - ok) + own
     print('PASS' if not missing else f'FAIL never answered within {BOUND_S:.0f} s: {missing}',
           'test_k102_join_leader_other_group')
     sys.exit(1 if missing else 0)

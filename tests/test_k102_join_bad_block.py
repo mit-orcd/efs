@@ -11,11 +11,12 @@ PASS: then, as with a stored row that does not decode (run with the argument "ro
 At b626d8c634 damaged_row is not set for an unreadable block, so host_store_failed() is false: member 3 goes on leading
 B and the file is deleted. The "row" control passes there. No mount. NOTRUN states exit 2.
 """
-import struct, subprocess, sys, time
+import datetime, struct, subprocess, sys, time
 import k102_cluster as h
 from k102_cluster import ask, GCSEG
 
 ROW = sys.argv[1:] == ['row']
+LEADS = sys.argv[1:] == ['leads']   # member 3 leads BOTH groups when its store fails
 BOUND_S = 10.0
 env = {'EFS_FAULT_MEMTABLE_BYTES': str(1 << 20)}   # segments after a few thousand files
 MAX_FILES = 20000
@@ -45,6 +46,53 @@ def key_places(key):
             if off and off <= at < end:
                 yield s, off, length
             pos += 16 + klen
+
+
+def stamp(line):
+    return datetime.datetime.fromisoformat(line.split()[0].replace('Z', '+00:00')).timestamp()
+
+
+def leads_after_failed_store():
+    """A failed store gives up every lead at once, takes none back, and the other two serve both groups."""
+    end = time.monotonic() + 10 * h.k.SLOW
+    while t.c.node_id(3) in t.c.leader_placement(1).values() and time.monotonic() < end:
+        time.sleep(0.05)
+    log = t.c.last_run(3).splitlines()
+    halt = next(stamp(x) for x in log if 'unreadable block' in x and 'INCOMPATIBLE' in x)
+    fails = []
+    for g in (a, b):
+        gone = [x for x in log if f'group={g} leader steps down' in x and stamp(x) >= halt - 0.05]
+        ms = (stamp(gone[0]) - halt) * 1000 if gone else None
+        print(f'group {g} lead given up {ms} ms after the halt: {gone[0][25:140] if gone else None}')
+        if ms is None or ms > 500 * h.k.SLOW:
+            fails.append(f'group {g} lead held {ms} ms')
+    # Five election timeouts and a transfer aimed at it, per group: no lead, and no reply that names itself.
+    me, n, self_named, led = t.c.node_id(3), 0, [], []
+    for g, d_g in ((a, d), (b, dirb)):
+        other = next(i for i in (1, 2) if t.c.node_id(i) == t.c.leader_placement(1)[g])
+        rc, out = h.k.mgmt(t.env, 'raft-step-down', t.c.ep(other), str(g), str(me))
+        print(f'transfer of group {g} to member 3: rc={rc} {out.strip()[:100]}')
+        t1 = time.monotonic()
+        while time.monotonic() - t1 < 5:
+            n += 1
+            st, primary, _ = t.call(3, 'create', d_g, f'q{n}', 0o100644)
+            if st == 7 and primary == me:
+                self_named.append((g, n))
+            if t.c.leader_placement(1)[g] == me:
+                led.append((g, round(time.monotonic() - t1, 2)))
+            time.sleep(0.1)
+    if self_named: fails.append(f'member 3 named itself {len(self_named)} times')
+    if led: fails.append(f'member 3 led again: {led[:3]}')
+    for g, d_g in ((a, d), (b, dirb)):      # one write and one read through each group, from the other two
+        ino = t.make(1, d_g, 'after')
+        ok = t.read_at(1, d_g) or t.read_at(2, d_g)
+        print(f'group {g} from members 1 and 2: created ino={ino}, getattr ok={ok}')
+        if not ok: fails.append(f'group {g} not served by the others')
+    rc, out = h.k.mgmt(t.env, 'raft-status', t.c.ep(3))
+    print('member 3 raft-status:', ' | '.join(x.strip()[:120] for x in out.splitlines() if 'group' in x))
+    print(f'member 3 group a (commit, applied)={t.applied(3).get(a)}; member 1 {t.applied(1).get(a)}')
+    print('PASS' if not fails else f'FAIL {fails}', 'test_k102_join_bad_block leads')
+    return 1 if fails else 0
 
 
 t = h.Three('k102d', extra_env=env)
@@ -82,7 +130,7 @@ try:
     t.restart(3, extra_env=env)
     t.c.wait_voters([1, 2, 3], lambda i, v: v == {0: (1, 7), 2: (1, 7)})
     h.k.place_leaders(t.c, 3, groups=(b,))
-    h.k.place_leaders(t.c, 1, groups=(a,))
+    h.k.place_leaders(t.c, 3 if LEADS else 1, groups=(a,))
     end = time.monotonic() + 30 * h.k.SLOW
     while t.call(3, 'create', dirb, f'w{time.monotonic_ns()}', 0o100644)[0] != 0:
         if time.monotonic() > end:
@@ -92,8 +140,8 @@ try:
         print('NOTRUN: member 3 does not lead group B before the block is read'); sys.exit(2)
     end = time.monotonic() + 30 * h.k.SLOW
     while True:
-        st, _, out = t.call(1, 'setattr', f, 1, 0o100600)
-        if st == 0 or time.monotonic() > end:
+        st, _, out = t.call(3 if LEADS else 1, 'setattr', f, 1, 0o100600)
+        if st == 0 or LEADS or time.monotonic() > end:
             break
         time.sleep(0.2)
     print(f'chmod through member 1: status={st}; member 3 group A (commit, applied)={t.applied(3)[a]}')
@@ -106,6 +154,9 @@ try:
         if 'INCOMPATIBLE' in line or 'does not validate' in line:
             print(line[:200])
             break
+
+    if LEADS:
+        sys.exit(leads_after_failed_store())
 
     ident, gen = 0x104001, 1
     seg = t.c.dir / 'n3' / 'data' / 'segments' / f'g{b}' / f'{ident & 0xfff:03x}' / f'{ident:016x}.{gen:x}.0'
@@ -126,8 +177,10 @@ try:
     print(f'delete accepted by member 3: reply type {kind} {body[:12].hex()}')
     time.sleep(5)
     print(f'segment file still there 5 s after the delete: {seg.exists()}')
-    fails = ([] if not served else ['member 3 still serves group B']) + \
-            ([] if seg.exists() else ['the deleter removed the file'])
+    if ROW:     # a malformed row is not a failed store: B stays served
+        served = not served
+    fails = ([] if not served else ['member 3 ' + ('stopped serving' if ROW else 'still serves') + ' group B']) + \
+            ([] if ROW or seg.exists() else ['the deleter removed the file'])
     print('PASS' if not fails else f'FAIL {fails}', 'test_k102_join_bad_block', 'row' if ROW else 'bad-block')
     sys.exit(1 if fails else 0)
 finally:
