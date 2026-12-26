@@ -130,6 +130,10 @@ try:
         rc, line = bench(NEW, c.ep(1), '--read', '--size', '128M', '--workers', '8', '--id', str(n + 1))
         print('1.0.2 read of acknowledged set:', rc, line, flush=True)
         assert rc == 0, 'an acknowledged byte did not read back'
+    for mode in ([], ['--read']):
+        rc, line = bench(NEW, c.ep(1), *mode, '--size', '128M', '--workers', '8', '--id', '2000')
+        print('1.0.2 write and read after the take-over:', rc, line, flush=True)
+        assert rc == 0, 'the taken-over cluster did not accept or return a new write'
     print('records after:', {i: record(i) for i in (1, 2, 3)})
     if CLEAN:
         for p in procs.values():

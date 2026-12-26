@@ -2344,7 +2344,8 @@ int server_put_sync_serving(void)
     pthread_mutex_lock(&put_sync_mu);
     for (uint32_t i = 0; i < EFS_MAX_STORAGE_PATHS && rc == EFS_OK; ++i)
         if (put_sync_state[i] > 0 && put_sync_roots[i].holds_clean)
-            rc = put_sync_record_put(&put_sync_roots[i], PUT_SYNC_KEEP_SEQ, 0, 1);
+            if ((rc = put_sync_record_put(&put_sync_roots[i], PUT_SYNC_KEEP_SEQ, 0, 1)) == EFS_OK)
+                put_sync_roots[i].holds_clean = 0;
     if (rc == EFS_OK)
         put_sync_serving = 1;
     pthread_mutex_unlock(&put_sync_mu);

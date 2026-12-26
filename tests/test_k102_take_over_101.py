@@ -199,6 +199,7 @@ int main(int argc, char **argv)
         close(r->record_fd);
         r->record_fd = rw;
         CHECK(server_put_sync_serving() == EFS_OK && put_sync_serving);
+        for (int i = 0; i < EFS_MAX_STORAGE_PATHS; i++) CHECK(!put_sync_roots[i].holds_clean); /* no second write at the first PUT */
         detach(r);
         r = attach(303);
         CHECK(r->fd >= 0 && r->recovery_uncertain);
