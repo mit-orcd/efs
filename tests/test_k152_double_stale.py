@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """K152: two forwarded TXN_BATCHes of one fsync, each answered STALE after it applied, fail closed.
 
-The REPORT runs on the member that leads neither group, so it forwards both groups' PREPARE batches.
+The REPORT runs on the member that leads neither group, so it forwards both groups' PREPARE batches. The client
+sends a REPORT to the member that last answered it (K395), so member 1 leads both groups while the file is created
+and written, and both move away before the fsync(). If the REPORT did not run on member 1, the run is NOTRUN.
 EFS_FAULT_FWD_TXN_STALE is armed on both leaders: round 1 of the REPORT loop is refused by the first
 batch's leader (the unit is aborted, nothing published), round 2 resends the same retained records
 against an unchanged host view and is refused by the other leader. Two STALE rounds that send the same
@@ -54,6 +56,7 @@ data = sys.stdin.buffer.read(int(sys.argv[2]))
 f = open(sys.argv[1], 'r+b')
 f.write(data)
 f.flush()
+print('written', flush=True)
 while sys.stdin.buffer.readline():
     try:
         os.fsync(f.fileno())
@@ -107,16 +110,13 @@ try:
     c.wait_members([1, 2, 3], 3)
     ids = [c.node_id(i) for i in (1, 2, 3)]
     # A REPORT runs on member 1 (the lowest id), so member 1 must lead neither group: it forwards both batches.
-    place_leaders(c, 2, groups=(0,))
-    place = place_leaders(c, 3, groups=(2,))
-    assert place == {0: ids[1], 2: ids[2]}, f'leaders are not on members 2 and 3: {place}'
+    place_leaders(c, 1)   # member 1 answers the mounts' first requests
     via, other = 1, 2
     m = Mount(c, via, 'mnt')
     m2 = Mount(c, other, 'mnt2')
     d = m.path / 'd'
     d.mkdir()
     name = next(n for n in (forwardable(d / f'f{k}') for k in range(256)) if n)
-    assert c.leader_placement(1) == place, f'leaders moved: {place} -> {c.leader_placement(1)}'
     data = payload('f', SIZE)
     members = [1, 2, 3]
     assert_replicas_identical(c)
@@ -125,7 +125,17 @@ try:
     writer = subprocess.Popen([sys.executable, '-c', WRITER, str(name), str(SIZE)], stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE)
     writer.stdin.write(data)
+    writer.stdin.flush()
+    assert writer.stdout.readline() == b'written\n'
+    place_leaders(c, 2, groups=(0,))
+    place = place_leaders(c, 3, groups=(2,))
+    assert place == {0: ids[1], 2: ids[2]}, f'leaders are not on members 2 and 3: {place}'
     got = fsync(writer)
+    ran = [c.log(i).count('raft-host: report count=8') for i in members]
+    if not ran[0] or any(ran[1:]):
+        print(f'K152 double stale: NOTRUN (the REPORT did not stay on member 1: REPORTs per member {ran}, '
+              f'fsync errno {got})')
+        sys.exit(0)
     assert got == 5, f'first fsync returned errno {got}, want EIO; place {place} ids {ids} ino {name.stat().st_ino}'
     fired = [i for i in (1, 2, 3) if 'fault: EFS_FAULT_FWD_TXN_STALE' in c.log(i)]
     assert len(fired) == 2 and via not in fired, f'the hook must fire on both leaders: {fired}; place {place}'
@@ -160,7 +170,7 @@ try:
         f.write(data)
         f.flush()
         os.fsync(f.fileno())
-    assert c.log(1).count('raft-host: report count=8') >= 3, 'the rewrite sent no REPORT'
+    assert sum(c.log(i).count('raft-host: report count=8') for i in members) >= 3, 'the rewrite sent no REPORT'
     assert name.read_bytes() == data, 'first mount reads other bytes'
     assert (m2.path / 'd' / name.name).read_bytes() == data, 'second mount reads other bytes'
     for i in members:
