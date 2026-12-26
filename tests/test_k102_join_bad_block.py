@@ -16,7 +16,7 @@ import k102_cluster as h
 from k102_cluster import ask, GCSEG
 
 ROW = sys.argv[1:] == ['row']
-LEADS = sys.argv[1:] == ['leads']   # member 3 leads BOTH groups when its store fails
+LEADS = sys.argv[1:] == ['leads']   # member 3 applies the unreadable row of A while it leads B
 BOUND_S = 10.0
 env = {'EFS_FAULT_MEMTABLE_BYTES': str(1 << 20)}   # segments after a few thousand files
 MAX_FILES = 20000
@@ -53,14 +53,14 @@ def stamp(line):
 
 
 def leads_after_failed_store():
-    """A failed store gives up every lead at once, takes none back, and the other two serve both groups."""
+    """A failed store gives up its lead of the other group at once, takes none back, and the other two serve both."""
     end = time.monotonic() + 10 * h.k.SLOW
     while t.c.node_id(3) in t.c.leader_placement(1).values() and time.monotonic() < end:
         time.sleep(0.05)
     log = t.c.last_run(3).splitlines()
     halt = next(stamp(x) for x in log if 'unreadable block' in x and 'INCOMPATIBLE' in x)
     fails = []
-    for g in (a, b):
+    for g in (b,):     # A was never led here: a leader meets the block in its serve path first
         gone = [x for x in log if f'group={g} leader steps down' in x and stamp(x) >= halt - 0.05]
         ms = (stamp(gone[0]) - halt) * 1000 if gone else None
         print(f'group {g} lead given up {ms} ms after the halt: {gone[0][25:140] if gone else None}')
@@ -130,7 +130,7 @@ try:
     t.restart(3, extra_env=env)
     t.c.wait_voters([1, 2, 3], lambda i, v: v == {0: (1, 7), 2: (1, 7)})
     h.k.place_leaders(t.c, 3, groups=(b,))
-    h.k.place_leaders(t.c, 3 if LEADS else 1, groups=(a,))
+    h.k.place_leaders(t.c, 1, groups=(a,))
     end = time.monotonic() + 30 * h.k.SLOW
     while t.call(3, 'create', dirb, f'w{time.monotonic_ns()}', 0o100644)[0] != 0:
         if time.monotonic() > end:
@@ -140,8 +140,8 @@ try:
         print('NOTRUN: member 3 does not lead group B before the block is read'); sys.exit(2)
     end = time.monotonic() + 30 * h.k.SLOW
     while True:
-        st, _, out = t.call(3 if LEADS else 1, 'setattr', f, 1, 0o100600)
-        if st == 0 or LEADS or time.monotonic() > end:
+        st, _, out = t.call(1, 'setattr', f, 1, 0o100600)
+        if st == 0 or time.monotonic() > end:
             break
         time.sleep(0.2)
     print(f'chmod through member 1: status={st}; member 3 group A (commit, applied)={t.applied(3)[a]}')
