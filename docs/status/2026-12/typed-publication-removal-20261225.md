@@ -94,7 +94,7 @@ the sanitizer lists name none of the removed files or targets; nine Python tests
 (`test_k109_stalled_member_unmount` fails on both); `make docs-check` passes. NOTRUN: the Linux builds, `make test`,
 the sanitizer entries.
 
-## Linux run of both commits (Dec 25 and 26)
+## Linux run of both commits (Dec 25)
 
 Base `8bf5a1cf3fb3`, head `a4dd3ede56`, trees from `git archive`, libfuse 3.18.3, RHEL 9.8, 24 cpus.
 
