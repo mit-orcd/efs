@@ -60,9 +60,9 @@ The fragment store does have a floor, `efs_storage_phys_floor` (5 % of the files
 
 At real entry sizes (a few hundred bytes) the entry bound is reached at a few hundred MiB of log. **Devel has the same state for the same time:** a member whose apply fails there stores and never applies until `AE busy` at the same entry bound. It is an old limit.
 
-**A snapshot image and a failed store.** Before: `host_snap_chunk` took the image and imported it into that store. Now it answers `EFS_ERR_BUSY` and says so, the answer K507 (`claude/k507-devel`) gives for a damaged store, so the two changes agree; the leader resends the chunk. An import already running when the failure starts still finishes, and the member stays failed: a later good apply no longer ends the state (`apply_lost`, `src/raft/raft.c`), until a restart; the line names `efsd --rebuild-kv`. Red `test_k545_import_keeps_failed_state`. The flag is in memory only. **For K507 (`claude/k507-devel`, not this branch):** there a finishing import clears a damaged store's halt too (the W130 healing block does not look at `halt_txn == EFS_ERR_STORE`); sent to that session. The log line should name `efsd --rebuild-kv` once K548 exists. Red `test_k545_image_refused`.
+**A snapshot image and a failed store.** Before: `host_snap_chunk` took the image and imported it into that store. Now it answers `EFS_ERR_STORE` (BUSY until Dec 26, see "What came after the second reading"). An import already running when the failure starts still finishes, and the member stays failed: a later good apply no longer ends the state (`apply_lost`, `src/raft/raft.c`), until a restart; the line names `efsd --rebuild-kv`. Red `test_k545_import_keeps_failed_state`. The flag is in memory only. **For K507 (`claude/k507-devel`, not this branch):** there a finishing import clears a damaged store's halt too (the W130 healing block does not look at `halt_txn == EFS_ERR_STORE`); sent to that session. The log line should name `efsd --rebuild-kv` once K548 exists. Red `test_k545_image_refused`.
 
-**What "AE busy" does to the leader** (by source): the reply sets `peer_busy_until` two heartbeats ahead (100 ms) and moves `next_index` back to the proven prefix only; until then `send_ae` sends that peer no entries, only the heartbeat. So it is not a tight loop: at most one refused batch (up to 1 MiB, `EFS_RAFT_AE_BYTES`) per 100 ms. It stays a follower that is behind. It does not hold back the leader's log cut: the leader snapshots at its **own** applied index (`efs_raft_snapshot`) once per 512 MiB of commands (`EFS_RAFT_SNAP_BYTES`) and keeps that window for appends. A follower that falls behind the window is sent a snapshot image; what a member with a failed apply does with one is **not traced**.
+**What "AE busy" does to the leader** (by source): the reply sets `peer_busy_until` two heartbeats ahead (100 ms) and moves `next_index` back to the proven prefix only; until then `send_ae` sends that peer no entries, only the heartbeat. So it is not a tight loop: at most one refused batch (up to 1 MiB, `EFS_RAFT_AE_BYTES`) per 100 ms. It stays a follower that is behind. It does not hold back the leader's log cut: the leader snapshots at its **own** applied index (`efs_raft_snapshot`) once per 512 MiB of commands (`EFS_RAFT_SNAP_BYTES`) and keeps that window for appends. A follower that falls behind the window is sent a snapshot image; what a member with a failed apply does with one is traced below (Dec 26).
 
 ## 3. Retrying a part-failed apply
 
@@ -271,3 +271,24 @@ redirect", 3 of 10 under load, 0 of 10 on `81e91a0462c0`).
 - A damaged member that leads only one of the two groups: NOTRUN, lane 2's cell places both.
 - Rename across a step-down (the new identity, above): not exercised by the cell; for a ruling.
 - The count of refused REPORT records in `raft-status`: not done.
+
+## What came after the second reading (Dec 26; PASS on the units and cells named, lists NOTRUN)
+
+Source `010e3df459b7` (the measurements at the commits named), fcstor012 (loopback, XFS on NVMe, no mount) unless said.
+
+- **Unreadable new files (B, C2) and a short last block (D).** K543 arms: before, a merge published an output
+  whose last block could not be read and dropped its inputs (B, C2 `ACCEPTED` on `d8f027a72d16`); now the flush keeps the
+  WAL and the merge its inputs (EIO or unparsable: failed store; no memory: merged again later). A block tail shorter
+  than a record was skipped by a scan without error; now an error. `make tests/test_k543_lastkey_fault && ./tests/test_k543_lastkey_fault`.
+- **A member that takes no image** was sent it again and again: 1,548 chunk-0 sends and about 1.4 million rejected
+  appends in 60 s (`d8f027a72d16`, one member's KV barrier failing, creates running). Its replies now say so and the
+  leader only heartbeats it: 2 sends, about 1,700 rejects (`010e3df459b7`). The mark clears when a reply stops saying it
+  (restart, or apply works again). Unit `test_snapshot_refused_for_good` / `_passing` in `tests/test_raft`; the 60 s cell
+  is a script outside the repository (the unit reproduces the mechanism). A passing refusal still gets a chunk per write.
+- **`efsd --rebuild-kv`** was accepted on every member in turn, which left no leader. It now asks the other members and
+  refuses unless each group keeps a majority of sound, caught-up engines without this one; a rebuild already begun
+  (`mdraft/rebuild`) is finished without asking. `python3 tests/test_k102_join_rebuild_refused.py` (red on `0bc6c13a4a`).
+- ThreadSanitizer, `test_raft` and `test_k543_lastkey_fault`: no warning.
+- `test_k397_fsync_budget.py sixfsync` (mounted, fcstor006): fsync held 31.1 s, the same on `d8f027a72d16`; not of these
+  changes and not in the gate. `test_k106_accept_starved.py handover` PASS on both.
+
