@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/file.h>
 #include <errno.h>
 #include <dirent.h>
 #include <mntent.h>
@@ -1513,6 +1514,14 @@ static int rebuild_allowed(const char *store, char *why, size_t len)
 
     if (efs_kv_rebuild_pending(store) != 0)
         return 1; /* begun, or the store cannot be looked into: efs_kv_rebuild says which */
+    snprintf(path, sizeof(path), "%s/owner.lock", store);
+    int lock = open(path, O_RDWR | O_CLOEXEC);
+    if (lock >= 0) {
+        int running = flock(lock, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK;
+        close(lock);
+        if (running)
+            return 1; /* efs_kv_rebuild says so, under the lock it takes */
+    }
     snprintf(path, sizeof(path), "%s/identity.bin", store);
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0)
@@ -1552,7 +1561,7 @@ static int rebuild_member_kv(const char *meta_root)
     char why[1024];
     if (!rebuild_allowed(mdraft, why, sizeof(why))) {
         /* sync: startup, before the reporter exists */
-        fprintf(stderr, "--rebuild-kv refused: %snothing was changed\n", why);
+        fprintf(stderr, "--rebuild-kv refused: %s. Nothing was changed.\n", why);
         return 1;
     }
     if (efs_kv_rebuild(mdraft, err, sizeof(err)) != EFS_OK) {
