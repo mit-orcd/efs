@@ -66,7 +66,7 @@ def cleanup(mnt_root):
             p.wait()
     for line in reversed(Path('/proc/self/mounts').read_text().splitlines()):   # stacked mounts: newest first
         path = line.split()[1]
-        if path.startswith(f'{mnt_root}/'):
+        if path.startswith(os.path.realpath(mnt_root) + '/'):   # /proc lists resolved paths
             subprocess.run([k.tool('fusermount3'), '-u', '-z', path], **k.NO_COPY)
 
 
