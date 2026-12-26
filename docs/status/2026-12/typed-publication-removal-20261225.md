@@ -2,7 +2,7 @@
 
 Lands after the 1.0.1 cut, last (after C3 and the 1.0.2 join). Commit `68e4a39a73` on devel `8bf5a1cf3fb3`;
 basis [dead-code review](../../reviews/dead-code-review-20261021.md) section 4, W1. Verdict: PASS for what was run, both
-commits on Linux (below); the mounted tests in `test-long` and in no target, and full `asan-check`/`tsan-check`, NOTRUN.
+commits on Linux (below); the owed runs on fcstor003 (below) give the same results on both trees; several mounted tests still NOTRUN or red on both.
 
 ## What went
 
@@ -119,6 +119,23 @@ Base `8bf5a1cf3fb3`, head `a4dd3ede56`, trees from `git archive`, libfuse 3.18.3
 
 Still NOTRUN: `make test-long`, the four mounted tests in no target (listed above), full `asan-check` and `tsan-check`,
 and the mounted K217 tests.
+
+## The owed runs (Dec 26, fcstor003)
+
+Head `eadaf96a29` against base `8bf5a1cf3fb3`, one after the other on the same host.
+
+- `make -i test-slow` and full `asan-check`: no ignored failure, both trees.
+- `make -i test-long`: the same three ignored results on both trees: `test_k252_mounted` NOTRUN and the K249 driver
+  NOTRUN (plain build, no fault hook), and `test_k211_turn_content` fails its `past` case on both (the file and byte
+  count it names differ between the two runs).
+- full `tsan-check`: 178 run, 1 not passed on both: `tsan_tsd_destructor`, reported NOTRUN (test rc 3).
+- The mounted tests in no target, fault build, same result on both trees: `k249` PASS; `k208` NOTRUN (its cell logged
+  too few stale rounds and tested nothing); `k384c` FAIL ("fsync(2) returned 0 and the peer read fails"); `u1`, `u1
+  --zero` and `u1 --restart` FAIL ("event deadline expired"). My own builds and smoke runs shared the host during part
+  of these runs, so the failures are shown not to differ with the removal, not explained.
+
+So the removal changes no result that was obtained; `k208`, `k384c`, `u1`, `k252` and the mounted K217 tests still prove
+nothing about it.
 
 ## Later merges
 
