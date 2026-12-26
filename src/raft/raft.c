@@ -1050,7 +1050,7 @@ static int send_ae_behind(struct efs_raft *r, int to, int data_only,
         return EFS_OK;
     if (r->peer_refuses[to] && ni <= r->snap_idx) {
         /* It can take neither the image nor the entries: a heartbeat, not one probe per write. */
-        if (r->ticks < r->refused_probe_tick[to])
+        if (data_only || r->ticks < r->refused_probe_tick[to]) /* a data pass must not take the heartbeat's turn */
             return EFS_OK;
         r->refused_probe_tick[to] = r->ticks + r->heartbeat_ticks;
     }

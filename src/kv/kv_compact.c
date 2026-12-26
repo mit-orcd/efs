@@ -526,6 +526,8 @@ static void cm_failed(struct kv_lsm *l, const struct seg_id *drop, uint32_t i, i
 
     kv_seg_path(l, drop[i].level, drop[i].seq, path, sizeof(path));
     efs_telemetry_log(0, "kv-compact: segment %s: rc=%d\n", path, rc);
+    if (rc == EFS_ERR_IO || rc == EFS_ERR_PROTO) /* K545: an unreadable input, wherever it is met */
+        __atomic_store_n(&l->store_bad, 1, __ATOMIC_RELEASE);
 }
 
 /* K503: an input is a source with no reader until it is at the top of the heap, and again after its last row. */
