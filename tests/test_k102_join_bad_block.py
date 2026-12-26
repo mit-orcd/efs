@@ -108,9 +108,12 @@ try:
     a, b = 0, 2
     d, dirb = dirs[a], dirs[b]
     filled = t.fill(dirs) if REBUILD else []
-    f = t.make(1, d, 'f')
-    assert t.group(f) == a
-    key = bytes.fromhex(subprocess.check_output([t.tool, 'key', str(f)], text=True).strip())
+    for n in range(50):   # a row that sorts first sits in a segment's first block, which key_places leaves alone
+        f = t.make(1, d, f'f{n}')
+        key = bytes.fromhex(subprocess.check_output([t.tool, 'key', str(f)], text=True).strip())
+        if key[0] >= 2:
+            break
+    assert t.group(f) == a and key[0] >= 2, key.hex()
     print(f'file ino={f} key={key.hex()}')
     h.k.place_leaders(t.c, 1, groups=(a,))
     if not ROW:
