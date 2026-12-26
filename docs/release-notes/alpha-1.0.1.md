@@ -314,7 +314,10 @@ The release gate ran on commit `83754554ee21` on Dec 25, 2026, and every part pa
 - the upgrade from 1.0 over TCP on separate hosts, also after killing all servers and the mount at once;
 - a server whose drive hangs, on separate hosts.
 
-Inside those parts one test is a known failure ([K388](../status/k/K388.md)), and one mounted test did not reach the state it
-is meant to test ([K501](../status/k/K501.md); its small tests passed). The suites ran with three servers and some single
+One part was started twice: its first start ended on a leftover directory of our own tests before any test ran.
+Inside the parts one test is a known failure ([K388](../status/k/K388.md)); one timing check read 1.04 s against its 1.00 s
+bound on one of the two hosts and is not judged ([K122](../status/k/K122.md)); one sanitizer case cannot run with our
+toolchain; and one mounted test did not reach the state it is meant to test ([K501](../status/k/K501.md); its small tests
+passed). The suites ran with three servers and some single
 tests with more; the suites with six and nine servers were left out ([D210](../status/decisions.md)). Not tested:
 power loss, host failure, and the upgrade over RDMA.

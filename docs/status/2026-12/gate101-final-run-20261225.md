@@ -1,10 +1,12 @@
 # The final 1.0.1 gate run (Dec 25, 2026)
 
 **Verdict: Passed at H2.** Every part of the plan passed at `83754554ee21` (10b and 10c are out by D210). Part 1 ran
-on two hosts. One red, `p1b/180126`, was an environment red before any test; 1b was repeated once, whole, and passed.
+on two hosts. In the repeat from 17:35 on there was one red, `p1b/180126`, an environment red before any test; 1b was
+repeated once, whole, and passed. The starts of 10:58 to 11:03 ended on the
+[scratch quota](#the-orcd-scratch-quota-dec-25-1101) and do not count.
 Known and allowed inside passing parts: K388 (part 1, both hosts), the K122 reading (fcstor004),
 `tsan_tsd_destructor` NOTRUN (3), `k501-mounted` NOTRUN (7c); every NOTRUN of part 1 is covered by 1b, 1c, 7d or the
-other host, and `test_cluster_stop` by a run on the Mac. No source and no gate script changed during the run.
+other host, and `test_cluster_stop.py` by a run on the Mac (rc 0; `scripts/` and `tests/` as at H2). No source and no gate script changed during the run.
 
 H2 is the second release head, [`83754554ee21`](#h2-the-second-head-83754554ee21ec0f123dc0cd7e8381bc00bdc63f). The
 sections before it are the run at the first head, `8bf5a1cf3fb3d401c8490465d66623904e9bb9c9`, kept as history: there
