@@ -830,6 +830,8 @@ static efs_node_id_t rpc_leader_of(uint8_t group)
  * then skipped for the rest of the call. The pacing is the standard BUSY curve. Per group (gi = group >> 1) the member
  * that last gave a terminal answer is picked first when the leader cache does not name one. 0 = none yet. */
 #define RPC_BUSY_MOVE_N 3
+/* chmod(), chown() and utimensat() resend as new sends (K410): for them the run and the skipped member are the call's. */
+static __thread __attribute__((unused)) struct { unsigned run; efs_node_id_t nid, skip; } rpc_busy_call;
 static efs_node_id_t g_last_ok[2];
 
 static void rpc_note_ok(uint8_t group, efs_node_id_t nid)
@@ -1341,7 +1343,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
             return ready;
     }
     efs_node_id_t target = 0; /* 0 = compute the owner from our view */
-    efs_node_id_t skip = 0;   /* answered NOT_PRIMARY with no hint */
+    efs_node_id_t skip = rpc_tl_busy_to_caller ? rpc_busy_call.skip : 0; /* answered NOT_PRIMARY with no hint, or K395 */
     int prof = rpc_prof_enabled();
     int saw_busy = 0;
     int deadline_bounded = efs_client_rpc_bounded();
@@ -1571,6 +1573,15 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
                 (type == EFS_MSG_INODE_APPEND ||
                 type == EFS_MSG_CREATE_RETAINED ||
                 ((type == EFS_MSG_INODE_SETATTR || type == EFS_MSG_INODE_GETATTR) && rpc_tl_busy_to_caller))) {
+                if (type == EFS_MSG_INODE_SETATTR && rpc_tl_busy_to_caller && !r->primary_id) {
+                    rpc_busy_call.run = nid == rpc_busy_call.nid ? rpc_busy_call.run + 1 : 1;
+                    rpc_busy_call.nid = nid;
+                    if (rpc_busy_call.run >= RPC_BUSY_MOVE_N) {
+                        rpc_busy_call.run = 0;
+                        rpc_busy_call.skip = nid;
+                        rpc_forget_leader(efs_raft_shard_group(shard), nid, 0);
+                    }
+                }
                 rpc_prof_add(type, t1 - t0, t2 - t1, t3 - t2, 0);
                 return EFS_OK;
             }
@@ -4242,6 +4253,7 @@ int efs_client_rpc_setattr(efs_export_id_t export_id, efs_ino_t ino,
             int have = 0;
             efs_wait_scope_enter(&scope, 0);
             efs_wait_begin(&w);
+            memset(&rpc_busy_call, 0, sizeof(rpc_busy_call));
             for (unsigned t = 0; !efs_wait_over(&w); t++) {
                 struct efs_wait_scope clip; /* no send or probe outlives the call's own end */
                 efs_wait_scope_enter(&clip, efs_wait_until(&w, efs_wait_record()));

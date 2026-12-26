@@ -85,6 +85,7 @@ static void opid_retry_ack(void *packet,uint32_t length){(void)packet;(void)leng
 static int efs_client_session_check(void){return EFS_OK;} /* K5 mount session, ready */
 static __thread uint64_t rpc_tl_sent;static __thread __attribute__((unused)) uint32_t rpc_tl_answer_nid, rpc_tl_answer_status; /* K237 */static __thread unsigned rpc_tl_lost; /* W155 */
 static __thread efs_node_id_t rpc_tl_avoid __attribute__((unused));
+static __thread __attribute__((unused)) struct { unsigned run; efs_node_id_t nid, skip; } rpc_busy_call;
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static int rpc_send_recv_dual_once(uint8_t,const void*,uint32_t,uint8_t,void*,uint32_t,int);
 '''+fn('static int rpc_writer_retry_pause(' ,True)+fn('static void rpc_forget_leader(')+fn('static void rpc_retry_peer(')+'static __thread uint64_t rpc_tl_busy_end;\nstatic __thread int rpc_tl_busy_to_caller;\n'+fn('static void rpc_busy_answered(')+fn('static int rpc_type_mutates(')+fn('static int rpc_identified(')+fn('static const char *rpc_req_ident(')+fn('static uint64_t rpc_resolve_ms(')+fn('static void rpc_unbind_request_end(')+fn('static int rpc_send_recv_shard_once(')+fn('static int rpc_resolve_identified(')+fn('static int rpc_send_recv_shard(')+fn('static int rpc_send_recv_dual_once(',True)+fn('static int rpc_send_recv_dual(',True)+r'''
