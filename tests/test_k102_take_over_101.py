@@ -29,7 +29,7 @@ def function(head):
 
 
 sliced = (span('#define PUT_SYNC_RECORD ', '/* One barrier for everything') +
-          function('static void put_sync_note(') + function('static void put_sync_attach(') +
+          function('static int put_sync_note(') + function('static void put_sync_attach(') +
           function('int server_put_sync_serving(void)\n{') +
           function('void server_put_sync_abandon(void)'))
 
