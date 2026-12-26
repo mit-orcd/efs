@@ -73,19 +73,19 @@ static int apply_staging(struct kv_lsm *l)
  * the entry) until the same block has failed on every attempt across
  * apply_io_dwell_ms, at least KV_APPLY_IO_PASSES of them: an error of a moment
  * must not halt a group, and a member that retries for ever looks alive and
- * applies nothing. */
+ * applies nothing. K580: a read refused memory is NOMEM, never STORE: no verdict either, the entry is tried again. */
 #define KV_APPLY_IO_PASSES 3
 #define KV_APPLY_IO_DWELL_MS 2000u
 static int apply_read_failed(struct kv_lsm *l, int rc, const uint8_t *key, uint32_t klen)
 {
-    if (!apply_staging(l) || rc >= 0 || rc == EFS_ERR_NOT_FOUND || rc == EFS_ERR_NOMEM)
+    if (!apply_staging(l) || rc >= 0 || rc == EFS_ERR_NOT_FOUND)
         return rc;
     if (!apply_scope.failed) {
         uint64_t ms = 0;
         unsigned passes = rc == EFS_ERR_IO ? kv_seg_apply_io_failed(&ms) : 0;
         uint32_t dwell = l->apply_io_dwell_ms ? l->apply_io_dwell_ms : KV_APPLY_IO_DWELL_MS;
         int lasting = passes >= KV_APPLY_IO_PASSES && ms >= dwell;
-        apply_scope.failed = rc == EFS_ERR_IO && !lasting ? EFS_ERR_IO : EFS_ERR_STORE;
+        apply_scope.failed = rc == EFS_ERR_NOMEM || (rc == EFS_ERR_IO && !lasting) ? rc : EFS_ERR_STORE;
         if (rc == EFS_ERR_IO && passes)
             efs_telemetry_log(0, "kv-store: apply read error, pass %u over %llu ms%s\n", passes,
                               (unsigned long long)ms, lasting ? ", lasting" : ", retried");
@@ -1192,7 +1192,7 @@ static int merge_scan(struct kv_lsm *l, int private_read,
     if (need > cap) {
         src = calloc(need, sizeof(*src));
         if (!src)
-            return EFS_ERR_NOMEM;
+            return apply_read_failed(l, EFS_ERR_NOMEM, seek, seek_len);
         src_heap = 1;
         cap = need;
     } else {
