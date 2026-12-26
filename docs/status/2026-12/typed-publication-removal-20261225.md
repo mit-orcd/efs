@@ -137,6 +137,30 @@ Head `eadaf96a29` against base `8bf5a1cf3fb3`, one after the other on the same h
 So the removal changes no result that was obtained; `k208`, `k384c`, `u1`, `k252` and the mounted K217 tests still prove
 nothing about it.
 
+## Hand-over list (tech lead's rule of Dec 26)
+
+`scripts/tests_for.py` for the changed subsystems with rows (`client/write`, `client/inode_rpc`, `client/writer_state`;
+`client/publication_writeback`, `client/publication_ack_owner` and `common/publication_ack` have none): the whole lists ran in
+`make -i test-long` and `test-slow` on base and head, five commands outside them by hand (two on Dec 25, three on Dec 26).
+Mounted tests in those lists, by name (`test_` dropped), same result on both trees:
+
+- PASS: `k35_fsync_degraded`, `k42_peer_stop_open`, `k188_flush_after_truncate`, `k188_held_append rewrite`, `k188_held_append cut`, `k188_held_append open closed stale-cut lost relen held`, `k38_shared_chunk_pressure`, `k38_shared_chunk_pressure --clients 1 --writers 48`, `stop_progress`, `b6_unavailable`, `k176_full_store`, `k423_burst_space`, `k201_mounted`, `k201_mounted dropped`, `k201_mounted window tail`, `k190_unmount_hold`, `k190_size_past_refused killed-units killed-single killed-sparse inside-units inside-single extend-units shrunk-single resend-units resend-single over-units over-single shared`, `k190_size_past_refused dead-single`, `k217_dropped_read`, `k217_shapes`, `k201_forced_unmount`, `k201_twoends`, `k38_swept_hint_live`, `k90_unmount_enospc`, `k102_removed_inode_flush`, `b6_room_claimant`, `k130_rewrite_after_span`, `k130_leader_change`, `k225_patched_image`, `k231_open_unlinked cases`, `k231_open_unlinked rebind`, `k231_open_unlinked driver`, `k231_open_unlinked hardlink-driver`, `k190_swept_base_live`, `k171_cap_removed slow`, `k171_close_slow_put`, `k135_refused_full_put`, `k171_idle_kick`, `k237_again_wait`, `k236_cross_mount --failed-shared-write`, `k236_cross_mount --failed-shared-append`, `k236_cross_mount --recovery --unknown-outcome --idle-requests --fenced-resume --fenced-barrier`, `k236_cross_mount --cancel-stat --worker-pressure --open-pressure --independent-recall --lost-access-reply --metadata-revision`, `k384_fenced_overwrite`, `k236_cross_mount --concurrent-shared-writes`, `k236_cross_mount`, `k236_cross_mount --contended-recall`, `k236_cross_mount --created-lost-reply --created-first-flush --created-commits`, `k236_cross_mount --created-window-peer`, `k236_cross_mount --stat-beside-creates`, `k403_write_latch`, `k403_cells`, `k474_base_lost`, `k137_shared_append`, `k137_foreign_hold`, `k114_false_cut truncate`, `k114_false_cut append`, `k114_false_cut create`, `k114_false_cut chmod`, `k114_false_cut utimens`, `k114_false_cut xattr`, `k114_false_cut flock`, `k121_late_truncate slow`, `k121_late_truncate fenced`, `k121_late_truncate session`, `k121_late_truncate overwrite`, `k121_fwd`, `k121_client_refresh`, `k126_victim`, `k126_client_refresh unlink`, `k126_client_refresh rename`, `k114_read_sites_live getchunks`, `k114_read_sites_live query`, `k114_read_sites_live mkdir`, `k106_inflight_live report`, `k106_inflight_live reportrewrite`, `k150_live_collect`, `k21_flock_admission`, `k191_late_reserve`, `k171_halted_leader_abandon`, `k228_setlkw_open`.
+- `k252_mounted`: PASS on fault builds (NOTRUN on the plain build).
+- `k249_close_slot_put`: NOTRUN on the plain build; `k249` PASS in the fault build (below).
+
+Mounted tests in no target, fault build, base and head side by side:
+
+| test | base `8bf5a1cf3fb3` | head `eadaf96a29` |
+|---|---|---|
+| `k208_shrink_beside_fsync` | NOTRUN: `single: A logged 0 stale rounds, under 1` | the same |
+| `k384c_report_race` | FAIL: `fsync(2) returned 0 and the peer read fails (Input/output error): the mapping is not committed` | the same |
+| `u1_flush_direct_mounted` (and `--zero`, `--restart`) | FAIL: `AssertionError: event deadline expired` (line 46) | the same |
+
+Reasons on record: `k208` NOTRUN because this fixture makes too few refused rounds on current builds
+([timing page](byhand-k208-timing-20261217.md), 21 of 21 runs; its oracle is `scripts/evidence/k208/mounted.py`, not run
+here); `k384c` is a known red, not wired into any target ([exempt lists](exempt-lists-20261218.md)). The `u1` deadline has
+no cause on record that I checked.
+
 ## Later merges
 
 `claude/102-trial-join2` (`585c0fe9ef`): drop its K538 line in `efs_client_rpc_publication` and its 6 lines in
