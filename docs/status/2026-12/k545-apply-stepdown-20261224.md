@@ -305,3 +305,9 @@ broken rows still say `efsd --rebuild-kv`. A flush with no memory to read its ne
 restart and logs `kv-flush: no memory to read back` (accepted for 1.0.2; a merge tries again later).
 `test_k397_fsync_budget.py sixfsync` holds 31.1 s on `99b14b1145ca` too.
 
+Two more from the P2 reading (source `5ce5004b59`): a level 0 file the merge's range step cannot read now marks the store
+failed and is named (`R-level0-last-key-EIO`). A record that swallows its neighbour was answered by a snapshot point get
+with rc 0, skipped two rows in a live scan with rc 0, and a merge published without them; every block read now gets the
+point get's whole-block check (`D-swallow-get-scan-merge` in `tests/test_k543_lastkey_fault`). The cost of that check on
+scans and merges is not measured.
+
