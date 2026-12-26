@@ -687,8 +687,16 @@ Historical October 22 legend (retained):
 | K561 | the client crashes when a late chunk map answer is refused during a flush, and the whole mount is gone | client crash, possible silent memory overwrite; new in 1.0.1 | FIXED | yes | [K561](k/K561.md) |
 | K562 | a Raft log cut is durable before the rows it covers: after a power loss a server lacks metadata it had applied and does not notice | silent loss of metadata on one member at a power loss or kernel crash; also in 1.0 | FIXED | yes | [K562](k/K562.md) |
 | K563 | a snapshot image offered to a server that has applied past it can hide unsaved metadata, and a start does not check for it | silent loss of metadata on one member at a power loss or kernel crash; also in 1.0 | OPEN | no | [K563](k/K563.md) |
+| K564 | a late answer about a file's size, asked before this mount's own ftruncate(), puts the mount's cached size and epoch back until the next answer | client cache order; also in 1.0 | OPEN | no | [K564](k/K564.md) |
+| K565 | while every server's metadata store has no room, no server leads, and calls wait or fail | availability at a full memtable; also in 1.0 | OPEN | no | [K565](k/K565.md) |
+| K566 | an efs-fuse process can stay for ever after its unmount, and other mounts then get EIO on the files it had open | client hang at exit; also in 1.0 | FIXED | yes | [K566](k/K566.md) |
+| K567 | after a power loss a server can refuse to start, because its metadata store is ahead of its own log | a server does not start after a power loss or kernel crash; also in 1.0 | OPEN | no | [K567](k/K567.md) |
+| K568 | no test shows that the record of an overwritten object outlives a server that is down, and is retired after it returns | test, space reclamation with one server down | OPEN | no | [K568](k/K568.md) |
+| K569 | truncate() to a size can lose to a steady writer on another mount for as long as that writer runs | client and server, fairness of truncate() between mounts | OPEN | no | [K569](k/K569.md) |
+| K570 | a write() under memory pressure walks the whole dirty cache, up to 2 processor cores at 24 writers | client hot path (speed): a search whose cost grows with the data waiting in the client's cache | OPEN | no | [K570](k/K570.md) |
+| K571 | fsync() waits for data of other programs written to the same drive as a member's store | server, durability barrier (speed): the wait depends on data that is not EFS's | OPEN | no | [K571](k/K571.md) |
 
-Current counts: 73 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 190 OPEN (563 rows).
+Current counts: 74 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 197 OPEN (571 rows).
 <!-- K-REGISTER:END -->
 
 

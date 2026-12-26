@@ -73,6 +73,27 @@ other and not with lane 4.
 | [K490](../k/K490.md) | fsync() returns 0 with a copy counted that its member already knows is lost. | Row not re-read on Dec 24. |
 | [K506](../k/K506.md) | The metadata store has no checksum over its rows: a bit that changes on the drive is read back as metadata. | The root under K507 and K543; a change of the stored format, so a design first. |
 
+## Numbers handed out (tech lead, Dec 24)
+
+No branch picks a number of its own; ask the tech lead for the next one. Branches that still carry another number change it when they
+are joined.
+
+| What | devel, 1.0.1 | 1.0.2 (K507, K545, K546, K490) | 1.1: C1b, D173 and C2 joined | 1.1: C3 |
+|---|---|---|---|---|
+| `EFS_PROTOCOL_VERSION` | 27 | 28 | 29 | 30 |
+| `IDENT_VERSION` (`identity.bin`) | 16 | 17 | 18 (`b361b0a7ce04` still says 17) | asked for if the file changes |
+| Messages | up to 250 | 252, 253 (K546) | 251 (D173) | none |
+| `EFS_ERR_` codes | - | -38 `EFS_ERR_STORE` (K507) | -39 `EFS_ERR_METADATA_ONLY` (D173) | none |
+| KV kinds | - | none | 70 `EFS_KV_KIND_DIR_LANE` | none |
+| `QUERY_DISK_FORMAT` | 7 | 7 | 8 | asked for at the join |
+| Durability record | `EFSDUR03` | `EFSDUR04` (K490) | `EFSDUR04` after the join | `EFSDUR04` |
+
+## The gate's source trees (fable, Dec 24)
+
+On Dec 24 the shared ORCD scratch refused new files (`EDQUOT`) while two gate trials of 1.0.1 ran; many unpacked source trees lay there.
+For 1.0.2's gate each part unpacks its tree on `/data1` of its own host and removes it at its end; the shared scratch holds the
+bare repository only.
+
 ## What is not checked
 
 The lanes are the tech lead's message, not yet seen running. The K550 figures are one session's report of one host. The

@@ -16,7 +16,9 @@
 #include "../stop_control.h"
 #include "../put_phase.h"
 #include <dlfcn.h>
+#include <errno.h>
 #include <poll.h>
+#include <pthread.h>
 
 #ifdef EFS_TABLE_CHECK
 #include <sys/syscall.h>
@@ -55,6 +57,19 @@ static void unmount_unclean(const char *reason)
     if (!g_unmount_unclean && reason && *reason)
         snprintf(g_unclean_reason, sizeof(g_unclean_reason), "%s", reason);
     g_unmount_unclean = 1;
+}
+
+/* K566: libfuse calls perror() when a read of /dev/fuse fails, in a worker its loop may cancel, and glibc's perror()
+ * keeps stderr locked for good when it is cancelled: the unmount then hung before its flush. This one, which libfuse
+ * binds to because the program defines it, ends its line first. */
+void perror(const char *s)
+{
+    int err = errno, was;
+    pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &was);
+    errno = err;
+    fprintf(stderr, "%s%s%m\n", s && *s ? s : "", s && *s ? ": " : "");
+    pthread_setcancelstate(was, NULL);
+    errno = err;
 }
 
 /* K444 (D64: the wait itself is unchanged): what the unmount drain is waiting for, said once when the wait starts and

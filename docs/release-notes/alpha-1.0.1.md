@@ -1,10 +1,10 @@
-# EFS alpha 1.0.1: release notes (DRAFT, not released)
+# EFS alpha 1.0.1: release notes
 
-**Draft of Dec 24, 2026. Nothing here is published.** Mike decides the wording and the publication. A mark
-**[NOT LANDED: K…]** means that the sentence depends on a fix that is not on devel yet (checked at devel `196b13c64f`);
-**[NOT RUN]** means that the final 1.0.1 build has not been run for it. The printed lines below were recorded on devel
-`5b909410181d`; the crash take-over was run on devel `a3cb44c19` on one host and on `69e6149b0895` on separate hosts. None
-of these is the final build ([page](../status/2026-12/compat-1.0-to-1.0.1-20261223.md)).
+**Alpha 1.0.1, tag `v1.0.1-alpha`.** Use disposable data on a trusted network, as with
+[alpha 1.0](alpha-1.0.md). The release tests ran on commit `83754554ee21`; the tagged commit differs from it in documents
+only (`git diff --name-only 83754554ee21 v1.0.1-alpha` lists files under `docs/`). A build from the tag reports the tagged
+commit. Printed lines quoted below come from development builds before the final one
+([page](../status/2026-12/compat-1.0-to-1.0.1-20261223.md)).
 
 ## Upgrading from 1.0
 
@@ -20,8 +20,8 @@ Your stores stay. The whole cluster and every mount change together; there is no
    `--init-cluster` on an existing cluster.** That is for the first start of a new cluster only.
 5. Mount again: `./scripts/client.sh SERVER:PORT /mnt/efs`.
 
-**[NOT RUN]** on the final build or over RDMA. On earlier builds, over TCP, a stopped 1.0 cluster opened with every old
-entry equal: on one host, and with three servers on three hosts and the mount on a fourth.
+Tested on the final build over TCP, with three servers on three hosts and the mount on a fourth: the stopped 1.0 cluster
+opened with every old entry equal, also after new writes, removals and a restart. **Not tested over RDMA.**
 
 ### If a mount crashed or its host was lost
 
@@ -35,7 +35,7 @@ After step 5:
 3. Run `efs-mgmt raft-session SERVER:PORT fence UUID` with the 1.0.1 `efs-mgmt`. It prints `status=0` and exits 0.
 
 What the dead mount had not yet stored on the servers is lost. In that test (all servers and the mount killed at once) no
-write whose `fsync()` had returned 0 was lost.
+write whose `fsync()` had returned 0 was lost (run on the final build over TCP, three servers on three hosts).
 
 ### Never run both builds in one cluster
 
@@ -85,7 +85,8 @@ A released 1.0 mount cannot be changed to say why ([K523](../status/k/K523.md)).
 
 - **Free space can differ** from 1.0 on the same data: `df` no longer counts the reserve that a store keeps back and
   would refuse to write into ([K443](../status/k/K443.md)).
-- **Going back to 1.0 is not promised.** Do not plan on it. **[OPEN QUESTION for Mike: what to say about going back]**
+- **Going back to 1.0 is not supported and not tested:** the release tests go from 1.0 to 1.0.1 only. 1.0 may still
+  start on such a store; that does not mean it works. Keep a copy of data you cannot lose before you upgrade.
 - **Not tested:** power loss and host failure. The crash tests killed processes only. See the first known limit.
 
 ## Fixed since 1.0
@@ -107,8 +108,7 @@ These say how it was shown, not how often it happens in use.
   from the first lost byte on, also over another mount's saved data. A mounted cluster showed it when a mount was stopped while
   one server's disk was full, with the timing arranged by the test, and, with two forced faults, after a `write()` was given up
   and the read of the old contents failed too. This is limit L101 of 1.0. Now each byte is the old or the new one. The
-  stopped-mount case was run on a mounted cluster with the fix; the other case only by a small test. **[NOT RUN]** the check on
-  the final build.
+  stopped-mount case was run on a mounted cluster with the fix, also on the final build; the other case only by a small test.
 - **Another mount's saved bytes lost** ([K500](../status/k/K500.md), mount test with test hooks). Two mounts write the same 128 KiB
   part: after the second mount's `fsync()` had returned 0, its bytes could read back as zeros. A small test also showed `read()`
   on the first mount giving the old contents after the other's `close()`. Now the bytes are kept.
@@ -130,7 +130,6 @@ These say how it was shown, not how often it happens in use.
 
 - **`fsync()` `EIO` when two mounts write the same part** ([K514](../status/k/K514.md), by reading, then small test). The first
   mount's bytes could be dropped although another try would have stored both. In the test it now tries again; no mounted run.
-  **[NOT RUN]** until the gate for the long tests.
 - **`fsync()` `EIO` after a few seconds while leadership moves** ([K558](../status/k/K558.md), seen once on a mount; repair by
   small test). One "busy" answer ended the call after 3 s although two of three servers were up. Now the mount asks again until
   the call's own time is over.
@@ -158,13 +157,13 @@ These say how it was shown, not how often it happens in use.
 
 - **An unlock refused** ([K520](../status/k/K520.md), mount test). With 16 `flock()` calls of one mount waiting for a lock held on that same
   mount, the holder's unlock could be refused, and the lock stayed held for 3 to 4 minutes. Now an unlock is never refused for
-  that reason (**[NOT RUN]** on the final build). The 17th waiting `flock()` is still refused (below).
+  that reason. The 17th waiting `flock()` is still refused (below).
 
 ### Slow, hung or failing servers
 
 - **A server whose drive hangs** ([K475](../status/k/K475.md), mount test with the server's log write held). The cluster went on with
   two and the status said all was well. Now `efs-mgmt status` shows the cluster `DEGRADED` and that server as "Not storing" (or
-  "Silent"). **[NOT RUN]** on the final build.
+  "Silent").
 - **`stat()` taking 14 to 15 s with one server frozen** ([K488](../status/k/K488.md), mount test). `close()` could also end in `EIO` there. The wait on the
   frozen server is now cut and another one is asked. No time is promised.
 - **A server started on empty data directories while its metadata survived** ([K494](../status/k/K494.md), mount test). If the
@@ -174,10 +173,13 @@ These say how it was shown, not how often it happens in use.
 - **The first server started on an empty data directory** ([K498](../status/k/K498.md), small test and one logged run; no lost file
   was seen). It could vote in the old cluster. Now such a server takes no part. A new server waits while a listed server does not
   answer, and says once for which; `--join-with-member-down` joins without waiting. **Do not use `--init-cluster` on an existing
-  cluster.** **[NOT RUN]** until the gate for the long tests.
+  cluster.**
 - **Memory while saving metadata** ([K503](../status/k/K503.md), mount test). A server's memory use grew with the size of the store
   while it wrote a metadata snapshot. In the test it no longer does (parts of the store that overlap are still all open at once).
-  **[NOT RUN]** the mounted snapshot test on the final build.
+
+- **An `efs-fuse` process that never ended after an unmount** ([K566](../status/k/K566.md), mount test; 1.0 has it too). When a mount
+  was taken away with files open (`umount -l`), its process could stay for ever, in our runs about twice in 700 times. `open()` of
+  those files on another mount then returned `EIO` until the old session was fenced. Now the process ends.
 
 ### Connections and inode numbers
 
@@ -198,7 +200,7 @@ These say how it was shown, not how often it happens in use.
   of three servers up, a mount still fails after about 8 s with `resource busy`.
 - **Old inode numbers** ([K398](../status/k/K398.md), mount test). A mount left up after a cluster was formed anew could read a
   different file's bytes. Now an old mount is refused. An old server that is still running is refused too, so it can no longer
-  delete the new cluster's files. **[NOT RUN]** on the final build.
+  delete the new cluster's files.
 
 ## Known limits
 
@@ -212,6 +214,19 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
   client, with no error. The regular case is repaired in 1.0.1, checked
   by reading the code and by a small test. A rarer case stays: the server had caught up, and another server still sent it a full copy.
   *Do:* there is no tested way to find or repair such a server.
+- **A server can refuse to start after a power loss** ([K567](../status/k/K567.md), test that puts the files back as a power loss would
+  leave them; 1.0 has it too). *When:* a server loses power, or its operating system crashes. *You see:*
+  `raft-host: attach failed`. With three servers, the other two keep serving. With four or more, two can refuse at once, and the
+  cluster can then stop serving; how likely that is has not been measured. *Do:* do not delete or move files in the server's store to make
+  it start: it can then report existing files as missing. If only one server refuses, leave it stopped; the others do not need it.
+  A way to bring it back is planned for 1.0.2.
+- **Very large metadata stores are slow and can pause** (L44 and L51 of [alpha 1.0](alpha-1.0.md)). Measured on the store
+  alone, without a cluster: 47,800 files a second at the start, 17,600 at 134 million files; for the files after that, 9,600
+  to 13,000 a second, with a longest pause of 7 to 14 seconds per run. Why the pauses differ so much is not known yet. Larger
+  sizes were not measured. From reading the code, not tested in a cluster: while all servers are that full, other operations
+  such as `stat()` can wait too. During such a pause, `rename()` can fail with `EBUSY` after 8 seconds; `mkdir()`, `unlink()`
+  and `rmdir()` fail with `EBUSY` after 30 seconds, and `fsync()` with `EIO`. Creating a file that is held up for more than 30
+  seconds fails with `EIO`; the file may still appear later.
 - **Connection limit: 4,096 per server; it cannot be changed** ([K480](../status/k/K480.md), [K502](../status/k/K502.md)). *When:*
   about 64 busy mounts could reach it (calculated, not run). *You see:* a new mount waits, then fails while busy mounts hold all
   connections. In a test before the last connection change, new mounts got in less often with this release's change (2 of 9)
@@ -290,4 +305,19 @@ returns `EIO` instead of `EFBIG`), and the second part of [K520](../status/k/K52
 
 ## What was tested
 
-The release gate. **[NOT RUN]**
+The release gate ran on commit `83754554ee21` on Dec 25, 2026, and every part passed
+([results, run by run](../status/2026-12/gate101-final-run-20261225.md)):
+
+- the unit and mounted tests on two hosts, the fault tests, and the sanitizer runs;
+- the POSIX suites over TCP and over RDMA (3 servers on one host each time);
+- frozen, killed and refusing servers, and a server that catches up from a full copy of the metadata;
+- the upgrade from 1.0 over TCP on separate hosts, also after killing all servers and the mount at once;
+- a server whose drive hangs, on separate hosts.
+
+One part was started twice: its first start ended on a leftover directory of our own tests before any test ran.
+Inside the parts one test is a known failure ([K388](../status/k/K388.md)); one timing check read 1.04 s against its 1.00 s
+bound on one of the two hosts and is not judged ([K122](../status/k/K122.md)); one sanitizer case cannot run with our
+toolchain; and one mounted test did not reach the state it is meant to test ([K501](../status/k/K501.md); its small tests
+passed). The suites ran with three servers and some single
+tests with more; the suites with six and nine servers were left out ([D210](../status/decisions.md)). Not tested:
+power loss, host failure, and the upgrade over RDMA.
