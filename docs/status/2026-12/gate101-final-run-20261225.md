@@ -246,6 +246,10 @@ and `efs-fuse` 989524 (180324); `efsd` 990768 990894 990895 and `efs-fuse` 99262
 are **not parts of this gate**: the first is K384's cell under D150 (ruled Dec 18), the second an outdated test, repaired
 after the cut.
 
+### Part 9
+
+The look before 9 stopped the chain once at 20:31 on 8b's own agent screen, still closing on fcstor008; at 20:32 all three servers were free and 9 started.
+
 ### Part 1's NOTRUN at H2
 
 `p1/173750` (fcstor004) has the same 14 NOTRUN commands as [the first head](#part-1s-notrun-at-8bf5a1cf3fb3).
