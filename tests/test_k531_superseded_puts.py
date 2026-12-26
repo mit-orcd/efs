@@ -19,7 +19,8 @@ for a flush. A repair that tells admission about a flush changes the flush call 
 
 With the bound in the tree the stream must also stay under three quarters of its size.
 K531_PAUSE=1 is the control: one upload, half way, ends with no newer snapshot taken, and the stream drains.
-K531_SENT=1: L's record was sent and has had no answer, so L is held (K527) and stays; only the flush is asserted.
+K531_SENT=1: L's record was sent and has had no answer, so on K527's tree L is held and stays; only the flush is asserted.
+Without K527's hold (this tree) a later settle may retire L, so no arm asserts that a 65th flush is refused.
 K531_POOL=1: as many uploads under way at the mark as the PUT pool has threads, all ending late, and a flush beside them
 (K531_TWO=1: two flushes of the chunk from two threads; K531_SENT=1: the head held, so only the kept places can give
 the flush a ticket). Red without the kept places and without the mark.
@@ -212,9 +213,6 @@ static int pool_arm(void){
         EFS_WRITE_PIPELINE,over,f[0].rc,two?" and ":" /",two?f[1].rc:0,noted,peak);
  printf("pool: %d flushes, %d refused\n",nf,refused_f);
  if(refused_f){fprintf(stderr,"K531: a flush beside the pool's uploads gets no place\n");return 1;}
- if(nf==EFS_WRITE_PIPELINE && getenv("K531_SENT")){ /* every place used: one more waits, then says which stream */
-  struct flush_arg x={0};pthread_t xt;x.seq=dcache_seq_next(&ent);assert(!pthread_create(&xt,NULL,flush_one,&x));pthread_join(xt,NULL);
-  printf("pool: one flush more rc=%d\n",x.rc);assert(x.rc);}
  if(!noted){fprintf(stderr,"K531: the flush's image is not recorded\n");return 1;}
  if(getenv("K531_SENT")){ /* the head is held: the stream cannot empty, the flush's place is all there is */
   puts("K531: the flush beside the pool's uploads, behind a held head, PASS");return 0;}
