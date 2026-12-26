@@ -523,7 +523,6 @@ static uint32_t cm_pop(uint32_t *h, uint32_t *n, const struct msrc *src)
     return top;
 }
 
-/* A failed input is named: the compaction keeps its inputs and somebody has to find the bad one. */
 /* K545: an input whose last key cannot be read at the range step is unreadable like any other. */
 static void range_unread(struct kv_lsm *l, struct kv_seg *seg, int rc)
 {
@@ -535,6 +534,7 @@ static void range_unread(struct kv_lsm *l, struct kv_seg *seg, int rc)
     __atomic_store_n(&l->store_bad, 1, __ATOMIC_RELEASE);
 }
 
+/* A failed input is named: the compaction keeps its inputs and somebody has to find the bad one. */
 static void cm_failed(struct kv_lsm *l, const struct seg_id *drop, uint32_t i, int rc)
 {
     char path[KV_LSM_PATH_MAX + 64];
@@ -635,6 +635,7 @@ int kv_compact_locked(struct kv_lsm *l, int async)
         uint32_t fl = 0, ll = 0;
         int rlo, rhi;
 
+        /* the first key has been in memory since the open: this fails only for a file with no block */
         if (kv_seg_first_key(l->l0[i].seg, &fk, &fl) != EFS_OK)
             continue;
         rc = kv_seg_last_key(l->l0[i].seg, &lk, &ll);
@@ -719,6 +720,7 @@ int kv_compact_locked(struct kv_lsm *l, int async)
         uint32_t fl = 0, ll = 0;
         int rlo, rhi;
 
+        /* the first key has been in memory since the open: this fails only for a file with no block */
         if (kv_seg_first_key(l->l0[i].seg, &fk, &fl) != EFS_OK)
             continue;
         rc = kv_seg_last_key(l->l0[i].seg, &lk, &ll);
