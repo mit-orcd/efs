@@ -20,6 +20,7 @@ body() {
         --run-dir "$runfresh" --mount-dir "$mountfresh" --work-dir "$STORE/fgwork" --jobs 8 \
         > "$D/p1b-run.out" 2>&1 || rc=$?
     secs=$(( $(date +%s) - start ))
+    rmdir "$mountfresh" 2>/dev/null || true   # its own directory, only when empty
     # the runner built its own fault tree; what it started must have held the hooks (its plain tree starts nothing)
     gate_hooks faults $STORE/fgwork/fault/efs-fuse $STORE/fgwork/fault/efsd $STORE/fgwork/fault/tests/faults/efsd || return 1
     git -C "$src" -c core.quotepath=false ls-tree -r "$full" -- Makefile include src deps tests scripts | gate_tree_check $STORE/fgwork/fault || return 1
