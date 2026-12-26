@@ -17,6 +17,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <errno.h>
 #include <execinfo.h>
 #include <stdio.h>
@@ -31,6 +32,7 @@
 static struct efs_kv_lsm_cfg cfg = {.sync_mode = EFS_KV_LSM_NOSYNC, .memtable_max = 64u << 20, .l0_max = 512};
 static _Atomic int fail_read, fail_alloc, fail_l1_only; /* _Atomic: arms E set them under a running compactor */
 static _Atomic unsigned failed_reads, failed_allocs;
+static _Atomic int fail_merge; /* reads of a level 1 input outside kv_seg_last_key: the merge's own */
 static _Atomic int outside_open; /* arms E: allocations still to fail in the compaction's reads of the last block */
 
 #ifdef __APPLE__
@@ -86,6 +88,11 @@ int __wrap_fsync(int fd)
 ssize_t __wrap_pread(int fd, void *p, size_t n, off_t off)
 {
     if (fail_read && in_last_key() && (!fail_l1_only || level1(fd))) {
+        failed_reads++;
+        errno = EIO;
+        return -1;
+    }
+    if (fail_merge && !in_last_key() && level1(fd)) {
         failed_reads++;
         errno = EIO;
         return -1;
@@ -195,6 +202,88 @@ static int arm(const char *root, const char *name, int at_open, int enomem, int 
     bad |= look(kv, name, "after reopen");
     efs_kv_lsm_close(kv);
     return bad;
+}
+
+/* The merge cannot READ a block of an input: a failed store, and no output. */
+static int merge_read_arm(const char *root)
+{
+    char dir[EFS_TEST_PATH + 64];
+    uint8_t k[EFS_KV_KEY_MAX], v[VAL];
+    uint32_t kl = 0;
+
+    snprintf(dir, sizeof(dir), "%s/M-merge-input-EIO", root);
+    struct efs_kv *kv = efs_kv_lsm_open(dir, &cfg);
+    assert(kv);
+    for (uint32_t i = 0; i < ROWS; i++) {
+        row(i, k, &kl, v, 'o');
+        assert(efs_kv_put(kv, k, kl, v, VAL) == EFS_OK);
+    }
+    assert(efs_kv_lsm_flush(kv) == EFS_OK && efs_kv_lsm_compact(kv) == EFS_OK);
+    for (uint32_t i = 0; i < 2 * GONE; i++) {
+        row(i, k, &kl, v, 'n');
+        assert(efs_kv_put(kv, k, kl, v, VAL) == EFS_OK);
+    }
+    assert(efs_kv_lsm_flush(kv) == EFS_OK);
+    failed_reads = 0;
+    fail_merge = 1;
+    int rc = efs_kv_lsm_compact(kv);
+    fail_merge = 0;
+    int bad = efs_kv_lsm_store_bad(kv);
+    printf("K543-lastkey %-26s compaction rc %d, %u reads failed, store_bad %d\n", "M-merge-input-EIO", rc, failed_reads, bad);
+    efs_kv_lsm_close(kv);
+    return !(failed_reads && rc != EFS_OK && bad);
+}
+
+/* The flush cannot read its own new file back: refused, the log stays, every row is served and comes back. */
+static int flush_read_arm(const char *root)
+{
+    char dir[EFS_TEST_PATH + 64], path[EFS_TEST_PATH + 384];
+    uint8_t k[EFS_KV_KEY_MAX], v[VAL], got[VAL];
+    uint32_t kl = 0, served = 0, back = 0;
+    off_t wal = 0;
+
+    snprintf(dir, sizeof(dir), "%s/L-flush-readback-EIO", root);
+    struct efs_kv *kv = efs_kv_lsm_open(dir, &cfg);
+    assert(kv);
+    for (uint32_t i = 0; i < ROWS; i++) {
+        row(i, k, &kl, v, 'o');
+        assert(efs_kv_put(kv, k, kl, v, VAL) == EFS_OK);
+    }
+    failed_reads = 0;
+    fail_read = 1;
+    int rc = efs_kv_lsm_flush(kv);
+    if (rc == EFS_OK)
+        rc = efs_kv_lsm_quiesce(kv);
+    fail_read = 0;
+    int bad = efs_kv_lsm_store_bad(kv);
+    for (uint32_t i = 0; i < ROWS; i++) {
+        size_t n = sizeof(got);
+        row(i, k, &kl, v, 'o');
+        served += efs_kv_get(kv, k, kl, got, &n) == EFS_OK && !memcmp(got, v, VAL);
+    }
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    assert(d);
+    while ((e = readdir(d))) {
+        struct stat st;
+        snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
+        if (strstr(e->d_name, "wal") && !stat(path, &st))
+            wal += st.st_size;
+    }
+    closedir(d);
+    efs_kv_lsm_close(kv);
+    kv = efs_kv_lsm_open(dir, &cfg);
+    assert(kv);
+    for (uint32_t i = 0; i < ROWS; i++) {
+        size_t n = sizeof(got);
+        row(i, k, &kl, v, 'o');
+        back += efs_kv_get(kv, k, kl, got, &n) == EFS_OK && !memcmp(got, v, VAL);
+    }
+    efs_kv_lsm_close(kv);
+    int ok = failed_reads && rc != EFS_OK && bad && wal >= ROWS * VAL && served == ROWS && back == ROWS;
+    printf("K543-lastkey %-26s flush rc %d, store_bad %d, log %lld bytes, %u served, %u back: %s\n",
+           "L-flush-readback-EIO", rc, bad, (long long)wal, served, back, ok ? "PASS" : "FAIL");
+    return !ok;
 }
 
 /* The last block does not PARSE: bit 20 of the value length of its middle entry. The walk stops there and the
@@ -457,10 +546,16 @@ static int short_arm(const char *root, const char *name, int tail)
     row(ROWS - 1, k, &kl, v, 'o');
     int get = efs_kv_get(kv, k, kl, got, &n);
     int scan = efs_kv_scan(kv, count_cb, &seen);
+    struct efs_kv_lsm_snapshot *snap = NULL;
+    uint32_t snapped = 0;
+    assert(efs_kv_lsm_snapshot_pin(kv, 1u << 20, &snap) == EFS_OK);
+    int sscan = efs_kv_lsm_snapshot_scan(snap, (const uint8_t *)"", 0, NULL, 0, count_cb, &snapped);
+    efs_kv_lsm_snapshot_release(snap);
+    printf("K543-lastkey %-26s snapshot scan rc %d after %u rows\n", name, sscan, snapped);
     row(0, k, &kl, v, 'n');
     assert(efs_kv_put(kv, k, kl, v, VAL) == EFS_OK && efs_kv_lsm_flush(kv) == EFS_OK);
     int merge = efs_kv_lsm_compact(kv);
-    int bad = get == EFS_OK || get == EFS_ERR_NOT_FOUND || scan == EFS_OK || merge == EFS_OK;
+    int bad = get == EFS_OK || get == EFS_ERR_NOT_FOUND || scan == EFS_OK || sscan == EFS_OK || merge == EFS_OK;
     printf("K543-lastkey %-26s get rc %d, scan rc %d after %u of %u rows, merge rc %d: %s\n", name, get, scan, seen,
            ROWS, merge, bad ? "FAIL" : "PASS");
     efs_kv_lsm_close(kv);
@@ -487,6 +582,8 @@ int main(void)
     failed |= background_arm(root, "E2-ENOMEM-twice", 2, 0);
     failed |= background_arm(root, "E3-EIO", 0, 1);
     failed |= full_arm(root);
+    failed |= merge_read_arm(root);
+    failed |= flush_read_arm(root);
     failed |= write_arm(root, "W-EIO", EIO, 1);
     failed |= write_arm(root, "W-EROFS", EROFS, 1);
     failed |= write_arm(root, "W-ENOSPC", ENOSPC, 0);

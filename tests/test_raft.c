@@ -3277,6 +3277,7 @@ static void test_snapshot_refused(int refusal)
         n.ndeferred=left;
         (void)efs_raft_tick(n.r[leader]);
         if(i%2==0){uint64_t at=0;(void)efs_raft_propose(n.r[leader],&cmd,1,&at);} /* writes go on */
+        (void)efs_raft_flush(n.r[leader]); /* and the pump's data-only pass, which must not take the probe's turn */
         for(int m=0;m<chunks;m++){(void)efs_raft_recv(n.r[follower],chunk[m]);msg_free_deep(chunk[m]);}
         for(int round=0;round<10;round++) {
             struct efs_raft_msg *now[64];
@@ -3295,6 +3296,7 @@ static void test_snapshot_refused(int refusal)
     if(refusal==EFS_ERR_STORE) {
         CHECK(n.snap_chunks<=2,"refused for good: the image is not sent again");
         CHECK(n.ae_requests[follower]<=120,"refused for good: heartbeats only");
+        CHECK(n.ae_requests[follower]>=50,"refused for good: it is still heartbeated while writes go on");
         app[follower].refuse_image=0;
         efs_raft_free(n.r[follower]);cfg.id=follower;cfg.store=st[follower];cfg.store_ctx=st[follower];
         cfg.app=&app[follower];cfg.election_ticks=400;n.r[follower]=test_raft_new(&cfg);
