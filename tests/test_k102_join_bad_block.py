@@ -108,7 +108,11 @@ try:
     a, b = 0, 2
     d, dirb = dirs[a], dirs[b]
     filled = t.fill(dirs) if REBUILD else []
-    for n in range(50):   # a row that sorts first sits in a segment's first block, which key_places leaves alone
+    for n in range(64):   # a row that sorts first sits in a segment's first block, which key_places leaves alone
+        if n:             # a file's key follows its directory's shard: try another directory of A
+            d = t.make(1, 1, f'h{n}', 0o040755)
+            if t.group(d) != a:
+                continue
         f = t.make(1, d, f'f{n}')
         key = bytes.fromhex(subprocess.check_output([t.tool, 'key', str(f)], text=True).strip())
         if key[0] >= 2:
