@@ -799,8 +799,7 @@ static int32_t block_for(struct kv_seg *s, const uint8_t *key, uint32_t klen)
  * preceding record. No format change or unbounded per-segment allocation.
  * Validate the entire block before publishing it: malformed lengths/order are
  * corruption, never a negative lookup or a partially usable cache entry. */
-static int index_block(const uint8_t *blk, uint32_t len,
-                       uint32_t **entries, uint32_t *count)
+static int check_block(const uint8_t *blk, uint32_t len, uint32_t *count)
 {
     uint32_t off = 0, n = 0;
     const uint8_t *prev = NULL; uint32_t prev_len = 0;
@@ -817,6 +816,16 @@ static int index_block(const uint8_t *blk, uint32_t len,
         off += 9 + kl + vl; ++n;
     }
     if (!n) return EFS_ERR_PROTO;
+    *count = n;
+    return EFS_OK;
+}
+
+static int index_block(const uint8_t *blk, uint32_t len,
+                       uint32_t **entries, uint32_t *count)
+{
+    uint32_t off, n;
+    int rc = check_block(blk, len, &n);
+    if (rc != EFS_OK) return rc;
     uint32_t *idx = malloc((size_t)n * sizeof(*idx));
     if (!idx) return EFS_ERR_NOMEM;
     off = 0;
@@ -1502,9 +1511,8 @@ static int iter_load(struct kv_seg_iter *it)
         }
     }
     { /* every reader of a block refuses what the point get refuses: a scan or merge would else skip rows */
-        uint32_t *entries = NULL, count = 0;
-        int rc = index_block(it->blk, r->len, &entries, &count);
-        free(entries);
+        uint32_t count = 0;
+        int rc = check_block(it->blk, r->len, &count);
         if (rc != EFS_OK) {
             if (rc == EFS_ERR_PROTO)
                 seg_log_damage(it->s, it->bi);
