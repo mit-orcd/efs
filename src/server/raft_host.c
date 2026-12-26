@@ -4582,7 +4582,7 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         wprof_add(WP_APPLY, apply_us - wp0);
     }
     if (ret == EFS_ERR_TXN_FULL || ret == EFS_ERR_TXN_VALUE || ret == EFS_ERR_STORE) {
-        g->halt_txn = ret;
+        __atomic_store_n(&g->halt_txn, ret, __ATOMIC_RELEASE);
         g->halt_shard = h->full_shard;
         g->halt_txid = h->full_txid;
     }
@@ -4775,7 +4775,7 @@ static void host_store_damaged(struct host_group *g)
 {
     int empty = 0;
 
-    g->halt_txn = EFS_ERR_STORE;
+    __atomic_store_n(&g->halt_txn, EFS_ERR_STORE, __ATOMIC_RELEASE);
     if (__atomic_compare_exchange_n(&g->damaged_row, &empty, 2, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
         g->damaged_key_len = 0;
     host_pump_kick(g->host);
@@ -5075,7 +5075,7 @@ static int snap_import_poll(struct efs_raft_host *h, struct host_group *g,
             g->import_incl >= g->incompat_index) {
             __atomic_store_n(&g->damaged_row, 0, __ATOMIC_RELEASE);
             __atomic_store_n(&g->incompatible, 0, __ATOMIC_RELEASE);
-            g->halt_txn = 0;
+            __atomic_store_n(&g->halt_txn, 0, __ATOMIC_RELEASE);
             efs_telemetry_log(0,
                     "raft-host: group=%u snapshot import incl=%llu covers the "
                     "halted entry %llu: halt cleared, group served again\n",
@@ -6835,10 +6835,14 @@ static void read_prof_tick(void)
 /* K545: the groups share one KV store, so one failed apply or damaged row makes every read and verdict here suspect. */
 static int host_store_failed(const struct efs_raft_host *h)
 {
-    for (int i = 0; i < HOST_NGROUPS; i++)
-        if (h->g[i].hosted && ((h->g[i].r && efs_raft_apply_failed(h->g[i].r)) ||
-                               __atomic_load_n(&h->g[i].damaged_row, __ATOMIC_ACQUIRE)))
+    for (int i = 0; i < HOST_NGROUPS; i++) {
+        if (!h->g[i].hosted)
+            continue;
+        /* A malformed row is not this: the store read it and its checksum held, so only that group halts (W165). */
+        int why = __atomic_load_n(&h->g[i].halt_txn, __ATOMIC_ACQUIRE);
+        if ((h->g[i].r && efs_raft_apply_failed(h->g[i].r)) || why == EFS_ERR_STORE || why == EFS_ERR_IO)
             return 1;
+    }
     return 0;
 }
 
@@ -10638,8 +10642,9 @@ static void host_halt_marked_groups(struct efs_raft_host *h)
 
     for (unsigned di = 0; di < HOST_NGROUPS; ++di) {
         struct host_group *dg = &h->g[di];
-        if (wal_failed && dg->r && !__atomic_load_n(&dg->incompatible, __ATOMIC_ACQUIRE)) {
-            dg->halt_txn = EFS_ERR_IO;
+        /* Also a group already halted for a malformed row: the store has now failed. A failed read stays named. */
+        if (wal_failed && dg->r && __atomic_load_n(&dg->halt_txn, __ATOMIC_ACQUIRE) != EFS_ERR_STORE) {
+            __atomic_store_n(&dg->halt_txn, EFS_ERR_IO, __ATOMIC_RELEASE);
             __atomic_store_n(&dg->damaged_row, 2, __ATOMIC_RELEASE);
         }
         if (dg->r && !__atomic_load_n(&dg->incompatible, __ATOMIC_ACQUIRE) &&
@@ -10812,8 +10817,11 @@ static void *host_pump(void *arg)
                          * campaign: the same veto as KV pressure. */
                         /* K545: a failed store refuses reads in every group,
                          * so this member must lead none of them. */
-                        efs_raft_set_pressure(h->g[i].r, kv_over || host_store_failed(h) ||
+                        int failed = host_store_failed(h);
+                        efs_raft_set_pressure(h->g[i].r, kv_over || failed ||
                                 snap_import_pending(h, &h->g[i]));
+                        if (failed) /* not after low_capacity's dwell: it leads and refuses until then */
+                            efs_raft_store_failed(h->g[i].r);
                         (void)efs_raft_tick(h->g[i].r);
                         host_silent_log(h, i);
                     }

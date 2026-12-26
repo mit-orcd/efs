@@ -32,7 +32,7 @@ C = r'''
 #include "efs/common.h"
 #define HOST_NGROUPS 2
 struct efs_raft { int failed; };
-struct host_group { struct efs_raft *r; int hosted, damaged_row; };
+struct host_group { struct efs_raft *r; int hosted, damaged_row, halt_txn; };
 struct efs_raft_host { struct host_group g[HOST_NGROUPS]; int rp; void *kv; int gv, raft_id; };
 struct host_view { int leader; };
 static int view_leader = -1;

@@ -334,6 +334,7 @@ uint64_t efs_raft_log_floor(const struct efs_raft *r);
 int efs_raft_tracks_log_bytes(const struct efs_raft *r);
 uint64_t efs_raft_log_new_bytes(const struct efs_raft *r);
 int efs_raft_leader(const struct efs_raft *r); /* -1 if unknown */
+void efs_raft_store_failed(struct efs_raft *r); /* K545: leave the lead or a campaign at once */
 
 /* W145: per-peer replication progress as this node sees it (meaningful on
  * the leader), plus counters that name why a peer is not catching up.

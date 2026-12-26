@@ -43,7 +43,7 @@ VERDICT = r'''
 #define EFS_RAFT_MAX_PEERS 8
 #define HOST_NGROUPS 2
 struct efs_kv; struct efs_meta_row { int unused; }; struct efs_raft { int failed; };
-struct host_group { struct efs_raft *r; int hosted, damaged_row, group; };
+struct host_group { struct efs_raft *r; int hosted, damaged_row, group, halt_txn; };
 struct efs_raft_host { struct host_group g[HOST_NGROUPS]; struct efs_kv *kv; int rp, raft_id; };
 static struct efs_raft sound;
 static struct efs_raft_host host = {{{&sound, 1, 0, 1}, {&sound, 1, 0, 2}}, (struct efs_kv *)1, 0}, *g_host = &host;
@@ -67,7 +67,9 @@ static int host_inode_rpc_peer(struct efs_raft_host *h, int rid, uint8_t t, cons
 int main(void)
 {
     int dead = 0;
-    host.g[1].damaged_row = 2;
+    host.g[1].damaged_row = 2;     /* a malformed row: that group alone, the store is sound */
+    if (server_raft_host_inode_reaped(1000, &dead) != EFS_OK) { puts("FAIL verdict: a malformed row counted as a failed store"); return 1; }
+    host.g[1].halt_txn = EFS_ERR_STORE;    /* a read of the store failed */
     int rc = server_raft_host_inode_reaped(1000, &dead);
     if (rc == EFS_OK) { printf("FAIL verdict: a halted member judged an inode, dead=%d\n", dead); return 1; }
     return 0;
@@ -163,26 +165,31 @@ int main(void)
 
 LEAD = r'''
 #include <stdio.h>
-static int failed, importing, got;
-static int host_store_failed(const void *h) { (void)h; return failed; }
+static int cause, importing, got;
+static int host_store_failed(const void *h) { (void)h; return cause; }
 static int snap_import_pending(const void *h, const void *g) { (void)h; (void)g; return importing; }
 static void efs_raft_set_pressure(void *r, int over) { (void)r; got = over; }
+static int left;
+static void efs_raft_store_failed(void *r) { (void)r; left++; }
 int main(void)
 {
     struct { struct { void *r; } g[1]; } host = {0}, *h = &host;
     int i = 0;
     for (int m = 0; m < 8; m++) {
         int kv_over = m & 1;
-        failed = m >> 1 & 1;
+        cause = m >> 1 & 1;
         importing = m >> 2 & 1;
+        left = 0;
         @FN@
+        if (left != cause) { printf("FAIL lead: store failed %d left the lead %d times\n", cause, left); return 1; }
         if (got != (m != 0)) { printf("FAIL lead: causes %d gave pressure %d\n", m, got); return 1; }
     }
     return 0;
 }
 '''
-a = host.index('efs_raft_set_pressure(h->g[i].r,')
-call = host[a:host.index(';', a) + 1]
+a = host.index('int failed = host_store_failed(h);')
+b = 'efs_raft_store_failed(h->g[i].r);'
+call = host[a:host.index(b, a) + len(b)]
 assert 'if (r->pressure || r->apply_failed)' in (csrc.root / 'src/raft/raft.c').read_text()
 
 bad = 0

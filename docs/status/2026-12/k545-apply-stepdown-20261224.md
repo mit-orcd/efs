@@ -224,6 +224,23 @@ The "installed over a failing store" line (`src/raft/raft.c`) names `efsd --rebu
 
 `make test-fault-units` at `bb2dd2edfc`: 36 harnesses run, 0 failed. ASan+UBSan and TSan of `test_raft` and the K545 units ran at `8e74e46207`, before the hook moved (the move is inside `#if EFS_FAULTS`).
 
+## A malformed row is not a failed store; a failed store leaves every lead at once (Dec 26, rulings)
+
+The join counted any `damaged_row` as a failed store, so a member with one group halted for a malformed row refused the
+reads of its other group while still leading it, until `low_capacity`'s 400 ticks (`test_w130_dir_fault` "self
+redirect", 3 of 10 under load, 0 of 10 on `81e91a0462c0`).
+
+- `host_store_failed()` is now a failed apply, or a halt for an unreadable block or a failed KV WAL (`halt_txn`). A
+  malformed stored row halts its own group only (W165); the member leads and serves the other one.
+- The pump takes a failed member's leads on its next pass (`efs_raft_store_failed`, "leader steps down: store failed"),
+  without the dwell. A single voter keeps the lead. Campaigns and TimeoutNow stay vetoed by the pressure call.
+- **It stays a voter.** It appends and acknowledges entries it cannot apply (`apply_failed` and the halt are read by
+  the leadership paths, not by the append path; the cell shows `commit` moving past `applied` on it). With a third
+  member down the two left still commit, the failed one counting towards the majority; only the sound one can lead.
+  `raft-status` shows the member a follower with `applied` behind `commit`; its log names `efsd --rebuild-kv`.
+- Not changed here: a leader that meets an unreadable block in a serve path (not an apply) answers that call with the
+  error and is not halted by it.
+
 ## Not covered
 
 - All members unable to apply: NOTRUN. Lane 2's script damages one victim (`VICTIM = 1`, its read shim in that process only); the case needs the script extended.

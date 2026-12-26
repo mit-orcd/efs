@@ -3660,6 +3660,16 @@ int efs_raft_step_down(struct efs_raft *r)
     return EFS_OK;
 }
 
+/* K545: this member's store failed. A single voter keeps the lead, as the tick's capacity exit leaves it. */
+void efs_raft_store_failed(struct efs_raft *r)
+{
+    if (!r || r->role == EFS_RAFT_FOLLOWER || solo(r))
+        return;
+    if (r->role == EFS_RAFT_LEADER) /* unthrottled: leader_exit_note may drop its line */
+        efs_telemetry_log(0, "raft: group=%u leader steps down: store failed\n", r->group);
+    (void)efs_raft_step_down(r);
+}
+
 int efs_raft_transfer(struct efs_raft *r, int target)
 {
     if (r && r->recv_persisting) return EFS_ERR_BUSY;
