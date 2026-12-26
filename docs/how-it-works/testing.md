@@ -767,6 +767,11 @@ Flushing inside the clock does not independently prove target persistence
 [performance.md](performance.md) ("Baselines"). `tests/stress/fio_honest_matrix.sh` is the
 fio form; `tests/measure/*.sh` hold the dd and IOR runbooks.
 
+A rate cell starts its measured write only when the cluster has been up for
+60 s, and prints the cluster's age: in the runs of Dec 25, 38 of 42 first writes
+on a cluster under 2 s old were under 350 MiB/s, against 0 of 20 after a 60 s wait
+(`docs/status/2026-12/slow-first-write-20261225.md`).
+
 Before every number: `findmnt -o FSTYPE /tmp/efs-mount` must print
 `fuse.efs-fuse` and `stat` of the mount must succeed. Sanity check physical fragment allocation and readback on each actual storage
 root; `/data1/0*/efs` is specific to the recorded fcstor layout.

@@ -23,6 +23,7 @@ SUFFIX = len('/efs-control-') + 16 + len('.sock')
 
 
 LOGS = []
+PROCS = []
 
 
 def start(c, path, env):
@@ -31,6 +32,7 @@ def start(c, path, env):
     p = subprocess.Popen([str(k.FUSE), c.ep(1), str(path), '-f', '-ofsname=none,subtype=efs-fuse'],
                          stdout=log, stderr=subprocess.STDOUT, env=env, **k.NO_COPY)
     p.log = log
+    PROCS.append(p)
     return p
 
 
@@ -54,6 +56,18 @@ def unmount(p, path):
     except subprocess.TimeoutExpired:
         p.kill(); p.wait()
     return out(p)
+
+
+def cleanup(mnt_root):
+    """End every efs-fuse this run started and unmount what is left, also after a cell raised."""
+    for p in PROCS:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+    for line in reversed(Path('/proc/self/mounts').read_text().splitlines()):   # stacked mounts: newest first
+        path = line.split()[1]
+        if path.startswith(os.path.realpath(mnt_root) + '/'):   # /proc lists resolved paths
+            subprocess.run([k.tool('fusermount3'), '-u', '-z', path], **k.NO_COPY)
 
 
 def cell_k432(c, work, env):
@@ -177,9 +191,9 @@ def cell_lazy(c, env):
     try:
         old.wait(timeout=30 * k.SLOW)   # the last close ends the lazily detached connection and the old process
     except subprocess.TimeoutExpired:
-        bad.append('the old efs-fuse did not end after its last file was closed')
         old.kill()
         old.wait()
+        bad.append(f'the old efs-fuse did not end after its last file was closed; its log:\n{out(old)[-4000:]}')
     return bad
 
 
@@ -259,6 +273,7 @@ def main(args):
         else:
             bad = cell_k425(c, int(args[1]) if len(args) > 1 else 50, env)
     finally:
+        cleanup(c.mnt)
         c.stop_all()
     if bad == 77:
         return 77

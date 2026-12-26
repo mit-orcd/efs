@@ -748,6 +748,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k548_rebuild_named.py
 	python3 tests/test_applied_checkpoint_processes.py
 	python3 tests/test_applied_checkpoint_oracle.py
+	python3 tests/test_k566_perror_export.py
 	./tests/test_telemetry
 	./tests/test_k176_full_verdict
 	python3 tests/test_k176_full_ask.py
@@ -2054,6 +2055,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memo
 	python3 tests/test_k452_stop_leaderless.py
 	python3 tests/test_k432_k425_mounted.py k425 50
 	python3 tests/test_k432_k425_mounted.py lazy
+	python3 tests/test_k566_exit_log_mounted.py
 	python3 tests/test_k432_k425_mounted.py race 20
 	python3 tests/test_k237_again_wait.py
 	python3 tests/test_k236_cross_mount.py --members 6 --fence-receipt

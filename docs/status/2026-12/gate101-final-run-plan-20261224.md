@@ -680,6 +680,12 @@ the host); `p8.sh`, `p8b.sh`, `p9.sh` read the commit only and silently ignore a
 
 ## A red
 
+- **Part 10a, the one named shape that may repeat (fable, Dec 24).** The part repeats once only when all of this holds in
+  its own lines: the single false check is `report_within_latency_bound`, integrity PASS, no failed call, and a
+  `txn-recover ... COMMIT` ends the wait. Any other red of 10a ends the run at once. No judge. Seen twice: Nov 30 (run 10
+  of 40, 5.60 s, [page](../2026-11/k125-group-rate-20261130.md)) and Dec 24 at `d21129394c29` (item K125, 5,635 ms, bound
+  3 s; member 1 killed with a decided, unresolved transaction, resolved at age 6.1 s; 0 `raft-snap` lines on all three
+  members; 40 of 41 items passed). It is [K148](../k/K148.md)'s stated exception.
 - **The reason is written down before the rerun starts. A second red of the same shape ends the run for that head.**
 - Same head: the whole part again (a part has no partial rerun that counts). 4, 5, 7a, 7b and 7f need the host alone
   again. In 6b a second teardown red is a finding, not a retry.
@@ -702,6 +708,50 @@ Parts 8, 8b and 9 take `fcstor008`, `009` and `011` by default from the merge of
 `orcd`, `task-ey`, `task-gd`, `u3`, `k753` and `gate-budget` under `scripts/evidence/`, the by-hand cluster, measure,
 stress and perf scripts under `tests/`, and itself. Part 9's other hand-given settings (`TAKEOVER_SLOT` among them) still
 do not show in its run directory (after the cut).
+
+## The trials at `d051859e2379` (Dec 24)
+
+All whole, all passed, no red excused by a judge: 10a (41 of 41), 3 (`tsan_tsd_destructor` NOTRUN, allowed), 7c (K501's
+mounted cell did not reach its state: NOTRUN, the row passes by its units), 7f, and part 5 on node9901 (29 of 29, 0 NOTRUN).
+**Part 5 stays on node9901**: it used 26 GiB at its peak and needs about 622 GiB free at the start (the drive must stay
+below 80% used); the lowest free space was 652 GiB. The final round takes about 163 minutes.
+
+Part 5 is the one part known to cut a Raft log at the shipped window of 512 MiB: twice on each of its three members (group 0), 35,
+40 and 35 ms and 216, 164 and 298 ms. No cut was found in the kept stores of parts 2, 7c and 10a at `d21129394c29`.
+
+Note I is closed: only part 1 runs `test_k498_init_once`, and both of its rows have the directory and the store on one file
+system.
+
+## Trials with the power-loss repair ([K562](../k/K562.md), [D217](../decisions.md))
+
+`src`, `include`, `tests` and `Makefile` of the head that lands equal `a91858deaf7f`; `d21129394c29` has the same source. The parts the
+repair can reach, each whole, RESULT lines read by the tech lead:
+
+| part | head | result |
+|---|---|---|
+| 2 | `d21129394c29` | passed, 185 of 185 |
+| 7c | `d21129394c29` | passed |
+| 10a | `d21129394c29` | red, 40 of 41: K125's report took 5,635 ms, [K148](../k/K148.md)'s stated exception; no log cut on any member |
+| 10a | `a91858deaf7f` | passed, 41 of 41 |
+| 5 | `a91858deaf7f` | passed, two log cuts on each member ([the figures](snap-cut-before-wal-barrier-20261224.md)) |
+
+`make test-all` at `a91858deaf7f`: 1,259 passed, [K388](../k/K388.md) red as known, 14 NOTRUN. The other parts' trials are those at the
+heads above; the repair's one new call is on the log cut, which only part 5 is known to reach.
+
+## After the green run: the tag and main (PROPOSED; Mike decides, nothing here is ordered)
+
+`H` is the gated commit, `T` the tagged one. The notes at `H` still say DRAFT and carry **[NOT RUN]** marks that only this run can clear.
+
+1. One docs-only commit `T` on `H`: every [NOT RUN] mark is cleared from the run's own RESULT lines, with their run ids. A
+   part that used 10a's one repeat, or an ALLOWED line, is written as that. The notes say "gated at `H`, tagged at `T`, `T`
+   differs from `H` in documents only" and how to check it.
+2. Checks: `git diff --name-only H..T` lists only files under `docs/`; `make docs-check` and `scripts/check_k_register.py`
+   pass at `T`.
+3. Annotated tag `v1.0.1-alpha` on `T`. A build embeds its commit and `git describe` (`Makefile`, `EFS_GIT_ID`), so a
+   build from the tag reports `T`, the gate's binaries reported `H`; the notes say so.
+4. Mike pushes `devel` up to `T`, and the tag.
+5. `main`: after `git merge-base --is-ancestor origin/main T`, Mike pushes `T` by its sha to `refs/heads/main`; no local
+   `main`; then `git ls-remote` shows `main` and the tag's commit equal. Later work goes to `devel` only.
 
 ## Notes
 

@@ -124,15 +124,15 @@ def main():
         assert os.pwrite(fd, new, 0) == len(new)
         logs.until(lambda: re.search(r'u1-patch-refused ino=%d ci=1' % ino, m.text()))
         logs.until(lambda: re.search(r'report ino=%d ci=0 .*rc=0\n' % ino, m.text()))
-        # Real REPORT acknowledgment plus exact bytes from a separate mount;
-        # fsync may not finish yet because old A still owns a PUT window.
-        # Release first: the other mount's read waits for the writer's held flush, so reading under the hold only
-        # outlasts the hold's own 8 s (rc=-13). The newer bytes are already acknowledged, so the order still counts.
+        # Release old A before another mount reads: that read recalls the writer's
+        # rights, which waits for A, so a hold kept across it ends by its own 8 s
+        # (rc=-13) and old A is then dropped instead of arriving late.
+        assert 'u1-released phase=detached' not in m.text(), 'hold ended before the newer publication was reported'
         os.write(releasefd, b'R')
-        before = (before_mount.path / 'f').read_bytes()
-        assert before == new, 'newer acknowledged publication not exact before release'
-        result['before_sha256'] = hashlib.sha256(before).hexdigest()
         logs.until(lambda: re.search(r'u1-released phase=detached .*rc=0\n', m.text()))
+        before = (before_mount.path / 'f').read_bytes()
+        assert before == new, 'newer acknowledged publication not exact after release'
+        result['before_sha256'] = hashlib.sha256(before).hexdigest()
         os.fsync(fd)
         os.close(fd)
         fd = None

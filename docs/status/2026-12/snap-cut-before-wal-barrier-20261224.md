@@ -2,7 +2,7 @@
 
 **Verdict: FAIL (red unit) on `053dd76e95bb`.** A second path with the same order, `raft.c:2365`, is **red on the repaired `src`** (`f35d3fc961aa`); it is repaired only on `claude/snap-cut-callback` (1.0.2, not landing, below). The smallest repair is prepared on `claude/snap-cut-sync`: **PASS there, not landing** without fable's go. The code path is in 1.0
 (`host_maybe_snapshot`, `efs_raft_snapshot` at `v1.0.0-alpha`, the tech lead's check); the unit was not run there.
-Found while writing the K354 form (branch `claude/k354-image-on-demand`). No K row yet.
+Found while writing the K354 form (branch `claude/k354-image-on-demand`). Rows: [K562](../k/K562.md), and [K563](../k/K563.md) for the second path.
 
 **In POSIX terms:** after a power loss a member comes back without metadata it had applied (a created file is
 `ENOENT` there, a written size is old) and nothing reports it. A leader elected from such a member answers from it.
@@ -444,6 +444,21 @@ unit's recipe and budget row are unchecked; a member of three; a daemon; the oth
 The restart-time `send_snap` path that does not converge is [K461](../k/K461.md) (open).
 
 Owed with the repair: the unit in the test lists, its budget row and sanitizer entries.
+
+## Gate part 5, the one part that cuts at the production window
+
+node9901, one run each, all members on the one host, metadata group 0 only; `elapsed_us` of `raft-snap: advance`, members 1 / 2 / 3:
+
+| | base `d051859e2379` (run 185640) | repair `a91858deaf7f` (run 202645) |
+|---|---|---|
+| cut 1, in `d4-progress` | 35,567 / 39,885 / 34,731 | 35,852 / 36,122 / 34,623 |
+| cut 2, in `d3-efs-load` | 216,061 / 163,705 / 297,742 | 209,075 / 223,541 / 194,658 |
+| `kv wal sync failed` | 0 | 0 |
+| elections at or after a cut | none | none |
+| `d3-efs-load`, longest I/O / query call | 0.6 s / 0.303 s | 1.024 s / 1.047 s |
+
+The last row moved the wrong way and is not explained: one run each, not timed, so not tied to a cut nor cleared of it; the deadlines are
+10 s and 8 s. Not covered: members on separate hosts, group 1, a client call log with times across a cut.
 
 ## Joined with the halt; three voters; the start side built
 
