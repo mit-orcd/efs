@@ -13,8 +13,8 @@ asked for. Mount B then changes a range ahead of A, fsync()s and closes. Cases:
   held-truncate        A keeps its descriptor open; B truncates shorter. A read() beyond the new end returns nothing.
   inflight-*           the reply to a read-ahead GET of A is held (tests/k401_getlog.c) from before B's change until
                        after B's fsync() and close; A then opens again and reads (overwrite, truncate).
-  inflight-first-*     the same, but A opens and reads the changed chunk while the reply is still held, and again
-                       after it has come in.
+  inflight-first-*     the same, but A opens and begins a read of the changed chunk while the reply is still held (it
+                       waits for that fetch), and reads again after it has come in.
 A round of an inflight case counts only if such a GET was sent before B's open() and its reply read after B's close.
 Any other round counts only if A had sent a fragment GET for a chunk of the changed range it never read, before B's open().
 A case with any round that did not is NOTRUN, not a pass."""
@@ -144,7 +144,7 @@ def one_round(case, shape, i, a, b):
 
             def read_early():
                 try:
-                    check(early, want, held[:1], name + ' while the old reply is held')
+                    check(early, want, held[:1], name + ', read begun while the old reply was held')
                 except (AssertionError, OSError) as e:
                     errors.append(e)
 
