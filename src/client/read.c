@@ -1123,6 +1123,8 @@ struct rdcache_ent {
     uint64_t pending_key; /* read key that fetch is for; 0 = unknown */
     int pins;     /* readers replying straight out of data (efs_client_read_refs):
                    * never a victim, never overwritten while > 0 */
+    int was_read; /* K265: copied out or pinned since the store (under the stripe mutex) */
+    uint32_t stored_at; /* K265: steal cursor at the store */
 };
 static struct {
     pthread_mutex_t mu[RDCACHE_STRIPES];
@@ -1234,12 +1236,23 @@ static struct rdcache_ent *rdcache_find(uint32_t s, efs_ino_t ino, uint32_t ci)
  * 32 KiB read refetched its whole chunk (Oct 15 Intel: 2 fragment GETs per
  * read once ~160 MiB was cached, 1 per chunk on a fresh client).
  *
- * Take the body of the least recently used clean way instead: unpinned,
- * not pending, exactly `len` bytes (its charge moves with it, no free or
- * alloc). Scans 64-slot windows from a rotating cursor until a window has
- * a candidate, at most one pass. Holds one stripe at a time and re-checks
- * the way before detaching it, so it must be called with no stripe held. */
+ * Take the body of a clean way instead: unpinned, not pending, exactly
+ * `len` bytes (its charge moves with it, no free or alloc). K265: the
+ * least recently used body a reader has read goes first; read-ahead still
+ * waiting for its reader looks older and was dropped and fetched twice.
+ * Scans 64-slot windows from a rotating cursor, up to 8 for a read body,
+ * on past those only until any candidate, at most one pass. Holds one
+ * stripe at a time and re-checks the way before detaching it, so it must
+ * be called with no stripe held. */
 #define RDCACHE_STEAL_WINDOW 64
+/* With no read body in reach a steal still has to give one up, or new chunks
+ * are not cached: the oldest, whose reader is the likeliest to be gone. */
+#define RDCACHE_STEAL_WINDOWS 8
+/* A reader that went away leaves its read-ahead unread for good, so the wait
+ * is bounded. 1,024 is the measured value: the cache held about 1,000 bodies
+ * (K265), and with half the readers leaving their read-ahead it was reached
+ * and reads were still faster than without the order. */
+#define RDCACHE_UNREAD_STEALS 1024
 static uint32_t g_rdcache_steal_cursor;
 
 static uint8_t *rdcache_steal_body(uint32_t len)
@@ -1248,7 +1261,7 @@ static uint8_t *rdcache_steal_body(uint32_t len)
                                         RDCACHE_STEAL_WINDOW, __ATOMIC_RELAXED);
     uint32_t best_s = 0, best_tick = 0, best_ci = 0;
     efs_ino_t best_ino = 0;
-    int best_w = -1;
+    int best_w = -1, best_waits = 1;
     uint8_t *body = NULL;
 
     rdcache_ensure();
@@ -1256,14 +1269,21 @@ static uint8_t *rdcache_steal_body(uint32_t len)
         uint32_t s = (start + i) & (RDCACHE_SLOTS - 1);
         pthread_mutex_t *mu = &g_rdcache.mu[s & (RDCACHE_STRIPES - 1)];
 
-        if (best_w >= 0 && i % RDCACHE_STEAL_WINDOW == 0)
+        if (best_w >= 0 && i % RDCACHE_STEAL_WINDOW == 0 &&
+            (!best_waits || i >= RDCACHE_STEAL_WINDOWS * RDCACHE_STEAL_WINDOW))
             break;
         pthread_mutex_lock(mu);
         for (int w = 0; w < RDCACHE_WAYS; w++) {
             struct rdcache_ent *e = &g_rdcache.e[s][w];
             if (!e->data || e->pending || e->pins > 0 || e->len != len)
                 continue;
-            if (best_w < 0 || (int32_t)(e->tick - best_tick) < 0) {
+            /* The cursor moves one window per steal. */
+            int waits = !e->was_read &&
+                __atomic_load_n(&g_rdcache_steal_cursor, __ATOMIC_RELAXED) - e->stored_at <
+                    RDCACHE_UNREAD_STEALS * RDCACHE_STEAL_WINDOW;
+            if (best_w < 0 || waits < best_waits ||
+                (waits == best_waits && (int32_t)(e->tick - best_tick) < 0)) {
+                best_waits = waits;
                 best_s = s;
                 best_w = w;
                 best_tick = e->tick;
@@ -1458,6 +1478,7 @@ int efs_rdcache_get(efs_ino_t ino, uint32_t ci, uint8_t *dst, uint32_t len)
     struct rdcache_ent *e = rdcache_find(s, ino, ci);
     if (e && e->gen == tg && e->len >= len) {
         memcpy(dst, e->data, len);
+        e->was_read = 1;
         e->tick = __atomic_add_fetch(&g_rdcache.tick, 1, __ATOMIC_RELAXED); /* one clock, many stripe locks */
         pthread_mutex_unlock(mu);
         return 0;
@@ -1482,6 +1503,7 @@ int efs_rdcache_copy(efs_ino_t ino, uint32_t ci, uint32_t off,
     struct rdcache_ent *e = rdcache_find(s, ino, ci);
     if (e && e->gen == tg && (uint64_t)off + len <= e->len) {
         memcpy(dst, e->data + off, len);
+        e->was_read = 1;
         e->tick = __atomic_add_fetch(&g_rdcache.tick, 1, __ATOMIC_RELAXED); /* one clock, many stripe locks */
         pthread_mutex_unlock(mu);
         return 0;
@@ -1606,6 +1628,10 @@ retry:
     e->gen = tg;
     e->published = published;
     e->pending = 0;
+    /* A demand fetch's reader has it already (from its own buffer); read-ahead and a writer's image wait.
+     * Left unread, a cache of cold random reads made every steal search all RDCACHE_STEAL_WINDOWS. */
+    e->was_read = !owned;
+    e->stored_at = __atomic_load_n(&g_rdcache_steal_cursor, __ATOMIC_RELAXED);
     efs_buf_pressure_progress();
     e->tick = __atomic_add_fetch(&g_rdcache.tick, 1, __ATOMIC_RELAXED); /* one clock, many stripe locks */
     pthread_cond_broadcast(&g_rdcache.cv[s & (RDCACHE_STRIPES - 1)]);
@@ -1648,6 +1674,7 @@ void *efs_rdcache_pin(efs_ino_t ino, uint32_t ci, uint32_t len,
     struct rdcache_ent *e = rdcache_find(s, ino, ci);
     if (e && !e->pending && e->data && e->gen == tg && e->len >= len) {
         e->pins++;
+        e->was_read = 1;
         e->tick = __atomic_add_fetch(&g_rdcache.tick, 1, __ATOMIC_RELAXED); /* one clock, many stripe locks */
         *data = e->data;
         pthread_mutex_unlock(mu);
@@ -1704,6 +1731,22 @@ struct chunk_get_job {
     uint64_t deadline;
 };
 
+/* K401: one mapping job outstanding per chunk group for the strided read-ahead. A slot holds the group asked for
+ * until its job ends or is dropped; two groups sharing a slot only cost a second job. The key keeps the inode's low
+ * 32 bits: of two files that differ only above them, the second waits out the first's job for that group. */
+static uint64_t g_map_asked[64];
+static uint64_t *map_asked_slot(efs_ino_t ino, uint32_t ci, uint64_t *key)
+{
+    uint64_t group = ci / EFS_CHUNK_GROUP_SIZE;
+    *key = ((uint64_t)ino << 32 | group) + 1;
+    return &g_map_asked[(ino * 31 + group) % 64];
+}
+static void map_asked_done(efs_ino_t ino, uint32_t ci)
+{
+    uint64_t key, *slot = map_asked_slot(ino, ci, &key);
+    __atomic_compare_exchange_n(slot, &key, 0, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
+}
+
 /* A pool batch owns its jobs until every accepted worker completes. Only
  * queue admission is cancellable; never return while stack jobs are live. */
 static uint64_t get_budget_deadline(void)
@@ -1755,6 +1798,7 @@ static int rdcache_exact(efs_ino_t ino, uint32_t ci, uint64_t key, uint8_t *dst,
             pending |= c->pending && (!c->pending_key || c->pending_key == key); /* not another version's */
             if (!c->pending && c->data && c->published && c->gen == key && c->len >= len) {
                 memcpy(dst, c->data, len);
+                c->was_read = 1;
                 c->tick = __atomic_add_fetch(&g_rdcache.tick, 1, __ATOMIC_RELAXED);
                 found = 1;
             }
@@ -2009,6 +2053,8 @@ static void *get_job_run(void *arg)
         job->rc = efs_client_pull_chunks_range(job->ino, job->ci, job->map_end);
     else
         chunk_get_worker(job);
+    if (job->map_end) /* however it ended: a mark left set is a group never asked for again */
+        map_asked_done(job->ino, job->ci);
     efs_client_rpc_set_deadline_ms(previous);
     return NULL;
 }
@@ -2074,6 +2120,18 @@ static void *get_pool_thread(void *arg)
             pthread_mutex_unlock(&bp->mu);
         }
     }
+}
+
+/* K401: a mapping job waits for the leader, and a fetch queued behind it waits with it. Mapping jobs go only to the
+ * last GET_MAP_WORKERS workers and fetches never there (with two workers or three: the last one). The k-th job's
+ * worker. */
+#define GET_MAP_WORKERS 2u
+static int get_pool_shard(int map, unsigned k)
+{
+    unsigned n = (unsigned)g_get_pool.nworkers;
+    unsigned r = n > 2 * GET_MAP_WORKERS ? GET_MAP_WORKERS : n > 1;
+
+    return (int)(map && r ? n - r + k % r : k % (n - r));
 }
 
 static int get_pool_ensure(void)
@@ -2175,7 +2233,7 @@ static int get_pool_run_budgeted(struct chunk_get_job *jobs, uint32_t batch)
     bp.remaining = (int)batch;
     unsigned base = (unsigned)__sync_fetch_and_add(&g_get_pool.rr, 1);
     for (uint32_t i = 0; i < batch; i++) {
-        unsigned si = (base + i) % (unsigned)g_get_pool.nworkers;
+        unsigned si = (unsigned)get_pool_shard(0, base + i);
         int rc = EFS_OK;
         pthread_mutex_lock(&g_get_sh[si].mu);
         while (g_get_sh[si].count == GET_POOL_QDEPTH &&
@@ -2234,8 +2292,7 @@ static int get_pool_try_submit(struct chunk_get_job *job)
     int si;
     if (get_pool_ensure() != 0)
         return -1;
-    si = (int)((unsigned)__sync_fetch_and_add(&g_get_pool.rr, 1) %
-               (unsigned)g_get_pool.nworkers);
+    si = get_pool_shard(job->map_end != 0, (unsigned)__sync_fetch_and_add(&g_get_pool.rr, 1));
     pthread_mutex_lock(&g_get_sh[si].mu);
     if (__atomic_load_n(&g_get_pool.shutdown, __ATOMIC_ACQUIRE) || g_get_sh[si].count >= GET_POOL_QDEPTH / 2) {
         pthread_mutex_unlock(&g_get_sh[si].mu);
@@ -2254,14 +2311,18 @@ static int get_pool_try_submit(struct chunk_get_job *job)
 static void read_ahead_group(efs_ino_t ino, uint32_t ci0, uint32_t ci1)
 {
     struct chunk_get_job *job = calloc(1, sizeof(*job));
-    if (!job)
+    if (!job) {
+        map_asked_done(ino, ci0);
         return;
+    }
     job->ino = ino;
     job->ci = ci0;
     job->map_end = ci1;
     job->owned = 1;
-    if (get_pool_try_submit(job) != 0)
+    if (get_pool_try_submit(job) != 0) {
+        map_asked_done(ino, ci0);
         free(job);
+    }
 }
 
 static int rdcache_hit(efs_ino_t ino, uint32_t ci)
@@ -2326,6 +2387,7 @@ static int rdcache_acquire(efs_ino_t ino, uint32_t ci, uint8_t *dst,
         }
         if (e && e->gen == tg && e->len >= len && tg) {
             memcpy(dst, e->data, len);
+            e->was_read = 1;
             *published = e->published ? tg : 0;
             e->tick = __atomic_add_fetch(&g_rdcache.tick, 1, __ATOMIC_RELAXED); /* one clock, many stripe locks */
             pthread_mutex_unlock(mu);
@@ -2390,20 +2452,35 @@ static void rdcache_cancel(efs_ino_t ino, uint32_t ci)
  * does not negotiate FUSE_MAX_PAGES, so DIO sequential reads arrive as
  * 128 KiB FUSE requests; this is what keeps queue depth off the kernel. */
 #define EFS_READ_PREFETCH_DEPTH 16u
+/* The request's stride in chunks, set by seq_note(); 0 when it reads in order or is not a stride. */
+static __thread uint64_t t_seq_step, t_seq_next; /* a stride in bytes, and where its next read starts; 0: none */
+static __thread uint32_t t_seq_len;             /* that read's size */
 _Static_assert(EFS_READ_PREFETCH_DEPTH <= EFS_WRITE_PIPELINE, "prefetch within the pipeline");
 
-static void prefetch_ahead(efs_ino_t ino, uint32_t from_ci, uint64_t file_size)
+/* The next chunks from from_ci, `step` apart. */
+static void prefetch_ahead(efs_ino_t ino, uint64_t from, uint64_t file_size, uint64_t stride, uint32_t len)
 {
     uint32_t cs = data_chunk_size();
     uint32_t depth = EFS_READ_PREFETCH_DEPTH;
-    uint32_t max_ci;
+    uint32_t max_ci, want[EFS_READ_PREFETCH_DEPTH], n = 0;
     uint32_t i;
+    uint64_t asked = 0; /* a stride: mappings asked for up to here */
 
     if (!cs || !depth || file_size == 0)
         return;
     max_ci = (uint32_t)((file_size + cs - 1) / cs);
-    for (i = 0; i < depth; i++) {
-        uint32_t ci = from_ci + i;
+    /* from: the first chunk, or with a stride the offset of the next read: then the chunk or chunks each predicted
+     * read covers, not the ones between. */
+    if (!stride)
+        for (n = 0; n < depth; n++)
+            want[n] = (uint32_t)from + n;
+    else
+        for (; n < depth && from < file_size; from += stride)
+            for (uint64_t c = from / cs; c <= (from + len - 1) / cs && n < depth; c++)
+                if (!n || c > want[n - 1])
+                    want[n++] = (uint32_t)c;
+    for (i = 0; i < n; i++) {
+        uint32_t ci = want[i];
         struct chunk_get_job *job;
         int have_ce;
 
@@ -2415,8 +2492,17 @@ static void prefetch_ahead(efs_ino_t ino, uint32_t from_ci, uint64_t file_size)
         have_ce = (efs_export_get_chunk(&g_client.export, ino, ci,
                                         NULL) == EFS_OK);
         pthread_mutex_unlock(&g_client.idx_mu);
-        if (!have_ce)
+        if (!have_ce) {
+            /* A stride's chunks lie past the read's own mapping pull. Ask for this one's group off the read path
+             * (a full queue drops it): the read this rides on waits for nothing, a later read fetches the chunk. */
+            if (stride && ci >= asked) {
+                asked = ((uint64_t)ci / EFS_CHUNK_GROUP_SIZE + 1) * EFS_CHUNK_GROUP_SIZE;
+                uint64_t key, *slot = map_asked_slot(ino, ci, &key);
+                if (__atomic_exchange_n(slot, key, __ATOMIC_RELAXED) != key)
+                    read_ahead_group(ino, ci, (uint32_t)(asked < max_ci ? asked : max_ci));
+            }
             continue;
+        }
         job = calloc(1, sizeof(*job));
         if (!job)
             return;
@@ -2451,7 +2537,7 @@ void efs_client_prefetch_open(efs_ino_t ino, uint64_t size)
      * 61-byte file instead of 1). */
     if (size < data_chunk_size())
         return;
-    prefetch_ahead(ino, 0, size);
+    prefetch_ahead(ino, 0, size, 0, 0);
 }
 
 static void maybe_prefetch(int want, efs_ino_t ino, uint64_t end_off,
@@ -2463,6 +2549,10 @@ static void maybe_prefetch(int want, efs_ino_t ino, uint64_t end_off,
     if (!want || !cs)
         return;
     next_ci = (uint32_t)((end_off + cs - 1) / cs);
+    if (t_seq_step) { /* a stride: the chunks it will ask for, not the ones between */
+        prefetch_ahead(ino, t_seq_next, file_size, t_seq_step, t_seq_len);
+        return;
+    }
     /* Map window one data window ahead of this prefetch. A miss inside
      * the file still fails the read; this only warms the map. */
     if (file_size > end_off) {
@@ -2483,7 +2573,7 @@ static void maybe_prefetch(int want, efs_ino_t ino, uint64_t end_off,
         if (a0 < max_ci && !have)
             (void)efs_client_pull_layout_miss(ino, a0, a0 + 1);
     }
-    prefetch_ahead(ino, next_ci, file_size);
+    prefetch_ahead(ino, next_ci, file_size, 0, 0);
 }
 
 /* Zero-copy read (Oct 1 read review): a chunk-aligned read whose every
@@ -2495,9 +2585,112 @@ static void maybe_prefetch(int want, efs_ino_t ino, uint64_t end_off,
  * prefetch, or copies), or < 0 on error. The caller unpins every ref with
  * efs_rdcache_unpin after the reply. Prefetch and the sequential-run
  * bookkeeping run here too so the pipeline stays ahead. */
-static __thread efs_ino_t t_seq_ino;
-static __thread uint64_t t_seq_next;
-static __thread int t_seq_run;
+static __thread struct efs_read_seq t_seq_local = { .mu = PTHREAD_MUTEX_INITIALIZER }; /* no open file */
+static __thread struct efs_read_seq *t_seq_open; /* the open file of the request being served */
+static __thread int t_seq_answer; /* that request's answer; -1 not asked yet */
+
+void efs_read_seq_request(struct efs_read_seq *q)
+{
+    t_seq_open = q;
+    t_seq_answer = -1;
+    t_seq_step = 0;
+}
+
+/* K401: 1 to read ahead: the read starts the file, continues one of its cursors, or repeats a cursor's stride for
+ * the second time (then t_seq_step and t_seq_next say where to read). A request that the read path repeats (rw_span.c, a moved
+ * map) keeps its first answer: asked again, a random read would continue itself. */
+static int seq_note(efs_ino_t ino, uint64_t off, size_t size)
+{
+    struct efs_read_seq *q = t_seq_open ? t_seq_open : &t_seq_local;
+    uint64_t end = off + size, w = 8 * (uint64_t)size;
+    int i, hit = -1, old = 0, fresh = -1, nfresh = 0, quiet = 0;
+
+    if (t_seq_open && t_seq_answer >= 0)
+        return t_seq_answer;
+    t_seq_step = 0;
+    /* A cursor's window, both ways: 8 requests, at least the kernel's read-ahead size, at most 8 MiB. */
+    if (w < (128u << 10))
+        w = 128u << 10;
+    if (w > (8u << 20))
+        w = 8u << 20;
+    pthread_mutex_lock(&q->mu);
+    if (q->ino != ino) {
+        q->ino = ino;
+        memset(q->c, 0, sizeof(q->c));
+    }
+    /* A 1 MiB (max_read) read() into an unaligned buffer is two READs, the second under a page: it moves the cursor
+     * and decides nothing. */
+    for (i = 0; size < 4096 && i < EFS_READ_SEQ_CURSORS; i++)
+        if (q->c[i].used && off == q->c[i].end && q->c[i].last > (1u << 20) - 4096) {
+            q->c[i].end = end;
+            q->c[i].last = (uint32_t)size;
+            pthread_mutex_unlock(&q->mu);
+            return t_seq_answer = 0;
+        }
+    for (i = 0; i < EFS_READ_SEQ_CURSORS && hit < 0; i++)
+        if (q->c[i].used && off <= q->c[i].end + w && off + w >= q->c[i].end)
+            hit = i;
+    /* A stride: exactly the cursor's gap again, the same size. After the plain test, or streams equally spaced
+     * and read in turn would take each other's cursors. Ahead only from the second time, in bytes: a step that
+     * is not a whole number of chunks is a record size that does not divide them. */
+    for (i = 0; i < EFS_READ_SEQ_CURSORS && hit < 0; i++)
+        if (q->c[i].used && q->c[i].gap && off == q->c[i].end + q->c[i].gap && size == q->c[i].last) {
+            uint32_t cs = data_chunk_size();
+            uint64_t step = q->c[i].gap + size;
+
+            hit = i;
+            if (++q->c[i].seen >= 2 && cs && size <= cs) {
+                t_seq_step = step;
+                t_seq_next = off + step;
+                t_seq_len = (uint32_t)size;
+            } else
+                quiet = 1;
+        }
+    if (hit < 0) {
+        /* A free cursor (used 0 is the oldest); else the oldest never-continued one if there are two or more, so
+         * random reads replace each other and two new streams still both start; else the oldest of all. */
+        for (i = 0; i < EFS_READ_SEQ_CURSORS; i++) {
+            if (q->c[i].used < q->c[old].used)
+                old = i;
+            if (q->c[i].used && !q->c[i].confirmed) {
+                nfresh++;
+                if (fresh < 0 || q->c[i].used < q->c[fresh].used)
+                    fresh = i;
+            }
+        }
+        if (q->c[old].used && nfresh >= 2)
+            old = fresh;
+        /* All never continued (nine or more readers in turn, or random reads): the newest goes, so the others
+         * can still be continued. A never-continued cursor that 16 reads have passed by goes before any. */
+        if (nfresh == EFS_READ_SEQ_CURSORS)
+            for (i = 0; i < EFS_READ_SEQ_CURSORS; i++)
+                if (q->c[i].used > q->c[old].used)
+                    old = i;
+        for (i = 0; i < EFS_READ_SEQ_CURSORS; i++)
+            if (q->c[i].used && !q->c[i].confirmed && q->tick - q->c[i].used >= 2 * EFS_READ_SEQ_CURSORS &&
+                (q->tick - q->c[old].used < 2 * EFS_READ_SEQ_CURSORS || q->c[old].confirmed ||
+                 q->c[i].used < q->c[old].used))
+                old = i;
+    }
+    i = hit >= 0 ? hit : old;
+    if (hit < 0) { /* the distance from the nearest reader behind: two strided readers each meet their own */
+        uint64_t near = 0;
+        int j;
+
+        for (j = 0; j < EFS_READ_SEQ_CURSORS; j++)
+            if (q->c[j].used && off > q->c[j].end && q->c[j].end > near)
+                near = q->c[j].end;
+        q->c[i].gap = near ? off - near : 0;
+        q->c[i].seen = 0;
+    }
+    if (hit < 0 || end > q->c[i].end)
+        q->c[i].end = end;
+    q->c[i].confirmed = hit >= 0 && !quiet;
+    q->c[i].used = ++q->tick;
+    q->c[i].last = (uint32_t)size;
+    pthread_mutex_unlock(&q->mu);
+    return t_seq_answer = !quiet && (hit >= 0 || off == 0);
+}
 
 /* End of the mapping refresh for a read of chunks [ci0, ci1). A sequential
  * reader also refreshes the chunks it will read next (up to one GETCHUNKS,
@@ -2810,14 +3003,7 @@ int efs_client_read_refs(efs_ino_t ino, uint64_t offset, size_t size,
         return 0;
     }
     efs_client_stage_touch(ino);
-    if (t_seq_ino == ino && offset == t_seq_next)
-        t_seq_run++;
-    else
-        t_seq_run = 1;
-    t_seq_ino = ino;
-    t_seq_next = offset + size;
-    maybe_prefetch((t_seq_run >= 2) || (size >= cs), ino, offset + size,
-                   inode.size);
+    maybe_prefetch(seq_note(ino, offset, size), ino, offset + size, inode.size);
     return got;
 }
 
@@ -2966,14 +3152,8 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
         size = (size_t)(file_size - offset);
     }
 
-    if (t_seq_ino == ino && offset == t_seq_next)
-        t_seq_run++;
-    else
-        t_seq_run = 1;
-    t_seq_ino = ino;
-    t_seq_next = offset + size;
     chunk_size = data_chunk_size();
-    want_pf = (t_seq_run >= 2) || (size >= chunk_size);
+    want_pf = seq_note(ino, offset, size);
 
     size_t total = 0;
     uint64_t end = offset + size;
@@ -3316,11 +3496,11 @@ static int shared_read_round(efs_ino_t ino, uint64_t offset, size_t size, char *
     if (num > SIZE_MAX / sizeof(struct efs_chunk_entry) || num > UINT32_MAX)
         return EFS_ERR_OVERFLOW;
     uint32_t count = num;
-    /* A read of whole chunks short of the end also maps the next chunks of
-     * its group, up to as many again, and starts fetching them. */
+    /* A sequential read short of the end also maps the next chunks of its
+     * group, up to as many as it reads, and starts fetching them. */
     uint64_t end_ci = (before.size + cs - 1) / cs;
     uint32_t ahead = 0;
-    if (size >= cs && last + 1 < end_ci) {
+    if (seq_note(ino, offset, size) && !t_seq_step && last + 1 < end_ci) {
         uint32_t room = shared_window((uint32_t)last + 1, UINT32_MAX);
         ahead = count < EFS_READ_PREFETCH_DEPTH ? count : EFS_READ_PREFETCH_DEPTH;
         if (ahead > room)
