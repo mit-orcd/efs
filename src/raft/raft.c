@@ -88,6 +88,8 @@ struct efs_raft {
     uint64_t reply_seq, starved_seq, peer_reply_seq[EFS_RAFT_MAX_PEERS]; /* K106: append replies counted; the count when the flag went up */
     uint64_t peer_starved_until[EFS_RAFT_MAX_PEERS]; /* K106: ticks until which the peer said its listener cannot accept */
     int pressure;              /* host: state machine at its watermark */
+    int image_refused;         /* the host answered an image chunk with EFS_ERR_STORE (K545) */
+    int peer_refuses[EFS_RAFT_MAX_PEERS]; /* from each reply: send that peer no image */
     int listener_starved;      /* host (K106): the member's listener cannot take a connection: it refuses a TimeoutNow */
     int apply_failed, apply_lost; /* apply_lost: an image went over a failing store; only a rebuild ends it */
     uint64_t apply_try_tick;
@@ -488,6 +490,8 @@ static int send_msg(struct efs_raft *r, struct efs_raft_msg *m)
 {
     if (!r->send)
         return EFS_ERR_INVAL;
+    if (m->type == EFS_RAFT_MSG_AE_REP || m->type == EFS_RAFT_MSG_SNAP_REP)
+        m->refuses_image = r->image_refused;
     m->from = r->id;
     m->term = r->current_term;
     m->group = r->group;
@@ -657,6 +661,8 @@ static void apply_note(struct efs_raft *r, int rc, uint64_t idx)
             now == APPLY_IO ? "fails with an I/O error; this member does not lead until it works" :
             now == APPLY_NOMEM ? "fails for lack of memory; this member does not lead until it works" : "works again",
             (unsigned long long)idx);
+    if (now == APPLY_OK)
+        r->image_refused = 0; /* the leader hears it with the next reply and may send an image */
 }
 
 static int apply_committed(struct efs_raft *r)
@@ -852,6 +858,8 @@ static int send_snap(struct efs_raft *r, int to)
 
     if (r->snap_idx == 0)
         return EFS_OK;
+    if (r->peer_refuses[to])
+        return EFS_ERR_AGAIN; /* the caller sends an empty AppendEntries at its own pace */
     incl = r->snap_idx;
     incl_t = r->snap_term;
     rc = snap_ensure(r, incl);
@@ -1470,6 +1478,7 @@ static int become_leader(struct efs_raft *r)
     memset(r->snap_off, 0, sizeof(r->snap_off));
     memset(r->snap_importing, 0, sizeof(r->snap_importing));
     memset(r->snap_retry_tick, 0, sizeof(r->snap_retry_tick));
+    memset(r->peer_refuses, 0, sizeof(r->peer_refuses));
     memset(r->ae_inflight, 0, sizeof(r->ae_inflight));
     memset(r->ae_inflight_commit, 0, sizeof(r->ae_inflight_commit));
     memset(r->ae_inflight_end, 0, sizeof(r->ae_inflight_end));
@@ -2099,6 +2108,7 @@ static int on_ae_rep(struct efs_raft *r, const struct efs_raft_msg *in)
         return EFS_OK;
     r->peer_reply_seq[in->from] = ++r->reply_seq;
     heard_stamp(r, in); /* refusals count: the link works */
+    r->peer_refuses[in->from] = in->refuses_image;
     /* A commit probe echoes vote_granted. Clearing inflight here would
      * forget an entry batch that is still unanswered. */
     if (!in->vote_granted) {
@@ -2227,6 +2237,9 @@ static int on_ae_rep(struct efs_raft *r, const struct efs_raft_msg *in)
         if (ni < 1)
             ni = 1;
         r->next_index[in->from] = ni;
+        /* K545: a member that takes no image would refuse the next probe too; the heartbeat asks again. */
+        if (r->peer_refuses[in->from] && ni <= r->snap_idx)
+            return EFS_OK;
         /* A zero-prefix rejection can be either a fresh empty follower or
          * an operator resync whose log cannot be trusted. A replacement
          * leader has match_index==0 for both: requiring earlier success
@@ -2447,10 +2460,10 @@ static int on_snap_req(struct efs_raft *r, const struct efs_raft_msg *in)
             return snap_reject(r, &m, last_i);
     }
     rc = r->snap_chunk(r->app, incl, incl_t, offset, user, ulen, done);
-    if (rc == EFS_ERR_AGAIN) {
-        /* The host refused chunk 0 of this image: another image is still
-         * importing and nothing of this one was kept. rx_* and imp_* stay
-         * with the image that is running; the leader retries. */
+    r->image_refused = rc == EFS_ERR_STORE;
+    if (rc == EFS_ERR_AGAIN || rc == EFS_ERR_STORE) {
+        /* The host kept nothing of this chunk: chunk 0 while another image is still importing (the leader retries;
+         * rx_* and imp_* stay with the image that is running), or a store that takes no image (the reply says so). */
         m.success = 1;
         m.vote_granted = 0;
         m.prev_index = offset;
@@ -2546,6 +2559,7 @@ static int on_snap_rep(struct efs_raft *r, const struct efs_raft_msg *in)
     if (in->from < 0 || in->from >= EFS_RAFT_MAX_PEERS)
         return EFS_OK;
     heard_stamp(r, in);
+    r->peer_refuses[in->from] = in->refuses_image;
     r->ae_inflight[in->from] = 0;
     if (!in->success) {
         if (getenv("EFS_RAFT_DBG"))
@@ -3050,6 +3064,7 @@ static int recv_batch_finish(struct efs_raft *r, int prior)
         reply.vote_granted = q->reply[i].probe;
         reply.busy = q->reply[i].busy;
         reply.starved = q->reply[i].starved;
+        reply.refuses_image = r->image_refused;
         reply.match_index = q->reply[i].match;
         reply.last_log_index = q->reply[i].read;
         reply.from = r->id;

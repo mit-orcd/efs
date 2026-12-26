@@ -1641,7 +1641,7 @@ static int outbox_pure_read_control(const uint8_t *buf,uint32_t len)
 {
     static const uint8_t no_progress[44]={0};
     return buf && len==EFS_WIRE_RAFT_HDR_LEN &&
-           ((buf[0]==EFS_RAFT_MSG_AE_REP && (buf[3]&~4u)==1) || /* the starved bit is advisory */
+           ((buf[0]==EFS_RAFT_MSG_AE_REP && (buf[3]&~12u)==1) || /* the starved and refuses bits are advisory */
             (buf[0]==EFS_RAFT_MSG_AE_REQ && buf[3]==0)) &&
            buf[2]==1 && rd64be(buf+28) &&
            !memcmp(buf+36,no_progress,sizeof(no_progress));
@@ -1715,7 +1715,8 @@ static void host_fill_ae_hdr(uint8_t *p, const struct efs_raft_msg *msg)
     q[0] = msg->type;
     q[1] = msg->group;
     q[2] = (uint8_t)(msg->vote_granted ? 1 : 0);
-    q[3] = (uint8_t)((msg->success ? 1 : 0) | (msg->busy ? 2 : 0) | (msg->starved ? 4 : 0));
+    q[3] = (uint8_t)((msg->success ? 1 : 0) | (msg->busy ? 2 : 0) | (msg->starved ? 4 : 0) |
+                     (msg->refuses_image ? 8 : 0));
     q += 4;
     wr32be(q, (uint32_t)msg->from); q += 4;
     wr32be(q, (uint32_t)msg->to); q += 4;
@@ -5207,13 +5208,13 @@ static int host_snap_chunk(void *app, uint64_t incl, uint64_t incl_term,
     if (!h || !h->kv)
         return EFS_ERR_INVAL;
     if (g->halt_txn == EFS_ERR_STORE || g->halt_txn == EFS_ERR_IO)
-        return EFS_ERR_BUSY; /* K507: this store cannot take an image */
-    if (efs_raft_apply_failed(g->r)) { /* K545: BUSY, the answer K507 gives for a damaged store */
+        return EFS_ERR_STORE; /* K507: this store cannot take an image, for good */
+    if (efs_raft_apply_failed(g->r)) { /* K545: the answer K507 gives for a damaged store, until apply works */
         static int said;
         if (!__atomic_exchange_n(&said, 1, __ATOMIC_RELAXED))
             efs_telemetry_log(0, "raft-host: group=%u this store fails with I/O errors: refusing the snapshot image "
                     "at index=%llu\n", g->group, (unsigned long long)incl);
-        return EFS_ERR_BUSY;
+        return EFS_ERR_STORE;
     }
     /* Retry of the chunk that closed the file, including a one-chunk
      * snapshot whose retry comes back at offset 0. The bytes are already

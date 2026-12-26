@@ -132,6 +132,9 @@ struct efs_raft_msg {
     /* K106, AE_REP only: this follower's listener cannot take a new connection, so it cannot be a leader anyone can
      * dial: a leader that cannot accept either does not hand over to it. Wire: bit 2 of the success byte. */
     int starved;
+    /* AE_REP and SNAP_REP (K545): this member can take no snapshot image until its state changes: the leader sends it
+     * none and does not answer its refusals before the next heartbeat. Wire: bit 3 of the success byte. */
+    int refuses_image;
     uint32_t nentries;
     struct efs_raft_entry entries[EFS_RAFT_AE_MAX]; /* batched AE payloads */
     /* W19: entry bytes already sit in this buffer at EFS_WIRE_RAFT_HDR_LEN.
