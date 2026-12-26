@@ -283,7 +283,8 @@ static int stream_pass(uint32_t shard, efs_ino_t ino, uint32_t ci, uint32_t delt
     if (delta_len || stream_at(shard, PUT_STREAM_MARK))
         return 0;
     /* shortcut: walks to the stream's head, up to the whole ledger (65,536), for each background full image that
-     * arrives at one place under the mark; keep a head per stream if the walk counts printed at unmount cost. */
+     * arrives at one place under the mark: 1.54 s in 165 s of writing at a stream of 128, none at 4,096 (stream not
+     * reached). Keep a head per stream if the walk time printed at unmount passes 1 % of a run. */
     struct timespec from, to;
     int head = 0;
     clock_gettime(CLOCK_MONOTONIC, &from);
