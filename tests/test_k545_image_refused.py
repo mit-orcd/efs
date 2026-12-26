@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """K545: a member whose store fails with I/O errors takes no snapshot image into it, and says so.
 
-Compiles the head of host_snap_chunk (raft_host.c) over stubs: with apply failed the chunk is answered BUSY (K507's
-answer for a damaged store) before any file is opened; otherwise it goes on. K507's halt answers BUSY on its own too.
+Compiles the head of host_snap_chunk (raft_host.c) over stubs: with apply failed the chunk is answered STORE, "takes no image" (K507's
+answer for a damaged store) before any file is opened; otherwise it goes on. K507's halt answers STORE on its own too.
 """
 import subprocess, tempfile
 from pathlib import Path
@@ -30,11 +30,11 @@ int main(void)
     struct host_group g = {&h, 0, 1};
     int ok = host_snap_chunk(&g, 5, 1, 0, 0, 0, 0) == 99 && !lines;
     g.halt_txn = EFS_ERR_STORE; /* K507's condition alone */
-    ok = ok && host_snap_chunk(&g, 5, 1, 0, 0, 0, 0) == EFS_ERR_BUSY && !lines;
+    ok = ok && host_snap_chunk(&g, 5, 1, 0, 0, 0, 0) == EFS_ERR_STORE && !lines;
     g.halt_txn = 0;
     failed = 1; /* K545's condition alone */
     int a = host_snap_chunk(&g, 5, 1, 0, 0, 0, 0), b = host_snap_chunk(&g, 5, 1, 0, 0, 0, 1);
-    ok = ok && a == EFS_ERR_BUSY && b == EFS_ERR_BUSY && lines == 1;
+    ok = ok && a == EFS_ERR_STORE && b == EFS_ERR_STORE && lines == 1;
     if (!ok) printf("FAIL rc=%d,%d lines=%d\n", a, b, lines);
     return !ok;
 }
