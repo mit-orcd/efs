@@ -8,7 +8,7 @@ slow. **Neither the cause of the slowness nor of the stretches is named.** Measu
 **1. Extra entries** (kept raft logs of the C3 runs, member 1; `scripts/evidence/commit-slow/singles.py` and
 `scripts/evidence/commit-slow/stretches.py`, run dir `/data1/02/c3m004-e9560c64`). Single `PUT_TICKET_ADMIT` (tag 39)
 per group: **539 to 947** where the group went over 900 entries, 119 to 197 in fast groups looked at. Longest unbroken
-stretch: **107 to 716** against 21 to 51. Every long stretch holds only chunks of the **first 256 MiB** (index under
+stretch: **107 to 716** against 21 to 51. Each of those longest ones holds only chunks of the **first 256 MiB** (index under
 1,938 of 4,096), not in file order. Settle, session and transaction entries do not change.
 
 **2. What decides the batch** (client, devel `99b14b1145ca`, `src/client/put_ticket_owner.c`): `:533` `if (n >= 2)`, a
