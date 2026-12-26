@@ -3850,6 +3850,7 @@ int efs_raft_read_control(struct efs_raft *r,const struct efs_raft_msg *in)
         reply.type=EFS_RAFT_MSG_AE_REP;reply.from=r->id;reply.to=in->from;
         reply.group=r->group;reply.term=r->current_term;reply.boot_id=r->boot_id;
         reply.success=1;reply.vote_granted=1;reply.last_log_index=in->last_log_index;reply.starved=r->listener_starved;
+        reply.refuses_image=r->image_refused; /* the one reply that does not pass send_msg */
         return r->send && r->send(r->net,&reply)==EFS_OK ? 1 : 0;
     }
     if (!r || !in || r->storage_failed || r->recv_persisting || r->recv_replies ||
