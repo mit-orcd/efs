@@ -121,8 +121,8 @@ These say how it was shown, not how often it happens in use.
   test thread started a second upload; 1.0 has it too, by reading). Two mounts have the file open. A `write()` to the file's last
   128 KiB part returned `EIO` after 30 s while a second upload of that part by the same mount was still running; an `O_APPEND`
   `write()` right after it returned its count and `fsync()` returned 0, but the appended bytes were gone for every client. Which
-  background upload of the mount can be that second one is known by reading only. Now that append waits for the upload and is kept
-  (same test), or returns `EIO`. The same loss was possible, also with one mount, for a `write()` right after an `fsync()` that returned
+  background upload of the mount can be that second one is known by reading only. Now that append waits for the upload and is kept,
+  or returns `EIO` after 30 s and nothing of it is stored (same test). The same loss was possible, also with one mount, for a `write()` right after an `fsync()` that returned
   `EIO` because the servers refused the data for good; that `write()` now returns `EIO` until the old upload has ended (loss and repair:
   small test only, not run on a mount). Not changed: a `write()` of another thread that runs at the same time as such a failing `fsync()`
   can still return its count and be discarded with the file's other unsaved bytes; the `fsync()` returns the `EIO`.
