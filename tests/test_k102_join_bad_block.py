@@ -91,6 +91,8 @@ def leads_after_failed_store():
     rc, out = h.k.mgmt(t.env, 'raft-status', t.c.ep(3))
     print('member 3 raft-status:', ' | '.join(x.strip()[:120] for x in out.splitlines() if 'group' in x))
     print(f'member 3 group a (commit, applied)={t.applied(3).get(a)}; member 1 {t.applied(1).get(a)}')
+    said = out.count('store failed, not leading, still voting; rebuild: efsd --rebuild-kv')
+    if said != 2: fails.append(f'raft-status says it for {said} of 2 groups')
     print('PASS' if not fails else f'FAIL {fails}', 'test_k102_join_bad_block leads')
     return 1 if fails else 0
 

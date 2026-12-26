@@ -10,7 +10,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 s = open(os.path.join(ROOT, 'src/server/raft_host.c')).read()
 a = s.index('        /* W130/K6: an image that covers the halt point')
 block = s[a:s.index('        pthread_mutex_unlock(&h->snap_mu);', a)]
-b = s.index('static void host_store_damaged(struct host_group *g)\n{')
+b = s.index('static void host_store_damaged(struct host_group *g, int why)\n{')
 damaged = s[b:s.index('\n}\n', b) + 3]
 harness = r'''
 #include <assert.h>
@@ -31,10 +31,10 @@ int main(void)
 {
     /* an import is running (incl 90) when a read outside apply fails; it ends before or after the pump's mark */
     struct host_group early = {.import_incl = 90}, bad = {.import_incl = 90}, cmd = {1, 2, -5, 1, 0, 0, 90, 7};
-    host_store_damaged(&early);
+    host_store_damaged(&early, EFS_ERR_STORE);
     finish(&early);
     assert(early.halt_txn == EFS_ERR_STORE && early.damaged_row == 2);
-    host_store_damaged(&bad);
+    host_store_damaged(&bad, EFS_ERR_STORE);
     bad.incompatible = 1, bad.incompat_index = 7; /* the pump */
     finish(&bad);
     assert(bad.incompatible == 1 && bad.damaged_row == 2 && bad.halt_txn == EFS_ERR_STORE);

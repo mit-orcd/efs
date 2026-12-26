@@ -4219,7 +4219,7 @@ static int apply_put_ticket_batch_cmd(struct efs_raft_host *h, const uint8_t *cm
 
 static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t term, uint8_t group,
                                const uint8_t *cmd, uint32_t clen);
-static void host_store_damaged(struct host_group *g);
+static void host_store_damaged(struct host_group *g, int why);
 
 /* W127/B4: stop serving the group. No campaign, step down, refuse its
  * proposals and reads; keep the diagnostic. KV cursor and applied stay put. */
@@ -4594,7 +4594,7 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
          * meets the sticky state). */
         host_mark_incompatible(g, index, term, cmd, clen);
         if (ret == EFS_ERR_STORE)
-            host_store_damaged(g); /* the other group and reclaim use the same store */
+            host_store_damaged(g, EFS_ERR_STORE); /* the other group and reclaim use the same store */
         return ret;
     }
     if (ret == EFS_OK)
@@ -4767,15 +4767,16 @@ static int host_applied_rewind(struct efs_raft_host *h, struct host_group *g);
 
 static void host_pump_kick(struct efs_raft_host *h);
 
-/* K507: this member's own store failed to read a block outside apply. Halt the
- * group (the pump marks it, as for a stored row) and stop asking for images:
- * one is installed by comparing it with this store, which cannot be read, so a
- * new one meets the same block for ever. Any thread. */
-static void host_store_damaged(struct host_group *g)
+/* "This member's store has failed", the one place that says so: why is EFS_ERR_STORE (a block cannot be read, K507) or
+ * EFS_ERR_IO (the KV WAL). Halt the group (the pump marks it, as for a stored row) and stop asking for images: one is
+ * installed by comparing it with this store, so a new one meets the same failure for ever. A failed read stays named.
+ * Any thread. */
+static void host_store_damaged(struct host_group *g, int why)
 {
     int empty = 0;
 
-    __atomic_store_n(&g->halt_txn, EFS_ERR_STORE, __ATOMIC_RELEASE);
+    if (__atomic_load_n(&g->halt_txn, __ATOMIC_ACQUIRE) != EFS_ERR_STORE)
+        __atomic_store_n(&g->halt_txn, why, __ATOMIC_RELEASE);
     if (__atomic_compare_exchange_n(&g->damaged_row, &empty, 2, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
         g->damaged_key_len = 0;
     host_pump_kick(g->host);
@@ -4826,7 +4827,7 @@ static int snap_import_mark_load(struct efs_raft_host *h, struct host_group *g)
             "image, waiting for a new one\n", g->group, rc == EFS_OK ?
             "an import was cut off" : "the import mark could not be read");
     if (rc == EFS_ERR_PROTO) { /* a new image cannot be installed over it */
-        host_store_damaged(g);
+        host_store_damaged(g, EFS_ERR_STORE);
         return EFS_OK;
     }
     /* Unreadable: write the mark (the next import also writes it before its
@@ -10642,10 +10643,11 @@ static void host_halt_marked_groups(struct efs_raft_host *h)
 
     for (unsigned di = 0; di < HOST_NGROUPS; ++di) {
         struct host_group *dg = &h->g[di];
-        /* Also a group already halted for a malformed row: the store has now failed. A failed read stays named. */
-        if (wal_failed && dg->r && __atomic_load_n(&dg->halt_txn, __ATOMIC_ACQUIRE) != EFS_ERR_STORE) {
-            __atomic_store_n(&dg->halt_txn, EFS_ERR_IO, __ATOMIC_RELEASE);
-            __atomic_store_n(&dg->damaged_row, 2, __ATOMIC_RELEASE);
+        /* Also a group already halted for a malformed row: the store has now failed. */
+        if (wal_failed && dg->r) {
+            int why = __atomic_load_n(&dg->halt_txn, __ATOMIC_ACQUIRE);
+            if (why != EFS_ERR_STORE && why != EFS_ERR_IO) /* once: it kicks this pump */
+                host_store_damaged(dg, EFS_ERR_IO);
         }
         if (dg->r && !__atomic_load_n(&dg->incompatible, __ATOMIC_ACQUIRE) &&
             __atomic_load_n(&dg->damaged_row, __ATOMIC_ACQUIRE) == 2) {
@@ -13669,7 +13671,7 @@ static void host_snap_import_pass(struct efs_raft_host *h)
             rc = efs_kv_lsm_view_export(view, group, local);
             efs_kv_lsm_view_unpin(view);
             if (rc == EFS_ERR_PROTO) /* this store, not the image */
-                host_store_damaged(&h->g[gi]);
+                host_store_damaged(&h->g[gi], EFS_ERR_STORE);
         }
         efs_telemetry_log(0, "raft-snap: import export group=%u rc=%d ms=%llu\n",
                 group, rc, (unsigned long long)((now_us_() - t0) / 1000));
@@ -19745,6 +19747,8 @@ void server_raft_host_status(struct efs_msg_raft_status_reply *out)
         gs->voters = h->g[i].voters;
         if (__atomic_load_n(&h->g[i].incompatible, __ATOMIC_ACQUIRE))
             gs->halted = h->g[i].halt_txn == EFS_ERR_STORE ? 1 : 2;
+        if (h->g[i].hosted && gs->halted != 1 && host_store_failed(h))
+            gs->halted = 3; /* every group of the member, for as long as it lasts */
         gs->leader = -1;
         gs->joint = 0;
         if (h->g[i].hosted && h->g[i].r) {

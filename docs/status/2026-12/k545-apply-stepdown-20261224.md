@@ -234,10 +234,18 @@ redirect", 3 of 10 under load, 0 of 10 on `81e91a0462c0`).
   malformed stored row halts its own group only (W165); the member leads and serves the other one.
 - The pump takes a failed member's leads on its next pass (`efs_raft_store_failed`, "leader steps down: store failed"),
   without the dwell. A single voter keeps the lead. Campaigns and TimeoutNow stay vetoed by the pressure call.
-- **It stays a voter.** It appends and acknowledges entries it cannot apply (`apply_failed` and the halt are read by
-  the leadership paths, not by the append path; the cell shows `commit` moving past `applied` on it). With a third
-  member down the two left still commit, the failed one counting towards the majority; only the sound one can lead.
-  `raft-status` shows the member a follower with `applied` behind `commit`; its log names `efsd --rebuild-kv`.
+- **It stays a voter** (ruled Dec 26). It appends and acknowledges to its own synced log and never applies; it never
+  leads. A follower whose own append or sync fails sends no acknowledgement: `log_sync` leaves `io_failed` set
+  (`src/raft/raft_log.c`, `raft_log_defer_end`) and `recv_batch_finish` / `on_ae_req` fence the group
+  (`fence_storage`, `src/raft/raft.c`). That holds when log and KV share the failing drive (`mdraft/`, `mdraft/kv`).
+- **Operator.** `raft-status` says, for each group and for as long as it lasts, `store failed, not leading, still
+  voting; rebuild: efsd --rebuild-kv`.
+- **Limits, by source, not run.** While it lasts only the sound members can lead. Its log does not grow without end:
+  a follower refuses a batch that would hold more than `max_unapplied` entries past `applied` (`src/raft/raft.c`
+  `on_ae_req`, "AE busy"), mem_budget / 256 = 524,288 entries per group with the usual 128 MiB budget
+  (`efs_raft_unapplied_cap`, `efs_kv_lsm_mem_budget`). **Past that it stops acknowledging**, so from then on, with one
+  more member down, nothing commits until this one is rebuilt or the other returns.
+- Callers, before: `test_w130_dir_fault`'s three FUSE creates took 1.63 s against 0.09 s, without an error.
 - Not changed here: a leader that meets an unreadable block in a serve path (not an apply) answers that call with the
   error and is not halted by it.
 
