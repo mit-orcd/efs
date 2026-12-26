@@ -20,7 +20,8 @@
 #define ROWS 100u
 
 void *__real_calloc(size_t, size_t);
-static int refuse, refused;
+static __thread int refuse; /* the applying thread only: the bloom thread allocates too */
+static int refused;
 void *__wrap_calloc(size_t a, size_t b)
 {
     if (refuse && a == 1 && b == sizeof(struct kv_imm)) {
