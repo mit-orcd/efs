@@ -29,7 +29,7 @@ def function(head):
 
 
 sliced = (span('#define PUT_SYNC_RECORD ', '/* One barrier for everything') +
-          function('static void put_sync_attach(') +
+          function('static void put_sync_note(') + function('static void put_sync_attach(') +
           function('int server_put_sync_serving(void)\n{') +
           function('void server_put_sync_abandon(void)'))
 
@@ -199,6 +199,19 @@ int main(int argc, char **argv)
         close(r->record_fd);
         r->record_fd = rw;
         CHECK(server_put_sync_serving() == EFS_OK && put_sync_serving);
+        detach(r);
+        r = attach(303);
+        CHECK(r->fd >= 0 && r->recovery_uncertain);
+        detach(r);
+    }
+
+    /* A write that comes before the serving call drops the clean mark first: a cut then fences. */
+    {
+        old_record(old, 1, 101);
+        put_file(old, 200);
+        struct put_sync_root *r = attach(202);
+        CHECK(r->fd >= 0);
+        put_sync_note(r, 1);
         detach(r);
         r = attach(303);
         CHECK(r->fd >= 0 && r->recovery_uncertain);

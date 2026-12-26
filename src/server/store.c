@@ -2004,6 +2004,11 @@ static void *put_sync_thread(void *arg)
 static void put_sync_note(struct put_sync_root *r, uint64_t bytes)
 {
     pthread_mutex_lock(&r->mu);
+    if (r->holds_clean) { /* a write ahead of the serving call: the clean mark goes first */
+        r->holds_clean = 0;
+        if (put_sync_record_put(r, PUT_SYNC_KEEP_SEQ, 0, 1) != EFS_OK)
+            r->error = 1;
+    }
     if (!r->cur_frags)
         r->cur_first_ns = put_sync_now_ns();
     r->cur_bytes += bytes;
