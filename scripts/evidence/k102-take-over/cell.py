@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """1.0.1 stores, all three daemons killed, all three started with 1.0.2 at once. No mount; efs-bench is the client.
 
-argv: RUNDIR SETS [rekill]      RUNDIR holds old/ (24adeffd6e5c) and new/ (the take-over), both built.
+argv: RUNDIR SETS [rekill|clean|cleancut]; EFSD_NEW names another 1.0.2 efsd      RUNDIR holds old/ (24adeffd6e5c) and new/ (the take-over), both built.
 NOTRUN (exit 77) when the kill left a clean record, or (rekill) node 2 had already finished its first start.
 Every wait has a limit.
 """
@@ -10,7 +10,8 @@ from pathlib import Path
 
 R, SIZE, REKILL = Path(sys.argv[1]), sys.argv[2], 'rekill' in sys.argv[3:]
 OLD, NEW = R / 'old', R / 'new'
-CLEAN = 'clean' in sys.argv[3:]  # 1.0.1 is stopped cleanly instead
+CUT = 'cleancut' in sys.argv[3:]  # clean stop, then every member is killed in its first start before it serves
+CLEAN = CUT or 'clean' in sys.argv[3:]  # 1.0.1 is stopped cleanly instead
 NEWD = Path(os.environ.get('EFSD_NEW', NEW / 'efsd'))
 sys.path.insert(0, str(OLD / 'tests'))
 import k33_daemons as k  # 1.0.1's own harness forms 1.0.1's cluster
@@ -85,6 +86,17 @@ try:
             assert time.monotonic() < end, what + ''.join(f'\n--- node {i}\n{said(i)[-1500:]}' for i in procs)
             time.sleep(0.02)
 
+    if CUT:
+        rec = {}
+        for i in (1, 2, 3):
+            path, end = c.dir / f'n{i}' / '.efs-durable-epoch', time.monotonic() + 60
+            start(i)
+            while path.read_bytes()[:8] != b'EFSDUR04':  # no sleep: the window up to serving is short
+                assert time.monotonic() < end and procs[i].poll() is None, said(i)[-1500:]
+            procs[i].send_signal(signal.SIGKILL)
+            procs[i].wait(60)
+            rec[i] = record(i)
+        print('records after the cut in the first start:', rec, flush=True)
     t0 = time.monotonic()
     for i in (1, 2, 3):
         start(i)
@@ -108,7 +120,8 @@ try:
     if CLEAN:
         wait('not every member finished judging its drives',
              lambda: all('reclaim: recovery complete' in said(i) for i in (1, 2, 3)), 900)
-        assert not any('recovery uncertain' in said(i) for i in (1, 2, 3)), 'a clean store was fenced'
+        fenced = [i for i in (1, 2, 3) if 'recovery uncertain' in said(i)]
+        assert not fenced, f'clean stores were fenced: {fenced}'
     else:
         wait('not every member verified', all_verified, 900)
     print('seconds from start to verified:', verified, flush=True)
