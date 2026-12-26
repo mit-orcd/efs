@@ -297,3 +297,10 @@ flush) the refusing member got **no** appends and did not catch up after a resta
 heartbeat's turn (`tests/test_raft`: 0 appends in 1,000 ticks before, 99 after). A merge input that cannot be read now
 marks the store failed (`M-merge-input-EIO`), and `--rebuild-kv` refuses when `identity.bin` cannot be opened for any
 reason but absence. Live, writes running: after a restart the member is within 50 entries of the leader in 0.6 s.
+
+Rulings after that (source `d182c730cb`): `raft-status` advises a restart only when the engine stopped its own writes
+with nothing bad on the drive (full drive, no memory); an unreadable block, a drive error (the log's included) or
+broken rows still say `efsd --rebuild-kv`. A flush with no memory to read its new file back stops the store until a
+restart and logs `kv-flush: no memory to read back` (accepted for 1.0.2; a merge tries again later).
+`test_k397_fsync_budget.py sixfsync` holds 31.1 s on `99b14b1145ca` too.
+
