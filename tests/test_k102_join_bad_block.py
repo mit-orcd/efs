@@ -8,7 +8,7 @@ the block: group A halts there ("unreadable KV block").
 PASS: member 3 no longer serves group B as its leader (a CREATE sent to it is refused, or it does not lead B), and its
 reclaim deleter keeps a segment file it has accepted for deletion: an unreadable block is a failed store.
 With the argument "row" the damage is a stored row that does not decode, which is NOT a failed store: only group A halts
-(member 3 refuses it), B stays served and the deleter removes the file. "leads" is the K545 step-down arm.
+(member 3 does not serve it), B stays served and the deleter removes the file. "leads" is the K545 step-down arm.
 No mount. NOTRUN states exit 2.
 """
 import datetime, struct, subprocess, sys, time
@@ -181,11 +181,13 @@ try:
     print(f'segment file still there 5 s after the delete: {seg.exists()}')
     if ROW:     # a malformed row is not a failed store: B stays served
         served = not served
-    a_status = t.call(3, 'getattr', f)[0] if ROW else None
+    if ROW:   # member 3 forwards calls for A, so what it refuses shows in its status: A halted, not led, B not halted
+        said = h.k.mgmt(t.env, 'raft-status', t.c.ep(3))[1].count('halted: entry or row it cannot apply')
+        a_refused = said == 1 and t.c.leader_placement(1)[a] != t.c.node_id(3)
     fails = ([] if not served else ['member 3 ' + ('stopped serving' if ROW else 'still serves') + ' group B']) + \
             ([] if ROW or seg.exists() else ['the deleter removed the file']) + \
             (['the deleter kept the file'] if ROW and seg.exists() else []) + \
-            (['member 3 answers for the halted group A'] if ROW and a_status == 0 else [])
+            (['group A is not the one halted on member 3'] if ROW and not a_refused else [])
     print('PASS' if not fails else f'FAIL {fails}', 'test_k102_join_bad_block', 'row' if ROW else 'bad-block')
     sys.exit(1 if fails else 0)
 finally:
