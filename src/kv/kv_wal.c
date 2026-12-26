@@ -238,6 +238,11 @@ static int kv_wal_fsync_to_locked(struct kv_wal *w, uint64_t mine)
          * fdatasync retains both durability requirements. The older file goes
          * first: replay stops at a short older file. */
         rc = (old < 0 || fdatasync(old) == 0) && fdatasync(fd) == 0 ? EFS_OK : EFS_ERR_IO;
+#if EFS_FAULTS
+        /* K545/K548 cells: this barrier fails while the named file exists. */
+        const char *fail = getenv("EFS_FAULT_KV_WAL_FAIL_FILE");
+        if (fail && access(fail, F_OK) == 0) rc = EFS_ERR_IO;
+#endif
         pthread_mutex_lock(&w->mu);
         w->syncing = 0;
         if (rc != EFS_OK) w->io_failed = 1;

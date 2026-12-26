@@ -11,18 +11,44 @@ after review; the earlier form of this cell wanted member 3 to keep serving B, a
 PASS: member 3 gives up both leads and B has another leader; members 1 and 2 answer GETATTR and CREATE in B; with
 member 2 stopped, creates still commit in both groups (member 3 goes on storing and acknowledging log entries); and
 member 3's log line names group, index and the way back. No mount. NOTRUN states exit 2.
+With the argument "rebuild" the member is then brought back with `efsd --rebuild-kv` (K548). "wal" is the same for a
+member whose KV WAL barrier fails (EFS_FAULT_KV_WAL_FAIL_FILE); no row is damaged there.
 """
 import os, re, sys, tempfile, time
 from pathlib import Path
 import k102_cluster as h
 
 ALL = (1, 2, 3)
+REBUILD, WAL = sys.argv[1:] == ['rebuild'], sys.argv[1:] == ['wal']
+
+
+def wal_arm():
+    """Member 3 alone runs with the WAL hook; the flag makes its next barrier fail."""
+    flag = Path(tempfile.mkdtemp(prefix='efs-k102w-', dir=os.environ.get('TMPDIR'))) / 'fail'
+    f = [t.make(1, dirs[g], 'before') for g in (0, 2)]
+    t.c.stop(3)
+    t.restart(3, extra_env={'EFS_FAULT_KV_WAL_FAIL_FILE': str(flag)})
+    t.c.wait_voters([1, 2, 3], lambda i, v: v == {0: (1, 7), 2: (1, 7)})
+    flag.write_text('')
+    end, n = time.monotonic() + 30 * h.k.SLOW, 0
+    while 'KV store failed' not in t.c.last_run(3):
+        if time.monotonic() > end:
+            print('NOTRUN: no WAL barrier of member 3 failed'); return 2
+        f.append(t.make(1, dirs[0], f'w{n}'))
+        n += 1
+        time.sleep(0.05)
+    flag.unlink()
+    bad = t.rebuild(3, dirs, f)
+    print(f'FAIL {bad}' if bad else 'PASS', 'test_k102_join_row_eio wal')
+    return 1 if bad else 0
 
 
 t = h.Three('k102c')
 try:
     h.k.place_leaders(t.c, 1)   # raft-unlink sends its victim lookup to member 1 and follows no hint
     dirs = t.one_per_group()
+    if WAL:
+        sys.exit(wal_arm())
     a, b = 0, 2
     d, dirb = dirs[a], dirs[b]
     out = t.call(1, 'create', d, 's', 0o120777, 'target')[2]
@@ -88,7 +114,11 @@ try:
     print(said[:1])
     if not said or not all(w in said[0] for w in (f'group={a}', 'index=', 'efsd --rebuild-kv')):
         bad.append('the log line does not name group, index and the way back')
-    print(f'FAIL {bad}' if bad else 'PASS', 'test_k102_join_row_eio')
+    if REBUILD and not bad:
+        t.restart(2)
+        hold.write_text('')
+        bad = t.rebuild(3, dirs, [dirs[a], dirs[b]], gone=[link])
+    print(f'FAIL {bad}' if bad else 'PASS', 'test_k102_join_row_eio', *sys.argv[1:])
     sys.exit(1 if bad else 0)
 finally:
     t.stop()

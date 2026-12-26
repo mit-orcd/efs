@@ -102,6 +102,44 @@ class Three:
             time.sleep(0.2)
         return False
 
+    def rebuild(self, i, dirs, present, gone=()):
+        """K548 on the failed member i: the status sends here; `efsd --rebuild-kv` with i stopped; it starts, takes both
+        images, acknowledges writes, then leads both groups and answers for every ino of `present` and none of `gone`.
+        Returns what failed."""
+        out = k.mgmt(self.env, 'raft-status', self.c.ep(i))[1]
+        if out.count('rebuild from a sound member: efsd --rebuild-kv') != 2:
+            return ['the status of the failed member does not send to --rebuild-kv for both groups']
+        self.c.stop(i)
+        store = [p for p in (self.c.dir / f'n{i}').rglob('mdraft') if p.is_dir()][0].parent
+        r = subprocess.run([str(k.EFSD), '--rebuild-kv', str(store)], capture_output=True, text=True, env=self.env,
+                           timeout=120 * k.SLOW)
+        if r.returncode:
+            return [f'--rebuild-kv rc={r.returncode}: {r.stderr.strip()[-300:]}']
+        self.restart(i)
+        end = time.monotonic() + 60 * k.SLOW
+        while True:
+            said, theirs, lead = self.applied(i), self.applied(1), k.mgmt(self.env, 'raft-status', self.c.ep(i))[1]
+            if 'halted:' not in lead and all(g in said and said[g][1] >= theirs[g][0] for g in (0, 2)):
+                break
+            if time.monotonic() > end:
+                return [f'member {i} did not catch up in time: {said} against {theirs}']
+            time.sleep(0.5)
+        print(f'member {i} after --rebuild-kv: (commit, applied)={said}, not halted')
+        j, bad = next(n for n in (2, 3) if n != i), []
+        self.c.stop(j)   # a commit now needs member i
+        for g in (0, 2):
+            try:
+                present = [*present, self.make(1, dirs[g], f'rebuilt{g}')]
+            except AssertionError as e:
+                bad.append(f'group {g}: no create with member {j} stopped: {e}')
+        self.restart(j)
+        k.place_leaders(self.c, i)
+        bad += [f'member {i} as leader does not answer for ino {n}' for n in present if not self.read_at(i, n)]
+        bad += [f'member {i} still has the unlinked ino {n}' for n in gone if self.call(i, 'getattr', n)[0] == 0]
+        if set(self.c.leader_placement(1).values()) != {self.c.node_id(i)}:
+            bad.append(f'member {i} did not lead both groups while it was read')
+        return bad
+
     def restart(self, i, **kw):
         self.c.restart(i, quota=QUOTA, **kw)
 

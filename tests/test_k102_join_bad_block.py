@@ -9,6 +9,7 @@ PASS: member 3 no longer serves group B as its leader (a CREATE sent to it is re
 reclaim deleter keeps a segment file it has accepted for deletion: an unreadable block is a failed store.
 With the argument "row" the damage is a stored row that does not decode, which is NOT a failed store: only group A halts
 (member 3 does not serve it), B stays served and the deleter removes the file. "leads" is the K545 step-down arm.
+"rebuild" is "leads" followed by K548: the member is brought back with `efsd --rebuild-kv`.
 No mount. NOTRUN states exit 2.
 """
 import datetime, struct, subprocess, sys, time
@@ -16,7 +17,8 @@ import k102_cluster as h
 from k102_cluster import ask, GCSEG
 
 ROW = sys.argv[1:] == ['row']
-LEADS = sys.argv[1:] == ['leads']   # member 3 applies the unreadable row of A while it leads B
+REBUILD = sys.argv[1:] == ['rebuild']
+LEADS = REBUILD or sys.argv[1:] == ['leads']   # member 3 applies the unreadable row of A while it leads B
 BOUND_S = 10.0
 env = {'EFS_FAULT_MEMTABLE_BYTES': str(1 << 20)}   # segments after a few thousand files
 MAX_FILES = 20000
@@ -158,7 +160,12 @@ try:
             break
 
     if LEADS:
-        sys.exit(leads_after_failed_store())
+        rc = leads_after_failed_store()
+        if rc or not REBUILD:
+            sys.exit(rc)
+        bad = t.rebuild(3, dirs, [f])
+        print(f'FAIL {bad}' if bad else 'PASS', 'test_k102_join_bad_block rebuild')
+        sys.exit(1 if bad else 0)
 
     ident, gen = 0x104001, 1
     seg = t.c.dir / 'n3' / 'data' / 'segments' / f'g{b}' / f'{ident & 0xfff:03x}' / f'{ident:016x}.{gen:x}.0'

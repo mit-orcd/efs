@@ -1797,7 +1797,7 @@ tests/faults/test_kv_compact_crash: tests/faults/test_kv_compact_crash.c src/kv/
 # (linked ahead of $(LIB), so the archive's plain copies are not used), so
 # ./efsd never carries them. Named efsd: the stop script only signals an efsd.
 FAULT_SERVER_OBJS = $(patsubst src/server/%.c,tests/faults/server/%.o,$(SERVER_SRCS))
-FAULT_KV_OBJS = tests/faults/kv/kv_lsm.o tests/faults/kv/kv_compact.o
+FAULT_KV_OBJS = tests/faults/kv/kv_lsm.o tests/faults/kv/kv_compact.o tests/faults/kv/kv_wal.o
 # K389: raft_host.c (fault build) calls efs_raft_fault_cap/ceiling, which exist only in a fault-built raft.c.
 FAULT_RAFT_OBJS = tests/faults/raft/raft.o tests/faults/raft/raft_disk.o
 # A8: dir_layout.c reads EFS_FAULT_DIR_SPREAD_MIN only with the gate on.
@@ -1955,8 +1955,11 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memo
 	./tests/test_k503_export_memory late
 	python3 tests/test_k102_join_bad_block.py
 	python3 tests/test_k102_join_bad_block.py leads
+	python3 tests/test_k102_join_bad_block.py rebuild
 	python3 tests/test_k102_join_leader_other_group.py
 	python3 tests/test_k102_join_row_eio.py
+	python3 tests/test_k102_join_row_eio.py rebuild
+	python3 tests/test_k102_join_row_eio.py wal
 	python3 tests/test_k102_join_segment_guard.py
 	python3 tests/test_put_quota_reclaim.py
 	python3 tests/test_k176_full_store.py
