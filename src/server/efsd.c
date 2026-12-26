@@ -1411,6 +1411,135 @@ static int cut_short(const char *meta_root, const char *names)
     return boot;
 }
 
+/* One member's RAFT_STATUS, 0 when it cannot be read. */
+static int rebuild_ask(const struct efs_member *m, struct efs_msg_raft_status_reply *out)
+{
+    int fd = efs_connect_tcp(m->addr, m->port);
+    if (fd < 0)
+        return 0;
+    efs_set_recv_timeout(fd, EFS_STATUS_PROBE_MS);
+    efs_set_send_timeout(fd, EFS_STATUS_PROBE_MS);
+    uint8_t type = 0;
+    void *reply = NULL;
+    uint32_t len = 0;
+    int ok = efs_fd_declare(fd) == EFS_OK && efs_send_msg(fd, EFS_MSG_RAFT_STATUS, NULL, 0) == 0 &&
+             efs_recv_msg(fd, &type, &reply, &len) == 0 && type == EFS_MSG_RAFT_STATUS_REPLY && len == sizeof(*out);
+    if (ok) {
+        memcpy(out, reply, sizeof(*out));
+        ok = out->rc == EFS_OK && out->ngroups <= EFS_RAFT_HOST_MAX_GROUPS;
+    }
+    free(reply);
+    close(fd);
+    return ok;
+}
+
+static const struct efs_raft_group_status *rebuild_group(const struct efs_msg_raft_status_reply *r, uint8_t group)
+{
+    for (uint32_t i = 0; i < r->ngroups; i++)
+        if (r->groups[i].group == group && r->groups[i].hosted)
+            return &r->groups[i];
+    return NULL;
+}
+
+/* One look at the other members. 1 when each group has a majority of its voters, without this member, with a sound
+ * engine that has applied what the group's leader had committed before they were asked again; else why says who not. */
+static int rebuild_sources(const struct member_store *ms, struct efs_msg_raft_status_reply *st, char *why, size_t len)
+{
+    const struct efs_membership *all = &ms->members;
+    uint64_t commit[2] = {0, 0}, term[2] = {0, 0};
+    uint32_t voters[2] = {0, 0};
+    const uint8_t groups[2] = {0, 2};
+
+    for (uint32_t i = 0; i < all->count; i++) {
+        if (all->m[i].id == ms->member_id || !rebuild_ask(&all->m[i], &st[i]))
+            continue;
+        for (int g = 0; g < 2; g++) {
+            const struct efs_raft_group_status *gs = rebuild_group(&st[i], groups[g]);
+            if (gs && gs->role == EFS_RAFT_LEADER && gs->term >= term[g]) {
+                term[g] = gs->term;
+                commit[g] = gs->commit_index;
+                voters[g] = gs->voters;
+            }
+        }
+    }
+    size_t at = 0;
+    int sound[2] = {0, 0};
+    why[0] = 0;
+    for (uint32_t i = 0; i < all->count && at < len; i++) {
+        const struct efs_member *m = &all->m[i];
+        if (m->id == ms->member_id)
+            continue;
+        if (!rebuild_ask(m, &st[i])) {
+            at += (size_t)snprintf(why + at, len - at, "member %u (%s:%u) does not answer; ", m->id, m->addr, m->port);
+            continue;
+        }
+        for (int g = 0; g < 2 && at < len; g++) {
+            const struct efs_raft_group_status *gs = rebuild_group(&st[i], groups[g]);
+            if (!voters[g] || !(voters[g] & (1u << (m->id - 1))))
+                continue;
+            if (!gs || gs->halted)
+                at += (size_t)snprintf(why + at, len - at, "member %u (%s:%u) does not serve group %u (failed store or "
+                        "halted); ", m->id, m->addr, m->port, groups[g]);
+            else if (gs->resync_pending || gs->applied_index < commit[g])
+                at += (size_t)snprintf(why + at, len - at, "member %u (%s:%u) has not caught up in group %u (applied "
+                        "%llu of %llu%s): wait for it; ", m->id, m->addr, m->port, groups[g],
+                        (unsigned long long)gs->applied_index, (unsigned long long)commit[g],
+                        gs->resync_pending ? ", waiting for an image" : "");
+            else
+                sound[g]++;
+        }
+    }
+    int ok = 1;
+    for (int g = 0; g < 2; g++) {
+        if (!voters[g]) {
+            if (at < len)
+                at += (size_t)snprintf(why + at, len - at, "group %u has no leader among the other members; ",
+                        groups[g]);
+            ok = 0;
+        } else if (sound[g] < __builtin_popcount(voters[g]) / 2 + 1)
+            ok = 0;
+    }
+    return ok;
+}
+
+/* K548: the rebuilt member copies its metadata from the others. With fewer than a majority of them sound, emptying
+ * one more engine can leave nobody to copy from, so it is refused before anything is renamed. A rebuild that was
+ * begun is finished without asking. */
+static int rebuild_allowed(const char *mdraft, char *why, size_t len)
+{
+    char path[EFS_MAX_PATH + 32], err[256];
+    static uint8_t buf[EFS_IDENTITY_FILE_LEN + 1];
+    static struct member_store ms;
+
+    if (efs_kv_rebuild_pending(mdraft) != 0)
+        return 1; /* begun, or the store cannot be looked into: efs_kv_rebuild says which */
+    snprintf(path, sizeof(path), "%s/identity.bin", mdraft);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return 1; /* no identity: efs_kv_rebuild refuses it */
+    ssize_t got = read(fd, buf, sizeof(buf));
+    close(fd);
+    if (got < 0 || member_store_identity_decode(buf, (size_t)got, &ms, err, sizeof(err)) != EFS_OK) {
+        snprintf(why, len, "%s cannot be read: the other members are not known", path);
+        return 0;
+    }
+    if (ms.members.count < EFS_FORMATION_MIN) {
+        snprintf(why, len, "%s names no formed cluster", path);
+        return 0;
+    }
+    struct efs_msg_raft_status_reply *st = calloc(ms.members.count, sizeof(*st));
+    if (!st) {
+        snprintf(why, len, "no memory");
+        return 0;
+    }
+    int ok = 0;
+    /* a follower's applied index trails the leader's commit by a round trip while writes go on */
+    for (int i = 0; i < 10 && !(ok = rebuild_sources(&ms, st, why, len)); i++)
+        usleep(200 * 1000);
+    free(st);
+    return ok;
+}
+
 /* efsd --rebuild-kv STORAGE: K548, once, with the member stopped. Returns the exit status. */
 static int rebuild_member_kv(const char *meta_root)
 {
@@ -1420,6 +1549,12 @@ static int rebuild_member_kv(const char *meta_root)
     fprintf(stderr, "rebuild: this member's metadata is taken from the other two members; both must be up and their "
             "stores sound.\nrebuild: the old engine is kept at %s/kv.damaged and is never deleted by the server.\n"
             "rebuild: two engines are on this drive until you remove that directory by hand.\n", mdraft);
+    char why[1024];
+    if (!rebuild_allowed(mdraft, why, sizeof(why))) {
+        /* sync: startup, before the reporter exists */
+        fprintf(stderr, "--rebuild-kv refused: %snothing was changed\n", why);
+        return 1;
+    }
     if (efs_kv_rebuild(mdraft, err, sizeof(err)) != EFS_OK) {
         /* sync: startup, before the reporter exists */
         fprintf(stderr, "--rebuild-kv refused: %s\n", err);

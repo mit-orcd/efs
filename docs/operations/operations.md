@@ -212,11 +212,17 @@ member's endpoint, is refused.
 ### A member whose metadata store is damaged
 
 Its log says so (`inconsistent rows` or an apply I/O error) and it then leads
-and answers no group. With the other two members up and their stores sound,
+and answers no group. Rebuild one member at a time, only while the others serve:
 stop it and run `efsd --rebuild-kv STORAGE` (add `--meta-storage PATH` if you
 start it with one), then start it as before. Identity, vote, log and data are
 kept; the old metadata engine stays in `mdraft/kv.damaged`, taking space on the
 same drive, until you remove it by hand.
+
+The command first asks the other members. It refuses, changing nothing, unless
+in each group a majority of the voters, without this member, has a sound
+metadata store that has caught up with the group's leader; the message names the
+members that do not answer, have failed or have not caught up. So a second
+rebuild is refused until the first member has caught up.
 
 ### A member whose store is lost
 
