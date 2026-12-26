@@ -1501,7 +1501,7 @@ static int iter_load(struct kv_seg_iter *it)
             memcpy(it->blk, ra, r->len);
         }
     }
-    if (it->private_read) { /* a snapshot get must fail where the live get does: the same whole-block check */
+    { /* every reader of a block refuses what the point get refuses: a scan or merge would else skip rows */
         uint32_t *entries = NULL, count = 0;
         int rc = index_block(it->blk, r->len, &entries, &count);
         free(entries);
