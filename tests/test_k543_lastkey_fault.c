@@ -345,6 +345,18 @@ static void damage(const char *dir, int tail)
     for (o = off; o < off + len; n++)
         o += 9 + efs_load_le32(b + o + 1) + efs_load_le32(b + o + 5);
     o = off;
+    if (tail == 2) { /* a middle record swallows its neighbour exactly, so the walk goes on; a later record is damaged */
+        for (uint32_t i = 0; i < n / 2; i++)
+            o += 9 + efs_load_le32(b + o + 1) + efs_load_le32(b + o + 5);
+        uint32_t here = 9 + efs_load_le32(b + o + 1) + efs_load_le32(b + o + 5);
+        uint32_t next = 9 + efs_load_le32(b + o + here + 1) + efs_load_le32(b + o + here + 5);
+        uint32_t far = o + here + next;
+        far += 9 + efs_load_le32(b + far + 1) + efs_load_le32(b + far + 5);
+        uint32_t vl = efs_load_le32(b + o + 5) + next;
+        uint8_t le[4] = {(uint8_t)vl, (uint8_t)(vl >> 8), (uint8_t)(vl >> 16), (uint8_t)(vl >> 24)}, op = 0x7f;
+        assert(pwrite(fd, le, 4, o + 5) == 4 && pwrite(fd, &op, 1, far) == 1 && close(fd) == 0);
+        return;
+    }
     if (tail) { /* the last record but one swallows the last but 4 bytes: every length up to there is in bounds */
         for (uint32_t i = 0; i < n - 2; i++)
             o += 9 + efs_load_le32(b + o + 1) + efs_load_le32(b + o + 5);
@@ -572,6 +584,7 @@ static int short_arm(const char *root, const char *name, int tail)
 {
     char dir[EFS_TEST_PATH + 64];
     uint8_t k[EFS_KV_KEY_MAX], v[VAL], got[VAL];
+    static uint8_t wide[1u << 16];
     uint32_t kl = 0, seen = 0;
     size_t n = sizeof(got);
 
@@ -594,23 +607,24 @@ static int short_arm(const char *root, const char *name, int tail)
     uint32_t snapped = 0;
     assert(efs_kv_lsm_snapshot_pin(kv, 1u << 20, &snap) == EFS_OK);
     int sscan = efs_kv_lsm_snapshot_scan(snap, (const uint8_t *)"", 0, NULL, 0, count_cb, &snapped);
-    /* the point get through a snapshot must fail where the live get does, also for the entry that swallows its neighbour */
-    int sget = EFS_ERR_PROTO;
-    for (uint32_t i = ROWS - 2; i < ROWS; i++) {
-        uint32_t m = sizeof(got);
+    /* a key the live get refuses must not be answered through a snapshot's point get */
+    int sget = 0;
+    for (uint32_t i = 0; i < ROWS; i++) {
+        uint32_t m = sizeof(wide);
+        size_t ln = sizeof(wide);
         row(i, k, &kl, v, 'o');
-        int g = efs_kv_lsm_snapshot_get(snap, k, kl, got, &m);
-        if (g == EFS_OK || g == EFS_ERR_NOT_FOUND) {
-            printf("K543-lastkey %-26s snapshot get of row %u rc %d, %u bytes (%u written)\n", name, i, g, g ? 0 : m, VAL);
-            sget = g;
-        }
+        int live = efs_kv_get(kv, k, kl, wide, &ln);
+        int g = efs_kv_lsm_snapshot_get(snap, k, kl, wide, &m);
+        if (live != EFS_OK && live != EFS_ERR_NOT_FOUND && (g == EFS_OK || g == EFS_ERR_NOT_FOUND) && !sget++)
+            printf("K543-lastkey %-26s row %u: live get rc %d, snapshot get rc %d, %u bytes (%u written)\n", name, i,
+                   live, g, g ? 0 : m, VAL);
     }
     efs_kv_lsm_snapshot_release(snap);
     printf("K543-lastkey %-26s snapshot scan rc %d after %u rows\n", name, sscan, snapped);
     row(0, k, &kl, v, 'n');
     assert(efs_kv_put(kv, k, kl, v, VAL) == EFS_OK && efs_kv_lsm_flush(kv) == EFS_OK);
     int merge = efs_kv_lsm_compact(kv);
-    int bad = get == EFS_OK || get == EFS_ERR_NOT_FOUND || scan == EFS_OK || sscan == EFS_OK || sget != EFS_ERR_PROTO || merge == EFS_OK;
+    int bad = get == EFS_OK || get == EFS_ERR_NOT_FOUND || scan == EFS_OK || sscan == EFS_OK || sget || merge == EFS_OK;
     printf("K543-lastkey %-26s get rc %d, scan rc %d after %u of %u rows, merge rc %d: %s\n", name, get, scan, seen,
            ROWS, merge, bad ? "FAIL" : "PASS");
     efs_kv_lsm_close(kv);
@@ -633,6 +647,7 @@ int main(void)
     failed |= parse_arm(root);
     failed |= short_arm(root, "D-short-get-scan-merge", 0);
     failed |= short_arm(root, "D-tail-get-scan-merge", 1);
+    failed |= short_arm(root, "D-swallow-get-scan-merge", 2);
     failed |= background_arm(root, "E1-ENOMEM-once", 1, 0);
     failed |= background_arm(root, "E2-ENOMEM-twice", 2, 0);
     failed |= background_arm(root, "E3-EIO", 0, 1);
