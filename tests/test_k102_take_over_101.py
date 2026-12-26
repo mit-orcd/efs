@@ -177,6 +177,32 @@ int main(int argc, char **argv)
         close(r->record_fd);
     }
 
+    /* A first start stopped part way: one root already new, one still 1.0.1's, same verifier, both clean. */
+    {
+        char two[1100], first[1100];
+        snprintf(two, sizeof(two), "%s/b", dir);
+        snprintf(first, sizeof(first), "%s/%s", two, PUT_SYNC_RECORD);
+        assert(!mkdir(two, 0755));
+        struct put_sync_root w = {.boot = 8, .verifier = 101, .root_count = 2, .index = 0};
+        pthread_mutex_init(&w.rec_mu, NULL);
+        old_record(old, 1, 101);
+        efs_put_epoch_write(old + 48, 2);
+        efs_put_epoch_write(old + 192, efs_crc32(old, 192));
+        int fd = open(rec, O_RDWR | O_CREAT | O_TRUNC, 0644);
+        assert(fd >= 0);
+        w.record_fd = fd;
+        assert(put_sync_record_write(&w, 3, 1) == EFS_OK && !close(fd));
+        fd = open(first, O_WRONLY | O_CREAT, 0644);
+        assert(fd >= 0 && write(fd, old, 200) == 200 && !close(fd));
+        memset(s, 0, sizeof(*s));
+        s->storage_path_count = 2;
+        snprintf(s->storage_paths[0], EFS_MAX_PATH, "%s", dir);
+        snprintf(s->storage_paths[1], EFS_MAX_PATH, "%s", two);
+        epoch = 5;
+        CHECK(put_sync_reuse_epoch(s, &epoch) == EFS_OK && !epoch && !s->put_lost_finds && s->put_record_old);
+        assert(!unlink(first) && !rmdir(two));
+    }
+
     /* Killed at every write and rename of the first start, then of the restore after a refused one. */
     for (int restore = 0; restore < 2; restore++) {
         int cuts = 0;
