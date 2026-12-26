@@ -113,7 +113,7 @@ def run_cell(what, r, arm, profile):
              for n in re.findall(r'put stream peak: (\d+)', open(l, errors='replace').read())]
     res['stream_peak'] = max(peaks, default=None)
     res['walks'] = [tuple(map(int, m)) for l in (log, log[:-4] + '-b.log') if os.path.exists(l)
-                    for m in re.findall(r'(\d+) head walks of (\d+) entries', open(l, errors='replace').read())]
+                    for m in re.findall(r'(\d+) head walks of (\d+) entries in (\d+) ms', open(l, errors='replace').read())]
     res['stuck'] = bool(res['log_eio'] or res['client_exit'] or res['stream_full_lines'])
     res['t1'] = time.time()
     print('CELL ' + json.dumps(res), flush=True)
@@ -146,7 +146,7 @@ def verdict(rows):
         else:
             v = 'NOTRUN (a round is stuck)' if stuck['base'] or stuck['head'] else 'PASS' if ratio >= 0.97 else 'FAIL'
         print('PEAK %s: head highest live tickets of a stream, by round: %s' % (what, ' '.join(str(x['stream_peak']) for x in by['head'])))
-        print('WALKS %s: head walks/entries read, by round: %s' % (what, ' '.join('%d/%d' % (sum(w for w, _ in x['walks']), sum(e for _, e in x['walks'])) for x in by['head'])))
+        print('WALKS %s: head walks/entries read/ms in them, by round: %s' % (what, ' '.join('%d/%d/%d' % tuple(sum(c) for c in zip((0, 0, 0), *x['walks'])) for x in by['head'])))
         print('VERDICT %s %s: stuck base %d head %d of %d; median base %.1f head %.1f %s (ratio %.3f); by round %s' % (
             what, v, stuck['base'], stuck['head'], len(by['head']), med['base'], med['head'], by['head'][0]['unit'], ratio,
             ' '.join('%.0f/%.0f' % (p['rate'], q['rate']) for p, q in zip(by['base'], by['head']))))
