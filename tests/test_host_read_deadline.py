@@ -412,7 +412,7 @@ int main(void)
   * identity; no other request at any length. */
  const uint8_t reads[]={EFS_MSG_INODE_GETATTR,EFS_MSG_INODE_LOOKUP,EFS_MSG_INODE_LOOKUP_PATH,EFS_MSG_INODE_READLINK,
   EFS_MSG_INODE_READDIR,EFS_MSG_INODE_GETCHUNKS,EFS_MSG_INODE_APPEND_HOLDERS,
-  EFS_MSG_INODE_ROWS_READ};
+  EFS_MSG_INODE_ROWS_READ,EFS_MSG_PACK_OBJECT_READ};
  for(unsigned type=0;type<256;type++) {
   int read=0;for(unsigned i=0;i<sizeof(reads);i++)read|=reads[i]==type;
   for(uint32_t n=0;n<5000;n++) {

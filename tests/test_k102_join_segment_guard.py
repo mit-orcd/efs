@@ -8,13 +8,18 @@ PASS: each is answered within BOUND_S. Member 2's answer already proves the abse
 At b626d8c634 put1 waits out the 30 s receive timeout of its pooled connection to member 3 holding X's guard
 exclusively. put Y, on another segment, pays only the ~2 s of a new dial; put2 X and delete X cannot pass X's guard
 until put1 lets go, and delete Z waits behind delete X (accept takes the guard with the reclaim journal's mutex held).
-d051859e2379 answers from member 1's store. No mount. NOTRUN states exit 2.
+d051859e2379 answers from member 1's store. A delete asks every voter before it may delete on absence: its ask of
+member 3 must be cut at member 3's first failed probe, not sit out the 30 s receive timeout (K546). Green counts
+only if member 1 logged that cut, which shows the ask was on a connection to the stopped member. The cut is inside
+BOUND_S, so time alone does not show a PUT that waited for member 3: only the two deletes may ask it, so member 1 may
+log at most two cuts. Both deletes are accepted on member 2's and its own absence. No mount. NOTRUN states exit 2; the cut not reached exits 77.
 """
 import signal, struct, subprocess, sys, threading, time
 import k102_cluster as h
 from k102_cluster import ask, GCSEG, GEOMETRY, PUT, PUT_REPLY
 
 BOUND_S = 5.0
+PACK_OBJECT_READ = 173
 t = h.Three('k102b')
 try:
     h.k.place_leaders(t.c, 1)
@@ -29,6 +34,7 @@ try:
 
     X, Y, Z = 0x102001, 0x102002, 0x102003
     done, t0 = {}, [0.0]
+    cut = f'forward-cut rpc={PACK_OBJECT_READ} to=2 why=miss'   # to= is member 3's raft id
 
     def run(name, after, msg):
         time.sleep(after)   # the order of arrival is what the case is about
@@ -38,8 +44,12 @@ try:
 
     calls = [('put1 X', 0, put(X)), ('put2 X', 1, put(X)), ('put Y', 1, put(Y)),
              ('delete X', 1, delete(X)), ('delete Z', 2, delete(Z))]
-    # leave member 1 exactly one pooled connection to member 3: put1 gets it, later asks dial and give up in ~2 s
-    ask(port, *put(0x103000))
+    # leave member 1 several idle pooled connections to member 3: a delete asks every voter, and these overlap
+    warm = [threading.Thread(target=ask, args=(port, *delete(0x103000 + i))) for i in range(8)]
+    for th in warm:
+        th.start()
+    for th in warm:
+        th.join()
     t.c.procs[3].send_signal(signal.SIGSTOP)
     try:
         t0[0] = time.monotonic()
@@ -60,6 +70,14 @@ try:
         print('NOTRUN: member 1 did not answer PUT_SEGMENT with its reply')
         sys.exit(2)
     late = [n for n, _, _ in calls if n not in done or done[n][1] > BOUND_S * h.k.SLOW]
+    cuts = t.c.log(1).count(cut)
+    refused = [n for n in ('delete X', 'delete Z') if n in done and done[n][3] != '010000000000000000000000']
+    if cuts > 2 or refused:
+        print(f'FAIL {cuts} asks of member 3 cut (two deletes, at most 2); not accepted: {refused} test_k102_join_segment_guard')
+        sys.exit(1)
+    if not late and not cuts:
+        print(f'NOTRUN: member 1 never logged "{cut}": no delete asked member 3 on a pooled connection')
+        sys.exit(77)
     print('PASS' if not late else f'FAIL later than {BOUND_S:.0f} s: {late}', 'test_k102_join_segment_guard')
     sys.exit(1 if late else 0)
 finally:

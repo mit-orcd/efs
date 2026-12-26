@@ -7774,13 +7774,15 @@ static int host_propose_wait(struct efs_raft_host *h, uint8_t group,
  * once and answer the stored verdict, since the apply reads the receipt first (tests/test_u4_hold_receipt.py,
  * test_u4_flock_receipt.py). A change is told to carry that identity by its length (host_fwd_*). Each type
  * listed has one sender, which tries the next member after a failed exchange. Every other request keeps the
- * full wait. */
+ * full wait.
+ * PACK_OBJECT_READ (K546): the served side only reads, so asking twice is harmless. A delete asks every voter and
+ * must not sit out the receive timeout on a silent one; a voter that did not answer is not counted as absent. */
 static int host_inode_resendable(uint8_t req_type, uint32_t reqlen)
 {
     switch (req_type) {
     case EFS_MSG_INODE_GETATTR: case EFS_MSG_INODE_LOOKUP: case EFS_MSG_INODE_LOOKUP_PATH:
     case EFS_MSG_INODE_READLINK: case EFS_MSG_INODE_READDIR: case EFS_MSG_INODE_GETCHUNKS:
-    case EFS_MSG_INODE_APPEND_HOLDERS: case EFS_MSG_INODE_ROWS_READ:
+    case EFS_MSG_INODE_APPEND_HOLDERS: case EFS_MSG_INODE_ROWS_READ: case EFS_MSG_PACK_OBJECT_READ:
         return 1;
     case EFS_MSG_INODE_HOLD: return reqlen == sizeof(struct efs_msg_inode_hold) + EFS_OPID_WIRE_LEN;
     /* the nonblocking lock; the longer, retained form is not covered */
