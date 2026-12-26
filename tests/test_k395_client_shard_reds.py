@@ -114,7 +114,10 @@ int main(void) {
     check(rc == EFS_OK && sends_to(2) == 1, "SG2 a send failure to the cached leader is not retried there: the read moves on and completes");
     /* P1: no cached leader: the member that last gave a terminal answer is picked first, unless it is the skipped one */
     efs_node_id_t nid = 0;
-    reset(); cached_leader = 0; rpc_note_ok(efs_raft_shard_group(1), 3);
+    reset(); cached_leader = 0; g_last_ok[0] = 0;
+    reply_script(1, EFS_INODE_RPC_NOT_PRIMARY, 3);
+    reply_script(3, EFS_INODE_RPC_OK, 0);
+    check(call_shard(EFS_MSG_INODE_LOOKUP, req, sizeof req) == EFS_OK, "P1 setup: member 3 answers the lookup");
     check(raft_voter_conn_skip(1, &nid, 0) && nid == 3, "P1 last-OK pick: member 3 answered last and is picked first");
     check(raft_voter_conn_skip(1, &nid, 3) && nid != 3, "P1b last-OK pick: not when it is the skipped member");
     /* V1: raft_voter_conn_avoid, the K372 abandon's picker: `dead` (bit n-1 = node n) is not picked while an untried

@@ -20,7 +20,8 @@ typedef uint64_t fuse_ino_t;
 struct fuse_file_info {uint64_t fh;};
 struct fuse_ctx {uid_t uid;gid_t gid;};
 /* K510: a truncate sets no end of its own. The bound is the caller's deadline or the request's end (efs_client_rpc_past_deadline);
- * a spent bound ends the call, and a refusal (BUSY) under a spent bound is EIO. The K335 "BUSY moves the end to the common
+ * a spent bound ends the call, and a refusal (BUSY) reaches
+ * the caller as EIO (the reply maps it, K541). The K335 "BUSY moves the end to the common
  * 30 s budget" of truncate is no longer in the code: the harness asserts the deadline is never set here. */
 static uint64_t deadline,now=1000,seen;
 static int flush_rc,stat_rc,truncate_rc,flushes,truncates,access_rc;
@@ -61,7 +62,7 @@ int main(void) {
  assert(efs_fuse_truncate_ino(1,0,&fi)==-EAGAIN);
  assert(flushes==before&&truncates==tbefore&&deadline==1000);
  deadline=0;
- /* expired refusal: BUSY under a spent bound is EIO; under a live bound it stays BUSY */
+ /* refused cut: the truncate returns BUSY, under a spent bound or a live one; truncate() is answered EIO */
  truncate_rc=EFS_ERR_BUSY;expire_on_cut=1;deadline=0;
  assert(efs_fuse_truncate_ino(1,0,&fi)==-EIO);
  expire_on_cut=0;deadline=0;
