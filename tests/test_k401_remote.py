@@ -125,7 +125,7 @@ try:
     b = k.Mount(c, 1, 'b', env=env)
     missed = []
     for case in os.environ.get('K401T_CASES', 'overwrite truncate held').split():
-        for shape in SHAPES:
+        for shape in os.environ.get('K401T_SHAPES', 'seq stride').split():
             hits = [one_round(case, shape, i, a, b) for i in range(ROUNDS)]
             ran = sum(1 for n in hits if n)
             if ran < ROUNDS:
