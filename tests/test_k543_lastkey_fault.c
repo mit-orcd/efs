@@ -286,6 +286,35 @@ static int flush_read_arm(const char *root)
     return !ok;
 }
 
+/* The merge's range step cannot read a level 0 file's last key: a failed store, as for any input it cannot read. */
+static int range_read_arm(const char *root)
+{
+    char dir[EFS_TEST_PATH + 64];
+    uint8_t k[EFS_KV_KEY_MAX], v[VAL];
+    uint32_t kl = 0;
+
+    snprintf(dir, sizeof(dir), "%s/R-level0-last-key-EIO", root);
+    struct efs_kv *kv = efs_kv_lsm_open(dir, &cfg);
+    assert(kv);
+    for (uint32_t i = 0; i < ROWS; i++) {
+        row(i, k, &kl, v, 'o');
+        assert(efs_kv_put(kv, k, kl, v, VAL) == EFS_OK);
+    }
+    assert(efs_kv_lsm_flush(kv) == EFS_OK);
+    efs_kv_lsm_close(kv);
+    failed_reads = 0;
+    fail_read = 1;
+    kv = efs_kv_lsm_open(dir, &cfg);
+    assert(kv);
+    int rc = efs_kv_lsm_compact(kv);
+    fail_read = 0;
+    int bad = efs_kv_lsm_store_bad(kv);
+    printf("K543-lastkey %-26s compaction rc %d, %u reads failed, store_bad %d\n", "R-level0-last-key-EIO", rc,
+           failed_reads, bad);
+    efs_kv_lsm_close(kv);
+    return !(failed_reads && rc != EFS_OK && bad);
+}
+
 /* The last block does not PARSE: bit 20 of the value length of its middle entry. The walk stops there and the
  * entry before becomes the last key, with no error. Rows of the first blocks are then deleted or rewritten: the
  * compaction must not answer success with a deleted row back or an old value. */
@@ -565,12 +594,23 @@ static int short_arm(const char *root, const char *name, int tail)
     uint32_t snapped = 0;
     assert(efs_kv_lsm_snapshot_pin(kv, 1u << 20, &snap) == EFS_OK);
     int sscan = efs_kv_lsm_snapshot_scan(snap, (const uint8_t *)"", 0, NULL, 0, count_cb, &snapped);
+    /* the point get through a snapshot must fail where the live get does, also for the entry that swallows its neighbour */
+    int sget = EFS_ERR_PROTO;
+    for (uint32_t i = ROWS - 2; i < ROWS; i++) {
+        uint32_t m = sizeof(got);
+        row(i, k, &kl, v, 'o');
+        int g = efs_kv_lsm_snapshot_get(snap, k, kl, got, &m);
+        if (g == EFS_OK || g == EFS_ERR_NOT_FOUND) {
+            printf("K543-lastkey %-26s snapshot get of row %u rc %d, %u bytes (%u written)\n", name, i, g, g ? 0 : m, VAL);
+            sget = g;
+        }
+    }
     efs_kv_lsm_snapshot_release(snap);
     printf("K543-lastkey %-26s snapshot scan rc %d after %u rows\n", name, sscan, snapped);
     row(0, k, &kl, v, 'n');
     assert(efs_kv_put(kv, k, kl, v, VAL) == EFS_OK && efs_kv_lsm_flush(kv) == EFS_OK);
     int merge = efs_kv_lsm_compact(kv);
-    int bad = get == EFS_OK || get == EFS_ERR_NOT_FOUND || scan == EFS_OK || sscan == EFS_OK || merge == EFS_OK;
+    int bad = get == EFS_OK || get == EFS_ERR_NOT_FOUND || scan == EFS_OK || sscan == EFS_OK || sget != EFS_ERR_PROTO || merge == EFS_OK;
     printf("K543-lastkey %-26s get rc %d, scan rc %d after %u of %u rows, merge rc %d: %s\n", name, get, scan, seen,
            ROWS, merge, bad ? "FAIL" : "PASS");
     efs_kv_lsm_close(kv);
@@ -599,6 +639,7 @@ int main(void)
     failed |= full_arm(root);
     failed |= merge_read_arm(root);
     failed |= flush_read_arm(root);
+    failed |= range_read_arm(root);
     failed |= write_arm(root, "W-EIO", EIO, 1);
     failed |= write_arm(root, "W-EROFS", EROFS, 1);
     failed |= write_arm(root, "W-ENOSPC", ENOSPC, 0);
