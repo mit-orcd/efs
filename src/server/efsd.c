@@ -1505,15 +1505,15 @@ static int rebuild_sources(const struct member_store *ms, struct efs_msg_raft_st
 /* K548: the rebuilt member copies its metadata from the others. With fewer than a majority of them sound, emptying
  * one more engine can leave nobody to copy from, so it is refused before anything is renamed. A rebuild that was
  * begun is finished without asking. */
-static int rebuild_allowed(const char *mdraft, char *why, size_t len)
+static int rebuild_allowed(const char *store, char *why, size_t len)
 {
     char path[EFS_MAX_PATH + 32], err[256];
     static uint8_t buf[EFS_IDENTITY_FILE_LEN + 1];
     static struct member_store ms;
 
-    if (efs_kv_rebuild_pending(mdraft) != 0)
+    if (efs_kv_rebuild_pending(store) != 0)
         return 1; /* begun, or the store cannot be looked into: efs_kv_rebuild says which */
-    snprintf(path, sizeof(path), "%s/identity.bin", mdraft);
+    snprintf(path, sizeof(path), "%s/identity.bin", store);
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0)
         return 1; /* no identity: efs_kv_rebuild refuses it */
