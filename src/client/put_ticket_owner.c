@@ -241,6 +241,32 @@ __thread const struct efs_chunk_rec *efs_replay_source;
 
 /* Build the immutable ticket and append it in sequence order. The sequence
  * is allocated under the ledger lock, so the ledger stays sorted. */
+/* K531: the last places of a stream are a flush's (one per PUT pool thread). From the mark on, an upload that can stay
+ * dirty is refused and a stored full image is recorded although a newer take passed it. */
+#define PUT_FLUSH_PLACES ((uint32_t)EFS_WRITE_PIPELINE)
+#define PUT_STREAM_MARK (EFS_PUT_TICKET_MAX - PUT_FLUSH_PLACES)
+__thread int efs_put_background;
+
+/* 1 while the chunk's ticket stream has PUT_STREAM_MARK tickets or more in this ledger. Under g_ledger.mu. */
+static int stream_at_mark(uint32_t shard)
+{
+    uint32_t live = 0;
+    /* shortcut: walks the ledger once per call while it holds that many; keep a count per stream if a rate run
+     * shows it. */
+    if (g_ledger.n >= PUT_STREAM_MARK)
+        for (uint32_t i = g_ledger.head; i < g_ledger.end; i++)
+            live += !g_ledger.e[i].gone && ticket_shard(&g_ledger.e[i].ticket) == shard;
+    return live >= PUT_STREAM_MARK;
+}
+
+int efs_client_put_stream_crowded(efs_ino_t ino, uint32_t ci)
+{
+    pthread_mutex_lock(&g_ledger.mu);
+    int at = stream_at_mark(efs_kv_lane_shard(ino, ci % EFS_META_LANES));
+    pthread_mutex_unlock(&g_ledger.mu);
+    return at;
+}
+
 static int ledger_add(efs_ino_t ino, uint32_t ci, uint64_t gen,
                       const efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
                       const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE],
@@ -284,6 +310,12 @@ static int ledger_add(efs_ino_t ino, uint32_t ci, uint64_t gen,
             pthread_mutex_unlock(&g_ledger.mu);
             return waited;
         }
+    }
+    /* Under the insert's own lock, so uploads under way cannot pass the mark together. At once, not waiting: a
+     * waiting background upload would hold a pool thread a flush needs. */
+    if (efs_put_background && stream_at_mark(efs_kv_lane_shard(ino, ci % EFS_META_LANES))) {
+        pthread_mutex_unlock(&g_ledger.mu);
+        return EFS_ERR_BUSY;
     }
     int rc = ledger_make_slot();
     if (rc == EFS_OK) rc = efs_client_put_id(&p.put_id);

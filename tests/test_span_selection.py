@@ -15,6 +15,7 @@ source = r'''
 #include <string.h>
 static struct efs_chunk_entry map;
 static uint64_t own;
+int efs_client_put_stream_crowded(efs_ino_t i,uint32_t c){(void)i;(void)c;return 0;} /* K531: a small stream */
 static int export_chunk_copy(efs_ino_t ino, uint32_t ci, struct efs_chunk_entry *out) {
     (void)ino; (void)ci; *out = map; return EFS_OK;
 }

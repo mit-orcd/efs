@@ -534,6 +534,9 @@ int efs_client_put_admit(efs_ino_t ino, uint32_t ci,
                          uint32_t frag_len, uint32_t delta_off, uint32_t delta_len,
                          struct efs_put_ticket *out);
 void efs_client_put_release(uint64_t seq, int landed);
+int efs_client_put_stream_crowded(efs_ino_t ino, uint32_t ci);
+/* K531: set round an upload whose failure leaves the chunk dirty for a flush: it keeps off the flush's places. */
+extern __thread int efs_put_background;
 /* K32: admissions group-commit per Raft group (one ADMIT_BATCH entry for
  * every ticket queued while the previous one is in flight). A cohort is a
  * set of concurrently running PUT jobs (one put_pool_run): the thread that

@@ -7498,8 +7498,10 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
                 obs_seq = 0;
             }
         }
-        /* K171 rule B: a close()'s own copy is not overtaken by a later take, or a rewriter keeps every one out. */
-        int owned = put_win_is_owned(ino, ci, snap_seq);
+        /* K171 rule B: a close()'s own copy is not overtaken by a later take, or a rewriter keeps every one out.
+         * K531: nor is a full image once its ticket stream is at the flush's places: with nothing recorded the stream
+         * stays behind the last recorded one and admits nothing again. A span keeps today's rule. */
+        int owned = put_win_is_owned(ino, ci, snap_seq) || (!span && efs_client_put_stream_crowded(ino, ci));
         efs_client_lock_dir(ino);
         pthread_mutex_lock(&g_client.idx_mu);
         if (owned ? dcache_newest_stored(ino, ci) > snap_seq : dcache_snapshot_superseded(ino, ci, snap_seq)) {
@@ -9483,6 +9485,8 @@ static void span_of(efs_ino_t ino, uint32_t ci, uint64_t bg, const uint64_t *own
     uint32_t a = 0, n = 0;
     if (bg == EFS_CHUNK_BASE_UNCOND || !dcache_one_run(own, len, &a, &n) || n >= len)
         return;
+    if (efs_client_put_stream_crowded(ino, ci))
+        return; /* K531: a full image, which can be recorded; a span cannot */
     memset(&ce, 0, sizeof(ce));
     if (export_chunk_copy(ino, ci, &ce) == 0) {
         struct efs_chunk_rec mine = {0};
@@ -13566,6 +13570,8 @@ void efs_dcache_maybe_reclaim(void)
      * Allocation admission is the hard bound; this only helps throughput.
      * A few slots inline is backpressure, not the old full-table stall. */
     if (dirty > lim * 2) {
+        const int was = efs_put_background;
+        efs_put_background = 1; /* K531: no call asked for these bytes to be stored */
         for (int i = 0; i < 8; i++) {
             uint32_t s = __atomic_fetch_add(&g_reclaim.cursor, 1,
                                             __ATOMIC_RELAXED) &
@@ -13575,6 +13581,7 @@ void efs_dcache_maybe_reclaim(void)
                 lim * 2)
                 break;
         }
+        efs_put_background = was;
     }
 }
 
@@ -13889,12 +13896,15 @@ static int steal_and_put(struct chunk_put_job *job)
                                &have_obs);
     if (st <= 0)
         return st;
+    const int was = efs_put_background;
+    efs_put_background = 1; /* K531: a writeback or reclaim upload */
     snapshot.rc = dcache_put_now(job->ino, job->ci, copy,
                                   snapshot.flush_len, snapshot.flush_base_gen,
                                   snapshot.flush_seq, snapshot.flush_end,
                                   snapshot.flush_delta_off,
                                   snapshot.flush_delta_len,
                                   have_obs ? &snapshot.flush_obs : NULL);
+    efs_put_background = was;
     job->rc = dcache_flush_complete(&snapshot, &copy, snapshot.flush_len);
     return st;
 }

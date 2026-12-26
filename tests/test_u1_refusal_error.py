@@ -38,6 +38,7 @@ def block(name):
 
 code = dcache_own.CREDIT + r'''
 #include "client_internal.h"
+__thread int efs_put_background; /* K531: put_ticket_owner.c's */
 #include "efs/wb_recovery.h"
 #include "efs/put_ticket.h"
 #include <assert.h>

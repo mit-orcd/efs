@@ -1911,6 +1911,11 @@ k122-retained-cleanup-check: efsd efs-fuse efs-mgmt tests/faults/efsd tests/faul
 	K122_RETAINED_CASE=free python3 tests/test_k122_retained.py
 
 test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memory
+	python3 tests/test_k531_superseded_puts.py
+	K531_SENT=1 python3 tests/test_k531_superseded_puts.py
+	K531_POOL=1 python3 tests/test_k531_superseded_puts.py
+	K531_POOL=1 K531_TWO=1 python3 tests/test_k531_superseded_puts.py
+	K531_POOL=1 K531_SENT=1 K531_TWO=1 python3 tests/test_k531_superseded_puts.py
 	./tests/test_k503_export_memory late
 	python3 tests/test_put_quota_reclaim.py
 	python3 tests/test_k176_full_store.py
