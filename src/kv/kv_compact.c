@@ -951,7 +951,6 @@ int kv_compact_locked(struct kv_lsm *l, int async)
         nl0 = calloc(nl0_cap ? nl0_cap : 1, sizeof(*nl0));
         nl1 = calloc(nl1_cap ? nl1_cap : 1, sizeof(*nl1));
         if (!nl0 || !nl1) {
-            free(nl0);
             rc = EFS_ERR_NOMEM;
             goto discard;
         }
