@@ -484,6 +484,21 @@ static int full_arm(const char *root)
     int bad = rc == EFS_OK || efs_kv_lsm_store_bad(kv);
     printf("K543-lastkey %-26s flush rc %d, store_bad %d\n", "F-no-room", rc, efs_kv_lsm_store_bad(kv));
     efs_kv_lsm_close(kv);
+    /* a full drive met by the log itself is not a bad store either */
+    snprintf(dir, sizeof(dir), "%s/full-log", root);
+    kv = efs_kv_lsm_open(dir, &cfg);
+    assert(kv);
+    small.rlim_cur = 1u << 20;
+    assert(!setrlimit(RLIMIT_FSIZE, &small));
+    int put = EFS_OK;
+    for (uint32_t i = 0; i < 100000 && put == EFS_OK; i++) {
+        row(i, k, &kl, v, 'o');
+        put = efs_kv_put(kv, k, kl, v, VAL);
+    }
+    assert(!setrlimit(RLIMIT_FSIZE, &was));
+    printf("K543-lastkey %-26s put rc %d, store_bad %d\n", "F-no-room-log", put, efs_kv_lsm_store_bad(kv));
+    bad |= put == EFS_OK || efs_kv_lsm_store_bad(kv);
+    efs_kv_lsm_close(kv);
     return bad;
 }
 

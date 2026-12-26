@@ -64,6 +64,7 @@ struct kv_wal {
     uint64_t synced;
     int syncing;
     int io_failed; /* A failed append/sync cannot be followed by a successful ACK. */
+    int bad; /* ... and the drive said EIO or EROFS, not a full drive (kv_note_bad) */
     /* Nested: apply of one Raft entry writes many WAL records then one
      * fsync (arch §8: amortize the persistence boundary). */
     int hold;
@@ -238,10 +239,16 @@ static int kv_wal_fsync_to_locked(struct kv_wal *w, uint64_t mine)
          * fdatasync retains both durability requirements. The older file goes
          * first: replay stops at a short older file. */
         rc = (old < 0 || fdatasync(old) == 0) && fdatasync(fd) == 0 ? EFS_OK : EFS_ERR_IO;
+        if (rc != EFS_OK)
+            kv_note_bad(&w->bad);
 #if EFS_FAULTS
         /* K545/K548 cells: this barrier fails while the named file exists. */
         const char *fail = getenv("EFS_FAULT_KV_WAL_FAIL_FILE");
-        if (fail && access(fail, F_OK) == 0) rc = EFS_ERR_IO;
+        if (fail && access(fail, F_OK) == 0) {
+            errno = EIO;
+            kv_note_bad(&w->bad);
+            rc = EFS_ERR_IO;
+        }
 #endif
         pthread_mutex_lock(&w->mu);
         w->syncing = 0;
@@ -280,6 +287,7 @@ int kv_wal_append(struct kv_wal *w, const struct efs_kv_item *items, uint32_t n,
     }
     rc = write_all(w->fd, w->rec, len, w->bytes);
     if (rc != EFS_OK) {
+        kv_note_bad(&w->bad);
         w->io_failed = 1;
         pthread_cond_broadcast(&w->cv);
         pthread_mutex_unlock(&w->mu);
@@ -408,6 +416,7 @@ int kv_wal_switch(struct kv_wal *w, uint64_t applied)
         wal_header(h, w->base + w->appended);
         rc = write_all(w->next_fd, h, WAL_HDR, 0);
         if (rc != EFS_OK) {
+            kv_note_bad(&w->bad);
             w->io_failed = 1;
             pthread_cond_broadcast(&w->cv);
         } else {
@@ -427,6 +436,11 @@ int kv_wal_switch(struct kv_wal *w, uint64_t applied)
 
 /* Remove every file older than the current one; call only when their records are in segments a durable
  * MANIFEST lists. Oldest first, each removal made durable, so the files left stay consecutive. */
+int kv_wal_bad(struct kv_wal *w)
+{
+    return w && __atomic_load_n(&w->bad, __ATOMIC_ACQUIRE);
+}
+
 int kv_wal_drop_old(struct kv_wal *w)
 {
     char path[KV_LSM_PATH_MAX + 32];
@@ -447,8 +461,10 @@ int kv_wal_drop_old(struct kv_wal *w)
     pthread_mutex_unlock(&w->mu);
     for (; rc == EFS_OK && no < end; no++) {
         wal_path(w->dir, no, path, sizeof(path));
-        if (unlink(path) != 0 || (w->sync_mode == EFS_KV_LSM_SYNC && kv_sync_dir(w->dir) != EFS_OK))
+        if (unlink(path) != 0 || (w->sync_mode == EFS_KV_LSM_SYNC && kv_sync_dir(w->dir) != EFS_OK)) {
+            kv_note_bad(&w->bad);
             rc = EFS_ERR_IO;
+        }
     }
     pthread_mutex_lock(&w->mu);
     if (rc == EFS_OK)

@@ -2248,7 +2248,8 @@ int efs_kv_lsm_store_bad(struct efs_kv *kv)
 {
     if (!kv || kv->ops != &lsm_ops || !kv->ctx)
         return 0;
-    return __atomic_load_n(&((struct kv_lsm *)kv->ctx)->store_bad, __ATOMIC_ACQUIRE);
+    struct kv_lsm *l = kv->ctx;
+    return __atomic_load_n(&l->store_bad, __ATOMIC_ACQUIRE) || kv_wal_bad(l->wal);
 }
 
 int efs_kv_lsm_sync_covered(struct efs_kv *kv,uint64_t prefix,int *covered)

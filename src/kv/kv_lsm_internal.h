@@ -123,6 +123,7 @@ int kv_wal_sync_covered(struct kv_wal *w,uint64_t prefix,int *covered);
 int kv_wal_prepare_next(struct kv_wal *w);
 int kv_wal_switch(struct kv_wal *w, uint64_t applied);
 int kv_wal_drop_old(struct kv_wal *w);
+int kv_wal_bad(struct kv_wal *w); /* a failed log write said the drive is bad, not full */
 
 /* --- engine (shared by kv_lsm.c and kv_compact.c) -------------------- */
 
