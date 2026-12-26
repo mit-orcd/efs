@@ -3265,15 +3265,25 @@ static void test_snapshot_refused(int refusal)
     app[follower].refuse_image=refusal;
     n.drop[follower]=0;
     n.snap_chunks=0;n.ae_requests[follower]=0;
-    /* an append takes time on the wire (a tenth of a tick): a heartbeat then meets a chunk not yet due again */
+    /* An append takes a tenth of a tick on the wire and an image chunk one tick: a heartbeat then meets a chunk not
+     * yet due again. */
     n.late_on=1;n.late_to=follower;
     for(int i=0;i<1000;i++) {
+        struct efs_raft_msg *chunk[64];
+        int chunks=0,left=0;
+        for(int m=0;m<n.ndeferred;m++) /* chunks sent before this tick */
+            if(n.deferred[m]->type==EFS_RAFT_MSG_SNAP_REQ) chunk[chunks++]=n.deferred[m];
+            else n.deferred[left++]=n.deferred[m];
+        n.ndeferred=left;
         (void)efs_raft_tick(n.r[leader]);
+        for(int m=0;m<chunks;m++){(void)efs_raft_recv(n.r[follower],chunk[m]);msg_free_deep(chunk[m]);}
         for(int round=0;round<10;round++) {
             struct efs_raft_msg *now[64];
-            int cnt=n.ndeferred;
-            memcpy(now,n.deferred,sizeof(now[0])*(size_t)cnt);
-            n.ndeferred=0;
+            int cnt=0; left=0;
+            for(int m=0;m<n.ndeferred;m++)
+                if(n.deferred[m]->type==EFS_RAFT_MSG_SNAP_REQ) n.deferred[left++]=n.deferred[m];
+                else now[cnt++]=n.deferred[m];
+            n.ndeferred=left;
             for(int m=0;m<cnt;m++){(void)efs_raft_recv(n.r[follower],now[m]);msg_free_deep(now[m]);}
         }
     }
