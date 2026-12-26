@@ -1,8 +1,14 @@
 # The final 1.0.1 gate run (Dec 25, 2026)
 
-**Verdict: none yet.** Draft written while parts were still running (first head as of Dec 25, 04:56 EST; the
-second head, [H2](#h2-the-second-head-83754554ee21ec0f123dc0cd7e8381bc00bdc63f), as of 19:40 EST, where parts are still
-open). At the first head one part has failed: part 1 on fstor007. The first release head is `8bf5a1cf3fb3d401c8490465d66623904e9bb9c9`; every `RESULT` here is of a release
+**Verdict: Passed at H2.** Every part of the plan passed at `83754554ee21` (10b and 10c are out by D210). Part 1 ran
+on two hosts. One red, `p1b/180126`, was an environment red before any test; 1b was repeated once, whole, and passed.
+Known and allowed inside passing parts: K388 (part 1, both hosts), the K122 reading (fcstor004),
+`tsan_tsd_destructor` NOTRUN (3), `k501-mounted` NOTRUN (7c); every NOTRUN of part 1 is covered by 1b, 1c, 7d or the
+other host, and `test_cluster_stop` by a run on the Mac. No source and no gate script changed during the run.
+
+H2 is the second release head, [`83754554ee21`](#h2-the-second-head-83754554ee21ec0f123dc0cd7e8381bc00bdc63f). The
+sections before it are the run at the first head, `8bf5a1cf3fb3d401c8490465d66623904e9bb9c9`, kept as history: there
+part 1 on fstor007 failed. Every `RESULT` on this page is of a release
 run (`GATE_RELEASE`). Lines, hosts and holds: [the plan](gate101-final-run-plan-20261224.md).
 
 Times are EST, from the first line of the run's `log.txt` (start) and the modification time of its `result.txt` (end).
@@ -10,7 +16,7 @@ Run directories are `~/orcd/scratch/efs/gate101/<head, 12 characters>/<run id>`;
 efs4. One row per run: a later run of a part is a new row.
 "none" means no `SKIP` or `NOTRUN` line that was found in the run's `log.txt`.
 
-## Parts
+## Parts at 8bf5a1cf3fb3 (history)
 
 | Part | Head | Host | Start | End | Run id | Result | Count | NOTRUN, SKIP, FAIL |
 |---|---|---|---|---|---|---|---|---|
@@ -168,8 +174,8 @@ and that no script has its first run here: the new K566 cell and the export test
 | 6d | `83754554ee21` | node9900 | 19:50 | 19:51 | `p6d/195007` | passed | K109 4 of 4, 2 of 2, 2 of 2, 1 of 1 |
 | 6e | `83754554ee21` | node9900 | 19:52 | 19:57 | `p6e/195226` | passed | K111: arm 3 60 reached of 60 run, arm 5 60 reached of 63 run, 0 failures |
 | 8 | `83754554ee21` | fcstor006; servers fcstor008, 009, 011 | 20:05 | 20:22 | `p8/g101p8-83754554-200541` | passed | 11 of 11 steps, TCP; the three 1.0 sums OK; 20,302 entries, 0 read errors, no difference |
-| 8b | `83754554ee21` | | | | | NOT RUN | no line received yet from the tech lead |
-| 9 | `83754554ee21` | | | | | NOT RUN | no line received yet from the tech lead |
+| 8b | `83754554ee21` | fcstor006; servers fcstor008, 009, 011 | 20:23 | 20:30 | `p9/g101p9-83754554-202330` | passed | 5 of 5 steps, TCP; `kill -9` of three 1.0 servers and the mount, taken over by H2: 20,051 old entries equal, 17,317 operations whose `fsync()` returned 0, 9,333 names checked, 0 wrong; 5 files failed `stat()` before the fence of the old session, none after |
+| 9 | `83754554ee21` | fcstor006; servers fcstor008, 009, 011 | 20:32 | 20:38 | `p9/k475-20261225-203228` | passed | 9 of 9 arms, RDMA `mlx5_2` on all four; first naming after 3.0 s; 391 files `fsync()`ed under the hold, 0 errors |
 | 10a | `83754554ee21` | fcstor005 | 18:27 | 19:01 | `p10a/182750` | passed | 41 of 41 items |
 | 1b | `83754554ee21` | fstor007 | 18:03 | 18:36 | `p1b/180334` | passed | the rerun; TOTAL 55 PASS=55 FAIL=0 NOTRUN=0 |
 
@@ -194,7 +200,8 @@ The 119 old source copies were deleted (119 of 119, rc 0; the yes typed by Mike)
 node9901; 20,000 new files were created and removed on fcstor009 without a refusal. Entries in `~/orcd/scratch/efs`:
 1,888 before the deletion, 1,769 after (the tech lead's figures). The runs of the quota stop (p1/105844, p1/105846,
 p2/105844, p7a/110052, p7b/110100; p4/110110 and p5/110103 never started) are environment reds and do not count.
-I probed again before each of my parts and searched each of my finished run directories for `Storage quota`,
+A probe was made again before each of parts 7a, 7b, 7c, 7f and 7d, and each of their finished run directories was
+searched for `Storage quota`,
 `Disk quota exceeded` and `EDQUOT`: no log, output or result holds one (the source copies inside hold the words in docs
 and tests).
 
@@ -239,7 +246,7 @@ and `efs-fuse` 989524 (180324); `efsd` 990768 990894 990895 and `efs-fuse` 99262
 are **not parts of this gate**: the first is K384's cell under D150 (ruled Dec 18), the second an outdated test, repaired
 after the cut.
 
-### My parts at H2: probes and the tree check
+### Parts 7a, 7b, 7c, 7f, 7d at H2: probes and the tree check
 
 A probe was made and was ok before each: 7a and 7b 17:35:26 and 17:35:28, 7c 17:40:49, 7f 18:56:52, 7d 19:01:47. In the
 five run directories every file holding one of the three quota strings is a copy of a repository file that holds it at
@@ -258,5 +265,4 @@ TREE-MISMATCH /home/erbmi1/orcd/scratch/efs/pairload/t-047beaae139948ba72bb2c132
 P99 `open()` of the five K465 pairs (`p7f/185703`, `k465-pairs.out`): median 0.058 s at H2 (0.062, 0.045, 0.042, 0.058,
 0.080) and 0.055 s for 1.0 (0.088, 0.055, 0.050, 0.059, 0.045); the ranges overlap.
 
-8b and 9 are marked NOT RUN until their lines arrive. No H2 verdict is stated here. The lines of 6b to 6e and 8 are as the
-tech lead read them; end times from the runs' `result.txt`.
+The lines of 6b to 6e, 8, 8b and 9 are as the tech lead read them.
