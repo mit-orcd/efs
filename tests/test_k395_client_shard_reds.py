@@ -39,7 +39,7 @@ EXTRA = r'''#include "efs/metrics.h"
 static efs_node_id_t cached_leader = 2;
 static int g_read_routes;
 static efs_node_id_t rpc_leader_of(uint8_t g) { (void)g; return cached_leader; }
-static void rpc_forget_leader(uint8_t g, efs_node_id_t n, uint32_t p) { (void)g; (void)n; (void)p; }
+static void rpc_forget_leader(uint8_t g, efs_node_id_t n, uint32_t p) { (void)g; (void)p; if (cached_leader == n) cached_leader = 0; }
 static void rpc_learn_leader(void *r) { (void)r; }
 static void rpc_busy_answered(uint8_t t, void *r) { (void)t; (void)r; }
 static void efs_client_node_note_ok(efs_node_id_t n) { (void)n; }
@@ -106,6 +106,14 @@ int main(void) {
     reply_script(3, EFS_INODE_RPC_BUSY, 0);
     rc = call_shard(EFS_MSG_INODE_LOOKUP, req, sizeof req);
     check(rc == EFS_OK && sends_to(2) >= 5, "SG1 K209-shaped: a coordinator BUSY x5 then OK completes the read at the coordinator after the others are tried");
+    /* S3: the cached leader 3 is BUSY for a while and 1 and 2 know no leader: skipped, then asked again, not BUSY. */
+    reset(); cached_leader = 3; g_last_ok[0] = 0;
+    for (int i = 0; i < 4; i++) queue_reply(3, EFS_INODE_RPC_BUSY, 0);
+    reply_script(3, EFS_INODE_RPC_OK, 0);
+    reply_script(1, EFS_INODE_RPC_NOT_PRIMARY, 0);
+    reply_script(2, EFS_INODE_RPC_NOT_PRIMARY, 0);
+    rc = call_shard(EFS_MSG_INODE_LOOKUP, req, sizeof req);
+    check(rc == EFS_OK, "S3 LOOKUP: a skipped BUSY leader is asked again once every other voter has refused with no hint");
     /* SG2: send to the cached leader fails; the read moves on to another group-0 voter and answers OK */
     reset(); cached_leader = 2;
     mem[2].fail_send = 1;

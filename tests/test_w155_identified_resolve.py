@@ -40,6 +40,9 @@ client = ''.join([
     fn('static int rpc_send_recv_shard('), fn('static int rpc_send_recv_dual_once(', 2),
     fn('static int rpc_send_recv_dual(', 2)])
 
+# K395's skip rule, from the source, with its per-call record.
+busy_skip = ('static uint32_t raft_group_voters(uint8_t g, int n) { (void)g; (void)n; return 7; }\n' +
+             s[s.index('struct rpc_busy_skip {'):s.index('\n}', s.index('void rpc_busy_skip_ends('))+3])
 code = r'''
 #include "efs/busy_pace.h"
 #include "efs/metrics.h"
@@ -66,7 +69,6 @@ static int rpc_past_deadline(void){return efs_client_rpc_past_deadline();}
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static __thread uint64_t rpc_tl_sent;static __thread __attribute__((unused)) uint32_t rpc_tl_answer_nid, rpc_tl_answer_status; /* K237 */static __thread unsigned rpc_tl_lost;
 static __thread __attribute__((unused)) int rpc_tl_busy_to_caller;
-static __thread __attribute__((unused)) struct { unsigned run; efs_node_id_t nid, skip; } rpc_busy_call;
 static void rpc_busy_answered(uint8_t t,const void *r){(void)t;(void)r;} /* K335: test_metadata_retry_budget has the real one */
 static __thread efs_node_id_t rpc_tl_avoid __attribute__((unused));
 static int rpc_send_recv_dual_once(uint8_t,const void*,uint32_t,uint8_t,void*,uint32_t,int);
@@ -80,6 +82,7 @@ static struct {unsigned node_count;} g_client={3};
 static struct efs_meta_read_routes g_read_routes={.mu=PTHREAD_MUTEX_INITIALIZER};
 static int up[4]={0,1,1,1};
 static int efs_client_node_is_down(efs_node_id_t n){return !up[n];}
+''' + busy_skip + r'''
 static struct efs_conn *efs_client_conn_get(efs_node_id_t n){return n<=3&&up[n]?&conns[n]:NULL;}
 static struct efs_conn *raft_voter_conn_skip(uint32_t sh,efs_node_id_t*n,efs_node_id_t skip){(void)sh;
  for(efs_node_id_t i=1;i<=3;i++){if(up[i]&&i!=skip){*n=i;conns[i].node=i;return &conns[i];}}

@@ -831,7 +831,25 @@ static efs_node_id_t rpc_leader_of(uint8_t group)
  * that last gave a terminal answer is picked first when the leader cache does not name one. 0 = none yet. */
 #define RPC_BUSY_MOVE_N 3
 /* chmod(), chown() and utimensat() resend as new sends (K410): for them the run and the skipped member are the call's. */
-static __thread __attribute__((unused)) struct { unsigned run; efs_node_id_t nid, skip; } rpc_busy_call;
+/* K395's skipped member, and the voters that have since answered NOT_PRIMARY with no hint or could not be reached. */
+struct rpc_busy_skip { efs_node_id_t nid; uint64_t refused; };
+static __thread __attribute__((unused)) struct { unsigned run; efs_node_id_t nid; struct rpc_busy_skip gone; } rpc_busy_call;
+/* Once every other voter has, the skipped member is the best left: it becomes the target (the skip forgot it as leader,
+ * so no pick would find it by itself). */
+static __attribute__((unused)) void rpc_busy_skip_ends(struct rpc_busy_skip *s, uint32_t voters, efs_node_id_t refuser,
+                                                       efs_node_id_t *target, efs_node_id_t *skip)
+{
+    if (!s->nid || !refuser || refuser > 64)
+        return;
+    s->refused |= 1ull << (refuser - 1);
+    for (efs_node_id_t id = 1; id <= 32 && id <= (efs_node_id_t)__atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE); id++)
+        if ((voters & (1u << (id - 1))) && id != s->nid && !(s->refused & (1ull << (id - 1))) &&
+            !efs_client_node_is_down(id))
+            return;
+    s->refused = 0;
+    *target = s->nid;
+    *skip = 0;
+}
 static efs_node_id_t g_last_ok[2];
 
 static void rpc_note_ok(uint8_t group, efs_node_id_t nid)
@@ -1343,7 +1361,8 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
             return ready;
     }
     efs_node_id_t target = 0; /* 0 = compute the owner from our view */
-    efs_node_id_t skip = rpc_tl_busy_to_caller ? rpc_busy_call.skip : 0; /* answered NOT_PRIMARY with no hint, or K395 */
+    struct rpc_busy_skip own_gone = {0}, *gone = rpc_tl_busy_to_caller ? &rpc_busy_call.gone : &own_gone;
+    efs_node_id_t skip = gone->nid; /* answered NOT_PRIMARY with no hint, or K395 */
     int prof = rpc_prof_enabled();
     int saw_busy = 0;
     int deadline_bounded = efs_client_rpc_bounded();
@@ -1443,6 +1462,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
                 (conn || efs_client_node_is_down(nid)))
                 failed_read_hints |= 1ull << (nid - 1);
             rpc_retry_peer(shard, nid, &target, &skip, conn != NULL);
+            rpc_busy_skip_ends(gone, raft_group_voters(efs_raft_shard_group(shard), (int)__atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE)), nid, &target, &skip);
             /* One dropped conn is not a failed create. Same 16-attempt
              * budget as BUSY; a hard NET only after it is used up
              * (dir_many_files EIO on a single recv failure). */
@@ -1495,6 +1515,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
             if (read_route && nid && nid <= 64)
                 failed_read_hints |= 1ull << (nid - 1);
             rpc_retry_peer(shard, nid, &target, &skip, 1);
+            rpc_busy_skip_ends(gone, raft_group_voters(efs_raft_shard_group(shard), (int)__atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE)), nid, &target, &skip);
             if (dead && nid && nid <= 64)
                 *dead |= 1ull << (nid - 1); /* K372: a silent voter is not tried again while an untried one remains */
             if (deadline_bounded || attempt + 1 < 16) {
@@ -1578,7 +1599,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
                     rpc_busy_call.nid = nid;
                     if (rpc_busy_call.run >= RPC_BUSY_MOVE_N) {
                         rpc_busy_call.run = 0;
-                        rpc_busy_call.skip = nid;
+                        rpc_busy_call.gone = (struct rpc_busy_skip){nid, 0};
                         rpc_forget_leader(efs_raft_shard_group(shard), nid, 0);
                     }
                 }
@@ -1594,6 +1615,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
                     busy_nid = 0;
                     target = 0;
                     skip = nid;
+                    *gone = (struct rpc_busy_skip){nid, 0};
                     rpc_forget_leader(efs_raft_shard_group(shard), nid, 0);
                 }
             } else {
@@ -1657,6 +1679,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
             /* The noted leader no longer is one: forget it so the
              * re-pick does not land here again. */
             rpc_forget_leader(efs_raft_shard_group(shard), nid, 0);
+            rpc_busy_skip_ends(gone, raft_group_voters(efs_raft_shard_group(shard), (int)__atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE)), nid, &target, &skip);
             fprintf(stderr, "inode-rpc: retry type=%u attempt=%d why=no-hint from=%u\n",
                     type, attempt, nid);
             if ((!deadline_bounded && attempt == 15) || rpc_writer_retry_pause((unsigned)attempt) != EFS_OK)
@@ -4760,6 +4783,7 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
     int saw_busy = 0;
     efs_node_id_t busy_nid = 0; /* K395: the member of the current hintless-BUSY run */
     unsigned busy_run = 0;
+    struct rpc_busy_skip gone = {0};
     int deadline_bounded = efs_client_rpc_bounded();
     struct efs_wait w __attribute__((cleanup(efs_wait_done)));
     efs_wait_begin(&w);
@@ -4811,7 +4835,11 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
                  * member, whose receipt answers a lost REPORT reply; a second
                  * in a row leaves it (K497: an unformed member closes every
                  * time). */
-                if (target || again) { target = 0; skip = nid; }
+                if (target || again) {
+                    target = 0; skip = nid;
+                    rpc_busy_skip_ends(&gone, raft_group_voters(EFS_RAFT_GROUP_SHARD, (int)__atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE)) &
+                                       raft_group_voters(EFS_RAFT_GROUP_SHARD2, (int)__atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE)), nid, &target, &skip);
+                }
                 if (rpc_writer_retry_pause((unsigned)attempt) != EFS_OK)
                     goto exhausted;
                 continue;
@@ -4854,7 +4882,11 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
                 int closed = !cut && !rpc_past_deadline() && waited + 50u < (unsigned long long)bound;
                 int again = closed && nid == lost;
                 lost = closed ? nid : 0;
-                if (target || again) { target = 0; skip = nid; }
+                if (target || again) {
+                    target = 0; skip = nid;
+                    rpc_busy_skip_ends(&gone, raft_group_voters(EFS_RAFT_GROUP_SHARD, (int)__atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE)) &
+                                       raft_group_voters(EFS_RAFT_GROUP_SHARD2, (int)__atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE)), nid, &target, &skip);
+                }
                 fprintf(stderr, "inode-rpc: retry type=%u attempt=%d why=recv rc=%d "
                         "req_len=%u recv_ms=%d wait_ms=%llu cut=%s nid=%u id=%s\n",
                         type, attempt, rc, req_len, bound, waited,
@@ -4909,6 +4941,7 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
                 busy_nid = 0;
                 target = 0;
                 skip = nid;
+                gone = (struct rpc_busy_skip){nid, 0};
             } else if (r->primary_id == 0 && type != EFS_MSG_REPORT_CHUNKS) {
                 target = 0; /* same member again until N */
             } else {
@@ -4955,6 +4988,8 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
             saw_busy = 1;
             target = 0;
             skip = nid; /* the re-pick must not land on the member that just refused */
+            rpc_busy_skip_ends(&gone, raft_group_voters(EFS_RAFT_GROUP_SHARD, (int)__atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE)) &
+                               raft_group_voters(EFS_RAFT_GROUP_SHARD2, (int)__atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE)), nid, &target, &skip);
             if ((!deadline_bounded && attempt == 15) || rpc_writer_retry_pause((unsigned)attempt) != EFS_OK)
                 goto exhausted;
             unsigned long long sleep_us = rpc_prof_now_us() - sleep_start;

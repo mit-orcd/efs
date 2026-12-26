@@ -57,7 +57,8 @@ static int hint_follow_unpaused;     /* a NOT_PRIMARY hint followed with no paus
 static int last_hint_np; static int pauses_at_reply;
 static int replies_to[8];
 static efs_node_id_t next_skipless;  /* unused */
-static uint32_t group_voters_of(uint8_t g) { return g == EFS_RAFT_GROUP_SHARD ? 0x7u : 0xEu; }
+static uint32_t g2_voters = 0xEu;
+static uint32_t group_voters_of(uint8_t g) { return g == EFS_RAFT_GROUP_SHARD ? 0x7u : g2_voters; }
 static uint32_t raft_group_voters(uint8_t g, int n) { (void)n; return group_voters_of(g); }
 static int efs_client_node_is_down(efs_node_id_t id) { (void)id; return 0; }
 static struct efs_conn *efs_client_conn_get(efs_node_id_t id) {
@@ -185,6 +186,16 @@ int main(void) {
     reply_script(3, EFS_INODE_RPC_OK, 0);
     rc = call(EFS_MSG_REPORT_CHUNKS, req, sizeof req);
     check(sends_to(2) >= 2, "G2 a REPORT whose send fails is resent (the same request again) rather than dropped");
+    /* G3: three dual voters. 1 names coordinator 3, which is BUSY for a while; after that 1 and 2 know no leader. Once
+     * both have refused, the skipped 3 is asked again and the call completes there, not stops BUSY. */
+    reset(); g2_voters = 0x7u; g_last_ok[0] = 0;
+    queue_reply(1, EFS_INODE_RPC_NOT_PRIMARY, 3);
+    reply_script(1, EFS_INODE_RPC_NOT_PRIMARY, 0);
+    reply_script(2, EFS_INODE_RPC_NOT_PRIMARY, 0);
+    for (int i = 0; i < 4; i++) queue_reply(3, EFS_INODE_RPC_BUSY, 0);
+    reply_script(3, EFS_INODE_RPC_OK, 0);
+    rc = call(EFS_MSG_REPORT_CHUNKS, req, sizeof req);
+    check(rc == EFS_OK, "G3 REPORT: a skipped BUSY member is asked again once every other voter has refused with no hint");
     printf("%s\n", fails ? "FAIL k395 client dual reds" : "PASS k395 client dual reds");
     return fails ? 1 : 0;
 }

@@ -87,7 +87,8 @@ static struct { uint64_t accept_at; unsigned ok_after, lose_first; int lost, mov
     /* K465, stat(): GETATTR answers BUSY until answer_at, then OK; from silent_at it gets no answer for a socket's 30 s,
      * cut at the thread deadline as network.c cuts it. two: the handler's work is two calls, the second BUSY for ever. */
     uint64_t answer_at, silent_at; int two;
-    int one_busy; /* K395: member 1 answers every SETATTR BUSY with no hint, another member accepts */ } w;
+    int one_busy; /* K395: member 1 answers every SETATTR BUSY with no hint, another member accepts */
+    int lead_busy; /* member 3 leads and is BUSY until accept_at; 1 and 2 answer NOT_PRIMARY with no hint */ } w;
 static unsigned sends, probes, packets_differ;
 static uint8_t last_type, first_packet[1024];
 static uint32_t first_len;
@@ -113,8 +114,10 @@ static struct { unsigned node_count; } g_client = { 3 };
 static struct efs_meta_read_routes g_read_routes = { .mu = PTHREAD_MUTEX_INITIALIZER };
 static int efs_client_node_is_down(efs_node_id_t n) { (void)n; return 0; }
 static struct efs_conn *efs_client_conn_get(efs_node_id_t n) { connection.node = n; return &connection; }
+static uint32_t raft_group_voters(uint8_t g, int n) { (void)g; (void)n; return 7; }
 static struct efs_conn *raft_voter_conn_skip(uint32_t s, efs_node_id_t *n, efs_node_id_t skip)
-{ (void)s; *n = skip == 1 ? 2 : 1; connection.node = *n; return &connection; }
+{ (void)s; *n = g_group_leader[0] && g_group_leader[0] != skip ? g_group_leader[0] : skip == 1 ? 2 : 1;
+  connection.node = *n; return &connection; }
 #define raft_voter_conn_avoid(sh, nid, skip, dead) raft_voter_conn_skip((sh), (nid), (skip))
 static unsigned pool_drops, cut_recv;
 static void efs_client_conn_drop(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; pool_drops++; }
@@ -163,6 +166,7 @@ int efs_conn_recv_msg(struct efs_conn *c, uint8_t *t, void **p, uint32_t *n)
     if (last_type == EFS_MSG_INODE_SETATTR) {
         int ok = (w.ok_after && sends > w.ok_after) || (w.accept_at && now >= w.accept_at) || (w.one_busy && c->node != 1);
         r->status = ok ? EFS_INODE_RPC_OK : EFS_INODE_RPC_BUSY;
+        if (w.lead_busy && c->node != 3) r->status = EFS_INODE_RPC_NOT_PRIMARY;
         *t = EFS_MSG_INODE_SETATTR_REPLY;
     } else {
         r->status = w.probe_fail || now < w.answer_at ? EFS_INODE_RPC_BUSY : EFS_INODE_RPC_OK;
@@ -435,6 +439,8 @@ int main(void)
     reset(); deadline = now + 8000;
     expect("thread deadline 8 s (truncate, fallocate)", -EBUSY, 8000, 8000);
     failed += probes != 0;
+    reset(); w.lead_busy = 1; w.accept_at = now + 3000; g_group_leader[0] = 3; deadline = now + 8000;
+    expect("thread deadline 8 s: the leader BUSY for 3 s, the others know no leader", 0, 2500, 6000);
     deadline = 0;
     struct efs_wait_scope scope;
     efs_wait_scope_enter(&scope, 0);
@@ -444,6 +450,8 @@ int main(void)
     efs_wait_scope_leave(&scope);
     reset(); w.one_busy = 1;
     attr_call(FUSE_SET_ATTR_MODE, "chmod(): one member BUSY with no hint, another accepts", 0, 0, 1000);
+    reset(); w.lead_busy = 1; w.accept_at = now + 3000; g_group_leader[0] = 3; /* just after a term change */
+    attr_call(FUSE_SET_ATTR_MODE, "chmod(): the leader BUSY for 3 s, the others know no leader", 0, 2500, 6000);
     reset();
     attr_call(FUSE_SET_ATTR_MODE, "chmod(): refused for ever, file still", -EIO, B, B + 1000);
     failed += !probes;

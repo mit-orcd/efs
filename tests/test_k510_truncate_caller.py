@@ -119,6 +119,7 @@ static unsigned g_group_leader[2];
 static struct { unsigned node_count; } g_client = { 3 };
 static struct efs_meta_read_routes g_read_routes = { .mu = PTHREAD_MUTEX_INITIALIZER };
 static int efs_client_node_is_down(efs_node_id_t n) { (void)n; return 0; }
+static uint32_t raft_group_voters(uint8_t g, int n) { (void)g; (void)n; return 7; }
 static struct efs_conn *efs_client_conn_get(efs_node_id_t n) { connection.node = n; return &connection; }
 static struct efs_conn *raft_voter_conn_skip(uint32_t s, efs_node_id_t *n, efs_node_id_t skip)
 { (void)s; (void)skip; *n = 1; return &connection; }
