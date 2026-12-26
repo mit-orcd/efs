@@ -13,6 +13,7 @@ SKIP = {
     'tests/test_faults_env_ignored.py': 'asserts that a build without EFS_FAULTS has no fault hooks (efsd, efs-fuse, '
                                         'efs_faults_env_ignored returns 0): plain-build behaviour, the fault build is the wrong library',
     'tests/k102_cluster.py': 'shared helper of tests/test_k102_join_*.py, not a harness: run alone it does and links nothing',
+    'tests/k548_cut.py': 'shared helper of tests/test_k548_three.py and test_k548_mounted.py, not a harness: run alone it does and links nothing',
 }
 
 
