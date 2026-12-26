@@ -217,9 +217,10 @@ static int pool_arm(void){
  if(getenv("K531_SENT")){ /* the head is held: the stream cannot empty, the flush's place is all there is */
   puts("K531: the flush beside the pool's uploads, behind a held head, PASS");return 0;}
  for(int k=0;k<EFS_WRITE_PIPELINE;k++)put_end(&late[k],seqs[k],0); /* all late: newer takes have passed them */
- /* What this waits for is the settle thread retiring about 4,000 tickets through this unit's in-memory member, one
-  * ticket's apply at a time; no REPORT interval is in it. The time is the host's and is printed: 10 s only bounds a
-  * drain that never comes. */
+ /* What this waits for is the settle thread retiring tickets through this unit's in-memory member; no REPORT interval
+  * is in it. One run retires at most 2,048 of a stream (64 rounds of EFS_PUT_TICKET_SETTLE_MAX) and the next starts on
+  * a kick or 250 ms later; a run took about 0.85 s on fcstor005, so a single kick and 1 s read 2,049. 1.0.1 retires
+  * none of them (the stream stays wedged). The time is printed; 10 s only bounds a drain that never comes. */
  const uint32_t full=efs_client_put_outstanding();
  const uint64_t t0=efs_wait_now_ms();
  efs_client_put_settle_kick();
