@@ -51,6 +51,7 @@ static void apply_refused(struct efs_kv *kv, int (*entry)(struct efs_kv *, void 
     CHECK(refused == 1, "the kv_imm allocation was refused");
     if (rc != EFS_OK)
         CHECK(apply(kv, entry, ctx) == EFS_OK, "second apply");
+    CHECK(efs_kv_lsm_flush(kv) == EFS_OK, "the engine takes the flush afterwards");
 }
 
 static char dir[EFS_TEST_PATH];

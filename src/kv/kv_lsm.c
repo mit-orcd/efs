@@ -1395,8 +1395,10 @@ static int lsm_batch_committed(void *ctx, const struct efs_kv_item *items, uint3
     /* Publish the applied WAL watermark first: a freeze below switches the log only when nothing is
      * logged past it. */
     l->apply_next = seq + 1;
+    /* K580: the batch is logged and readable, so a refused flush is not its result: raft would apply the
+     * entry again. The next batch asks again; what poisons the engine in there still does. */
     if (rc == EFS_OK)
-        rc = kv_maybe_flush_locked(l);
+        (void)kv_maybe_flush_locked(l);
     pthread_cond_broadcast(&l->cv);
     lsm_unlock(l);
     return rc;
