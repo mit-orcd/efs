@@ -90,6 +90,7 @@ struct efs_raft {
     int pressure;              /* host: state machine at its watermark */
     int image_refused;         /* the host answered an image chunk with EFS_ERR_STORE (K545) */
     int peer_refuses[EFS_RAFT_MAX_PEERS]; /* from each reply: send that peer no image */
+    uint64_t refused_probe_tick[EFS_RAFT_MAX_PEERS]; /* and no probe before this tick */
     int listener_starved;      /* host (K106): the member's listener cannot take a connection: it refuses a TimeoutNow */
     int apply_failed, apply_lost; /* apply_lost: an image went over a failing store; only a rebuild ends it */
     uint64_t apply_try_tick;
@@ -1047,6 +1048,12 @@ static int send_ae_behind(struct efs_raft *r, int to, int data_only,
 
     if (ae_inflight_fresh(r, to, ni))
         return EFS_OK;
+    if (r->peer_refuses[to] && ni <= r->snap_idx) {
+        /* It can take neither the image nor the entries: a heartbeat, not one probe per write. */
+        if (r->ticks < r->refused_probe_tick[to])
+            return EFS_OK;
+        r->refused_probe_tick[to] = r->ticks + r->heartbeat_ticks;
+    }
     rc = send_snap(r, to);
     /* snap_idx 0: send_snap sent nothing. Still probe, or this peer
      * gets no AppendEntries and its election timer fires. */
@@ -1479,6 +1486,7 @@ static int become_leader(struct efs_raft *r)
     memset(r->snap_importing, 0, sizeof(r->snap_importing));
     memset(r->snap_retry_tick, 0, sizeof(r->snap_retry_tick));
     memset(r->peer_refuses, 0, sizeof(r->peer_refuses));
+    memset(r->refused_probe_tick, 0, sizeof(r->refused_probe_tick));
     memset(r->ae_inflight, 0, sizeof(r->ae_inflight));
     memset(r->ae_inflight_commit, 0, sizeof(r->ae_inflight_commit));
     memset(r->ae_inflight_end, 0, sizeof(r->ae_inflight_end));

@@ -3276,6 +3276,7 @@ static void test_snapshot_refused(int refusal)
             else n.deferred[left++]=n.deferred[m];
         n.ndeferred=left;
         (void)efs_raft_tick(n.r[leader]);
+        if(i%2==0){uint64_t at=0;(void)efs_raft_propose(n.r[leader],&cmd,1,&at);} /* writes go on */
         for(int m=0;m<chunks;m++){(void)efs_raft_recv(n.r[follower],chunk[m]);msg_free_deep(chunk[m]);}
         for(int round=0;round<10;round++) {
             struct efs_raft_msg *now[64];
