@@ -1875,12 +1875,11 @@ struct efs_kv *efs_kv_lsm_open(const char *dir, const struct efs_kv_lsm_cfg *cfg
     }
     kv->ops = &lsm_ops;
     kv->ctx = l;
-    if (kv_flusher_start(l) != EFS_OK) {
+    if (kv_flusher_start(l) != EFS_OK || kv_compactor_start(l) != EFS_OK) {
         lsm_destroy(l);
         free(kv);
         return NULL;
     }
-    kv_compactor_start(l);
     return kv;
 }
 

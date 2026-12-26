@@ -619,7 +619,7 @@ int kv_flusher_start(struct kv_lsm *l);
 void kv_flusher_stop(struct kv_lsm *l);
 int kv_compact_locked(struct kv_lsm *l, int async);
 int kv_maybe_flush_locked(struct kv_lsm *l);
-void kv_compactor_start(struct kv_lsm *l);
+int kv_compactor_start(struct kv_lsm *l);
 void kv_compactor_stop(struct kv_lsm *l);
 
 /* --- segments -------------------------------------------------------- */

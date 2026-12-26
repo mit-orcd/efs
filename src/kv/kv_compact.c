@@ -1378,13 +1378,14 @@ static void *compactor_main(void *arg)
     return NULL;
 }
 
-void kv_compactor_start(struct kv_lsm *l)
+int kv_compactor_start(struct kv_lsm *l)
 {
     if (pthread_create(&l->compact_thr, NULL, compactor_main, l) != 0) {
-        efs_telemetry_log(0, "kv-compact: thread start failed\n");
-        return;
+        efs_telemetry_log(0, "kv-compact: %s: thread start failed; the store is not opened\n", l->dir);
+        return EFS_ERR_IO;
     }
     l->compact_started = 1;
+    return EFS_OK;
 }
 
 void kv_compactor_stop(struct kv_lsm *l)
