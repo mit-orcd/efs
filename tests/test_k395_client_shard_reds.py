@@ -27,6 +27,10 @@ RETRY = src[src.index("static void rpc_retry_peer(uint32_t shard, efs_node_id_t 
 NOTE = src[src.index("#define RPC_BUSY_MOVE_N 3"):]
 NOTE = NOTE[:NOTE.index("\n}\n", NOTE.index("static void rpc_note_ok(")) + 3]
 RETRY = RETRY[:RETRY.index("\n}\n") + 3]
+AVOID = src[src.index("static struct efs_conn *raft_voter_conn_avoid("):]
+AVOID = AVOID[:AVOID.index("\n}\n") + 3]
+UNBIND = src[src.index("static void rpc_unbind_request_end("):]
+UNBIND = UNBIND[:UNBIND.index("\n}\n") + 3]
 
 EXTRA = r'''#include "efs/metrics.h"
 static efs_node_id_t cached_leader = 2;
@@ -49,15 +53,29 @@ static void efs_client_conn_await_reply_dummy(void) {}
 static int raft_group_voters_dummy(void) { return 0; }
 static int efs_client_node_is_down_dummy(void) { return 0; }
 static struct efs_conn *rpc_primary_conn(efs_node_id_t *nid) { (void)nid; return NULL; }
+/* A read with no caller deadline takes its own wait scope; no clock runs here, so efs_wait_over() never ends it. */
+struct efs_wait_scope { int x; };
+#define EFS_WAIT_B_MS 30000
+static void efs_wait_scope_enter(struct efs_wait_scope *sc, unsigned long long e) { (void)sc; (void)e; }
+static void efs_wait_scope_leave(struct efs_wait_scope *sc) { (void)sc; }
+static unsigned long long efs_request_end_ms(void) { return 0; }
+static unsigned long long efs_wait_now_ms(void) { return 0; }
+static void efs_client_rpc_set_deadline_ms(unsigned long long d) { (void)d; }
+static __thread int rpc_tl_busy_to_caller; /* K410: 0, no SETATTR here */
 '''
 # the shared D.PRE defines raft_group_voters, efs_client_node_is_down, raft_voter_conn, and the stub set
 SHARD_PRE = D.PRE.replace('#include "efs/common.h"\n', '#include "efs/common.h"\n#include <time.h>\n') + EXTRA
+# A read with no caller deadline is now ended by its own wait scope, not by an attempt count: with no clock here, the
+# scope ends after 64 pauses (30 s of the BUSY curve is more, so no case that must complete comes near it).
+assert SHARD_PRE.count('(void)w; return 0; }') >= 1
+SHARD_PRE = SHARD_PRE.replace('static int efs_wait_over(struct efs_wait *w) { (void)w; return 0; }',
+                              'static int efs_wait_over(struct efs_wait *w) { (void)w; return pauses > 64; }')
 
 POST = r'''
 static int call_shard(uint8_t type, uint8_t *req, uint32_t req_len) {
     struct efs_msg_inode_reply reply; uint32_t copied = 0;
     memset(&reply, 0, sizeof reply);
-    return rpc_send_recv_shard_once(1, type, req, req_len, 0x6F, &reply, sizeof reply, sizeof reply, &copied);
+    return rpc_send_recv_shard_once(1, type, req, req_len, 0x6F, &reply, sizeof reply, sizeof reply, &copied, NULL);
 }
 static int fails2;
 int main(void) {
@@ -100,7 +118,7 @@ int main(void) {
 def main():
     tmp = tempfile.mkdtemp(prefix="k395shard-")
     c = os.path.join(tmp, "shard.c"); exe = os.path.join(tmp, "shard")
-    body = SHARD_PRE + NOTE + D.PRE_STATE + PICK + RETRY + ONCE + POST
+    body = SHARD_PRE + NOTE + D.PRE_STATE + PICK + AVOID + RETRY + UNBIND + ONCE + POST
     # the dual PRE's own raft_dual_voter_conn is not needed here; it is unused, the shard picker is cut instead
     with open(c, "w") as f:
         f.write(body)

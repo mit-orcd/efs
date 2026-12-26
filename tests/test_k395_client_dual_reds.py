@@ -80,6 +80,8 @@ static void efs_conn_set_recv_timeout(struct efs_conn *c, int ms) { (void)c; (vo
 static void efs_client_conn_drop(efs_node_id_t nid, struct efs_conn *c) { (void)nid; (void)c; }
 static void efs_client_conn_release(efs_node_id_t nid, struct efs_conn *c) { (void)nid; (void)c; }
 static void efs_client_conn_await_reply(efs_node_id_t nid, struct efs_conn *c) { (void)nid; (void)c; }
+static int efs_client_conn_was_cut(efs_node_id_t nid, struct efs_conn *c) { (void)nid; (void)c; return 0; } /* no member wait here */
+static void efs_request_end_renew(void) {} /* no request end here */
 static int stale_to_caller(uint8_t t) { (void)t; return 0; }
 static int stale_retryable(uint8_t t) { (void)t; return 0; }
 static int stale_names_other(uint32_t p, efs_node_id_t n) { (void)p; (void)n; return 0; }
