@@ -157,6 +157,7 @@ and that no script has its first run here: the new K566 cell and the export test
 | 7c | `83754554ee21` | fcstor003 | 17:40 | 18:04 | `p7c/174059` | passed | 8 of 9 lines; k501-mounted NOTRUN, reached 0 of 10 (the row passes by its units) |
 | 4 | `83754554ee21` | node9900 | 17:36 | 18:55 | `p4/173547` | passed | as reported by session bac30908 and its result.txt |
 | 7f | `83754554ee21` | node9900 | 18:57 | 19:27 | `p7f/185703` | passed | k465-pairs reached 10 of 10, passed 5 of 5; pairload tree check: exactly one difference, `src/client/inode_rpc.c` |
+| 7d | `83754554ee21` | fcstor005 | 19:01 | 19:33 | `p7d/190149` | passed | 8 of 8 lines (k475, k470, k520-waiters, k520, k473-nopause, k473-killed, k249, k252) |
 | 10a | `83754554ee21` | fcstor005 | 18:27 | 19:01 | `p10a/182750` | passed | session 277c4315's part |
 | 1b | `83754554ee21` | fstor007 | 18:03 | 18:36 | `p1b/180334` | passed | the rerun; TOTAL 55 PASS=55 FAIL=0 NOTRUN=0 |
 
