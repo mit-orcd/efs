@@ -75,6 +75,10 @@ int main(void) {
  assert(efs_fuse_truncate_ino(1,0,NULL)==-EIO);
  stat_rc=EFS_OK;
  assert(efs_fuse_truncate_ino(1,-1,&fi)==-EINVAL);
+ /* K510 (STALE at the bound, traced): a refusal the loop no longer resends maps to EIO at the errno adapter and at
+ * the truncate(2) reply, not to a retry or a silent success */
+ assert(efs_rc_to_errno(EFS_ERR_STALE)==-EIO);
+ truncate_rc=EFS_ERR_STALE;assert(efs_fuse_truncate_ino(1,0,&fi)==-EIO);truncate_rc=EFS_OK;
  /* a flush BUSY is not a cut: no truncate follows */
  flush_rc=EFS_ERR_BUSY;before=truncates;
  assert(efs_fuse_truncate_ino(1,0,&fi)==-EBUSY);
