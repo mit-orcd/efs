@@ -2306,6 +2306,7 @@ test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k543_overlap_lin
 	python3 tests/test_pump_logging.py
 	python3 tests/test_k510_open_trunc_behaviour.py
 	python3 tests/test_k510_truncate_caller.py
+	python3 tests/test_k510_stale_resize_loop.py
 	python3 tests/test_d4_plateau.py
 	python3 tests/test_k136_replica_digest.py
 	python3 tests/test_e3_catchup.py 3

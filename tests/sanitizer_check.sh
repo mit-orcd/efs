@@ -230,6 +230,7 @@ k470_open_real|tests/test_k470_open_real.py
 k410_setattr_busy|tests/test_k410_setattr_busy.py
 k510_open_trunc|tests/test_k510_open_trunc_behaviour.py
 k510_truncate_caller|tests/test_k510_truncate_caller.py
+k510_stale_resize|tests/test_k510_stale_resize_loop.py
 k165_report_wait|tests/test_k165_report_wait.py
 k171_fixture_barrier|tests/test_k171_fixture_barrier.py
 k171_unit_gate|tests/test_k171_unit_gate.py
@@ -465,6 +466,7 @@ k470_open_real|tests/test_k470_open_real.py
 k410_setattr_busy|tests/test_k410_setattr_busy.py
 k510_open_trunc|tests/test_k510_open_trunc_behaviour.py
 k510_truncate_caller|tests/test_k510_truncate_caller.py
+k510_stale_resize|tests/test_k510_stale_resize_loop.py
 k165_report_wait|tests/test_k165_report_wait.py
 k171_fixture_barrier|tests/test_k171_fixture_barrier.py
 k171_unit_gate|tests/test_k171_unit_gate.py
