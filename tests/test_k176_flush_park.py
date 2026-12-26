@@ -1,14 +1,21 @@
 #!/usr/bin/env python3
 """K176: the background flush parks after a sweep refused as full. Real code of
 src/client/write.c (one flush thread and its kick) against a cache whose one
-chunk stays dirty; every park and sweep is an event, no clock."""
-import os, shlex, subprocess, tempfile
+chunk stays dirty; every park and sweep is an event, no clock.
+
+K527: the hook the client's own dcache_reclaim_start() hangs on efs_client_put_retired is what a retired put ticket
+calls. A refused PUT's own ticket must not wake a sweep parked for a full store; it must wake one parked because every
+upload was refused at its stream's mark, also when it comes between that sweep's walk and its park."""
+import os, re, shlex, subprocess, tempfile
 from pathlib import Path
 import csrc
 
 s = csrc.module('write')
 a = s.index('#define DCACHE_RECLAIM_THREADS')
 b = s.index('static void dcache_reclaim_start(void)\n{')
+b = s.index('\n}\n', b) + 3
+body, n = re.subn(r'#define DCACHE_RECLAIM_THREADS\s+\w+', '#define DCACHE_RECLAIM_THREADS 1', s[a:b])
+assert n == 1
 code = r'''
 #include "efs/common.h"
 #include "efs/metadata.h"
@@ -23,7 +30,9 @@ struct dcache_ent { efs_ino_t ino; uint32_t ci, len; uint8_t *data; int dirty, h
 static struct { uint64_t dirty_bytes; pthread_mutex_t shard[DCACHE_SHARDS]; struct dcache_ent *dirty_head[DCACHE_SHARDS], e[1]; } g_dcache;
 static pthread_mutex_t slot_mu = PTHREAD_MUTEX_INITIALIZER, ev_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t ev = PTHREAD_COND_INITIALIZER;
-static int parks, sweeps, answer, room_after, full_chunk;
+static int parks, sweeps, answer, room_after, full_chunk, crowd, retire_in_walk, steal_zero;
+void (*efs_client_put_retired)(void);
+static void retire(void) { if (efs_client_put_retired) efs_client_put_retired(); }
 static void efs_setting_u64(const char *n, uint64_t v) { (void)n; (void)v; }
 static int parked_wait(pthread_cond_t *c, pthread_mutex_t *m) {
     pthread_mutex_lock(&ev_mu); parks++; pthread_cond_broadcast(&ev); pthread_mutex_unlock(&ev_mu);
@@ -36,11 +45,16 @@ static int dcache_retire_gone(efs_ino_t i, uint32_t c, int rc) { (void)i; (void)
 static int dcache_steal_dirty(efs_ino_t i, uint32_t c, uint8_t **copy, uint32_t *len, uint64_t *bg, uint64_t *seq,
                               uint32_t *end, uint32_t *doff, uint32_t *dlen, struct efs_chunk_entry *obs, int *have) {
     (void)end; (void)i; (void)c; (void)copy; (void)len; (void)bg; (void)seq; (void)doff; (void)dlen; (void)obs; (void)have;
-    g_dcache.e[0].reclaim_claimed = 0;   /* a refused chunk is dirty and eligible again */
+    struct dcache_ent *x = &g_dcache.e[0];
+    while (x && x->ci != c) x = x->next;
+    assert(x);
+    x->reclaim_claimed = 0;   /* a refused chunk is dirty and eligible again */
+    if (steal_zero) return 0; /* the walk pops nothing */
     return 1;
 }
 #define EFS_ERR_DRAIN_BUDGET (-1000)
 struct chunk_put_job { efs_ino_t ino; uint32_t ci; int reclaim_take, take_rc, rc; };
+static __attribute__((unused)) int efs_client_put_stream_crowded(efs_ino_t i, uint32_t x) { (void)i; (void)x; return crowd; }
 /* One sweep: the pool takes each claimed chunk and PUTs it, as chunk_put_worker's reclaim_take. */
 static int put_pool_run(struct chunk_put_job *jobs, uint32_t n) {
     if (!n) return 0;
@@ -48,6 +62,8 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t n) {
         jobs[k].take_rc = dcache_steal_dirty(jobs[k].ino, jobs[k].ci, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
         jobs[k].rc = answer;
     }
+    /* the ticket of a refused PUT retires: here before the sweep parks */
+    if (answer == EFS_ERR_QUOTA || retire_in_walk) { retire_in_walk = 0; retire(); }
     pthread_mutex_lock(&ev_mu);
     sweeps++;
     if (answer == EFS_OK && !--room_after) { g_dcache.e[0].dirty = 0; g_dcache.dirty_bytes = 0; }
@@ -56,7 +72,7 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t n) {
     return 0;
 }
 #define pthread_cond_wait(c, m) parked_wait(c, m)
-''' + s[a:b] + r'''
+''' + body + r'''
 #undef pthread_cond_wait
 static void until_parked(int n) {
     pthread_mutex_lock(&ev_mu);
@@ -64,12 +80,9 @@ static void until_parked(int n) {
     pthread_mutex_unlock(&ev_mu);
 }
 int main(void) {
-    (void)g_reclaim_once;
     setenv("EFS_DCACHE_BYTES", "1048576", 1);
-    g_reclaim.lim = dcache_reclaim_limit();
     for (int i = 0; i < DCACHE_SHARDS; i++) pthread_mutex_init(&g_dcache.shard[i], NULL);
-    pthread_t t;
-    assert(!pthread_create(&t, NULL, dcache_reclaim_main, NULL));
+    pthread_once(&g_reclaim_once, dcache_reclaim_start);
     until_parked(1);
     for (full_chunk = 0; full_chunk < 2; full_chunk++) {
         /* over the cap, with whole-chunk kicks left over: refused once, then parked */
@@ -82,6 +95,10 @@ int main(void) {
         reclaim_kick();
         until_parked(p + 1);
         assert(sweeps == n + 1);
+        /* and after it has parked */
+        uint64_t kicks = __atomic_load_n(&g_reclaim.kicks, __ATOMIC_SEQ_CST);
+        retire();
+        assert(__atomic_load_n(&g_reclaim.kicks, __ATOMIC_SEQ_CST) == kicks);
         /* one kick, one more sweep */
         p = parks;
         reclaim_kick();
@@ -93,14 +110,44 @@ int main(void) {
         reclaim_kick();
         until_parked(p + 1);
         assert(sweeps == n + 5 && !g_dcache.dirty_bytes);
+        /* every upload refused at its stream's mark: parked, and a retired ticket wakes it */
+        g_dcache.e[0].dirty = 1;
+        g_dcache.dirty_bytes = g_reclaim.lim * 2;
+        __atomic_store_n(&g_reclaim.complete, 0, __ATOMIC_SEQ_CST);
+        /* first one retiring between the walk and the park, with no park before it: not lost */
+        p = parks; n = sweeps; answer = EFS_ERR_BUSY; crowd = 1; retire_in_walk = 1;
+        reclaim_kick();
+        until_parked(p + 1);
+        assert(sweeps == n + 2);
+        retire();
+        until_parked(p + 2);
+        assert(sweeps == n + 3);
+        /* K531: parked at the mark, another walk that pops nothing, and the retirement during it: still not lost */
+        p = parks; n = sweeps; steal_zero = 1; retire_in_walk = 1;
+        reclaim_kick();
+        until_parked(p + 1);
+        assert(sweeps == n + 2);
+        steal_zero = 0;
+        /* parked at the mark, then the store is found full: that park is K176's again, no retirement ends it */
+        p = parks; n = sweeps; answer = EFS_ERR_QUOTA; crowd = 0;
+        reclaim_kick();
+        until_parked(p + 1);
+        assert(sweeps == n + 1);
+        kicks = __atomic_load_n(&g_reclaim.kicks, __ATOMIC_SEQ_CST);
+        retire();
+        assert(__atomic_load_n(&g_reclaim.kicks, __ATOMIC_SEQ_CST) == kicks);
+        p = parks;
+        crowd = 0; answer = EFS_OK; room_after = 1;
+        reclaim_kick();
+        until_parked(p + 1);
+        assert(!g_dcache.dirty_bytes);
     }
     pthread_mutex_lock(&g_reclaim.mu);
     g_reclaim.shutdown = 1;
     pthread_cond_broadcast(&g_reclaim.cv);
     pthread_mutex_unlock(&g_reclaim.mu);
-    pthread_join(t, NULL);
     puts("K176 flush park: a sweep refused as full parks until the next kick, with chunks over the cap "
-         "and kicks left over; accepted sweeps go on PASS");
+         "and kicks left over; accepted sweeps go on; a retired ticket wakes only a sweep parked at a stream's mark PASS");
     return 0;
 }
 '''

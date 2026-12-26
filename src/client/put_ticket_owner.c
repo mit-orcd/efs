@@ -246,6 +246,7 @@ __thread const struct efs_chunk_rec *efs_replay_source;
 #define PUT_FLUSH_PLACES ((uint32_t)EFS_WRITE_PIPELINE)
 #define PUT_STREAM_MARK (EFS_PUT_TICKET_MAX - PUT_FLUSH_PLACES)
 __thread int efs_put_background;
+void (*efs_client_put_retired)(void); /* K531: the sweeper, parked at a stream's mark */
 
 /* 1 while the chunk's ticket stream has PUT_STREAM_MARK tickets or more in this ledger. Under g_ledger.mu. */
 static int stream_at(uint32_t shard, uint32_t n)
@@ -849,6 +850,9 @@ static int settle_forget(const struct efs_put_ticket *t, uint32_t n, uint32_t ma
     if (freed) efs_line_wake(&g_ledger.room);
     if (renewed) efs_cv_broadcast(&g_ledger.retired);
     pthread_mutex_unlock(&g_ledger.mu);
+    void (*retired)(void) = __atomic_load_n(&efs_client_put_retired, __ATOMIC_ACQUIRE);
+    if (freed && retired)
+        retired();
     return freed;
 }
 

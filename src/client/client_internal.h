@@ -535,6 +535,7 @@ int efs_client_put_admit(efs_ino_t ino, uint32_t ci,
                          struct efs_put_ticket *out);
 void efs_client_put_release(uint64_t seq, int landed);
 int efs_client_put_stream_crowded(efs_ino_t ino, uint32_t ci);
+extern void (*efs_client_put_retired)(void); /* K531: called after a settle retired a ticket */
 /* K531: set round an upload whose failure leaves the chunk dirty for a flush: it keeps off the flush's places. */
 extern __thread int efs_put_background;
 /* K32: admissions group-commit per Raft group (one ADMIT_BATCH entry for

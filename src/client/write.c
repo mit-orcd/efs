@@ -13237,6 +13237,10 @@ static struct {
     uint64_t full_kicks;
     /* Whole chunks claimed and not stored (K171). Under `mu`. */
     uint64_t owed;
+    /* K531: tickets retired, and whether a sweep parked with every upload refused at its stream's mark: only then
+     * is a retirement a kick. A refused-as-full PUT's own ticket retires too and must not end that park (K176). */
+    uint64_t retires;
+    int at_mark;
     /* Dirty bytes all sweepers claimed and their batches have not finished
      * (atomic): each sweeper's cap check counts the others' claims too. */
     uint64_t planned;
@@ -13335,12 +13339,16 @@ static void *dcache_reclaim_main(void *arg)
         if (g_reclaim.shutdown)
             break;
         kicks_seen = __atomic_load_n(&g_reclaim.kicks, __ATOMIC_SEQ_CST);
+        uint64_t retires_seen = __atomic_load_n(&g_reclaim.retires, __ATOMIC_SEQ_CST);
+        /* Before any PUT of this walk: if the store is full, their tickets' retirements must find no park to end. */
+        int was_at_mark = __atomic_exchange_n(&g_reclaim.at_mark, 0, __ATOMIC_SEQ_CST);
         g_reclaim.active++;
         pthread_mutex_unlock(&g_reclaim.mu);
 
         uint64_t low = g_reclaim.lim - g_reclaim.lim / 8;
         int refused = 0;
         uint32_t claimed = 0, whole = 0, stored = 0;
+        int crowded = 0;
         /* Up to one pipeline of chunks claimed here, then each stolen and
          * PUT in its own pool worker: a steal that waits (a merge-base fetch,
          * a buffer under pressure, a fault hold) holds up only its own chunk,
@@ -13461,6 +13469,7 @@ static void *dcache_reclaim_main(void *arg)
                 }
                 npopped++;
                 jrc = jobs[i].rc;
+                crowded += jrc == EFS_ERR_BUSY && efs_client_put_stream_crowded(jobs[i].ino, jobs[i].ci);
                 stored += jrc == EFS_OK;
                 claimed++;
                 whole += (uint32_t)whole_of[i];
@@ -13491,7 +13500,16 @@ static void *dcache_reclaim_main(void *arg)
                 __atomic_add_fetch(&g_reclaim.complete, back, __ATOMIC_SEQ_CST);
             }
         }
-        if (npopped == 0 || refused) {
+        /* K531: every upload refused at its stream's mark: no work was done. A retired ticket kicks
+         * (reclaim_retired), also one that came during the sweep. A walk that sent nothing leaves an earlier
+         * sweeper's park at the mark as it found it. No reclaim_kick() under `mu`. */
+        int parked_at_mark = !refused && (npopped ? crowded == npopped : was_at_mark);
+        if (parked_at_mark) {
+            __atomic_store_n(&g_reclaim.at_mark, 1, __ATOMIC_SEQ_CST);
+            if (__atomic_load_n(&g_reclaim.retires, __ATOMIC_SEQ_CST) != retires_seen)
+                __atomic_add_fetch(&g_reclaim.kicks, 1, __ATOMIC_SEQ_CST);
+        }
+        if (npopped == 0 || refused || parked_at_mark) {
             /* Kicks that arrived during the sweep stay unconsumed:
              * kicks_seen was read before the walk. */
             if ((int64_t)(g_reclaim.empty_kicks - kicks_seen) < 0)
@@ -13525,8 +13543,17 @@ static void reclaim_kick(void)
     pthread_mutex_unlock(&g_reclaim.mu);
 }
 
+/* A settle retired a ticket. retires before at_mark, the parker in the other order: one of the two sees the other. */
+static void reclaim_retired(void)
+{
+    __atomic_add_fetch(&g_reclaim.retires, 1, __ATOMIC_SEQ_CST);
+    if (__atomic_exchange_n(&g_reclaim.at_mark, 0, __ATOMIC_SEQ_CST))
+        reclaim_kick();
+}
+
 static void dcache_reclaim_start(void)
 {
+    __atomic_store_n(&efs_client_put_retired, reclaim_retired, __ATOMIC_RELEASE);
     g_reclaim.lim = dcache_reclaim_limit();
     for (int i = 0; i < DCACHE_RECLAIM_THREADS; i++) {
         pthread_t t;
