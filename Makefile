@@ -1334,6 +1334,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_kv_manifest_order
 	./tests/test_kv_manifest_open
 	./tests/test_kv_seg_open_errno
+	./tests/test_k580_flush_error sweep
+	./tests/test_k580_flush_error drain
 	./tests/test_k503_export_memory
 	./tests/test_k503_merge
 	./tests/test_kv_fold_reopen
@@ -1743,6 +1745,12 @@ tests/test_k503_export_memory: tests/test_k503_export_memory.c src/kv/kv_lsm.c s
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
 
 tests/test_kv_seg_open_errno: tests/test_kv_seg_open_errno.c src/kv/kv_lsm_internal.h $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
+
+TEST_SRCS += tests/test_k580_flush_error.c
+TEST_BINS += tests/test_k580_flush_error
+tests/test_k580_flush_error: override LDFLAGS += -Wl,--wrap=calloc
+tests/test_k580_flush_error: tests/test_k580_flush_error.c src/kv/kv_lsm_internal.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
 
 tests/test_kv_reader_gate: tests/test_kv_reader_gate.c src/kv/kv_lsm.c src/kv/kv_lsm_internal.h $(LIB)
