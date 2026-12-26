@@ -382,7 +382,7 @@ python3 tests/test_session_fence_finish.py	30	1	fast suite, 30 s ceiling	test	co
 python3 tests/test_publication_host.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.txn,common/publication,kv	Run the real host adapter with lost apply verdicts and delayed outcomes
 python3 tests/test_txn_read_authority.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.txn	A coordinator lookup cannot interpret failed fresh authority as absence
 python3 tests/test_txn_read_reuse.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.txn	Production transaction reads reuse authority, never decisions or absence
-python3 tests/test_publication_rpc.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc,common/checksum,common/publication,kv	Execute the production publication RPC recovery boundary with faulted replies
+python3 tests/test_publication_rpc.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	The mount's publication identity: the production efs_client_publication_id()
 python3 tests/test_publication_session_rpc.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc,sim	Run production mount-session start and per-shard admission (K5) with ambiguity and fencing: the mount creates
 python3 tests/test_publication_session_reuse.py	30	1	fast suite, 30 s ceiling	test	meta/session	Production fresh owner/floor proof before reusing durable establishment
 python3 tests/test_lease_edge_rpc.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc,kv,sim	Actual immutable deferred lease transport with known/unknown reply proof
@@ -476,8 +476,6 @@ python3 tests/test_memory_rule.py	5	1	fast suite, 5 s ceiling	test	harness	The s
 python3 tests/test_fence_read.py	30	1	fast suite, 30 s ceiling	test	client/read,common/common	Exercise production captured-view reads with deterministic object/GC stubs
 python3 tests/test_read_cache_reuse.py	30	1	fast suite, 30 s ceiling	test	client/ops	Production mapping equality: unchanged views reuse, every byte identity change evicts
 ./tests/test_fence_view	30	1	fast suite, 30 s ceiling	test	harness	Fence view capture and comparison
-set -e; ranges_test=$(mktemp "${TMPDIR:-/tmp}/efs-test-dirty-ranges.XXXXXX"); \	30	1	fast suite, 30 s ceiling	test	client/write	Dirty-range tracker, compiled standalone
-set -e; writer_test=$(mktemp "${TMPDIR:-/tmp}/efs-test-writer-ranges.XXXXXX"); \	30	1	fast suite, 30 s ceiling	test	client/write,common/common	Writer range coalescing, compiled standalone
 set -e; wb_test=$(mktemp "${TMPDIR:-/tmp}/efs-test-wb-recovery.XXXXXX"); \	30	1	fast suite, 30 s ceiling	test	client/write	Write-back recovery, compiled standalone
 python3 tests/test_wb_runtime.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.write,client/write	Run production D27 registry, cycle verdict and file-handle helpers
 python3 tests/test_wb_fault.py	30	1	fast suite, 30 s ceiling	test	client/write	WITHHOLD must filter the outgoing records, never send a fabricated failure
@@ -541,11 +539,8 @@ python3 tests/test_load_merge_race.py	30	1	fast suite, 30 s ceiling	test	client/
 python3 tests/test_partial_uncond.py	30	1	fast suite, 30 s ceiling	test	client/write	A partial load never inherits a slot's UNCOND base
 python3 tests/test_writer_fence_merge.py	30	1	fast suite, 30 s ceiling	test	client/write	Exercise both production flush paths against unchanged-object fences
 python3 tests/test_writer_view_rpc.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	Exercise the production D25 RPC retry and reply-validation boundary
-python3 tests/test_lane_writer_view_rpc.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc,kv	Exercise the production D25 RPC retry and reply-validation boundary
 python3 tests/test_lane_writer_host.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.lane,kv	Execute the production lane read adapter on a host owning only that group
-python3 tests/test_lane_bootstrap_rpc.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc,kv	Exercise the production D25 RPC retry and reply-validation boundary
 python3 tests/test_lane_bootstrap_host.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.lane,kv	Cold authority adoption validates export geometry before any transaction
-python3 tests/test_writer_admission_rpc.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	Warm admission never consults inode authority
 python3 tests/test_writer_deadline.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	Production retry pause consumes the inherited deadline without extending it
 python3 tests/test_truncate_admission.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.namespace	Exercise production FUSE truncate with failed flush and nested deadlines
 python3 tests/test_truncate_read_reuse.py	30	1	fast suite, 30 s ceiling	test	server/raft_host,sim	Run the production truncate handler
@@ -702,7 +697,7 @@ python3 tests/test_k137_status_map.py	30	1	fast suite, 30 s ceiling	test	client/
 python3 tests/test_report_orphan.py	30	1	fast suite, 30 s ceiling	test	client/write	Discard only phantom span-only report marks, retaining real local ownership
 ./tests/test_reply_buffers	30	1	fast suite, 30 s ceiling	test	client/reply_buffers	Standalone pthread lifetime and failure tests for the production helper
 ./tests/test_reply_buffers key-failure	30	1	fast suite, 30 s ceiling	test	client/reply_buffers	Standalone pthread lifetime and failure tests for the production helper [key-failure]
-./tests/test_bufpool	30	1	fast suite, 30 s ceiling	test	client/bufpool,client/publication_ack_owner,client/writer_state,common/common,common/settings,common/version	Standalone: cc -Iinclude -Isrc/common -pthread tests/test_bufpool.c -o /tmp/test_bufpool
+./tests/test_bufpool	30	1	fast suite, 30 s ceiling	test	client/bufpool,client/writer_state,common/common,common/settings,common/version	Standalone: cc -Iinclude -Isrc/common -pthread tests/test_bufpool.c -o /tmp/test_bufpool
 python3 tests/test_read_admission.py	30	1	fast suite, 30 s ceiling	test	client/read	Exercise the production demand scratch recovery boundary without cache locks
 python3 tests/test_rdcache_steal.py	30	1	fast suite, 30 s ceiling	test	client/read	Read cache keeps admitting chunks once its bodies fill the speculative budget
 python3 tests/test_read_failure_admission.py	30	1	fast suite, 30 s ceiling	test	client/read	Production read admission must not turn metadata/PUT-wait failures into EOF
@@ -717,7 +712,6 @@ python3 tests/test_rollup_budget.py	30	1	fast suite, 30 s ceiling	test	common,da
 python3 tests/test_recorder_stop.py	30	1	fast suite, 30 s ceiling	test	bench/bench_local,client/efs_bench,server/efsd	Run actual recorder stop wrappers with stubbed process syscalls
 python3 tests/test_recorder_start.py	30	1	fast suite, 30 s ceiling	test	common/recorder_start	Exercise real fork/exec launches with fake perf/strace executables
 python3 tests/test_address_parser.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.main	Exercise all five actual CLI/bootstrap parser wrappers without networking
-python3 tests/test_publication_writeback.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	Actual retained writeback driver under lost-reply/pending/ACK faults
 python3 tests/test_lane_bootstrap_export.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.lane	Actual cold bootstrap handler: no prerequisite data PUT or implicit geometry
 ./tests/test_wire	30	1	fast suite, 30 s ceiling	test	wire	Isolated pack/unpack + frame codec tests for src/wire
 ./tests/test_tcp_counts	30	1	fast suite, 30 s ceiling	test	common/tcp_counts	Real Linux sockets, actual production accounting helper
@@ -792,7 +786,7 @@ python3 tests/test_raft_append_offsets.py	30	1	fast suite, 30 s ceiling	test	raf
 ./tests/test_session_owned_capture	30	1	fast suite, 30 s ceiling	test	meta/meta_apply	K5 / I23 review finding S2: a session-owned executor checks the session (efs_session_accept), then captures
 python3 scripts/reviews/k05_mtime_fence_capture.py	30	1	fast suite, 30 s ceiling	test	meta/append_plan	K5 review finding S2, kept as a regression check (run by `make test`)
 ./tests/test_publication_session	30	1	fast suite, 30 s ceiling	test	common/publication	I23 admission, apply-order races, receipt retention and durable fences
-./tests/test_publication_ack	30	1	fast suite, 30 s ceiling	test	common/publication_ack	Publication ACK encoding and replay
+./tests/test_publication_ack	30	1	fast suite, 30 s ceiling	test	common/publication	Publication identity and ordered retirement
 ./tests/test_publication_recovery	30	1	fast suite, 30 s ceiling	test	common/publication	Exact outcomes survive lost replies, superseding writes, fences and crash
 ./tests/test_meta_apply test_k114_truncate_identity	30	1	fast suite, 30 s ceiling	test	meta/meta_apply	K114 fix 1: a truncate sent twice under one identity has one effect, in the three orders of a false cut
 ./tests/test_meta_apply test_k121_truncate_precond test_k121_session_at_apply test_k121_guard test_k121_window_open test_k121_unlink_guard	30	1	fast suite, 30 s ceiling	test	meta/meta_apply	K121: a truncate names the revision, epoch and size its caller observed; the leader check refuses a moved state with no effect and no receipt; K121 guard (stages 2 and 3): the decision entry compares the captured row digest and own-lane seqs and writes its COMMIT decision with the effect, a mismatch or fenced session decides ABORT, a pinned lane refuses publication until RESOLVE; a held late copy is refused
@@ -958,8 +952,6 @@ python3 tests/test_k114_read_sites.py report	5	1	1.25 x slowest of three solo ru
 python3 tests/test_k114_read_sites.py mkdir	5	1	1.25 x slowest of three solo runs (intel2, 0.04-0.2 s), rounded up to 5 s	test	client/inode_rpc,client/node_cache	K114 fix 3: an identified directory create on the dual path calls the hook per attempt and repeats on the other voter with the same op-id bytes
 python3 tests/test_k114_read_sites.py bounded	5	1	1.25 x slowest of three solo runs (intel2, 0.04-0.2 s), rounded up to 5 s	test	client/inode_rpc,client/node_cache	K114 fix 3: a dual-path request with a bound of its own is not cut
 python3 tests/test_k114_read_sites.py view	5	1	1.25 x slowest of three solo runs (Mac, under 1 s), rounded up to 5 s	test	client/inode_rpc,client/node_cache	The writer view calls the reply-wait hook before its receive and repeats on another voter (K106)
-python3 tests/test_k114_read_sites.py lane_view	5	1	1.25 x slowest of three solo runs (Mac, under 1 s), rounded up to 5 s	test	client/inode_rpc,client/node_cache	The lane writer view calls the reply-wait hook before its receive and repeats on another voter (K106)
-python3 tests/test_k114_read_sites.py publication	5	1	1.25 x slowest of three solo runs (Mac, under 1 s), rounded up to 5 s	test	client/inode_rpc,client/node_cache	Publication submit and status call the hook and repeat on another voter; retire is not cut (K106)
 python3 tests/test_k106_commit_cut.py	5	1	1.25 x slowest of three solo runs (fstor007, under 2 s), rounded up to 5 s	test	client/data_commit,client/node_cache	K106 (a): commit_one calls the reply-wait hook once after a good send and before the receive; a failed send never reaches it
 python3 tests/test_k114_read_sites_live.py getchunks	15.5	1	1.25 x slowest of three solo runs (intel2, final tree: slowest 12.05 s, x1.25 rounded up to 5 s)	test-long	client/inode_rpc,client/node_cache	K114 fix 2: a GETCHUNKS read cut while its leader is stopped is repeated on another voter: the file bytes are the ones written	store-scratch
 python3 tests/test_k114_read_sites_live.py query	17.25	1	1.25 x slowest of three solo runs (intel2, final tree: slowest 13.9 s, x1.25 rounded up to 5 s)	test-long	client/inode_rpc,client/node_cache	K114 fix 2: an unpinned query snapshot cut while its member is stopped is repeated on another voter: the same names as before the stop	store-scratch

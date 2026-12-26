@@ -51,6 +51,12 @@ int efs_rdma_zc_region_add(void *p, size_t n) { (void)p; (void)n; return 0; }
 #include "progress.c"
 #include "bufpool.c"
 #include "writer_state.c"
+/* Nothing in src attaches a writer state any more: the live branches on it are driven by hand. */
+static struct efs_writer_state *test_writer(void) {
+    struct efs_writer_state *s=efs_buf_metadata_alloc(sizeof(*s));
+    if (s) { memset(s,0,sizeof(*s)); s->ranges.bytes.chunk_size=EFS_CHUNK_SIZE; }
+    return s;
+}
 /* Hash implementation is covered by the durable LSM test; this harness faults
  * the actual cache identity/ownership transitions without SIMD linkage. */
 void efs_hash(const void *input,size_t n,uint8_t out[EFS_HASH_SIZE]) {
@@ -90,10 +96,7 @@ void efs_export_present_add(struct efs_export *ex,efs_ino_t ino,int which,int de
 '''
 source += '\n'+(function(w,'dcache_index_set') if 'static void dcache_index_set(' in w else 'static void dcache_index_set(uint64_t a[64][16],uint32_t s){(void)a;(void)s;}')
 source += '\n'+function(w,'dcache_set_dirty')
-ticket_source=(root/'src/meta/put_ticket.c').read_text()
-for name in ['wr32','wr64','ticket_shard','ticket_key','efs_put_ticket_encode','efs_put_ticket_from_pub']:
-    source+='\n'+function(ticket_source,name)
-for name in ['dcache_slot','dcache_mu','dcache_find','dcache_find_meta','dcache_snapshot_done_locked','dcache_snapshot_done','dcache_snapshot_committed_after','dcache_metadata_idle','dcache_chain_reuse','dcache_keep_on_drop','efs_dcache_bind_writer_run','efs_dcache_bind_writer','dcache_typed_admission_idle','efs_dcache_write_lane_run','efs_dcache_write_lane','dcache_snapshot_lane','efs_dcache_snapshot_lane','efs_dcache_snapshot_publication','efs_dcache_begin_publication','efs_dcache_finish_publication','efs_dcache_publication_report','efs_dcache_complete_publication','efs_dcache_publication_request_ticketed','efs_dcache_publication_request','efs_dcache_consume_publication','efs_dcache_publication_result','dcache_take']:
+for name in ['dcache_slot','dcache_mu','dcache_find','dcache_find_meta','dcache_snapshot_done_locked','dcache_snapshot_done','dcache_snapshot_committed_after','dcache_metadata_idle','dcache_chain_reuse','dcache_keep_on_drop','dcache_take']:
     source += '\n'+function(w,name)
 source += '\n'+function(w,'efs_client_shared_snapshot_matches')
 source += '\nstatic uint32_t data_chunk_size(void){return EFS_CHUNK_SIZE;}'
@@ -125,7 +128,7 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t n) {
 '''
 for name in ['dcache_flush_complete','flush_pipe_init','flush_pipe_unsent','flush_pipe_retire','flush_pipe_drain','flush_pipe_add']:
     source += '\n'+function(w,name)
-source += '\n'+function(w,'efs_dcache_admit_lane_write_run')+'\n'+function(w,'efs_dcache_admit_lane_write')+'\n'+function(w,'dcache_range_covered')+'\n'+function(w,'efs_dcache_overlay_lane')+'\n'+function(w,'efs_dcache_retire_clipped')
+source += '\n'+function(w,'dcache_range_covered')
 source += r'''
 static int dcache_store_owned(efs_ino_t ino, uint32_t ci, uint8_t *p, uint32_t len, const struct dcache_init *in) {
     pthread_mutex_t *mu=dcache_mu(dcache_slot(ino,ci));
@@ -360,7 +363,7 @@ int main(void) {
     dcache_drop_locked(1,0,0);assert(e->data==p); /* even explicit cache drop */
     e->stalled=0;
     assert(!dcache_note_committed(1,0,12,12,19));assert(e->data==p&&e->whole_seq==20);
-    e->writer=efs_writer_state_alloc(EFS_CHUNK_SIZE);assert(e->writer);
+    e->writer=test_writer();assert(e->writer);
     e->writer->ranges.bytes.count=1;
     assert(dcache_note_committed(1,0,12,12,20));
     assert(e->data==p && e->writer && dcache_keep_on_drop(e) && !e->whole_seq);
@@ -502,7 +505,7 @@ int main(void) {
     owned->dirty=0;owned->on_dirty=0;dcache_pin_release(owned);dcache_note_dirty_bytes(-(int64_t)EFS_CHUNK_SIZE);
     efs_buf_free(owned->data,EFS_CHUNK_SIZE);owned->data=NULL;owned->len=0;owned->have_base=0;
     owned->ino=1;owned->ci=0;
-    owned->writer=efs_writer_state_alloc(EFS_CHUNK_SIZE);assert(owned->writer);
+    owned->writer=test_writer();assert(owned->writer);
     owned->writer->ranges.bytes.count=1;
     assert(dcache_keep_on_drop(owned) && !dcache_metadata_idle(owned));
     dcache_drop_locked(1,0,0);assert(owned->writer && owned->ino==1);
@@ -514,252 +517,12 @@ int main(void) {
     owned->writer->has_publication=0;
     dcache_drop_locked(1,0,0);assert(!owned->writer && !g_metadata);
     struct dcache_ent *idle=efs_buf_metadata_alloc(sizeof(*idle));assert(idle);
-    idle->writer=efs_writer_state_alloc(EFS_CHUNK_SIZE);assert(idle->writer);
+    idle->writer=test_writer();assert(idle->writer);
     owned->next=idle;dcache_index_set(g_dcache.chain_slots,owned_slot);
     assert(dcache_chain_reuse(owned_slot)==idle && !idle->writer);
     assert(g_metadata==sizeof(*idle));
-    idle->writer=efs_writer_state_alloc(EFS_CHUNK_SIZE);assert(idle->writer);
+    idle->writer=test_writer();assert(idle->writer);
     efs_dcache_trim_metadata();assert(!owned->next && !g_metadata);
-    /* Binding must not invent authority for previously accepted bytes. */
-    owned->ino=1;owned->ci=0;owned->data=efs_buf_alloc(EFS_CHUNK_SIZE);
-    owned->len=EFS_CHUNK_SIZE;assert(owned->data);owned->data[0]=77;
-    struct efs_msg_inode_writer_view_reply view={.ino=1,.generation=7};
-    owned->dirty=1;
-    assert(efs_dcache_bind_writer(1,7,0,&view)==EFS_ERR_BUSY && !owned->writer);
-    owned->dirty=0;owned->pin_held=1;
-    assert(efs_dcache_bind_writer(1,7,0,&view)==EFS_ERR_BUSY && !owned->writer);
-    owned->pin_held=0;view.generation=8;
-    assert(efs_dcache_bind_writer(1,7,0,&view)!=EFS_OK && !owned->writer);
-    view.generation=7;
-    assert(efs_dcache_bind_writer(1,7,0,&view)==EFS_OK);
-    assert(owned->writer->ranges.ino==1 && owned->writer->ranges.generation==7);
-    assert(owned->data[0]==77 && !owned->dirty);
-    owned->writer->ranges.bytes.chunk_size*=2;
-    struct efs_writer_state bad_geometry=*owned->writer;
-    assert(efs_dcache_bind_writer(1,7,0,&view)==EFS_ERR_INVAL);
-    assert(!memcmp(owned->writer,&bad_geometry,sizeof(bad_geometry)) && owned->data[0]==77);
-    owned->writer->ranges.bytes.chunk_size/=2;
-    uint64_t charged_metadata=g_metadata;
-    assert(efs_dcache_bind_writer(1,7,0,&view)==EFS_OK && g_metadata==charged_metadata);
-    view.authority_epoch=1;view.history.count=1;
-    view.history.entries[0]=(struct efs_content_fence){1, 100, 0};
-    assert(efs_dcache_bind_writer(1,7,0,&view)==EFS_OK);
-    view.authority_epoch=0;view.history.count=0;
-    assert(efs_dcache_bind_writer(1,7,0,&view)==EFS_ERR_STALE);
-    view.authority_epoch=1;view.history.count=1;
-    view.history.entries[0]=(struct efs_content_fence){1, 100, 0};
-    struct efs_msg_lane_writer_view_reply cached_view={.view=view,.chunk_size=owned->len};
-    uint8_t patch[4]={1,2,3,4};
-    uint8_t original_byte=owned->data[10];
-    assert(efs_dcache_write_lane(1,8,0,&cached_view,10,patch,4)!=EFS_OK);
-    assert(!owned->dirty && owned->data[10]==original_byte);
-    assert(efs_dcache_write_lane(1,7,0,&cached_view,10,patch,4)==EFS_OK);
-    assert(owned->dirty && owned->pin_held && !memcmp(owned->data+10,patch,4));
-    uint8_t *cached_copy=malloc(owned->len);assert(cached_copy);
-    struct efs_writer_plan cached_plan;
-    struct efs_msg_inode_getchunks_reply *cached_base=calloc(1,sizeof(*cached_base));assert(cached_base);
-    cached_base->ino=1;cached_base->generation=7;cached_base->authority_epoch=1;
-    assert(efs_dcache_snapshot_lane(1,7,0,&cached_view,cached_base,&cached_plan,cached_copy,owned->len)==EFS_OK);
-    assert(cached_copy[0]==0 && !memcmp(cached_copy+10,patch,4));
-    assert(efs_dcache_snapshot_publication(1,7,0,&cached_view,cached_base,&cached_plan,cached_copy,owned->len)==EFS_OK);
-    uint64_t sequence=cached_plan.cache_sequence;assert(sequence);
-    assert(efs_dcache_begin_publication(1,8,0,&cached_plan,10)==EFS_ERR_INVAL);
-    assert(efs_dcache_begin_publication(1,7,0,&cached_plan,10)==EFS_OK);
-    struct efs_chunk_rec uploaded={.ino=1,.chunk_generation=10},report;
-    for(unsigned i=0;i<EFS_NUM_FRAGMENTS;i++) uploaded.nodes[i]=i+1;
-    assert(efs_dcache_complete_publication(1,7,0,10,sequence,EFS_OK)==EFS_ERR_BUSY);
-    assert(efs_dcache_finish_publication(1,7,0,10,sequence,EFS_OK,&uploaded)==EFS_OK);
-    assert(efs_dcache_publication_report(1,7,0,10,sequence,&report)==EFS_OK);
-    assert(report.file_generation==7 && report.publish_flags==3 && report.base_gen==0);
-    assert(efs_dcache_publication_report(1,7,0,10,sequence,(void *)owned->data)==EFS_ERR_INVAL);
-    assert(efs_dcache_complete_publication(1,7,0,10,sequence,EFS_ERR_STALE)==EFS_ERR_STALE);
-    assert(owned->writer->has_publication && owned->dirty && owned->pin_held);
-
-    assert(efs_dcache_snapshot_lane(1,7,0,&cached_view,cached_base,&cached_plan,cached_copy,owned->len)==EFS_ERR_BUSY);
-    struct efs_msg_publication request;
-    assert(efs_dcache_publication_request(1,7,0,10,sequence,100,&request)==EFS_OK);
-    assert(request.size==100);
-    assert(efs_dcache_publication_request(1,7,0,10,sequence,999,&request)==EFS_OK && request.size==100);
-    assert(efs_dcache_publication_request(1,7,0,10,sequence,999,(void *)owned->data)==EFS_ERR_INVAL);
-    struct efs_msg_publication_reply outcome={0};
-    assert(efs_dcache_publication_result(1,7,0,10,sequence,&outcome)==EFS_ERR_BUSY);
-    assert(owned->writer->has_publication && owned->dirty && owned->pin_held);
-    outcome.state=EFS_PUBLICATION_PENDING;outcome.verdict=EFS_META_PUBLICATION_PENDING;
-    memcpy(outcome.digest,owned->writer->publication.result_digest,EFS_HASH_SIZE);
-    assert(efs_dcache_publication_result(1,7,0,10,sequence,&outcome)==EFS_ERR_BUSY);
-    assert(owned->writer->has_publication && owned->dirty && owned->pin_held && owned->data);
-    outcome.state=EFS_PUBLICATION_APPLY_PENDING;outcome.verdict=EFS_META_PUBLICATION_PENDING;
-    outcome.receipt_index=55;outcome.receipt_term=8;
-    assert(efs_dcache_publication_result(1,7,0,10,sequence,&outcome)==EFS_ERR_BUSY);
-    assert(owned->writer->has_publication && owned->dirty && owned->pin_held && owned->data);
-    outcome.state=EFS_PUBLICATION_RETIRED;outcome.verdict=EFS_META_PUBLICATION_RETIRED;
-    memcpy(outcome.digest,owned->writer->publication.result_digest,EFS_HASH_SIZE);
-    assert(efs_dcache_publication_result(1,7,0,10,sequence,&outcome)==EFS_ERR_BUSY);
-    assert(owned->writer->has_publication && owned->dirty && owned->pin_held && owned->data);
-    memset(outcome.digest,0,sizeof(outcome.digest));
-    outcome.state=EFS_PUBLICATION_REJECTED;outcome.verdict=EFS_ERR_STALE;
-    assert(efs_dcache_publication_result(1,7,0,10,sequence,&outcome)==EFS_ERR_STALE);
-    assert(owned->writer->has_publication && owned->dirty && owned->pin_held);
-    memcpy(outcome.digest,owned->writer->publication.result_digest,EFS_HASH_SIZE);
-    assert(efs_dcache_publication_result(1,7,0,10,sequence,&outcome)==EFS_ERR_STALE);
-    assert(!owned->writer->has_publication && owned->dirty && owned->pin_held && owned->data);
-    assert(owned->writer->ranges.bytes.count && !owned->object_gen);
-    assert(efs_dcache_snapshot_publication(1,7,0,&cached_view,cached_base,&cached_plan,cached_copy,owned->len)==EFS_OK);
-    sequence=cached_plan.cache_sequence;
-    struct efs_opid put_identity;assert(!efs_client_publication_id(sequence,&put_identity));
-    uint64_t ticket_object=efs_meta_candidate_gen(put_identity.client_uuid,1,sequence,0,0);
-    uploaded.chunk_generation=ticket_object;uploaded.publish_flags=EFS_CHUNK_REC_F_FRESH_OBJECT;
-    assert(efs_dcache_begin_publication(1,7,0,&cached_plan,ticket_object)==EFS_OK);
-    assert(efs_dcache_finish_publication(1,7,0,ticket_object,sequence,EFS_OK,&uploaded)==EFS_OK);
-    assert(!efs_dcache_publication_report(1,7,0,ticket_object,sequence,&report));
-    struct efs_meta_pub ticket_pub;assert(!efs_publication_from_rec(&report,101,&ticket_pub));
-    ticket_pub.publication_id=put_identity;ticket_pub.put_id=put_identity;
-    ticket_pub.put_fragment_len=EFS_MIN_CHUNK_SIZE/2;ticket_pub.put_member_mask=7;
-    struct efs_put_ticket ticket;assert(!efs_put_ticket_from_pub(&ticket_pub,&ticket));
-    assert(!efs_dcache_publication_request_ticketed(1,7,0,ticket_object,sequence,101,&ticket,&request));
-    assert(request.ticketed && request.size==101 && request.put_id.seq==sequence);
-    uint8_t bound_digest[EFS_HASH_SIZE];memcpy(bound_digest,owned->writer->publication.result_digest,EFS_HASH_SIZE);
-    ticket.body_digest[0]^=1;
-    assert(efs_dcache_publication_request_ticketed(1,7,0,ticket_object,sequence,999,&ticket,&request)==EFS_ERR_STALE);
-    assert(efs_dcache_publication_request(1,7,0,ticket_object,sequence,999,&request)==EFS_ERR_STALE);
-    assert(!memcmp(bound_digest,owned->writer->publication.result_digest,EFS_HASH_SIZE));
-    ticket.body_digest[0]^=1;
-    assert(!efs_dcache_publication_request_ticketed(1,7,0,ticket_object,sequence,999,&ticket,&request) && request.size==101);
-    outcome.state=EFS_PUBLICATION_COMMITTED;outcome.verdict=EFS_OK;
-    memcpy(outcome.digest,owned->writer->publication.result_digest,EFS_HASH_SIZE);
-    assert(efs_dcache_publication_result(1,7,0,ticket_object,sequence,&outcome)==EFS_OK);
-    assert(!owned->dirty && !owned->pin_held && !owned->data);
-    free(cached_base);free(cached_copy);
-
-    dcache_drop_locked(1,0,0);assert(!owned->writer && !g_metadata && !g_live);
-    /* A publication carrying the reserved flag is refused without
-     * disturbing ownership; the plain path then completes. */
-    cached_view=(struct efs_msg_lane_writer_view_reply){.view={.ino=777,.generation=7},
-        .chunk_size=EFS_MIN_CHUNK_SIZE};
-    assert(!efs_dcache_admit_lane_write(777,7,0,&cached_view,0,patch,4));
-    struct dcache_ent *reserved_entry=dcache_find_meta(dcache_slot(777,0),777,0);
-    struct efs_msg_inode_getchunks_reply *reserved_base=calloc(1,sizeof(*reserved_base));assert(reserved_base);
-    reserved_base->ino=777;reserved_base->generation=7;
-    uint8_t reserved_image[EFS_MIN_CHUNK_SIZE];struct efs_writer_plan reserved_plan;
-    assert(!efs_dcache_snapshot_publication(777,7,0,&cached_view,reserved_base,
-        &reserved_plan,reserved_image,sizeof(reserved_image)));
-    sequence=reserved_plan.cache_sequence;
-    struct efs_chunk_rec reserved_put={.ino=777,.chunk_generation=77,
-        .publish_flags=EFS_CHUNK_REC_F_FRESH_OBJECT|EFS_CHUNK_REC_F_RESERVED};
-    for(unsigned i=0;i<3;i++)reserved_put.nodes[i]=i+1;
-    assert(!efs_dcache_begin_publication(777,7,0,&reserved_plan,77));
-    assert(efs_dcache_finish_publication(777,7,0,77,sequence,EFS_OK,&reserved_put)==EFS_ERR_INVAL);
-    assert(!reserved_entry->writer->publication_ready && reserved_entry->dirty &&
-        reserved_entry->writer->ranges.bytes.count && !memcmp(reserved_entry->data,patch,4));
-    struct efs_chunk_rec plain_put=reserved_put;plain_put.publish_flags=EFS_CHUNK_REC_F_FRESH_OBJECT;
-    assert(!efs_dcache_finish_publication(777,7,0,77,sequence,EFS_OK,&plain_put));
-    assert(!efs_dcache_publication_request(777,7,0,77,sequence,4,&request));
-    assert(!(request.rec.publish_flags&EFS_CHUNK_REC_F_RESERVED));
-    outcome=(struct efs_msg_publication_reply){.state=EFS_PUBLICATION_COMMITTED};
-    memcpy(outcome.digest,reserved_entry->writer->publication.result_digest,EFS_HASH_SIZE);
-    assert(!efs_dcache_publication_result(777,7,0,77,sequence,&outcome));
-    assert(!reserved_entry->dirty && !reserved_entry->pin_held && !reserved_entry->data);
-    free(reserved_base);dcache_drop_locked(777,0,0);assert(!g_metadata && !g_live);
-    /* Fresh typed admission reserves exact sparse ownership; gaps never become
-     * readable just because the body exists. Failure cannot adopt legacy bytes. */
-    cached_view=(struct efs_msg_lane_writer_view_reply){.view={.ino=555,.generation=7,.chunk_index=0}};
-    cached_view.chunk_size=EFS_MIN_CHUNK_SIZE;
-    assert(efs_dcache_admit_lane_write(555,7,0,&cached_view,10,patch,4)==EFS_OK);
-    struct dcache_ent *fresh=dcache_find_meta(dcache_slot(555,0),555,0);
-    assert(fresh && fresh->writer && fresh->dirty && fresh->pin_held && !fresh->have_base);
-    assert(dcache_range_covered(fresh,10,4) && !dcache_range_covered(fresh,9,5));
-    assert(efs_dcache_admit_lane_write(555,7,0,&cached_view,20,patch,4)==EFS_OK);
-    assert(!dcache_range_covered(fresh,10,14));
-    assert(efs_dcache_admit_lane_write(555,8,0,&cached_view,10,patch,4)!=EFS_OK);
-    struct efs_msg_inode_getchunks_reply *read_base=calloc(1,sizeof(*read_base));assert(read_base);
-    read_base->ino=555;read_base->generation=7;
-    uint8_t read_image[EFS_MIN_CHUNK_SIZE];memset(read_image,0x33,sizeof(read_image));
-    assert(efs_dcache_overlay_lane(555,7,0,&cached_view,read_base,read_image,sizeof(read_image))==EFS_OK);
-    assert(!memcmp(read_image+10,patch,4) && read_image[14]==0x33 && !memcmp(read_image+20,patch,4));
-    cached_view.view.authority_epoch=1;cached_view.view.history.count=1;
-    cached_view.view.history.entries[0]=(struct efs_content_fence){1, 12, 0};read_base->authority_epoch=1;
-    memset(read_image,0x33,sizeof(read_image));
-    assert(efs_dcache_overlay_lane(555,7,0,&cached_view,read_base,read_image,sizeof(read_image))==EFS_OK);
-    assert(!memcmp(read_image+10,patch,2) && read_image[12]==0x33 && read_image[20]==0x33);
-    cached_view.view.oldest_complete_epoch=1;
-    memset(read_image,0x33,sizeof(read_image));
-    assert(efs_dcache_overlay_lane(555,7,0,&cached_view,read_base,read_image,sizeof(read_image))==EFS_ERR_STALE);
-    for(unsigned i=0;i<sizeof(read_image);i++)assert(read_image[i]==0x33);
-    cached_view.view.oldest_complete_epoch=0;read_base->generation=8;
-    assert(efs_dcache_overlay_lane(555,7,0,&cached_view,read_base,read_image,sizeof(read_image))==EFS_ERR_STALE);
-    read_base->generation=7;
-    assert(efs_dcache_overlay_lane(555,7,0,&cached_view,read_base,fresh->data,fresh->len)==EFS_ERR_INVAL);
-    assert(efs_dcache_retire_clipped(555,7,0,&cached_view,read_base)==EFS_ERR_BUSY);
-    cached_view.view.history.entries[0].size=9;
-    assert(efs_dcache_retire_clipped(555,7,0,&cached_view,read_base)==EFS_OK);
-    assert(!fresh->data && !fresh->dirty && !fresh->pin_held && !efs_writer_state_owned(fresh->writer));
-    /* Idle typed body reuse preserves extra accounting for the same FileID;
-     * it never transfers that obligation to another generation. */
-    fresh->present_extra=1;cached_view.view.generation=8;
-    assert(efs_dcache_admit_lane_write(555,8,0,&cached_view,10,patch,4)==EFS_ERR_BUSY);
-    assert(!fresh->data && fresh->present_extra);
-    cached_view.view.generation=7;
-    assert(!efs_dcache_admit_lane_write(555,7,0,&cached_view,10,patch,4));
-    assert(fresh->data && fresh->present_extra && efs_writer_state_owned(fresh->writer));
-    cached_view.view.authority_epoch=2;cached_view.view.history.count=2;
-    cached_view.view.history.entries[1]=(struct efs_content_fence){2, 0, 0};read_base->authority_epoch=2;
-    assert(!efs_dcache_retire_clipped(555,7,0,&cached_view,read_base));
-    assert(!fresh->data && fresh->present_extra);
-    free(read_base);
-    dcache_drop_locked(555,0,0);assert(!g_metadata && !g_live);
-    /* Snapshot outputs must never overwrite body/state through partial aliases. */
-    uint32_t cs=EFS_MIN_CHUNK_SIZE;
-    uint8_t *body=malloc(cs+1), *copy=malloc(cs); assert(body && copy);
-    memset(body,77,cs+1);
-    struct efs_writer_state *writer=NULL;
-    view=(struct efs_msg_inode_writer_view_reply){.ino=1,.generation=7};
-    struct efs_msg_lane_writer_view_reply lane_view={.view=view,.chunk_size=cs*2};
-    assert(efs_writer_state_write_lane(&writer,&lane_view,body,cs,0,body,8)==EFS_ERR_PROTO);
-    assert(!writer && body[0]==77);
-    lane_view.chunk_size=cs;lane_view.reserved=1;
-    assert(efs_writer_state_write_lane(&writer,&lane_view,body,cs,0,body,8)!=EFS_OK);
-    assert(!writer);lane_view.reserved=0;
-    assert(efs_writer_state_write_lane(&writer,&lane_view,body,cs,0,body,8)==EFS_OK);
-    struct efs_msg_inode_getchunks_reply *base=calloc(1,sizeof(*base));assert(base);
-    base->ino=1;base->generation=7;
-    struct efs_writer_plan plan, saved_plan;memset(&plan,0x5a,sizeof(plan));saved_plan=plan;
-    assert(efs_writer_state_snapshot(writer,&view,base,body,cs,&plan,body+1)==EFS_ERR_INVAL);
-    assert(body[0]==77 && body[cs]==77 && !memcmp(&plan,&saved_plan,sizeof(plan)));
-    assert(efs_writer_state_snapshot(writer,&view,base,body,cs,(void *)copy,copy)==EFS_ERR_INVAL);
-    assert(efs_writer_state_snapshot(writer,&view,base,body,cs,&plan,(void *)writer)==EFS_ERR_INVAL);
-    assert(efs_writer_state_snapshot(writer,&view,base,body,cs,&plan,copy)==EFS_OK);
-    assert(copy[0]==77 && copy[8]==0);
-    saved_plan=plan;lane_view.chunk_size=cs*2;
-    assert(efs_writer_state_snapshot_lane(writer,&lane_view,base,body,cs,&plan,copy)==EFS_ERR_PROTO);
-    assert(!memcmp(&plan,&saved_plan,sizeof(plan)) && copy[0]==77);
-    lane_view.chunk_size=cs;
-    assert(efs_writer_state_snapshot_lane(writer,&lane_view,base,body,cs,&plan,copy)==EFS_OK);
-    ++base->generation;
-    assert(efs_writer_state_snapshot_lane(writer,&lane_view,base,body,cs,&plan,copy)==EFS_ERR_STALE);
-    --base->generation;
-    struct efs_writer_plan forged=plan;
-    forged.original.ranges[0].len=forged.surviving.ranges[0].len=4;
-    assert(efs_writer_state_put(writer,&forged,19,2)==EFS_ERR_STALE);
-    assert(!writer->has_publication && writer->ranges.bytes.ranges[0].len==8);
-    assert(efs_writer_state_begin_put(writer,&plan,19,2)==EFS_OK);
-    assert(efs_writer_state_report(writer,19,2,EFS_OK)==EFS_ERR_BUSY);
-    assert(efs_writer_state_finish_put(writer,20,2,EFS_OK)==EFS_ERR_STALE);
-    assert(efs_writer_state_finish_put(writer,19,2,EFS_ERR_NET)==EFS_ERR_NET);
-    assert(!writer->has_publication && writer->ranges.bytes.count);
-    assert(efs_writer_state_begin_put(writer,&plan,19,3)==EFS_OK);
-    assert(efs_writer_state_finish_put(writer,19,3,EFS_OK)==EFS_OK);
-    assert(efs_writer_state_finish_put(writer,19,3,EFS_ERR_NET)==EFS_ERR_BUSY);
-    assert(writer->has_publication && writer->publication_ready);
-
-    assert(efs_writer_state_report(writer,19,3,EFS_OK)==EFS_OK);
-    assert(efs_writer_state_write_lane(&writer,&lane_view,body,cs,500,body,4)==EFS_OK);
-    assert(efs_writer_state_retire_clipped(writer,&lane_view,base)==EFS_ERR_BUSY);
-    lane_view.view.authority_epoch=1;lane_view.view.history.count=1;
-    lane_view.view.history.entries[0]=(struct efs_content_fence){1, 100, 0};
-    base->authority_epoch=1;
-    assert(efs_writer_state_retire_clipped(writer,&lane_view,base)==EFS_OK);
-    assert(!efs_writer_state_owned(writer) && writer->ranges.observed_epoch==1);
-    assert(efs_writer_state_free(writer)==EFS_OK);free(body);free(copy);free(base);
     /* Saturate the real metadata allocator with published, body-less nodes.
      * An unresolved and a stalled node must survive pressure reclamation. */
     struct dcache_ent *head=&g_dcache.e[0];
