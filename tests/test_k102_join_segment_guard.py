@@ -35,8 +35,6 @@ def slow_holder(t, port, delete, cut):
     t.damage('pack', 3, ident)
     hold.write_text(f'{PACK_OBJECT_READ} -1 0 {fifo}')
     t.restart(3, extra_env={'EFS_FAULT_HOLD_REQUEST_FILE': str(hold)})
-    t.c.stop(1)
-    t.restart(1)   # no pooled connection to the member 3 that was stopped: a dead one reads as silence
     t.c.wait_voters([1, 2, 3], lambda i, v: v == {0: (1, 7), 2: (1, 7)})
     h.k.place_leaders(t.c, 1)
     before, got = t.c.log(1).count(cut), []
@@ -48,6 +46,11 @@ def slow_holder(t, port, delete, cut):
             return None
         time.sleep(0.05)
     time.sleep(HOLD_S)   # the case itself: a member that answers its probes and is slow
+    # answered already and refused: the hold took someone else's ask, this delete never waited on it
+    if not th.is_alive() and got and got[0][1][:12].hex() != ACCEPTED:
+        with open(fifo, 'wb') as out:
+            out.write(b'x')
+        return None
     with open(fifo, 'wb') as out:
         out.write(b'x')
     th.join(60 * h.k.SLOW)
@@ -115,7 +118,7 @@ try:
         sys.exit(1)
     slow = slow_holder(t, port, delete, cut)
     if slow is None:
-        print('NOTRUN: member 3 never held a PACK_OBJECT_READ')
+        print('NOTRUN: the delete never waited on a held PACK_OBJECT_READ of member 3')
         sys.exit(77)
     print(f'slow holder: delete reply {slow[0]}, cuts {slow[1]}')
     ok = slow[0] is not None and slow[0] != ACCEPTED and not slow[1]

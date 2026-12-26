@@ -199,9 +199,21 @@ refused for silence: that would stop space being freed for as long as one member
 ends nothing else: a member that answers probes and is slow keeps the full 30 s, and its "I hold it" counts.
 
 **Not covered.** The cut ends an ask already in flight when the probe fails. One that starts afterwards waits: 7.2 s
-after a missed probe, 30 s once the member is marked down (measured, delete `X` and `Z`). A pooled connection that
-died with a restarted member fails at once and reads as silence (by source, not run).
+after a missed probe, 30 s once the member is marked down (measured, delete `X` and `Z`). A restarted holder is not
+skipped: the pool drops a connection idle over 1 s whose peer closed it (`peer_conn_get`), and the case restarts the
+holder with member 1 running and has the delete refused.
 
-**Run** (`tests/test_k102_join_segment_guard.py`, three loopback members, fstor007, solo, TCP): unfixed, delete `X`
-30.0 s; fixed, 8 of 8 pass, and the slow holder (answer held 6 s) has the delete refused. Mutant where the ask also
-gives up after 4 s by itself: the delete is accepted, red 3 of 3. Not run under load.
+**Run**, fstor007 (x86_64, RHEL 9.7), three loopback members, TCP, one run at a time, not under load. Tree: the
+`0f1a71bc1f` tree with this change patched into a run-directory copy, not an archive of the commit.
+
+```
+EFS_STORE_ROOT=<run> EFS_TRANSPORT=tcp make tests/faults/efsd efs-mgmt
+EFS_STORE_ROOT=<run> EFS_TRANSPORT=tcp python3 tests/test_k102_join_segment_guard.py
+```
+
+Unfixed source: delete `X` and `Z` 30.0 s, red. Fixed: passes, about 13.5 s wall, the held delete refused. Mutants,
+one line each: in `host_inode_rpc_peer`, `host_reply_wait(..., req_type == EFS_MSG_PACK_OBJECT_READ ? 4000 : 0)`
+(the ask also gives up by itself): the held delete is accepted, red 3 of 3. In `segment_store.c`,
+`server_pack_absent_by_majority = 0` (a `PUT` asks every voter): red on the count of cuts, 5 of 5 (first arm).
+The 7.2 s and 30 s figures: the same case without the `PUT`s, with the deletes sent only after member 1 had logged
+`voter node 3 is silent` (7.2 s) or `unresponsive` (30 s), one run each.
