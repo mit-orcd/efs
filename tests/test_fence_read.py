@@ -60,10 +60,11 @@ static int put_win_open_in(efs_ino_t i,uint32_t a,uint32_t b){(void)i;(void)a;(v
 #define RDCACHE_STRIPES 1
 struct rdcache_ent {
     efs_ino_t ino; uint32_t ci; uint8_t *data; uint32_t len,tick;
-    uint64_t gen; int published,pending,pins;
+    uint64_t gen; int published,pending,pins,was_read; uint32_t stored_at;
 };
 static struct { struct rdcache_ent e[1][RDCACHE_WAYS];
     uint32_t tick; pthread_cond_t cv[1]; } g_rdcache;
+static uint32_t g_rdcache_steal_cursor;
 static pthread_mutex_t cache_mu=PTHREAD_MUTEX_INITIALIZER;
 static uint32_t rdcache_slot(efs_ino_t ino,uint32_t ci) {(void)ino;(void)ci;return 0;}
 static pthread_mutex_t *rdcache_mu(uint32_t s) {(void)s;return &cache_mu;}

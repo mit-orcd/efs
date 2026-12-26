@@ -16,7 +16,11 @@ start)
     done
     log=/tmp/efs/logs/k505
     mkdir -p $log
-    if [ "$seed" = - ]; then args="$ip:$port"; else args="--join $seed --listen $ip:$port"; fi
+    if [ "$seed" = - ]; then # founding writes the store and exits; the server then starts plainly
+        "$tree/efsd" --init-cluster "$ip:$port" "$stores" >$log/init-$port.log 2>&1; args="$ip:$port"
+    else
+        args="--join $seed --listen $ip:$port"
+    fi
     nohup "$tree/efsd" $args "$stores" --quota 60G --discovery-port 0 >$log/efsd-$port.log 2>&1 </dev/null &
     echo $! >$log/efsd-$port.pid
     sleep 2
