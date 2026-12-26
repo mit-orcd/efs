@@ -47,11 +47,14 @@ int main(void){
    }
   }
  }
+ /* Past the last part number there is: refused as the shared path refuses it. */
+ g_taken_back=0;writes=reply=0;ll_write_run((void*)1,42,"abc",3,(off_t)UINT32_MAX*131072,&f);
+ if(reply!=-EOVERFLOW||writes){printf("past the last part: write() returned %d, staged %d\n",reply,writes);bad=1;}
  puts(bad?"a write() under exclusive rights was staged into a taken-back part":"PASS a taken-back part refuses both write callbacks under exclusive rights");
  return bad;
 }
 '''
-helper = fn('write_taken_back') + '\n' if 'write_taken_back(' in s else ''
+helper = ''.join(fn(n) + '\n' for n in ('write_parts', 'write_taken_back') if n + '(' in s)
 body = '\n'.join(fn(n) for n in ['fuse_kill_privileges', 'fuse_kill_write_privileges', 'fuse_write_errno',
                                  'fuse_write_remove_privileges'])
 entries = '\n'.join(fn(n) for n in ['efs_fuse_write', 'efs_fuse_write_buf', 'll_write_run', 'll_write_buf_run',

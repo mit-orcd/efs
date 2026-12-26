@@ -662,14 +662,28 @@ static int fills_chunk(size_t size)
     return cs && size >= cs;
 }
 
+/* The parts [*first, *end) a write() of size > 0 bytes at offset >= 0 covers. */
+static int write_parts(off_t offset, size_t size, uint32_t cs, uint32_t *first, uint32_t *end)
+{
+    uint64_t start = (uint64_t)offset;
+    if (!cs || start > UINT64_MAX - size || (start + size - 1) / cs >= UINT32_MAX)
+        return -EOVERFLOW;
+    *first = start / cs;
+    *end = (start + size - 1) / cs + 1;
+    return 0;
+}
+
 /* Exclusive rights read the mark too: fsync() on a record refused for good (D86) sets it in any mode, with a failed
  * upload still out whose end drops the whole part. The shared path asks in shared_write_refresh(). */
 static int write_taken_back(efs_ino_t ino, const struct fuse_file_info *fi, off_t offset, size_t size)
 {
-    uint32_t cs = fuse_chunk_size();
-    if (!cs || !size || offset < 0 || (fi && (fi->flags & O_APPEND))) /* O_APPEND: efs_client_append_stage_enter */
+    uint32_t first, end;
+    if (!size || offset < 0 || (fi && (fi->flags & O_APPEND))) /* O_APPEND: efs_client_append_stage_enter */
         return 0;
-    return efs_dcache_taken_back_pending(ino, (uint64_t)offset / cs, ((uint64_t)offset + size - 1) / cs + 1) ? -EIO : 0;
+    int rc = write_parts(offset, size, fuse_chunk_size(), &first, &end);
+    if (rc)
+        return rc;
+    return efs_dcache_taken_back_pending(ino, first, end) ? -EIO : 0;
 }
 
 static int shared_write_refresh(efs_ino_t ino, struct fuse_file_info *fi, off_t offset, size_t size,
@@ -680,11 +694,10 @@ static int shared_write_refresh(efs_ino_t ino, struct fuse_file_info *fi, off_t 
      * gets to check its pin. Append staging refreshes the actual range. */
     if (!size || offset < 0 || (fi && (fi->flags & O_APPEND)))
         return 0;
-    uint64_t start = (uint64_t)offset;
-    uint32_t cs = fuse_chunk_size();
-    if (!cs || start > UINT64_MAX - size || (start + size - 1) / cs >= UINT32_MAX)
-        return -EOVERFLOW;
-    uint32_t first = start / cs, end = (start + size - 1) / cs + 1;
+    uint32_t cs = fuse_chunk_size(), first, end;
+    int bad = write_parts(offset, size, cs, &first, &end);
+    if (bad)
+        return bad;
     /* K236: a failed call's discard takes whole chunks and every REPORT mark of the file. So what an earlier call left
      * unpublished (a failed append keeps its bytes) is published first, or this call stages nothing; and a chunk
      * still held by a failed write's running upload is refused. */
