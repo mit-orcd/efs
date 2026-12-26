@@ -1,12 +1,13 @@
 # The final 1.0.1 gate run (Dec 25, 2026)
 
-**Verdict: none yet.** Draft written while parts were still running (Dec 25, 04:56 EST). One part has failed:
-part 1 on fstor007. The first release head is `8bf5a1cf3fb3d401c8490465d66623904e9bb9c9`; every `RESULT` here is of a release
+**Verdict: none yet.** Draft written while parts were still running (first head as of Dec 25, 04:56 EST; the
+second head, [H2](#h2-the-second-head-83754554ee21ec0f123dc0cd7e8381bc00bdc63f), as of 19:40 EST, where parts are still
+open). At the first head one part has failed: part 1 on fstor007. The first release head is `8bf5a1cf3fb3d401c8490465d66623904e9bb9c9`; every `RESULT` here is of a release
 run (`GATE_RELEASE`). Lines, hosts and holds: [the plan](gate101-final-run-plan-20261224.md).
 
 Times are EST, from the first line of the run's `log.txt` (start) and the modification time of its `result.txt` (end).
 Run directories are `~/orcd/scratch/efs/gate101/<head, 12 characters>/<run id>`; 7e's is `/data1/efs/runs/<run id>` on
-efs4. One row per part and head: a later run of a part is a new row with its own head; no row is rewritten.
+efs4. One row per run: a later run of a part is a new row.
 "none" means no `SKIP` or `NOTRUN` line that was found in the run's `log.txt`.
 
 ## Parts
@@ -154,10 +155,14 @@ and that no script has its first run here: the new K566 cell and the export test
 | 2 | `83754554ee21` | fcstor005 | 17:38 | 17:54 | `p2/173751` | passed |  |
 | 7a | `83754554ee21` | fcstor006 | 17:35 | 18:02 | `p7a/173535` | passed | k503-rate 2/2, k503-compact 4/4, k503-memory 2+2 |
 | 7b | `83754554ee21` | fcstor003 | 17:35 | 17:40 | `p7b/173541` | passed | k518-frozen reached 5 of 3-5, k500 2 of 2 |
-| 7c | `83754554ee21` | fcstor003 | 17:40 | 18:04 | `p7c/174059` | passed | 8 of 9 lines; k501-mounted NOTRUN, reached 0 of 10 (the row passes by its units) |
+| 7c | `83754554ee21` | fcstor003 | 17:41 | 18:04 | `p7c/174059` | passed | 8 of 9 lines; k501-mounted NOTRUN, reached 0 of 10 (the row passes by its units) |
 | 4 | `83754554ee21` | node9900 | 17:36 | 18:55 | `p4/173547` | passed | as reported by session bac30908 and its result.txt |
 | 7f | `83754554ee21` | node9900 | 18:57 | 19:27 | `p7f/185703` | passed | k465-pairs reached 10 of 10, passed 5 of 5; pairload tree check: exactly one difference, `src/client/inode_rpc.c` |
 | 7d | `83754554ee21` | fcstor005 | 19:01 | 19:33 | `p7d/190149` | passed | 8 of 8 lines (k475, k470, k520-waiters, k520, k473-nopause, k473-killed, k249, k252) |
+| 3 | `83754554ee21` | fcstor005 | 17:55 | 18:26 | `p3/175531` | passed | `tsan_tsd_destructor` NOTRUN, allowed; session 277c4315's part |
+| 5 | `83754554ee21` | node9901 | 17:35 | 18:55 | `p5/173541` | passed | session bac30908's part |
+| 6a | `83754554ee21` | node9900 | 19:29 | 19:30 | `p6a/192905` | passed | session 277c4315's part |
+| 7e | `83754554ee21` | efs4 | 17:42 |  | `gp7e-837545-174246` | passed | session 277c4315's part; as reported by the tech lead |
 | 10a | `83754554ee21` | fcstor005 | 18:27 | 19:01 | `p10a/182750` | passed | session 277c4315's part |
 | 1b | `83754554ee21` | fstor007 | 18:03 | 18:36 | `p1b/180334` | passed | the rerun; TOTAL 55 PASS=55 FAIL=0 NOTRUN=0 |
 
@@ -226,3 +231,21 @@ and `efs-fuse` 989524 (180324); `efsd` 990768 990894 990895 and `efs-fuse` 99262
 `test_k384c_report_race` and `test_u1_flush_direct_mounted` are red at `83754554ee21` in a hand run on fcstor004. They
 are **not parts of this gate**: the first is K384's cell under D150 (ruled Dec 18), the second an outdated test, repaired
 after the cut.
+
+### My parts at H2: probes and the tree check
+
+A probe was made and was ok before each: 7a and 7b 17:35:26 and 17:35:28, 7c 17:40:49, 7f 18:56:52, 7d 19:01:47. In the
+five run directories every file holding one of the three quota strings is a copy of a repository file that holds it at
+`83754554ee21`.
+
+The pairload tree check before 7f, run again at 18:56:
+
+```
+TREE-MISMATCH /home/erbmi1/orcd/scratch/efs/pairload/t-047beaae139948ba72bb2c132e571ab438aa4e3d
+2138c2138
+< c8e0e00734b75d80ef42cf1c6c36e0dd47798252 src/client/inode_rpc.c
+---
+> 4fae62e5f532efd9792cd59d4896a3e409cf10d3 src/client/inode_rpc.c
+```
+
+Not on this page yet: the results of 6b, 6c, 6d, 6e, 8, 8b and 9 at H2. No H2 verdict is stated here.
