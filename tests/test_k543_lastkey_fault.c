@@ -181,6 +181,14 @@ static int arm(const char *root, const char *name, int at_open, int enomem, int 
     printf("K543-lastkey %-26s compaction rc %d (%s), %u reads and %u allocations failed\n", name, rc,
            rc == EFS_OK ? "success" : "failed", failed_reads, failed_allocs);
     bad = look(kv, name, "after it");
+    if (!at_open) { /* only the new file fails: it must not replace the old ones */
+        int refused = rc != EFS_OK && efs_kv_lsm_store_bad(kv) == !enomem;
+        if (enomem) /* a passing cause: the same store merges again */
+            refused &= efs_kv_lsm_compact(kv) == EFS_OK && !look(kv, name, "merged again");
+        printf("K543-lastkey %-26s unreadable output %s, store_bad %d\n", name, refused ? "refused" : "ACCEPTED",
+               efs_kv_lsm_store_bad(kv));
+        bad |= !refused;
+    }
     efs_kv_lsm_close(kv);
     kv = efs_kv_lsm_open(dir, &cfg);
     assert(kv);
@@ -192,7 +200,7 @@ static int arm(const char *root, const char *name, int at_open, int enomem, int 
 /* The last block does not PARSE: bit 20 of the value length of its middle entry. The walk stops there and the
  * entry before becomes the last key, with no error. Rows of the first blocks are then deleted or rewritten: the
  * compaction must not answer success with a deleted row back or an old value. */
-static void damage(const char *dir)
+static void damage(const char *dir, int tail)
 {
     char path[EFS_TEST_PATH + 384] = "";
     DIR *d = opendir(dir);
@@ -219,6 +227,15 @@ static void damage(const char *dir)
     for (o = off; o < off + len; n++)
         o += 9 + efs_load_le32(b + o + 1) + efs_load_le32(b + o + 5);
     o = off;
+    if (tail) { /* the last record but one swallows the last but 4 bytes: every length up to there is in bounds */
+        for (uint32_t i = 0; i < n - 2; i++)
+            o += 9 + efs_load_le32(b + o + 1) + efs_load_le32(b + o + 5);
+        uint32_t vl = efs_load_le32(b + o + 5) + (off + len - (o + 9 + efs_load_le32(b + o + 1) +
+                                                             efs_load_le32(b + o + 5))) - 4;
+        uint8_t le[4] = {(uint8_t)vl, (uint8_t)(vl >> 8), (uint8_t)(vl >> 16), (uint8_t)(vl >> 24)};
+        assert(pwrite(fd, le, 4, o + 5) == 4 && close(fd) == 0);
+        return;
+    }
     for (uint32_t i = 0; i < n / 2; i++)
         o += 9 + efs_load_le32(b + o + 1) + efs_load_le32(b + o + 5);
     uint8_t c = b[o + 7] ^ 0x10;
@@ -240,7 +257,7 @@ static int parse_arm(const char *root)
     }
     assert(efs_kv_lsm_flush(kv) == EFS_OK && efs_kv_lsm_compact(kv) == EFS_OK);
     efs_kv_lsm_close(kv);
-    damage(dir);
+    damage(dir, 0);
     kv = efs_kv_lsm_open(dir, &cfg);
     assert(kv);
     for (uint32_t i = 0; i < 2 * GONE; i++) {
@@ -409,6 +426,47 @@ static int write_arm(const char *root, const char *name, int err, int want)
     return bad;
 }
 
+static int count_cb(void *u, const uint8_t *k, uint32_t kl, const uint8_t *v, uint32_t vl)
+{
+    (void)k; (void)kl; (void)v; (void)vl;
+    ++*(uint32_t *)u;
+    return 0;
+}
+
+/* The last block parses short. A get of a row behind the damage, a scan and a merge each fail: never "absent", never
+ * fewer rows with success. */
+static int short_arm(const char *root, const char *name, int tail)
+{
+    char dir[EFS_TEST_PATH + 64];
+    uint8_t k[EFS_KV_KEY_MAX], v[VAL], got[VAL];
+    uint32_t kl = 0, seen = 0;
+    size_t n = sizeof(got);
+
+    snprintf(dir, sizeof(dir), "%s/%s", root, name);
+    struct efs_kv *kv = efs_kv_lsm_open(dir, &cfg);
+    assert(kv);
+    for (uint32_t i = 0; i < ROWS; i++) {
+        row(i, k, &kl, v, 'o');
+        assert(efs_kv_put(kv, k, kl, v, VAL) == EFS_OK);
+    }
+    assert(efs_kv_lsm_flush(kv) == EFS_OK && efs_kv_lsm_compact(kv) == EFS_OK);
+    efs_kv_lsm_close(kv);
+    damage(dir, tail);
+    kv = efs_kv_lsm_open(dir, &cfg);
+    assert(kv);
+    row(ROWS - 1, k, &kl, v, 'o');
+    int get = efs_kv_get(kv, k, kl, got, &n);
+    int scan = efs_kv_scan(kv, count_cb, &seen);
+    row(0, k, &kl, v, 'n');
+    assert(efs_kv_put(kv, k, kl, v, VAL) == EFS_OK && efs_kv_lsm_flush(kv) == EFS_OK);
+    int merge = efs_kv_lsm_compact(kv);
+    int bad = get == EFS_OK || get == EFS_ERR_NOT_FOUND || scan == EFS_OK || merge == EFS_OK;
+    printf("K543-lastkey %-26s get rc %d, scan rc %d after %u of %u rows, merge rc %d: %s\n", name, get, scan, seen,
+           ROWS, merge, bad ? "FAIL" : "PASS");
+    efs_kv_lsm_close(kv);
+    return bad;
+}
+
 int main(void)
 {
     char root[EFS_TEST_PATH];
@@ -423,6 +481,8 @@ int main(void)
     failed |= arm(root, "A-EIO-new-low-row", 1, 0, 1);
     failed |= arm(root, "C-ENOMEM-new-low-row", 1, 1, 1);
     failed |= parse_arm(root);
+    failed |= short_arm(root, "D-short-get-scan-merge", 0);
+    failed |= short_arm(root, "D-tail-get-scan-merge", 1);
     failed |= background_arm(root, "E1-ENOMEM-once", 1, 0);
     failed |= background_arm(root, "E2-ENOMEM-twice", 2, 0);
     failed |= background_arm(root, "E3-EIO", 0, 1);

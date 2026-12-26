@@ -102,6 +102,27 @@ static void *kv_flush_finish_one(void *arg)
     return NULL;
 }
 
+/* A new file is read back before it replaces its inputs or the WAL: the open alone serves a file whose last block
+ * cannot be read. */
+static int seg_open_new(struct kv_lsm *l, const char *path, struct kv_seg **out)
+{
+    const uint8_t *lk = NULL;
+    uint32_t ll = 0;
+    struct kv_seg *seg = NULL;
+    int rc = kv_seg_open(path, &seg);
+
+    if (rc == EFS_OK)
+        rc = kv_seg_last_key(seg, &lk, &ll);
+    if (rc == EFS_OK) {
+        *out = seg;
+        return EFS_OK;
+    }
+    kv_seg_close(seg);
+    if (rc == EFS_ERR_IO || rc == EFS_ERR_PROTO) /* a read has no "no space" case; no memory says nothing */
+        __atomic_store_n(&l->store_bad, 1, __ATOMIC_RELEASE);
+    return rc;
+}
+
 static int kv_flush_finish_jobs(struct kv_lsm *l, struct seg_slot *neu,
                                  struct kv_flush_job *jobs, uint32_t count)
 {
@@ -134,12 +155,9 @@ static int kv_flush_finish_jobs(struct kv_lsm *l, struct seg_slot *neu,
         uint32_t slot = jobs[i].slot;
         struct kv_seg *seg = NULL;
         kv_seg_path(l, 0, neu[slot].seq, path, sizeof(path));
-        rc = kv_seg_open(path, &seg);
-        if (rc != EFS_OK) {
-            if (rc == EFS_ERR_IO)
-                kv_note_bad(&l->store_bad);
+        rc = seg_open_new(l, path, &seg);
+        if (rc != EFS_OK)
             return rc;
-        }
         seg_slot_set(&neu[slot], seg);
         neu[slot].level = 0;
     }
@@ -827,10 +845,13 @@ int kv_compact_locked(struct kv_lsm *l, int async)
         char path[KV_LSM_PATH_MAX + 64];
 
         kv_seg_path(l, c.out[i].level, c.out[i].seq, path, sizeof(path));
-        rc = kv_seg_open(path, &c.out[i].seg);
+        rc = seg_open_new(l, path, &c.out[i].seg);
         if (rc != EFS_OK) {
-            if (rc == EFS_ERR_IO)
-                kv_note_bad(&l->store_bad);
+            if (rc == EFS_ERR_NOMEM) {
+                efs_telemetry_log(0, "kv-compact: no memory to read back %s: its inputs are kept and merged again later\n",
+                        path);
+                rc = EFS_ERR_BUSY; /* not a failed merge: the next flush or quiesce kicks it again */
+            }
             goto out;
         }
         seg_slot_set(&c.out[i], c.out[i].seg);

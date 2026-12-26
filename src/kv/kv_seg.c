@@ -206,11 +206,13 @@ int kv_seg_w_open(const char *path, struct kv_seg_w **out)
     snprintf(w->tmp, n + 5, "%s.tmp", path);
     w->f = fopen(w->tmp, "wb");
     if (!w->f) {
+        int err = errno; /* the caller notes it (kv_note_bad) */
         free(w->path);
         free(w->tmp);
         free(w->blk);
         free(w->stdio_buf);
         free(w);
+        errno = err;
         return EFS_ERR_IO;
     }
     /* stdio's default buffer is st_blksize (4 KiB), so a 250 MiB
@@ -1559,7 +1561,12 @@ int kv_seg_iter_next(struct kv_seg_iter *it, const uint8_t **key, uint32_t *klen
             if (rc != EFS_OK)
                 return rc;
         }
-        if (it->off + 9 > it->blk_len) {
+        if (it->off != it->blk_len && it->off + 9 > it->blk_len) {
+            /* a block ends on a record: a shorter tail is damage, and stepping over it would lose a row */
+            seg_log_damage(it->s, it->bi);
+            return EFS_ERR_PROTO;
+        }
+        if (it->off == it->blk_len) {
             it->bi++;
             it->loaded = 0;
             continue;
