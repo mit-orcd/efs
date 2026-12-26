@@ -15,13 +15,16 @@ operation longer than K106_HOLD + the node-waiter verdict (EFS_NODE_PROBE_MS + E
 The test sets K106_QUOTA=16G itself (per-member quota; K106_QUOTA overrides it): at 1G a host fills the store within
 about 25 s and the fsync failures that follow (EIO or errno 28 after 30 s) are not K106.
 Variants for investigation only: K106_NOSTOP=1 (no member is stopped, any node-waiter-cut line fails: the false-cut check under
-load, with large K106_SIZE), K106_META=1 (adds mkdir, stat, readdir, rename, unlink, rmdir to every iteration), K106_THREADS, K106_SIZE (bytes), K106_STOP (node 1..3), K106_QUOTA (per-member quota, default 16G; at 1G the store fills and fsync fails after 30 s), K106_KEEP=1 keeps the work dir.
+load, with large K106_SIZE), K106_META=1 (adds mkdir, stat, readdir, rename, unlink, rmdir to every iteration; refused together with K106_TRUNC), K106_THREADS, K106_SIZE (bytes), K106_STOP (node 1..3), K106_QUOTA (per-member quota, default 16G; at 1G the store fills and fsync fails after 30 s), K106_KEEP=1 keeps the work dir.
 Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse. Usage: test_k106_halt_fsync_live.py (run by hand on a Linux host with FUSE, about 40 s)."""
 import json, os, re, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
 
+if os.environ.get('K106_META') and os.environ.get('K106_TRUNC'):
+    # meta_ops renames and unlinks each file before trunc_ops runs on it: every truncate would answer ENOENT
+    sys.exit('K106 halt fsync: setup error: K106_META with K106_TRUNC; run them separately')
 for b in (k.EFSD, k.MGMT):
     if not b.exists():
         sys.exit(f'{b} missing: run make first')
