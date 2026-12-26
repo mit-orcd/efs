@@ -89,7 +89,7 @@ EOF
 wait_for $CL $CD/results
 
 say "results; members are stopped only after a whole run with no mount left"
-on $CL "grep -h '^CELL\|^DRIVES\|^PEAK\|^VERDICT\|^PERF\|^RUN_DONE\|^DONE' $CD/results"
+on $CL "grep -h '^CELL\|^DRIVES\|^PEAK\|^WALKS\|^VERDICT\|^PERF\|^RUN_DONE\|^DONE' $CD/results"
 on $CL "grep -q '^DONE rc=0' $CD/results && ! grep -q efs/mounts/$RUN /proc/mounts" || { say "STOP: run not whole or a mount left; members and holds left as they are"; exit 1; }
 say "stop members and sampler, release"
 on $MH "screen -S $RUN-d -X quit; cd $MD && K531_TREE=$MD T=$MD/base TAG=-p bash members.sh stop"

@@ -217,9 +217,14 @@ static int pool_arm(void){
  if(getenv("K531_SENT")){ /* the head is held: the stream cannot empty, the flush's place is all there is */
   puts("K531: the flush beside the pool's uploads, behind a held head, PASS");return 0;}
  for(int k=0;k<EFS_WRITE_PIPELINE;k++)put_end(&late[k],seqs[k],0); /* all late: newer takes have passed them */
+ /* What this waits for is the settle thread retiring about 4,000 tickets through this unit's in-memory member, one
+  * ticket's apply at a time; no REPORT interval is in it. The time is the host's and is printed: 10 s only bounds a
+  * drain that never comes. */
+ const uint32_t full=efs_client_put_outstanding();
+ const uint64_t t0=efs_wait_now_ms();
  efs_client_put_settle_kick();
- /* The settle's pace is the host's: wait for the drain itself, 10 s at most (2,049 of 2,016 after 1 s on a busy one). */
- for(int ms=0;ms<10000 && efs_client_put_outstanding()>=MARK/2;ms+=100){usleep(100000);efs_client_put_settle_kick();}
+ while(efs_client_put_outstanding()>=MARK/2 && efs_wait_now_ms()-t0<10000){usleep(10000);efs_client_put_settle_kick();}
+ printf("pool: drain of %u to %u took %llu ms\n",full,efs_client_put_outstanding(),(unsigned long long)(efs_wait_now_ms()-t0));
  int after=admit(&t,1000);
  printf("pool: holds %u once they ended, a new upload rc=%d\n",efs_client_put_outstanding(),after);
  if(after || efs_client_put_outstanding()>=MARK/2){fprintf(stderr,"K531: the stream did not empty\n");return 1;}

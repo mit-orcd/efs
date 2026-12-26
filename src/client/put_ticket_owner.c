@@ -274,15 +274,22 @@ uint32_t efs_put_stream_count_diff(void)
 }
 #endif
 
+static uint64_t g_pass_walks, g_pass_walked; /* stream_pass's walks and the entries they read, under g_ledger.mu */
+
 /* The one place left below the mark: it goes to a full image of the chunk at the stream's head, whose record frees the
  * stream with no flush. Another chunk's, or a span's, would free nothing. Under g_ledger.mu. */
 static int stream_pass(uint32_t shard, efs_ino_t ino, uint32_t ci, uint32_t delta_len)
 {
     if (delta_len || stream_at(shard, PUT_STREAM_MARK))
         return 0;
-    for (uint32_t i = g_ledger.head; i < g_ledger.end; i++)
+    /* shortcut: walks to the stream's head, up to the whole ledger (65,536), for each background full image that
+     * arrives at one place under the mark; keep a head per stream if the walk counts printed at unmount cost. */
+    g_pass_walks++;
+    for (uint32_t i = g_ledger.head; i < g_ledger.end; i++) {
+        g_pass_walked++;
         if (!g_ledger.e[i].gone && ticket_shard(&g_ledger.e[i].ticket) == shard)
             return g_ledger.e[i].ticket.ino == ino && g_ledger.e[i].ticket.ci == ci;
+    }
     return 0;
 }
 
@@ -1137,6 +1144,8 @@ void efs_client_put_settle_stop(void)
             efs_client_put_outstanding(), rc);
     pthread_mutex_lock(&g_ledger.mu);
     uint32_t peak = g_stream_peak, shard = g_stream_peak_shard;
+    uint64_t walks = g_pass_walks, walked = g_pass_walked;
     pthread_mutex_unlock(&g_ledger.mu);
-    fprintf(stderr, "efs: put stream peak: %u tickets (shard %u)\n", peak, shard);
+    fprintf(stderr, "efs: put stream peak: %u tickets (shard %u), %llu head walks of %llu entries\n", peak, shard,
+            (unsigned long long)walks, (unsigned long long)walked);
 }
