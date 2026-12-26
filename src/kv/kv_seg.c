@@ -1501,6 +1501,16 @@ static int iter_load(struct kv_seg_iter *it)
             memcpy(it->blk, ra, r->len);
         }
     }
+    if (it->private_read) { /* a snapshot get must fail where the live get does: the same whole-block check */
+        uint32_t *entries = NULL, count = 0;
+        int rc = index_block(it->blk, r->len, &entries, &count);
+        free(entries);
+        if (rc != EFS_OK) {
+            if (rc == EFS_ERR_PROTO)
+                seg_log_damage(it->s, it->bi);
+            return rc;
+        }
+    }
     it->blk_len = r->len;
     it->off = 0;
     it->loaded = 1;
