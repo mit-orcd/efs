@@ -700,8 +700,9 @@ Historical October 22 legend (retained):
 | K574 | an O_APPEND write() that was acknowledged is lost when it comes right after a write() into the same part returned EIO while an upload of it was out | client, append path; acknowledged bytes lost (write() returned its count, fsync() 0) | OPEN | unstated | [K574](k/K574.md) |
 | K575 | bytes of a shared write() that returned -1 EIO can still be published when the background sweeper's upload of the part lands after the take-back | client, shared write path; bytes of a failed write() can become visible; red in a sliced unit, not seen on a mount | OPEN | no | [K575](k/K575.md) |
 | K576 | a member that cannot import a snapshot is sent the whole image again at once, back to back, for as long as it fails | server, raft snapshot send; wasted traffic while a member cannot import | OPEN | no | [K576](k/K576.md) |
+| K577 | the test runner rebuilds built targets while tests use them, so binaries of one tree can carry different build ids | test harness; a unit can start or link a file being rewritten, and ids can differ within one run | OPEN | no | [K577](k/K577.md) |
 
-Current counts: 73 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 203 OPEN (576 rows).
+Current counts: 73 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 204 OPEN (577 rows).
 <!-- K-REGISTER:END -->
 
 
