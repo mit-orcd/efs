@@ -12,6 +12,10 @@ Arm A (errno at the bound, unmoved file): truncate(2) on a refused file returns 
 Arm B (kill -9 while the file moves): a second writer appends to the file on mount 2 while a child process's truncate(2) on
 mount 1 waits on the refusal; SIGKILL to the child returns it within 2 s; the appends go on; mount 1 then unmounts
 (fusermount3 -u) and its efs-fuse exits.
+Arm C (SIGUSR1 with a handler, file moving): the blocked truncate goes on, no EINTR and no EIO; once the writer pauses and
+the refusal is lifted, truncate returns 0 and the file is empty.
+Arms D and E (SIGINT and SIGTERM with the default action, plain kill, file moving, the caller has a second, idle thread):
+the caller dies within 2 s, by the signal, and fusermount3 -u then works.
 Exit 0 on pass; NOTRUN is 77 (no fuse, no fault build).
 """
 import errno, os, signal, subprocess, sys, tempfile, threading, time
@@ -22,6 +26,24 @@ import k33_daemons as k
 ROOT = Path(__file__).resolve().parents[1]
 BOUND_S = 30
 KILL_S = 2.0
+CHILD = (
+    "import os,signal,sys,threading,time\n"
+    "sig = getattr(signal, sys.argv[2])\n"
+    "signal.signal(sig, signal.SIG_DFL if sys.argv[3] == 'dfl' else (lambda s, f: None))\n"
+    "threading.Thread(target=time.sleep, args=(600,), daemon=True).start()\n"
+    "os.truncate(sys.argv[1], 0)\n"
+)
+
+
+def appender(path, stop, writes):
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND)
+    try:
+        while not stop.is_set():
+            os.write(fd, b'B' * 4096)
+            writes[0] += 1
+            time.sleep(0.02)
+    finally:
+        os.close(fd)
 
 
 def main():
@@ -94,6 +116,61 @@ def main():
         print('arm B: mount 1 unmounted after the kill', flush=True)
         m1 = None
         print('K510 mounted cell: EIO at the bound for a refused, unmoved file; a killed caller ends within 2 s while the file moves; the mount unmounts PASS', flush=True)
+
+        # Arm C: SIGUSR1 handled, the file moving. The truncate goes on: no EINTR, no EIO. Lifting the refusal once the
+        # writer has paused makes it return 0, with the file empty.
+        m1 = k.Mount(c, 1, 'one-c')
+        refuse.write_text('1')
+        stop = threading.Event(); writes = [0]
+        w = threading.Thread(target=appender, args=(m2.path / 'f', stop, writes), daemon=True); w.start()
+        err = work / 'arm-c.err'
+        with open(err, 'w') as ef:
+            child = subprocess.Popen([sys.executable, '-c', CHILD, str(m1.path / 'f'), 'SIGUSR1', 'handled'], stderr=ef)
+            time.sleep(3)
+            assert child.poll() is None, 'the blocked truncate returned before the signal'
+            before = writes[0]
+            child.send_signal(signal.SIGUSR1)
+            time.sleep(2)
+            assert child.poll() is None, 'a handled SIGUSR1 ended the truncate (EINTR or EIO)'
+            assert writes[0] > before, 'the file did not move while the signal was handled'
+            stop.set(); w.join(timeout=10)
+            time.sleep(2)
+            refuse.unlink()
+            t_lift = time.monotonic()
+            rc = child.wait(timeout=BOUND_S + 10)
+        assert rc == 0, f'truncate after a handled SIGUSR1 exited {rc}: {err.read_text()[-300:]}'
+        assert err.read_text() == '', f'stderr: {err.read_text()[-300:]}'
+        assert m1.path.joinpath('f').stat().st_size == 0, 'the truncate did not empty the file'
+        print(f'arm C: SIGUSR1 handled while the file moved: truncate went on, returned 0 {time.monotonic() - t_lift:.2f} s after the refusal was lifted', flush=True)
+        m1.close(); assert not m1.mounted(); m1 = None
+        refuse.write_text('1')
+
+        # Arms D and E: SIGINT and SIGTERM with the default action, plain kill, file moving, caller with a second thread.
+        for name, signum in (('SIGINT', signal.SIGINT), ('SIGTERM', signal.SIGTERM)):
+            m1 = k.Mount(c, 1, 'one-' + name.lower())
+            stop = threading.Event(); writes = [0]
+            w = threading.Thread(target=appender, args=(m2.path / 'f', stop, writes), daemon=True); w.start()
+            child = subprocess.Popen([sys.executable, '-c', CHILD, str(m1.path / 'f'), name, 'dfl'])
+            time.sleep(3)
+            assert child.poll() is None, f'{name}: the blocked truncate returned before the signal'
+            before = writes[0]
+            time.sleep(1)
+            moved = writes[0] > before
+            t_kill = time.monotonic()
+            child.send_signal(signum)
+            child.wait(timeout=KILL_S + 3)
+            ended = time.monotonic() - t_kill
+            stop.set(); w.join(timeout=10)
+            print(f'arm {name[3:]}: plain {name} to the caller with a second thread, file moving={moved}: caller ended {ended:.2f} s after the signal (returncode {child.returncode})', flush=True)
+            assert child.returncode == -signum, f'{name}: returncode {child.returncode}, want {-signum}'
+            assert ended <= KILL_S, f'{name}: the caller ended {ended:.2f} s after the signal (bound {KILL_S} s)'
+            assert moved, f'{name}: the file did not move while the caller waited'
+            m1.close()
+            assert not m1.mounted(), f'{name}: mount 1 still mounted after fusermount3 -u'
+            print(f'arm {name[3:]}: mount 1 unmounted after the signal', flush=True)
+            m1 = None
+        refuse.unlink(missing_ok=True)
+        print('K510 mounted cell, signals: SIGUSR1 handled goes on and returns 0; plain SIGINT and SIGTERM end the caller within 2 s and the mount unmounts PASS', flush=True)
         return 0
     finally:
         if m2 is not None:

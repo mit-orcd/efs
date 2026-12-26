@@ -34,7 +34,7 @@ static uint64_t now_ms, req_end, deadline, cur_rev = 1, cur_epoch = 7, cur_size 
 static uint64_t sa_ms[CAP], sa_exp[CAP][3], pause_ms[CAP];
 static uint32_t sa_sec[CAP], sa_nsec[CAP];
 static unsigned pause_att[CAP];
-static int req_scope, getattrs, setattrs, pauses, capped, mover;
+static int req_scope, getattrs, setattrs, pauses, capped, mover, pause_fails;
 static int stale_left, stale_moves, stale_forever;
 static int cancelled, cancel_after = -1; /* a SIGKILL to the caller after this many SETATTRs */
 static uint64_t stale_until;
@@ -79,6 +79,7 @@ int efs_client_rpc_setattr(efs_export_id_t e, efs_ino_t i, uint32_t mask, uint32
 uint64_t efs_request_end_ms(void) {return req_scope ? req_end : 0;}
 uint64_t efs_wait_now_ms(void) {return now_ms;}
 int efs_client_retry_pause(unsigned attempt) {
+    if (pause_fails) { pause_fails = 0; return EFS_ERR_BUSY; } /* case (f): the next pause refuses */
     uint64_t d = EFS_BUSY_PACE_MS(attempt);
     if (pauses < CAP) { pause_att[pauses] = attempt; pause_ms[pauses] = d; pauses++; }
     now_ms += d;
@@ -154,6 +155,15 @@ int main(void)
     assert(pauses <= 2);                                /* pauses only before the kill: attempts 0 and 1 */
     assert(now_ms - 1000 <= 2 * EFS_BUSY_PACE_MS(0) + 2 * EFS_BUSY_PACE_MS(1));
     printf("(e) SIGKILL mid-loop, always STALE and moving: rc %d, SETATTRs %d, pauses %d\n", rc, setattrs, pauses);
+
+    /* (f) the pause after the second refusal fails once: the loop ends there with the refusal, no further SETATTR. */
+    reset(1000);
+    stale_forever = 1; stale_moves = 0; pause_fails = 1;
+    rc = efs_client_truncate(1, 100);
+    assert(!capped);
+    assert(rc == EFS_ERR_STALE);
+    assert(setattrs == 2 && pauses == 0);
+    printf("(f) pause refused once after the second STALE: rc %d, SETATTRs %d\n", rc, setattrs);
 
     /* (d) a caller's own deadline (fallocate: 8 s) still ends the loop at that deadline. */
     reset(1000);
