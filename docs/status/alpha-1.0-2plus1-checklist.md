@@ -512,7 +512,7 @@ Historical October 22 legend (retained):
 | K386 | one write(), fsync() or close() in test_k122_same_chunk multi8 takes 10.9 to 13.4 s against its 8 s bound on devel | Client call latency under eight writers on one chunk; seen in the test-long room gate | OPEN | no | [K386](k/K386.md) |
 | K387 | with members at their connection cap, mounts that were working get fsync() EIO and store writes two of three on a healthy cluster | Client connection pool against the member's connection cap; the client half of K106 | FIXED | yes | [K387](k/K387.md) |
 | K388 | a write() or writev() the kernel sends as more than one request is not atomic against another mount's O_APPEND write() or write past the end: bytes lost or records torn, every call returns success | Data content; client publication beside an open append reservation of another mount (K211's content case) | OPEN | no | [K388](k/K388.md) |
-| K389 | bytes of a call that returned EIO can appear later when a member holding a received REPORT was frozen past the id window and nothing newer covers the range | Server publication; the K382 residual after its commit 2 (aborted publication with no staged unit) | OPEN | no | [K389](k/K389.md) |
+| K389 | bytes of a call that returned EIO can appear later when a REPORT stays unanswered for 30 s (majority lost, or a stall) and nothing newer covers the range | Server publication; the K382 residual after its commit 2 (aborted publication with no staged unit) | OPEN | no | [K389](k/K389.md) |
 | K390 | fstat() after a mount's own fsync() returned a size 1,728 bytes short of its write's end, once, with another mount appending (K388 probe) | Client size after fsync; seen once in the K388 probes | OPEN | no | [K390](k/K390.md) |
 | K391 | after a member restart every new fragment takes the fallback placement path, and PUTs are slower with 14 stores than with 4 | Server fragment placement after reopen; store-count scaling (D113) | OPEN | no | [K391](k/K391.md) |
 | K392 | write() by the owner returns EIO, and every later write() on that descriptor, after the same mount set set-ID bits on the open file (chmod or fchmod); nothing is stored and the bits stay set | Client and member setattr; set-ID clearing on the owner's write | VERIFIED | yes | [K392](k/K392.md) |
@@ -699,8 +699,9 @@ Historical October 22 legend (retained):
 | K573 | a file created and unlinked by a mount that is then killed keeps its metadata for good | metadata store, space never freed; no file data lost or held; by reading, not run | OPEN | no | [K573](k/K573.md) |
 | K574 | an O_APPEND write() that was acknowledged is lost when it comes right after a write() into the same part returned EIO while an upload of it was out | client, append path; acknowledged bytes lost (write() returned its count, fsync() 0) | OPEN | unstated | [K574](k/K574.md) |
 | K575 | bytes of a shared write() that returned -1 EIO can still be published when the background sweeper's upload of the part lands after the take-back | client, shared write path; bytes of a failed write() can become visible; red in a sliced unit, not seen on a mount | OPEN | no | [K575](k/K575.md) |
+| K576 | a member that cannot import a snapshot is sent the whole image again at once, back to back, for as long as it fails | server, raft snapshot send; wasted traffic while a member cannot import | OPEN | no | [K576](k/K576.md) |
 
-Current counts: 73 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 202 OPEN (575 rows).
+Current counts: 73 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 203 OPEN (576 rows).
 <!-- K-REGISTER:END -->
 
 
