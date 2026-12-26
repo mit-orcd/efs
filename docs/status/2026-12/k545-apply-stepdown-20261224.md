@@ -292,3 +292,8 @@ Source `010e3df459b7` (the measurements at the commits named), fcstor012 (loopba
 - `test_k397_fsync_budget.py sixfsync` (mounted, fcstor006): fsync held 31.1 s, the same on `d8f027a72d16`; not of these
   changes and not in the gate. `test_k106_accept_starved.py handover` PASS on both.
 
+Later the same day, from the second reader (source `60dd8d7129`): under the host's write path (append, submit, data-only
+flush) the refusing member got **no** appends and did not catch up after a restart; a data pass no longer takes the
+heartbeat's turn (`tests/test_raft`: 0 appends in 1,000 ticks before, 99 after). A merge input that cannot be read now
+marks the store failed (`M-merge-input-EIO`), and `--rebuild-kv` refuses when `identity.bin` cannot be opened for any
+reason but absence. Live, writes running: after a restart the member is within 50 entries of the leader in 0.6 s.
