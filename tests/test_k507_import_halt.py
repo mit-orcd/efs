@@ -12,7 +12,7 @@ a = s.index('        /* W130/K6: an image that covers the halt point')
 block = s[a:s.index('        pthread_mutex_unlock(&h->snap_mu);', a)]
 b = s.index('static void host_store_damaged(struct host_group *g, int why)\n{')
 damaged = s[b:s.index('\n}\n', b) + 3]
-h = s.index('static void host_set_halt(')
+h = s.index('static void host_set_halt(struct host_group *g, int why)\n{')
 damaged = s[h:s.index('\n}\n', h) + 3] + damaged
 harness = r'''
 #include <assert.h>

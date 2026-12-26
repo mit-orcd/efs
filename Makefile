@@ -2282,7 +2282,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memo
 
 # -rdynamic: the test names kv_seg_last_key on its stack to know which read to fail
 tests/test_k543_lastkey_fault: tests/test_k543_lastkey_fault.c $(LIB)
-	$(CC) $(CFLAGS) $(INCLUDES) -rdynamic -Wl,--wrap=pread -Wl,--wrap=malloc -o $@ $< $(LIB) $(LDFLAGS)
+	$(CC) $(CFLAGS) $(INCLUDES) -rdynamic -Wl,--wrap=pread -Wl,--wrap=malloc -Wl,--wrap=fsync -o $@ $< $(LIB) $(LDFLAGS)
 
 tests/test_k543_overlap_line: tests/test_k543_overlap_line.c $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -rdynamic -Wl,--wrap=rename -Wl,--wrap=pread -Wl,--wrap=malloc -o $@ $< $(LIB) $(LDFLAGS)

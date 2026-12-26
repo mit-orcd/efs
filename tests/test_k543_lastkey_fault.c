@@ -6,7 +6,7 @@
  * The new-low-row arms also write one row below the old segment, so rewritten rows are looked up in it.
  *
  * The faults are injected under kv_seg.c alone and only while kv_seg_last_key() is on the stack:
- * link with -Wl,--wrap=pread -Wl,--wrap=malloc (macOS: compile kv_seg.c with -Dpread=__wrap_pread
+ * link with -Wl,--wrap=pread -Wl,--wrap=malloc -Wl,--wrap=fsync (macOS: compile kv_seg.c with -Dpread=__wrap_pread
  * -Dmalloc=__wrap_malloc). */
 #include "efs/common.h"
 #include "efs/kv.h"
@@ -69,6 +69,18 @@ static int in_last_key(void)
     }
     free(name);
     return in ? 1 + open : 0; /* 2: inside an open */
+}
+
+static int fail_fsync; /* errno every fsync fails with: the segment writers', on their finish threads */
+int __real_fsync(int fd);
+int __wrap_fsync(int fd)
+{
+    int err = __atomic_load_n(&fail_fsync, __ATOMIC_ACQUIRE);
+    if (err) {
+        errno = err;
+        return -1;
+    }
+    return __real_fsync(fd);
 }
 
 ssize_t __wrap_pread(int fd, void *p, size_t n, off_t off)
@@ -369,6 +381,34 @@ static int full_arm(const char *root)
     return bad;
 }
 
+/* K545: a segment's write fails. EIO, and EROFS (a file system turned read-only), make the store bad; no space does
+ * not. Keys of several shards give several ranges, so the segments finish on threads of their own, whose errno the
+ * flush thread never sees. */
+static int write_arm(const char *root, const char *name, int err, int want)
+{
+    char dir[EFS_TEST_PATH + 64];
+    uint8_t k[EFS_KV_KEY_MAX], v[VAL];
+    uint32_t kl = 0;
+
+    snprintf(dir, sizeof(dir), "%s/%s", root, name);
+    struct efs_kv *kv = efs_kv_lsm_open(dir, &cfg);
+    assert(kv);
+    memset(v, 'o', VAL);
+    for (uint32_t i = 0; i < 64; i++) {
+        assert(efs_kv_key_inode((uint16_t)(i % 16 * 256), i + 10, k, &kl) == EFS_OK);
+        assert(efs_kv_put(kv, k, kl, v, VAL) == EFS_OK);
+    }
+    __atomic_store_n(&fail_fsync, err, __ATOMIC_RELEASE);
+    int rc = efs_kv_lsm_flush(kv);
+    if (rc == EFS_OK)
+        rc = efs_kv_lsm_quiesce(kv);
+    __atomic_store_n(&fail_fsync, 0, __ATOMIC_RELEASE);
+    int bad = rc == EFS_OK || efs_kv_lsm_store_bad(kv) != want;
+    printf("K543-lastkey %-26s flush rc %d, store_bad %d, expected %d\n", name, rc, efs_kv_lsm_store_bad(kv), want);
+    efs_kv_lsm_close(kv);
+    return bad;
+}
+
 int main(void)
 {
     char root[EFS_TEST_PATH];
@@ -387,6 +427,9 @@ int main(void)
     failed |= background_arm(root, "E2-ENOMEM-twice", 2, 0);
     failed |= background_arm(root, "E3-EIO", 0, 1);
     failed |= full_arm(root);
+    failed |= write_arm(root, "W-EIO", EIO, 1);
+    failed |= write_arm(root, "W-EROFS", EROFS, 1);
+    failed |= write_arm(root, "W-ENOSPC", ENOSPC, 0);
     printf("K543-lastkey %s\n", failed ? "FAIL" : "PASS");
     return failed;
 }

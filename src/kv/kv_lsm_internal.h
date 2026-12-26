@@ -9,6 +9,7 @@
 #include "efs/byteorder.h"
 
 #include "efs/checksum.h"
+#include <errno.h>
 #include <time.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -67,6 +68,15 @@
 #define KV_OP_PUT 1
 #define KV_OP_DEL 2 /* tombstone: shadows older segments, never returned */
 
+
+/* K545: call directly after the failing call, before any clean-up: errno is per thread and close or unlink replace it.
+ * EIO, or EROFS (a file system turned read-only by a write error), says the store is bad. ENOSPC, EDQUOT and ENOMEM do
+ * not. */
+static inline void kv_note_bad(int *bad)
+{
+    if (bad && (errno == EIO || errno == EROFS))
+        __atomic_store_n(bad, 1, __ATOMIC_RELEASE);
+}
 
 static inline int kv_has_prefix(const uint8_t *k, uint32_t kl,
                                 const uint8_t *p, uint32_t pl)
@@ -692,6 +702,8 @@ int kv_seg_w_add(struct kv_seg_w *w, uint8_t op, const uint8_t *key,
                  uint32_t klen, const uint8_t *val, uint32_t vlen);
 uint64_t kv_seg_w_bytes(const struct kv_seg_w *w);
 int kv_seg_w_finish(struct kv_seg_w *w);
+/* The writer's failures are noted in *bad (kv_note_bad). */
+void kv_seg_w_note(struct kv_seg_w *w, int *bad);
 void kv_seg_w_abort(struct kv_seg_w *w);
 
 /* A group image is a 24-byte header and then the records (u8 PUT · u32 klen · u32 vlen · key · val, little-endian):

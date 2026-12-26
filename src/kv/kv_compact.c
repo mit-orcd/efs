@@ -135,8 +135,11 @@ static int kv_flush_finish_jobs(struct kv_lsm *l, struct seg_slot *neu,
         struct kv_seg *seg = NULL;
         kv_seg_path(l, 0, neu[slot].seq, path, sizeof(path));
         rc = kv_seg_open(path, &seg);
-        if (rc != EFS_OK)
+        if (rc != EFS_OK) {
+            if (rc == EFS_ERR_IO)
+                kv_note_bad(&l->store_bad);
             return rc;
+        }
         seg_slot_set(&neu[slot], seg);
         neu[slot].level = 0;
     }
@@ -174,8 +177,12 @@ static int flush_write(struct kv_lsm *l, const struct kv_imm *im, struct seg_slo
             neu[nneu].seq = seq++;
             kv_seg_path(l, 0, neu[nneu].seq, path, sizeof(path));
             rc = kv_seg_w_open(path, &w);
-            if (rc != EFS_OK)
+            if (rc != EFS_OK) {
+                if (rc == EFS_ERR_IO)
+                    kv_note_bad(&l->store_bad);
                 goto fail;
+            }
+            kv_seg_w_note(w, &l->store_bad);
             cur = r;
         }
         rc = kv_seg_w_add(w, e->op, e->key, e->klen, e->val, e->vlen);
@@ -215,8 +222,6 @@ static void flush_one(struct kv_lsm *l, struct kv_imm *im)
     uint32_t nneu = 0, i, runs = 0;
     int prev = -1, rc = EFS_OK, published = 0;
     uint64_t t0 = mono_ms(), t_io, first;
-
-    errno = 0;
 
     for (i = 0; i < im->mt.n; i++) {
         int r = key_range(im->mt.e[i]->key, im->mt.e[i]->klen);
@@ -263,11 +268,13 @@ static void flush_one(struct kv_lsm *l, struct kv_imm *im)
     lsm_unlock(l);
     if (rc == EFS_OK && im->switched)
         rc = kv_wal_drop_old(l->wal);
-    if (rc == EFS_OK)
+    if (rc == EFS_OK) {
         rc = kv_wal_prepare_next(l->wal); /* so the next freeze finds it */
-    /* K545: only EIO. A full drive (ENOSPC, EDQUOT) or no memory says nothing against what the store holds. */
-    if (rc != EFS_OK && errno == EIO)
-        __atomic_store_n(&l->store_bad, 1, __ATOMIC_RELEASE);
+        /* Its failing open or directory sync leaves errno. A failed log barrier or old-log removal is the WAL's own
+         * sticky state; the segment and MANIFEST writers note their errors where they fail. */
+        if (rc == EFS_ERR_IO)
+            kv_note_bad(&l->store_bad);
+    }
     if (!published)
         flush_drop_new(l, neu, nneu);
     const uint64_t ms = mono_ms() - t0;
@@ -414,8 +421,12 @@ static int compact_emit(struct compact_ctx *c, uint8_t op, const uint8_t *key,
         c->out[c->n_out].level = c->out_level;
         kv_seg_path(c->l, c->out_level, c->seq, path, sizeof(path));
         rc = kv_seg_w_open(path, &c->w);
-        if (rc != EFS_OK)
+        if (rc != EFS_OK) {
+            if (rc == EFS_ERR_IO)
+                kv_note_bad(&c->l->store_bad);
             return rc;
+        }
+        kv_seg_w_note(c->w, &c->l->store_bad);
     }
     return kv_seg_w_add(c->w, op, key, klen, val, vlen);
 }
@@ -817,8 +828,11 @@ int kv_compact_locked(struct kv_lsm *l, int async)
 
         kv_seg_path(l, c.out[i].level, c.out[i].seq, path, sizeof(path));
         rc = kv_seg_open(path, &c.out[i].seg);
-        if (rc != EFS_OK)
+        if (rc != EFS_OK) {
+            if (rc == EFS_ERR_IO)
+                kv_note_bad(&l->store_bad);
             goto out;
+        }
         seg_slot_set(&c.out[i], c.out[i].seg);
     }
     if (!held) {
@@ -1257,7 +1271,6 @@ static void *compactor_main(void *arg)
             break;
         }
         l->compact_busy = 1;
-        errno = 0;
         rc = kv_compact_locked(l, 1);
         l->compact_busy = 0;
         /* Writes deferred at the L0 byte cap remain in the memtable. Once
@@ -1267,8 +1280,8 @@ static void *compactor_main(void *arg)
                 (l->cfg.memtable_max ? l->cfg.memtable_max : KV_LSM_MEM_DEFAULT))
             rc = kv_maybe_flush_locked(l);
         if (rc != EFS_OK && rc != EFS_ERR_BUSY) {
-            /* K545: an unreadable segment or EIO; never no space or no memory. */
-            if (l->bad_seg[0] || errno == EIO)
+            /* K545: an unreadable segment; EIO and EROFS of the writes are noted where they fail. */
+            if (l->bad_seg[0])
                 __atomic_store_n(&l->store_bad, 1, __ATOMIC_RELEASE);
             /* A merge that failed after it started has set io_failed and printed its "end rc=" line. */
             if (!l->io_failed && l->bad_seg[0])

@@ -5085,14 +5085,18 @@ static int snap_import_poll(struct efs_raft_host *h, struct host_group *g,
         if (g->halt_txn != EFS_ERR_STORE && g->halt_txn != EFS_ERR_IO &&
             __atomic_load_n(&g->incompatible, __ATOMIC_ACQUIRE) &&
             g->import_incl >= g->incompat_index) {
-            __atomic_store_n(&g->damaged_row, 0, __ATOMIC_RELEASE);
-            __atomic_store_n(&g->incompatible, 0, __ATOMIC_RELEASE);
+            /* A read can find the store damaged between the test above and here: the setter keeps that reason, and
+             * then nothing is cleared and nothing says so. */
             host_set_halt(g, 0);
-            efs_telemetry_log(0,
-                    "raft-host: group=%u snapshot import incl=%llu covers the "
-                    "halted entry %llu: halt cleared, group served again\n",
-                    g->group, (unsigned long long)g->import_incl,
-                    (unsigned long long)g->incompat_index);
+            if (!__atomic_load_n(&g->halt_txn, __ATOMIC_ACQUIRE)) {
+                __atomic_store_n(&g->damaged_row, 0, __ATOMIC_RELEASE);
+                __atomic_store_n(&g->incompatible, 0, __ATOMIC_RELEASE);
+                efs_telemetry_log(0,
+                        "raft-host: group=%u snapshot import incl=%llu covers the "
+                        "halted entry %llu: halt cleared, group served again\n",
+                        g->group, (unsigned long long)g->import_incl,
+                        (unsigned long long)g->incompat_index);
+            }
         }
         pthread_mutex_unlock(&h->snap_mu);
         unlink(g->part_path);

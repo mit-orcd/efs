@@ -250,7 +250,7 @@ int main(void)
 }
 '''
 mgmt = (csrc.root / 'src/mgmt/efs_mgmt.c').read_text()
-halt = ''.join(cut(host, h) for h in ('static void host_set_halt(', 'static void host_store_damaged(struct host_group *g, int why)\n{',
+halt = ''.join(cut(host, h) for h in ('static void host_set_halt(struct host_group *g, int why)\n{', 'static void host_store_damaged(struct host_group *g, int why)\n{',
                                     'static int host_store_failed(', 'static void host_halt_marked_groups(struct efs_raft_host *h)\n{'))
 a = host.index('int failed = host_store_failed(h);')
 b = 'efs_raft_store_failed(h->g[i].r);'

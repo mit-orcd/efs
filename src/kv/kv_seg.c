@@ -111,6 +111,7 @@ static pthread_mutex_t *seg_cmu(struct kv_seg *s, uint32_t bi)
 
 struct kv_seg_w {
     char *stdio_buf; /* owned through fclose, including finish/abort failures */
+    int *bad; /* kv_seg_w_note */
     char *path;
     char *tmp;
     FILE *f;
@@ -170,6 +171,11 @@ static int w_flush_block(struct kv_seg_w *w)
     w->blk_off = w->off;
     w->blk_len = 0;
     return EFS_OK;
+}
+
+void kv_seg_w_note(struct kv_seg_w *w, int *bad)
+{
+    w->bad = bad;
 }
 
 int kv_seg_w_open(const char *path, struct kv_seg_w **out)
@@ -241,8 +247,11 @@ int kv_seg_w_add(struct kv_seg_w *w, uint8_t op, const uint8_t *key,
     need = 9 + klen + vlen;
     if (w->blk_len && w->blk_len + need > KV_LSM_BLOCK_TARGET) {
         rc = w_flush_block(w);
-        if (rc != EFS_OK)
+        if (rc != EFS_OK) {
+            if (rc == EFS_ERR_IO)
+                kv_note_bad(w->bad);
             return rc;
+        }
     }
     if (w->blk_len + need > w->blk_cap) {
         uint8_t *p = realloc(w->blk, w->blk_len + need);
@@ -347,6 +356,7 @@ int kv_seg_w_finish(struct kv_seg_w *w)
     /* Rename last: a crash before this leaves only a .tmp, which recovery
      * ignores, so a half-written segment is never in the live set. */
     if (rename(w->tmp, w->path) != 0) {
+        kv_note_bad(w->bad);
         unlink(w->tmp);
         w_free(w);
         return EFS_ERR_IO;
@@ -355,6 +365,8 @@ int kv_seg_w_finish(struct kv_seg_w *w)
     return EFS_OK;
 
 out_abort:
+    if (rc == EFS_ERR_IO)
+        kv_note_bad(w->bad);
     if (w->f)
         fclose(w->f);
     unlink(w->tmp);

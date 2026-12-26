@@ -522,7 +522,7 @@ static uint64_t manifest_fnv(uint64_t h, const char *s)
     return h;
 }
 
-static int manifest_store(const char *dir, const struct manifest_snap *m)
+static int manifest_store(const char *dir, const struct manifest_snap *m, int *bad)
 {
     char path[KV_LSM_PATH_MAX + 32];
     char tmp[KV_LSM_PATH_MAX + 32];
@@ -535,8 +535,10 @@ static int manifest_store(const char *dir, const struct manifest_snap *m)
     snprintf(path, sizeof(path), "%s/MANIFEST", dir);
     snprintf(tmp, sizeof(tmp), "%s/MANIFEST.tmp", dir);
     f = fopen(tmp, "wb");
-    if (!f)
+    if (!f) {
+        kv_note_bad(bad);
         return EFS_ERR_IO;
+    }
     snprintf(hdr, sizeof(hdr), "KVLSM2 %llu %u\n", (unsigned long long)m->next_seq, m->required);
     if (fputs(hdr, f) < 0)
         goto fail;
@@ -552,16 +554,21 @@ static int manifest_store(const char *dir, const struct manifest_snap *m)
     if (fflush(f) != 0 || fsync(fileno(f)) != 0)
         goto fail;
     if(fclose(f)!=0) {
-        unlink(tmp);return EFS_ERR_IO;
+        kv_note_bad(bad);unlink(tmp);return EFS_ERR_IO;
     }
     (void)query_checkpoint_write(dir,m->lineage,m->revision,tmp);
     if (rename(tmp, path) != 0) {
+        kv_note_bad(bad);
         unlink(tmp);
         return EFS_ERR_IO;
     }
-    return kv_sync_dir(dir);
+    int rc = kv_sync_dir(dir);
+    if (rc != EFS_OK)
+        kv_note_bad(bad);
+    return rc;
 
 fail:
+    kv_note_bad(bad);
     fclose(f);
     unlink(tmp);
     return EFS_ERR_IO;
@@ -570,7 +577,7 @@ fail:
 int kv_manifest_write(struct kv_lsm *l)
 {
     struct manifest_snap *m = manifest_take(l);
-    int rc = m ? manifest_store(l->dir, m) : EFS_ERR_NOMEM;
+    int rc = m ? manifest_store(l->dir, m, &l->store_bad) : EFS_ERR_NOMEM;
     free(m);
     return rc;
 }
@@ -586,11 +593,11 @@ int kv_manifest_publish(struct kv_lsm *l, int drop_mu)
     int rc;
     if (drop_mu) {
         lsm_unlock(l);
-        rc = manifest_store(l->dir, m);
+        rc = manifest_store(l->dir, m, &l->store_bad);
         lsm_lock(l);
     } else {
         int yielded = lsm_view_yield(l);
-        rc = manifest_store(l->dir, m);
+        rc = manifest_store(l->dir, m, &l->store_bad);
         lsm_view_reclaim(l, yielded);
     }
     l->manifest_busy = 0;
