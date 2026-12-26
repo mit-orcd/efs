@@ -25,6 +25,7 @@ int efs_client_rpc_getattr(efs_export_id_t e,efs_ino_t i,struct efs_inode *out) 
 uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}
 int efs_client_rpc_past_deadline(void) {return 0;}
 uint64_t efs_request_end_ms(void) {return 0;}
+int efs_client_retry_pause(unsigned attempt) {(void)attempt;return EFS_OK;} /* K510: the resend pause, not timed here */
 uint64_t efs_wait_now_ms(void) {return 0;}
 void efs_export_drop_chunks_from(struct efs_export *e,efs_ino_t i,uint32_t ci) {(void)e;(void)i;dropped_from=(int)ci;}
 int efs_export_upsert_inode(struct efs_export *e,const struct efs_inode *r) {(void)e;(void)r;return 0;}
