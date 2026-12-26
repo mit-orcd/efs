@@ -19766,11 +19766,15 @@ void server_raft_host_status(struct efs_msg_raft_status_reply *out)
         if (__atomic_load_n(&h->g[i].incompatible, __ATOMIC_ACQUIRE))
             gs->halted = h->g[i].halt_txn == EFS_ERR_STORE ? 1 : 2;
         if (h->g[i].hosted && gs->halted != 1 && host_store_failed(h))
-            { /* every group of the member, for as long as it lasts; 3 only when something on the drive is bad */
+            { /* every group of the member, for as long as it lasts */
             int bad = efs_kv_lsm_store_bad(h->kv);
             for (unsigned o = 0; o < HOST_NGROUPS; o++)
                 bad |= h->g[o].halt_txn == EFS_ERR_STORE; /* K507: an unreadable block in either group */
-            gs->halted = bad ? 3 : 4;
+            /* 4 only when the engine itself stopped taking writes: a failed apply on a working engine is broken rows */
+            uint64_t act[8];
+            int covered, stopped = efs_kv_lsm_transaction_activity(h->kv, act) == EFS_ERR_IO ||
+                                   efs_kv_lsm_sync_covered(h->kv, 0, &covered) == EFS_ERR_IO;
+            gs->halted = !bad && stopped ? 4 : 3;
         }
         gs->leader = -1;
         gs->joint = 0;
