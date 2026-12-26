@@ -5,11 +5,11 @@ Three loopback efsd; member 1 leads group A, member 3 leads group B and is the o
 enough others that member 3 has its inode row in a segment. Member 3 is stopped, the data block holding that row is
 overwritten, it starts again and takes B's lead back. A chmod of the file through member 1 makes member 3's apply read
 the block: group A halts there ("unreadable KV block").
-PASS: then, as with a stored row that does not decode (run with the argument "row" for that control):
-  (1) member 3 no longer serves group B as its leader (a CREATE sent to it is refused, or it does not lead B), and
-  (2) member 3's reclaim deleter keeps a segment file it has accepted for deletion.
-At b626d8c634 damaged_row is not set for an unreadable block, so host_store_failed() is false: member 3 goes on leading
-B and the file is deleted. The "row" control passes there. No mount. NOTRUN states exit 2.
+PASS: member 3 no longer serves group B as its leader (a CREATE sent to it is refused, or it does not lead B), and its
+reclaim deleter keeps a segment file it has accepted for deletion: an unreadable block is a failed store.
+With the argument "row" the damage is a stored row that does not decode, which is NOT a failed store: only group A halts
+(member 3 refuses it), B stays served and the deleter removes the file. "leads" is the K545 step-down arm.
+No mount. NOTRUN states exit 2.
 """
 import datetime, struct, subprocess, sys, time
 import k102_cluster as h
@@ -181,8 +181,11 @@ try:
     print(f'segment file still there 5 s after the delete: {seg.exists()}')
     if ROW:     # a malformed row is not a failed store: B stays served
         served = not served
+    a_status = t.call(3, 'getattr', f)[0] if ROW else None
     fails = ([] if not served else ['member 3 ' + ('stopped serving' if ROW else 'still serves') + ' group B']) + \
-            ([] if ROW or seg.exists() else ['the deleter removed the file'])
+            ([] if ROW or seg.exists() else ['the deleter removed the file']) + \
+            (['the deleter kept the file'] if ROW and seg.exists() else []) + \
+            (['member 3 answers for the halted group A'] if ROW and a_status == 0 else [])
     print('PASS' if not fails else f'FAIL {fails}', 'test_k102_join_bad_block', 'row' if ROW else 'bad-block')
     sys.exit(1 if fails else 0)
 finally:
