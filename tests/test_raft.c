@@ -87,6 +87,7 @@ static struct efs_raft_msg *msg_copy_deep(const struct efs_raft_msg *src)
 }
 
 struct app {
+    int refuse_image;
     int n;
     int park_apply, apply_eio, eio_tries, apply_nomem;
     void (*hold)(struct app *); /* K545: the apply's read blocks before it answers */
@@ -187,6 +188,8 @@ static int snap_chunk(void *app_, uint64_t incl, uint64_t incl_term,
     uint8_t *p;
 
     (void)incl_term;
+    if (a->refuse_image) /* EFS_ERR_STORE: for good; anything else passes */
+        return a->refuse_image;
     if (done && a->hold_snapshot) {
         a->snapshot_busy_calls++;
         return EFS_ERR_BUSY;
@@ -3224,6 +3227,51 @@ static void test_snapshot_busy_survives_delayed_append(void)
     free_n(&n,st,3);
 }
 
+/* K545: a member that can take no image says so: the leader then only heartbeats it, sends no image and does not
+ * answer its refusals at once. A passing refusal is retried as before, and a restarted member catches up. */
+static void test_snapshot_refused(int refusal)
+{
+    struct net n; struct efs_raft_store *st[3]; struct app app[3];
+    struct efs_raft_cfg cfg;
+    boot_n(&n,st,app,&cfg,3,7);
+    cfg.snap_open=snap_open;cfg.snap_read=snap_read;
+    cfg.snap_close=snap_close;cfg.snap_chunk=snap_chunk;
+    for(int i=0;i<3;i++) {
+        efs_raft_free(n.r[i]);cfg.id=i;cfg.store=st[i];cfg.store_ctx=st[i];
+        cfg.app=&app[i];cfg.election_ticks=40+(uint32_t)i*40;cfg.heartbeat_ticks=10;
+        n.r[i]=test_raft_new(&cfg);
+    }
+    CHECK(elect(&n,200)==1,"refused image election");
+    int leader=leader_id(&n);
+    if(leader<0){free_n(&n,st,3);return;}
+    int follower=(leader+1)%3;
+    n.drop[follower]=1;
+    uint8_t cmd=73;uint64_t index=0;
+    CHECK(!efs_raft_propose(n.r[leader],&cmd,1,&index),"an entry the follower misses");
+    for(int i=0;i<30;i++)(void)efs_raft_tick(n.r[leader]);
+    CHECK(!efs_raft_snapshot(n.r[leader]),"compacted past the follower");
+    app[follower].refuse_image=refusal;
+    n.drop[follower]=0;
+    n.snap_chunks=0;n.ae_requests[follower]=0;
+    for(int i=0;i<1000;i++)(void)efs_raft_tick(n.r[leader]);
+    printf("refused image (%d): %d chunks, %d AEs in 1000 ticks, heartbeat 10\n",
+           refusal,n.snap_chunks,n.ae_requests[follower]);
+    if(refusal==EFS_ERR_STORE) {
+        CHECK(n.snap_chunks<=2,"refused for good: the image is not sent again");
+        CHECK(n.ae_requests[follower]<=120,"refused for good: heartbeats only");
+        app[follower].refuse_image=0;
+        efs_raft_free(n.r[follower]);cfg.id=follower;cfg.store=st[follower];cfg.store_ctx=st[follower];
+        cfg.app=&app[follower];cfg.election_ticks=400;n.r[follower]=test_raft_new(&cfg);
+    } else
+        app[follower].refuse_image=0;
+    for(int i=0;i<100;i++)(void)efs_raft_tick(n.r[leader]);
+    CHECK(efs_raft_applied(n.r[follower])>=index,"catches up once it can take the image");
+    free_n(&n,st,3);
+}
+
+static void test_snapshot_refused_for_good(void) { test_snapshot_refused(EFS_ERR_STORE); }
+static void test_snapshot_refused_passing(void) { test_snapshot_refused(EFS_ERR_NOMEM); }
+
 /* K113: the leader moves on without retrying the closing chunk; the host
  * installs the finished import itself. */
 static void test_snapshot_imported_without_retry(void)
@@ -6039,6 +6087,8 @@ int main(int argc, char **argv)
         RUN(test_ae_catchup_flow_control);
         RUN(test_snapshot_busy_survives_delayed_append);
         RUN(test_snapshot_imported_without_retry);
+        RUN(test_snapshot_refused_for_good);
+        RUN(test_snapshot_refused_passing);
         RUN(test_snapshot_refused_image_keeps_import);
         RUN(test_snap_imported_guards);
         RUN(test_resync_same_index_image);
