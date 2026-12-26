@@ -186,3 +186,22 @@ daemon, no mount) the seven K545/K546 sliced units pass under ASan and under TSa
 the Mac on both trees pass on head and base, except `test_k389_held_slice` (rc 2 on both, needs a fault build).
 Not run: `make test`, any mounted cell.
 
+
+## A silent voter, and the cut of a delete's ask (Dec 26)
+
+**The rule, unchanged.** Who may delete on absence asks every voter, and one that holds the object wins. With a member
+stopped, two "absent" of three (this member counted) decide and the delete goes ahead without it. A delete is not
+refused for silence: that would stop space being freed for as long as one member is down.
+
+**The cut.** On a pooled connection to a stopped member that ask sat out the 30 s receive timeout
+(`GC_SEGMENT_BATCH` accept; one handler thread, no client call). `PACK_OBJECT_READ` is now in
+`host_inode_resendable` (the served side only reads), so the ask ends when the member fails its heartbeat probe. It
+ends nothing else: a member that answers probes and is slow keeps the full 30 s, and its "I hold it" counts.
+
+**Not covered.** The cut ends an ask already in flight when the probe fails. One that starts afterwards waits: 7.2 s
+after a missed probe, 30 s once the member is marked down (measured, delete `X` and `Z`). A pooled connection that
+died with a restarted member fails at once and reads as silence (by source, not run).
+
+**Run** (`tests/test_k102_join_segment_guard.py`, three loopback members, fstor007, solo, TCP): unfixed, delete `X`
+30.0 s; fixed, 8 of 8 pass, and the slow holder (answer held 6 s) has the delete refused. Mutant where the ask also
+gives up after 4 s by itself: the delete is accepted, red 3 of 3. Not run under load.

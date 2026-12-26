@@ -13,13 +13,45 @@ member 3 must be cut at member 3's first failed probe, not sit out the 30 s rece
 only if member 1 logged that cut, which shows the ask was on a connection to the stopped member. The cut is inside
 BOUND_S, so time alone does not show a PUT that waited for member 3: only the two deletes may ask it, so member 1 may
 log at most two cuts. Both deletes are accepted on member 2's and its own absence. No mount. NOTRUN states exit 2; the cut not reached exits 77.
+Second arm, the rule the cut must keep: it ends only an ask whose member failed the probe. Member 3 alone holds an
+ACTIVE object and answers its probes, but its answer is held HOLD_S: the delete must wait for it and be refused.
 """
-import signal, struct, subprocess, sys, threading, time
+import os, signal, struct, subprocess, sys, threading, time
 import k102_cluster as h
 from k102_cluster import ask, GCSEG, GEOMETRY, PUT, PUT_REPLY
 
 BOUND_S = 5.0
 PACK_OBJECT_READ = 173
+HOLD_S = 6.0   # longer than a probe takes to fail (about 4 s), shorter than the receive timeout
+ACCEPTED = '010000000000000000000000'
+
+
+def slow_holder(t, port, delete, cut):
+    """None when the held ask was never made, else the reply body and the cuts it added."""
+    ident = 0x102009
+    hold, fifo = t.work / 'hold', t.work / 'fifo'
+    os.mkfifo(fifo)
+    t.c.stop(3)
+    t.damage('pack', 3, ident)
+    hold.write_text(f'{PACK_OBJECT_READ} -1 0 {fifo}')
+    t.restart(3, extra_env={'EFS_FAULT_HOLD_REQUEST_FILE': str(hold)})
+    t.c.stop(1)
+    t.restart(1)   # no pooled connection to the member 3 that was stopped: a dead one reads as silence
+    t.c.wait_voters([1, 2, 3], lambda i, v: v == {0: (1, 7), 2: (1, 7)})
+    h.k.place_leaders(t.c, 1)
+    before, got = t.c.log(1).count(cut), []
+    th = threading.Thread(target=lambda: got.append(ask(port, *delete(ident))), daemon=True)
+    th.start()
+    end = time.monotonic() + 30 * h.k.SLOW
+    while 'HOLD_REQUEST_FILE holds type=' not in t.c.log(3):
+        if time.monotonic() > end or not th.is_alive():
+            return None
+        time.sleep(0.05)
+    time.sleep(HOLD_S)   # the case itself: a member that answers its probes and is slow
+    with open(fifo, 'wb') as out:
+        out.write(b'x')
+    th.join(60 * h.k.SLOW)
+    return (got[0][1][:12].hex() if got else None), t.c.log(1).count(cut) - before
 t = h.Three('k102b')
 try:
     h.k.place_leaders(t.c, 1)
@@ -79,6 +111,15 @@ try:
         print(f'NOTRUN: member 1 never logged "{cut}": no delete asked member 3 on a pooled connection')
         sys.exit(77)
     print('PASS' if not late else f'FAIL later than {BOUND_S:.0f} s: {late}', 'test_k102_join_segment_guard')
-    sys.exit(1 if late else 0)
+    if late:
+        sys.exit(1)
+    slow = slow_holder(t, port, delete, cut)
+    if slow is None:
+        print('NOTRUN: member 3 never held a PACK_OBJECT_READ')
+        sys.exit(77)
+    print(f'slow holder: delete reply {slow[0]}, cuts {slow[1]}')
+    ok = slow[0] is not None and slow[0] != ACCEPTED and not slow[1]
+    print('PASS' if ok else 'FAIL the delete did not wait for the slow holder and refuse', 'slow holder test_k102_join_segment_guard')
+    sys.exit(0 if ok else 1)
 finally:
     t.stop()

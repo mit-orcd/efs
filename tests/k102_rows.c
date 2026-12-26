@@ -4,12 +4,14 @@
  *   k102_rows drop KVDIR INO       the inode row is deleted: a directory entry without its row
  *   k102_rows sum LEN              hex of the fragment checksum of LEN zero bytes
  *   k102_rows key INO              hex of the inode row's key
+ *   k102_rows pack KVDIR ID        an ACTIVE pack object (group 0, generation 1) that only this store holds
  */
 #include "efs/checksum.h"
 #include "efs/common.h"
 #include "efs/kv.h"
 #include "efs/kv_key.h"
 #include "efs/kv_lsm.h"
+#include "efs/pack_mapping.h"
 #include "efs/raft.h"
 #include <assert.h>
 #include <stdio.h>
@@ -28,6 +30,23 @@ int main(int argc, char **argv)
             printf("%02x", sum[i]);
         putchar('\n');
         free(data);
+        return 0;
+    }
+    if (!strcmp(argv[1], "pack")) {
+        assert(argc == 4);
+        struct efs_pack_object o = {.ledger = {.segment_id = strtoull(argv[3], NULL, 0), .segment_generation = 1,
+            .geometry = 8192, .count = 1, .member_mask = 7, .phase = EFS_PACK_ACTIVE,
+            .owner = {.client_uuid = {1}, .session_epoch = 1, .seq = 1}, .state = {EFS_PACK_LIVE}, .len = {1}},
+            .nodes = {1, 2, 3}};
+        uint8_t k[EFS_PACK_OBJECT_KEY_BYTES], image[EFS_PACK_OBJECT_MAX_BYTES];
+        size_t len = 0;
+        struct efs_kv_lsm_cfg c = {.sync_mode = EFS_KV_LSM_SYNC};
+        struct efs_kv *db = efs_kv_lsm_open(argv[2], &c);
+        assert(db && !efs_pack_object_key(0, o.ledger.segment_id, 1, k));
+        assert(!efs_pack_object_encode(&o, image, sizeof(image), &len));
+        assert(!efs_kv_put(db, k, sizeof(k), image, (uint32_t)len));
+        efs_kv_lsm_close(db);
+        puts("packed");
         return 0;
     }
     int group = !strcmp(argv[1], "group");
