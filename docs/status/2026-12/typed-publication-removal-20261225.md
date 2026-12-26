@@ -158,8 +158,23 @@ Mounted tests in no target, fault build, base and head side by side:
 
 Reasons on record: `k208` NOTRUN because this fixture makes too few refused rounds on current builds
 ([timing page](byhand-k208-timing-20261217.md), 21 of 21 runs; its oracle is `scripts/evidence/k208/mounted.py`, not run
-here); `k384c` is a known red, not wired into any target ([exempt lists](exempt-lists-20261218.md)). The `u1` deadline has
-no cause on record that I checked.
+here); `k384c` is a known red, not wired into any target ([exempt lists](exempt-lists-20261218.md)). The `u1` deadline is an
+outdated test (the peer's read recalls the writer's rights, which wait for the held old image;
+[final gate run](gate101-final-run-20261225.md), "Two reds outside the gate"), repaired by `c1d7845153`.
+
+## Merged with the landing base (Dec 26, fcstor005)
+
+Merge `c2d4b834e2` of `2c159e1c797e` (`coord/after-101-rows`); one conflict, in `docs/how-it-works/write-path-map.md`,
+resolved by hand. `git diff` of `src`, `include` and `tests` from `456a48b195` to the merge head is file for file what
+`2c159e1c797e` brings over `8bf5a1cf3fb3` (12 files, +229 -20), so `test-long` and `test-slow` were not repeated.
+
+- `make all`: the same 23 warnings on merge head and base.
+- `make -i test`: no ignored failure on either; the same two NOTRUN (`test_cluster_stop`, `test_rdma_memcheck`).
+- The 152 static lines on the merge head: 151 pass in a `git archive` tree; `make docs-check` needs git and passes in a clone.
+- Budgets: `test_make_test_recipe` and `test_refit_test_budgets` pass. (No `--check-gate` option was found in the tree.)
+- Sanitizer counts: an `asan` and a `tsan` run of one entry pass, so the catalogues hold 185 and 178 as `EXPECTED` says.
+- `test_u1_flush_direct_mounted` (repaired, `c1d7845153`), merge head, fault build: **PASS** plain, `--zero` and `--restart`.
+  The table below is the unrepaired test, red on base and head.
 
 ## Later merges
 
