@@ -249,6 +249,19 @@ redirect", 3 of 10 under load, 0 of 10 on `81e91a0462c0`).
 - Not changed here: a leader that meets an unreadable block in a serve path (not an apply) answers that call with the
   error and is not halted by it.
 
+## A failed flush or merge, and what stays (Dec 26, second reading and rulings)
+
+- A failed flush or merge of the KV store is a failed store at once (`efs_kv_lsm_store_bad`, probed where the WAL is),
+  only for an unreadable segment or errno EIO. The KV returns EIO for every write error, so the errno is read at the
+  failure; no space and no memory do not count and behave as before. The pressure rule (`host_kv_pressure`) bounds
+  memory only, there is no drive reserve that would stop writes before a merge runs out of space.
+- `halt_txn` has one writer: STORE and IO are never replaced by TXN_FULL, TXN_VALUE or a heal.
+- Reclaim asks again for the inodes of a halted group instead of taking them as alive.
+- raft-status: a failed member at its apply bound "votes, no longer takes entries"; a rebuild needs a sound member.
+- Not built: a transient apply EIO that later succeeds leads again (nothing was lost); the state is in memory only, so
+  a restarted member shows clean until it meets the damage again; a leader transfer to a failed member costs one lost
+  election.
+
 ## Not covered
 
 - All members unable to apply: NOTRUN. Lane 2's script damages one victim (`VICTIM = 1`, its read shim in that process only); the case needs the script extended.
