@@ -111,7 +111,6 @@ def run_cell(what, r, arm, profile):
     res['stream_full_lines'] = text.count('put-stream-full')
     peaks = [int(n) for l in (log, log[:-4] + '-b.log') if os.path.exists(l)
              for n in re.findall(r'put stream peak: (\d+)', open(l, errors='replace').read())]
-    assert arm == 'base' or peaks, 'head printed no stream peak: ' + log
     res['stream_peak'] = max(peaks, default=None)
     res['stuck'] = bool(res['log_eio'] or res['client_exit'] or res['stream_full_lines'])
     res['t1'] = time.time()
@@ -138,7 +137,9 @@ def verdict(rows):
         stuck = {arm: sum(x['stuck'] for x in v) for arm, v in by.items()}
         med = {arm: statistics.median(x['rate'] for x in v) for arm, v in by.items()}
         ratio = med['head'] / med['base']
-        if what.startswith('stuck'):
+        if any(x['stream_peak'] is None for x in by['head']):
+            v = 'FAIL (a head cell printed no stream peak)'
+        elif what.startswith('stuck'):
             v = 'FAIL' if stuck['head'] else 'NOTRUN (base never stuck)' if not stuck['base'] else 'PASS'
         else:
             v = 'NOTRUN (a round is stuck)' if stuck['base'] or stuck['head'] else 'PASS' if ratio >= 0.97 else 'FAIL'
