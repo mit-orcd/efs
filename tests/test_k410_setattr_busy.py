@@ -86,7 +86,8 @@ static uint64_t now = 5000, deadline;
 static struct { uint64_t accept_at; unsigned ok_after, lose_first; int lost, moving, probe_fail;
     /* K465, stat(): GETATTR answers BUSY until answer_at, then OK; from silent_at it gets no answer for a socket's 30 s,
      * cut at the thread deadline as network.c cuts it. two: the handler's work is two calls, the second BUSY for ever. */
-    uint64_t answer_at, silent_at; int two; } w;
+    uint64_t answer_at, silent_at; int two;
+    int one_busy; /* K395: member 1 answers every SETATTR BUSY with no hint, another member accepts */ } w;
 static unsigned sends, probes, packets_differ;
 static uint8_t last_type, first_packet[1024];
 static uint32_t first_len;
@@ -113,7 +114,7 @@ static struct efs_meta_read_routes g_read_routes = { .mu = PTHREAD_MUTEX_INITIAL
 static int efs_client_node_is_down(efs_node_id_t n) { (void)n; return 0; }
 static struct efs_conn *efs_client_conn_get(efs_node_id_t n) { connection.node = n; return &connection; }
 static struct efs_conn *raft_voter_conn_skip(uint32_t s, efs_node_id_t *n, efs_node_id_t skip)
-{ (void)s; (void)skip; *n = 1; return &connection; }
+{ (void)s; *n = skip == 1 ? 2 : 1; connection.node = *n; return &connection; }
 #define raft_voter_conn_avoid(sh, nid, skip, dead) raft_voter_conn_skip((sh), (nid), (skip))
 static unsigned pool_drops, cut_recv;
 static void efs_client_conn_drop(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; pool_drops++; }
@@ -149,7 +150,6 @@ int efs_conn_send_msg(struct efs_conn *c, uint8_t t, const void *p, uint32_t n)
 }
 int efs_conn_recv_msg(struct efs_conn *c, uint8_t *t, void **p, uint32_t *n)
 {
-    (void)c;
     signals();
     if (cut_recv) { now += 5500; signals(); return -1; } /* K106 cut the reply wait */
     if (w.silent_at && now >= w.silent_at && last_type == EFS_MSG_INODE_GETATTR) {
@@ -161,7 +161,7 @@ int efs_conn_recv_msg(struct efs_conn *c, uint8_t *t, void **p, uint32_t *n)
     struct efs_msg_inode_reply *r = calloc(1, sizeof(*r));
     assert(r);
     if (last_type == EFS_MSG_INODE_SETATTR) {
-        int ok = (w.ok_after && sends > w.ok_after) || (w.accept_at && now >= w.accept_at);
+        int ok = (w.ok_after && sends > w.ok_after) || (w.accept_at && now >= w.accept_at) || (w.one_busy && c->node != 1);
         r->status = ok ? EFS_INODE_RPC_OK : EFS_INODE_RPC_BUSY;
         *t = EFS_MSG_INODE_SETATTR_REPLY;
     } else {
@@ -442,6 +442,8 @@ int main(void)
     expect("wait scope (write's set-ID removal)", -EBUSY, B, B + 1000);
     failed += probes != 0;
     efs_wait_scope_leave(&scope);
+    reset(); w.one_busy = 1;
+    attr_call(FUSE_SET_ATTR_MODE, "chmod(): one member BUSY with no hint, another accepts", 0, 0, 1000);
     reset();
     attr_call(FUSE_SET_ATTR_MODE, "chmod(): refused for ever, file still", -EIO, B, B + 1000);
     failed += !probes;
