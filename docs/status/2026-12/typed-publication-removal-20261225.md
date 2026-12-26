@@ -17,8 +17,10 @@ Tests deleted: `test_publication_writeback.py`, `test_lane_writer_view_rpc.py`, 
 `test_bufpool.c`, `lane_view` and `publication` of `test_k114_read_sites.py`, three ladders of
 `test_hintless_ladders.py`, three asserts of `test_append_prepared.py`, the faulted replies of `test_publication_rpc.py`.
 
-The deleted unit also guarded K217 (no new use of the attach-writer functions; they are gone now). K217 keeps the three
-mounted tests its row names: `test_k217_dropped_read.py`, `test_k217_shapes.py`, `test_k201_mounted.py window tail`.
+The deleted unit also guarded K217 (no new use of the attach-writer functions). What replaces that guard is that the
+functions that could attach one are gone. K217's row keeps three mounted tests (`test_k217_dropped_read.py`,
+`test_k217_shapes.py`, `test_k201_mounted.py window tail`); they do not replace the guard, since they never make a
+writer-owned cache entry.
 
 ## Proof
 
