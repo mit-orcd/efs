@@ -698,7 +698,7 @@ Historical October 22 legend (retained):
 | K572 | a member answers that a fence floor is sealed from a file whose directory sync never happened | server, storage fence durability (fragments); by reading, not reproduced | OPEN | no | [K572](k/K572.md) |
 | K573 | a file created and unlinked by a mount that is then killed keeps its metadata for good | metadata store, space never freed; no file data lost or held; by reading, not run | OPEN | no | [K573](k/K573.md) |
 | K574 | an O_APPEND write() that was acknowledged is lost when it comes right after a write() into the same part returned EIO while an upload of it was out | client, append path; acknowledged bytes lost (write() returned its count, fsync() 0) | OPEN | unstated | [K574](k/K574.md) |
-| K575 | bytes of a shared write() that returned -1 EIO can still be published when the background sweeper's upload of the part lands after the take-back | client, shared write path; bytes of a failed write() can become visible; by reading, inferred, not reproduced | OPEN | no | [K575](k/K575.md) |
+| K575 | bytes of a shared write() that returned -1 EIO can still be published when the background sweeper's upload of the part lands after the take-back | client, shared write path; bytes of a failed write() can become visible; red in a sliced unit, not seen on a mount | OPEN | no | [K575](k/K575.md) |
 
 Current counts: 73 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 202 OPEN (575 rows).
 <!-- K-REGISTER:END -->
