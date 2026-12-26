@@ -167,6 +167,7 @@ static void putid_note(efs_ino_t ino,uint32_t ci,uint64_t obj,uint64_t seq,
 void efs_client_mark_chunk_dirty(efs_ino_t ino,uint32_t ci) { (void)ino;(void)ci;++dirty_marks; }
 static int crowded; /* K531: more than half of the chunk's ticket stream is in use */
 int efs_client_put_stream_crowded(efs_ino_t i,uint32_t c){(void)i;(void)c;return crowded;}
+int efs_dcache_taken_back_pending(efs_ino_t i,uint32_t first,uint32_t end){(void)i;(void)first;(void)end;return 0;}
 void efs_client_put_release(uint64_t seq,int landed) { assert(seq && seq<=puts_sent);if(landed)++released_landed;else ++released_given_up; }
 void efs_client_put_done(efs_ino_t ino,uint32_t ci,uint64_t object) { (void)ino;(void)ci;(void)object; }
 void efs_client_mark_ino_dirty(efs_ino_t ino) { (void)ino; }

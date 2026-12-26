@@ -1917,6 +1917,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memo
 	K531_POOL=1 K531_MANY=1 python3 tests/test_k531_superseded_puts.py
 	K531_SPANS=1 python3 tests/test_k531_superseded_puts.py
 	K531_RACE=1 python3 tests/test_k531_superseded_puts.py
+	K531_TAKEN=1 python3 tests/test_k531_superseded_puts.py
 	K531_OTHER=1 python3 tests/test_k531_superseded_puts.py
 	K531_OTHER=1 K531_SAMEFILE=1 python3 tests/test_k531_superseded_puts.py
 	K531_OTHER=1 K531_SPANPASS=1 python3 tests/test_k531_superseded_puts.py

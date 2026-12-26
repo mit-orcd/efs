@@ -26,6 +26,7 @@ K531_POOL=1: as many uploads under way at the mark as the PUT pool has threads, 
 the flush a ticket). Red without the kept places and without the mark.
 K531_SPANS=1: every upload is a span, unless the tree sends a full image at a crowded stream (the flag only is
 modelled; the ticket is the same).
+K531_TAKEN=1: an overtaken image at a crowded stream whose chunk K236 marked taken back is not recorded.
 K531_HELD=1: chunk 5's image stays recorded (a unit W77 holds) and another file's chunk, on the same lane
 shard, is rewritten; its tickets pile up behind that image. Not closed by the K531 repair, red with and without it
 (K531's row): one flush gets a kept place, the stream does not drain. Not listed in the Makefile.
@@ -131,6 +132,8 @@ static int put_win_is_owned(efs_ino_t ino,uint32_t ci,uint64_t seq){(void)ino;(v
 #define BACKGROUND(v) ((void)(v))
 #endif
 static efs_ino_t C_INO=12289; static uint32_t C_CI=2; /* the rewritten chunk */
+static int g_taken; /* K236's mark: a failed shared-mode write() discarded the chunk under an upload */
+int efs_dcache_taken_back_pending(efs_ino_t ino,uint32_t first,uint32_t end){(void)ino;(void)first;(void)end;return g_taken;}
 static void put_end(const struct efs_put_ticket *tk,uint64_t snap_seq,int span){
  struct efs_put_ticket ticket=*tk;const efs_ino_t ino=ticket.ino;const uint32_t ci=ticket.ci;
  const int owned=OWNED;(void)owned;(void)span;
@@ -166,6 +169,16 @@ static int race_arm(void){
  printf("race: two background writers at the mark: rc %d and %d, peak %u\n",f[0].rc,f[1].rc,peak);
  if((!f[0].rc)+(!f[1].rc)!=1){fprintf(stderr,"K531: not exactly one passes the mark\n");return 1;}
  puts("K531: one of two passes the mark PASS");return 0;
+}
+/* K531_TAKEN=1: at a crowded stream an image a newer take has passed ends after the write() of its chunk failed. */
+static int taken_arm(void){
+ struct efs_put_ticket t;BACKGROUND(1);
+ while(efs_client_put_outstanding()<MARK-1){uint64_t s=dcache_seq_next(&ent);assert(!admit(&t,500));(void)dcache_seq_next(&ent);put_end(&t,s,0);}
+ const uint64_t s=dcache_seq_next(&ent);assert(!admit(&t,500));(void)dcache_seq_next(&ent);
+ g_taken=1;const uint64_t before=ent.object_gen;
+ put_end(&t,s,0);
+ if(ent.object_gen!=before){fprintf(stderr,"K531: an overtaken image of a failed write() is recorded\n");return 1;}
+ puts("K531: an overtaken image of a failed write() is dropped PASS");return 0;
 }
 static int other_arm(void){
  struct efs_put_ticket t,o,o2;BACKGROUND(1);
@@ -251,6 +264,7 @@ int main(void){
  const uint64_t L=getenv("K531_HELD")?held.object_gen:t.object;
  if(getenv("K531_SENT")) ent.sent_object=L;
  if(getenv("K531_OTHER")){int bad=other_arm();efs_client_put_settle_stop();return bad;}
+ if(getenv("K531_TAKEN")){int bad=taken_arm();efs_client_put_settle_stop();return bad;}
  if(getenv("K531_RACE")){int bad=race_arm();efs_client_put_settle_stop();return bad;}
  if(getenv("K531_POOL")){int bad=pool_arm();efs_client_put_settle_stop();return bad;}
  BACKGROUND(1);

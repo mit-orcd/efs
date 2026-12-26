@@ -7500,8 +7500,10 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
         }
         /* K171 rule B: a close()'s own copy is not overtaken by a later take, or a rewriter keeps every one out.
          * K531: nor is a full image once its ticket stream is at the flush's places: with nothing recorded the stream
-         * stays behind the last recorded one and admits nothing again. A span keeps today's rule. */
-        int owned = put_win_is_owned(ino, ci, snap_seq) || (!span && efs_client_put_stream_crowded(ino, ci));
+         * stays behind the last recorded one and admits nothing again. A span keeps today's rule, and so does a chunk
+         * a failed shared write() took back (D128): its record would mark the chunk for a REPORT again. */
+        int owned = put_win_is_owned(ino, ci, snap_seq) || (!span && !efs_dcache_taken_back_pending(ino, ci, ci + 1) &&
+                                                            efs_client_put_stream_crowded(ino, ci));
         efs_client_lock_dir(ino);
         pthread_mutex_lock(&g_client.idx_mu);
         if (owned ? dcache_newest_stored(ino, ci) > snap_seq : dcache_snapshot_superseded(ino, ci, snap_seq)) {
