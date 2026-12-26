@@ -206,6 +206,20 @@ int main(int argc, char **argv)
         detach(r);
     }
 
+    /* If that write cannot take the mark away, it is not acknowledged, and neither is the next. */
+    {
+        old_record(old, 1, 101);
+        put_file(old, 200);
+        struct put_sync_root *r = attach(202);
+        int rw = r->record_fd;
+        r->record_fd = open(rec, O_RDONLY);
+        CHECK(put_sync_note(r, 1) == EFS_ERR_IO);
+        CHECK(put_sync_note(r, 1) == EFS_ERR_IO);
+        close(r->record_fd);
+        r->record_fd = rw;
+        detach(r);
+    }
+
     /* A write that comes before the serving call drops the clean mark first: a cut then fences. */
     {
         old_record(old, 1, 101);

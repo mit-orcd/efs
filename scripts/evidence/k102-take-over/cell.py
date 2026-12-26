@@ -96,6 +96,9 @@ try:
             procs[i].send_signal(signal.SIGKILL)
             procs[i].wait(60)
             rec[i] = record(i)
+            if 'raft-host: up' in said(i):  # started after the serving call
+                print('NOTRUN: the kill came after node', i, 'was serving')
+                sys.exit(77)
         print('records after the cut in the first start:', rec, flush=True)
     t0 = time.monotonic()
     for i in (1, 2, 3):

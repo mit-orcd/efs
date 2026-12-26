@@ -2001,13 +2001,16 @@ static void *put_sync_thread(void *arg)
 
 /* Count an acknowledged-but-unsynced fragment. Waits only while the root
  * holds more than twice the byte window (bounded exposure). */
-static void put_sync_note(struct put_sync_root *r, uint64_t bytes)
+static int put_sync_note(struct put_sync_root *r, uint64_t bytes)
 {
     pthread_mutex_lock(&r->mu);
     if (r->holds_clean) { /* a write ahead of the serving call: the clean mark goes first */
+        if (put_sync_record_put(r, PUT_SYNC_KEEP_SEQ, 0, 1) != EFS_OK) {
+            r->error = 1; /* the mark stands: this write is not acknowledged */
+            pthread_mutex_unlock(&r->mu);
+            return EFS_ERR_IO;
+        }
         r->holds_clean = 0;
-        if (put_sync_record_put(r, PUT_SYNC_KEEP_SEQ, 0, 1) != EFS_OK)
-            r->error = 1;
     }
     if (!r->cur_frags)
         r->cur_first_ns = put_sync_now_ns();
@@ -2020,6 +2023,7 @@ static void put_sync_note(struct put_sync_root *r, uint64_t bytes)
            !r->stop && !(r->error && !r->inflight_frags))
         pthread_cond_wait(&r->cv, &r->mu);
     pthread_mutex_unlock(&r->mu);
+    return EFS_OK;
 }
 
 /* Ask for a barrier over everything acknowledged before now; returns the seq
@@ -2842,8 +2846,7 @@ static int finish_fragment_put(struct shard_io_arg *a, int fd, size_t bytes)
         int rc = finish_shard_write(fd, bytes, 0, 0);
         if (rc != EFS_OK)
             return rc;
-        put_sync_note(a->sync_root, bytes);
-        return EFS_OK;
+        return put_sync_note(a->sync_root, bytes);
     }
     int rc = finish_shard_write(fd, bytes, 1, 0);
     return rc == EFS_OK ? sync_fragment_parents(a->s, a->path) : rc;
