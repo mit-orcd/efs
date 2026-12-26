@@ -7832,7 +7832,14 @@ static int host_inode_rpc_peer(struct efs_raft_host *h, int rid, uint8_t req_typ
          * failed heartbeat probe, about 4 s after it stops answering, not at the mark about 8 s after the first miss; the next member is asked. */
         w->on_missed = 1;
         const struct server_peer_arm ar = {host_leader_wait_arm, host_leader_wait_disarm, w, &w->cut};
-        pc = server_peer_conn_get_armed(host, port, &ar);
+        /* K546: a verdict that already stood cuts nothing. Do not sit on an idle connection to that member: dial. A hello
+         * with no answer gives up in 2 s; a member marked wrongly answers it and is asked as before. */
+        if (req_type == EFS_MSG_PACK_OBJECT_READ && ((w->base_missed | w->base_marked) >> rid & 1u)) {
+            efs_telemetry_log(0, "raft-host: pack-read dials anew to=%d\n", rid);
+            pc = server_peer_conn_new(host, port);
+        } else {
+            pc = server_peer_conn_get_armed(host, port, &ar);
+        }
     } else {
         pc = server_peer_conn_get(host, port);
     }

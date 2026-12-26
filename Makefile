@@ -1985,6 +1985,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memo
 	python3 tests/test_k548_three.py
 	python3 tests/test_k548_three.py resync
 	python3 tests/test_k102_join_segment_guard.py
+	python3 tests/test_k102_join_segment_guard.py standing
 	python3 tests/test_put_quota_reclaim.py
 	python3 tests/test_k176_full_store.py
 	python3 tests/test_k423_burst_space.py

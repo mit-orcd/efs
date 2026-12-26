@@ -195,13 +195,22 @@ refused for silence: that would stop space being freed for as long as one member
 
 **The cut.** On a pooled connection to a stopped member that ask sat out the 30 s receive timeout
 (`GC_SEGMENT_BATCH` accept; one handler thread, no client call). `PACK_OBJECT_READ` is now in
-`host_inode_resendable` (the served side only reads), so the ask ends when the member fails its heartbeat probe. It
-ends nothing else: a member that answers probes and is slow keeps the full 30 s, and its "I hold it" counts.
+`host_inode_resendable` (the served side only reads), so the ask ends when the member fails its heartbeat probe.
 
-**Not covered.** The cut ends an ask already in flight when the probe fails. One that starts afterwards waits: 7.2 s
-after a missed probe, 30 s once the member is marked down (measured, delete `X` and `Z`). A restarted holder is not
-skipped: the pool drops a connection idle over 1 s whose peer closed it (`peer_conn_get`), and the case restarts the
-holder with member 1 running and has the delete refused.
+**Outcome change, accepted by the tech lead (Dec 26).** A voter silent past one probe counts as a stopped one, so
+two "absent" decide, as they do today when it is stopped. For a wrong delete two stores would have to hide a
+majority-committed row at the same time, which is beyond what three members carry. This holds for every asker of
+`host_pack_object_remote`: the reclaim delete, recovery's `rv_seg_state`, the segment PUT and the hosting follower's
+fallback. A member that answers its probes and is slow keeps the full 30 s, and its "I hold it" counts. One whose
+process or link stalls past a probe and would have answered before 30 s is no longer heard.
+
+**An ask that starts beside a standing verdict.** The cut fires only on a new verdict. An ask that started afterwards
+sat on an idle pooled connection: 7 to 8 s after a missed probe, 30 s once the member was marked down. It now dials
+anew when the standing verdict says the member missed a probe or is down. A stopped member costs the 2 s hello; a member
+marked wrongly answers it, is asked and counted as before. Who is asked and counted does not change.
+
+Cost: the fresh dial does not use the pool's dial cooldown, so beside a member that stays silent every such ask costs
+up to 2 s, where some answered at once before.
 
 **Run**, fstor007 (x86_64, RHEL 9.7), three loopback members, TCP, one run at a time, not under load. Tree: the
 `0f1a71bc1f` tree with this change patched into a run-directory copy, not an archive of the commit.
@@ -217,3 +226,11 @@ one line each: in `host_inode_rpc_peer`, `host_reply_wait(..., req_type == EFS_M
 `server_pack_absent_by_majority = 0` (a `PUT` asks every voter): red on the count of cuts, 5 of 5 (first arm).
 The 7.2 s and 30 s figures: the same case without the `PUT`s, with the deletes sent only after member 1 had logged
 `voter node 3 is silent` (7.2 s) or `unresponsive` (30 s), one run each.
+
+The fresh dial, same host and way of running: `python3 tests/test_k102_join_segment_guard.py standing`, its own
+command so that neither row's 30 s budget is near (13.3 to 13.4 s and 14.5 to 18.9 s). Fixed: 10 of 10, each ask
+answered within 2.0 s, the wrongly marked holder asked and the delete refused. Without the change: red 3 of 3
+(30.0 s after the mark; 3.5 to 6.0 s after the missed probe). Mutant `pc = (w->base_marked >> rid & 1u) ? NULL : ...`
+(a member marked down is skipped): the delete is accepted, red 3 of 3. The test waits 2 s after member 1 logs
+`voter node 3 is silent`, because the heartbeat's miss has no log line of its own. ThreadSanitizer, the 11 reclaim and
+K546 entries (`EFS_SAN_ONLY`): PASS; the two `k102` commands are not in its list.
