@@ -108,6 +108,7 @@ def main():
     with open(SRC, encoding="utf-8") as f:
         text = f.read()
     parts = [
+        text[text.index('#define RPC_BUSY_MOVE_N'):text.index('\n}', text.index('static void rpc_note_ok('))+3],  # K395: what the picker and the loops read
         slice_text(text, "static uint32_t raft_group_voters(uint8_t group, int n)"),
         slice_text(text, "static efs_node_id_t rpc_leader_of(uint8_t group)"),
         slice_text(text, "static void rpc_forget_leader(uint8_t group, efs_node_id_t nid, efs_node_id_t hint)"),
