@@ -17,10 +17,22 @@ Tests deleted: `test_publication_writeback.py`, `test_lane_writer_view_rpc.py`, 
 `test_bufpool.c`, `lane_view` and `publication` of `test_k114_read_sites.py`, three ladders of
 `test_hintless_ladders.py`, three asserts of `test_append_prepared.py`, the faulted replies of `test_publication_rpc.py`.
 
-The deleted unit also guarded K217 (no new use of the attach-writer functions). What replaces that guard is that the
-functions that could attach one are gone. K217's row keeps three mounted tests (`test_k217_dropped_read.py`,
-`test_k217_shapes.py`, `test_k201_mounted.py window tail`); they do not replace the guard, since they never make a
-writer-owned cache entry.
+The deleted unit also guarded K217 (no new use of the attach-writer functions). The state it guarded, a cache entry with
+`writer` set, can no longer be made. On `9483c432d8`, over `src` and `include`:
+
+- `git grep -nE '(\.|->)writer *=[^=]|&[A-Za-z_>.-]*(\.|->)writer\b' -- src include`: one assignment or address of a
+  cache entry's `writer`, `src/client/write.c:8614` `e->writer = NULL;` (the other three hits are `struct kv_flush_job`
+  in `src/kv/kv_compact.c`).
+- `git grep -n efs_writer_state_alloc -- src include`: nothing (no definition, no caller).
+- Whole-entry copies (`struct dcache_ent` is private to `write.c`, line 6656):
+  `grep -nE '^\s*\*[A-Za-z_>.-]+ *= *\*' src/client/write.c` gives line 2982 (integers) and line 8072 `*head = *n;`, which
+  moves a chain entry into the slot head. No `memcpy` of an entry was found.
+- Every entry starts zeroed: the slot array is in the static `g_dcache` (`write.c:7164`), new entries come from
+  `efs_buf_metadata_alloc`, which uses `calloc` (`bufpool.c:723`; `write.c:8773`, `write.c:11444`), and a reused entry is
+  `memset` to 0 (`write.c:7669`).
+
+On the base `2c159e1c797e` three places gave `writer` a value: `write.c:8072` (`efs_writer_state_alloc` in the bind
+function), `write.c:8135` (`efs_writer_state_write_lane(&e->writer, ...)`) and `write.c:9239` (`e->writer=writer`).
 
 ## Proof
 
@@ -118,7 +130,7 @@ Base `8bf5a1cf3fb3`, head `a4dd3ede56`, trees from `git archive`, libfuse 3.18.3
 `stop_dirty_drain`, `k398_ten_store`. No mount, `efsd` or `efs-fuse` left.
 
 Still NOTRUN: `make test-long`, the four mounted tests in no target (listed above), full `asan-check` and `tsan-check`,
-and the mounted K217 tests.
+and the mounted K217 tests (run since: they pass, and do not test the guard; next section).
 
 ## The owed runs (Dec 26, fcstor003)
 
@@ -134,8 +146,9 @@ Head `eadaf96a29` against base `8bf5a1cf3fb3`, one after the other on the same h
   --zero` and `u1 --restart` FAIL ("event deadline expired"). My own builds and smoke runs shared the host during part
   of these runs, so the failures are shown not to differ with the removal, not explained.
 
-So the removal changes no result that was obtained; `k208`, `k384c`, `u1`, `k252` and the mounted K217 tests still prove
-nothing about it.
+So the removal changes no result that was obtained; `k208`, `k384c` and `k252` show nothing about it in these runs, and
+`u1` passes only repaired, on the merge head (below). K217's three mounted tests (`k217_dropped_read`, `k217_shapes`,
+`k201_mounted window tail`) pass in `test-long` on both trees; they do not test the guard.
 
 ## Hand-over list (tech lead's rule of Dec 26)
 
@@ -175,6 +188,11 @@ resolved by hand. `git diff` of `src`, `include` and `tests` from `456a48b195` t
 - Sanitizer counts: an `asan` and a `tsan` run of one entry pass, so the catalogues hold 185 and 178 as `EXPECTED` says.
 - `test_u1_flush_direct_mounted` (repaired, `c1d7845153`), merge head, fault build: **PASS** plain, `--zero` and `--restart`.
   The table below is the unrepaired test, red on base and head.
+
+## Later work
+
+The remaining `efs_writer_state_owned(e->writer)` checks in `write.c` are now constant and can go in their own commit, not
+in this branch.
 
 ## Later merges
 
