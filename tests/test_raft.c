@@ -34,6 +34,7 @@ struct net {
     int keep_to;
     int keep_on;
     int snap_chunks;
+    int late_on, late_to; /* messages to one member arrive a round later */
     int snap_hold;
     int snap_hold_to;
     int snap_hold_left;
@@ -253,6 +254,17 @@ static int send_now(void *net, const struct efs_raft_msg *msg)
     }
     if(msg->type==EFS_RAFT_MSG_AE_REQ && msg->to>=0 && msg->to<EFS_RAFT_MAX_PEERS)
         n->ae_requests[msg->to]++;
+    if (n->late_on && msg->to == n->late_to &&
+        (msg->type == EFS_RAFT_MSG_AE_REQ || msg->type == EFS_RAFT_MSG_SNAP_REQ)) {
+        struct efs_raft_msg *m = msg_copy_deep(msg);
+        if (!m || n->ndeferred >= 64) { msg_free_deep(m); return EFS_OK; }
+        m->wire = NULL;
+        m->wire_len = 0;
+        if (msg->type == EFS_RAFT_MSG_SNAP_REQ)
+            n->snap_chunks++;
+        n->deferred[n->ndeferred++] = m;
+        return EFS_OK;
+    }
     if (msg->to >= 0 && msg->to < EFS_RAFT_MAX_PEERS &&
         msg->type == EFS_RAFT_MSG_AE_REQ && msg->nentries > 0) {
         n->batches[msg->to]++;
@@ -3254,7 +3266,7 @@ static void test_snapshot_refused(int refusal)
     n.drop[follower]=0;
     n.snap_chunks=0;n.ae_requests[follower]=0;
     /* an append takes time on the wire (a tenth of a tick): a heartbeat then meets a chunk not yet due again */
-    n.defer_on=1;n.defer_to=follower;
+    n.late_on=1;n.late_to=follower;
     for(int i=0;i<1000;i++) {
         (void)efs_raft_tick(n.r[leader]);
         for(int round=0;round<10;round++) {
@@ -3266,7 +3278,7 @@ static void test_snapshot_refused(int refusal)
         }
     }
     for(int m=0;m<n.ndeferred;m++){msg_free_deep(n.deferred[m]);n.deferred[m]=NULL;}
-    n.ndeferred=0;n.defer_on=0;
+    n.ndeferred=0;n.late_on=0;
     printf("refused image (%d): %d chunks, %d AEs in 1000 ticks, heartbeat 10\n",
            refusal,n.snap_chunks,n.ae_requests[follower]);
     if(refusal==EFS_ERR_STORE) {
