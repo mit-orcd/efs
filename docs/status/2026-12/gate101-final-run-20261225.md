@@ -176,7 +176,7 @@ and that no script has its first run here: the new K566 cell and the export test
 | 8 | `83754554ee21` | fcstor006; servers fcstor008, 009, 011 | 20:05 | 20:22 | `p8/g101p8-83754554-200541` | passed | 11 of 11 steps, TCP; the three 1.0 sums OK; 20,302 entries, 0 read errors, no difference |
 | 8b | `83754554ee21` | fcstor006; servers fcstor008, 009, 011 | 20:23 | 20:30 | `p9/g101p9-83754554-202330` | passed | 5 of 5 steps, TCP; `kill -9` of three 1.0 servers and the mount, taken over by H2: 20,051 old entries equal, 17,317 operations whose `fsync()` returned 0, 9,333 names checked, 0 wrong; 5 files failed `stat()` before the fence of the old session, none after |
 | 9 | `83754554ee21` | fcstor006; servers fcstor008, 009, 011 | 20:32 | 20:38 | `p9/k475-20261225-203228` | passed | 9 of 9 arms, RDMA `mlx5_2` on all four; first naming after 3.0 s; 391 files `fsync()`ed under the hold, 0 errors |
-| 10a | `83754554ee21` | fcstor005 | 18:27 | 19:01 | `p10a/182750` | passed | 41 of 41 items |
+| 10a | `83754554ee21` | fcstor005 | 18:28 | 19:01 | `p10a/182750` | passed | 41 of 41 items |
 | 1b | `83754554ee21` | fstor007 | 18:03 | 18:36 | `p1b/180334` | passed | the rerun; TOTAL 55 PASS=55 FAIL=0 NOTRUN=0 |
 
 ### The ORCD scratch quota (Dec 25, 11:01)
@@ -245,6 +245,13 @@ and `efs-fuse` 989524 (180324); `efsd` 990768 990894 990895 and `efs-fuse` 99262
 `test_k384c_report_race` and `test_u1_flush_direct_mounted` are red at `83754554ee21` in a hand run on fcstor004. They
 are **not parts of this gate**: the first is K384's cell under D150 (ruled Dec 18), the second an outdated test, repaired
 after the cut.
+
+### Part 1's NOTRUN at H2
+
+`p1/173750` (fcstor004) has the same 14 NOTRUN commands as [the first head](#part-1s-notrun-at-8bf5a1cf3fb3).
+`p1/173534` (fstor007) has those 14 and two more, `test_sparse_metadata.py` (no free huge page given) and
+`test_k190_unmount_hold.py` (its line begins `no background REPORT took the fi`); both ran on fcstor004, where neither
+has a NOTRUN or FAIL line (`test_k190_unmount_hold.py` has an OVERBUDGET one).
 
 ### Parts 7a, 7b, 7c, 7f, 7d at H2: probes and the tree check
 
