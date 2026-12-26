@@ -296,7 +296,8 @@ Later the same day, from the second reader (source `60dd8d7129`): under the host
 flush) the refusing member got **no** appends and did not catch up after a restart; a data pass no longer takes the
 heartbeat's turn (`tests/test_raft`: 0 appends in 1,000 ticks before, 99 after). A merge input that cannot be read now
 marks the store failed (`M-merge-input-EIO`), and `--rebuild-kv` refuses when `identity.bin` cannot be opened for any
-reason but absence. Live, writes running: after a restart the member is within 50 entries of the leader in 0.6 s.
+reason but absence. Live, writes running: after a restart the member is within 50 entries of the leader in 0.6 s. The live cell does not tell the two
+sources apart (without the repair it also caught up, in 1.6 s): the unit is the proof.
 
 Rulings after that (source `d182c730cb`): `raft-status` advises a restart only when the engine stopped its own writes
 with nothing bad on the drive (full drive, no memory); an unreadable block, a drive error (the log's included) or
