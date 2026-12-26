@@ -1524,8 +1524,12 @@ static int rebuild_allowed(const char *store, char *why, size_t len)
     }
     snprintf(path, sizeof(path), "%s/identity.bin", store);
     int fd = open(path, O_RDONLY | O_CLOEXEC);
-    if (fd < 0)
-        return 1; /* no identity: efs_kv_rebuild refuses it */
+    if (fd < 0) {
+        if (errno == ENOENT)
+            return 1; /* no identity: efs_kv_rebuild refuses it */
+        snprintf(why, len, "%s cannot be opened: %s (errno %d)", path, strerror(errno), errno);
+        return 0;
+    }
     ssize_t got = read(fd, buf, sizeof(buf));
     close(fd);
     if (got < 0 || member_store_identity_decode(buf, (size_t)got, &ms, err, sizeof(err)) != EFS_OK) {

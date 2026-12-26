@@ -3241,6 +3241,14 @@ static void test_snapshot_busy_survives_delayed_append(void)
 
 /* K545: a member that can take no image says so: the leader then only heartbeats it, sends no image and does not
  * answer its refusals at once. A passing refusal is retried as before, and a restarted member catches up. */
+/* The host's write path: a local append, submit, and the pump's data-only flush. It must not take the probe's turn. */
+static void refused_write(struct efs_raft *r, uint8_t *cmd)
+{
+    uint64_t at=0;
+    if(efs_raft_propose_local(r,cmd,1,&at)==EFS_OK) (void)efs_raft_submit(r,at);
+    (void)efs_raft_flush(r);
+}
+
 static void test_snapshot_refused(int refusal)
 {
     struct net n; struct efs_raft_store *st[3]; struct app app[3];
@@ -3276,8 +3284,7 @@ static void test_snapshot_refused(int refusal)
             else n.deferred[left++]=n.deferred[m];
         n.ndeferred=left;
         (void)efs_raft_tick(n.r[leader]);
-        if(i%2==0){uint64_t at=0;(void)efs_raft_propose(n.r[leader],&cmd,1,&at);} /* writes go on */
-        (void)efs_raft_flush(n.r[leader]); /* and the pump's data-only pass, which must not take the probe's turn */
+        refused_write(n.r[leader],&cmd);
         for(int m=0;m<chunks;m++){(void)efs_raft_recv(n.r[follower],chunk[m]);msg_free_deep(chunk[m]);}
         for(int round=0;round<10;round++) {
             struct efs_raft_msg *now[64];
@@ -3302,7 +3309,7 @@ static void test_snapshot_refused(int refusal)
         cfg.app=&app[follower];cfg.election_ticks=400;n.r[follower]=test_raft_new(&cfg);
     } else
         app[follower].refuse_image=0;
-    for(int i=0;i<100;i++)(void)efs_raft_tick(n.r[leader]);
+    for(int i=0;i<100;i++){refused_write(n.r[leader],&cmd);(void)efs_raft_tick(n.r[leader]);}
     CHECK(efs_raft_applied(n.r[follower])>=index,"catches up once it can take the image");
     free_n(&n,st,3);
 }

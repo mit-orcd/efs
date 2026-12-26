@@ -39,6 +39,12 @@ try:
     dirs = t.one_per_group()
     t.fill(dirs)
     t.c.stop(3)
+    ident = store(3) / 'mdraft' / 'identity.bin'
+    ident.chmod(0)  # not absence: nobody was asked, so nothing may be set aside (run as a user, not root)
+    fails += refused('the first, its identity cannot be opened', 3, ['identity.bin', 'errno'])
+    ident.chmod(0o644)
+    if fails:
+        raise SystemExit(f'FAIL {fails} test_k102_join_rebuild_refused')
     rc, err = rebuild(3)
     print(f'first rebuild, the others serving: rc={rc}')
     if rc:
