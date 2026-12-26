@@ -8,7 +8,8 @@ asked for. Mount B then changes a range ahead of A, fsync()s and closes. Cases:
   overwrite  A has closed the file; B rewrites the range; A opens again: every byte is B's.
   truncate   the same, B truncates into a fetched chunk and extends back: zeros from there on, never the old bytes.
   held       A keeps its descriptor open; B rewrites the range. A read() that starts after B's fsync() returned gives
-             B's bytes (POSIX; alpha-1.0-posix.md "Two clients": contents made on one mount are seen on the other).
+             B's bytes (POSIX; docs/using/alpha-1.0-posix.md P21, K236 D74: a mount caches writes only while no other
+             mount has the file open; that page says its verification is owed).
 A round counts only if A had sent a fragment GET for a chunk of the changed range it never read, before B's open().
 A case with any round that did not is NOTRUN, not a pass."""
 import os
@@ -42,8 +43,13 @@ SHAPES = {'seq': (list(range(16)), 20, 64),
           'stride': ([i * STEP for i in range(8)], 90, 300)}
 
 
+since = 0
+
+
 def fetched(ino):
-    text = getlog.read_text() if getlog.exists() else ''
+    """Chunks of INO that A has sent a fragment GET for since the round began (an earlier round's inode number may
+    come back, so older lines do not count)."""
+    text = getlog.read_text()[since:] if getlog.exists() else ''
     return {int(ci) for i, ci in (line.split() for line in text.splitlines()) if int(i) == ino}
 
 
@@ -79,6 +85,8 @@ def one_round(case, shape, i, a, b):
     os.fsync(fd)
     os.close(fd)
 
+    global since
+    since = len(getlog.read_text()) if getlog.exists() else 0
     fd = os.open(a.path / name, os.O_RDONLY)
     ino = os.fstat(fd).st_ino
     check(fd, old, reads[:-1], name + ' before the change')
