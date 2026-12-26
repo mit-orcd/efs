@@ -11988,7 +11988,7 @@ int efs_client_append_stage_enter(struct efs_append_stage *p)
                 uint32_t s = (w * 64 + bit) * DCACHE_SHARDS + sh;
                 bits &= bits - 1;
                 for (struct dcache_ent *e = &g_dcache.e[s]; e; e = e->next) {
-                    if (e->ino == p->ino && (efs_writer_state_owned(e->writer) ||
+                    if (e->ino == p->ino && (efs_writer_state_owned(e->writer) || e->taken_back ||
                         (e->data && e->len != p->cs) || (e->unreserved && e->wend))) {
                         conflict = 1; break;
                     }
