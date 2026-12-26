@@ -215,7 +215,8 @@ member's endpoint, is refused.
 drive, no memory or a failed write stopped its metadata engine, and nothing on
 the drive is marked bad. It leads nothing. Free the space or memory and restart
 it; do not rebuild it. A flush that finds no memory to read its new file back
-ends the same way (`kv-flush: no memory to read back`).
+ends the same way (`kv-flush: no memory to read back`). A group with no
+traffic shows this only from its next apply on.
 
 ### A member whose metadata store is damaged
 
