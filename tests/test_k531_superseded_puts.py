@@ -324,8 +324,9 @@ int main(void){
  if(!getenv("K531_HELD") && !noted){fprintf(stderr,"K531: a flush of the chunk gets no ticket\n");return 1;}
  if(!getenv("K531_HELD") && holds>=EFS_PUT_TICKET_MAX/2){fprintf(stderr,"K531: the stream did not empty after the flush\n");return 1;}
  if(after!=EFS_OK){fprintf(stderr,"K531: stored uploads of a rewritten chunk are dropped until its stream is full for good\n");return 1;}
- puts("K531: the stream drains PASS");
- efs_client_put_settle_stop();return 0;
+ efs_client_put_settle_stop();
+ if(efs_put_stream_count_diff()){fprintf(stderr,"K531: the streams' counts are not the ledger's\n");return 1;}
+ puts("K531: the stream drains PASS");return 0;
 }
 '''
 # K501's reset of the written-since map: this model keeps no written ranges.
@@ -340,7 +341,7 @@ sources += [str(root / f) for f in ('src/client/progress.c', 'src/common/publica
 flags = ['-std=gnu11', '-I' + str(root / 'include'), '-I' + str(root / 'src/client'), '-I' + str(root / 'src/meta'),
          '-I' + str(root / 'src/kv'), '-I' + str(root / 'deps/blake3'), '-DBLAKE3_NO_SSE2', '-DBLAKE3_NO_SSE41',
          '-DBLAKE3_NO_AVX2', '-DBLAKE3_NO_AVX512', '-DBLAKE3_USE_NEON=0',
-         '-DOWNER="%s"' % (root / 'src/client/put_ticket_owner.c'), '-DKEPT=%d' % kept, '-ffunction-sections', '-fdata-sections']
+         '-DOWNER="%s"' % (root / 'src/client/put_ticket_owner.c'), '-DEFS_PUT_STREAM_CHECK', '-DKEPT=%d' % kept, '-ffunction-sections', '-fdata-sections']
 gc = '-Wl,--gc-sections' if sys.platform.startswith('linux') else '-Wl,-dead_strip'
 with tempfile.TemporaryDirectory(prefix='efs-k531-') as d:
     p = Path(d) / 'test.c'

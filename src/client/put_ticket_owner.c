@@ -54,6 +54,9 @@ static struct {
               .room = EFS_LINE_INIT(NULL, 0), .retired = EFS_CV_INIT};
 /* Caller holds g_ledger.mu. */
 static uint64_t g_by_object[1u << OBJECT_BITS];
+/* K531: live tickets by lane-shard stream, under g_ledger.mu: one more at the insert in ledger_add, one less in
+ * ledger_remove, the only way out. The peak is printed at unmount. */
+static uint32_t g_stream_live[EFS_KV_SHARD_MASK + 1u], g_stream_peak, g_stream_peak_shard;
 
 static int ledger_has_room(const void *arg)
 {
@@ -201,6 +204,7 @@ static int ledger_remove(struct ledger_entry *e)
     *at = e->same_next;
     e->gone = 1;
     g_ledger.n--;
+    g_stream_live[ticket_shard(&e->ticket)]--;
     while (g_ledger.head < g_ledger.end && g_ledger.e[g_ledger.head].gone) g_ledger.head++;
     while (g_ledger.end > g_ledger.head && g_ledger.e[g_ledger.end - 1].gone) g_ledger.end--;
     if (g_ledger.head == g_ledger.end) g_ledger.head = g_ledger.end = 0;
@@ -248,17 +252,27 @@ __thread const struct efs_chunk_rec *efs_replay_source;
 __thread int efs_put_background;
 void (*efs_client_put_retired)(void); /* K531: the sweeper, parked at a stream's mark */
 
-/* 1 while the chunk's ticket stream has PUT_STREAM_MARK tickets or more in this ledger. Under g_ledger.mu. */
+/* 1 while the chunk's ticket stream has n tickets or more in this ledger. Under g_ledger.mu. */
 static int stream_at(uint32_t shard, uint32_t n)
 {
-    uint32_t live = 0;
-    /* shortcut: walks the ledger once per call while it holds that many; keep a count per stream if a rate run
-     * shows it. */
-    if (g_ledger.n >= n)
-        for (uint32_t i = g_ledger.head; i < g_ledger.end; i++)
-            live += !g_ledger.e[i].gone && ticket_shard(&g_ledger.e[i].ticket) == shard;
-    return live >= n;
+    return g_stream_live[shard] >= n;
 }
+
+#ifdef EFS_PUT_STREAM_CHECK /* a unit's build only: the streams whose count is not what a walk of the ledger finds */
+uint32_t efs_put_stream_count_diff(void)
+{
+    static uint32_t walked[EFS_KV_SHARD_MASK + 1u];
+    uint32_t diff = 0;
+    pthread_mutex_lock(&g_ledger.mu);
+    memset(walked, 0, sizeof(walked));
+    for (uint32_t i = g_ledger.head; i < g_ledger.end; i++)
+        if (!g_ledger.e[i].gone) walked[ticket_shard(&g_ledger.e[i].ticket)]++;
+    for (uint32_t s = 0; s <= EFS_KV_SHARD_MASK; s++)
+        diff += walked[s] != g_stream_live[s];
+    pthread_mutex_unlock(&g_ledger.mu);
+    return diff;
+}
+#endif
 
 /* The one place left below the mark: it goes to a full image of the chunk at the stream's head, whose record frees the
  * stream with no flush. Another chunk's, or a span's, would free nothing. Under g_ledger.mu. */
@@ -352,6 +366,10 @@ static int ledger_add(efs_ino_t ino, uint32_t ci, uint64_t gen,
     g_ledger.n++;
     memset(e, 0, sizeof(*e));
     e->ticket = *out;
+    if (++g_stream_live[shard] > g_stream_peak) {
+        g_stream_peak = g_stream_live[shard];
+        g_stream_peak_shard = shard;
+    }
     e->putting = 1;
     uint64_t *bucket = object_bucket(out->object);
     e->same_next = *bucket;
@@ -1116,4 +1134,8 @@ void efs_client_put_settle_stop(void)
     int rc = efs_client_put_settle();
     fprintf(stderr, "efs: put tickets outstanding at unmount: %u (settle rc=%d)\n",
             efs_client_put_outstanding(), rc);
+    pthread_mutex_lock(&g_ledger.mu);
+    uint32_t peak = g_stream_peak, shard = g_stream_peak_shard;
+    pthread_mutex_unlock(&g_ledger.mu);
+    fprintf(stderr, "efs: put stream peak: %u tickets (shard %u)\n", peak, shard);
 }
