@@ -18,6 +18,9 @@ asked for. Mount B then changes a range ahead of A, fsync()s and closes. Cases:
 A round of an inflight case counts only if such a GET was sent before B's open() and its reply read after B's close.
 Any other round counts only if A had sent a fragment GET for a chunk of the changed range it never read, before B's open().
 A case with any round that did not is NOTRUN, not a pass."""
+# What the inflight cells guard: a late image is kept out by the key check (read.c) and by the drop at open (ops.c
+# invalidate_file_layout). inflight-* stay green when only one of the two is lost; inflight-first-* catch a lost key
+# check, and inflight-* catch it only with the drop gone too; no cell catches a lost drop alone.
 import os
 import subprocess
 import sys
