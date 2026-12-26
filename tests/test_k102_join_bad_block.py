@@ -99,12 +99,15 @@ def leads_after_failed_store():
     return 1 if fails else 0
 
 
+if REBUILD:
+    h.cut_logs()
 t = h.Three('k102d', extra_env=env)
 try:
     h.k.place_leaders(t.c, 1)
     dirs = t.one_per_group()
     a, b = 0, 2
     d, dirb = dirs[a], dirs[b]
+    filled = t.fill(dirs) if REBUILD else []
     f = t.make(1, d, 'f')
     assert t.group(f) == a
     key = bytes.fromhex(subprocess.check_output([t.tool, 'key', str(f)], text=True).strip())
@@ -163,7 +166,7 @@ try:
         rc = leads_after_failed_store()
         if rc or not REBUILD:
             sys.exit(rc)
-        bad = t.rebuild(3, dirs, [f])
+        bad = t.rebuild(3, dirs, [f, *filled])
         print(f'FAIL {bad}' if bad else 'PASS', 'test_k102_join_bad_block rebuild')
         sys.exit(1 if bad else 0)
 

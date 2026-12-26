@@ -25,7 +25,7 @@ REBUILD, WAL = sys.argv[1:] == ['rebuild'], sys.argv[1:] == ['wal']
 def wal_arm():
     """Member 3 alone runs with the WAL hook; the flag makes its next barrier fail."""
     flag = Path(tempfile.mkdtemp(prefix='efs-k102w-', dir=os.environ.get('TMPDIR'))) / 'fail'
-    f = [t.make(1, dirs[g], 'before') for g in (0, 2)]
+    f = t.fill(dirs)
     t.c.stop(3)
     t.restart(3, extra_env={'EFS_FAULT_KV_WAL_FAIL_FILE': str(flag)})
     t.c.wait_voters([1, 2, 3], lambda i, v: v == {0: (1, 7), 2: (1, 7)})
@@ -43,6 +43,8 @@ def wal_arm():
     return 1 if bad else 0
 
 
+if REBUILD or WAL:
+    h.cut_logs()
 t = h.Three('k102c')
 try:
     h.k.place_leaders(t.c, 1)   # raft-unlink sends its victim lookup to member 1 and follows no hint
@@ -51,6 +53,7 @@ try:
         sys.exit(wal_arm())
     a, b = 0, 2
     d, dirb = dirs[a], dirs[b]
+    filled = t.fill(dirs) if REBUILD else []
     out = t.call(1, 'create', d, 's', 0o120777, 'target')[2]
     link = int(re.search(r'ino=(\d+)', out).group(1))
     assert link and t.group(link) == a, (d, out)
@@ -117,7 +120,7 @@ try:
     if REBUILD and not bad:
         t.restart(2)
         hold.write_text('')
-        bad = t.rebuild(3, dirs, [dirs[a], dirs[b]], gone=[link])
+        bad = t.rebuild(3, dirs, [dirs[a], dirs[b], *filled], gone=[link])
     print(f'FAIL {bad}' if bad else 'PASS', 'test_k102_join_row_eio', *sys.argv[1:])
     sys.exit(1 if bad else 0)
 finally:

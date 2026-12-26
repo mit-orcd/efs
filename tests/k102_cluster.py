@@ -42,6 +42,12 @@ def ask(port, kind, body):
         return reply[0], reply[1:]
 
 
+def cut_logs():
+    """For a rebuild arm, before Three(): a small snapshot window, so the member's log no longer holds its history. With
+    the whole log a rebuild comes out right even without the import marks."""
+    os.environ['EFS_FAULT_SNAP_BYTES'] = '4096'
+
+
 class Three:
     def __init__(self, name, extra_env=None):
         for b in (k.EFSD, k.MGMT):
@@ -102,6 +108,10 @@ class Three:
             time.sleep(0.2)
         return False
 
+    def fill(self, dirs, n=100):
+        """n files in each group's directory; they are part of what a rebuilt member must answer for."""
+        return [self.make(1, dirs[g], f'fill{k_}') for g in (0, 2) for k_ in range(n)]
+
     def rebuild(self, i, dirs, present, gone=()):
         """K548 on the failed member i: the status sends here; `efsd --rebuild-kv` with i stopped; it starts, takes both
         images, acknowledges writes, then leads both groups and answers for every ino of `present` and none of `gone`.
@@ -109,6 +119,9 @@ class Three:
         out = k.mgmt(self.env, 'raft-status', self.c.ep(i))[1]
         if out.count('rebuild from a sound member: efsd --rebuild-kv') != 2:
             return ['the status of the failed member does not send to --rebuild-kv for both groups']
+        snaps = [int(x) for x in re.findall(r'group \d+ hosted=1 .*? snap=(\d+)', out)]
+        if len(snaps) != 2 or not all(snaps):
+            return [f'not proven: member {i} has not cut its log (snap={snaps})']
         self.c.stop(i)
         store = [p for p in (self.c.dir / f'n{i}').rglob('mdraft') if p.is_dir()][0].parent
         r = subprocess.run([str(k.EFSD), '--rebuild-kv', str(store)], capture_output=True, text=True, env=self.env,
