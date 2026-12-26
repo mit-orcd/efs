@@ -147,7 +147,9 @@ class Three:
                 bad.append(f'group {g}: no create with member {j} stopped: {e}')
         self.restart(j)
         k.place_leaders(self.c, i)
-        bad += [f'member {i} as leader does not answer for ino {n}' for n in present if not self.read_at(i, n)]
+        miss = next((n for n in present if not self.read_at(i, n)), None)   # the first miss: each one waits its bound
+        if miss is not None:
+            bad.append(f'member {i} as leader does not answer for ino {miss}')
         bad += [f'member {i} still has the unlinked ino {n}' for n in gone if self.call(i, 'getattr', n)[0] == 0]
         if set(self.c.leader_placement(1).values()) != {self.c.node_id(i)}:
             bad.append(f'member {i} did not lead both groups while it was read')
