@@ -1956,6 +1956,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memo
 	python3 tests/test_k102_join_bad_block.py
 	python3 tests/test_k102_join_bad_block.py leads
 	python3 tests/test_k102_join_bad_block.py rebuild
+	python3 tests/test_k102_join_rebuild_refused.py
 	python3 tests/test_k102_join_leader_other_group.py
 	python3 tests/test_k102_join_row_eio.py
 	python3 tests/test_k102_join_row_eio.py rebuild
