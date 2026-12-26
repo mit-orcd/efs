@@ -34,6 +34,7 @@ static int accepting = 1, hosted = 1, read_rc, get_rc, busy_rc, reads;
 static int lost, bad_echo; static struct efs_msg_inode_rows_read_reply wire;
 static int host_accepting(struct efs_raft_host *h) { (void)h; return accepting; }
 static int host_hosts(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return hosted; }
+static int host_group_incompatible(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 0; }
 static int host_read_index(struct efs_raft_host *h, uint8_t g, int *hint) { (void)h; (void)g; (void)hint; reads++; return read_rc; }
 static int efs_meta_apply_get_inode(struct efs_kv *kv, efs_ino_t i, struct efs_meta_row *r) { (void)kv; (void)i; (void)r; return get_rc; }
 static int efs_txn_key_busy(struct efs_kv *kv, const uint8_t *k, uint32_t n) { (void)kv; (void)k; (void)n; return busy_rc; }

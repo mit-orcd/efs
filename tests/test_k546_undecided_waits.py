@@ -45,6 +45,7 @@ struct recover_seg { struct efs_reclaim_item *batch; uint32_t *nb; };
 static int calls, listed, hidden;
 static uint64_t ndecided;
 static void und_add(const struct efs_reclaim_item *it) { (void)it; listed++; }
+__attribute__((unused)) static int host_group_incompatible(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 0; }
 static int server_raft_host_store_failed(void) { return 0; }
 static void server_raft_host_inodes_reaped(const efs_ino_t *i, uint32_t n, int *rc, uint8_t *dead)
 { (void)i; calls++; for (uint32_t k = 0; k < n; k++) { rc[k] = hidden ? EFS_ERR_NOT_PRIMARY : EFS_OK; dead[k] = !hidden; } }

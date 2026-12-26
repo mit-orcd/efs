@@ -33,6 +33,9 @@ pred = ''.join(cut(host, h) for h in (
     'static int host_store_failed(', 'static int host_refuse_failed_store(',
     'static int host_read_index(struct efs_raft_host *h,uint8_t group,int *hint)\n{') if h in host)
 a = host.index('static int host_inode_row_state(')
+pred += '''static int host_group_incompatible(struct efs_raft_host *h, uint8_t g)
+{ return h->g[g != EFS_RAFT_GROUP_SHARD].damaged_row != 0; }
+'''
 verdict = host[a:host.index('\n}\n', host.index('int server_raft_host_inode_reaped(')) + 3]
 cands = reclaim[reclaim.index('static struct efs_reclaim_item cand['):reclaim.index('/* What cannot be told is listed')]
 scan = cands + ''.join(cut(reclaim, h) for h in ('static void und_decide(', 'static int decode_seg4(',
@@ -67,7 +70,7 @@ code = r'''
 #define EFS_RECLAIM_SEGMENT_EID(g) (0xffffff00u | (g))
 #define RJ_RECOVERING_FILE "recovering"
 #define efs_raft_apply_failed(r) 0
-struct host_group { struct efs_raft *r; int hosted, damaged_row; };
+struct host_group { struct efs_raft *r; int hosted, damaged_row, halt_txn; };
 struct efs_raft_host { struct host_group g[HOST_NGROUPS]; int rp, raft_id; struct efs_kv *kv; };
 static struct efs_raft_host own = {.raft_id = 0}, peer = {.raft_id = 1}, *g_host = &own;
 __attribute__((unused)) static int host_halted_hint(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return -1; }
@@ -223,11 +226,17 @@ int main(int argc, char **argv)
     int rc = server_raft_host_inode_reaped(gone, &dead);
     EXPECT(rc != EFS_OK || !dead, "dead with a silent other voter");
     silent = 0;
-    peer.g[1].damaged_row = 1;
+    peer.g[1].halt_txn = EFS_ERR_STORE;    /* its store failed: no group of it answers */
     dead = 0;
     rc = server_raft_host_inode_reaped(gone, &dead);
-    EXPECT(rc != EFS_OK || !dead, "dead with a damaged other voter");
-    peer.g[1].damaged_row = 0;
+    EXPECT(rc != EFS_OK || !dead, "dead with a failed-store other voter");
+    peer.g[1].halt_txn = 0;
+    int of = efs_raft_shard_group(efs_kv_inode_shard(gone)) != EFS_RAFT_GROUP_SHARD;
+    peer.g[of].damaged_row = 1;            /* a malformed row in the inode's own group */
+    dead = 0;
+    rc = server_raft_host_inode_reaped(gone, &dead);
+    EXPECT(rc != EFS_OK || !dead, "dead from another voter whose group is halted");
+    peer.g[of].damaged_row = 0;
     dead = 0;
     EXPECT(server_raft_host_inode_reaped(gone, &dead) == EFS_OK && dead, "both stores agree and it is not dead");
     asked = 0;

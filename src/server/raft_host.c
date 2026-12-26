@@ -20567,6 +20567,7 @@ void server_raft_host_inode_rows_serve(const struct efs_msg_inode_rows_read *q,
     if (q->count > EFS_INODE_ROWS_MAX ||
         (q->group != EFS_RAFT_GROUP_SHARD && q->group != EFS_RAFT_GROUP_SHARD2)) { r->rc = EFS_ERR_INVAL; return; }
     if (!host_hosts(h, (uint8_t)q->group)) return; /* never forward: only this member's own read counts */
+    if (host_group_incompatible(h, (uint8_t)q->group)) return; /* halted (W165): its rows prove nothing */
     rc = host_read_index(h, (uint8_t)q->group, &hint);
     r->rc = rc;
     if (rc != EFS_OK) return;
@@ -20657,6 +20658,7 @@ void server_raft_host_inodes_reaped(const efs_ino_t *ino, uint32_t n, int *rc, u
         for (uint32_t i = 0; i < n; i++) {
             if (ino[i] <= EFS_ROOT_INO || efs_raft_shard_group(efs_kv_inode_shard(ino[i])) != groups[g]) continue;
             if (!host_hosts(h, groups[g])) { rc[i] = EFS_ERR_INVAL; continue; } /* cannot judge here */
+            if (host_group_incompatible(h, groups[g])) continue; /* halted (W165): no verdict from its rows */
             if (!proven) { ri = host_read_index(h, groups[g], &hint); proven = 1; }
             int d = 0;
             rc[i] = ri != EFS_OK ? ri : host_inode_row_dead(h, ino[i], &d);
@@ -22394,8 +22396,10 @@ static void host_remove_reply(struct efs_raft_host *h, efs_ino_t parent, const c
     struct efs_meta_row r2;
     struct efs_meta_stat st2;
 
-    /* K545: the inode's group was not proven here, so a failed store does not supply attributes. */
-    if (rep->extra > 0 && !host_store_failed(h) && efs_meta_apply_get_inode(h->kv, rep->ino, &r2) == EFS_OK) {
+    /* K545: the inode's group was not proven here, so a failed store or a halted group does not supply attributes. */
+    if (rep->extra > 0 && !host_store_failed(h) &&
+        !host_group_incompatible(h, efs_raft_shard_group(efs_kv_inode_shard(rep->ino))) &&
+        efs_meta_apply_get_inode(h->kv, rep->ino, &r2) == EFS_OK) {
         host_stat_from_row(&r2, &st2);
         stat_to_inode(&st2, &out->inode);
     } else {
