@@ -1446,7 +1446,11 @@ int server_reclaim_init(struct efsd_server *s)
         int resume = recovering_present();
         if (!resume && und_read() != EFS_OK) {
             /* No marker means the last rebuild finished and left this file: without it, judge the disks again. */
-            efs_telemetry_log(0, "reclaim: %s/" RJ_UNDECIDED_FILE " is missing or damaged\n", rj.root);
+            if (s->put_record_old)
+                efs_telemetry_log(0, "reclaim: first start on a 1.0.1 store: %s/" RJ_UNDECIDED_FILE " is not there "
+                                  "yet; judging the drives, data writes are refused until that ends\n", rj.root);
+            else
+                efs_telemetry_log(0, "reclaim: %s/" RJ_UNDECIDED_FILE " is missing or damaged\n", rj.root);
             if (recovering_set() != EFS_OK) return EFS_ERR_IO;
             resume = 1;
         }

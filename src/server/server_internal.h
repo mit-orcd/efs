@@ -74,6 +74,7 @@ void server_peer_conn_drop(const char *host, uint16_t port, struct efs_conn *c);
 struct efsd_server {
     uint64_t put_boot_epoch; /* durability verifier, stable across proven clean restarts */
     uint64_t put_lost_finds; /* atomic, K490: reads under this verifier that found no fragment */
+    int put_record_old;      /* a root carried a 1.0.1 record at this start */
     efs_node_id_t id;
     char addr[64];
     uint16_t port;

@@ -1690,6 +1690,7 @@ static int fragment_root_lookup(struct efsd_server *s, const char *path,
  * Metadata-table fragments keep their per-file barriers. */
 #define PUT_SYNC_RECORD ".efs-durable-epoch"
 #define PUT_SYNC_RECORD_LEN 208
+#define PUT_SYNC_RECORD_101_LEN 200 /* what 1.0 and 1.0.1 wrote: read, so that 1.0.2 takes their stores over */
 #define PUT_SYNC_BACKOFF_MIN_NS 50000000ull
 #define PUT_SYNC_BACKOFF_MAX_NS 2000000000ull
 #define PUT_SYNC_FAIL_LOG_NS 60000000000ull
@@ -1718,6 +1719,7 @@ struct put_sync_root {
      * before this boot could acknowledge any PUT (see put_sync_abandon). */
     uint8_t prev_record[PUT_SYNC_RECORD_LEN];
     int prev_existed, prev_record_ok;
+    uint32_t prev_record_len;
     /* K110 barrier history: for each earlier incarnation (verifier) of this
      * root, the position its last completed barrier covered. Written at
      * attach, trusted (ring_ok) only once verified recovery has dropped no
@@ -1756,12 +1758,14 @@ static uint64_t put_sync_wall_ns(void)
 /* V4 is a fixed, checksummed record: the barrier state, the barrier history
  * ring (K110) and the count of reads that found no fragment (K490). Clean-restart reuse must not trust a torn
  * combination of old clean state and a new verifier. A malformed record, or
- * an older version (v1 text, EFSDUR02, EFSDUR03: no migration), fails closed.
+ * an older version (v1 text, EFSDUR02), fails closed. The one exception is the
+ * take-over from 1.0.1 (EFSDUR03, 200 bytes, CRC at 192, no finds): read, never
+ * reused, so it starts with a new verifier.
  *   0 magic  8 boot  16 clean  24 seq  32 time_ns  40 verifier  48 roots
  *   56 ring_ok  64 ring_n  72+16*i {verifier, position}  184 root index
  *   192 finds  200 crc32 of bytes 0..199 */
 struct put_sync_record {
-    uint32_t boot, clean, roots, index, ring_ok, ring_n;
+    uint32_t boot, clean, roots, index, ring_ok, ring_n, old; /* old: a 1.0.1 record */
     uint64_t seq, time_ns, verifier, finds;
     struct { uint64_t verifier, position; } ring[EFS_DATA_COMMIT_RING];
 };
@@ -1770,10 +1774,12 @@ static int put_sync_record_read(int fd, struct put_sync_record *out)
     uint8_t rec[PUT_SYNC_RECORD_LEN + 1]={0};
     ssize_t n;
     do { n=pread(fd,rec,PUT_SYNC_RECORD_LEN+1,0); } while(n<0 && errno==EINTR);
-    if(n!=PUT_SYNC_RECORD_LEN)return EFS_ERR_IO;
+    int old = n==PUT_SYNC_RECORD_101_LEN && !memcmp(rec,"EFSDUR03",8);
+    if(!old && (n!=PUT_SYNC_RECORD_LEN || memcmp(rec,"EFSDUR04",8)))return EFS_ERR_IO;
     memset(out,0,sizeof(*out));
-    if(memcmp(rec,"EFSDUR04",8))return EFS_ERR_IO;
-    if(efs_put_epoch_read(rec+200)!=efs_crc32(rec,200))return EFS_ERR_IO;
+    out->old=(uint32_t)old;
+    uint32_t sum_at=old?192:200;
+    if(efs_put_epoch_read(rec+sum_at)!=efs_crc32(rec,sum_at))return EFS_ERR_IO;
     uint64_t boot=efs_put_epoch_read(rec+8),clean=efs_put_epoch_read(rec+16);
     uint64_t roots=efs_put_epoch_read(rec+48),index=efs_put_epoch_read(rec+184);
     uint64_t ok=efs_put_epoch_read(rec+56),rn=efs_put_epoch_read(rec+64);
@@ -1784,7 +1790,7 @@ static int put_sync_record_read(int fd, struct put_sync_record *out)
     out->index=(uint32_t)index;out->ring_ok=(uint32_t)ok;out->ring_n=(uint32_t)rn;
     out->seq=efs_put_epoch_read(rec+24);out->time_ns=efs_put_epoch_read(rec+32);
     out->verifier=efs_put_epoch_read(rec+40);
-    out->finds=efs_put_epoch_read(rec+192);
+    out->finds=old?0:efs_put_epoch_read(rec+192);
     for(uint32_t i=0;i<rn;i++) {
         out->ring[i].verifier=efs_put_epoch_read(rec+72+16*i);
         out->ring[i].position=efs_put_epoch_read(rec+80+16*i);
@@ -1835,6 +1841,34 @@ static int put_sync_record_write(struct put_sync_root *r, uint64_t seq, int clea
     return put_sync_record_put(r, seq, clean, 1);
 }
 
+/* A record changes length at a take-over, and at the restore after a refused one; an overwrite cannot do that in one
+ * piece, and a power cut would leave neither. Such a record is written beside and renamed over. */
+#define PUT_SYNC_RECORD_NEW PUT_SYNC_RECORD ".new"
+static int put_sync_record_beside(struct put_sync_root *r)
+{
+    char path[EFS_MAX_PATH + 32];
+    snprintf(path, sizeof(path), "%s/%s", r->root, PUT_SYNC_RECORD_NEW);
+    int fd = open(path, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0)
+        return EFS_ERR_IO;
+    close(r->record_fd);
+    r->record_fd = fd;
+    return EFS_OK;
+}
+
+/* Name the durable record written beside. */
+static int put_sync_record_over(struct put_sync_root *r)
+{
+    char from[EFS_MAX_PATH + 32], to[EFS_MAX_PATH + 32];
+    snprintf(from, sizeof(from), "%s/%s", r->root, PUT_SYNC_RECORD_NEW);
+    snprintf(to, sizeof(to), "%s/%s", r->root, PUT_SYNC_RECORD);
+    if (rename(from, to))
+        return EFS_ERR_IO;
+    int rc;
+    do { rc = fsync(r->fd); } while (rc < 0 && errno == EINTR);
+    return rc ? EFS_ERR_IO : EFS_OK;
+}
+
 static int put_sync_reuse_epoch(struct efsd_server *s,uint64_t *epoch)
 {
     uint64_t saved=0,finds=0;int reusable=s->storage_path_count>0;
@@ -1851,10 +1885,11 @@ static int put_sync_reuse_epoch(struct efsd_server *s,uint64_t *epoch)
         if(rc) {
             /* sync: startup, before the reporter exists */
             fprintf(stderr,"store: %s is not a valid EFSDUR04 durability record (starts \"%.8s\"); this build "
-                    "reads no older store; refusing startup, the record was not changed\n",path,magic);
+                    "reads no store older than 1.0.1; refusing startup, the record was not changed\n",path,magic);
             return rc;
         }
-        if(!rec.clean || !rec.verifier || rec.roots!=s->storage_path_count)reusable=0;
+        if(rec.old)s->put_record_old=1;
+        if(rec.old || !rec.clean || !rec.verifier || rec.roots!=s->storage_path_count)reusable=0;
         if(saved && saved!=rec.verifier)reusable=0;
         if(!saved)saved=rec.verifier;
         if(finds<rec.finds)finds=rec.finds;
@@ -2042,7 +2077,8 @@ static void put_sync_attach(struct put_sync_root *r, const char *root,
     if (existed) {
         ssize_t n;
         do { n=pread(r->record_fd,r->prev_record,sizeof(r->prev_record),0); } while(n<0 && errno==EINTR);
-        r->prev_record_ok = n==(ssize_t)sizeof(r->prev_record);
+        r->prev_record_ok = n==PUT_SYNC_RECORD_LEN || n==PUT_SYNC_RECORD_101_LEN;
+        r->prev_record_len = r->prev_record_ok ? (uint32_t)n : 0;
     }
     if (existed && put_sync_record_read(r->record_fd,&previous)!=EFS_OK) {
         /* sync: startup, before the reporter exists */
@@ -2083,7 +2119,8 @@ static void put_sync_attach(struct put_sync_root *r, const char *root,
     }
     r->seq = 1;
     r->durable_seq = 0;
-    if (put_sync_record_write(r, 0, 0) != EFS_OK) {
+    if ((previous.old && put_sync_record_beside(r) != EFS_OK) || put_sync_record_write(r, 0, 0) != EFS_OK ||
+        (previous.old && put_sync_record_over(r) != EFS_OK)) {
         close(r->record_fd);
         close(r->fd);
         r->fd = -1;
@@ -2330,12 +2367,15 @@ void server_put_sync_abandon(void)
             continue;
         int ok;
         if (r->prev_existed) {
-            ssize_t w;
-            do { w = pwrite(r->record_fd, r->prev_record, sizeof(r->prev_record), 0); }
-            while (w < 0 && errno == EINTR);
-            int rc;
-            do { rc = fdatasync(r->record_fd); } while (rc < 0 && errno == EINTR);
-            ok = w == (ssize_t)sizeof(r->prev_record) && !rc;
+            int old = r->prev_record_len == PUT_SYNC_RECORD_101_LEN;
+            ssize_t w = -1;
+            int rc = -1;
+            if (!old || put_sync_record_beside(r) == EFS_OK) {
+                do { w = pwrite(r->record_fd, r->prev_record, r->prev_record_len, 0); }
+                while (w < 0 && errno == EINTR);
+                do { rc = fdatasync(r->record_fd); } while (rc < 0 && errno == EINTR);
+            }
+            ok = w == (ssize_t)r->prev_record_len && !rc && (!old || put_sync_record_over(r) == EFS_OK);
         } else {
             char path[EFS_MAX_PATH + 32];
             snprintf(path, sizeof(path), "%s/%s", r->root, PUT_SYNC_RECORD);

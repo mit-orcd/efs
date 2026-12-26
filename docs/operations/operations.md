@@ -101,7 +101,14 @@ run the same build. EFS provides no backward compatibility, migration or
 downgrade path. A format change requires a freshly formatted cluster, with
 explicit authorization to replace that cluster's stores. A refused store is
 never permission to erase it. `mkfs` initializes an export; it is not a format
-converter or wipe command. Compile on the target machine class because native
+converter or wipe command.
+
+The one exception is 1.0.1 to 1.0.2: a 1.0.2 server takes over a 1.0.1 server's
+store. Stop every server and mount, change them all together, then start the
+servers. At the first start the server judges its drives and refuses data writes
+until that ends (`reclaim: first start on a 1.0.1 store`). There is no way back:
+once a 1.0.2 server has started on a store, 1.0.1 cannot open it. A store that
+1.0.1 had already damaged stays damaged. Compile on the target machine class because native
 CPU instructions can make binaries incompatible with a different host.
 
 ## Running the binaries yourself
