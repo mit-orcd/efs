@@ -4,7 +4,7 @@
 **does not make the write slower** (single/hold median ratio 1.01; rule: 0.9). So the "commit-slow mode" is a mark
 that travels with the slow runs, **not their cause**, which is **not named**. Measurement only; no repair.
 
-## The extra entries (kept raft logs of the C3 runs, member 1; `singles.py /data1/02/c3m004-e9560c64 <run>...`)
+## The extra entries (kept raft logs of the C3 runs, member 1; `scripts/evidence/commit-slow/singles.py /data1/02/c3m004-e9560c64 <run>...`)
 
 Each 512 MiB write admits 2,048 tickets per group, in slow and fast runs alike. In a group over 900 entries, 539 to 947
 of them went as single `PUT_TICKET_ADMIT` entries (tag 39); in groups of fast runs looked at, 119 to 197. Settle
@@ -31,8 +31,8 @@ up to 1 ms and then sending alone costs nothing. No devel run was slow (0 of 5).
 the tickets out and so causes the singles.
 
 devel `99b14b1145ca` + `scripts/evidence/commit-slow/switch.patch`, built with libfuse 3.18.3 (`efsd` `6125274af6ffcc21`,
-`efs-fuse` `adddb155d3656afc`), three members on one host, `/data1/02`, one mount, RDMA. Run: `run.sh RUN_DIR TREE`
-in the same folder, with `rate.py` and `singles.py` copied to `RUN_DIR`. Logs `/data1/02/cs004-e9560c64/`.
+`efs-fuse` `adddb155d3656afc`), three members on one host, `/data1/02`, one mount, RDMA. Run: `scripts/evidence/commit-slow/run.sh RUN_DIR TREE`, with
+`scripts/evidence/commit-slow/rate.py` and `scripts/evidence/commit-slow/singles.py` copied to `RUN_DIR`. Logs `/data1/02/cs004-e9560c64/`.
 
 ## Rule for the switch runs, written before the first one
 
