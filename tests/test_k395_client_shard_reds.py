@@ -11,6 +11,9 @@ Reds (must fail on devel; they state the client rule the K395 fix will implement
 Guards (must stay green):
   SG1 K209-shaped: the leader answers BUSY x5 then OK; members 1 and 3 answer hintless BUSY forever.
   SG2 a send failure to the cached leader moves the read to another group-0 voter (node 1 or 3), which answers OK.
+Picks, no network:
+  P1  with no cached leader, the last member that gave a terminal answer is picked first, unless skipped.
+  V1  raft_voter_conn_avoid (K372 abandon) passes over the dead voters and the skipped one; all dead: the plain pick.
 Run: python3 tests/test_k395_client_shard_reds.py"""
 import os, subprocess, sys, tempfile
 
@@ -109,6 +112,19 @@ int main(void) {
     reply_script(3, EFS_INODE_RPC_OK, 0);
     rc = call_shard(EFS_MSG_INODE_LOOKUP, req, sizeof req);
     check(rc == EFS_OK && sends_to(2) == 1, "SG2 a send failure to the cached leader is not retried there: the read moves on and completes");
+    /* P1: no cached leader: the member that last gave a terminal answer is picked first, unless it is the skipped one */
+    efs_node_id_t nid = 0;
+    reset(); cached_leader = 0; rpc_note_ok(efs_raft_shard_group(1), 3);
+    check(raft_voter_conn_skip(1, &nid, 0) && nid == 3, "P1 last-OK pick: member 3 answered last and is picked first");
+    check(raft_voter_conn_skip(1, &nid, 3) && nid != 3, "P1b last-OK pick: not when it is the skipped member");
+    /* V1: raft_voter_conn_avoid, the K372 abandon's picker: `dead` (bit n-1 = node n) is not picked while an untried
+     * voter remains, or a silent owner takes every attempt and the create ends with its outcome unknown. */
+    reset(); cached_leader = 2; g_last_ok[0] = 0;
+    check(raft_voter_conn_avoid(1, &nid, 0, 0) && nid == 2, "V1 nothing dead: the cached leader");
+    check(raft_voter_conn_avoid(1, &nid, 0, 1u << 1) && nid == 1, "V1b the cached leader is dead: the first untried voter");
+    check(raft_voter_conn_avoid(1, &nid, 0, 1u << 0 | 1u << 1) && nid == 3, "V1c two voters dead: the third");
+    check(raft_voter_conn_avoid(1, &nid, 1, 1u << 1) && nid == 3, "V1d the skipped voter is not picked either");
+    check(raft_voter_conn_avoid(1, &nid, 0, 1u << 0 | 1u << 1 | 1u << 2) && nid == 2, "V1e every voter dead: the plain pick");
     printf("%s\n", fails ? "FAIL k395 client shard reds" : "PASS k395 client shard reds");
     return fails ? 1 : 0;
 }
