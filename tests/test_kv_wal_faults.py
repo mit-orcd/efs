@@ -116,6 +116,8 @@ static void reservation(void) {
     assert(!kv_wal_hold(w,0));kv_wal_close(w);
     w=open_wal(&s,count_record,&count);assert(count==1500);
     struct stat st;assert(!stat(s.wal,&st)&&(uint64_t)st.st_size>=w->bytes);
+    /* 1.5 MiB: the open before this one wrote it all back, in more than one write. */
+    kv_wal_close(w);count=0;w=open_wal(&s,count_record,&count);assert(count==1500);
     kv_wal_close(w);store_gone(&s);
 }
 
