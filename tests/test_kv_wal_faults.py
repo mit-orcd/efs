@@ -336,10 +336,10 @@ static void unsynced_then_cut(const char *arm,int before,int switched,int filled
     struct efs_kv_item b={EFS_KV_PUT,(const uint8_t*)"B",1,big,sizeof(big)};uint64_t seq;
     struct kv_wal *w=open_plain(&s);assert(w);
     if(before)put(w,"A");
-    /* Synced rows that put B past the first write-back block of the open. */
+    /* Synced rows that put B across the end of the first write-back block of the open. */
     struct efs_kv_item fill={EFS_KV_PUT,(const uint8_t*)"F",1,big,sizeof(big)};
-    for(int i=0;i<(filled?13:0);i++)assert(!kv_wal_append(w,&fill,1,&seq));
-    assert(!filled||w->bytes>(1u<<20));
+    for(int i=0;i<(filled?12:0);i++)assert(!kv_wal_append(w,&fill,1,&seq));
+    assert(!filled||(w->bytes<(1u<<20)&&w->bytes+sizeof(big)>(1u<<20)));
     sync_fail=1;assert(kv_wal_append(w,&b,1,&seq)==EFS_ERR_IO);sync_fail=0;kv_wal_close(w);
     w=open_plain(&s);assert(w&&(mask&2)); /* read back from the cache */
     if(switched)assert(!kv_wal_prepare_next(w)&&!kv_wal_switch(w,UINT64_MAX));
@@ -381,7 +381,7 @@ int main(void){run(0);run(1);malformed_batch();interior_damage();reservation();a
 unsynced_then_cut("switched without an append",1,1,0);
 unsynced_then_cut("appended after it",1,0,0);
 unsynced_then_cut("the header's own sync failed",0,0,0);
-unsynced_then_cut("past the first write-back block",1,0,1);
+unsynced_then_cut("across the first write-back block",1,0,1);
 open_cannot_persist();
 cut_after_sync();
 if(bad)return 1;
