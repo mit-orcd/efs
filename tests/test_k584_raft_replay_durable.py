@@ -34,7 +34,7 @@ code=r'''
 #include "test_tmpdir.h"
 #define PAGE 4096u
 #define PAGES 1024u
-static int write_fail,sync_fail,dir_fail,drop_page=-1,bad;
+static int write_fail,write_fail_once,sync_fail,dir_fail,drop_page=-1,bad;
 static struct disk {ino_t ino;uint64_t len;uint8_t dirty[PAGES],d[PAGES*PAGE];} disks[2];
 static struct disk *disk_of(int fd) {
     struct stat st;assert(!fstat(fd,&st)&&st.st_size<=(off_t)sizeof(disks[0].d));
@@ -46,7 +46,7 @@ static struct disk *disk_of(int fd) {
     assert(0);return NULL;
 }
 ssize_t model_pwrite(int fd,const void *p,size_t n,off_t off) {
-    if(write_fail){errno=ENOSPC;return -1;}
+    if(write_fail||write_fail_once){write_fail_once=0;errno=ENOSPC;return -1;}
     ssize_t w=pwrite(fd,p,n,off);
     struct disk *k=disk_of(fd);
     for(uint64_t at=(uint64_t)off/PAGE;w>0&&at<=((uint64_t)off+(uint64_t)w-1)/PAGE;at++){assert(at<PAGES);k->dirty[at]=1;}
@@ -175,6 +175,23 @@ static void open_cannot_persist(void) {
     }
     gone();
 }
+/* The directory of a log the open creates cannot be synced. */
+static void new_log_dir_sync_fails(void) {
+    new_log();dir_fail=1;
+    struct efs_raft_store *s=open_log();check(!s,"new log, the directory sync fails","refused");
+    if(s)efs_raft_disk_close(d);
+    dir_fail=0;gone();
+}
+/* One write fails, that of a full block; the later ones succeed. */
+static void full_block_write_fails(void) {
+    const char *arm="one full block's write fails";new_log();
+    struct efs_raft_store *s=open_log();assert(s);
+    for(uint64_t i=1;i<=3;i++)assert(!put(s,i));
+    efs_raft_disk_close(d);
+    write_fail_once=1;s=open_log();check(!s&&!write_fail_once,arm,"refused");
+    if(s)efs_raft_disk_close(d);
+    write_fail_once=0;gone();
+}
 int main(void) {
     memset(body,0x5a,sizeof(body));
     failed_sync_then_cut(0);
@@ -182,6 +199,8 @@ int main(void) {
     unsynced_exit_then_cut();
     vote_then_cut();
     open_cannot_persist();
+    new_log_dir_sync_fails();
+    full_block_write_fails();
     if(bad)return 1;
     puts("Raft log replay durability PASS");return 0;
 }
