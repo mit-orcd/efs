@@ -344,10 +344,25 @@ static void unsynced_then_cut(const char *arm,int before,int switched) {
     check(!before||(w&&(mask&1)),arm,"A is there");
     kv_wal_close(w);modelled=0;store_gone(&s);
 }
+/* The open itself cannot write or sync what it read: refused, and no file removed. */
+static void open_cannot_persist(void) {
+    for(unsigned fail=0;fail<2;fail++) {
+        struct store s;store_new(&s);
+        struct kv_wal *w=open_plain(&s);assert(w);put(w,"A");
+        assert(!kv_wal_prepare_next(w));kv_wal_close(w); /* an empty part the open would remove */
+        sync_fail=(int)fail;write_fail=(int)!fail;calls=1;
+        check(!open_plain(&s),fail?"the open's sync fails":"the open's write fails","refused");
+        sync_fail=write_fail=0;
+        check(!gone(&s,1)&&!gone(&s,2),"a refused open","both parts are still there");
+        w=open_plain(&s);check(w&&(mask&1),"after it","A replays");
+        kv_wal_close(w);store_gone(&s);
+    }
+}
 int main(void){run(0);run(1);malformed_batch();interior_damage();reservation();allocation_fallback();detached_prefix();rotation();prefix_rule();two_file_sync();detached_across_switch();
 unsynced_then_cut("switched without an append",1,1);
 unsynced_then_cut("appended after it",1,0);
 unsynced_then_cut("the header's own sync failed",0,0);
+open_cannot_persist();
 if(bad)return 1;
 puts("WAL sticky failures and reopen recovery PASS");}
 '''

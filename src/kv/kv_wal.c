@@ -463,6 +463,22 @@ static int read_exact(FILE *f, uint8_t *p, uint32_t n)
     return ferror(f) ? EFS_ERR_IO : EFS_ERR_NOT_FOUND;
 }
 
+/* A failed fdatasync leaves its pages readable, clean and not on disk, and a later one does not write them: only
+ * writing them again does. What replay just read may be such pages, and the log goes on after them (K584). */
+static int make_durable(int fd, uint64_t n)
+{
+    uint8_t buf[1 << 16];
+    for (uint64_t at = 0; at < n;) {
+        ssize_t got = pread(fd, buf, n - at < sizeof(buf) ? (size_t)(n - at) : sizeof(buf), (off_t)at);
+        if (got < 0 && errno == EINTR)
+            continue;
+        if (got <= 0 || write_all(fd, buf, (size_t)got, at) != EFS_OK)
+            return EFS_ERR_IO;
+        at += (uint64_t)got;
+    }
+    return fdatasync(fd) == 0 ? EFS_OK : EFS_ERR_IO;
+}
+
 /* One file. expect is the ordinal its header must name, or UINT64_MAX for the oldest file. *fits is 0 when
  * the file is empty or does not continue the older one: nothing was read and nothing was changed. */
 static int replay_file(const char *path, uint64_t expect, uint64_t *first, uint64_t *records, uint64_t *end_off,
@@ -587,12 +603,10 @@ static int replay_file(const char *path, uint64_t expect, uint64_t *first, uint6
         }
         if(ferror(f)) rc=EFS_ERR_IO;
     }
-    if (rc == EFS_OK && repair_tail) {
-        if (ftruncate(fileno(f), valid_end) != 0 ||
-            fdatasync(fileno(f)) != 0) rc = EFS_ERR_IO;
-    }
+    if (rc == EFS_OK && repair_tail && ftruncate(fileno(f), valid_end) != 0)
+        rc = EFS_ERR_IO;
     /* Older files stay part of the log until a flush removes them: make what was just read durable. */
-    if (rc == EFS_OK && fdatasync(fileno(f)) != 0) rc = EFS_ERR_IO;
+    if (rc == EFS_OK) rc = make_durable(fileno(f), (uint64_t)valid_end);
     free(buf);
     *end_off = (uint64_t)valid_end;
     if (fclose(f) != 0 && rc == EFS_OK) rc = EFS_ERR_IO;
