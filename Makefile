@@ -1200,6 +1200,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_kv_block_hash
 	python3 tests/test_raft_replay_reads.py
 	python3 tests/test_raft_append_offsets.py
+	python3 tests/test_k584_raft_replay_durable.py
 	./tests/test_mtime_barrier
 	./tests/test_session_owned_capture
 	./tests/test_session_fence_guard
