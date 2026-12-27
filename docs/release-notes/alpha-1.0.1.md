@@ -137,12 +137,15 @@ These say how it was shown, not how often it happens in use.
   run of ours met it without forcing it. Now the change is applied once. Restart a server whose log says
   `kv-compact: thread start failed`: it runs without its background merge thread. By reading, no failed or wrong call is known
   from that.
-- **Metadata changes lost by a server after a failed drive write, a restart and a power loss** ([K584](../status/2026-12/k584-replay-durable-20261227.md); 1.0 has it too).
-  *When:* `efsd` was started again without a reboot of the machine, after its metadata drive had failed a write or after it was
-  killed in the middle of one, and the machine later lost power. The restarted server took changes for stored that were
-  only in the machine's memory. After the power loss it could refuse to start, or start without some metadata changes and not report it. Shown by
-  small tests with a modelled drive, not on a server. Now a server writes its logs to the drive once more at every start,
-  before it uses them; if that fails, it does not start and its log names the file.
+- **Confirmed changes could be lost after a failed drive write or a kill, a restart and a power loss** (K584: [metadata store](../status/2026-12/k584-replay-durable-20261227.md),
+  [log between the servers](../status/2026-12/k584-raft-log-20261227.md); 1.0 has it too). *When:* `efsd` was started again without a reboot of the machine,
+  and the machine later lost power: at any later time if the metadata drive had failed a write before that start, within about half a minute if `efsd` had only
+  been killed in the middle of a write. The restarted server treated changes as stored that were only in the machine's memory. *What could happen:* after the
+  power loss that server could refuse to start, or start without some changes and not report it (small tests with a modelled drive,
+  not run on a server). It could also forget a change it had confirmed to the other servers, or a vote it had given; if its answer was
+  needed for the majority, a change already confirmed to a program could be lost for the whole cluster (derived from the code, not run).
+  Now a server writes its logs to the drive once more at every start, before it uses them; if that fails, it does not start and
+  its log names the file.
   *What it costs:* a start takes longer with a large log: @@K584_TIME@@ with a log of @@K584_SIZE@@.
   *What stays:* on a drive that can return wrong data after a power loss during a write, a second power loss during a start can cost that
   server entries; the other servers have them. On a file system that writes changed data to a new place (copy-on-write or
