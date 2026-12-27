@@ -505,8 +505,8 @@ static int replay_file(const char *path, uint64_t expect, uint64_t *first, uint6
     if (expect != UINT64_MAX && *first != expect) { fclose(f); return EFS_OK; }
     *fits = 1;
     valid_end = WAL_HDR;
-    /* A failed fdatasync leaves its pages readable, clean and not on disk, and a later one does not write them:
-     * only writing them again does, and the log goes on after them (K584). So every byte kept is written again,
+    /* A failed fdatasync can leave its pages readable, clean and not on disk, so that a later one does not write
+     * them: only writing them again does, and the log goes on after them (K584). So every byte kept is written again,
      * from the copy replay read, as it is read. */
     if (write_all(fileno(f), head, WAL_HDR, 0) != EFS_OK) { rc = not_durable(path); fclose(f); return rc; }
     for (;;) {
