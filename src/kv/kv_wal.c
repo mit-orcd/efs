@@ -463,20 +463,12 @@ static int read_exact(FILE *f, uint8_t *p, uint32_t n)
     return ferror(f) ? EFS_ERR_IO : EFS_ERR_NOT_FOUND;
 }
 
-/* A failed fdatasync leaves its pages readable, clean and not on disk, and a later one does not write them: only
- * writing them again does. What replay just read may be such pages, and the log goes on after them (K584). */
-static int make_durable(int fd, uint64_t n)
+static int not_durable(const char *path)
 {
-    uint8_t buf[1 << 16];
-    for (uint64_t at = 0; at < n;) {
-        ssize_t got = pread(fd, buf, n - at < sizeof(buf) ? (size_t)(n - at) : sizeof(buf), (off_t)at);
-        if (got < 0 && errno == EINTR)
-            continue;
-        if (got <= 0 || write_all(fd, buf, (size_t)got, at) != EFS_OK)
-            return EFS_ERR_IO;
-        at += (uint64_t)got;
-    }
-    return fdatasync(fd) == 0 ? EFS_OK : EFS_ERR_IO;
+    /* sync: startup, before the reporter exists */
+    fprintf(stderr, "kv-wal: %s: cannot write the replayed log again and sync it (errno %d, %s);"
+            " the log does not open, nothing removed\n", path, errno, strerror(errno));
+    return EFS_ERR_IO;
 }
 
 /* One file. expect is the ordinal its header must name, or UINT64_MAX for the oldest file. *fits is 0 when
@@ -513,6 +505,10 @@ static int replay_file(const char *path, uint64_t expect, uint64_t *first, uint6
     if (expect != UINT64_MAX && *first != expect) { fclose(f); return EFS_OK; }
     *fits = 1;
     valid_end = WAL_HDR;
+    /* A failed fdatasync leaves its pages readable, clean and not on disk, and a later one does not write them:
+     * only writing them again does, and the log goes on after them (K584). So every byte kept is written again,
+     * from the copy replay read, as it is read. */
+    if (write_all(fileno(f), head, WAL_HDR, 0) != EFS_OK) { rc = not_durable(path); fclose(f); return rc; }
     for (;;) {
         uint32_t crc, paylen, n, off, i;
 
@@ -575,6 +571,8 @@ static int replay_file(const char *path, uint64_t expect, uint64_t *first, uint6
         }
         if (rc == EFS_OK && off != paylen) rc = EFS_ERR_PROTO;
         if (rc != EFS_OK) break;
+        if (write_all(fileno(f), hdr, 8, (uint64_t)valid_end) != EFS_OK ||
+            write_all(fileno(f), buf, paylen, (uint64_t)valid_end + 8) != EFS_OK) { rc = not_durable(path); break; }
         off = 4;
         for (i = 0; i < n; i++) {
             uint8_t op = buf[off++];
@@ -603,10 +601,11 @@ static int replay_file(const char *path, uint64_t expect, uint64_t *first, uint6
         }
         if(ferror(f)) rc=EFS_ERR_IO;
     }
-    if (rc == EFS_OK && repair_tail && ftruncate(fileno(f), valid_end) != 0)
-        rc = EFS_ERR_IO;
-    /* Older files stay part of the log until a flush removes them: make what was just read durable. */
-    if (rc == EFS_OK) rc = make_durable(fileno(f), (uint64_t)valid_end);
+    /* Older files stay part of the log until a flush removes them: what is kept is durable before anything is cut,
+     * appended or removed. */
+    if (rc == EFS_OK && fdatasync(fileno(f)) != 0) rc = not_durable(path);
+    if (rc == EFS_OK && repair_tail &&
+        (ftruncate(fileno(f), valid_end) != 0 || fdatasync(fileno(f)) != 0)) rc = not_durable(path);
     free(buf);
     *end_off = (uint64_t)valid_end;
     if (fclose(f) != 0 && rc == EFS_OK) rc = EFS_ERR_IO;
