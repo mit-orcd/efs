@@ -365,12 +365,25 @@ static void open_cannot_persist(void) {
         kv_wal_close(w);store_gone(&s);
     }
 }
+/* A torn tail is cut only after what is kept is durable: with the sync failing, the file keeps its size. */
+static void cut_after_sync(void) {
+    struct store s;store_new(&s);
+    struct kv_wal *w=open_plain(&s);assert(w);put(w,"A");kv_wal_close(w);
+    struct stat st;assert(!stat(s.wal,&st));
+    const off_t size=st.st_size+4096;assert(!truncate(s.wal,size));
+    sync_fail=1;check(!open_plain(&s),"a torn tail, the sync fails","refused");sync_fail=0;
+    check(!stat(s.wal,&st)&&st.st_size==size,"a torn tail, the sync fails","nothing cut");
+    w=open_plain(&s);check(w&&(mask&1),"a torn tail","A replays");
+    check(!stat(s.wal,&st)&&st.st_size<size,"a torn tail","cut once the log is durable");
+    kv_wal_close(w);store_gone(&s);
+}
 int main(void){run(0);run(1);malformed_batch();interior_damage();reservation();allocation_fallback();detached_prefix();rotation();prefix_rule();two_file_sync();detached_across_switch();
 unsynced_then_cut("switched without an append",1,1,0);
 unsynced_then_cut("appended after it",1,0,0);
 unsynced_then_cut("the header's own sync failed",0,0,0);
 unsynced_then_cut("past the first write-back block",1,0,1);
 open_cannot_persist();
+cut_after_sync();
 if(bad)return 1;
 puts("WAL sticky failures and reopen recovery PASS");}
 '''
