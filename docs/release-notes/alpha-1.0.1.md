@@ -128,14 +128,15 @@ These say how it was shown, not how often it happens in use.
   `EIO` because the servers refused the data for good; that `write()` now returns `EIO` until the old upload has ended (loss and repair:
   small test only, not run on a mount). Not changed: a `write()` of another thread that runs at the same time as such a failing `fsync()`
   can still return its count and be discarded with the file's other unsaved bytes; the `fsync()` returns the `EIO`.
-- **Saved data unreadable after a server was refused memory** (K580; 1.0 has it too). When Linux refused a server a small amount
+- **Saved data unreadable after a server was refused memory** ([K580](../status/2026-12/k580-applied-twice-20261226.md); 1.0 has it too). When Linux refused a server a small amount
   of memory at one moment, that server could apply one metadata change twice. Its metadata then differed from the other servers'
   without any message. *Seen on a mount*, with the refusal forced by a debugger, after another server took over: `read()` of a
   range that was cut off with `ftruncate()` and then extended again returned `EIO`, also after new mounts and restarts; `open()`
   of a file that was emptied and rewritten returned `EIO`. No wrong bytes were seen there. *Seen in small tests only:* a saved
-  write missing on some servers, and a removed name still found. *Not known:* how often Linux refuses such a request in use. Now
-  the change is applied once. *Not repaired in 1.0.1:* a server whose log says `kv-compact: thread start failed` runs on although
-  it should not start; restart it.
+  write missing on some servers, and a removed name still found. *Not known:* how often Linux refuses such a request in use; no
+  run of ours met it without forcing it. Now the change is applied once. Restart a server whose log says
+  `kv-compact: thread start failed`: it runs without its background merge thread. By reading, no failed or wrong call is known
+  from that.
 - **`read()` returning the previous version** ([K485](../status/k/K485.md), mount test). A `read()` on the same mount, after a `write()` had
   returned, could give the bytes of the write before. Now it gives the written bytes.
 - **Zeros after `ftruncate()` and rewrite** ([K482](../status/k/K482.md), mount test). For up to about 100 ms `read()` of a part just written again
@@ -239,13 +240,14 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
   cluster can then stop serving; how likely that is has not been measured. *Do:* do not delete or move files in the server's store to make
   it start: it can then report existing files as missing. If only one server refuses, leave it stopped; the others do not need it.
   A way to bring it back is planned for 1.0.2.
-- **A client session ended while a drive hangs** (K582, mount test in which a test hook held one server's data directory; 1.0 has
-  it too, by reading). *When:* a data drive hangs on the server that leads the metadata, and a client session with an unfinished
-  write there is ended, by the operator's fence or, by reading, by an unmount. *You see:* on all mounts `write()`, `fsync()`,
-  `close()`, `stat()` and `unlink()` can return `EIO` after 30 to 61 s and `open()` can wait as long as the drive hangs; `read()`
-  of a file that could be opened worked. *Do:* stop that server. In 6 of 6 runs the waiting calls then returned 0 after about
-  1 s. A drive that really hangs may keep the process from ending; that was not tested.
-- **A server with a full or failed metadata drive is sent the metadata again and again** (K576, by reading, not run on 1.0.1).
+- **A client session ended while a drive hangs** ([K582](../status/2026-12/k582-hung-store-fence-20261226.md), mount test in which a test hook held one
+  server's data directory for 90 s; 1.0 has it too, by reading). *When:* a data drive hangs on the server that leads the metadata, and a
+  client session with an unfinished write there is ended, by the operator's fence or, by reading, by an unmount. *You see:* on
+  another mount `write()`, `fsync()`, `close()`, `stat()` and `unlink()` returned `EIO`, mostly after 30 to 61 s; `open()` returned
+  only after 30 to 90 s, sometimes with `EIO`. Where that server led only one of the two metadata groups, only `fsync()` and `close()`
+  failed. *Do:* stop that server. In 6 of 6 runs the calls still waiting then returned 0 after about 1 s. Calls that had returned `EIO`
+  have failed: write the data again. A drive that really hangs may keep the process from ending; that was not tested.
+- **A server with a full or failed metadata drive is sent the metadata again and again** ([K576](../status/2026-12/k576-image-resend-20261226.md), by reading, not run on 1.0.1).
   *When:* a server's metadata drive is full, fails or is damaged while the server takes a full copy of the metadata from another
   one. *You see:* no call fails for this; the copy is sent again without pause, which uses network and processor on both servers.
   How much, and how much slower calls become, was not measured. *Do:* stop that server until the drive has space or is repaired.
@@ -311,12 +313,12 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
   returned an error because the servers did not answer for 30 s, and they answer again. *You see:* its bytes can appear in the
   file within moments of the servers having a leader. The error stays the call's result. *Do:* after an error, write the data
   again and call `fsync()`.
-- **Unmounting without a majority of servers** (K581, mount test; 1.0 has it too, by reading). What `fsync()` returned 0 for is
+- **Unmounting without a majority of servers** ([K581](../status/2026-12/k581-unmount-no-majority-20261226.md), mount test; 1.0 has it too, by reading). What `fsync()` returned 0 for is
   stored. *When:* a mount holds unsaved data and fewer than a majority of the servers run. *You see:* `umount` returns, but
   `efs-fuse` stays about 30 s for each 128 KiB not yet saved, without a log line. *Do:* bring the servers back rather than ending
   it: it then stores what it has not given up yet and exits 0. After an exit 1 or a kill, fence the old session
   ([steps](#if-a-mount-crashed-or-its-host-was-lost)), or other mounts get `EIO`.
-- **`efs-bench` with more than 256 MiB of unsaved data** (K578; 1.0 has it too). *When:* for example `--size 1G --workers 8`.
+- **`efs-bench` with more than 256 MiB of unsaved data** ([K578](../status/2026-12/k578-efs-bench-limit-20261226.md); 1.0 has it too). *When:* for example `--size 1G --workers 8`.
   *You see:* it ends with an I/O error on a healthy cluster. Mounts are not affected. *Do:* use `--size` up to `256M`, or set
   `EFS_DCACHE_HARD_BYTES` higher.
 - **Rewriting the same place without pause** ([K531](../status/k/K531.md), mount test; L104). *When:* a program writes the
