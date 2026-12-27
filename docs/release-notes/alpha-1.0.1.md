@@ -137,6 +137,16 @@ These say how it was shown, not how often it happens in use.
   run of ours met it without forcing it. Now the change is applied once. Restart a server whose log says
   `kv-compact: thread start failed`: it runs without its background merge thread. By reading, no failed or wrong call is known
   from that.
+- **Metadata changes lost by a server after a failed drive write, a restart and a power loss** ([K584](../status/2026-12/k584-replay-durable-20261227.md); 1.0 has it too).
+  *When:* `efsd` was started again without a reboot of the machine, after its metadata drive had failed a write or after it was
+  killed in the middle of one, and the machine later lost power. The restarted server took changes for stored that were
+  only in the machine's memory. After the power loss it could refuse to start, or start without some metadata changes and not report it. Shown by
+  small tests with a modelled drive, not on a server. Now a server writes its logs to the drive once more at every start,
+  before it uses them; if that fails, it does not start and its log names the file.
+  *What it costs:* a start takes longer with a large log: @@K584_TIME@@ with a log of @@K584_SIZE@@.
+  *What stays:* on a drive that can return wrong data after a power loss during a write, a second power loss during a start can cost that
+  server entries; the other servers have them. On a file system that writes changed data to a new place (copy-on-write or
+  thin volumes), a full drive refuses the start; the stores we test are on XFS.
 - **`read()` returning the previous version** ([K485](../status/k/K485.md), mount test). A `read()` on the same mount, after a `write()` had
   returned, could give the bytes of the write before. Now it gives the written bytes.
 - **Zeros after `ftruncate()` and rewrite** ([K482](../status/k/K482.md), mount test). For up to about 100 ms `read()` of a part just written again
