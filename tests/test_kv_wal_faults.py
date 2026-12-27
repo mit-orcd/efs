@@ -22,7 +22,7 @@ static int sync_pause,sync_entered;
  * a new write of them reaches the disk. Off unless an arm sets modelled. */
 #define PAGE 4096u
 static int modelled;
-static struct disk {ino_t ino;uint64_t len;uint32_t dirty;uint8_t cache[16*PAGE],d[16*PAGE];} disks[8];
+static struct disk {ino_t ino;uint64_t len;uint64_t dirty;uint8_t cache[64*PAGE],d[64*PAGE];} disks[8];
 static struct disk *disk_of(int fd) {
     struct stat st;assert(!fstat(fd,&st)&&st.st_size<=(off_t)sizeof(disks[0].d));
     for(unsigned i=0;i<8;i++) {
@@ -33,13 +33,13 @@ static struct disk *disk_of(int fd) {
 }
 static void written(int fd,const void *p,size_t n,off_t off) { /* the descriptor is write-only: keep a copy */
     struct disk *k=disk_of(fd);assert((uint64_t)off+n<=sizeof(k->cache));memcpy(k->cache+off,p,n);
-    for(uint64_t at=(uint64_t)off/PAGE;n&&at<=((uint64_t)off+n-1)/PAGE;at++)k->dirty|=1u<<at;
+    for(uint64_t at=(uint64_t)off/PAGE;n&&at<=((uint64_t)off+n-1)/PAGE;at++)k->dirty|=1ull<<at;
 }
 static int model_sync(int fd) {
     struct disk *k=disk_of(fd);
     if(sync_fail){k->dirty=0;errno=EIO;return -1;}
     struct stat st;assert(!fstat(fd,&st));
-    for(unsigned i=0;i<16;i++)if(k->dirty&(1u<<i))memcpy(k->d+i*PAGE,k->cache+i*PAGE,PAGE);
+    for(unsigned i=0;i<64;i++)if(k->dirty&(1ull<<i))memcpy(k->d+i*PAGE,k->cache+i*PAGE,PAGE);
     k->dirty=0;k->len=(uint64_t)st.st_size;return 0;
 }
 static int model_truncate(int fd,off_t n) {
@@ -328,10 +328,10 @@ static void power_cut(struct store *s) {
     }
 }
 /* A sync fails, the process restarts without a reboot, more rows are synced, then the power goes. B is larger
- * than two pages, so one of its pages is one no later append writes again. */
+ * than 64 KiB, so a rewrite that stops early shows, and one of its pages is one no later append writes again. */
 static void unsynced_then_cut(const char *arm,int before,int switched) {
     struct store s;store_new(&s);memset(disks,0,sizeof(disks));modelled=1;
-    static uint8_t big[2*PAGE+512];memset(big,0x5a,sizeof(big));
+    static uint8_t big[20*PAGE+512];memset(big,0x5a,sizeof(big));
     struct efs_kv_item b={EFS_KV_PUT,(const uint8_t*)"B",1,big,sizeof(big)};uint64_t seq;
     struct kv_wal *w=open_plain(&s);assert(w);
     if(before)put(w,"A");
