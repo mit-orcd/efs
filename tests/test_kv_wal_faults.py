@@ -21,8 +21,9 @@ static int sync_pause,sync_entered;
 /* The disk under a page cache, for K584: a failed sync leaves its pages readable, clean and not written, so only
  * a new write of them reaches the disk. Off unless an arm sets modelled. */
 #define PAGE 4096u
+#define PAGES 512u
 static int modelled;
-static struct disk {ino_t ino;uint64_t len;uint64_t dirty;uint8_t cache[64*PAGE],d[64*PAGE];} disks[8];
+static struct disk {ino_t ino;uint64_t len;uint8_t dirty[PAGES],cache[PAGES*PAGE],d[PAGES*PAGE];} disks[8];
 static struct disk *disk_of(int fd) {
     struct stat st;assert(!fstat(fd,&st)&&st.st_size<=(off_t)sizeof(disks[0].d));
     for(unsigned i=0;i<8;i++) {
@@ -33,14 +34,14 @@ static struct disk *disk_of(int fd) {
 }
 static void written(int fd,const void *p,size_t n,off_t off) { /* the descriptor is write-only: keep a copy */
     struct disk *k=disk_of(fd);assert((uint64_t)off+n<=sizeof(k->cache));memcpy(k->cache+off,p,n);
-    for(uint64_t at=(uint64_t)off/PAGE;n&&at<=((uint64_t)off+n-1)/PAGE;at++)k->dirty|=1ull<<at;
+    for(uint64_t at=(uint64_t)off/PAGE;n&&at<=((uint64_t)off+n-1)/PAGE;at++)k->dirty[at]=1;
 }
 static int model_sync(int fd) {
     struct disk *k=disk_of(fd);
-    if(sync_fail){k->dirty=0;errno=EIO;return -1;}
+    if(sync_fail){memset(k->dirty,0,sizeof(k->dirty));errno=EIO;return -1;}
     struct stat st;assert(!fstat(fd,&st));
-    for(unsigned i=0;i<64;i++)if(k->dirty&(1ull<<i))memcpy(k->d+i*PAGE,k->cache+i*PAGE,PAGE);
-    k->dirty=0;k->len=(uint64_t)st.st_size;return 0;
+    for(unsigned i=0;i<PAGES;i++)if(k->dirty[i])memcpy(k->d+i*PAGE,k->cache+i*PAGE,PAGE);
+    memset(k->dirty,0,sizeof(k->dirty));k->len=(uint64_t)st.st_size;return 0;
 }
 static int model_truncate(int fd,off_t n) {
     if(modelled){struct disk *k=disk_of(fd);memset(k->cache+n,0,sizeof(k->cache)-(size_t)n);if(k->len>(uint64_t)n){memset(k->d+n,0,k->len-(uint64_t)n);k->len=(uint64_t)n;}}
@@ -329,12 +330,16 @@ static void power_cut(struct store *s) {
 }
 /* A sync fails, the process restarts without a reboot, more rows are synced, then the power goes. B is larger
  * than 64 KiB, so a rewrite that stops early shows, and one of its pages is one no later append writes again. */
-static void unsynced_then_cut(const char *arm,int before,int switched) {
+static void unsynced_then_cut(const char *arm,int before,int switched,int filled) {
     struct store s;store_new(&s);memset(disks,0,sizeof(disks));modelled=1;
     static uint8_t big[20*PAGE+512];memset(big,0x5a,sizeof(big));
     struct efs_kv_item b={EFS_KV_PUT,(const uint8_t*)"B",1,big,sizeof(big)};uint64_t seq;
     struct kv_wal *w=open_plain(&s);assert(w);
     if(before)put(w,"A");
+    /* Synced rows that put B past the first write-back block of the open. */
+    struct efs_kv_item fill={EFS_KV_PUT,(const uint8_t*)"F",1,big,sizeof(big)};
+    for(int i=0;i<(filled?13:0);i++)assert(!kv_wal_append(w,&fill,1,&seq));
+    assert(!filled||w->bytes>(1u<<20));
     sync_fail=1;assert(kv_wal_append(w,&b,1,&seq)==EFS_ERR_IO);sync_fail=0;kv_wal_close(w);
     w=open_plain(&s);assert(w&&(mask&2)); /* read back from the cache */
     if(switched)assert(!kv_wal_prepare_next(w)&&!kv_wal_switch(w,UINT64_MAX));
@@ -361,9 +366,10 @@ static void open_cannot_persist(void) {
     }
 }
 int main(void){run(0);run(1);malformed_batch();interior_damage();reservation();allocation_fallback();detached_prefix();rotation();prefix_rule();two_file_sync();detached_across_switch();
-unsynced_then_cut("switched without an append",1,1);
-unsynced_then_cut("appended after it",1,0);
-unsynced_then_cut("the header's own sync failed",0,0);
+unsynced_then_cut("switched without an append",1,1,0);
+unsynced_then_cut("appended after it",1,0,0);
+unsynced_then_cut("the header's own sync failed",0,0,0);
+unsynced_then_cut("past the first write-back block",1,0,1);
 open_cannot_persist();
 if(bad)return 1;
 puts("WAL sticky failures and reopen recovery PASS");}
