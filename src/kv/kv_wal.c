@@ -543,7 +543,7 @@ static int replay_file(const char *path, uint64_t expect, uint64_t *first, uint6
     struct again again = {.p = malloc(AGAIN_CAP), .fd = fileno(f)};
     if (!again.p) { fclose(f); return EFS_ERR_NOMEM; }
     if (again_put(&again, head, WAL_HDR) != EFS_OK) rc = not_durable(path);
-    for (;;) {
+    while (rc == EFS_OK) {
         uint32_t crc, paylen, n, off, i;
 
         rc = read_exact(f, hdr, 8);
