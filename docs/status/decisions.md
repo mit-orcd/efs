@@ -29,6 +29,20 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D221 (Dec 26, 2026): the K580 repair joins 1.0.1; the whole final run starts over
+
+The user: "yes, add f5568dc35f30 to local devel for 1.0.1 and start the whole final run over." K580: a server that is refused memory at one
+moment can apply a metadata change twice. The repair is one line with its test. Nothing of the unfinished run at `24adeffd6e5c` is carried
+over, and nothing more joins 1.0.1.
+
+## D220 (Dec 26, 2026): local branch release/1.0.2; devel takes 1.1
+
+The user: "yes, create the local branch release/1.0.2, devel takes 1.1." Work for 1.0.2 lands on that branch and is merged forward into devel.
+
+## D219 (Dec 26, 2026): 1.0.2 takes over the stores of 1.0.1 servers
+
+The user: "yes, 1.0.2 takes over 1.0.1 stores." The rule against compatibility work is lifted for this one step only.
+
 ## D218 (Dec 25, 2026): the repair of the client that never ends joins 1.0.1; the refused start after a power loss is a known limit
 
 The user: "K566: yes, repair in 1.0.1. K567: known limit in 1.0.1, repair in 1.0.2." The repair of [K566](k/K566.md) (an `efs-fuse` process that

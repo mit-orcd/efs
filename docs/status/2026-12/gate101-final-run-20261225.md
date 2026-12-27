@@ -1,6 +1,9 @@
 # The final 1.0.1 gate run (Dec 25, 2026)
 
-**Verdict: Passed at H2.** Every part of the plan passed at `83754554ee21` (10b and 10c are out by D210). Part 1 ran
+**Verdict: @@VERDICT@@ at `f5568dc35f30`, the [third head](#h3-the-release-head-f5568dc35f304c6ac9d0cce43da371ea7a0c8655), which 1.0.1 is tagged from.**
+Everything below that section's link is history of earlier heads.
+
+**The second head:** Every part of the plan passed at `83754554ee21` (10b and 10c are out by D210). Part 1 ran
 on two hosts. In the repeat from 17:35 on there was one red, `p1b/180126`, an environment red before any test; 1b was
 repeated once, whole, and passed. The starts of 10:58 to 11:03 ended on the
 [scratch quota](#the-orcd-scratch-quota-dec-25-1101) and do not count.
@@ -279,3 +282,24 @@ P99 `open()` of the five K465 pairs (`p7f/185703`, `k465-pairs.out`): median 0.0
 0.080) and 0.055 s for 1.0 (0.088, 0.055, 0.050, 0.059, 0.045); the ranges overlap.
 
 The lines of 6b to 6e, 8, 8b and 9 are as the tech lead read them.
+
+## 24adeffd6e5c: a run stopped by the scratch quota (Dec 26, history)
+
+`24adeffd6e5c` is H2 with later repairs, the last of them the append repair (K574). Its run started at 12:26 on Dec 26. These parts passed: 1 on fcstor004
+(`p1/122843`) and fstor007 (`p1/122631`, `p1/125518`), 1b (`p1b/131932`), 1c, 2, 3, 4, 5, 7a, 7b, 7c, 7e and 10a. At 14:03 the ORCD
+scratch refused new files (`Disk quota exceeded`, the number of files): 7d (`p7d/134824`) and 7f (`p7f/134709`) ended on it, and 6b gave
+no result. They do not count. 6a, 6c, 6d, 6e, 8, 8b and 9 were not started. `p1b/125247` was red before any test: the script at this head gives the
+run and the mount directory different names, which `run_fault_gate.py` refuses. 1b then ran with the script of
+`99b14b1145ca` (blob `1f7ce974f0`). The run was not continued: the K580 repair joined 1.0.1 ([D221](../decisions.md)).
+**Nothing of it counts for the release.**
+
+## H3: the release head, `f5568dc35f304c6ac9d0cce43da371ea7a0c8655`
+
+`24adeffd6e5c` with the K580 repair: one source line, its test and the test's build and budget lines. The whole run, no part carried over. Before it, 278 old source and build
+folders were deleted from the scratch (278 of 278, the user's yes) and a create-and-remove probe was ok from all ten hosts at 22:57 on Dec 26.
+Part 1b runs with the script of `99b14b1145ca`, for the reason above. Placement as at `24adeffd6e5c`: parts 2 and 3 on fcstor004, 7d
+and 10a on fcstor003 (at H2 all four ran on fcstor005).
+
+| Part | Host | Start | End | Run id | Result | Note |
+|---|---|---|---|---|---|---|
+@@ROWS@@

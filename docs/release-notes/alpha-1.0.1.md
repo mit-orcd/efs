@@ -1,8 +1,8 @@
 # EFS alpha 1.0.1: release notes
 
 **Alpha 1.0.1, tag `v1.0.1-alpha`.** Use disposable data on a trusted network, as with
-[alpha 1.0](alpha-1.0.md). The release tests ran on commit `83754554ee21`; the tagged commit differs from it in documents
-only (`git diff --name-only 83754554ee21 v1.0.1-alpha` lists files under `docs/`). A build from the tag reports the tagged
+[alpha 1.0](alpha-1.0.md). The release tests ran on commit `f5568dc35f30`; the tagged commit differs from it in documents
+only (`git diff --name-only f5568dc35f30 v1.0.1-alpha` lists files under `docs/`). A build from the tag reports the tagged
 commit. Printed lines quoted below come from development builds before the final one
 ([page](../status/2026-12/compat-1.0-to-1.0.1-20261223.md)).
 
@@ -120,12 +120,22 @@ These say how it was shown, not how often it happens in use.
 - **An append lost after a failed write** ([page](../status/2026-12/k574-taken-back-20261226.md), test on a mounted cluster in which a
   test thread started a second upload; 1.0 has it too, by reading). Two mounts have the file open. A `write()` to the file's last
   128 KiB part returned `EIO` after 30 s while a second upload of that part by the same mount was still running; an `O_APPEND`
-  `write()` right after it returned its count and `fsync()` returned 0, but the appended bytes were gone for every client. Which
-  background upload of the mount can be that second one is known by reading only. Now that append waits for the upload and is kept,
+  `write()` right after it returned its count and `fsync()` returned 0, but the appended bytes were gone for every client. The
+  mount's background upload can be that second one, for a part that was written and saved before, such as a rewritten header or
+  a file that was cut, once the mount holds more than 128 MiB of unsaved data (shown in a test build with that limit lowered and
+  the timing held; not measured under a real load). Now that append waits for the upload and is kept,
   or returns `EIO` after 30 s and nothing of it is stored (same test). The same loss was possible, also with one mount, for a `write()` right after an `fsync()` that returned
   `EIO` because the servers refused the data for good; that `write()` now returns `EIO` until the old upload has ended (loss and repair:
   small test only, not run on a mount). Not changed: a `write()` of another thread that runs at the same time as such a failing `fsync()`
   can still return its count and be discarded with the file's other unsaved bytes; the `fsync()` returns the `EIO`.
+- **Saved data unreadable after a server was refused memory** (K580; 1.0 has it too). When Linux refused a server a small amount
+  of memory at one moment, that server could apply one metadata change twice. Its metadata then differed from the other servers'
+  without any message. *Seen on a mount*, with the refusal forced by a debugger, after another server took over: `read()` of a
+  range that was cut off with `ftruncate()` and then extended again returned `EIO`, also after new mounts and restarts; `open()`
+  of a file that was emptied and rewritten returned `EIO`. No wrong bytes were seen there. *Seen in small tests only:* a saved
+  write missing on some servers, and a removed name still found. *Not known:* how often Linux refuses such a request in use. Now
+  the change is applied once. *Not repaired in 1.0.1:* a server whose log says `kv-compact: thread start failed` runs on although
+  it should not start; restart it.
 - **`read()` returning the previous version** ([K485](../status/k/K485.md), mount test). A `read()` on the same mount, after a `write()` had
   returned, could give the bytes of the write before. Now it gives the written bytes.
 - **Zeros after `ftruncate()` and rewrite** ([K482](../status/k/K482.md), mount test). For up to about 100 ms `read()` of a part just written again
@@ -172,7 +182,7 @@ These say how it was shown, not how often it happens in use.
 
 - **A server whose drive hangs** ([K475](../status/k/K475.md), mount test with the server's log write held). The cluster went on with
   two and the status said all was well. Now `efs-mgmt status` shows the cluster `DEGRADED` and that server as "Not storing" (or
-  "Silent").
+  "Silent"). One case stops the other mounts too: see "A client session ended while a drive hangs" in the limits.
 - **`stat()` taking 14 to 15 s with one server frozen** ([K488](../status/k/K488.md), mount test). `close()` could also end in `EIO` there. The wait on the
   frozen server is now cut and another one is asked. No time is promised.
 - **A server started on empty data directories while its metadata survived** ([K494](../status/k/K494.md), mount test). If the
@@ -229,6 +239,17 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
   cluster can then stop serving; how likely that is has not been measured. *Do:* do not delete or move files in the server's store to make
   it start: it can then report existing files as missing. If only one server refuses, leave it stopped; the others do not need it.
   A way to bring it back is planned for 1.0.2.
+- **A client session ended while a drive hangs** (K582, mount test in which a test hook held one server's data directory; 1.0 has
+  it too, by reading). *When:* a data drive hangs on the server that leads the metadata, and a client session with an unfinished
+  write there is ended, by the operator's fence or, by reading, by an unmount. *You see:* on all mounts `write()`, `fsync()`,
+  `close()`, `stat()` and `unlink()` can return `EIO` after 30 to 61 s and `open()` can wait as long as the drive hangs; `read()`
+  of a file that could be opened worked. *Do:* stop that server. In 6 of 6 runs the waiting calls then returned 0 after about
+  1 s. A drive that really hangs may keep the process from ending; that was not tested.
+- **A server with a full or failed metadata drive is sent the metadata again and again** (K576, by reading, not run on 1.0.1).
+  *When:* a server's metadata drive is full, fails or is damaged while the server takes a full copy of the metadata from another
+  one. *You see:* no call fails for this; the copy is sent again without pause, which uses network and processor on both servers.
+  How much, and how much slower calls become, was not measured. *Do:* stop that server until the drive has space or is repaired.
+  Its log may repeat `raft-snap: import failed`; on a full drive it may say nothing.
 - **Very large metadata stores are slow and can pause** (L44 and L51 of [alpha 1.0](alpha-1.0.md)). Measured on the store
   alone, without a cluster: 47,800 files a second at the start, 17,600 at 134 million files; for the files after that, 9,600
   to 13,000 a second, with a longest pause of 7 to 14 seconds per run. Why the pauses differ so much is not known yet. Larger
@@ -286,6 +307,18 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
 - **A store that refuses to write** ([K489](../status/k/K489.md), mount test). *When:* every server refuses new data for minutes. *You see:*
   `write()`, `fsync()` and `close()` can return `EIO` only after 81 seconds to 6 minutes, not 30 s; no wrong data was seen. *Do:* wait for the call to
   return; repair the servers that refuse.
+- **Data of a failed `write()` can still appear** ([K389](../status/k/K389.md), by reading; 1.0 has it too). *When:* a `write()`
+  returned an error because the servers did not answer for 30 s, and they answer again. *You see:* its bytes can appear in the
+  file within moments of the servers having a leader. The error stays the call's result. *Do:* after an error, write the data
+  again and call `fsync()`.
+- **Unmounting without a majority of servers** (K581, mount test; 1.0 has it too, by reading). What `fsync()` returned 0 for is
+  stored. *When:* a mount holds unsaved data and fewer than a majority of the servers run. *You see:* `umount` returns, but
+  `efs-fuse` stays about 30 s for each 128 KiB not yet saved, without a log line. *Do:* bring the servers back rather than ending
+  it: it then stores what it has not given up yet and exits 0. After an exit 1 or a kill, fence the old session
+  ([steps](#if-a-mount-crashed-or-its-host-was-lost)), or other mounts get `EIO`.
+- **`efs-bench` with more than 256 MiB of unsaved data** (K578; 1.0 has it too). *When:* for example `--size 1G --workers 8`.
+  *You see:* it ends with an I/O error on a healthy cluster. Mounts are not affected. *Do:* use `--size` up to `256M`, or set
+  `EFS_DCACHE_HARD_BYTES` higher.
 - **Rewriting the same place without pause** ([K531](../status/k/K531.md), mount test; L104). *When:* a program writes the
   same part again and again with no pause. *You see:* from some point `fsync()` or `close()` returns `EIO`; what was written
   since the last successful `fsync()` can be lost, and writes to some other files of that mount can fail too (seen on a
@@ -314,7 +347,7 @@ returns `EIO` instead of `EFBIG`), and the second part of [K520](../status/k/K52
 
 ## What was tested
 
-The release gate ran on commit `83754554ee21` on Dec 25, 2026, and every part passed
+The release gate ran on commit `f5568dc35f30` on @@DATE@@, and every part passed
 ([results, run by run](../status/2026-12/gate101-final-run-20261225.md)):
 
 - the unit and mounted tests on two hosts, the fault tests, and the sanitizer runs;
@@ -323,7 +356,8 @@ The release gate ran on commit `83754554ee21` on Dec 25, 2026, and every part pa
 - the upgrade from 1.0 over TCP on separate hosts, also after killing all servers and the mount at once;
 - a server whose drive hangs, on separate hosts.
 
-One part was started twice: its first start ended on a leftover directory of our own tests before any test ran.
+@@RUN@@ Part 1b ran with the script of commit `99b14b1145ca`; the tagged tree's copy differs in the
+name of a test directory only.
 Inside the parts one test is a known failure ([K388](../status/k/K388.md)); one timing check read 1.04 s against its 1.00 s
 bound on one of the two hosts and is not judged ([K122](../status/k/K122.md)); one sanitizer case cannot run with our
 toolchain; and one mounted test did not reach the state it is meant to test ([K501](../status/k/K501.md); its small tests
