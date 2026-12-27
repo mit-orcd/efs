@@ -21,8 +21,16 @@ page 0 with the header.
 
 ## Cost at a start
 
-Each replayed part's kept bytes are written once more before the sync the open already did. Normally a few MiB (memtable
-4 MiB). No byte limit found by source: a rewrite of one key grows the log and not the memtable. Time: NOTRUN.
+Each replayed part's kept bytes are written once more before the sync the open already did. By source: a memtable is
+flushed at 4 MiB, and applies stop while unflushed rows reach the budget, max(16 MiB, min(128 MiB, RAM/16)); the log
+holds about what those rows hold, plus record headers. A rewrite of a key already in the memtable adds log bytes and
+no memtable bytes, so this is no hard limit. Time: NOTRUN (no physical host).
+
+## At the member
+
+The KV cursor is in the batch of each entry's rows, so it goes back with lost rows, and `applied.N` is not written
+while the cursor covers the index: the raft log normally applies them again (by source, not run). They stay lost where
+`applied.N` or a log cut is above the surviving cursor.
 
 ## Not changed
 
