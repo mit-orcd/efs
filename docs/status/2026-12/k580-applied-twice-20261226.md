@@ -22,6 +22,8 @@ of them cut with `ftruncate()` and extended again.
 | no refusal, same build | all right |
 | with the repair (`d61d786205`), same refusal and restart | all right |
 
+The 36 ranges here and the 37 rows in the units below are different counts, not one figure read twice.
+
 No wrong bytes were seen. No run met the refusal without forcing it.
 
 ## Units (fcstor012)

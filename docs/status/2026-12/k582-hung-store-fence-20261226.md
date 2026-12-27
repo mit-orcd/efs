@@ -1,5 +1,9 @@
 # K582: a hung store met by a session fence stops its server (measured Dec 26)
 
+Known limit in 1.0.1, planned for a later release. The row is not on this commit. The test and the script named below are not in this tree:
+they are on branch `claude/k331-guard-11` (`73d759d421`). The 17 runs per call used two builds: 8 on `f0ba47ed80` (with the K331 guard, 1.1 work) and 9
+on `81e91a0462c0` (without it).
+
 Title: a store that does not return, met by a fence of its session, freezes that member's raft work; other mounts'
 calls fail with `EIO` or wait 30 to 90 s until the store returns or that server is stopped
 
