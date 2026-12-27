@@ -205,9 +205,12 @@ fallback. A member that answers its probes and is slow keeps the full 30 s, and 
 process or link stalls past a probe and would have answered before 30 s is no longer heard.
 
 **Remaining limit.** The cut ends an ask already in flight when the probe fails. One that starts afterwards waits: 7.2 s
-after a missed probe, 30 s once the member is marked down (measured, delete `X` and `Z`). A restarted holder is not
-skipped: the pool drops a connection idle over 1 s whose peer closed it (`peer_conn_get`), and the case restarts the
-holder with member 1 running and has the delete refused.
+after a missed probe, 30 s once the member is marked down (measured, delete `X` and `Z`). **A holder restarted
+within 1 s of member 1's last use of the pooled connection is not heard by that ask:** `peer_conn_get` checks only a
+connection idle over 1 s for a closed peer, the ask fails with `ECONNRESET`, is not sent again, and two "absent"
+decide. The same check is in 1.0.1 (`24adeffd6e5c`). The slow-holder case therefore restarts member 1 too; without that
+it was NOTRUN in 4 of 6 runs by the joint-3 session and 3 of 6 and 1 of 8 here (Dec 26), and with it 16 of 16 passed
+(the 4 s mutant still red 3 of 3).
 
 **Who waits for that batch.** No `unlink` does: the only chain to the batch is `host_gc_thread` →
 `host_pack_retire_pass` → `host_gc_segment_nodes_batch` (`raft_host.c`), and on the leader its own share

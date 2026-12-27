@@ -35,6 +35,10 @@ def slow_holder(t, port, delete, cut):
     t.damage('pack', 3, ident)
     hold.write_text(f'{PACK_OBJECT_READ} -1 0 {fifo}')
     t.restart(3, extra_env={'EFS_FAULT_HOLD_REQUEST_FILE': str(hold)})
+    # member 1 too: a pooled connection to the old member 3, used within the last 1 s, is handed out unchecked and the
+    # ask fails on it (ECONNRESET), so the delete would not wait on member 3 at all
+    t.c.stop(1)
+    t.restart(1)
     t.c.wait_voters([1, 2, 3], lambda i, v: v == {0: (1, 7), 2: (1, 7)})
     h.k.place_leaders(t.c, 1)
     before, got = t.c.log(1).count(cut), []
