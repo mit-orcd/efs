@@ -411,6 +411,7 @@ static int open_refused(const struct efs_raft_disk *d, const char *step)
  * each record replay has checked, from the buffers replay read, and writes them back in blocks. d->rec is the block:
  * nothing appends during the open. */
 #define RAFT_BACK_BLOCK (1u << 20)
+_Static_assert(RAFT_BACK_BLOCK <= RAFT_REC_MAX, "d->rec holds a write-back block");
 struct replay_back {
     size_t n;    /* bytes waiting in d->rec */
     uint64_t at; /* their file offset */
@@ -1101,10 +1102,16 @@ static int rotate_run(struct efs_raft_disk *d, int drop)
     if (rc != EFS_OK)
         goto done;
     renamed = 1;
-    /* Appends after the swap land only in the new inode. If the rename
-     * is not durable they could vanish behind the old name: fence. */
-    if (dir_sync(d->dir) != 0)
-        d->io_failed = 1;
+    {
+        int dfd = open(d->dir, O_RDONLY | O_CLOEXEC);
+
+        /* Appends after the swap land only in the new inode. If the rename
+         * is not durable they could vanish behind the old name: fence. */
+        if (dfd < 0 || fsync(dfd) != 0)
+            d->io_failed = 1;
+        if (dfd >= 0)
+            close(dfd);
+    }
     d->fd = out.fd;
     out.fd = -1;
     d->bytes = image_len + (end - x);
