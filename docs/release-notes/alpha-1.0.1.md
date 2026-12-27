@@ -265,7 +265,7 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
   running cluster; 1.0 has it too, by reading). *When:* the metadata has two groups, led by two different servers, and each of
   these servers stays behind in the other's group for about 30 s. *You see:* `stat()` and other lookups by name can fail with
   `EIO` after about 31 s, or take that long, on every mount, although a third server is up to date. In the test, with files of
-  8 MiB, 4 of 6 `stat()` calls failed and 2 answered after 17 and 29 s. Creating files worked there. These calls change nothing, so no
+  8 MiB, 5 of 8 `stat()` calls failed and 3 answered after 17 to 30 s. Creating files worked there. These calls change nothing, so no
   data is lost (by reading). *Do:* call it again once the servers have caught up (not tested).
 - **A server with a full or failed metadata drive is sent the metadata again and again** ([K576](../status/2026-12/k576-image-resend-20261226.md), by reading, not run on 1.0.1).
   *When:* a server's metadata drive is full, fails or is damaged while the server takes a full copy of the metadata from another
