@@ -4,6 +4,7 @@ Needs EFS_STORE_ROOT, TMPDIR, EFS_MOUNT_ROOT (fcstor). Deletes nothing.
 
   guard.py series BASE_TREE HEAD_TREE LOGDIR     six valid pairs, TCP and (EFS_RDMA_DEV set) the fsync cells over RDMA
   guard.py run TREE [SCALE]                      one arm (EFS_TRANSPORT tcp or rdma); SCALE shrinks the counts
+  GUARD_SCALE=0.05 GUARD_PAIRS=1 guard.py series ...   a dry run of the driver
   guard.py verdict LOGDIR                        the verdict again, from the logs
   guard.py selftest
 """
@@ -11,6 +12,8 @@ import hashlib, json, os, re, statistics, subprocess, sys, tempfile, time
 from pathlib import Path
 
 PAIRS, MAX_ROUNDS = 6, 10
+# a dry run of the driver shrinks both; such a run is no figure and says so
+SCALE, WANT = float(os.environ.get('GUARD_SCALE', 1)), int(os.environ.get('GUARD_PAIRS', PAIRS))
 QUOTA, AGE, KB4, MiB = '20G', 60, 4096, 1 << 20
 # cell: (operation, processes, count per process). All timings are seconds; head/base <= 1.03 is "not slower".
 CELLS = [('create1', 'create', 1, 5000), ('create16', 'create', 16, 312), ('stat', 'stat', 1, 5000),
@@ -83,7 +86,7 @@ def transport_ok(text, transport, dev):
     return bool(re.search(rf'transport rdma: rdma on {re.escape(dev)} ', text))
 
 
-def run(tree, scale):
+def run(tree, scale=SCALE):
     tree = Path(tree).resolve()
     os.chdir(tree)
     sys.path.insert(0, str(tree / 'tests'))
@@ -148,7 +151,7 @@ def run(tree, scale):
 def judge(pairs):
     """pairs: [(base_seconds, head_seconds)] of the valid pairs. (verdict, median head/base, ratios)"""
     ratios = [h / b for b, h in pairs]
-    if len(ratios) < PAIRS:
+    if len(ratios) < WANT:
         return 'NOTRUN', None, ratios
     med = statistics.median(ratios)
     if med > 1.03:
@@ -170,7 +173,7 @@ def valid_pairs(logs, transport):
         x, y = (result(logs / f'{transport}-{r}-{arm}.log') for arm in ('base', 'head'))
         if x and y and not x['bad'] and not y['bad']:
             pairs.append((x['cells'], y['cells']))
-    return pairs[:PAIRS]
+    return pairs[:WANT]
 
 
 def verdict(logs):
@@ -196,7 +199,7 @@ def series(base, head, logs):
     logs.mkdir(parents=True, exist_ok=True)
     dev = os.environ.get('EFS_RDMA_DEV')
     for r in range(1, MAX_ROUNDS + 1):
-        todo = [t for t in (['tcp', 'rdma'] if dev else ['tcp']) if len(valid_pairs(logs, t)) < PAIRS]
+        todo = [t for t in (['tcp', 'rdma'] if dev else ['tcp']) if len(valid_pairs(logs, t)) < WANT]
         if not todo:
             break
         for transport in todo:
@@ -215,7 +218,7 @@ def series(base, head, logs):
                 print(f'round {r} {transport} {arm}: rc={rc} {time.monotonic() - t0:.0f} s, drive wrote '
                       f'{written() - wrote:.0f} MB, load {os.getloadavg()[0]:.1f}, '
                       f'{"no RESULT" if not got else got["bad"] or "valid"}', flush=True)
-    print('SERIES', 'SLOWER-OR-NOTRUN' if verdict(logs) else 'NOT SLOWER', flush=True)
+    print('DRY RUN, no figures' if (SCALE, WANT) != (1, PAIRS) else 'SERIES', 'SLOWER-OR-NOTRUN' if verdict(logs) else 'NOT SLOWER', flush=True)
 
 
 def written():
@@ -249,7 +252,7 @@ if __name__ == '__main__':
     if cmd == 'worker':
         worker(args[0], args[1], int(args[2]), int(args[3]))
     elif cmd == 'run':
-        run(args[0], float(args[1]) if len(args) > 1 else 1.0)
+        run(args[0], *map(float, args[1:]))
     elif cmd == 'series':
         series(*args)
     elif cmd == 'verdict':
