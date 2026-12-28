@@ -333,7 +333,7 @@ Run directories are under `~/orcd/scratch/efs/gate101/e94194048dd9/` unless a pa
 | 7f | `p7f/003513` | PASS (10 of 10 reached, 5 of 5 pairs, all idle samples quiet) | `p7f/232733` stays NOTRUN (host load) |
 | 8 | `p8/g101p8-e9419404-222625` | PASS | none seen |
 | 8b | `p9/g101p9-e9419404-224405` | PASS | none seen |
-| 9 | `p9/k475-20261227-230820` | PASS (9 of 9) | none seen |
+| 9 | `p9/k475-20261227-230820` | PASS (9 of 9) | none seen. A first run, `p9/k475-20261227-225322`, is NOTRUN: the coordinator's Mac had no disk space for its result file. Its records, read whole afterwards: 407 writes, 0 errors; 8 of 9 arms pass, the `rdma` arm was not read by the driver |
 | 10a | `p10a/222401` | PASS (41 of 41) | none seen |
 | 10b, 10c | none | not run | dropped by Mike (D210) |
 

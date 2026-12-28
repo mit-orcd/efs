@@ -267,13 +267,13 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
   only after 30 to 90 s, sometimes with `EIO`. Where that server led only one of the two metadata groups, only `fsync()` and `close()`
   failed. *Do:* stop that server. In 6 of 6 runs the calls still waiting then returned 0 after about 1 s. Calls that had returned `EIO`
   have failed: write the data again. A drive that really hangs may keep the process from ending; that was not tested.
-- **Two servers behind on each other's metadata** (K583, mount test in which a test hook held both servers back; not seen in a
+- **Two servers behind on each other's metadata** ([K583](../status/2026-12/found-with-101-20261228.md#k583), mount test in which a test hook held both servers back; not seen in a
   running cluster; 1.0 has it too, by reading). *When:* the metadata has two groups, led by two different servers, and each of
   these servers stays behind in the other's group for about 30 s. *You see:* `stat()` and other lookups by name can fail with
   `EIO` after about 31 s, or take that long, on both mounts tested, one of them on the up-to-date server. In the test, with
   files of 8 MiB, 5 of 8 `stat()` calls failed and 3 answered after 17 to 30 s. Creating files worked there. These calls change
   nothing, so no data is lost (by reading). *Do:* call it again once the servers have caught up (not tested).
-- **Two servers stopped in a cluster of four or more** (K585, mount test on one host, over TCP and RDMA; 1.0 has it too, by
+- **Two servers stopped in a cluster of four or more** ([K585](../status/2026-12/found-with-101-20261228.md#k585), mount test on one host, over TCP and RDMA; 1.0 has it too, by
   reading). *When:* two servers stop at about the same time, and both are among the three chosen for a new part of a file.
   *You see:* `write()` can return -1 with `EIO` after about 0.8 s, although enough servers are up to store the data. In the
   test, which wrote only such parts, one `write()` of 64 KiB failed in 15 of 56 runs with five servers and in 16 of 16 with
@@ -302,7 +302,8 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
 - **A restarted server filled by the mounts** ([K395](../status/k/K395.md), mount test with the limit lowered to 128, 12 mounts).
   *When:* a server restarts and the mounts take all its connections before the other servers reach it. A server at its limit
   keeps no place for the others. *You see:* calls wait, and `fsync()` can return `EIO` after about 30 s; seen in 1 of 20 runs
-  (two calls; the restarted server was out of reach for 29 s). The next `close()` and `fsync()` returned 0. No lost data was
+  (two calls; the restarted server was out of reach for 29 s). In 3 of 46 later rounds of the same test it was out of reach for 22 to 32 s, and one `fsync()`
+  returned `EIO` after 30.0 s. The next `close()` and `fsync()` returned 0. No lost data was
   seen, but this test cannot prove it. 1.0 has the same limit; whether it waits the same way was not tested. At
   the default limit of 4,096 it was not seen in 20 runs with 12 mounts. A mount holds up to 64 connections to a server, so
   about 64 busy mounts could reach that limit (calculated, not run). *Do:* write the data again and call `fsync()` (not tested).
@@ -312,10 +313,11 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
   (POSIX says that a failed `open()` changes nothing): in a test where the server's answer came late it was emptied in 30 of 30
   runs, after the five errors of the final run in none. It is whole or empty, never mixed; data written after the error was kept in 30 of
   30 runs. *Do:* do not rely on the old content after this error; repeat the call (not tested). A repair is prepared.
-- **`fsync()` `EIO` at once in the same state** (K589, seen once in about 50 runs of that test; 1.0 has the same code). *When:* as
+  The same holds for any `truncate()` or `open()` with `O_TRUNC` that ends with `EBUSY` or `EIO` after 8 s, whatever held the server up.
+- **`fsync()` `EIO` at once in the same state** ([K589](../status/2026-12/found-with-101-20261228.md#k589), seen once in about 50 runs of that test; 1.0 has the same code). *When:* as
   above. *You see:* one `fsync()` returned `EIO` after 0.1 s instead of waiting. *Do:* write the data again and call `fsync()`
   (not tested).
-- **A new file that cannot be saved** (K587, forced in a mount test on 1.0 and 1.0.1; without forcing it, seen once in 17 runs of one gate
+- **A new file that cannot be saved** ([K587](../status/2026-12/found-with-101-20261228.md#k587), forced in a mount test on 1.0 and 1.0.1; without forcing it, seen once in 17 runs of one gate
   test and in none of 177,000 files). *When:* one mount creates a file, and in the same moment (a window of about 16 millionths of a second, at
   most about a thousandth) another mount looks the name up, for example with `stat()` or `ls -l`. *You see:* `write()` succeeds, `fsync()` or `close()` returns
   `EIO`, and the other mount shows the file empty. Opening it again or `O_TRUNC` does not help. An unmount did not end within
@@ -345,8 +347,13 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
 - **A save ends in `EIO` when the servers accept no new connection** ([K538](../status/k/K538.md), mount test; 1.0 has it too).
   *When:* the servers answer on the connections a mount already holds but accept no new one (the test forces this).
   *You see:* `fsync()` can return `EIO`, usually after 30 to 40 s and sometimes sooner (from 8 s in our
-  tests, [K541](../status/k/K541.md)), though the servers still answer. *Do:* check why the
+  tests, [K541](../status/k/K541.md)), though the servers still answer. The same can happen
+  between two servers: one that cannot reach a new leader because that one accepts no new connection answers "busy", and `open()` and `fsync()` return
+  `EIO` after 30 to 38 s ([K586](../status/2026-12/found-with-101-20261228.md#k586), test hook). *Do:* check why the
   servers accept no new connection, then write the data again and call `fsync()` (not tested).
+- **A missed wake-up over RDMA** ([K588](../status/2026-12/found-with-101-20261228.md#k588), small test and a stress run of the code alone, 3 times in 34.7 million; not seen on a
+  mount; 1.0 has it too). *When:* a message arrives just as the receiver goes to sleep. *You see:* that call can wait until its own limit and
+  return `EIO` or `EBUSY`. *Do:* repeat the call (not tested).
 - **Listing after `rewinddir()`** ([K522](../status/k/K522.md), mount test). *When:* a directory is read again on the same open stream. *You see:* the
   old list, also names since removed. *Do:* `closedir()` and `opendir()` again.
 - **A server restart can leave two copies of three** ([K524](../status/k/K524.md), test run under a thread checker). *When:* a server resets connections while
