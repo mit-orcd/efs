@@ -9088,6 +9088,84 @@ static void test_k121_shrink_then_record(void)
     efs_kv_mem_free(l.f.kv);
 }
 
+/* The 1.0.2 repair's order table: one shrink and one record on the other group's lane. The host's pack reads the row
+ * before the shrink's inode entry (old epoch) or after it (relabelled: old + 1); the record applies before the lane's
+ * pin, under it, or after its RESOLVE. */
+static void k121_order_setup(struct k121_late *l, const char *name)
+{
+    struct efs_meta_row r;
+
+    gfix_make(&l->f, name, 1);
+    l->ci = (uint32_t)l->f.other_lane + 2 * EFS_META_LANES;
+    l->end = (uint64_t)(l->ci + 1) * EFS_MIN_CHUNK_SIZE;
+    CHECK(efs_meta_apply_get_inode(l->f.kv, l->f.ino, &r) == EFS_OK, "row");
+    l->old_epoch = r.content_epoch;
+}
+
+static void k121_shrink(struct k121_late *l, int resolve)
+{
+    uint64_t e = 0;
+
+    gfix_capture(&l->f, EFS_META_TRUNCATE_SHRINK, 64 * (uint64_t)EFS_MIN_CHUNK_SIZE + 100, 1);
+    gfix_pin(&l->f);
+    CHECK(efs_meta_apply_truncate_guarded(l->f.kv, &l->f.t, &l->f.g, &e) == EFS_OK, "the shrink applies");
+    if (resolve)
+        gfix_resolve(&l->f, EFS_TXN_COMMIT);
+}
+
+/* old epoch before the pin: accepted, then cut by the shrink */
+static void test_k121_order_old_before_pin(void)
+{
+    struct k121_late l;
+    struct k121_seen a;
+
+    k121_order_setup(&l, "k121o1");
+    CHECK(k121_late_record(&l, l.old_epoch) == EFS_OK, "accepted before the shrink");
+    k121_shrink(&l, 1);
+    k121_look(l.f.kv, &l.f.cc, l.f.ino, &a);
+    CHECK(a.size == 64 * (uint64_t)EFS_MIN_CHUNK_SIZE + 100, "the shrink cuts it");
+    efs_kv_mem_free(l.f.kv);
+}
+
+/* relabelled: under the pin it waits, after RESOLVE it is applied and visible */
+static void test_k121_order_relabelled(void)
+{
+    struct k121_late l;
+    struct k121_seen a;
+
+    k121_order_setup(&l, "k121o2");
+    k121_shrink(&l, 0);
+    CHECK(k121_late_record(&l, l.old_epoch + 1) == EFS_ERR_BUSY, "row new, lane not yet resolved: the record waits");
+    gfix_resolve(&l.f, EFS_TXN_COMMIT);
+    CHECK(k121_late_record(&l, l.old_epoch + 1) == EFS_OK, "after RESOLVE it applies");
+    k121_look(l.f.kv, &l.f.cc, l.f.ino, &a);
+    CHECK(a.size >= l.end, "and is visible");
+    efs_kv_mem_free(l.f.kv);
+}
+
+/* old epoch after RESOLVE: must be refused. RED before the repair. */
+static void test_k121_order_old_after_resolve(void)
+{
+    struct k121_late l;
+
+    k121_order_setup(&l, "k121o3");
+    k121_shrink(&l, 1);
+    CHECK(k121_late_record(&l, l.old_epoch) == EFS_ERR_STALE, "old epoch after the shrink's RESOLVE is refused");
+    efs_kv_mem_free(l.f.kv);
+}
+
+/* two shrinks: a record relabelled to the first epoch meets the second's stamp. RED before the repair. */
+static void test_k121_order_two_shrinks(void)
+{
+    struct k121_late l;
+
+    k121_order_setup(&l, "k121o4");
+    k121_shrink(&l, 1);
+    k121_shrink(&l, 1);
+    CHECK(k121_late_record(&l, l.old_epoch + 1) == EFS_ERR_STALE, "first epoch after the second RESOLVE is refused");
+    efs_kv_mem_free(l.f.kv);
+}
+
 /* K121 stage 4 (UNLINK): a file whose dentry, parent and inode row share one group, with lanes in both. */
 static void gfix_make_u(struct gfix *f, const char *name, int with_other)
 {
@@ -11028,6 +11106,10 @@ int main(int argc, char **argv)
     RUN(test_k121_late_copy_after_end);
     RUN(test_k121_late_record_under_pins);
     RUN(test_k121_shrink_then_record);
+    RUN(test_k121_order_old_before_pin);
+    RUN(test_k121_order_relabelled);
+    RUN(test_k121_order_old_after_resolve);
+    RUN(test_k121_order_two_shrinks);
     RUN(test_k121_unlink_guard);
     if (g_argc == 2 && !strcmp(g_argv[1], "test_k121_append_completion_open")) {
         g_used[1] = 1;
