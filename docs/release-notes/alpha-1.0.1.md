@@ -265,11 +265,12 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
   it, and one of these two loses its copy before the program calls `fsync()`. *You see:* `fsync()` returns 0, although a `read()` on another
   mount had already failed with `EIO`; every later `read()` of that part fails with `EIO`. *Do:* no tested way to notice it other than
   reading the data back from another mount; write lost data again (not tested on this release). Repair planned for 1.0.2.
-- **The leading server cannot read its own metadata** ([K545](../status/k/K545.md), mount test on 1.0 and on a development build before this
-  release; not run on this release, which has the same code by reading). *When:* the server that leads the metadata cannot read one place of its metadata drive.
-  *You see:* it goes on leading, for at least 200 s in the test: `write()`, `fsync()`, `creat()` and `unlink()` return `EIO` after 30 s,
-  `read()` after 30 to 60 s, and a new mount fails. *Do:* stop the server whose log says `this server takes no more metadata changes` (by reading; the
-  test ran before this line existed) and leave it stopped. In the test all calls then worked again and all 500 changes checked were right; started again, it stalled the cluster again.
+- **The leading server cannot read its own metadata** ([K545](../status/k/K545.md), forced in a mount test on this release; 1.0 has it too, measured).
+  *When:* the server that leads the metadata cannot read one place of its metadata drive. *You see:* it goes on leading, and `write()` with `fsync()`, `creat()`,
+  `unlink()` and `read()` return `EIO` after 30 s, sometimes after 60 s; a new mount fails after 7 s with "resource busy". This went on for as long as the
+  tests ran, 2 minutes on this release. *Do:* stop the server whose log says `this server takes no more metadata changes`, and leave it stopped. In the test all
+  calls then worked again within a second, and every change that had returned 0 was there. A restart does not repair it: on the
+  development build where that was tried, the cluster stalled again. Repair planned for 1.0.2.
 - **A client session ended while a drive hangs** ([K582](../status/2026-12/k582-hung-store-fence-20261226.md), mount test in which a test hook held one
   server's data directory for 90 s; 1.0 has it too, by reading). *When:* a data drive hangs on the server that leads the metadata, and a
   client session with an unfinished write there is ended, by the operator's fence or, by reading, by an unmount. *You see:* on
