@@ -16,7 +16,8 @@ Where to start:
 - **Upgrading from 1.0:** your stores stay; all servers and mounts change
   together, with no rolling upgrade and no supported way back. Tested over TCP,
   not over RDMA. Follow the [upgrade steps](docs/operations/operations.md#upgrade-steps)
-  and the [release notes](docs/release-notes/alpha-1.0.1.md#upgrading-from-10).
+  (their order for a crashed mount replaces the one in the
+  [release notes](docs/release-notes/alpha-1.0.1.md#upgrading-from-10)).
 - **Choosing a workload:** read the known limits of
   [1.0.1](docs/release-notes/alpha-1.0.1.md#known-limits) and of
   [1.0](docs/release-notes/alpha-1.0.md#limitations) first.

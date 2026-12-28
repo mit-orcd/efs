@@ -26,8 +26,13 @@ mount directory there. Those two literal forms did not run.
 
 The pages were changed to 128M and to a `grep` without anchors, then everything ran again.
 
-The 256M failure is one run of the release build. The [K578 page](k578-efs-bench-limit-20261226.md) recorded exit 0 for
-`--size 256M` on another host and build, so 256M is at the edge of the limit, not below it.
+### Why the page says 128M and not 256M
+
+256M was ordered and run first: `./efs-bench 127.0.0.1:47432 --size 256M --io-size 4M --workers 1 --id 170` on the release
+build (`156e831bb7bd`, fcstor003) **failed** with `rc=-1` after 260,046,848 bytes, and the `--read` after it failed too.
+The [K578 page](k578-efs-bench-limit-20261226.md) records exit 0 for `--size 256M --workers 1` on fcstor012 with build
+`24adeffd6e5c`. Both stand: one run each, different host and build; why they differ was not examined. 256M is therefore not a
+size to recommend; 128M passed once, write and read. 256M was not run a second time.
 
 ## Second run (`1a05dc50cb95`)
 

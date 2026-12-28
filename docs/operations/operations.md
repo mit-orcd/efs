@@ -107,13 +107,16 @@ CPU instructions can make binaries incompatible with a different host.
 
 ### Upgrade steps
 
-For 1.0 to 1.0.1 the stores stay; read the
-[release notes](../release-notes/alpha-1.0.1.md#upgrading-from-10) first. There
-is no rolling upgrade.
+For 1.0 to 1.0.1 the stores stay and there is no rolling upgrade. Follow these
+steps; the [release notes](../release-notes/alpha-1.0.1.md#upgrading-from-10) give
+what was tested and what a mixed cluster prints. **For a crashed mount take the
+order here, not the notes':** they look for its session line after mounting again,
+when the newest line is the new, live mount's.
 
 1. Before downtime, copy the data you cannot lose. Write down each server's start
    command (address, storage roots in order, `--meta-storage`, quota) and transport
-   settings. For a mount that crashed, save its session line now (below).
+   settings. If a mount crashed or its host was lost, save its pid and session
+   lines now, before anything mounts there again ([below](#the-session-of-a-crashed-mount)).
 2. Stop the applications, then every client: `./scripts/client.sh stop MOUNTPOINT`.
    If a stop is refused, keep the servers running and resolve it.
 3. Stop every server by its storage path: `./scripts/server.sh stop STORAGE`. It
@@ -128,7 +131,9 @@ is no rolling upgrade.
    `--init-cluster` on an existing cluster.
 6. Run `./efs-mgmt status SERVER:PORT`. Require every member, `Cluster state: OK`
    and `Protection: full`; exit 0 alone does not show full protection.
-7. Mount again.
+7. For a crashed mount, prove the saved session dead and fence it now, with the
+   new `efs-mgmt`, before mounting again.
+8. Mount again.
 
 ### The session of a crashed mount
 
