@@ -94,5 +94,7 @@ The exits above are those of this base (`drop_one` and the early end are K536/K5
 
 **Held sends in the mounted cells** are counted by the fault build (`EFS_FAULTS=1`; compiled out of the product): at unmount `efs-fuse` prints `RDMA fragment sends without copy=N copied=M`. A cell passes only with N above 0 for what it wrote; the same cell without the change must show 0. Without ASan or TSan on a host the unit prints `NOTRUN:` for the missing one.
 
+The mounted cells are `scripts/evidence/k594/mounted_cell.py` (three members and two mounts on one mount host), run for the tree and for the tree without the held send by `scripts/evidence/k594/run.sh`.
+
 ## Edits next to K595 and K598
 `write.c:5575` is the send call only (K595 owns the TCP wait above it). `handler.c:643-708` is the GET reply only (K598 owns the PUT receive path and `rdma_message.c`, `store.c`).
