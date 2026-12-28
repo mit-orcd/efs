@@ -1993,6 +1993,12 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D237 (Dec 28, 2026): K365 moves from 1.0.2 to 1.1
+
+The user, typed in the tech lead's session, asked "Move K365 (faster writes in small pieces) from 1.0.2 to 1.1?": "Move to
+1.1". It changes D229 for [K365](../status/k/K365.md) only; [K401](../status/k/K401.md), [K265](../status/k/K265.md), [K602](../status/k/K602.md) and
+[K603](../status/k/K603.md) stay in 1.0.2.
+
 ### D236 (Dec 28, 2026): K121's data loss is repaired in 1.0.2
 
 The user, typed in the tech lead's session, asked "Should the repair for this data loss (K121) go into 1.0.2?": "Yes, into
@@ -2075,6 +2081,8 @@ and then "i want all 5 fixed in 1.0.2" to the five most severe client findings: 
 [K602](../status/k/K602.md), [K265](../status/k/K265.md) and [K603](../status/k/K603.md). So those five are 1.0.2, and D211's list grows by them;
 [K604](../status/k/K604.md) to [K608](../status/k/K608.md) are 1.2 client, measurement first. K401's part A and K265's demand fix are already in
 local devel with landing 1 and are carried over to 1.0.2.
+
+Dec 28: K365 went to 1.1 by D237.
 
 ### D228 (Dec 28, 2026): K594, K595 and K598 go into 1.0.2
 
