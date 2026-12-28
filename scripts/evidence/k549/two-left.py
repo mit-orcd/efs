@@ -52,14 +52,22 @@ def rebuild(i, label):
     r = subprocess.run([str(k.EFSD), '--rebuild-kv', str(c.dir / f'n{i}')], env=env, capture_output=True, text=True,
                        timeout=900)
     after = tree(i)
-    last = [x for x in (r.stdout + r.stderr).splitlines() if 'rebuild:' in x]
+    last = [x for x in (r.stdout + r.stderr).splitlines() if 'refused' in x]
     print(f'{label}: --rebuild-kv n{i}: rc={r.returncode}; store files {before} -> {after}: '
-          f'{"unchanged" if before == after else "CHANGED"}; said: {[x[25:300] for x in last[-2:]]}', flush=True)
+          f'{"unchanged" if before == after else "CHANGED"}; said: {[x[-400:] for x in last[-1:]]}', flush=True)
 
 
-def read(label):
-    """Mount read-only and read everything; six attaches, ten seconds apart."""
-    for attempt in range(1, 7):
+def groups():
+    return [' '.join(x.split())[:110] for x in k.mgmt(c.env, 'raft-status', c.ep(1))[1].splitlines() if 'role=' in x]
+
+
+def read(label, members):
+    """Start the members, mount read-only and read everything; four starts, two attaches each."""
+    for attempt in range(1, 9):
+        if attempt % 2:
+            stop()
+            start(*members)
+        print(f'{label}: member 1 sees {groups()}', flush=True)
         try:
             m = k.Mount(c, 1, f'ro-{label}-{attempt}', options=('-oro',))
             break
@@ -68,7 +76,7 @@ def read(label):
             print(f'{label}: mount attempt {attempt} refused: {why[-1:] or str(e)[-200:]}', flush=True)
             time.sleep(10)
     else:
-        print(f'{label}: no read-only mount in six attempts', flush=True)
+        print(f'{label}: no read-only mount in eight attempts over four starts', flush=True)
         return
     p = subprocess.Popen([sys.executable, '-c', '''
 import os, sys
@@ -108,12 +116,8 @@ try:
     stop()
     start(1, 2)
     rebuild(3, 'members 1 and 2 running')
-    stop()
-    start(1)
-    read('member 1 alone')
-    stop()
-    start(1, 2, 3)
-    read('all three running')
+    read('member 1 alone', (1,))
+    read('all three running', (1, 2, 3))
     print('DONE two-left', flush=True)
 finally:
     c.stop_all()
