@@ -79,7 +79,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='efs-k227-m-', dir=os.environ.get('TMPDIR')) as w:
         work = Path(w)
         env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
-        env['EFS_TRANSPORT'] = 'tcp'
+        env['EFS_TRANSPORT'] = k.run_transport(env)
         c = k.Cluster(work, 'c', (1, 2, 3), env)
         try:
             for i in (1, 2, 3):

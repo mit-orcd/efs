@@ -86,7 +86,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='efs-k226-w-', dir=os.environ.get('TMPDIR')) as w:
         work = Path(w)
         env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
-        env['EFS_TRANSPORT'] = 'tcp'
+        env['EFS_TRANSPORT'] = k.run_transport(env)
         k.FUSE = k.root / 'tests/faults/flock-client'  # the client with the hook; efs-fuse has none
         if not k.FUSE.exists():
             print('NOTRUN: needs tests/faults/flock-client (make tests/faults/flock-client)')

@@ -13,6 +13,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+if __name__ == '__main__' and os.environ.get('EFS_TRANSPORT') == 'rdma':
+    print('test_soak_transport: NOTRUN (rdma asked; it tests soak.py --transport on stand-ins, no cluster)')
+    raise SystemExit(0)
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('soak', ROOT / 'scripts/soak.py')
 soak = importlib.util.module_from_spec(spec)
