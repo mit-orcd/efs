@@ -51,6 +51,7 @@ size to recommend; 128M passed once, write and read. 256M was not run a second t
 
 ## Not covered
 
+- The order of step 7 before step 8 of the upgrade steps (fence before mounting again) was not run; the run mounted first and used the listed pairs.
 - The upgrade steps were not run as an upgrade from 1.0 (the release notes record that test).
 - Proof with a lost log or a lost host, a `-f` mount and a log shared by `EFS_FUSE_LOG`: read from source only.
 - That a mount with another build is accepted: read from the source (`include/efs/protocol.h`, the client hello has no build).
