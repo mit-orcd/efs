@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Two mounted cells of row K602 that run by themselves, on the cluster of listing_live.py.
+"""Mounted cells of row K602 that run by themselves, on the cluster of listing_live.py.
 
 outage: members 2 and 3 are stopped before the first readdir(), then after it, and the errno and name
 counts are printed. It runs on a build with or without the repair (--base only changes what is expected).
 spread: a directory changes from local to spread layout between two pages of one listing; needs the fault
-build (EFS_FAULT_DIR_SPREAD_MIN). Environment and RDMA options as for listing_live.py.
+build (EFS_FAULT_DIR_SPREAD_MIN).
+removed: the other mount empties and removes a half-read directory; prints what the program's next calls get,
+by getdents64() and by the C library's readdir(). Environment and RDMA options as for listing_live.py.
 """
 import argparse
 import errno
@@ -24,7 +26,7 @@ VOTERS = {0: (1, 7), 2: (1, 7)}
 
 def main():
     a = argparse.ArgumentParser(description=__doc__)
-    a.add_argument('cell', choices=('outage', 'spread'))
+    a.add_argument('cell', choices=('outage', 'spread', 'removed'))
     a.add_argument('--work', type=Path, required=True)
     a.add_argument('--bind', default='127.0.0.1')
     a.add_argument('--base', action='store_true')
@@ -89,6 +91,37 @@ def main():
                 # repair (the first held every name); with it, it asks for a page and ends EBUSY.
                 want_errno = errno.EIO if when.startswith('before') else None if a.base else errno.EBUSY
                 check(f'members stopped {when}', failed_with == want_errno and sorted(seen) == sorted(want))
+        elif a.cell == 'removed':
+            for how in ('getdents64', 'readdir'):
+                d, want = made(how, 10000)
+                if how == 'getdents64':
+                    fd = os.open(d, os.O_RDONLY | os.O_DIRECTORY)
+                    seen = [n for n, _ in getdents(fd)]
+                else:
+                    it = os.scandir(d)          # opendir() + readdir(); raises only when errno is set
+                    seen = [next(it).name]
+                had = len(seen)
+                with ThreadPoolExecutor(6) as pool:
+                    list(pool.map(lambda n: os.unlink(m2.path / how / n), want))
+                os.rmdir(m2.path / how)
+                failed_with = None
+                try:
+                    if how == 'getdents64':
+                        while (got := getdents(fd)) is not None:
+                            seen += [n for n, _ in got]
+                    else:
+                        seen += [e.name for e in it]
+                except OSError as e:
+                    failed_with = e.errno
+                if how == 'getdents64':
+                    os.close(fd)
+                print(f'REMOVED {how}: had {had}, then errno {errno.errorcode.get(failed_with)}, {len(seen)} names in all',
+                      flush=True)
+                # Without the repair the handle holds every name. With it the next page is asked: ENOENT,
+                # which readdir() reports as the end of the directory.
+                expect = errno.ENOENT if how == 'getdents64' and not a.base else None
+                check(f'directory removed during a listing, {how}', failed_with == expect
+                      and (sorted(seen) == sorted(want) if a.base else len(seen) < len(want)))
         else:
             def sources(d):
                 ino = os.stat(d).st_ino
