@@ -4237,16 +4237,23 @@ int efs_client_rpc_setattr(efs_export_id_t export_id, efs_ino_t ino,
                 opid_refresh_ack(&q);
                 memcpy(buf, &req, sizeof(req));
                 uint32_t slen = opid_suffix(buf, sizeof(req), &q);
-                /* K510: a silent member is cut after one B without progress and sent again under the same id. */
-                struct efs_wait_scope clip;
-                if (mask & EFS_SETATTR_SIZE)
-                    efs_wait_scope_enter(&clip, efs_wait_now_ms() + 8000u); /* K510: the eight seconds a truncate has always had (lookup.c) */
+                /* K510: a silent or held reply is cut at 8 s (the truncate's answer time before this change) and sent
+                 * again under the same id. The receive honours only the thread deadline, so the send's deadline is
+                 * narrowed to it and restored; a K335 BUSY move (rpc_busy_answered) keeps its later end. */
+                uint64_t outer = efs_client_rpc_deadline_ms(), cut = 0;
+                if (mask & EFS_SETATTR_SIZE) {
+                    cut = efs_wait_now_ms() + 8000u;
+                    if (!outer || outer > cut)
+                        efs_client_rpc_set_deadline_ms(cut);
+                }
                 rc = rpc_send_recv_admitted(efs_kv_inode_shard(ino), &q.id,
                                             EFS_MSG_INODE_SETATTR, buf, slen,
                                             EFS_MSG_INODE_SETATTR_REPLY, &r,
                                             sizeof(r), 0, NULL);
-                if (mask & EFS_SETATTR_SIZE)
-                    efs_wait_scope_leave(&clip);
+                if (cut) {
+                    uint64_t now_dl = efs_client_rpc_deadline_ms();
+                    efs_client_rpc_set_deadline_ms(now_dl == cut ? outer : now_dl);
+                }
                 if (rc == EFS_OK && r.status == EFS_INODE_RPC_BUSY)
                     rc = EFS_ERR_BUSY;
                 if (rc != EFS_ERR_NET && rc != EFS_ERR_NO_QUORUM && rc != EFS_ERR_BUSY)
@@ -4256,6 +4263,7 @@ int efs_client_rpc_setattr(efs_export_id_t export_id, efs_ino_t ino,
                 /* K510: the last copy may still apply; the caller keeps EBUSY, and the log names the identity. */
                 fprintf(stderr, "inode-rpc: setattr ino=%llu opid=%llu: outcome unknown (rc=%d)\n",
                         (unsigned long long)ino, (unsigned long long)q.id.seq, rc);
+                rc = EFS_ERR_BUSY;
             }
         }
         opid_end(slot);

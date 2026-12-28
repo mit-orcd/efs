@@ -33,6 +33,8 @@ uint64_t efs_wait_now_ms(void) { return now_ms; }
 int efs_wait_sleep(pthread_cond_t *c, pthread_mutex_t *m, uint64_t until)
 { (void)c; (void)m; (void)until; abort(); }
 uint64_t efs_net_deadline_ms(void) { return deadline; } /* progress.c */
+void efs_client_rpc_set_deadline_ms(uint64_t mono_ms) { deadline = mono_ms; }
+uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
 int efs_client_rpc_past_deadline(void) { return deadline && now_ms >= deadline; }
 static unsigned sends, naps, nap_us[16];
 static int nap(unsigned us) { assert(naps < 16); nap_us[naps++] = us; return 0; }

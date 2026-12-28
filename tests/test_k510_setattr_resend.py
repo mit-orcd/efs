@@ -36,6 +36,8 @@ uint64_t efs_wait_now_ms(void) { return now_ms; }
 int efs_wait_sleep(pthread_cond_t *c, pthread_mutex_t *m, uint64_t until)
 { (void)c; (void)m; (void)until; abort(); }
 uint64_t efs_net_deadline_ms(void) { return deadline; }
+void efs_client_rpc_set_deadline_ms(uint64_t mono_ms) { deadline = mono_ms; }
+uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
 int efs_client_rpc_past_deadline(void) { return deadline && now_ms >= deadline; }
 static unsigned sends, naps, nap_us[16];
 static uint64_t sent_at[16];
@@ -58,11 +60,10 @@ static int rpc_send_recv_admitted(uint32_t shard, const struct efs_opid *id, uin
     sends++;
     if (m.silent_left) {
         m.silent_left--;
-        struct efs_wait w __attribute__((cleanup(efs_wait_done)));
-        efs_wait_begin(&w);
-        while (!efs_wait_over(&w))
+        /* The real receive honours only the thread deadline (network.c efs_recv_all), not a wait scope. */
+        while (deadline && now_ms < deadline)
             now_ms += 10;
-        return EFS_ERR_BUSY;
+        return EFS_ERR_NET;
     }
     if (m.ok_at && sends >= m.ok_at) {
         r->status = EFS_INODE_RPC_OK;
