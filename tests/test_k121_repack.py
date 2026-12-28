@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+"""K121 (repair units, member side): what host_pub_pack / host_pub_pack_inner must do once a shrink stamps the other
+group's lanes. The real pack over the real publish apply, truncate apply and PUT tickets (memory KV); chunk 1 is in
+the other group. Red today: relabel of an uncut record, the relabelled image being conditional, and the repack from a
+cached row. The other cases pass today because every such record is refused; they are what the repair must keep.
+
+No case for a set with one cut record: the pack judges one record, and the set's relabel rule does not exist yet."""
+from pathlib import Path
+import subprocess, sys, tempfile
+sys.path.insert(0, str(Path(__file__).resolve().parent)); from sanitize_env import cflags, wrap
+root = Path(__file__).resolve().parents[1]; h = (root / 'src/server/raft_host.c').read_text()
+
+
+def fn(name):
+    """The definition (not a declaration) of the static function `name`."""
+    i = 0
+    while True:
+        i = h.index(name + '(', i + 1)
+        start = h.rindex('\nstatic ', 0, i) + 1
+        brace, semi = h.index('{', i), h.find(';', i)
+        if brace < semi:
+            return h[start:h.index('\n}\n', brace) + 3]
+
+
+code = r'''
+#include "efs/checksum.h"
+#include "efs/kv_key.h"
+#include "efs/meta_apply.h"
+#include "efs/protocol.h"
+#include "efs/put_ticket.h"
+#include "efs/raft.h"
+#include "efs/session.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#define EFS_FAULTS 1
+struct efs_raft_host { struct efs_kv *kv; };
+#define HOST_PUB_F_REJECT_GONE 1
+#define HOST_ACTIVATE_AT_LEN 64
+static struct efs_meta_pub packed;
+static void (*race)(struct efs_raft_host *);
+void efs_telemetry_log(int l, const char *f, ...) { (void)l; (void)f; }
+static int raft_dbg_on(void) { return 0; }
+static int host_hosts(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 1; }
+static int host_read_index(struct efs_raft_host *h, uint8_t g, int *hint) { (void)h; (void)g; (void)hint; return EFS_OK; }
+static void host_pub_stale_note(const char *why, const struct efs_chunk_rec *r, uint64_t w, uint64_t got)
+{ (void)r; printf("  server: STALE why=%s want=%llx have=%llx\n", why, (unsigned long long)w, (unsigned long long)got); }
+static int host_fault_report_refuse(const struct efs_chunk_rec *r) { (void)r; return EFS_OK; }
+static void host_fault_pub_race_release(struct efs_raft_host *h, const struct efs_put_ticket *t)
+{ (void)t; void (*r)(struct efs_raft_host *) = race; race = NULL; if (r) r(h); }
+static int holds_calls, holds_rc;
+static int holds_seen(struct efs_kv *kv, efs_ino_t i, uint64_t g, uint32_t ci, uint64_t o, uint32_t off, uint32_t len, uint64_t *cur)
+{ holds_calls++; return holds_rc = efs_meta_apply_chunk_holds(kv, i, g, ci, o, off, len, cur); }
+#define efs_meta_apply_chunk_holds holds_seen
+static uint64_t now_ns(void) { return 1000000000ull; }
+static uint32_t host_report_chunk_size(struct efs_raft_host *h) { (void)h; return 128 * 1024; }
+static int pack_report_rec(uint8_t *out, uint32_t *len, const struct efs_meta_pub *p, int flags)
+{ (void)out; (void)flags; packed = *p; *len = 1; return EFS_OK; }
+static int pack_activate_at_cmd(uint8_t *o, uint32_t *l, efs_ino_t i, uint64_t m, uint64_t e)
+{ (void)o; (void)l; (void)i; (void)m; (void)e; abort(); }
+static int host_propose_wait(struct efs_raft_host *h, uint8_t g, const uint8_t *c, uint32_t l, int *hint)
+{ (void)h; (void)g; (void)c; (void)l; (void)hint; abort(); }
+static int host_bootstrap_lane(struct efs_raft_host *h, efs_ino_t i, uint64_t gen, uint8_t lane, uint64_t e, int a, int *hint)
+{ (void)a; (void)hint; return efs_meta_apply_bootstrap_lane(h->kv, i, gen, lane, e); }
+''' + ''.join(fn(n) for n in ('host_holds_chunks', 'host_pub_candidate_gen', 'host_size_claim', 'host_publish_authority', 'host_pub_pack_inner',
+                              'host_report_ticket', 'host_pub_pack')) + r'''
+#define CHECK(c, ...) do { if (!(c)) { printf("SETUP line %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); exit(2); } } while (0)
+static int red;
+#define WANT(c, name) do { int ok_ = !!(c); printf("%s %s\n", ok_ ? "PASS" : "RED ", name); red += !ok_; } while (0)
+static struct efs_raft_host host;
+static efs_ino_t ino;
+static struct efs_meta_row row0;
+#define CSZ (128u * 1024u)
+
+/* One REPORT record for chunk 1 (lane 1, the other group) as captured at the row's epoch now. */
+static struct efs_chunk_rec rec(uint8_t who, uint64_t seq, uint64_t base, uint32_t span)
+{
+    struct efs_chunk_rec r;
+    struct efs_meta_row row;
+    CHECK(efs_meta_apply_get_inode(host.kv, ino, &row) == EFS_OK, "row");
+    memset(&r, 0, sizeof r);
+    r.ino = ino; r.chunk_index = 1; r.file_generation = row.generation; r.publish_epoch = row.content_epoch;
+    r.put_seq = seq; r.base_gen = base;
+    { uint8_t u[16] = {who}; r.chunk_generation = efs_meta_candidate_gen(u, 1, seq, 1, 0); }
+    r.put_fragment_len = 64 * 1024; r.put_member_mask = 7;
+    r.publish_flags = EFS_CHUNK_REC_F_FRESH_OBJECT | EFS_CHUNK_REC_F_CAPTURED_EPOCH | EFS_CHUNK_REC_F_CAPTURED_FILEID;
+    r.written_len = span ? span : CSZ;
+    r.delta_len = span;
+    for (unsigned i = 0; i < EFS_NUM_FRAGMENTS; i++) {
+        r.nodes[i] = i + 1;
+        memset(r.checksums[i], (int)(who * 16 + seq * 4 + i), EFS_SUM_SIZE);
+    }
+    return r;
+}
+
+static struct efs_opid session(uint8_t who)
+{
+    struct efs_opid s;
+    memset(&s, 0, sizeof s);
+    s.client_uuid[0] = who; s.session_epoch = 1;
+    return s;
+}
+
+static void admit(uint8_t who, const struct efs_chunk_rec *r)
+{
+    struct efs_opid s = session(who);
+    struct efs_meta_pub t;
+    struct efs_put_ticket k;
+    CHECK(host_report_ticket(r, &s, &t) == EFS_OK, "ticket body");
+    CHECK(efs_put_ticket_from_pub(&t, &k) == EFS_OK && efs_put_ticket_admit(host.kv, &k) == EFS_OK, "admit");
+}
+
+/* One pack and, if something was packed, its apply. */
+static int report_row(uint8_t who, const struct efs_chunk_rec *r, struct efs_meta_row *cached)
+{
+    struct efs_opid s = session(who);
+    uint8_t cmd[4096], lg;
+    uint32_t len = 0;
+    int hint = 0;
+    memset(&packed, 0, sizeof packed);
+    int rc = host_pub_pack(&host, r, NULL, &hint, 0, cached, &s, 0, cmd, &len, &lg);
+    if (rc != EFS_OK || !len)
+        return rc;
+    struct efs_meta_pub p = packed;
+    return efs_meta_apply_publish(host.kv, &p);
+}
+static int report(uint8_t who, const struct efs_chunk_rec *r) { return report_row(who, r, NULL); }
+
+static struct efs_meta_chunk chunk(void)
+{
+    struct efs_meta_chunk c;
+    memset(&c, 0, sizeof c);
+    (void)efs_meta_apply_get_chunk(host.kv, ino, 1, &c);
+    return c;
+}
+static uint32_t spans(void)
+{
+    struct efs_meta_delta ds[EFS_CHUNK_DELTA_MAX];
+    uint32_t nd = 0, live = 0;
+    uint64_t newest = 0;
+    (void)efs_meta_apply_get_chunk_deltas(host.kv, ino, 1, ds, EFS_CHUNK_DELTA_MAX, &nd, &newest);
+    for (uint32_t i = 0; i < nd; i++) live += ds[i].len != 0;
+    return live;
+}
+
+/* A file whose chunk 1 holds an image of client 94; returns its generation. */
+static uint64_t setup(void)
+{
+    struct efs_meta_attrs a = {0, 0, 1};
+    host.kv = efs_kv_mem_create();
+    CHECK(host.kv && efs_meta_apply_init(host.kv, 1) == EFS_OK, "init");
+    CHECK(efs_meta_apply_create_file(host.kv, &a, EFS_ROOT_INO, S_IFREG | 0600, "f", &ino) == EFS_OK, "create");
+    CHECK(efs_meta_apply_get_inode(host.kv, ino, &row0) == EFS_OK, "inode");
+    uint32_t ish = efs_kv_inode_shard(ino), lsh = efs_kv_lane_shard(ino, 1);
+    CHECK(efs_raft_shard_group(ish) != efs_raft_shard_group(lsh), "two groups");
+    for (uint8_t who = 93; who <= 94; who++) {
+        struct efs_opid s = session(who);
+        CHECK(efs_session_create(host.kv, s.client_uuid, 1) == EFS_OK &&
+              efs_session_register(host.kv, s.client_uuid, 1, lsh) == EFS_OK &&
+              efs_session_establish(host.kv, lsh, s.client_uuid, 1) == EFS_OK &&
+              (efs_session_establish(host.kv, ish, s.client_uuid, 1) == EFS_OK ||
+               efs_session_accept(host.kv, ish, s.client_uuid, 1) == EFS_OK), "session");
+    }
+    CHECK(efs_meta_apply_activate_lanes_at(host.kv, ino, 2, row0.content_epoch) == EFS_OK, "activate");
+    struct efs_chunk_rec seed = rec(94, 1, 0, 0);
+    admit(94, &seed);
+    int rc = report(94, &seed);
+    CHECK(rc == EFS_OK, "seed rc %d", rc);
+    return chunk().generation;
+}
+
+/* truncate() to `size`, as the inode group applies it */
+static void shrink(uint64_t size)
+{
+    struct efs_meta_row r;
+    struct efs_meta_truncate_lazy t;
+    uint64_t e = 0;
+    CHECK(efs_meta_apply_get_inode(host.kv, ino, &r) == EFS_OK, "row");
+    memset(&t, 0, sizeof t);
+    t.ino = ino; t.inode_gen = r.generation; t.expect_epoch = r.content_epoch; t.expect_base_size = r.base_size;
+    t.size = size; t.kind = EFS_META_TRUNCATE_SHRINK; t.mtime_ns = 2000000000ull;
+    t.q.id = session(93); t.q.id.seq = 1;
+    int rc = efs_meta_apply_truncate_lazy(host.kv, &t, &e);
+    CHECK(rc == EFS_OK, "shrink rc %d", rc);
+}
+/* what the repair's RESOLVE leaves: lane 1 fenced at the row's epoch. A publication at that epoch does it through
+ * the real apply; it goes to another chunk of the lane (65), so chunk 1 is untouched. */
+static void stamp(void)
+{
+    struct efs_chunk_rec r = rec(94, 50, 0, 0);
+    struct efs_opid s = session(94);
+    r.chunk_index = 1 + EFS_META_LANES;
+    { uint8_t u[16] = {94}; r.chunk_generation = efs_meta_candidate_gen(u, 1, 50, r.chunk_index, 0); }
+    struct efs_meta_pub t;
+    struct efs_put_ticket k;
+    CHECK(host_report_ticket(&r, &s, &t) == EFS_OK && efs_put_ticket_from_pub(&t, &k) == EFS_OK &&
+          efs_put_ticket_admit(host.kv, &k) == EFS_OK, "stamp ticket");
+    int rc = report(94, &r);
+    CHECK(rc == EFS_OK, "stamp rc %d", rc);
+}
+static uint64_t row_epoch(void)
+{
+    struct efs_meta_row r;
+    CHECK(efs_meta_apply_get_inode(host.kv, ino, &r) == EFS_OK, "row");
+    return r.content_epoch;
+}
+
+int main(void)
+{
+    /* 1: an uncut record whose lane is stamped is packed at the row's epoch and applies */
+    uint64_t base = setup();
+    struct efs_chunk_rec r = rec(93, 2, base, 0);
+    admit(93, &r);
+    shrink(4 * CSZ);
+    stamp();
+    int rc = report(93, &r);
+    printf("  relabel: rc=%d epoch=%llu row=%llu\n", rc, (unsigned long long)packed.content_epoch,
+           (unsigned long long)row_epoch());
+    WANT(rc == EFS_OK && chunk().generation == r.chunk_generation, "relabel of an uncut record");
+    efs_kv_mem_free(host.kv);
+
+    /* 2: an unconditional image relabelled is conditional, so another writer's later span stays */
+    base = setup();
+    r = rec(93, 2, EFS_CHUNK_BASE_UNCOND, 0);
+    admit(93, &r);
+    struct efs_chunk_rec sp = rec(94, 2, base, 16);
+    admit(94, &sp);
+    CHECK(report(94, &sp) == EFS_OK && spans() == 1, "the other writer's span");
+    shrink(4 * CSZ);
+    stamp();
+    rc = report(93, &r);
+    printf("  unconditional: rc=%d packed unconditional=%d epoch=%llu spans=%u\n", rc, packed.unconditional,
+           (unsigned long long)packed.content_epoch, spans());
+    WANT(!packed.unconditional && packed.content_epoch == row_epoch() && rc == EFS_ERR_STALE && spans() == 1,
+         "conditional packing with the span in place");
+    efs_kv_mem_free(host.kv);
+
+    /* 3: a pack from a cached row, refused by the stamp, packs again from a fresh row */
+    base = setup();
+    r = rec(93, 2, base, 0);
+    admit(93, &r);
+    struct efs_meta_row cached;
+    CHECK(efs_meta_apply_get_inode(host.kv, ino, &cached) == EFS_OK, "row");
+    shrink(4 * CSZ);
+    stamp();
+    int first = report_row(93, &r, &cached);
+    int second = first == EFS_OK ? EFS_OK : report_row(93, &r, &cached);
+    printf("  cached row: first rc=%d second rc=%d\n", first, second);
+    WANT(second == EFS_OK && chunk().generation == r.chunk_generation, "repack after the stamp's STALE");
+    efs_kv_mem_free(host.kv);
+
+    /* guards: today's STALE must stay */
+    base = setup();
+    r = rec(93, 2, base, 0);
+    admit(93, &r);
+    shrink(CSZ + 100);
+    stamp();
+    WANT(report(93, &r) == EFS_ERR_STALE && chunk().generation == base, "a cut record stays refused");
+    efs_kv_mem_free(host.kv);
+
+    base = setup();
+    r = rec(93, 2, base, 16);
+    admit(93, &r);
+    shrink(CSZ + 100);
+    stamp();
+    WANT(report(93, &r) == EFS_ERR_STALE && spans() == 0, "an uncut claim in a cut chunk is refused");
+    efs_kv_mem_free(host.kv);
+
+    for (int fold = 0; fold < 2; fold++) {
+        base = setup();
+        if (fold) {
+            sp = rec(94, 2, base, 16);
+            admit(94, &sp);
+            CHECK(report(94, &sp) == EFS_OK, "span before write 1");
+        }
+        r = rec(93, 2, EFS_CHUNK_BASE_UNCOND, 0); /* write 1 */
+        if (fold) {
+            struct efs_meta_delta ds[EFS_CHUNK_DELTA_MAX];
+            uint32_t nd = 0;
+            CHECK(efs_meta_apply_get_chunk_deltas(host.kv, ino, 1, ds, EFS_CHUNK_DELTA_MAX, &nd,
+                                                  &r.delta_base_seq) == EFS_OK && nd == 1, "read the span");
+            r.delta_base_n = nd;
+        }
+        admit(93, &r);
+        shrink(4 * CSZ);
+        struct efs_chunk_rec two = rec(94, 3, base, 0); /* write 2 */
+        if (fold) { /* write 2 read the span too */
+            two.delta_base_n = r.delta_base_n;
+            two.delta_base_seq = r.delta_base_seq;
+        }
+        admit(94, &two);
+        CHECK(report(94, &two) == EFS_OK, "write 2");
+        rc = report(93, &r);
+        WANT(rc == EFS_ERR_STALE && chunk().generation == two.chunk_generation,
+             fold ? "write 2 stands against write 1's late fold" : "write 2 stands against write 1's late image");
+        efs_kv_mem_free(host.kv);
+    }
+    printf("red=%d\n", red);
+    return red != 0;
+}
+'''
+# the store, the apply and the ticket code, from source (BLAKE3 portable only)
+sources = [str(p) for p in sorted((root / 'src').rglob('*.c'))
+           if p.parts[len(root.parts) + 1] in ('common', 'kv', 'meta', 'sim', 'data', 'wire')]
+sources += [str(root / 'deps/blake3' / n) for n in ('blake3.c', 'blake3_portable.c', 'blake3_dispatch.c')]
+portable = ['-DBLAKE3_NO_SSE2', '-DBLAKE3_NO_SSE41', '-DBLAKE3_NO_AVX2', '-DBLAKE3_NO_AVX512', '-DBLAKE3_USE_NEON=0']
+with tempfile.TemporaryDirectory(prefix='efs-k121r-') as d:
+    c = Path(d) / 't.c'; c.write_text(code)
+    flags = ['-std=gnu11', '-D_GNU_SOURCE', *cflags(), *portable, '-I' + str(root / 'include'),
+             '-I' + str(root / 'deps/blake3')]
+    objs = []
+    for n, src in enumerate(sources):
+        o = str(Path(d) / f'{n}.o')
+        if not subprocess.run(['cc', *flags, '-c', src, '-o', o], capture_output=True).returncode:
+            objs.append(o)  # a Linux-only file that the unit does not reach may fail on a Mac
+    subprocess.run(['ar', 'rcs', str(Path(d) / 'l.a'), *objs], check=True)
+    b = subprocess.run(['cc', *flags, str(c), str(Path(d) / 'l.a'), '-lpthread', '-o', str(c.with_suffix(''))],
+                       capture_output=True, text=True)
+    assert b.returncode == 0, b.stderr[-4000:]
+    p = subprocess.run(wrap() + [str(c.with_suffix(''))], capture_output=True, text=True, timeout=30)
+    print(p.stdout, end='')
+    if p.returncode:
+        sys.exit(f'K121 repack: FAIL (rc {p.returncode}) {p.stderr[-2000:]}')
+print('K121 repack: PASS')

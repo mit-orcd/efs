@@ -9671,6 +9671,272 @@ static void test_k121_design_standing_stage(void)
     efs_kv_mem_free(l.f.kv);
 }
 
+/* the invariant: after a RESOLVE no lane's fence is above its inode row's epoch (a retired lane excepted) */
+static int k121_inv(struct k121_late *l)
+{
+    struct efs_meta_row r;
+    int ok = 1;
+
+    CHECK(efs_meta_apply_get_inode(l->f.kv, l->f.ino, &r) == EFS_OK, "row");
+    for (int lane = 0; lane < EFS_META_LANES; lane++) {
+        uint8_t key[EFS_KV_KEY_MAX], v[LANE_VAL];
+        uint32_t kl = 0, vn = sizeof(v);
+        struct lane_rec ln;
+
+        CHECK(efs_kv_key_lane(efs_kv_lane_shard(l->f.ino, (uint8_t)lane), l->f.ino, r.generation, (uint8_t)lane, key,
+                              &kl) == EFS_OK, "lane key");
+        if (efs_kv_get(l->f.kv, key, kl, v, &vn) != EFS_OK)
+            continue;
+        CHECK(unpack_lane(v, vn, &ln) == EFS_OK, "lane row");
+        if (ln.fenced_epoch != UINT64_MAX && ln.fenced_epoch > r.content_epoch)
+            ok = 0;
+    }
+    return ok;
+}
+
+static int k121_pub(struct k121_late *l, uint32_t ci, uint64_t obj, uint64_t epoch, uint64_t expected,
+                    uint32_t delta_len, uint32_t base_n, uint64_t base_seq)
+{
+    struct efs_meta_row r;
+    struct efs_meta_pub p;
+
+    CHECK(efs_meta_apply_get_inode(l->f.kv, l->f.ino, &r) == EFS_OK, "row");
+    memset(&p, 0, sizeof(p));
+    fill_ch(&p.ch);
+    p.ino = l->f.ino;
+    p.chunk_index = ci;
+    p.new_size = (uint64_t)(ci + 1) * EFS_MIN_CHUNK_SIZE;
+    p.candidate_gen = obj;
+    p.expected_gen = expected;
+    p.coding_profile_id = EFS_META_PROFILE_K2F1;
+    p.content_epoch = epoch;
+    p.now = T0 + 7;
+    p.delta_len = delta_len;
+    p.delta_base_n = base_n;
+    p.delta_base_seq = base_seq;
+    p.lane_local = efs_kv_lane_shard(l->f.ino, (uint8_t)(ci % EFS_META_LANES)) != l->f.shard;
+    p.inode_gen = r.generation;
+    p.mtime_gen = r.mtime_gen;
+    return efs_meta_apply_publish(l->f.kv, &p);
+}
+
+/* passed by receipt: what the precondition is to report; today a tuple that cannot match passes only by receipt */
+static int k121_by_receipt(struct k121_late *l, const struct efs_opid_req *q)
+{
+    struct efs_meta_trunc_expect none = {0};
+
+    return efs_meta_apply_truncate_precond(l->f.kv, l->f.ino, q, &none, 1, 1, 1) == EFS_OK;
+}
+
+/* B captures; A (same request) applies as an EXTEND; a write takes size past T; B sees SHRINK and passes on A's
+ * receipt. `early`: the receipt was looked up before B's size read (missed), not reported by that precondition. */
+static void k121_replay_order(const char *name, int early)
+{
+    struct k121_late l;
+    struct efs_meta_stat st;
+    struct efs_meta_trunc_expect ex;
+    const uint64_t T = 400ull * EFS_MIN_CHUNK_SIZE;
+    uint64_t rev = 0, e = 0;
+
+    k121_order_setup(&l, name);
+    k121_lane_row(&l);
+    CHECK(efs_meta_apply_getattr_rev(l.f.kv, l.f.ino, coord_fn, &l.f.cc, &st, &rev, NULL) == EFS_OK, "look");
+    ex = (struct efs_meta_trunc_expect){rev, l.old_epoch, st.size, 0};
+    CHECK(st.size < T, "below T: the first copy extends");
+
+    gfix_capture(&l.f, EFS_META_TRUNCATE_SHRINK, T, 2); /* B's capture, its own txid */
+    l.f.t.q.id.seq = 1;                                  /* the same request as A */
+    struct efs_meta_pin_plan bplan = l.f.plan;
+    struct efs_meta_pin_guard bg = l.f.g;
+    struct efs_meta_truncate_lazy bt = l.f.t;
+    struct efs_txid bid = l.f.txid;
+    CHECK(!k121_by_receipt(&l, &bt.q), "no receipt yet");
+
+    gfix_capture(&l.f, EFS_META_TRUNCATE_EXTEND, T, 1); /* A */
+    gfix_pin(&l.f);
+    CHECK(efs_meta_apply_truncate_guarded(l.f.kv, &l.f.t, &l.f.g, &e) == EFS_OK, "A extends");
+    gfix_resolve(&l.f, EFS_TXN_COMMIT);
+    CHECK(k121_pub(&l, (uint32_t)l.f.own_lane + 7 * EFS_META_LANES, 0x71, l.old_epoch, 0, 0, 0, 0) == EFS_OK,
+          "a write past T");
+
+    CHECK(efs_meta_apply_getattr_rev(l.f.kv, l.f.ino, coord_fn, &l.f.cc, &st, &rev, NULL) == EFS_OK && st.size > T,
+          "B sees a shrink");
+    CHECK(efs_meta_apply_truncate_precond(l.f.kv, l.f.ino, &bt.q, &ex, rev, l.old_epoch, st.size) == EFS_OK &&
+              k121_by_receipt(&l, &bt.q), "B passes, by receipt");
+    if (early) { /* B goes on: pins and entry */
+        l.f.plan = bplan, l.f.g = bg, l.f.t = bt, l.f.txid = bid;
+        k121_stamp(&l);
+        k121_stamped_pin(&l);
+        CHECK(efs_meta_apply_truncate_guarded(l.f.kv, &l.f.t, &l.f.g, &e) == EFS_OK, "the entry replays OK");
+        gfix_resolve(&l.f, EFS_TXN_COMMIT);
+    }
+    CHECK(k121_inv(&l) == !early, "a stamp without its epoch exactly when B was let through");
+    efs_kv_mem_free(l.f.kv);
+}
+
+static void test_k121_design_replay_ruled(void)
+{
+    k121_replay_order("k121f1", 0);
+}
+
+static void test_k121_design_replay_probe_early(void)
+{
+    k121_replay_order("k121f2", 1);
+}
+
+/* two copies capture before the first applies, one lane active with no row: the second's exact PREPAREs are refused */
+static void test_k121_design_two_copies_absent(void)
+{
+    struct k121_late l;
+    uint32_t i;
+    int standing = 0, after = 0, absent = -1;
+
+    k121_order_setup(&l, "k121f3");
+    int lane = l.f.other_lane + 1;
+    for (; lane < EFS_META_LANES; lane++)
+        if (efs_raft_shard_group(efs_kv_lane_shard(l.f.ino, (uint8_t)lane)) != efs_raft_shard_group(l.f.shard))
+            break;
+    CHECK(efs_meta_apply_activate_lanes_at(l.f.kv, l.f.ino, 1ull << lane, l.old_epoch) == EFS_OK, "activated, no row");
+    gfix_capture(&l.f, EFS_META_TRUNCATE_SHRINK, 64 * (uint64_t)EFS_MIN_CHUNK_SIZE + 100, 2);
+    struct efs_meta_pin_plan bplan = l.f.plan;
+    for (i = 0; i < bplan.npins; i++)
+        if (bplan.pins[i].expected_len == EFS_TXN_ABSENT)
+            absent = (int)i;
+    CHECK(absent >= 0, "an absent lane is pinned");
+    k121_stamped_entry(&l, 1);
+    struct efs_meta_mtime_image *im = &bplan.pins[absent < 0 ? 0 : absent];
+    struct efs_txid b;
+    memset(&b, 0x42, sizeof(b));
+    struct efs_txn_parts parts = bplan.parts;
+    standing = efs_txn_prepare_excl_value(l.f.kv, &b, &parts, im->key, im->klen, im->expected, im->expected_len,
+                                          EFS_TXN_PUT, im->value, LANE_VAL);
+    gfix_resolve(&l.f, EFS_TXN_COMMIT);
+    after = efs_txn_prepare_excl_value(l.f.kv, &b, &parts, im->key, im->klen, im->expected, im->expected_len,
+                                       EFS_TXN_PUT, im->value, LANE_VAL);
+    printf("K121 second copy's absent-lane pin: standing rc=%d, after RESOLVE rc=%d\n", standing, after);
+    CHECK(standing != EFS_OK && after != EFS_OK, "refused both times");
+    CHECK(k121_inv(&l), "no stamp without its epoch");
+    struct lane_rec retired;
+    memset(&retired, 0, sizeof(retired));
+    retired.fenced_epoch = UINT64_MAX;
+    (void)lane_adopt(&retired, 5);
+    CHECK(retired.fenced_epoch == UINT64_MAX, "a retired lane is never lowered");
+    efs_kv_mem_free(l.f.kv);
+}
+
+/* the copy of a truncate whose receipt was acknowledged, or that has none: refused, never OK without effect */
+static void test_k121_design_reclaimed_receipt(void)
+{
+    struct k121_late l;
+    uint64_t e = 0;
+
+    k121_order_setup(&l, "k121f4");
+    k121_lane_row(&l);
+    k121_stamped_shrink(&l, EFS_TXN_COMMIT);
+    struct efs_meta_truncate_lazy first = l.f.t;
+    gfix_capture(&l.f, EFS_META_TRUNCATE_SHRINK, 32 * (uint64_t)EFS_MIN_CHUNK_SIZE, 2);
+    l.f.t.q.ack = 1;
+    k121_stamp(&l);
+    k121_stamped_pin(&l);
+    CHECK(efs_meta_apply_truncate_guarded(l.f.kv, &l.f.t, &l.f.g, &e) == EFS_OK, "the next request acknowledges it");
+    gfix_resolve(&l.f, EFS_TXN_COMMIT);
+    CHECK(k121_by_receipt(&l, &first.q), "the precondition still says by receipt");
+    CHECK(efs_meta_apply_truncate_lazy(l.f.kv, &first, &e) == EFS_ERR_STALE, "acknowledged: STALE");
+    first.q.id.seq = 99; /* nothing of a receipt at all: the old tuple */
+    CHECK(efs_meta_apply_truncate_lazy(l.f.kv, &first, &e) == EFS_ERR_STALE, "no receipt: refused");
+    CHECK(k121_inv(&l), "no stamp without its epoch");
+    efs_kv_mem_free(l.f.kv);
+}
+
+/* write 1, truncate, write 2, write 1's late record: what the relabel rule has to read */
+static void test_k121_design_newer_image(void)
+{
+    for (int span = 0; span < 2; span++) {
+        struct k121_late l;
+        struct efs_meta_chunk c;
+        struct efs_meta_delta ds[EFS_CHUNK_DELTA_MAX];
+        uint32_t nd = 0;
+        uint64_t newest = 0;
+
+        k121_order_setup(&l, span ? "k121f6" : "k121f5");
+        uint32_t ci = (uint32_t)l.f.other_lane; /* below the cut */
+        CHECK(efs_meta_apply_get_chunk(l.f.kv, l.f.ino, ci, &c) == EFS_OK, "standing image");
+        uint64_t base = c.generation;
+        k121_stamped_shrink(&l, EFS_TXN_COMMIT);
+        CHECK(k121_pub(&l, ci, 0x72, l.old_epoch + 1, base, span ? 16 : 0, 0, 0) == EFS_OK, "write 2");
+        CHECK(efs_meta_apply_get_chunk(l.f.kv, l.f.ino, ci, &c) == EFS_OK, "chunk");
+        CHECK(efs_meta_apply_get_chunk_deltas(l.f.kv, l.f.ino, ci, ds, EFS_CHUNK_DELTA_MAX, &nd, &newest) == EFS_OK,
+              "spans");
+        if (span)
+            CHECK(c.content_epoch == l.old_epoch && nd == 1 && ds[0].content_epoch == l.old_epoch + 1,
+                  "the newer epoch is on the span only");
+        else
+            CHECK(c.content_epoch == l.old_epoch + 1, "the newer epoch is on the image");
+        /* relabelled with the generation the member reads now, the writer's own span list, and no newer-epoch rule */
+        int rc = k121_pub(&l, ci, 0x71, l.old_epoch + 1, c.generation, 0, 0, 0);
+        printf("K121 relabel without the rule over write 2 (%s): rc=%d\n", span ? "span" : "image", rc);
+        CHECK(rc == (span ? EFS_ERR_STALE : EFS_OK), "an image is replaced; the writer's list guards a span");
+        efs_kv_mem_free(l.f.kv);
+    }
+}
+
+/* the own group, as today: an old record claiming below the cut in the cut chunk applies, and stays masked past it */
+static void test_k121_design_own_cut_chunk(void)
+{
+    struct k121_late l;
+    struct efs_meta_chunk c;
+    struct efs_fence_history h;
+    struct efs_meta_row r;
+    const uint64_t T = 64 * (uint64_t)EFS_MIN_CHUNK_SIZE + 100;
+
+    k121_order_setup(&l, "k121f7");
+    CHECK(efs_meta_apply_get_chunk(l.f.kv, l.f.ino, 64, &c) == EFS_OK, "chunk 64");
+    uint64_t base = c.generation;
+    k121_stamped_shrink(&l, EFS_TXN_COMMIT);
+    CHECK(efs_meta_apply_get_inode(l.f.kv, l.f.ino, &r) == EFS_OK, "row");
+    struct efs_meta_pub p;
+    memset(&p, 0, sizeof(p));
+    fill_ch(&p.ch);
+    p.ino = l.f.ino;
+    p.chunk_index = 64;
+    p.new_size = T - 50;
+    p.candidate_gen = 0x73;
+    p.expected_gen = base;
+    p.coding_profile_id = EFS_META_PROFILE_K2F1;
+    p.content_epoch = l.old_epoch;
+    p.now = T0 + 7;
+    p.inode_gen = r.generation;
+    int rc = efs_meta_apply_publish(l.f.kv, &p);
+    printf("K121 own-group old record in the cut chunk: rc=%d\n", rc);
+    CHECK(efs_meta_apply_get_chunk(l.f.kv, l.f.ino, 64, &c) == EFS_OK, "chunk");
+    CHECK(efs_meta_get_fence_history(l.f.kv, l.f.ino, r.generation, EFS_META_FENCE_INODE, &h) == EFS_OK, "history");
+    CHECK(efs_fence_valid_end(&h, c.content_epoch) <= T, "nothing past the cut is readable");
+    efs_kv_mem_free(l.f.kv);
+}
+
+/* a member whose lane group applied RESOLVE and whose inode group has not applied the entry: stat() must not
+ * answer a size that is neither the old nor the new one */
+static void test_k121_stat_lagging_row(void)
+{
+    struct k121_late l;
+    struct efs_meta_stat before, st;
+    uint64_t rev = 0;
+
+    k121_order_setup(&l, "k121f8");
+    CHECK(k121_pub(&l, (uint32_t)l.f.other_lane + 7 * EFS_META_LANES, 0x74, l.old_epoch, 0, 0, 0, 0) == EFS_OK,
+          "the end of file is on an other-group lane");
+    k121_stat(&l, &before);
+    gfix_capture(&l.f, EFS_META_TRUNCATE_SHRINK, 64 * (uint64_t)EFS_MIN_CHUNK_SIZE + 100, 1);
+    k121_stamp(&l);
+    k121_stamped_pin(&l);
+    gfix_resolve(&l.f, EFS_TXN_COMMIT); /* and no entry: the row lags */
+    int rc = efs_meta_apply_getattr_rev(l.f.kv, l.f.ino, coord_fn, &l.f.cc, &st, &rev, NULL);
+    printf("K121 stat over a lagging row: rc=%d size=%llu before=%llu\n", rc, (unsigned long long)st.size,
+           (unsigned long long)before.size);
+    CHECK(rc != EFS_OK || st.size == before.size, "old size or no answer");
+    efs_kv_mem_free(l.f.kv);
+}
+
 /* K121 stage 4 (UNLINK): a file whose dentry, parent and inode row share one group, with lanes in both. */
 static void gfix_make_u(struct gfix *f, const char *name, int with_other)
 {
@@ -11629,6 +11895,13 @@ int main(int argc, char **argv)
     RUN(test_k121_design_101_entry);
     RUN(test_k121_design_stat_sweep);
     RUN(test_k121_design_standing_stage);
+    RUN(test_k121_design_replay_ruled);
+    RUN(test_k121_design_replay_probe_early);
+    RUN(test_k121_design_two_copies_absent);
+    RUN(test_k121_design_reclaimed_receipt);
+    RUN(test_k121_design_newer_image);
+    RUN(test_k121_design_own_cut_chunk);
+    RUN(test_k121_stat_lagging_row);
     RUN(test_k121_unlink_guard);
     if (g_argc == 2 && !strcmp(g_argv[1], "test_k121_append_completion_open")) {
         g_used[1] = 1;
