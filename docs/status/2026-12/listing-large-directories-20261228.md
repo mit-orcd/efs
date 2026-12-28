@@ -73,9 +73,9 @@ the file position lock. So two threads that share a descriptor do not reach one 
 
 ## Results
 
-Mounted cells and Linux sanitizer entries ran at `4fab74ef19` on `claude/102-trial-with-new`; the base is
-`83e7c58bc2`, the same tree with the three client files reverted. The commits were then moved to
-`claude/102d-k602` (on `claude/102-decided`), where only the Mac tests ran. fcstor004, a shared host with other sessions' runs on it (load 2 to 66), private three-member loopback
+The 100,000-name figures below ran at `4fab74ef19` on the older base `claude/102-trial-with-new`; the base arm is
+`83e7c58bc2`, the same tree with the three client files reverted. The rerun on `claude/102d-k602` is in the next
+section. fcstor004, a shared host with other sessions' runs on it (load 2 to 66), private three-member loopback
 cluster with fault-hook daemons (`tests/faults/efsd`), stores on `/data1/01`, two mounts, buffered I/O, empty files.
 One run per cell: the times show size, not precision. The mounts were under the run directory on `/data1/01`, not
 under `/tmp/efs/mounts/<run>` as `AGENTS.md` asks.
@@ -104,8 +104,8 @@ Head cells, all PASS on TCP and on RDMA: every name exactly once by `ls -f` and 
 forward; three listings while the other mount added and removed names; names created, removed and renamed between
 pages with the name the next page continues after removed 77 times (19,987 names, none missing or twice); two leader
 changes between pages; the member that served the last page stopped, later pages from another; two members stopped
-in the middle, `readdir()` failed with `EBUSY` after 22 s (the request's existing retry limit, not a new one) and
-the same descriptor then returned the rest exactly once; two threads on one descriptor; `rm -r`; POSIX suite
+in the middle, `readdir()` failed with `EBUSY` and the same descriptor then returned the rest exactly once
+(compared with the base below); two threads on one descriptor; `rm -r`; POSIX suite
 `--filter dir` 71 of 71 and `--filter readdir` 4 of 4. A member resumed after missing 3,000 creates, asked
 directly, did not end a listing early: on TCP it refused (`EFS_INODE_RPC_NOT_PRIMARY`), on RDMA it served all
 3,000. Through the mount this is NOTRUN: all 12 pages of that directory came from member 2. In the RDMA run every
@@ -118,6 +118,40 @@ Mounted on the same tree, TCP, all rc 0: `test_ao_readdir_live`, `test_k48_readd
 `test_k226_lock_release_mounted`.
 
 Not run: a sanitizer build of `efs-fuse` on a mount (so no TSan run of the two threads on one descriptor); the whole `make test` / `test-long` / `test-slow` lists.
+
+## Rerun on `claude/102d-k602` (base `claude/102-decided` `f6cfa91a19`)
+
+Source `6422c92461` for build, tests and sanitizers; the outage cells and the TSan entries again at `d1c63f9bc3`
+(script change only). fcstor004, shared, at most 6 jobs; stores on `/data1/01`, mounts under
+`/tmp/efs/mounts/k602-6422`. All PASS:
+
+- The 22 tests and slicers of the changed files and functions (`test_readdir_large` among them).
+- `asan-check`: `opendir_authority_errno`, `k226_record_lock_release`, `readdir_large`, `k518_lock_window`,
+  `k410_setattr_busy`, `k510_open_trunc`, `k510_truncate_caller`, VERDICT PASS (7 run). `tsan-check`: the same without
+  `opendir_authority_errno` (not a TSan entry), VERDICT PASS (6 run). `test_k465_long_listing` with both flag sets,
+  `test_readdir_permission_authority` and `test_readdir_collection` with ASan.
+- Mounted, TCP: `test_k171_exit_overwrite`, `test_k226_lock_release_mounted`, `test_ao_readdir_live`,
+  `test_k48_readdir` (now mounts under the host's mount root).
+- `listing_live.py --names 10000` on TCP and on RDMA: every cell above; no TCP after setup on RDMA. The churn
+  listings took 0.02 s each, so only 2 or 3 changes fell inside one; the 100,000 run is the stronger churn proof.
+
+**A directory that changes from local to spread between two pages** (`listing_cells.py spread`, fault build with
+`EFS_FAULT_DIR_SPREAD_MIN=4000`, TCP and RDMA): 3,000 names, one reply read (next page from source 0), then the other
+mount creates 3,000 more. Later pages reached source 64. Both when the creates had ended before reading went on and
+while they ran: every one of the 3,000 first names exactly once, no name twice. The unit tests do not keep a client
+position across a real layout change; this cell is the proof.
+
+**What changes for a program when members stop** (`listing_cells.py outage`, TCP, members 2 and 3 stopped, 10,000
+names):
+
+| Members stopped | base | repaired |
+|---|---|---|
+| before the first `readdir()` | `EIO` after 30.0 s | `EIO` after 30.0 s |
+| after the first `readdir()` | no error: all 10,000 names from the client's copy | `EBUSY` after 21.4 s, 256 names in; the same descriptor then returns the rest, each once |
+
+So a listing that has started can now fail part way, where before it could not. The 100,000 run and `listing_live`
+saw the same `EBUSY` after 22 s and 16.3 s. That is under the 30 s of D64; the bound is the READDIR request's
+existing one and was not changed here.
 
 ## Memory
 
@@ -135,6 +169,8 @@ EFS_STORE_ROOT=<run dir on a data slot> EFS_MOUNT_ROOT=/tmp/efs/mounts TMPDIR=<l
   python3 scripts/evidence/k602/listing_live.py --work <new dir under the run dir>
 EFS_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_2 ... --bind <the card's address>
 ... --base          # an unrepaired build: counts and times only
+EFS_STORE_ROOT=... python3 scripts/evidence/k602/listing_cells.py spread --work <new dir>
+EFS_STORE_ROOT=... python3 scripts/evidence/k602/listing_cells.py outage --work <new dir> [--base]
 ```
 
-Run directory, kept: `fcstor004:/data1/01/k602-4fab`.
+Run directories, kept: `fcstor004:/data1/01/k602-4fab` and `/data1/01/k602-6422`.
