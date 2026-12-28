@@ -92,7 +92,13 @@ def roots(cell, i):
 
 def m_server(i, ver, cell, join):
     args = ['./scripts/server.sh', ap(i), ','.join(roots(cell, i)) + ':500G']
-    if join:
+    if join == 'init':                     # 1.0.1: a new cluster's first member is initialised once, then started
+        for r in roots(cell, i):
+            os.makedirs(r, exist_ok=True)
+        rc, out = sh(ver, './scripts/server.sh', 'init', *args[1:3])
+        if rc:
+            return rc, out
+    elif join:
         args.append(ap(0))
     return sh(ver, *args, '--discovery-port', '0')
 
@@ -132,7 +138,7 @@ def wait_ok(ver, secs=60):
 
 
 def up(ver, cell, fresh=False):
-    ok = all([server(ver, cell, i, fresh and i > 0) == 0 for i in range(3)])
+    ok = all([server(ver, cell, i, fresh and (i > 0 or 'init')) == 0 for i in range(3)])
     if not (check(ok, '[%s] all three servers start on %s' % (ver, cell)) and wait_ok(ver)):
         return False
     if HOSTS:
