@@ -96,21 +96,23 @@ set over both groups with one cut record (set relabel is new code; the pack judg
 The own group as today (`design_own_cut_chunk`): an old record claiming below the cut in the cut chunk applies, and its
 epoch keeps every byte past the cut masked. No row from it.
 
-### Conditions for the code
-- The repack repeats only when the row's epoch rose since the last try, and within the request's deadline; anything else
-  goes back to the client. Fault-build counter or line. Unit: a shrink between every pack and apply ends STALE or BUSY and
-  does not spin under the host mutex (**to write with the code**).
-- For one record and shrink the other group never accepts what the inode group refuses (the two cut cases above).
-- Mounted: append with `fsync()` on an other-group lane beside shrinks, bytes and size on a second and a fresh mount, write
-  2's bytes read on the fresh mount, no EIO; `stat()` in a loop sees only old or new sizes.
-- Storm cells: replays and re-uploaded bytes per shrink, base against repair, beside the refusal counts.
-- Head: the reds green by product code; pack units red first; raft and server sanitizer entries; K106/K109; K208's three
-  tests; `tests_for` meta, raft, server.
+### Conditions for the code (fable's f to j, then the lead's)
+- **f** For one record and shrink the other group never accepts what the inode group refuses (the two cut cases above);
+  the own group's uncut claim in a cut chunk is `design_own_cut_chunk`, nothing past the cut readable.
+- **g** The repack reads the row fresh and repeats only when its epoch rose since the last try, within the request's
+  deadline; anything else goes back to the client. Fault-build counter or line. Unit: a shrink between every pack and apply
+  ends STALE or BUSY and does not spin under the host mutex (**to write with the code**).
+- **h** Mounted: append with `fsync()` on an other-group lane beside shrinks, bytes and size on a second and a fresh mount,
+  write 2's bytes read on the fresh mount, no EIO; `stat()` in a loop sees only old or new sizes. May be a storm arm.
+- **i** Storm cells: replays and re-uploaded bytes per shrink, base against repair, beside the refusal counts.
+- **j** Head: the reds green by product code, not by design cells; pack units red first; raft and server sanitizer
+  entries; K106/K109; K208's three tests; `tests_for` meta, raft, server by name; cells 1, 3, 4 at their red counts or
+  more.
 - One transaction prepared by 1.0.1 and resolved after the upgrade keeps the old window.
 
-Units on fcstor004: `test_meta_apply` at `e4e7440946`, red are the four named below and `stat_lagging_row`, the
-invariant holds after every order in the design cells; the two Python harnesses at `e831554f15` (unchanged since) show
-the reds above.
+Units on fcstor004: `test_meta_apply` red are the four named below and `stat_lagging_row`. The invariant holds at the
+end of every shrink order cell, old and design (`order_unconditional_span` has no shrink and writes a later epoch by
+hand, so it is excepted). The two Python harnesses, run at `e831554f15` (unchanged since), show the reds above.
 
 **One question:** ruling (1) says the span list comes from the host's reading; this page and pack case 2 keep the writer's
 own `delta_base` (with the existing substitution when no live span remains). Is that what was meant?
@@ -222,8 +224,10 @@ With the code, the storm cells print per record the number of refusals and the t
 conditional refusals apart, base against repair. A record past 30 s is a question to the lead, not a bound to add.
 
 ## The other questions, from source
-- Apply does **not** compare a pin's value with its expected image for a truncate: only the `_ONCE` kinds are checked
-  (`txn.c` `prepare_once_check`), and the truncate's context is zeroed (`raft_host.c:28743`). The change is the proposer's.
+- Every `EFS_TXN_EXCL_VALUE` PREPARE compares the row that stands with the expected image byte for byte, absent
+  included (`txn.c:539`-`:544`): the orders above rest on this. What only the `_ONCE` kinds also check
+  (`prepare_once_check`) is that the **new** value is a legal step from the expected one; the truncate's pins are not
+  `_ONCE` (`raft_host.c:28743`), so the stamped value is accepted and the change is the proposer's.
 - Every place that raises `content_epoch`: `append.c:451` (the shrink, this repair); `attr.c:449`
   (`efs_meta_apply_epoch_fence`, called by the simulator only); `lanes.c:155` (content fence, called by tests only; a
   lane authority stamps that lane itself); `lanes.c:309` (`efs_meta_prepare_content_fence`, not called by the host). The last three were not

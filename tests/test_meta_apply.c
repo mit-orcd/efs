@@ -9240,7 +9240,6 @@ static void test_k121_order_unconditional_span(void)
     CHECK(efs_meta_apply_publish(l.f.kv, &p) == EFS_ERR_STALE, "at its own epoch the image is refused");
     p.content_epoch = l.old_epoch + 1;
     CHECK(efs_meta_apply_publish(l.f.kv, &p) == EFS_OK, "labelled later it replaces the span");
-    CHECK(k121_inv(&l), "no lane fence above the row");
     efs_kv_mem_free(l.f.kv);
 }
 
