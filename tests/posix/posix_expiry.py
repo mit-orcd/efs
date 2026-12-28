@@ -125,6 +125,7 @@ def command(argv):
     # D42/D43: no environment switch for .efs or expiry (efsd refuses them).
     env = {k: v for k, v in os.environ.items()
            if k not in ('EFS_COMMANDS', 'EFS_COMMANDS_SERVER', 'EFS_EXPIRY')}
+    env.setdefault('EFS_TRANSPORT', 'tcp')
     return cmd, env, private
 
 

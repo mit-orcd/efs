@@ -200,9 +200,9 @@ def main():
                     path.write_bytes(original);good()
                 finally:
                     cluster.close()
-                if os.environ.get('EFS_TRANSPORT') == 'rdma':  # what was asked; before the logs go with the directory
-                    bad_lines = transport_lines([Path(work)/f'n{i+1}.log' for i in range(3)], True)
-                    assert not bad_lines, bad_lines
+                # before the logs go with the directory; fails on what was asked
+                bad_lines = transport_lines([Path(work)/f'n{i+1}.log' for i in range(3)], os.environ.get('EFS_TRANSPORT') == 'rdma')
+                assert not bad_lines, bad_lines
     print('Fragment corruption: O_DIRECT, one/two roots PASS',flush=True)
 
 if __name__ == '__main__':
