@@ -52,9 +52,12 @@ Contributor test gates and measurement requirements are in
 
 The wrapper scripts run the binaries from the checkout (`./efsd`,
 `./efs-fuse`); start them from any directory, they change to the checkout.
-Servers and clients of a cluster must run the same build: a peer or client
-with another build identity is refused at connection. Upgrades therefore
-stop everything, replace all binaries and start again. A change of the store
+Servers and clients of a cluster must run the same build. A server with another
+build identity is refused at connection. A mount's connection is checked for the
+protocol number and the cluster identity, not the build, so a successful mount
+does not show that it runs the same build: compare `./efs-fuse --version` with
+`./efsd --version`. Upgrades stop everything, replace all binaries and start again
+([steps](../operations/operations.md#upgrade-steps)). A change of the store
 format needs a fresh format; there is no migration.
 
 ### The private libfuse (the default)
@@ -102,9 +105,9 @@ io_uring transport of libfuse 3.18 only if both the liburing and the libnuma
 development files are on the host when `make libfuse` runs (Debian and Ubuntu:
 `liburing-dev` and `libnuma-dev`; RHEL and Rocky: `liburing-devel` and
 `numactl-devel`); on nuc they were not, so it was built without. Its last
-lines say which. A libfuse built without them still accepts `-o io_uring` and
-only logs "fuse: failed to start io-uring" at mount, so that option and string
-do not show that a library has the transport.
+lines say which. `./efs-fuse --version` then prints `io_uring=no`, and
+`efs-fuse` refuses `-o io_uring` with that library (exit 1, naming the missing
+packages).
 
 ## Configuration
 
@@ -383,7 +386,8 @@ holder=<uuid> ...`. Nothing expires the dead session by itself in alpha 1.0
 (the user decided on Nov 21: the operator fences it). The steps, in full in
 the [failure route](../how-it-works/failure-routes.md#append-foreign-open):
 
-1. Confirm that the owner is dead; the line alone does not prove it. On the
+1. Confirm that the owner is dead and that the session is that mount's
+   ([how to prove it](../operations/operations.md#the-session-of-a-crashed-mount)); the line alone does not prove it. On the
    host that ran the mount, the dead-client test of the failure route passes (no `efs-fuse`
    process for that mount point, and `stat MOUNTPOINT` fails with `Transport
    endpoint is not connected`). A host you cannot reach is not proof.
@@ -486,8 +490,8 @@ handlers, flushes fragment syncs, the reclaim journal and usage, and writes
 `log/efsd.exit` with the outcome (`outcome=orderly rc=0`, the barriers
 `put_sync`, `reclaim_journal`, `usage_flush` each `done`). `server.sh stop`
 prints `efsd PID N stopped, orderly (rc 0; …)` and exits 0 only for an
-orderly stop; 3 means a forced exit (stores preserved) and 4 a failed
-barrier or an unknown outcome. A stop during the node's own verified
+orderly stop; 3 means a forced exit (stores preserved), 4 a failed
+barrier or an unknown outcome and 1 a daemon that did not stop (it is kept). A stop during the node's own verified
 recovery (below) ends with rc 4 (`put_sync failed`): the store is intact
 and the next start verifies it again. When a start finds the previous
 daemon still running it stops it first; if that stop is not orderly the

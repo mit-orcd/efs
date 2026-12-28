@@ -42,8 +42,9 @@ SIGKILL. Stale PID identity is not authority to signal an unrelated process:
 `Stale daemon identity for PID N; process retained` names a process the
 wrapper leaves alone (on one host, every other local daemon connected to
 the stopped port, or a PID from a previous boot). `server.sh stop` exits 0
-for an orderly stop (or no daemon), 3 for a forced exit and 4 for a failed
-durability barrier or an unknown outcome; a start whose retirement of the
+for an orderly stop (or no daemon), 3 for a forced exit, 4 for a failed
+durability barrier or an unknown outcome and 1 when the daemon did not stop
+within 60 s (it is kept) or the wrapper itself failed; a start whose retirement of the
 previous daemon was not orderly is refused once with that outcome and a
 rerun starts on the preserved stores. A daemon that is already gone
 (crash, `SIGKILL`) is simply started again; its store then runs verified
@@ -103,6 +104,75 @@ explicit authorization to replace that cluster's stores. A refused store is
 never permission to erase it. `mkfs` initializes an export; it is not a format
 converter or wipe command. Compile on the target machine class because native
 CPU instructions can make binaries incompatible with a different host.
+
+### Upgrade steps
+
+For 1.0 to 1.0.1 the stores stay; read the
+[release notes](../release-notes/alpha-1.0.1.md#upgrading-from-10) first. There
+is no rolling upgrade.
+
+1. Before downtime, copy the data you cannot lose. Write down each server's start
+   command (address, storage roots in order, `--meta-storage`, quota) and transport
+   settings. For a mount that crashed, save its session line now (below).
+2. Stop the applications, then every client: `./scripts/client.sh stop MOUNTPOINT`.
+   If a stop is refused, keep the servers running and resolve it.
+3. Stop every server by its storage path: `./scripts/server.sh stop STORAGE`. It
+   must print `stopped, orderly`. Exit 0 without that line means no daemon was
+   found there; investigate exit 1, 3 or 4.
+4. Install the same build on every server and client host. A mount with another
+   build is not refused, so compare the build in `./efsd --version` and
+   `./efs-fuse --version` yourself.
+5. Start the servers with the same commands. Never run `server.sh init` or
+   `--init-cluster` on an existing cluster.
+6. Run `./efs-mgmt status SERVER:PORT`. Require every member, `Cluster state: OK`
+   and `Protection: full`; exit 0 alone does not show full protection.
+7. Mount again.
+
+### The session of a crashed mount
+
+Files a crashed mount was writing can answer `EIO` until you fence its session.
+**Fencing a live mount destroys its unstored writes and makes it read-only**, so
+first prove that the session is the dead mount's.
+
+Each `efs-fuse` process draws a random session UUID and logs
+`session uuid=UUID epoch=N`. `client.sh` appends every mount of a mount point to
+the same log (`efs-fuse-NAME.log` beside the mount point, or `EFS_FUSE_LOG`), so
+one log holds several sessions. Never choose a UUID because its line is the newest,
+and never fence the `barrier` session only because it is listed: it is usually the
+healthy mount that is waiting.
+
+Save the pair while the mount is healthy, right after `client.sh` returns (here
+for a mount at `/mnt/efs`; use one log per mount):
+
+```bash
+grep -E '^efs-fuse daemon pid=|^session uuid=' /mnt/efs-fuse-efs.log | tail -n 2
+```
+
+After a crash, a UUID belongs to the dead mount only when all three hold:
+
+1. It is on a `session uuid=` line of that mount's own log. A log shared by several
+   mounts proves nothing.
+2. The process of the `efs-fuse daemon pid=P` line before it is gone
+   (`ps -o args= -p P` prints nothing, or a command that is not `efs-fuse` on that
+   mount point), or its host is powered off, rebooted since or cut off from the
+   cluster. A mount started with `-f` logs no pid line; use the pair you saved.
+3. The cluster names the same UUID: `owner uuid=` from
+   `raft-rights-holder`, or `holder uuid=` from `raft-append-holders`
+   ([steps](../how-it-works/failure-routes.md#raft-rights-holder)).
+
+A UUID is never used by a second process, so a UUID that a dead process printed
+cannot belong to a live mount. If the log is lost, the UUID is the dead mount's
+only if you can list every mount of this cluster and each live one shows another
+UUID in its own log. If you cannot show this, do not fence: power off or isolate
+the host first.
+
+```bash
+./efs-mgmt raft-session SERVER:PORT fence UUID
+```
+
+`status=0` and exit 0 is done. If it prints `session cleanup incomplete`, follow
+[the cleanup steps](../how-it-works/failure-routes.md#append-foreign-open). What
+the dead mount had not stored is lost.
 
 ## Running the binaries yourself
 
@@ -230,11 +300,13 @@ while a listed member does not answer and sends no request to join; it logs
 once all answer. `--join-with-member-down` joins without waiting, for adding
 capacity knowing the above. The check dials from the new server.
 
-`status` counts as degraded only what was written while the member was down,
-never the older files whose third copy went with its store: with nothing
-written since, it says `Protection: full`, which is wrong. Take the `DOWN` line,
-not that one. Measured Dec 23 on three members (K498,
-`tests/test_k498_lost_member.py`, red until K495).
+While the member is listed and down, `status` prints `Protection: DEGRADED: node N
+is not up, answering and storing; its copies are not checked and one more failure
+may lose access (X chunks and Y packed segments marked degraded)` and exits 1
+(`Protection: LOST` instead when a packed segment has lost two fragments). The two
+counts cover only what was written while the member was down, never the older files
+whose third copy went with its store: a count of 0 does not mean they are whole
+(K495; `tests/test_k498_lost_member.py`).
 
 Membership is always persisted (`--no-persist` was removed, D42; efsd
 refuses it).
