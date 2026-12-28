@@ -357,6 +357,26 @@ int efs_meta_apply_truncate_precond(struct efs_kv *kv, efs_ino_t ino,
     return EFS_OK;
 }
 
+int efs_meta_apply_truncate_receipt(struct efs_kv *kv, efs_ino_t ino, const struct efs_opid_req *q,
+                                    struct efs_opid_reply *rep)
+{
+    uint8_t k_rc[EFS_KV_KEY_MAX], v_rc[EFS_OPID_VAL_MAX];
+    uint32_t krc = 0, vrc = sizeof(v_rc);
+    int rc;
+
+    if (!kv || !ino || !q || !rep)
+        return EFS_ERR_INVAL;
+    rc = truncate_receipt_load(kv, ino, q, k_rc, &krc, v_rc, &vrc);
+    if (rc != EFS_OK)
+        return rc;
+    rc = efs_opid_probe(v_rc, vrc, &q->id, rep);
+#if EFS_FAULTS
+    if (rc == 1 && getenv("EFS_FAULT_TRUNC_RECEIPT_MISS")) /* K121 receipt arm (test only): as the precondition and the apply */
+        rc = 0;
+#endif
+    return rc;
+}
+
 /* `cmp`: K121 compare (inode row bytes, own-group lane seqs) after the receipt probe;
  * `extra`: one more item for the same batch (the COMMIT decision row); *fresh is
  * set when the batch was written (an effect), not when a receipt was replayed. */

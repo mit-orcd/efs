@@ -32,7 +32,7 @@ parts += [fn(rpc, p) for p in (
 # The send loop's per-thread BUSY settings, as the source declares them.
 parts += re.findall(r'^static __thread \w+ rpc_tl_busy\w*;.*\n', rpc, re.M)
 parts += [fn(rpc, p) for p in (
-    'static void rpc_busy_answered(', 'static int rpc_type_mutates(',
+    'static int rpc_type_mutates(',
     'static int rpc_identified(', 'static const char *rpc_req_ident(',
     'static uint64_t rpc_resolve_ms(', 'static void rpc_unbind_request_end(', 'static int rpc_past_deadline(', 'static int rpc_send_recv_shard_once(',
     'static int rpc_resolve_identified(', 'static int rpc_send_recv_shard(',

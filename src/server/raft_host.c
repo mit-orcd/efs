@@ -28684,6 +28684,24 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
         rc = (covered & (1u << g)) ? EFS_OK : host_read_index(h, g, &hint);
         if (rc == EFS_OK)
             covered |= (uint8_t)(1u << g);
+        if (rc == EFS_OK) {
+            /* K510: a receipt for this identity answers its recorded result before any pin or entry (no pin, no proposal);
+             * a copy in flight at once can still meet the pin in the apply, gets BUSY, and its next attempt finds the receipt. */
+            struct efs_opid_reply rep;
+            int hit = efs_meta_apply_truncate_receipt(h->kv, ino, q, &rep);
+
+            if (hit != 0) {
+                /* The session gate comes first, as in the apply: a fenced or revoked session is refused whatever the receipt says. */
+                rc = host_sess_gate(h, ino, q->id.client_uuid, q->id.session_epoch);
+                if (rc == EFS_OK)
+                    rc = hit < 0 ? hit : (rep.ino ? rep.rc : EFS_ERR_STALE);
+#if EFS_FAULTS
+                if (rc == EFS_OK)
+                    fprintf(stderr, "raft-host: truncate answered from receipt ino=%llu\n", (unsigned long long)ino);
+#endif
+                break;
+            }
+        }
         if (rc == EFS_OK)
             host_locks_finish(h, ino); /* first: a lock with a verdict can keep a pin's RESOLVE out */
         if (rc == EFS_OK && size < ex->size)

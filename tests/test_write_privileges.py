@@ -197,7 +197,7 @@ int main(void){
  }
  /* Truncate asks whatever is held. */
  reset(0644);hold(S_IFREG|0644);assert(!cut(&f));assert(asks==1 && truncates==1);
- reset(06777);f.flags=0;assert(!cut(&f));assert(chmods==1 && truncates==1 && flushes==1 && truncate_deadline_seen==31000);
+ reset(06777);f.flags=0;assert(!cut(&f));assert(chmods==1 && truncates==1 && flushes==1 && truncate_deadline_seen==0); /* K510 (D64): no clock of its own */
  reset(06777);ctx.uid=200;assert(!cut(0));assert(chmods==1 && truncates==1);
  reset(06755);permission_error=-EACCES;assert(cut(0)==-EACCES && !chmods && !flushes && !truncates);
  reset(06755);flush_rc=EFS_ERR_IO;assert(cut(&f)==-EIO && chmods==1 && !truncates);
@@ -232,7 +232,6 @@ mutants=[('dirty EOF adoption',body.replace('efs_client_rpc_getattr_permissions(
  ('virtual metadata mutation',body.replace('virt_kind(ino) || ', '')),
  ('truncate bypass',body.replace('int prc = fuse_kill_privileges(ino);','int prc = 0;')),
  ('truncate premature publication',body.replace('int prc = fuse_kill_privileges(ino);','int prc = (efs_append_flush_report("truncate", (efs_ino_t)ino), fuse_kill_privileges(ino));')),
- ('truncate budget extended',body.replace('deadline = start + EFS_WAIT_B_MS','deadline = start + EFS_WAIT_B_MS + 1')),
  ('CAP_FSETID ignored',body.replace(' || (ctx->uid && caller_capable(CAP_FSETID, -1, -1))','')),
  ('uid 0 asks the row first',body.replace('!ctx->uid && caller_capable','0 && caller_capable')),
  ('zero stripped',body.replace('if (!size || off < 0', '(void)size; if (off < 0')),
@@ -247,4 +246,4 @@ for name,m in mutants:
     assert m!=body,name+' did not apply'
     m=m.replace('    int n;', '    int n; (void)ino;').replace('    uint64_t previous = efs_client_rpc_deadline_ms();\n', '    uint64_t previous = efs_client_rpc_deadline_ms(); (void)previous; (void)ino;\n')
     assert run(m)!=0,name+' mutant survived'
-print('PASS direct-I/O privilege removal: both write callbacks and authorized truncate, one wait scope and no total for a write(), truncate with no bound of its own (K510), pre-mutation failure and preservation;',len(mutants),'mutants killed')
+print('PASS direct-I/O privilege removal: both write callbacks and authorized truncate, one wait scope and no total for a write(), truncate under the end of the request (K510, D64), pre-mutation failure and preservation;',len(mutants),'mutants killed')

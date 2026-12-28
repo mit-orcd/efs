@@ -19,14 +19,13 @@ __thread uint64_t efs_client_metadata_seq;
 typedef uint64_t fuse_ino_t;
 struct fuse_file_info {uint64_t fh;};
 struct fuse_ctx {uid_t uid;gid_t gid;};
-/* K510: a truncate sets no end of its own. The bound is the caller's deadline or the request's end (efs_client_rpc_past_deadline);
- * a spent bound ends the call, and a refusal (BUSY) reaches
- * the caller as EIO (the reply maps it, K541). The K335 "BUSY moves the end to the common
- * 30 s budget" of truncate is no longer in the code: the harness asserts the deadline is never set here. */
+/* K510 (D64): a truncate has no clock of its own: the request's end bounds it, and progress moves that end. It sets none,
+ * so the caller's bound is read as it is. A spent bound ends the call, and a refusal (BUSY) reaches the caller as EIO (K541). */
 static uint64_t deadline,now=1000,seen;
 static int flush_rc,stat_rc,truncate_rc,flushes,truncates,access_rc;
 #define EFS_WAIT_B_MS 30000u /* progress.h */
 static int efs_client_rpc_past_deadline(void) {return deadline&&now>=deadline;}
+static uint64_t busy_end,busy_seen;
 static int virt_kind(fuse_ino_t ino) {(void)ino;return 0;}
 static struct fuse_ctx ctx_one={.uid=1000,.gid=1000};
 static const struct fuse_ctx *ll_ctx(void) {return &ctx_one;}
@@ -48,29 +47,27 @@ int main(void) {
  flush_rc=EFS_ERR_IO;deadline=0;
  assert(efs_fuse_truncate_ino(1,0,&fi)==-EIO);
  assert(flushes==1&&!truncates&&!deadline);
- /* success: one cut, and the call sets no bound of its own */
+ /* success: one cut, with no bound of its own (K510, D64) */
  flush_rc=EFS_OK;
  assert(!efs_fuse_truncate_ino(1,0,&fi));
- assert(truncates==1&&seen==31000&&!deadline); /* 2c0830a9ea: the truncate's end is 30 s without progress */
- assert(busy_seen==31000&&!busy_end);
- /* Under a caller's bound (SETATTR's 8 s) this sets no end of its own, and a deadline a held BUSY moved is still
-  * moved on return: the caller reads the reply under it. */
- busy_seen=0;deadline=9000;held_to=31000;assert(!efs_fuse_truncate_ino(1,0,&fi));
- assert(!busy_seen&&deadline==31000);
- deadline=0;assert(!efs_fuse_truncate_ino(1,0,&fi));
- assert(busy_seen==31000&&!busy_end&&!deadline); /* its own bound is put back */
- /* open(O_CREAT|O_TRUNC) of an existing file runs under create's 30 s: the 8 s and its extension are set here, never
-  * past the caller's, and the caller's is put back. */
- held_to=0; /* the 31000 left by the case above must not move this one */
- busy_seen=0;deadline=20000;assert(!efs_fuse_truncate_ino(1,0,&fi));
- assert(!busy_seen&&!busy_end&&deadline==20000); /* the 30 s end is past the caller's 20 s: none set here (K510 2c0830a9ea) */
- truncates=1;deadline=0;
- int before=flushes;deadline=1000;
+ assert(truncates==1&&seen==0&&busy_seen==0&&!busy_end&&!deadline);
+ /* a caller's shorter bound is kept, and no BUSY end is set over it */
+ deadline=20000;busy_seen=0;
+ assert(!efs_fuse_truncate_ino(1,0,&fi));
+ assert(seen==20000&&!busy_seen&&deadline==20000);
+ deadline=0;truncates=1;
+ /* access error on a path truncate (no handle): EACCES before the flush */
+ access_rc=-1;int before=flushes;
+ assert(efs_fuse_truncate_ino(1,0,NULL)==-EACCES);
+ assert(flushes==before&&truncates==1&&!fixture_barriers&&!efs_client_metadata_seq);
+ access_rc=0;
+ /* nested budget (K510): the caller's bound already spent at entry: EAGAIN, uncut, nothing flushed */
+ deadline=1000;before=flushes;int tbefore=truncates;
  assert(efs_fuse_truncate_ino(1,0,&fi)==-EAGAIN);
- assert(flushes==before&&deadline==1000);
+ assert(flushes==before&&truncates==tbefore&&deadline==1000);
  deadline=0;stat_rc=EFS_ERR_IO;
  assert(efs_fuse_truncate_ino(1,0,NULL)==-EIO);
- assert(flushes==before&&seen==31000&&!deadline);
+ assert(flushes==before&&seen==0&&!deadline);
  assert(efs_fuse_truncate_ino(1,-1,&fi)==-EINVAL);
  /* Real errno adapter: BUSY is distinct from already-expired admission. */
  stat_rc=EFS_ERR_BUSY;before=flushes;

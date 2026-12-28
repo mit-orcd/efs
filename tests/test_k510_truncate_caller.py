@@ -31,7 +31,6 @@ parts += [fn(rpc, p) for p in (
 # The send loop's per-thread BUSY settings, as the source declares them.
 parts += re.findall(r'^static __thread \w+ rpc_tl_busy\w*;.*\n', rpc, re.M)
 parts += [rpc[rpc.index('#define RPC_BUSY_MOVE_N'):rpc.index('\n}', rpc.index('static void rpc_note_ok('))+3]]  # K395 client rule
-parts += [fn(rpc, 'static void rpc_busy_answered(')]
 parts += [fn(rpc, p) for p in (
     'static int rpc_type_mutates(',
     'static int rpc_identified(', 'static const char *rpc_req_ident(',
@@ -49,6 +48,7 @@ handler = [fn(write_c, p) for p in ('static void fuse_call_interrupted(', 'stati
 handler += [fn(write_c, p) for p in ('static void fuse_call_killed(', '\nvoid fuse_kill_watch(') if p in write_c]
 # The wait of the report that utimensat() and fsync() flush through (K208).
 handler += [fn((root / 'src/client/write.c').read_text(), 'static void report_waits_on_epoch(')]
+handler += [fn(lookup_c, 'static int size_applied_reply(')]
 handler += [fn(lookup_c, 'static int fuse_setattr_held(')]
 # K510: truncate's own step, where devel's fixed 8 s sits.
 handler += [fn(lookup_c, 'int efs_fuse_setattr_ino(')]
@@ -105,7 +105,6 @@ uint64_t efs_net_deadline_ms(void) { return deadline; }
 uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
 int efs_client_rpc_past_deadline(void) { return deadline && now >= deadline; }
 static void efs_client_rpc_set_deadline_ms(uint64_t d) { deadline = d; }
-static __attribute__((unused)) void efs_client_rpc_set_busy_end_ms(uint64_t m) { (void)m; }
 static int fake_clock(int id, struct timespec *t)
 { (void)id; t->tv_sec = now / 1000; t->tv_nsec = (now % 1000) * 1000000; return 0; }
 static void signals(void);
@@ -209,7 +208,9 @@ typedef struct fake_req *fuse_req_t;
 struct fake_req { int unused; };
 struct fuse_ctx { int pid; };
 struct fuse_file_info { int unused; unsigned long long fh; };
-struct stat_stub { int unused; };
+struct stat_stub { int unused; long st_size; };
+static int efs_client_stat_local(efs_ino_t i, struct efs_inode *o) { (void)i; (void)o; return EFS_ERR_NOT_FOUND; } /* no cached row: the getattr answers */
+static void fill_stat_from_inode(struct stat_stub *s, const struct efs_inode *r) { (void)s; (void)r; }
 #define FUSE_SET_ATTR_MODE 1
 #define FUSE_SET_ATTR_UID 2
 #define FUSE_SET_ATTR_GID 4
@@ -280,7 +281,7 @@ static int fuse_setattr_apply(fuse_ino_t ino, struct stat_stub *attr, int to_set
     }
     return efs_rc_to_errno(efs_client_rpc_setattr(1, ino, EFS_SETATTR_MODE, 0600, 0, 0, 0, 0, 0, 0, 0, NULL, NULL));
 }
-static int efs_fuse_getattr_paused(struct efs_metadata_barrier *b, struct stat_stub *s)
+static int efs_fuse_getattr_paused(const struct efs_metadata_barrier *b, struct stat_stub *s)
 { (void)b; (void)s; return 0; }
 static int efs_fuse_getattr_ino(fuse_ino_t i, struct stat_stub *s, struct fuse_file_info *fi)
 {

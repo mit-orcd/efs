@@ -66,7 +66,6 @@ static uint64_t now_ms=1000, deadline, expected_deadline;
 static int deadline_checks, deadline_visits, refresh_error;
 static uint64_t stats_now_ms(void) { return now_ms; }
 static uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
-#define EFS_WAIT_B_MS 30000u /* progress.h */
 static void efs_client_rpc_set_deadline_ms(uint64_t end) { deadline=end; }
 static uint64_t busy_end,busy_seen;
 static void efs_client_rpc_set_busy_end_ms(uint64_t e){busy_end=e;if(e)busy_seen=e;}
@@ -156,7 +155,7 @@ int main(void)
     assert(go(FUSE_SET_ATTR_MTIME, 0, 0, 0, -ENOENT, 0) == -ESTALE);
     /* a handle comes with an ftruncate; a mode beside its size (a set-id file, if the kernel keeps the bit killing) */
     assert(go(FUSE_SET_ATTR_MODE | FUSE_SET_ATTR_SIZE, -EPERM, 0, -ENOENT, 0, 1) == -ENOENT);
-    /* K510: the SIZE path sets no busy end of its own: a held BUSY is bounded by the request's end (was: start + 30 s, K335) */
+    /* K510 (D64): the SIZE path sets no busy end of its own; the request's end bounds it */
     assert(busy_seen==0 && !busy_end);
     assert(go(FUSE_SET_ATTR_MODE | FUSE_SET_ATTR_SIZE, -EPERM, 0, 0, 0, 1) == 0);
     assert(go(FUSE_SET_ATTR_MODE | FUSE_SET_ATTR_SIZE, -EPERM, 0, -EACCES, 0, 0) == -EACCES);
@@ -247,8 +246,7 @@ int main(void)
     for (unsigned i=0;i<sizeof(flags)/sizeof(flags[0]);i++)
         for (unsigned j=0;j<sizeof(ceilings)/sizeof(ceilings[0]);j++) {
             now_ms=1000;deadline=ceilings[j];deadline_visits=0;
-            expected_deadline=(flags[i]&FUSE_SET_ATTR_SIZE) ?
-                (deadline && deadline<31000 ? deadline : 31000) /* K510: start + 30 s (EFS_WAIT_B_MS) */ : deadline;
+            expected_deadline=deadline; /* K510 (D64): no clock of the setattr path; the request's end is kept as it is */
             assert(go(flags[i],0,0,0,0,1)==0);
             /* an applied SIZE answers from its cached row: the cut is the only deadline visit (lookup.c size_applied_reply, 111552d8e4) */
             assert(deadline==ceilings[j] && deadline_visits>=((flags[i]&FUSE_SET_ATTR_SIZE) ? 1 : 2));
@@ -319,7 +317,6 @@ muts = (('combined kernel mode treated as chmod', fn.replace(' && mode_only', ''
         ('utimens unmapped', fn.replace('setattr_gone_by_path(efs_fuse_utimens_ino(ino, tv), fi)', 'efs_fuse_utimens_ino(ino, tv)')),
         ('SIZE path sets its own 8 s bound again', fn.replace('int rc = fuse_setattr_held(ino, attr, to_set, fi, reply);', 'efs_client_rpc_set_deadline_ms(stats_now_ms() + 8000);\n    int rc = fuse_setattr_held(ino, attr, to_set, fi, reply);')),
         ('setattr path extends the request end', fn.replace('int rc = fuse_setattr_held(ino, attr, to_set, fi, reply);', 'efs_client_rpc_set_deadline_ms(efs_client_rpc_deadline_ms() + 5000);\n    int rc = fuse_setattr_held(ino, attr, to_set, fi, reply);')),
-        ('request end dropped after the call', fn.replace('if (rc == -EBUSY && efs_client_rpc_past_deadline())', 'efs_client_rpc_set_deadline_ms(0);\n    if (rc == -EBUSY && efs_client_rpc_past_deadline())')),
         ('no utimens check', fn.replace('setattr_gone_by_path(check_utimens_perm(ino, to_set), fi)', '0')),
         ('one NOW is a touch', fn.replace('(to_set & FUSE_SET_ATTR_ATIME_NOW) && (to_set', '(to_set & FUSE_SET_ATTR_ATIME_NOW) || (to_set')),
         ('a touch needs the owner', fn.replace('touch ? check_access(&row, ctx->uid, ctx->gid, W_OK) : -EPERM', '-EPERM')),

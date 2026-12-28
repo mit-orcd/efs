@@ -874,18 +874,6 @@ int efs_fuse_truncate_ino(fuse_ino_t ino, off_t size,
         return -EACCES;
     if (efs_client_metadata_seq)
         return efs_fuse_truncate_run(ino, size, fi); /* compound SETATTR holds the barrier */
-    uint64_t previous = efs_client_rpc_deadline_ms();
-    /* K510: an absolute end of EFS_WAIT_B_MS (30 s) from the start, not a no-progress budget. A member's file_held BUSY
-     * keeps it (busy_end equals the end). Whoever shortens the caller's deadline says where such an answer may move it:
-     * here for open(O_TRUNC), also under create's 30 s; lookup.c where SETATTR set the end already. */
-    uint64_t start = stats_now_ms(), deadline = start + EFS_WAIT_B_MS, busy_end = start + EFS_WAIT_B_MS;
-    if (previous && previous < deadline)
-        deadline = previous;
-    if (previous && previous < busy_end)
-        busy_end = previous;
-    int own = deadline != previous;
-    /* Include access discovery and flushing without extending a caller budget. */
-    efs_client_rpc_set_deadline_ms(deadline);
     struct efs_metadata_barrier barrier = {0};
     struct efs_inode row;
     int rc = efs_client_stat_refresh(ino, &row);
@@ -904,8 +892,5 @@ int efs_fuse_truncate_ino(fuse_ino_t ino, off_t size,
     if (!rc && end != EFS_OK) /* K510: the cut is applied; its barrier's end failing later does not undo it */
         fprintf(stderr, "fuse: truncate ino=%llu: applied, barrier end failed (rc=%d); the call stands\n",
                 (unsigned long long)ino, end);
-    /* Only what was changed here: a caller's own bound that a BUSY answer moved stays, its reply is still to be read. */
-    if (own)
-        efs_client_rpc_set_deadline_ms(previous);
     return rc;
 }
