@@ -11142,6 +11142,10 @@ static int attach_replica(struct efs_raft_host *h, int gi, uint32_t cfg_voters)
         recovered=snap_import_mark_load(h,&h->g[gi]);
         if (recovered!=EFS_OK) return recovered;
     }
+    /* K549: two level 1 segments over one key range hide rows from a lookup, so a group serves nothing from such a
+     * store (K545's halt). efsd --rebuild-kv replaces it. */
+    if (h->kv && efs_kv_lsm_damaged(h->kv))
+        host_store_damaged(&h->g[gi], EFS_ERR_STORE);
     host_publish_view(&h->gv,gi,h->g[gi].r);
     return EFS_OK;
 }
