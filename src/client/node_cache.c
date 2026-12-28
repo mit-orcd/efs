@@ -1263,7 +1263,6 @@ dial: ;
                 return NULL;
             }
             g_client.conn[idx][free_slot] = nc;
-            g_client.conn_awaited[idx][free_slot] = 0;
             node_full_ended_locked(idx);
             node_refused[idx] = 0;
             g_client.node_mute[idx] = g_client.node_noaccept[idx] = 0;
@@ -1319,12 +1318,6 @@ void efs_client_conn_release(efs_node_id_t node_id, struct efs_conn *conn)
     if (s >= 0) {
         efs_conn_expect_reply(conn, 0, NULL, 0); /* K270: never pooled with a destination */
         g_client.conn_busy[idx][s] = 0;
-        /* K538: every caller that waits and reads its reply ends here, so a member that answers is noted once
-         * for all of them: a dial it leaves unanswered meanwhile does not mark it down. */
-        if (g_client.conn_awaited[idx][s]) {
-            __atomic_store_n(&g_client.node_reply_ms[idx], monotonic_ms(), __ATOMIC_RELAXED);
-            g_client.conn_awaited[idx][s] = 0;
-        }
         if (g_client.conn_wait[idx][s] == CONN_WAIT_CUT) { /* shut down by a cut: never pooled again */
             efs_conn_destroy(conn);
             g_client.conn[idx][s] = NULL;
@@ -1501,10 +1494,8 @@ void efs_client_conn_await_reply(efs_node_id_t node_id, struct efs_conn *conn)
             break;
     }
     pthread_mutex_lock(&g_client.conn_lock[idx]);
-    if (g_client.conn_wait[idx][slot] == 1) {
+    if (g_client.conn_wait[idx][slot] == 1)
         g_client.conn_wait[idx][slot] = 0; /* a cut mark stays for release */
-        g_client.conn_awaited[idx][slot] = 1;
-    }
     pthread_mutex_unlock(&g_client.conn_lock[idx]);
 }
 
