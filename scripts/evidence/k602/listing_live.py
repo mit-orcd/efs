@@ -189,6 +189,18 @@ def mid_listing(c, env, m1, m2, pages, fill, check, stable):
         subprocess.run(['rm', '-r', str(x)], check=True, timeout=900)
 
 
+def rdma_proof(c, check):
+    """Every connection of every process, or the run is not an RDMA run."""
+    for log in sorted(c.dir.glob('*.log')):
+        text = log.read_text(errors='replace')
+        counters = re.findall(r'app_tx=(\d+)/(\d+) app_rx=(\d+)/(\d+).*?tcp_measured=(\d+).*?'
+                              r'post_setup_tcp=(\d+)/(\d+) violations=(\d+)', text)
+        frames = sum(int(x[0]) + int(x[2]) for x in counters)
+        tcp = sum(int(x[5]) + int(x[6]) + int(x[7]) for x in counters)
+        check(f'rdma proof {log.name}', 'RDMA transport up' in text and frames and not tcp,
+              f'{len(counters)} connections, {frames} frames, tcp after setup/violations {tcp}')
+
+
 def rss_kb(pid):
     return int(re.search(r'VmRSS:\s+(\d+)', Path(f'/proc/{pid}/status').read_text()).group(1))
 
@@ -352,15 +364,8 @@ def main():
                   f'{time.monotonic() - t:.1f} s {out.stderr[:300]}')
     finally:
         c.stop_all()
-        if env['EFS_TRANSPORT'] == 'rdma':  # every connection of every process, or the run is not an RDMA run
-            for log in sorted(c.dir.glob('*.log')):
-                text = log.read_text(errors='replace')
-                counters = re.findall(r'app_tx=(\d+)/(\d+) app_rx=(\d+)/(\d+).*?tcp_measured=(\d+).*?'
-                                      r'post_setup_tcp=(\d+)/(\d+) violations=(\d+)', text)
-                frames = sum(int(x[0]) + int(x[2]) for x in counters)
-                tcp = sum(int(x[5]) + int(x[6]) + int(x[7]) for x in counters)
-                check(f'rdma proof {log.name}', 'RDMA transport up' in text and frames and not tcp,
-                      f'{len(counters)} connections, {frames} frames, tcp after setup/violations {tcp}')
+        if env['EFS_TRANSPORT'] == 'rdma':
+            rdma_proof(c, check)
     print('RESULT', 'FAIL ' + ', '.join(failed) if failed else 'PASS', flush=True)
     sys.exit(1 if failed else 0)
 

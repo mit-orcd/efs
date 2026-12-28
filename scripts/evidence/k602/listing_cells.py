@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Two mounted cells of row K602 that run by themselves, on the cluster of listing_live.py.
+
+outage: members 2 and 3 are stopped before the first readdir(), then after it, and the errno and name
+counts are printed. It runs on a build with or without the repair (--base only changes what is expected).
+spread: a directory changes from local to spread layout between two pages of one listing; needs the fault
+build (EFS_FAULT_DIR_SPREAD_MIN). Environment and RDMA options as for listing_live.py.
+"""
+import argparse
+import errno
+import os
+import re
+import signal
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from listing_live import drain, getdents, k, rdma_proof
+
+VOTERS = {0: (1, 7), 2: (1, 7)}
+
+
+def main():
+    a = argparse.ArgumentParser(description=__doc__)
+    a.add_argument('cell', choices=('outage', 'spread'))
+    a.add_argument('--work', type=Path, required=True)
+    a.add_argument('--bind', default='127.0.0.1')
+    a.add_argument('--base', action='store_true')
+    a = a.parse_args()
+    a.work.mkdir(parents=True, exist_ok=False)
+    env = {key: v for key, v in os.environ.items() if not key.startswith('EFS_FAULT_')}
+    env.setdefault('EFS_TRANSPORT', 'tcp')
+    if a.cell == 'spread':
+        env['EFS_FAULT_DIR_SPREAD_MIN'] = '4000'
+    c = k.Cluster(a.work, 'c', (1, 2, 3), env, hosts={i: a.bind for i in (1, 2, 3)})
+    failed = []
+
+    def check(name, ok, detail=''):
+        print('CHECK', 'PASS' if ok else 'FAIL', name, detail, flush=True)
+        if not ok:
+            failed.append(name)
+
+    try:
+        for i in (1, 2, 3):
+            c.start(i, join=None if i == 1 else 1)
+        c.wait_voters((1, 2, 3), lambda i, v: v == VOTERS)
+        m1 = k.Mount(c, 1, 'mnt', env=dict(env, EFS_TRACE_READDIR='1'))
+        m2 = k.Mount(c, 2, 'mnt2')
+
+        def fill(d, names):
+            with ThreadPoolExecutor(32) as pool:
+                list(pool.map(lambda n: os.close(os.open(d / n, os.O_CREAT | os.O_WRONLY, 0o644)), names))
+
+        def made(name, count):
+            d = m1.path / name
+            d.mkdir()
+            names = [f'f{i:07d}' for i in range(count)]
+            fill(d, names)
+            return d, set(names)
+
+        if a.cell == 'outage':
+            for when in ('before the first readdir', 'after the first readdir'):
+                d, want = made(when.split()[0], 10000)
+                fd, seen, failed_with = os.open(d, os.O_RDONLY | os.O_DIRECTORY), [], None
+                if when.startswith('after'):
+                    seen += [n for n, _ in getdents(fd)]
+                had = len(seen)
+                for i in (2, 3):
+                    c.procs[i].send_signal(signal.SIGSTOP)
+                t = time.monotonic()
+                try:
+                    while (got := getdents(fd)) is not None:
+                        seen += [n for n, _ in got]
+                except OSError as e:
+                    failed_with = e.errno
+                finally:
+                    for i in (2, 3):
+                        c.procs[i].send_signal(signal.SIGCONT)
+                dt = time.monotonic() - t
+                during = len(seen)
+                c.wait_voters((1, 2, 3), lambda i, v: v == VOTERS)
+                seen += drain(fd)
+                os.close(fd)
+                print(f'OUTAGE {when}: had {had}, errno {errno.errorcode.get(failed_with)} after {during} names and '
+                      f'{dt:.1f} s; same handle then ends at {len(seen)}', flush=True)
+                # Without the repair the first readdir() held every name, so a later one needs no member.
+                want_errno = None if a.base and when.startswith('after') else errno.EBUSY
+                check(f'members stopped {when}', failed_with == want_errno and sorted(seen) == sorted(want))
+        else:
+            def sources(d):
+                ino = os.stat(d).st_ino
+                return [int(x) for ln in m1.text().splitlines()
+                        if 'readdir-trace client' in ln and f' parent={ino} ' in ln and ' rc=0 ' in ln
+                        for x in re.findall(r' next=(\d+)/', ln)]
+
+            for when in ('finished', 'running'):
+                d, want = made(when, 3000)
+                fd = os.open(d, os.O_RDONLY | os.O_DIRECTORY)
+                seen = [n for n, _ in getdents(fd)]
+                before = sources(d)
+                other = threading.Thread(target=fill, args=(m2.path / when, [f'a{i:07d}' for i in range(3000)]))
+                other.start()
+                if when == 'finished':
+                    other.join(600)
+                    time.sleep(30)
+                while (got := getdents(fd)) is not None:
+                    seen += [n for n, _ in got]
+                    if other.is_alive():
+                        time.sleep(0.5)
+                other.join(600)
+                os.close(fd)
+                after = sources(d)[len(before):]
+                check(f'layout changes between pages, spreading {when}',
+                      before == [0] and max(after) > 0 and len(seen) == len(set(seen)) and want <= set(seen),
+                      f'source before {before}, highest after {max(after)}, {len(seen)} names, '
+                      f'{len(after)} later requests, missing {len(want - set(seen))}')
+    finally:
+        c.stop_all()
+        if env['EFS_TRANSPORT'] == 'rdma':
+            rdma_proof(c, check)
+    print('RESULT', 'FAIL ' + ', '.join(failed) if failed else 'PASS', flush=True)
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == '__main__':
+    main()
