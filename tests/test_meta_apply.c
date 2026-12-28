@@ -9288,6 +9288,8 @@ static void k121_lane_row(struct k121_late *l)
 }
 
 /* stamped: old refused after RESOLVE, the relabelled epoch applies; a second shrink moves both on */
+static int k121_inv(struct k121_late *l); /* no lane fence above the row's epoch */
+
 static void test_k121_design_orders(void)
 {
     struct k121_late l;
@@ -9305,6 +9307,7 @@ static void test_k121_design_orders(void)
     l.end = (uint64_t)(l.ci + 1) * EFS_MIN_CHUNK_SIZE;
     CHECK(k121_late_record(&l, l.old_epoch + 1) == EFS_ERR_STALE, "first epoch refused after the second shrink");
     CHECK(k121_late_record(&l, l.old_epoch + 2) == EFS_OK, "second epoch applies");
+    CHECK(k121_inv(&l), "no lane fence above the row");
     efs_kv_mem_free(l.f.kv);
 }
 
@@ -9327,6 +9330,7 @@ static void test_k121_design_abort_extend(void)
                   (im->expected_len == EFS_TXN_ABSENT || !memcmp(im->value, im->expected, im->expected_len)),
               "an extend's pins keep the lanes");
     }
+    CHECK(k121_inv(&l), "no lane fence above the row");
     efs_kv_mem_free(l.f.kv);
 }
 
@@ -9352,6 +9356,7 @@ static void test_k121_design_two_captures(void)
     CHECK(pin_refused, "the lane moved: the second pin is refused");
     CHECK(efs_meta_apply_truncate_guarded(second.kv, &second.t, &second.g, &e) == EFS_ERR_STALE,
           "and its entry: the row's epoch moved");
+    CHECK(k121_inv(&l), "no lane fence above the row");
     efs_kv_mem_free(l.f.kv);
 }
 
@@ -9384,6 +9389,7 @@ static void test_k121_design_absent_row(void)
                                              &l.f.cc, &q);
     printf("K121 durable bootstrap capture on a stamped lane: rc=%d\n", rc);
     CHECK(rc == EFS_OK, "the durable bootstrap captures on it");
+    CHECK(k121_inv(&l), "no lane fence above the row");
     efs_kv_mem_free(l.f.kv);
 }
 
@@ -9424,6 +9430,7 @@ static void test_k121_design_conditional(void)
         p.candidate_gen = 0xA3;
         p.expected_gen = 0xA2;
         CHECK(efs_meta_apply_publish(l.f.kv, &p) == EFS_ERR_STALE, "a writer that did not see the span is refused");
+        CHECK(k121_inv(&l), "no lane fence above the row");
         efs_kv_mem_free(l.f.kv);
     }
 }
@@ -9465,6 +9472,7 @@ static void test_k121_design_second_shrink(void)
     CHECK(k121_late_record(&l, l.old_epoch + 1) == EFS_ERR_STALE, "after it the first epoch is refused");
     k121_stat(&l, &st);
     CHECK(st.size == 64 * (uint64_t)EFS_MIN_CHUNK_SIZE + 100, "the record before the second pin was cut");
+    CHECK(k121_inv(&l), "no lane fence above the row");
     efs_kv_mem_free(l.f.kv);
 }
 
@@ -9483,6 +9491,7 @@ static void test_k121_design_recovery(void)
     gfix_resolve(&l.f, d);
     CHECK(k121_late_record(&l, l.old_epoch) == EFS_ERR_STALE, "stamped by recovery's RESOLVE");
     CHECK(k121_late_record(&l, l.old_epoch + 1) == EFS_OK, "the new epoch applies");
+    CHECK(k121_inv(&l), "no lane fence above the row");
     efs_kv_mem_free(l.f.kv);
 }
 
@@ -9504,6 +9513,7 @@ static void test_k121_design_late_activation(void)
     k121_stamped_pin(&l);
     CHECK(efs_meta_apply_truncate_guarded(l.f.kv, &l.f.t, &l.f.g, &e) == EFS_ERR_STALE, "the entry is refused");
     gfix_resolve(&l.f, EFS_TXN_ABORT);
+    CHECK(k121_inv(&l), "no lane fence above the row");
     efs_kv_mem_free(l.f.kv);
 }
 
@@ -9523,6 +9533,7 @@ static void test_k121_design_second_copy(void)
     CHECK(k121_late_record(&l, l.old_epoch + 1) == EFS_OK, "the second copy answers as done");
     k121_stat(&l, &after);
     CHECK(after.size == before.size && after.alloc == before.alloc, "and changes nothing");
+    CHECK(k121_inv(&l), "no lane fence above the row");
     efs_kv_mem_free(l.f.kv);
 }
 
@@ -9547,6 +9558,7 @@ static void test_k121_design_101_entry(void)
     CHECK(efs_meta_apply_truncate_guarded(l.f.kv, &l.f.t, &l.f.g, &e) == EFS_OK, "the entry applies");
     gfix_resolve(&l.f, EFS_TXN_COMMIT);
     CHECK(n && k121_lane_bytes(&l, after) == n && !memcmp(before, after, n), "the lane row is unchanged");
+    CHECK(k121_inv(&l), "no lane fence above the row");
     efs_kv_mem_free(l.f.kv);
 }
 
@@ -9586,6 +9598,7 @@ static void test_k121_design_stat_sweep(void)
                                                      EFS_MIN_CHUNK_SIZE, &h) == EFS_OK, "swept");
         k121_stat(&l, &st);
         size[stamped][1] = st.size, alloc[stamped][1] = st.alloc;
+        CHECK(k121_inv(&l), "no lane fence above the row");
         efs_kv_mem_free(l.f.kv);
     }
     printf("K121 size/alloc plain %llu/%llu then %llu/%llu, stamped %llu/%llu then %llu/%llu\n",
@@ -9668,6 +9681,7 @@ static void test_k121_design_standing_stage(void)
           "and its chunk is there");
     k121_stat(&l, &st);
     CHECK(st.size == 64 * (uint64_t)EFS_MIN_CHUNK_SIZE + 100, "and takes no size");
+    CHECK(k121_inv(&l), "no lane fence above the row");
     efs_kv_mem_free(l.f.kv);
 }
 
@@ -9814,7 +9828,7 @@ static void test_k121_design_two_copies_absent(void)
     after = efs_txn_prepare_excl_value(l.f.kv, &b, &parts, im->key, im->klen, im->expected, im->expected_len,
                                        EFS_TXN_PUT, im->value, LANE_VAL);
     printf("K121 second copy's absent-lane pin: standing rc=%d, after RESOLVE rc=%d\n", standing, after);
-    CHECK(standing != EFS_OK && after != EFS_OK, "refused both times");
+    CHECK(standing == EFS_ERR_BUSY && after == EFS_ERR_STALE, "BUSY while the pin stands, STALE after");
     CHECK(k121_inv(&l), "no stamp without its epoch");
     struct lane_rec retired;
     memset(&retired, 0, sizeof(retired));
@@ -9909,6 +9923,7 @@ static void test_k121_design_own_cut_chunk(void)
     int rc = efs_meta_apply_publish(l.f.kv, &p);
     printf("K121 own-group old record in the cut chunk: rc=%d\n", rc);
     CHECK(efs_meta_apply_get_chunk(l.f.kv, l.f.ino, 64, &c) == EFS_OK, "chunk");
+    CHECK(rc == EFS_OK && c.generation == 0x73 && c.content_epoch == l.old_epoch, "it applied, at its old epoch");
     CHECK(efs_meta_get_fence_history(l.f.kv, l.f.ino, r.generation, EFS_META_FENCE_INODE, &h) == EFS_OK, "history");
     CHECK(efs_fence_valid_end(&h, c.content_epoch) <= T, "nothing past the cut is readable");
     efs_kv_mem_free(l.f.kv);

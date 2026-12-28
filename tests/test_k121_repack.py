@@ -215,7 +215,7 @@ int main(void)
     shrink(4 * CSZ);
     stamp();
     int rc = report(93, &r);
-    printf("  relabel: rc=%d epoch=%llu row=%llu\n", rc, (unsigned long long)packed.content_epoch,
+    printf("  relabel: rc=%d packed=%d epoch=%llu row=%llu\n", rc, packed.ino != 0, (unsigned long long)packed.content_epoch,
            (unsigned long long)row_epoch());
     WANT(rc == EFS_OK && chunk().generation == r.chunk_generation, "relabel of an uncut record");
     efs_kv_mem_free(host.kv);
