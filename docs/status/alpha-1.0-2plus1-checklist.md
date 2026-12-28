@@ -701,8 +701,22 @@ Historical October 22 legend (retained):
 | K575 | bytes of a shared write() that returned -1 EIO can still be published when the background sweeper's upload of the part lands after the take-back | client, shared write path; bytes of a failed write() can become visible; red in a sliced unit, not seen on a mount | OPEN | no | [K575](k/K575.md) |
 | K576 | a member that cannot import a snapshot is sent the whole image again at once, back to back, for as long as it fails | server, raft snapshot send; wasted traffic while a member cannot import | OPEN | no | [K576](k/K576.md) |
 | K577 | the test runner rebuilds built targets while tests use them, so binaries of one tree can carry different build ids | test harness; a unit can start or link a file being rewritten, and ids can differ within one run | OPEN | no | [K577](k/K577.md) |
+| K578 | efs-bench ends with an I/O error on a healthy cluster when more than 256 MiB is unsaved | tool defect (`efs-bench`), false error; mounts are not affected; 1.0 and 1.0.1 (bucket page, "seen") | OPEN | unstated | [K578](k/K578.md) |
+| K579 | a starting server reads its metadata host pointer while another thread publishes it | data race at server start (ThreadSanitizer); 1.0.1 by reading; 1.0 not confirmed | OPEN | unstated | [K579](k/K579.md) |
+| K580 | an entry whose apply was refused memory after its batch was logged is applied again, and members then differ | metadata divergence after a memory refusal; also in 1.0 by reading | OPEN | unstated | [K580](k/K580.md) |
+| K581 | an unmount while the metadata servers have no quorum keeps efs-fuse running about 30 s for each unsaved 128 KiB, with no total limit | client / unmount, availability; also in 1.0 by reading | OPEN | unstated | [K581](k/K581.md) |
+| K582 | a store that does not return, met by a fence of its session, freezes that member's raft work, and other mounts' calls fail EIO after 30 to 90 s | availability, false error for other sessions; 1.0 by reading; forced with a test hook, not a failing drive | OPEN | unstated | [K582](k/K582.md) |
+| K583 | two members behind on a metadata group forward a refused request to each other: stat(), lookups and open(O_CREAT) fail EIO after about 30 s | availability, false error with a live leader; forced on a mount; 1.0 by reading | OPEN | no | [K583](k/K583.md) |
+| K584 | a metadata server restarted without a reboot can lose, at a later power loss, what it had synced since: KV log and Raft log | loss of acknowledged metadata, votes or terms; also in 1.0 | OPEN | no | [K584](k/K584.md) |
+| K585 | write() returns EIO when the servers first chosen for a new chunk include two that are down, although others are up | false error with enough healthy members (four or more); 1.0 by reading | OPEN | unstated | [K585](k/K585.md) |
+| K586 | after a leader change a member that cannot dial the new leader answers PUT and read proof BUSY: open() and fsync() return EIO after 30 to 38 s | availability, EIO with a live leader; forced by a test shim; 1.0.1 by reading | OPEN | no | [K586](k/K586.md) |
+| K587 | write() succeeds and fsync() or close() of a new file returns EIO, the file staying empty, when another mount looks the name up as it is created | false error and unstored write; forced on a mount of 1.0 and 1.0.1; seen once in 17 runs (bucket page) | OPEN | unstated | [K587](k/K587.md) |
+| K588 | a lost wakeup in the RDMA pend ring can leave an idle connection asleep until the client gives up with EIO or EBUSY | availability, lost wakeup; also in 1.0; not seen on a mount | OPEN | no | [K588](k/K588.md) |
+| K589 | fsync() returns EIO after 0.1 s when a stopping server's refusal of the write permission is not retried; other calls cut the same way return EIO though done | false error with data still in the mount; forced on a mount of 1.0.1; 1.0 by reading; seen once in about 50 restart rounds | OPEN | unstated | [K589](k/K589.md) |
+| K590 | a resent unlink() or rename() can answer EIO although made (four or more servers, or three with one part-stopped) | error for a change that was made; 1.0 and 1.0.1 by reading; not forced on a mount | OPEN | no | [K590](k/K590.md) |
+| K591 | a recovery pass can lose a shard's recovery mark as a PREPARE commits, and a transaction then given up leaves the name EBUSY | server, stranded-transaction recovery; 1.0 by reading; never seen in a running cluster | OPEN | no | [K591](k/K591.md) |
 
-Current counts: 73 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 204 OPEN (577 rows).
+Current counts: 73 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 218 OPEN (591 rows).
 <!-- K-REGISTER:END -->
 
 
