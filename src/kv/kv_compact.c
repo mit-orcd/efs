@@ -1344,6 +1344,11 @@ static void *compactor_main(void *arg)
                 efs_telemetry_log(0, "kv-lsm: %s: compaction failed (rc %d) %s: this server takes no more metadata"
                         " changes; stop this server and do not let it supply its metadata to another (K543)\n",
                         l->dir, rc, l->bad_seg);
+            else if (!l->io_failed && __atomic_load_n(&l->store_bad, __ATOMIC_ACQUIRE))
+                /* A restart does not mend a store K545 calls bad. */
+                efs_telemetry_log(0, "kv-lsm: %s: compaction failed (rc %d): this server takes no more metadata"
+                        " changes and leads no group; check its metadata drive, then stop it and run efsd --rebuild-kv"
+                        " STORAGE\n", l->dir, rc);
             else if (!l->io_failed)
                 efs_telemetry_log(0, "kv-lsm: %s: compaction failed (rc %d): this server takes no more metadata"
                         " changes until it is restarted; if this line comes back, check its metadata drive\n",
