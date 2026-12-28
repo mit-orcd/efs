@@ -317,6 +317,11 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
 - **`fsync()` `EIO` at once while a server is being stopped** ([K589](../status/2026-12/found-with-101-20261228.md#k589), by reading the code;
   seen once, on a test build with a further change, not on 1.0.1 itself; 1.0 has the same code). *When:* a server is stopped for a restart while another one is at its connection limit. *You
   see:* one `fsync()` can return `EIO` after 0.1 s instead of waiting. *Do:* write the data again and call `fsync()` (not tested).
+- **`EIO` for one of several writers of the same place** ([K386](../status/k/K386.md); corrects L102 of [alpha 1.0](alpha-1.0.md), which says
+  that no call fails). *When:* programs on two mounts write the same part of a file again and again, each write followed by `fsync()`. *You
+  see:* one of them waits much longer than the others, and after 30 s without getting its turn its `write()` returns `EIO`. Seen once in a
+  release test, with two writers on each of two mounts for 60 s, over RDMA; no other call failed, and that write's bytes were not saved. *Do:* write again.
+  Let only one mount at a time write to the same 128 KiB part.
 - **A new file that cannot be saved** ([K587](../status/2026-12/found-with-101-20261228.md#k587), forced in a mount test on 1.0 and 1.0.1; without forcing it, seen once in 17 runs of one gate
   test and in none of 177,000 files). *When:* one mount creates a file, and in the same moment (a window of about 16 millionths of a second, at
   most about a thousandth) another mount looks the name up, for example with `stat()` or `ls -l`. *You see:* `write()` succeeds, `fsync()` or `close()` returns
