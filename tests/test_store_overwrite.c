@@ -1,4 +1,5 @@
 /* Actual shard I/O, with syscall failure injection at the final length fence. */
+#include <arpa/inet.h>
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
