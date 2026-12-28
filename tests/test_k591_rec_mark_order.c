@@ -183,6 +183,15 @@ int main(void)
     gi = efs_raft_shard_group(shard) == EFS_RAFT_GROUP_SHARD2;
     (void)prepare(index[gi]++, 9, 9);
     expect(H->rec_mark[shard] == 0, "an entry whose commit fails marks nothing");
+    /* An image installed while the pass is between its scan and the clearing: its intents have no other mark. */
+    order = PLAIN; decoy = 700; shard = 703; pass_found = 99;
+    due(shard);
+    pass_start();
+    open_gate(0); reached(1);
+    host_rec_mark_all(H);
+    open_gate(1);
+    assert(!pthread_join(passer, NULL));
+    expect(pass_found == 0 && H->rec_mark[shard] != 0, "mark-all during a pass: the empty scan does not clear the mark");
     efs_kv_lsm_close(H->kv);
     printf("%s K591 recovery mark order: %d red\n", fails ? "FAIL" : "PASS", fails);
     return !!fails;
