@@ -54,9 +54,8 @@ D="/home/erbmi1/orcd/scratch/efs/gate101/$c/p$part/$run"
 addrs=$(for h in "${srv[@]}"; do "$O" "$h" "ip -4 -o addr show dev $dev | awk '{split(\$4,a,\"/\"); print a[1]; exit}'"; done | paste -sd, -)
 [ "$(tr ',' '\n' <<<"$addrs" | grep -c .)" = 3 ] || { echo "gate.sh: no address on $dev on every server host: $addrs" >&2; exit 2; }
 old=/home/erbmi1/orcd/scratch/efs/156e831bb7bd-$run
-base=$(GIT_AUTHOR_DATE='@0 +0000' GIT_COMMITTER_DATE='@0 +0000' git -C "$repo" -c user.name=gate101 -c user.email=gate101@localhost \
-  commit-tree '156e831bb7bd^{tree}' -m 'gate101: the 1.0.1 tree (156e831bb7bd) without history')
-bash "$coord/send-src.sh" "$base" >/dev/null   # the shared repository refuses 156e831bb7bd with its history
+base=$(git -C "$repo" rev-parse --verify '156e831bb7bd^{tree}'); ref=$(git -C "$repo" rev-parse "$full^{tree}")   # named by tree on the hosts
+bash "$coord/send-src.sh" 156e831bb7bd >/dev/null
 env="export CELL_NEW=$c CELL_SUF=$run CELL_W=$D/cells CELL_RUN=/data1/$slot/$run CELL_MNT=/tmp/efs/mounts/$run CELL_RPC=$D/rpc CELL_OLD_TREE=$old CELL_TRANSPORT=$tr CELL_HOSTS=$(IFS=,; echo "${srv[*]}") CELL_ADDRS=$addrs"
 "$O" "$mnt" "set -e; mkdir -p -m 700 $D $D/rpc; mkdir -p $D/cells $D/rpc/0 $D/rpc/1 $D/rpc/2; cat > $D/cell.py" < "$here/cell.py"
 # the built 1.0.1 tree is checked against the released one, file by file, before any step (run.sh below)
@@ -73,7 +72,7 @@ T=\$HOME/orcd/scratch/efs/$c-$run
   echo "gate101 p$name tests commit $c (\$(date +%H:%M)) host $mnt servers ${srv[*]} ($addrs) $tr, 1.0.1 tree $old"
   mkdir $old && git -C \$HOME/orcd/scratch/efs/efs-src.git archive $base | tar -x -C $old || exit 1
   (cd $old && make -j16 EFS_GIT_ID=156e831bb7bd EFS_GIT_DESCRIBE=156e831bb7bd efsd efs-fuse efs-mgmt > $D/old-build.log 2>&1) || exit 1
-  mkdir -p \$T && git -C \$HOME/orcd/scratch/efs/efs-src.git archive $full Makefile include src deps scripts | tar -x -C \$T \\
+  mkdir -p \$T && git -C \$HOME/orcd/scratch/efs/efs-src.git archive $ref Makefile include src deps scripts | tar -x -C \$T \\
     && bash \$T/scripts/evidence/gate101/gate_hooks.sh tree $old < $D/old-tree.txt || exit 1
   (cd \$T && make -j16 EFS_GIT_ID=$c EFS_GIT_DESCRIBE=$c EFS_GIT_BRANCH=gate101 efsd efs-fuse efs-mgmt > $D/build.log 2>&1) \\
     && sha256sum $old/efsd $old/efs-fuse \$T/efsd \$T/efs-fuse \\

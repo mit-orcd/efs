@@ -1,9 +1,8 @@
-# Sourced on the Mac by p8b.sh and p8c.sh (after common.sh): sends 1.0.1's tree as a commit without parents (the shared
-# repository is shallow and refuses 156e831bb7bd with its history); old101 builds it on the host as $D/old.
-BASE=$(GIT_AUTHOR_DATE='@0 +0000' GIT_COMMITTER_DATE='@0 +0000' git -C "$GATE_ROOT" -c user.name=gate101 -c user.email=gate101@localhost \
-    commit-tree '156e831bb7bd^{tree}' -m 'gate101: the 1.0.1 tree (156e831bb7bd) without history') \
-    && [ "$(git -C "$GATE_ROOT" rev-parse 'v1.0.1-alpha^{tree}')" = "$(git -C "$GATE_ROOT" rev-parse "$BASE^{tree}")" ] \
-    && bash "$GATE_SEND" "$BASE" >/dev/null || gate_fail "the 1.0.1 tree was not sent; nothing was started"
+# Sourced on the Mac by p8b.sh and p8c.sh (after common.sh): sends 1.0.1's tree, named on the host by the tree
+# (send-src.sh); old101 builds it there as $D/old.
+BASE=$(git -C "$GATE_ROOT" rev-parse --verify '156e831bb7bd^{tree}') \
+    && [ "$BASE" = "$(git -C "$GATE_ROOT" rev-parse 'v1.0.1-alpha^{tree}')" ] \
+    && bash "$GATE_SEND" 156e831bb7bd >/dev/null || gate_fail "the 1.0.1 tree was not sent; nothing was started"
 BINS='efsd efs-fuse efs-mgmt efs-bench tests/faults/efsd'
 old101() {   # $1: BASE  $2: BINS
     local src=$HOME/orcd/scratch/efs/efs-src.git

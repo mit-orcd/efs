@@ -29,7 +29,7 @@ body() {
     }
     export EFS_TRANSPORT=tcp   # 1.0.2: a line that claims RDMA sets it itself (pair_load.sh, the p7g rdma lines)
     mkdir -p $MROOT
-    full=$(git -C $src rev-parse "$C^{commit}") || return 1
+    full=$REF
     if [ @BASE@ != none ]; then   # the 1.0.1 tree as it arrived is the released one
         local tree; tree=$(git -C $src rev-parse '@BASE@^{tree}')
         echo "BASE @BASE@ tree $tree, v1.0.1-alpha tree @TAGTREE@"
@@ -78,14 +78,12 @@ body() {
 }
 # the body runs on the host: the line selection goes with it as text
 case ${P7_LINES:-} in *[!a-z0-9\ -]*) gate_fail "P7_LINES: line names only";; esac
-# The base lines (p7a) build 1.0.1 on the host. The shared repository is shallow and refuses 156e831bb7bd with its history
-# ("missing necessary objects"), so its tree is sent as a commit without parents; the same one every time (fixed dates).
+# The base lines (p7a) build 1.0.1 on the host: its tree is sent, and named by the tree (send-src.sh)
 base=none tagtree=none
-if [ $L = a ] || [ $L = f ]; then   # f: pair_load.sh takes 1.0.1 by the same sha
+if [ $L = a ] || [ $L = f ]; then   # f: pair_load.sh takes 1.0.1 by the same name
     tagtree=$(git -C "$GATE_ROOT" rev-parse --verify 'v1.0.1-alpha^{tree}') || gate_fail "no tag v1.0.1-alpha; nothing was started"
-    base=$(GIT_AUTHOR_DATE='@0 +0000' GIT_COMMITTER_DATE='@0 +0000' git -C "$GATE_ROOT" -c user.name=gate101 -c user.email=gate101@localhost \
-        commit-tree '156e831bb7bd^{tree}' -m 'gate101: the 1.0.1 tree (156e831bb7bd) without history') \
-        && bash "$GATE_SEND" $base >/dev/null || gate_fail "send-src of the 1.0.1 tree failed; nothing was started"
+    base=$(git -C "$GATE_ROOT" rev-parse --verify '156e831bb7bd^{tree}') && bash "$GATE_SEND" 156e831bb7bd >/dev/null \
+        || gate_fail "send-src of the 1.0.1 tree failed; nothing was started"
 fi
 eval "$(declare -f body | sed "s/@LINES@/${P7_LINES:-}/g; s/@BASE@/$base/g; s/@TAGTREE@/$tagtree/g")"
 gate_main p7$L $H $A $M "1.0.1 gate part 7$L: cells of the 1.0.1 rows" body "$@"
