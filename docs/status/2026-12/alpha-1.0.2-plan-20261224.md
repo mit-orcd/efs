@@ -103,6 +103,9 @@ are joined.
 | `QUERY_DISK_FORMAT` | 7 | 7 | 8 | asked for at the join |
 | Durability record | `EFSDUR03` | `EFSDUR04` (K490) | `EFSDUR04` after the join | `EFSDUR04` |
 
+Dec 28: `EFS_ERR_NOT_RESIDENT` (D184 step 2, Astra's branch) gets -40; -38 is `EFS_ERR_STORE`'s. The next free error number is
+-41.
+
 ## The gate's source trees (fable, Dec 24)
 
 On Dec 24 the shared ORCD scratch refused new files (`EDQUOT`) while two gate trials of 1.0.1 ran; many unpacked source trees lay there.
