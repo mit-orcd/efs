@@ -18,7 +18,7 @@ build() {
     shift
     "$cc" -std=c11 -O3 -march=x86-64 -Wall -Wextra -Werror \
         -Iinclude -Ideps/blake3 "$@" \
-        src/common/checksum.c src/bench/a11_csum.c deps/blake3/blake3.c \
+        src/common/checksum.c scripts/evidence/a11_csum/a11_csum.c deps/blake3/blake3.c \
         deps/blake3/blake3_dispatch.c deps/blake3/blake3_portable.c \
         deps/blake3/blake3_sse2.c -pthread -o "$out/$isa"
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """G1 visible bytes on a dedicated EFS mount, with a separate reader mount.
 
-Usage: python3 tests/test_a11_frag_io.py WRITER_MOUNT READER_MOUNT
+Usage: python3 scripts/evidence/a11_frag/test_a11_frag_io.py WRITER_MOUNT READER_MOUNT
 The fixture operator must verify both mounts target the same private export.
 """
 import argparse
