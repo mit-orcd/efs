@@ -715,8 +715,9 @@ Historical October 22 legend (retained):
 | K589 | fsync() returns EIO after 0.1 s when a stopping server's refusal of the write permission is not retried; other calls cut the same way return EIO though done | false error with data still in the mount; forced on a mount of 1.0.1; 1.0 by reading; seen once in about 50 restart rounds | OPEN | unstated | [K589](k/K589.md) |
 | K590 | a resent unlink() or rename() can answer EIO although made (four or more servers, or three with one part-stopped) | error for a change that was made; 1.0 and 1.0.1 by reading; not forced on a mount | OPEN | no | [K590](k/K590.md) |
 | K591 | a recovery pass can lose a shard's recovery mark as a PREPARE commits, and a transaction then given up leaves the name EBUSY | server, stranded-transaction recovery; 1.0 by reading; never seen in a running cluster | OPEN | no | [K591](k/K591.md) |
+| K592 | a fragment file with extra bytes after its right content is served by read() and not reported | damage on disk not noticed; read() returns the right bytes; 1.0 and 1.0.1 by reading | OPEN | unstated | [K592](k/K592.md) |
 
-Current counts: 73 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 218 OPEN (591 rows).
+Current counts: 73 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 219 OPEN (592 rows).
 <!-- K-REGISTER:END -->
 
 
