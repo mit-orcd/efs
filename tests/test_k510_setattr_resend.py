@@ -122,7 +122,7 @@ int main(void)
            (unsigned long long)(sent_at[1] - sent_at[0]));
     assert(rc == EFS_OK && sends == 2 && sent_seq[0] == sent_seq[1] && sent_at[1] - sent_at[0] == 8000u);
     deadline = 0;
-    puts("K510 setattr: silent truncate cut at 8 s and resent under its id; end at 30 s with EIO PASS");
+    puts("K510 setattr: silent truncate cut at 8 s and resent under its id; end at 30 s with EBUSY PASS");
     return 0;
 }
 '''

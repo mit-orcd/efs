@@ -4231,6 +4231,7 @@ int efs_client_rpc_setattr(efs_export_id_t export_id, efs_ino_t ino,
              * only, as before. */
             struct efs_wait w __attribute__((cleanup(efs_wait_done)));
             efs_wait_begin(&w);
+            int unknown = 0; /* the last send ended at its deadline with no answer */
             for (int t = 0; t < 8 && !efs_wait_over(&w); t++) {
                 if (t)
                     usleep(2000u << (unsigned)(t < 4 ? t : 4));
@@ -4240,9 +4241,10 @@ int efs_client_rpc_setattr(efs_export_id_t export_id, efs_ino_t ino,
                 /* K510: a silent or held reply is cut at 8 s (the truncate's answer time before this change) and sent
                  * again under the same id. The receive honours only the thread deadline, so the send's deadline is
                  * narrowed to it and restored; a K335 BUSY move (rpc_busy_answered) keeps its later end. */
-                uint64_t outer = efs_client_rpc_deadline_ms(), cut = 0;
+                uint64_t outer = efs_client_rpc_deadline_ms(), cut = 0, send_end = 0;
                 if (mask & EFS_SETATTR_SIZE) {
                     cut = efs_wait_now_ms() + 8000u;
+                    send_end = outer && outer < cut ? outer : cut; /* the deadline this send can end at */
                     if (!outer || outer > cut)
                         efs_client_rpc_set_deadline_ms(cut);
                 }
@@ -4254,14 +4256,20 @@ int efs_client_rpc_setattr(efs_export_id_t export_id, efs_ino_t ino,
                     uint64_t now_dl = efs_client_rpc_deadline_ms();
                     efs_client_rpc_set_deadline_ms(now_dl == cut ? outer : now_dl);
                 }
+                /* K510: a send that ended at its deadline without an answer leaves the outcome unknown, whatever its rc
+                 * (the retry-stop at the deadline gives BUSY; RDMA gives BUSY). A reply to a later copy settles it. */
+                if (rc == EFS_OK)
+                    unknown = 0;
+                else if (cut && efs_wait_now_ms() >= send_end)
+                    unknown = 1;
                 if (rc == EFS_OK && r.status == EFS_INODE_RPC_BUSY)
                     rc = EFS_ERR_BUSY;
                 if (rc != EFS_ERR_NET && rc != EFS_ERR_NO_QUORUM && rc != EFS_ERR_BUSY)
                     break;
             }
-            if ((mask & EFS_SETATTR_SIZE) && (rc == EFS_ERR_NET || rc == EFS_ERR_NO_QUORUM)) {
-                /* K510: no answer to the last copy, so it may still apply; the caller keeps EBUSY, and the log names the
-                 * identity. A member's plain BUSY is a refusal that applied nothing: no line, EBUSY as before. */
+            if (unknown) {
+                /* K510: the last copy got no answer, so it may still apply: EBUSY, and the log names the identity. A fast
+                 * NET keeps its errno, as before; a member's plain BUSY is a refusal that applied nothing: no line. */
                 fprintf(stderr, "inode-rpc: setattr ino=%llu opid=%llu: outcome unknown (rc=%d)\n",
                         (unsigned long long)ino, (unsigned long long)q.id.seq, rc);
                 rc = EFS_ERR_BUSY;
