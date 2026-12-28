@@ -716,7 +716,7 @@ Historical October 22 legend (retained):
 | K590 | a resent unlink() or rename() can answer EIO although made (four or more servers, or three with one part-stopped) | error for a change that was made; 1.0 and 1.0.1 by reading; not forced on a mount | OPEN | no | [K590](k/K590.md) |
 | K591 | a recovery pass can lose a shard's recovery mark as a PREPARE commits, and a transaction then given up leaves the name EBUSY | server, stranded-transaction recovery; 1.0 by reading; never seen in a running cluster | OPEN | no | [K591](k/K591.md) |
 | K592 | a fragment file with extra bytes after its right content is served by read() and not reported | damage on disk not noticed; read() returns the right bytes; 1.0 and 1.0.1 by reading | OPEN | unstated | [K592](k/K592.md) |
-| K593 | a member does not keep its own drive from filling: by source it can then fail to start after a stop, and a change can return EIO where ENOSPC is owed (not run) | resource exhaustion; by source, not run; 1.0.1 (`156e831bb7bd`) | OPEN | no | [K593](k/K593.md) |
+| K593 | a member does not keep its own drive from filling: by source it can then fail to start after a stop; what its calls then return has not been measured | resource exhaustion; by source, not run; 1.0.1 (`156e831bb7bd`) | OPEN | no | [K593](k/K593.md) |
 
 Current counts: 73 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 220 OPEN (593 rows).
 <!-- K-REGISTER:END -->
