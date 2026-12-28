@@ -201,6 +201,8 @@ struct zc_region {
 static struct zc_region g_zc[ZC_MAX_REGIONS];
 static int g_zc_n;
 static pthread_mutex_t g_zc_lock = PTHREAD_MUTEX_INITIALIZER;
+static int g_zc_off[4];     /* a QP destroy failed on the device: copy from then on */
+static int g_zc_refused[4]; /* a refused registration was logged for the device */
 
 int efs_rdma_zc_region_add(void *base, size_t len)
 {
@@ -228,10 +230,22 @@ static void *zc_register(void *arg)
     struct ibv_mr *mr = ibv_reg_mr(dev->pd, r->base, r->len, 0);
     if (mr)
         __atomic_store_n(&r->mr[(uintptr_t)arg % 4], mr, __ATOMIC_RELEASE);
-    else
+    else if (!__atomic_exchange_n(&g_zc_refused[(uintptr_t)arg % 4], 1, __ATOMIC_ACQ_REL))
         efs_telemetry_log(0, "efs: RDMA cannot register a %zu-byte send region on %s (%s); its sends are copied\n",
                           r->len, dev->name, strerror(errno));
     return NULL;
+}
+
+/* K594: a QP that was not destroyed may still read a held source, so no more
+ * held sends on its device. Bytes changed under an open one are refused by the
+ * member before it stores them (put_upload.c: the ticket checksum is computed
+ * before the send), so nothing wrong is stored. */
+static void qp_destroy(struct efs_rdma_conn *rc)
+{
+    int e = ibv_destroy_qp(rc->qp);
+    if (e && !__atomic_exchange_n(&g_zc_off[rc->dev - g_devs], 1, __ATOMIC_ACQ_REL))
+        efs_telemetry_log(0, "efs: RDMA queue pair destroy failed on %s (errno %d, %s); sends are copied from now on\n",
+                          rc->dev->name, e, strerror(e));
 }
 
 /* The device's MR over the region holding [p, p+len); NULL: copy (also while it is being registered). */
@@ -239,6 +253,8 @@ static struct ibv_mr *zc_mr(const struct efs_rdma_dev *dev, const void *p, size_
 {
     int d = (int)(dev - g_devs), n = __atomic_load_n(&g_zc_n, __ATOMIC_ACQUIRE);
     const uint8_t *a = p;
+    if (__atomic_load_n(&g_zc_off[d], __ATOMIC_ACQUIRE))
+        return NULL;
     for (int i = 0; i < n; i++) {
         struct zc_region *r = &g_zc[i];
         if (a < r->base || len > r->len || (size_t)(a - r->base) > r->len - len)
@@ -1319,7 +1335,7 @@ void efs_rdma_conn_destroy(struct efs_rdma_conn *rc)
      * generation makes already-queued completions from the dead QP
      * recognizable as stale (they outlive the QP in the shared CQ). */
     if (rc->qp)
-        ibv_destroy_qp(rc->qp);
+        qp_destroy(rc);
     if (rc->reg_idx >= 0) {
         pthread_mutex_lock(&g_reg_lock);
         if (g_conn_reg[rc->reg_idx] == rc) {

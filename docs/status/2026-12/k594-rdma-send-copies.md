@@ -52,7 +52,7 @@ A connection goes back to the pool only unsent (`write.c:5523`, `5543`, `5568`) 
 
 **Quorum with the third member silent:** the PUT drains for at most min(2000 ms, budget left) (`write.c:5836`-`5838`, K393, unchanged), then drops that connection (`5904`/`5906`) before it returns. The rule adds nothing there; an idle QP destroy measured 226-606 µs on fcstor008.
 
-**Open for the tech lead:** `rdma.c:1322` ignores the return value of `ibv_destroy_qp`, so a nonzero return (not seen) would leave "destroyed" unproven. Unchanged.
+**A destroy that fails** (nonzero `ibv_destroy_qp`, not seen): one log line with the device and errno, and every later send on that device is copied (`qp_destroy` in `rdma.c`, read by `zc_mr`). No retry and no quarantine: bytes that change under a send of the surviving queue pair are refused by the member before it stores them, because the ticket checksum was computed before the send, so nothing wrong is stored.
 
 **Second net:** the server refuses a PUT whose bytes do not match the ticket checksum (`put_upload.c:121`-`122`, before the store at `182`). The checksums are computed from the snapshot before the send (`write.c:7530`, send inside `7544`). The member answers `EFS_PUT_CHUNK_ERROR` (`put_upload.h:35`); the client drops the connection and marks the slot failed. It is a net, not the rule.
 
@@ -60,7 +60,7 @@ A connection goes back to the pool only unsent (`write.c:5523`, `5543`, `5568`) 
 
 - **Every send completes:** `sq_sig_all = 1` and `IBV_SEND_SIGNALED` (`rdma.c:1151`, `1600`). On the usual path the completion is already reaped while the reply is waited for, so the gate polls 0 extra times. No new timer.
 - **Pinned memory:** whole slabs, 32 MiB each, at most 64 per device (`bufpool.c:16`-`17`): 2 GiB; default budgets about 384 MiB. Untouched pages of a slab become resident. Slabs are never freed (`bufpool.c:643`), so a registration cannot outlive its memory.
-- **Registration refused** on a later slab: that slab's sends are copied, one log line; earlier slabs stay zero-copy. `ulimit -l` as a normal user: unlimited on fcstor008 and node9900; fstor007 not read (ssh closed, rc 255).
+- **Registration refused** on a later slab: that slab's sends are copied, one log line per device however many slabs are refused; earlier slabs stay zero-copy. `ulimit -l` as a normal user: unlimited on fcstor008 and node9900; fstor007 not read (ssh closed, rc 255).
 - **Not inside a `write()`:** `ibv_reg_mr` of 32 MiB took 7.0-8.3 ms untouched, 0.6 ms touched (fcstor008, mlx5_2). The first send of a slab starts a detached thread that registers it (`rdma.c:224`, `238`) and is itself copied.
 - **Fork:** `efs-fuse` forks once, before any connection (`efs_fuse/main.c:1380`); fcstor008's kernel copies pinned pages on fork.
 - **Wire:** header and 5-byte frame stay in the slot, the payload is the second scatter entry; the receiver gets identical bytes.
@@ -82,10 +82,14 @@ A connection goes back to the pool only unsent (`write.c:5523`, `5543`, `5568`) 
 
 ## Proof
 
-1. `tests/test_k594_send_copy.py` (ASan+UBSan and TSan; real `rdma.c` and `conn_rdma_frame` over a fake card that reads its scatter entries only at completion). Red before: 65,536 bytes copied per PUT send; no slot for a GET reply; registration on the sending thread. Arms: reply before the CQE with the source then changed and freed (`lifetime`), no reply and the QP destroyed (`abandon`), failed completion (`failed-send`), two segments (copied). With the gate taken out, and with `quiesce` returning at once, `lifetime` and `failed-send` are red.
+1. `tests/test_k594_send_copy.py` (ASan+UBSan and TSan; real `rdma.c` and `conn_rdma_frame` over a fake card that reads its scatter entries only at completion). Red before: 65,536 bytes copied per PUT send; no slot for a GET reply; registration on the sending thread. Further arms: bytes changed under an open send are refused by the member's own check (sliced from `put_upload.c`); a failed destroy makes the next send copy; two refused slabs give one line (both red with the change taken out). Arms: reply before the CQE with the source then changed and freed (`lifetime`), no reply and the QP destroyed (`abandon`), failed completion (`failed-send`), two segments (copied). With the gate taken out, and with `quiesce` returning at once, `lifetime` and `failed-send` are red.
 2. `tests/test_put_reply_deadline.py` (real `put_fragments_parallel_once`): no connection is pooled with a send open, and none is open when the PUT returns. Its stubs stand for the rule: the reply stub for the gate (proven by `lifetime`, `failed-send`), the drop stub for a returned `ibv_destroy_qp` (proven by `abandon`, which asserts destroy ends the QP first). Red with the leftover drop (third member silent) turned into a release, and with the drain's lost-connection drop turned into one.
 3. A real retransmit on a mounted pair needs a failing link, which needs root: NOTRUN; the fake card is the proof.
 4. Mounted over RDMA (write, read back, compare; a member stopped; a writer killed mid-write), Linux build and card units for B: not run yet. A: built and card units passed on fcstor008 at `634ea3b191`.
+
+**The test's name.** `scripts/make_test_summary.sh` runs alone (exclusive phase) any command whose text matches its `EXCLUSIVE` list, `rdma` among them, because such a test uses the card; `test-slow` may hold none (`tests/test_make_test_recipe.py` asserts it). This unit uses a fake card and no RDMA device, so it needs no exclusive slot and is not named for one. A test that opens a device keeps `rdma` in its name.
+
+**Held sends in the mounted cells** are counted without a product counter: `efs-fuse` runs under `gdb` with a breakpoint at the post in `efs_rdma_send_held` and a large ignore count; its hit count must be above 0, or the cell is NOTRUN.
 
 ## Edits next to K595 and K598
 `write.c:5575` is the send call only (K595 owns the TCP wait above it). `handler.c:643-708` is the GET reply only (K598 owns the PUT receive path and `rdma_message.c`, `store.c`).

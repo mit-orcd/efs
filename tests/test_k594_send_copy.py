@@ -28,10 +28,16 @@ def define(name):
 
 held = 'int efs_rdma_send_held(' in rdma
 # The abandoned-send arm models destroy as "the card reads nothing afterwards"; that holds because the QP goes first.
+upload = (root / 'src/server/put_upload.c').read_text()
+a = upload.index('    uint8_t checksum[EFS_SUM_SIZE];')
+b = upload.index('return EFS_ERR_PROTO;', a) + len('return EFS_ERR_PROTO;')
+member = upload[a:b]
 destroy = function(rdma, 'void efs_rdma_conn_destroy(')
-assert destroy.index('ibv_destroy_qp(rc->qp)') < destroy.index('pthread_mutex_lock'), 'destroy no longer ends the QP first'
+assert 'int e = ibv_destroy_qp(rc->qp);' in rdma and destroy.index('qp_destroy(rc)') < destroy.index('pthread_mutex_lock'), 'destroy no longer ends the QP first'
 code = r'''
 #include "efs/protocol.h"
+#include "efs/checksum.h"
+#include "efs/put_upload.h"
 #include "efs/network.h"
 #include "efs/rdma.h"
 #include "efs/rdma_message.h"
@@ -57,10 +63,11 @@ struct efs_rdma_dev { char name[8]; struct ibv_pd *pd; };
 static struct efs_rdma_dev g_devs[4];
 
 static pthread_t sender;
-static int reg_in_sender;
+static int reg_in_sender, reg_refuse, reg_refused;
 static struct ibv_mr *ibv_reg_mr(struct ibv_pd *pd, void *a, size_t n, int f)
 { if (pthread_equal(pthread_self(), sender)) reg_in_sender = 1;
-  (void)pd; (void)f; struct ibv_mr *m = calloc(1, sizeof *m); m->lkey = 1; m->addr = a; m->len = n; return m; }
+  (void)pd; (void)f; if (__atomic_load_n(&reg_refuse, __ATOMIC_RELAXED)) { __atomic_add_fetch(&reg_refused, 1, __ATOMIC_RELEASE); return NULL; }
+  struct ibv_mr *m = calloc(1, sizeof *m); m->lkey = 1; m->addr = a; m->len = n; return m; }
 static const char *ibv_wc_status_str(int s) { (void)s; return "fake"; }
 
 #define SRC_BYTES 65536u
@@ -114,13 +121,16 @@ static void nic_drain(void)               /* let every posted WR finish */
     nic_start();
     while (__atomic_load_n(&done, __ATOMIC_ACQUIRE) != __atomic_load_n(&posted, __ATOMIC_ACQUIRE)) usleep(50);
 }
-static void ibv_destroy_qp(struct ibv_qp *q) { (void)q; __atomic_store_n(&qp_dead, 1, __ATOMIC_RELEASE); }
+static int qp_fail;
+static int ibv_destroy_qp(struct ibv_qp *q)
+{ (void)q; if (qp_fail) return EBUSY; __atomic_store_n(&qp_dead, 1, __ATOMIC_RELEASE); return 0; }
 
 #define EFS_RDMA_NSEND EFS_WRITE_PIPELINE
 ''' + define('EFS_RDMA_SEND_WAIT_US') + '\n' + define('SEND_WRID_POOL') + '\n#define EFS_RDMA_PEND_RING 128\n' + \
     function(rdma, 'struct efs_rdma_conn {') + ';\n' + r'''
 #define OWNER_ADD(f, n) ((f) += (uint64_t)(n))
-#define efs_telemetry_log(...) ((void)0)
+static int logged;
+#define efs_telemetry_log(...) (__atomic_add_fetch(&logged, 1, __ATOMIC_RELAXED))
 int efs_net_remaining_ms(int cap) { return cap; }
 static int64_t now_us(void) { static int64_t t; return ++t; }
 static void rdma_memcheck_send(const void *b, uint32_t n) { (void)b; (void)n; }
@@ -138,6 +148,12 @@ int efs_rdma_message_wait(struct efs_rdma_conn *c, int ms) { (void)c; (void)ms; 
 void *efs_rdma_message_frame(struct efs_rdma_conn *c, uint32_t *n) { (void)c; *n = 6; return reply_frame; }
 void efs_rdma_message_release(struct efs_rdma_conn *c) { (void)c; }
 ''' + function(proto, 'static int conn_rdma_frame(') + r'''
+
+static int member_check(const uint8_t *body, struct efs_put_ticket ticket, uint32_t fi)
+{
+''' + member.replace('body+EFS_PUT_UPLOAD_HEADER_LEN', 'body') + r'''
+    return EFS_OK;
+}
 
 static struct efs_rdma_conn rc;
 static struct ibv_qp qp; static struct ibv_cq cq; static struct ibv_pd pd;
@@ -203,6 +219,34 @@ int main(int argc, char **argv)
         ibv_destroy_qp(&qp);
         memset(slab, 0xee, SRC_BYTES); free(slab);
         nic_drain();
+    } else if (!strcmp(argv[1], "changed")) {
+        /* Bytes changed under an open send: the member's checksum check refuses them. */
+        struct efs_put_ticket ticket = {0}; ticket.fragment_len = SRC_BYTES;
+        efs_sum(orig, SRC_BYTES, ticket.checksums[0]);
+        assert(!put_send(slab) && referenced == SRC_BYTES);
+        memset(slab, 0xee, SRC_BYTES);
+        nic_drain();
+        assert(member_check(orig, ticket, 0) == EFS_OK);
+        assert(member_check(wire + wire_n - SRC_BYTES, ticket, 0) == EFS_ERR_PROTO);
+    } else if (!strcmp(argv[1], "destroy-fails")) {
+        qp_fail = 1;
+        qp_destroy(&rc);
+        assert(!put_send(slab));
+        if (referenced) { fprintf(stderr, "destroy failed, yet the next send still reads the source\n"); return 1; }
+        assert(__atomic_load_n(&logged, __ATOMIC_ACQUIRE) == 1);
+        qp_destroy(&rc);
+        assert(__atomic_load_n(&logged, __ATOMIC_ACQUIRE) == 1);
+    } else if (!strcmp(argv[1], "refused")) {
+        static uint8_t two[2][SRC_BYTES];
+        __atomic_store_n(&reg_refuse, 1, __ATOMIC_RELAXED);
+        for (int i = 0; i < 2; i++) {
+            assert(!efs_rdma_zc_region_add(two[i], SRC_BYTES));
+            assert(!zc_mr(rc.dev, two[i], 1));
+            while (__atomic_load_n(&reg_refused, __ATOMIC_ACQUIRE) <= i) usleep(50);
+        }
+        usleep(20000); /* the second thread's line, if any, follows its refusal */
+        int lines = __atomic_load_n(&logged, __ATOMIC_ACQUIRE);
+        if (lines != 1) { fprintf(stderr, "registration refused for two slabs: %d log lines, want 1\n", lines); return 1; }
     } else if (!strcmp(argv[1], "segmented")) { /* more than one segment: the copying send */
         nic_start();
         assert(!efs_rdma_send_held(&rc, 7, NULL, 0, slab, 2 * SRC_BYTES));
@@ -227,8 +271,12 @@ with tempfile.TemporaryDirectory(prefix='efs-k594-') as d:
         exe = str(p.with_suffix('')) + '-' + san[0]
         subprocess.run(['cc', '-std=gnu11', '-g', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
                         '-fsanitize=' + san, '-I' + str(root / 'include'), str(p), str(root / 'src/wire/wire.c'),
-                        str(root / 'src/common/rdma_message.c'), '-pthread', '-o', exe], check=True)
-        failed += [san + ':' + m for m in ('put-copies', 'get-copies', 'lifetime', 'abandon', 'segmented', 'failed-send')
+                        str(root / 'src/common/rdma_message.c'), *[str(root / f) for f in (
+                            'src/common/checksum.c', 'deps/blake3/blake3.c', 'deps/blake3/blake3_dispatch.c',
+                            'deps/blake3/blake3_portable.c')], '-I' + str(root / 'deps/blake3'), '-DBLAKE3_NO_SSE2',
+                        '-DBLAKE3_NO_SSE41', '-DBLAKE3_NO_AVX2', '-DBLAKE3_NO_AVX512', '-DBLAKE3_USE_NEON=0',
+                        '-pthread', '-o', exe], check=True)
+        failed += [san + ':' + m for m in ('put-copies', 'get-copies', 'lifetime', 'abandon', 'segmented', 'failed-send', 'changed', 'destroy-fails', 'refused')
                    if subprocess.run([exe, m], timeout=20).returncode]
 if failed:
     sys.exit('K594 FAIL: ' + ', '.join(failed))
