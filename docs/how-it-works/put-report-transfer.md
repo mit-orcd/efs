@@ -25,9 +25,6 @@ For source detail, read `dcache_put_now_budgeted`, `putid_drop_snapshot`,
 [src/client/put_ticket_owner.c](../../src/client/put_ticket_owner.c).
 The [PUT lifecycle](put-lifecycle.md) covers fragment deadlines and the PUT window;
 the [write map](write-path-map.md) is the deeper concern index. The standalone
-`publication_writeback.c`/`publication_ack_owner.c` interfaces model epoch-owned
-writer publication but are not called by this active REPORT path. Their tests
-must not be cited as proof of this transfer.
 
 ## Checks and scope
 

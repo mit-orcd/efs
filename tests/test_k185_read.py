@@ -63,7 +63,9 @@ static struct { uint64_t size, epoch; uint8_t gen[4]; } srv, cli;
 static struct { int have, view; uint8_t gen; uint64_t fence; } map[4];
 static int size_fresh; /* the size stamp (K187) */
 static int fresh, fenced, refreshed, pulls, pull_rc, refresh_rc, refresh_epoch_lag, unpub, hit_d, hit_r, rows_local;
-static __thread efs_ino_t t_seq_ino;static __thread uint64_t t_seq_next;static __thread int t_seq_run;
+static int seq_note(efs_ino_t i,uint64_t o,size_t n){(void)i;(void)o;return n>=131072u;} /* K401: its own unit */
+static __thread uint64_t t_seq_step, t_seq_next;
+static __thread uint32_t t_seq_len;
 static uint32_t data_chunk_size(void){return CS;}
 int efs_client_rpc_past_deadline(void){return 0;}
 void efs_client_lock_dir(efs_ino_t i){(void)i;}

@@ -145,6 +145,13 @@ headroom; refusing startup`), for example a small tmpfs.
   always bypasses the kernel page cache. `O_DIRECT` alone does not make a
   write durable; the explicit barriers remain (W71 power loss deferred).
 
+## A store's drive is for EFS alone
+
+Give each store a file system that nothing else writes to. A member makes data durable with `syncfs()`, which also
+writes back what other programs have in that file system: with one busy buffered writer on each member's drive, new
+files fell from 1,477 to 21 per second and one `fsync()` in a hundred took 36 s or more. No call failed
+([K571](../status/k/K571.md)).
+
 ## Striped XFS stores
 
 Recommendation with a known issue ([K350](../status/k/K350.md)), not a requirement.
