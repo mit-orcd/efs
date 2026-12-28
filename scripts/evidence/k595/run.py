@@ -2,6 +2,7 @@
 """K595 on a mount over TCP: three members and a mount on one host (tests/k33_daemons.py).
 
 usage: run.py counts | stopped        (EFS_STORE_ROOT, TMPDIR and EFS_EVIDENCE_PORTS set by the caller)
+TCP unless EFS_TRANSPORT=rdma, with EFS_RDMA_DEV and EFS_TEST_HOST (that card's IPv4 address).
 counts   one writer, eight writers with 1 MiB blocks, many small files; a new mount each, so a test build of
          count.py prints its totals per load.
 stopped  eight writers while member 3 is stopped (SIGSTOP) for 5 s and goes on; then every file is read back and
@@ -56,6 +57,7 @@ def small(mount):
 
 
 def report(m, load):
+    print(f'REC {load}: mount says:', [x[25:120] for x in m.text().splitlines() if 'rdma' in x.lower()][:2])
     lines = [x for x in m.text().splitlines() if 'K595' in x]
     waits = [x for x in lines if 'K595 wait' in x]
     print(f'REC {load}: {lines[-1][lines[-1].index("K595"):] if lines else "no K595 lines"}; wait lines={len(waits)}')
@@ -70,7 +72,9 @@ def report(m, load):
 def main():
     what = sys.argv[1]
     env = {n: v for n, v in os.environ.items() if not n.startswith('EFS_FAULT_')}
-    env['EFS_TRANSPORT'] = 'tcp'
+    env.setdefault('EFS_TRANSPORT', 'tcp')
+    k.HOST = os.environ.get('EFS_TEST_HOST', k.HOST)
+    print(f"REC transport {env['EFS_TRANSPORT']} on {k.HOST}", flush=True)
     work = Path(tempfile.mkdtemp(prefix='k595-', dir=os.environ.get('TMPDIR')))
     c = k.Cluster(work, 'k595', (1, 2, 3), env)
     try:
