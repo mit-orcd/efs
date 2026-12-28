@@ -834,7 +834,7 @@ try:
             base=Path('/proc')/str(proc.pid)
             command=(base/'cmdline').read_bytes().split(b'\0')
             values=dict(item.split(b'=',1) for item in (base/'environ').read_bytes().split(b'\0') if b'=' in item)
-            for key,value in ((b'EFS_TRANSPORT',b'tcp'),):
+            for key,value in ((b'EFS_TRANSPORT',a.transport.encode()),):
                 assert values.get(key)==value,(proc.pid,key,values.get(key))
             if proc in servers:
                 assert not any(k in values for k in (b'EFS_EXPIRY',b'EFS_COMMANDS',b'EFS_COMMANDS_SERVER'))
