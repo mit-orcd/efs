@@ -9640,6 +9640,8 @@ static void test_k121_design_standing_stage(void)
     p.publication_id = p.put_id;
     p.put_fragment_len = EFS_MIN_CHUNK_SIZE / 2;
     p.put_member_mask = 7;
+    for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
+        p.ch.nodes[i] = (efs_node_id_t)(i + 1);
     CHECK(efs_session_create(l.f.kv, sender.client_uuid, 1) == EFS_OK &&
               efs_session_register(l.f.kv, sender.client_uuid, 1, lsh) == EFS_OK &&
               efs_session_establish(l.f.kv, 1, sender.client_uuid, 1) == EFS_OK, "session on the lane's shard");
