@@ -749,7 +749,7 @@ Historical October 22 legend (retained):
 | K623 | a pending read's index is moved forward by every later commit, so the read waits for writes that arrived after it | performance, server Raft; read in source, no cost measured | OPEN | no | [K623](k/K623.md) |
 | K624 | a pread() of 4 KiB at a random place fetches the whole 128 KiB chunk: about 31 bytes from the members for each byte returned | client read path, performance; counted on a mount, one run per build | OPEN | no | [K624](k/K624.md) |
 | K625 | on a full store an append is refused at close() and its bytes come later; meanwhile another mount sees the new size without the bytes | client, full store, what another mount reads; seen once | OPEN | no | [K625](k/K625.md) |
-| K626 | unlink() of a last link on the transaction path can delete the row under a descriptor another client opens meanwhile | metadata, unlink beside open(); by reading only | OPEN | no | [K626](k/K626.md) |
+| K626 | unlink() of a last link on the transaction path can delete the row under a descriptor another client opens meanwhile | metadata, unlink beside open(); shown on a mount with a test hook, and without a hold for files moved across groups | OPEN | no | [K626](k/K626.md) |
 
 Current counts: 73 FIXED / 253 VERIFIED / 18 VERIFY / 20 CLOSED / 9 DECIDED / 253 OPEN (626 rows).
 <!-- K-REGISTER:END -->
