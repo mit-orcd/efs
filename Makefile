@@ -649,6 +649,7 @@ test-wb-runtime:
 	python3 tests/test_client_metadata_authority.py
 	python3 tests/test_report_session_apply.py
 	python3 tests/test_report_activation.py
+	python3 tests/test_k547_lane.py
 	python3 tests/test_report_log_coverage.py
 	python3 tests/test_propose_hold_ownership.py
 	python3 tests/test_host_durable_dispatch.py
@@ -907,6 +908,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k159_lookup_pin.py
 	python3 tests/test_k159_lookup_retry.py
 	python3 tests/test_fuse_lease_retention.py
+	python3 tests/test_k547_no_grant0_bytes.py
 	python3 tests/test_k21_retry_fairness.py
 	python3 tests/test_inode_lock_stripes.py
 	python3 tests/test_create_admission_wait.py

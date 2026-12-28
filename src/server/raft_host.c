@@ -2667,22 +2667,17 @@ static int apply_activate_lane_cmd(struct efs_raft_host *h, const uint8_t *cmd,
     efs_ino_t ino;
     int rc;
 
-    uint32_t base = clen;
     struct efs_opid session;
-    /* Only the epoch-checked form exists (D25 ACTIVATE floor); the older
-     * unchecked [ino][lane] and [ino][mask] forms are refused. */
-    int fenced = clen == HOST_ACTIVATE_AT_LEN + EFS_REPORT_SESSION_LEN;
-    if (fenced) base -= EFS_REPORT_SESSION_LEN;
-    if (base != HOST_ACTIVATE_AT_LEN)
+    /* Only [ino][mask][content_epoch][session] exists. K547: without a sender there is nothing to check, and a
+     * lane activated that way takes a publication in the other group; every proposer appends its session. */
+    if (clen != HOST_ACTIVATE_AT_LEN + EFS_REPORT_SESSION_LEN)
         return EFS_ERR_PROTO;
     ino = rd64be(cmd + 1);
-    if (fenced) {
-        if (!efs_report_session_unpack(&session, cmd + base)) return EFS_ERR_INVAL;
-        uint32_t shard = efs_kv_inode_shard(ino);
-        if (efs_raft_shard_group(shard) != group) return EFS_ERR_INVAL;
-        rc = efs_session_accept(h->kv, shard, session.client_uuid, session.session_epoch);
-        if (rc != EFS_OK) return rc;
-    }
+    if (!efs_report_session_unpack(&session, cmd + HOST_ACTIVATE_AT_LEN)) return EFS_ERR_INVAL;
+    uint32_t shard = efs_kv_inode_shard(ino);
+    if (efs_raft_shard_group(shard) != group) return EFS_ERR_INVAL;
+    rc = efs_session_accept(h->kv, shard, session.client_uuid, session.session_epoch);
+    if (rc != EFS_OK) return rc;
     rc = efs_meta_apply_activate_lanes_at(h->kv, ino, rd64be(cmd + 9),
                                           rd64be(cmd + 17));
     /* W45: efs_meta_apply_activate_lanes already answers OK for the two
