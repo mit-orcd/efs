@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 160 diagnostic keys in 401 (key, function) rows, 37 error codes; 498 `fprintf(stderr` calls carry no key and are not listed.
+Found: 160 diagnostic keys in 403 (key, function) rows, 37 error codes; 500 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -141,6 +141,7 @@ Found: 160 diagnostic keys in 401 (key, function) rows, 37 error codes; 498 `fpr
 | `host-fault` | `src/server/raft_host.c` | `server_fault_hold_prepare` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `set_inode_rc` | `server/raft_host` |
 | `host-fault` | `src/server/status_batch.h` | `host_status_batch_serve` | `server/status_batch` |
+| `inode-rpc` | `src/client/inode_rpc.c` | `efs_client_rpc_setattr` | `client/inode_rpc` |
 | `inode-rpc` | `src/client/inode_rpc.c` | `rpc_note_slow_ok` | `client/inode_rpc` |
 | `inode-rpc` | `src/client/inode_rpc.c` | `rpc_resolve_identified` | `client/inode_rpc` |
 | `inode-rpc` | `src/client/inode_rpc.c` | `rpc_send_recv_dual_once` | `client/inode_rpc` |
@@ -247,6 +248,7 @@ Found: 160 diagnostic keys in 401 (key, function) rows, 37 error codes; 498 `fpr
 | `raft-change` | `src/mgmt/efs_mgmt.c` | `cmd_raft_change` | `mgmt/efs_mgmt` |
 | `raft-dir` | `src/mgmt/efs_mgmt.c` | `cmd_raft_dir` | `mgmt/efs_mgmt` |
 | `raft-hold` | `src/mgmt/efs_mgmt.c` | `cmd_raft_hold` | `mgmt/efs_mgmt` |
+| `raft-host` | `src/meta/meta_apply/append.c` | `truncate_lazy_inner` | `meta/meta_apply.append` |
 | `raft-host` | `src/server/efsd.c` | `main` | `server/efsd` |
 | `raft-host` | `src/server/raft_host.c` | `apply_activate_lane_cmd` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `apply_bootstrap_lane_cmd` | `server/raft_host` |
