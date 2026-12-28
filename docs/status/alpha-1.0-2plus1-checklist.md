@@ -244,7 +244,7 @@ Historical October 22 legend (retained):
 | K118 | Local fragment rebuild skipped the degraded-mark check and retire mark | server / rebuild onto the rebuilding node (rest of K61) | VERIFIED | no | [K118](k/K118.md) |
 | K119 | A failed snapshot import blocks the member until a leader sends an image | server / Raft snapshot import, failed state | VERIFIED | no | [K119](k/K119.md) |
 | K120 | A blocking FLOCK that is sent again queues a second waiter | client, metadata / file locks under retry | VERIFIED | no | [K120](k/K120.md) |
-| K121 | A mutation the caller gave up on can still be applied later | client, metadata / late execution after a failed retry | VERIFIED | yes | [K121](k/K121.md) |
+| K121 | A mutation the caller gave up on can still be applied later | client, metadata / late execution after a failed retry | OPEN | yes | [K121](k/K121.md) |
 | K122 | A late REPORT copy can publish a superseded object over a newer one | client, metadata / publication under retry | VERIFY | no | [K122](k/K122.md) |
 | K123 | TSan lane: packer moves none of the refused files after a member returns | test lane / packer after a member returns (TSan only) | VERIFIED | no | [K123](k/K123.md) |
 | K124 | TSan: unsynchronized retire counters (finisher against recovery thread) | data race on statistics counters (TSan lane) | VERIFIED | no | [K124](k/K124.md) |
@@ -749,7 +749,7 @@ Historical October 22 legend (retained):
 | K623 | a pending read's index is moved forward by every later commit, so the read waits for writes that arrived after it | performance, server Raft; read in source, no cost measured | OPEN | no | [K623](k/K623.md) |
 | K624 | a pread() of 4 KiB at a random place fetches the whole 128 KiB chunk: about 31 bytes from the members for each byte returned | client read path, performance; counted on a mount, one run per build | OPEN | no | [K624](k/K624.md) |
 
-Current counts: 73 FIXED / 254 VERIFIED / 18 VERIFY / 20 CLOSED / 9 DECIDED / 250 OPEN (624 rows).
+Current counts: 73 FIXED / 253 VERIFIED / 18 VERIFY / 20 CLOSED / 9 DECIDED / 251 OPEN (624 rows).
 <!-- K-REGISTER:END -->
 
 
