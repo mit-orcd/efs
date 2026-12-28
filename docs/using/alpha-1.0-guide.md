@@ -1,21 +1,24 @@
-# Alpha 1.0 — install, configure and operate
+# Alpha 1.0.1 — install, configure and operate
 
 This guide covers installing and operating EFS: a Linux filesystem with 2+1
 erasure coding on 3 to 16 storage servers. For a first local demo, use the
 [quick start](quickstart.md).
 
-**Alpha 1.0** was released on Dec 21, 2026. Use disposable data
-on a trusted network and read the [limitations](../release-notes/alpha-1.0.md).
+**Alpha 1.0.1** was released on Dec 28, 2026. Use disposable data on a trusted
+network and read the limitations of [1.0.1](../release-notes/alpha-1.0.1.md) and
+[1.0](../release-notes/alpha-1.0.md). The file keeps its 1.0 name.
 
 [Supported surface](alpha-1.0-surface.md) · [POSIX subset](alpha-1.0-posix.md) ·
-[Release notes](../release-notes/alpha-1.0.md) ·
+[Release notes 1.0.1](../release-notes/alpha-1.0.1.md) ·
+[1.0](../release-notes/alpha-1.0.md) ·
 [Operations reference](../operations/operations.md) ·
 [`.efs` commands](efs-commands.md)
 
 ## Supported topology
 
-- **Nodes:** at least 3, at most 16 storage nodes (`EFS_MAX_NODES`). Alpha 1.0 is
-  qualified at 3, 6 and 9 members ([D48](../status/decisions.md), [D60](../status/decisions.md) question 1);
+- **Nodes:** at least 3, at most 16 storage nodes (`EFS_MAX_NODES`). Alpha 1.0 was
+  qualified at 3, 6 and 9 members ([D48](../status/decisions.md), [D60](../status/decisions.md) question 1;
+  the 1.0.1 release suites ran with three, [D210](../status/decisions.md));
   a qualification run may place them on one host with private ports. A production
   cluster still wants one member per host: several daemons on one host are not
   independent failure domains.

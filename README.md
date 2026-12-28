@@ -5,16 +5,27 @@ servers into one filesystem that applications access through a FUSE mount.
 Data is spread across the servers, with two data fragments and one parity
 fragment per chunk (2+1 erasure coding).
 
-**Alpha 1.0: use disposable data on a trusted network.** It supports
-3 to 16 servers over TCP or RDMA. Larger clusters add capacity, not protection
-against two simultaneous node losses. Power-loss durability is not yet
-qualified, and daemon ports have no authentication.
+**Alpha 1.0.1 (tag `v1.0.1-alpha`) is the current release. Use disposable data
+on a trusted network.** Power loss and host failure were not tested. Its release
+tests did not pass as a whole: see [Tested](#tested).
 
-You can add servers online. Small files are packed automatically in the
-background, and directory-local `.efs` commands provide listings, search and
-statistics. Removing servers and redistributing existing data are not
-supported in this alpha. See the [limitations](docs/release-notes/alpha-1.0.md)
-before choosing a workload.
+Where to start:
+
+- **Trying EFS:** the [quick start](docs/using/quickstart.md) runs three servers
+  and one mount on one Linux machine.
+- **Upgrading from 1.0:** your stores stay; all servers and mounts change
+  together, with no rolling upgrade and no supported way back. Tested over TCP,
+  not over RDMA. Follow the [upgrade steps](docs/operations/operations.md#upgrade-steps)
+  and the [release notes](docs/release-notes/alpha-1.0.1.md#upgrading-from-10).
+- **Choosing a workload:** read the known limits of
+  [1.0.1](docs/release-notes/alpha-1.0.1.md#known-limits) and of
+  [1.0](docs/release-notes/alpha-1.0.md#limitations) first.
+
+As in [1.0](docs/release-notes/alpha-1.0.md): 3 to 16 servers over TCP or RDMA;
+more servers do not protect against the loss of two; the daemon ports have no
+authentication. Servers can be added online but not removed. Small files are
+packed in the background, and the `.efs` directory commands give listings,
+search and statistics.
 
 ## Build and start
 
@@ -47,11 +58,21 @@ local demo, mount it, write a file and stop it safely.
 The portal is maintained separately and is not included in this repository.
 This is an illustrative screenshot, not a live health report or benchmark.
 
-## Tested checkpoint
+## Tested
 
-[Historical checkpoint results](docs/status/v020-amd-release.md) record what
-passed on that build; they do not qualify current devel. Development continues
-on `devel`. Contributor checks and measurement methods are in
-[Testing](docs/how-it-works/testing.md).
+The 1.0.1 release tests ran on commit `e94194048dd9` on December 27 and 28, 2026;
+the tag differs from it in documents only. Every part ran, but the run did not
+pass as a whole. In part 4 one `close()` returned `EIO`. In part 7c, a server
+restarted while all are at their connection limit, five `open()` calls with
+`O_TRUNC` returned `EBUSY` where four failed calls are allowed. Both are released
+as known limits. A third part failed a check of its own; that group passed when
+run again. Not tested: power loss, host failure and the upgrade over RDMA; the
+suites with six and nine servers were left out.
+[What was tested](docs/release-notes/alpha-1.0.1.md#what-was-tested).
+
+History: the [1.0 release notes](docs/release-notes/alpha-1.0.md) and the
+[v0.2.0 checkpoint](docs/status/v020-amd-release.md); neither is a result for
+1.0.1. Development continues on `devel`. Contributor checks and measurement
+methods are in [Testing](docs/how-it-works/testing.md).
 
 MIT. See [LICENSE](LICENSE).

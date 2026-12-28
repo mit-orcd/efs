@@ -14,7 +14,7 @@ EFS alpha 1.0.1 is an early release; use disposable data and read the limitation
 | Understand how data is distributed | [Illustrated tour](illustrated/index.html) — open in a browser |
 | Search files and inspect directory statistics | [`.efs` commands](using/efs-commands.md) |
 | Look up settings, quotas or management commands | [Configuration reference](using/power-user.md), [operations reference](operations/operations.md) |
-| Check filesystem support and limits | [POSIX subset](using/alpha-1.0-posix.md), [supported commands](using/alpha-1.0-surface.md), [release limitations](release-notes/alpha-1.0.md) |
+| Check filesystem support and limits | [POSIX subset](using/alpha-1.0-posix.md), [supported commands](using/alpha-1.0-surface.md), release limitations of [1.0.1](release-notes/alpha-1.0.1.md) and [1.0](release-notes/alpha-1.0.md) |
 
 `efsd` runs on storage servers, `efs-fuse` mounts the filesystem, and
 `efs-mgmt` reports status and administers the cluster. `efs-bench` is a

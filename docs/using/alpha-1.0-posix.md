@@ -1,11 +1,13 @@
-# Alpha 1.0 — POSIX subset
+# Alpha 1.0.1 — POSIX subset
 
 EFS provides a Linux FUSE mount. This page lists its filesystem operations,
 known deviations and the tests used to check them. A supported operation is
 not a claim that every failure or concurrency case is qualified.
 
-Alpha 1.0 was released on Dec 21, 2026. Read the
-[release limitations](../release-notes/alpha-1.0.md) before using it.
+Alpha 1.0.1 was released on Dec 28, 2026. Read the release limitations of
+[1.0.1](../release-notes/alpha-1.0.1.md) and [1.0](../release-notes/alpha-1.0.md)
+before using it. The tables below were audited for 1.0; dated results are of the
+builds they name, and the 1.0.1 notes add limits found since.
 
 [Alpha guide](alpha-1.0-guide.md) · [Supported surface](alpha-1.0-surface.md) ·
 [Testing](../how-it-works/testing.md)

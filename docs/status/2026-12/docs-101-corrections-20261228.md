@@ -58,3 +58,30 @@ The 256M failure is one run of the release build. The [K578 page](k578-efs-bench
 - `~/orcd/scratch/efs/816bcbc2-docs101/`: source, build, `run.log` (first run), `run2.log` (second), `neg.log`.
 - Stores: `/data1/01/816bcbc2-docs101/efs-demo.qS17LS`, `/data1/01/816bcbc2-docs101/efs-demo.p9C2ZK`.
 - `/tmp/efs/mounts/816bcbc2-docs101/`: mount directories and mount logs. No daemon or mount left; hold released.
+
+## Second change: the README opening, 1.0.1 as the reference
+
+Ordered after fable reported the user's "Yes, rewrite". No file renamed; release notes untouched; no run (no command block
+added). Line numbers are of [alpha 1.0.1 notes](../../release-notes/alpha-1.0.1.md) unless marked 1.0
+([alpha 1.0 notes](../../release-notes/alpha-1.0.md)).
+
+| Sentence in `README.md` | Line in the notes |
+|---|---|
+| Alpha 1.0.1, tag `v1.0.1-alpha`; disposable data on a trusted network | 3 |
+| Power loss and host failure were not tested | 90 |
+| The release tests did not pass as a whole | 441-442 (also D224) |
+| Upgrading: stores stay; all change together, no rolling upgrade | 11 |
+| ... no supported way back | 88 |
+| ... tested over TCP, not over RDMA | 23-24 |
+| Known limits of 1.0.1 and of 1.0 | 245; 1.0: 35 |
+| As in 1.0: 3 to 16 servers over TCP or RDMA; small files packed; `.efs` commands | 1.0: 16-18 |
+| ... no protection against the loss of two | 1.0: 41 (L1) |
+| ... daemon ports have no authentication | 1.0: 85 (L22) |
+| ... servers added online, not removed | 1.0: 45 (L5) |
+| Tested: commit `e94194048dd9`, December 27 and 28; the tag differs in documents only | 441; 4-5 |
+| Every part ran; part 4 `close()` `EIO`; part 7c five `O_TRUNC` opens `EBUSY`, four allowed; released as known limits | 441-446 |
+| A third part failed a check of its own; its group passed on a second run | 447-448 |
+| Not tested: power loss, host failure, upgrade over RDMA; six and nine servers left out | 467-468 |
+
+The sentences marked 1.0 are not in the 1.0.1 notes, which take 1.0's scope over ("as with alpha 1.0", line 3-4). The two
+links to `quick start` and the upgrade steps say what those pages hold, not a claim about the release.
