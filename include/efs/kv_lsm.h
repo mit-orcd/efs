@@ -94,6 +94,17 @@ int efs_kv_lsm_flush(struct efs_kv *kv);
  * rows, and its export waits until they are durable. The raft pump uses this. */
 int efs_kv_lsm_flush_nowait(struct efs_kv *kv);
 int efs_kv_lsm_compact(struct efs_kv *kv);
+
+/* K549: two level 1 segments (their numbers) that both hold keys in lo..hi, so reads there can miss rows. nth counts
+ * the pairs from 0; EFS_ERR_NOT_FOUND past the last. The server halts the groups of the shards in that range. */
+struct efs_kv_lsm_overlap {
+    uint64_t a, b;
+    uint8_t lo[EFS_KV_KEY_MAX], hi[EFS_KV_KEY_MAX];
+    uint32_t lo_len, hi_len;
+};
+int efs_kv_lsm_overlap(struct efs_kv *kv, uint32_t nth, struct efs_kv_lsm_overlap *out);
+/* 1 if the store holds any such pair: the server reads it at attach. */
+int efs_kv_lsm_damaged(struct efs_kv *kv);
 int efs_kv_lsm_seg_count(struct efs_kv *kv, uint32_t *l0, uint32_t *l1);
 /* Shape snapshot for the pump's `kv-obs` line (the W23 stalled-compactor
  * test samples it). mt_bytes grows past memtable_max while L0 stays hot

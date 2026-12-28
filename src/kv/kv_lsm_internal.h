@@ -603,6 +603,7 @@ int kv_manifest_publish(struct kv_lsm *l, int drop_mu);
 /* The flush put `neu` in L0: every view holding the frozen memtable takes these segments instead (lock held). */
 void kv_views_publish(struct kv_lsm *l, const struct seg_slot *neu, uint32_t nneu);
 int kv_l1_cmp(const void *a, const void *b);
+int kv_l1_pair(const struct kv_lsm *l, uint32_t nth, uint32_t *a, uint32_t *b);
 /* Caller holds l->mu. Grows l->l1 so n_l1 may exceed KV_LSM_MAX_SEGS. */
 int kv_l1_reserve(struct kv_lsm *l, uint32_t need);
 int kv_l0_reserve(struct kv_lsm *l, uint32_t need);

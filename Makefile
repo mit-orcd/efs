@@ -2291,13 +2291,16 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memo
 tests/test_k543_lastkey_fault: tests/test_k543_lastkey_fault.c $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -rdynamic -Wl,--wrap=pread -Wl,--wrap=malloc -Wl,--wrap=fsync -o $@ $< $(LIB) $(LDFLAGS)
 
+tests/test_k549_pair_merge: tests/test_k549_pair_merge.c $(LIB) src/kv/kv_lsm_internal.h
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
+
 tests/test_k543_overlap_line: tests/test_k543_overlap_line.c $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -rdynamic -Wl,--wrap=rename -Wl,--wrap=pread -Wl,--wrap=malloc -o $@ $< $(LIB) $(LDFLAGS)
 
 # make test-slow: the test-long cells that take 95 s or more at eight copies at once, split off so test-long keeps its
 # 1,750 s bound. Not part of `make test` or `make test-long`; `make test-all` runs all three, so nothing leaves the gate.
 .PHONY: test-slow
-test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k543_overlap_line tests/test_k506_wrap_len tests/test_k506_wrap_compact tests/test_k506_lastkey_fault tests/test_k507_apply_read tests/test_k507_apply_compact tests/test_k507_apply_time tests/test_k507_key_length tests/test_k543_lastkey_fault
+test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k543_overlap_line tests/test_k506_wrap_len tests/test_k506_wrap_compact tests/test_k506_lastkey_fault tests/test_k507_apply_read tests/test_k507_apply_compact tests/test_k507_apply_time tests/test_k507_key_length tests/test_k543_lastkey_fault tests/test_k549_pair_merge
 	./tests/test_k543_lastkey_fault
 	./tests/test_k543_overlap_line
 	./tests/test_k506_wrap_len
@@ -2307,6 +2310,7 @@ test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k543_overlap_lin
 	./tests/test_k507_apply_compact
 	./tests/test_k507_apply_time
 	./tests/test_k507_key_length
+	./tests/test_k549_pair_merge
 	python3 tests/test_k33_growth.py
 	python3 tests/test_k35_fsync_degraded.py
 	python3 tests/test_k121_late_entry.py

@@ -486,6 +486,28 @@ static struct manifest_snap *manifest_take(const struct kv_lsm *l)
  * count or hash that does not match its rows, and is refused. */
 #define MANIFEST_FNV_BASIS 1469598103934665603ull
 #define MANIFEST_FNV_PRIME 1099511628211ull
+/* K549: pair number nth of level 1 segments over one key range, by their places in l1: a starts first and reaches
+ * into b. A segment whose last key cannot be read is not counted here (it has its own line at the open). */
+int kv_l1_pair(const struct kv_lsm *l, uint32_t nth, uint32_t *a, uint32_t *b)
+{
+    const uint8_t *fk, *lk, *hi = NULL;
+    uint32_t fl, ll, hil = 0, at = 0;
+
+    for (uint32_t i = 0; i < l->n_l1; i++) {
+        if (hi && kv_seg_first_key(l->l1[i].seg, &fk, &fl) == EFS_OK && kv_key_cmp(fk, fl, hi, hil) <= 0 && !nth--) {
+            *a = at;
+            *b = i;
+            return 1;
+        }
+        if (kv_seg_last_key(l->l1[i].seg, &lk, &ll) == EFS_OK && (!hi || kv_key_cmp(lk, ll, hi, hil) > 0)) {
+            hi = lk;
+            hil = ll;
+            at = i;
+        }
+    }
+    return 0;
+}
+
 /* K543: level 1 segments are disjoint, and a point get reads only one of them. Two over one range, left by a
  * compaction of an earlier version, hide rows and can bring deleted ones back: name them. A segment whose last key
  * cannot be read hides its pair from that test, and is the likely damaged one: it gets its own line. */
@@ -1980,6 +2002,39 @@ int efs_kv_lsm_flush(struct efs_kv *kv)
 int efs_kv_lsm_flush_nowait(struct efs_kv *kv)
 {
     return lsm_flush(kv, 0);
+}
+
+int efs_kv_lsm_overlap(struct efs_kv *kv, uint32_t nth, struct efs_kv_lsm_overlap *out)
+{
+    const uint8_t *k;
+    uint32_t n, a, b;
+
+    if (!kv || kv->ops != &lsm_ops || !out)
+        return EFS_ERR_INVAL;
+    struct kv_lsm *l = kv->ctx;
+    int shared = lsm_rlock(l), rc = EFS_ERR_NOT_FOUND;
+    if (kv_l1_pair(l, nth, &a, &b) && kv_seg_first_key(l->l1[b].seg, &k, &n) == EFS_OK) {
+        out->a = l->l1[a].seq;
+        out->b = l->l1[b].seq;
+        memcpy(out->lo, k, out->lo_len = n);
+        /* the shared range ends at the nearer of the two last keys; both were read by kv_l1_pair */
+        const uint8_t *k2;
+        uint32_t n2;
+        if (kv_seg_last_key(l->l1[a].seg, &k, &n) == EFS_OK) {
+            if (kv_seg_last_key(l->l1[b].seg, &k2, &n2) == EFS_OK && kv_key_cmp(k2, n2, k, n) < 0)
+                k = k2, n = n2;
+            memcpy(out->hi, k, out->hi_len = n);
+            rc = EFS_OK;
+        }
+    }
+    lsm_runlock(l, shared);
+    return rc;
+}
+
+int efs_kv_lsm_damaged(struct efs_kv *kv)
+{
+    struct efs_kv_lsm_overlap o;
+    return efs_kv_lsm_overlap(kv, 0, &o) == EFS_OK;
 }
 
 int efs_kv_lsm_compact(struct efs_kv *kv)
