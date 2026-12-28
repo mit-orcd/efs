@@ -85,29 +85,78 @@ new; `read()` is not short on bytes present under both. Unit `sweep_lagging_row`
 against 58982400: shown in the apply layer, in one store built by hand, **not on a mount**; how wide the window is on a
 cluster was not measured, and the new-epoch publication route has no unit. Own row (number from the lead). The repair adds every shrink's RESOLVE (`stat_lagging_row`, red).
 
-**Cure.** Every raise of a lane epoch (sweep, publication, RESOLVE) is proposed only after the inode entry committed. So
-on a lane above the row, one fresh ReadIndex of the inode group must show the row at least there: read again after it,
-once per epoch rise; if it still does not, refuse with a code the mount retries and print a line, never a size. Split: the library
-(`efs_meta_apply_getattr_rev`, which cannot ReadIndex) answers `EFS_ERR_BUSY`, an existing code, for a lane above the row;
-the host's shared stat read does the ReadIndex and reads again, under every host caller below, so a reply after a
-committed operation does not turn into an error. The offline readers (`query_catalog.c`, `query_disk.c`) and the sim are
-not classified.
+The row is **K628**, repaired by the same lines as K121, which widens it to every shrink. `attr.c` and `tsweep.c` are
+identical in 1.0.1 (`156e831bb7bd`); its own unit on that code, `test_k628_lane_above_row` (branch
+`claude/k628-stale-size-unit`, `67490b40b8`, no K121 line), asks that `stat()` answer the size before, the size after or
+nothing. A `read()` on a mount ends at that `st_size` (`read.c` 2741, 2771).
+
+**Cure (ruled).**
+- The one shared place: the library (`efs_meta_apply_getattr_rev`, which cannot ReadIndex) answers `EFS_ERR_BUSY` for a
+  **file's** lane above the row; the host's shared stat read then does one fresh ReadIndex of the inode group, **taken
+  after the lane's stamp was seen**, and reads row and lanes again. Again only if a lane's epoch rose again, within the
+  request's end; else BUSY inside (the mount asks again, no new errno) and one rate-limited line with inode, lane and both
+  epochs. Never a size.
+- The retry must take the inode group **out of `covered`**, or the operation's own mask skips the ReadIndex and it reads
+  the same store again. Unit with `covered` set: **not written**, the helper it slices does not exist yet; it goes with
+  the code, red first.
+- Directories are left out: a removed directory's lanes are `UINT64_MAX` (`rows.c:279`) and `fstat()` on an open removed
+  directory must not end in BUSY. `attr.c` already tests the epoch only under `!is_dir`. Unit for it: **with the code**.
+- Storm cells count detections, extra ReadIndex calls per shrink and BUSY answers reaching the mount.
+- The tsan entry of this read path is green before the head goes to fable.
+- **No apply path decides anything from the other group's rows** (grep of `meta_apply`), so members do not differ.
+- Mounted cell: **NOTRUN**. `EFS_FAULT_GROUP_APPLY_FILE` holds a member's apply of one group, but then the call's own
+  ReadIndex of that group waits for it instead of reading stale. The state needs a pause between the inode row read and
+  the lane ReadIndex; no hook has one (by source). Adding that hook is part of the code.
+
+### Writers of a file lane's `fenced_epoch` (with the second reader's list, `512c946f8be4`)
+The premise: each takes an epoch the inode entry has already committed. `rh` = `src/server/raft_host.c`.
+
+| writer | epoch from | why committed first |
+|---|---|---|
+| publication adoption `publish.c:402/412` | row epoch, or an older uncut one | rh 31511 after ReadIndex, rh 31734, rh 31461-31473 |
+| bootstrap-lane `chunk.c:407/413` | that row's epoch, maybe older | only proposer rh 31585 |
+| lane activation `lanes.c:648` | captured authority epoch | the inode PREPARE refuses unless equal, `lanes.c:614` |
+| sweep `tsweep.c:95/109` | history entry written by the truncate's decision entry | GC pass reads the applied row and history, rh 14285 |
+| append capture/execute `append.c:838-843`, `1012-1017` | row epoch | ReadIndex of both groups, rh 25130-25167 |
+| utimens `mtime.c:50-53`, `111-112` | row epoch | ReadIndex of both, rh 25408-25410 |
+| new RESOLVE stamp, **COMMIT only** | captured + 1 | the inode entry writes the row and COMMIT in one batch; RESOLVE follows it |
+| RESOLVE ABORT | raises nothing | |
+
+Without a proposer, left as they are in 1.0.2 (removal is a later piece): `efs_meta_apply_content_fence` (`lanes.c:162`),
+the fence PREPARE (`lanes.c:316`, reachable from apply at `txn.c:1204`), `efs_meta_apply_epoch_fence` (`attr.c:430`).
+My own list had only sweep, publication, RESOLVE and the `lanes.c` calls; bootstrap, activation, append and utimens are
+theirs and change nothing in the premise.
 
 | consumer | with the lane at e+1, row e | wrong result? |
 |---|---|---|
-| `stat()`; the size in LOOKUP, path lookup, hold, SETATTR/`truncate`, `utimens`, `link`, `rename`, `unlink` replies (all `efs_meta_apply_getattr*`) | lane dropped | **yes**: the mount caches it |
+| `stat()`; sizes in LOOKUP, path lookup, SETATTR/`truncate`, `utimens`, `link`, `rename`, `unlink` replies: **through `host_read_inode_lanes_reuse`**; `hold` has its own ReadIndex (rh 21157), so it is its own path | lane dropped | **yes**: the mount caches it |
 | `read()` end of file, `lseek(SEEK_END)` | the mount's cached size from those replies (`read.c` 2741, 2771); a short `read()` asks again once (K187) | **yes** while cached; how long it stays cached and the server-side read path were **not traced** |
 | `O_APPEND` offset (`efs_meta_capture_append`) | BUSY | no (unit `sweep_lagging_row`: -13) |
 | second `truncate()`, EXTEND or SHRINK | may pick EXTEND from the small size; the entry carries `expect_epoch` e and the committed row is e+1: STALE | no (by reading; the mount's `resize_file` only partly read) |
 | `fallocate()` | extends to an end the small size does not cover: the `truncate` is STALE as above; `KEEP_SIZE` with an end inside both sizes but past the small one answers EOPNOTSUPP | **yes**, the errno (by reading, `ll_fallocate_run`) |
 | `efs_meta_apply_size_floor` via `host_pub_cut_from` | a lower floor | **open**: a low floor turns an excused loss into a cut, which drops units from this REPORT (`host_pub_cut_apply`). The answer is then not OK and the mount keeps them dirty and replays ("STALE is never an acknowledgement", `write.c`). What the replay does with them was not traced to `fsync()`; no unit |
+| `efs_meta_apply_row_floor` via `host_pub_narrow` (own path) | a lower floor | no: too low leaves a claim as it was, and a lowered claim still covers its record (rh 33590). A REPORT without a publication id is refused a set (rh 33667); no 1.0.2 client sends one: the only NULL sender, `efs_client_rpc_report_dirty_raft` (`inode_rpc.c:5345`), has no caller |
 | `efs_meta_pack_candidate` | cannot reach the state | no: it reads lane 0 only, on the row's shard, same log as the row; the packer takes files with no other lane |
 
 So the pack candidate needs no rule; the floor's answer is open. No apply path reads a computed size (grep of `meta_apply`). The host's stat
 cache was **not traced**.
 
-**The moved revision** (RESOLVE now moves it at every shrink): the per-operation table (who looks again, bound, what a
-program sees) is the second reader's by source and is **not on this page yet**.
+**The moved revision** (RESOLVE moves it once more at every shrink), the second reader's table, source only at
+`512c946f8be4`: no program call is left with nobody looking again.
+
+| operation | compared | who looks again | bound | at the end |
+|---|---|---|---|---|
+| `truncate`, `ftruncate`, `O_TRUNC` | `efs_meta_apply_truncate_precond` (`append.c:354`: revision, epoch, size) | the mount's `resize_file` loop, new identity | K510 request end, renewed while the tuple moves | EIO |
+| growing `fallocate` | same | same loop | 8 s | EIO |
+| `unlink`, one-link file | `host_victim_check` (rh 26934: revision, size) | mount's unlink loop, fresh LOOKUP | caller deadline, else `EFS_IO_TIMEOUT_MS` | EBUSY |
+| `rename` over a one-link file | same | `efs_client_rename_at` | 8 s | EBUSY |
+| `rmdir`, rename over a directory, `link` | no revision | | | |
+| `chmod`, `chown`, `utimens` | none; lane ahead is BUSY, resent | setattr loop | while the file moves | EIO |
+| append capture, set commit | no revision compare | | | |
+
+Cache only, never an error: `read.c` 2593/2640/2690, `delegation.c`, `release.c:248`. `efs-mgmt raft-unlink` and
+`raft-rename` send once. Storm cells: beside a `truncate()` loop on another mount, count the extra looks and the longest
+`unlink()` and `rename()` over a one-link file, base against repair. **An EBUSY the base does not have is a stop.**
 
 ### One transaction id, another epoch
 Never. A set's id is its mint time plus a hash of session, publication id, inode and every packed record except the
@@ -122,8 +171,16 @@ at its election, so 5 s after it); the resend is BUSY meanwhile and the client's
 no new EIO unless recovery takes over 30 s. K106 once
 measured 29 to 30 s when recovery sat behind the reclaim step; it has had its own thread since, and no measurement after
 that was looked up. The case may be narrower: `truncate_lazy` finishes standing publication pins before its capture
-(which set shapes take an inode pin was not checked). **Not measured**; the mounted cell with a coordinator killed after
+(which set shapes take an inode pin was not checked). If the group has no leader for longer, no pass runs, but no publication can apply either: the client's write ends
+as it would without the repair (rh 12808: the pass runs on the group's leader). **Not measured**; the mounted cell with a coordinator killed after
 PREPARE, across a shrink, times `fsync()`.
+
+**What protects a relabelled record** (`test_k121_repack.py`, ticketed). Write 1's late record admitted after write 2:
+with the epoch rule it is refused; with the rule left out, a late **image** and a late fold **replace** write 2
+(`rc=0`), a late **span** is still refused by the pack's `span-base` compare (rh 31627), with write 2 an image or a span.
+Write 2 landing between pack and apply: K122 `late_image` (`publish.c:383`) refuses an image and a span alike, since
+write 1's ticket is older than write 2's publication. A span gets no `expected_gen` compare. `design_newer_image` is
+unticketed; its ticketed twin is the image arm here.
 
 ### The member's pack (`tests/test_k121_repack.py`, Mac and fcstor004, real pack and apply)
 Red today: relabel of an uncut record; the relabelled image being conditional with another writer's span in place; repack
