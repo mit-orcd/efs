@@ -1,6 +1,6 @@
 # The final 1.0.1 gate run (Dec 25, 2026)
 
-**Verdict: @@VERDICT@@ at `e94194048dd9`, the [fourth head](#h4-the-release-head-e94194048dd9b801da88041f593f4d60bb63ca5a), which 1.0.1 is tagged from.**
+**Verdict: every part ran; NOT passed as a whole: parts 4 and 7c are red, part 5's card check needed an added run; at `e94194048dd9`, the [fourth head](#h4-the-release-head-e94194048dd9b801da88041f593f4d60bb63ca5a), which 1.0.1 is tagged from.**
 Everything below that section's link is history of earlier heads.
 
 **The second head:** Every part of the plan passed at `83754554ee21` (10b and 10c are out by D210). Part 1 ran
@@ -306,6 +306,53 @@ repair joined 1.0.1 ([D222](../decisions.md)). **Nothing of it counts for the re
 The whole run, no part carried over, ordered at 21:48 on Dec 27 after the user's yes. Part 1b runs with the script of
 `99b14b1145ca`, for the reason above.
 
-| Part | Host | Start | End | Run id | Result | Note |
-|---|---|---|---|---|---|---|
-@@ROWS@@
+**Overall: not passed as a whole. Parts 4 and 7c are RED.** Whether 1.0.1 is released with them as known limits is the user's
+decision. Judged part by part from the kept output by the session that judged the run.
+
+Run directories are under `~/orcd/scratch/efs/gate101/e94194048dd9/` unless a path is given. "None seen" means no left-out part came to my notice. Only part 5 was searched line by line for passes with a part left out.
+
+| Part | Run directory | Verdict | What the verdict leaves out |
+|---|---|---|---|
+| 1 | `p1/215456`, `p1/225130` | PASS | `k211_turn_content` red (K388, the known one); 14 NOTRUN covered by 1b, 1c, 7d and the Mac run; output is kept only for failed tests |
+| 1b | `p1b/232243` | PASS (55 of 55) | none seen |
+| 1c | `p1c/231905` | PASS (21 of 21) | none seen |
+| 2 | `p2/222013` | PASS | none seen |
+| 3 | `p3/223716` | PASS | `tsan_tsd_destructor` NOTRUN, allowed |
+| 4 | `p4/220524` | **RED** | 27 of 28 gates. `gc-reclamation` `peer_mkdir_exclusive_race`: `close()` EIO, `efs_rc=-36` (K587; the tech lead: forced test `a42fa5d97faa` shows the cause; I did not read or run it). The gate stopped before its PUT barrier step, which part 5 shows. `k14` phases 4 to 6 not run; `c5`'s forced stop returned non-zero and was ignored |
+| 5 | `p5/230848`, `p5/230848-a13` | PASS with the added `a13` run (`fable`'s ruling); the script's own line stays `failed` | 29 of 29 gates; `a13` ran on `mlx5_0` in the part, on `mlx5_2` in the added run. `fragment-integrity` is listed TCP but its daemons logged `mlx5_0`: no RDMA claim. Not done: `k31` `port_xmit_data`; `k14` phases 4 to 6; `c5` forced stop (rc 1, ignored); `mmap_write_read`; `b6` refusing, full and slow members; `leader-placement` report only; `topology` host count and ports by construction; memory trend |
+| 6a | `p6a/003149` | PASS | 3 of 3 with `efs-bench` running; the test never reads its exit code or output, so the load's success is not shown. `p6a/000148` had no `efs-bench` and is not a PASS |
+| 6b | `p6b/215434` | PASS | none seen |
+| 6c | `p6c/000407` | PASS (K106 30 of 30) | one summary line per run is kept; output inside a run cannot be checked |
+| 6d | `p6d/002253` | PASS (K109 4/4, 2/2, 2/2, 1/1) | none seen |
+| 6e | `p6e/002513` | PASS (K111 arms 3 and 5, 60 reached, 0 failures) | none seen |
+| 7a | `p7a/215835` | PASS | none seen |
+| 7b | `p7b/215445` | PASS | none seen |
+| 7c | `p7c/220024` | **RED** | five `open()` (the writer's opens with `O_TRUNC`) EBUSY after 8.0 to 8.7 s, on five mounts, where D216 allows four failed calls; each is the wait of [K510](../k/K510.md); the raft logs show that the member that got the calls went round its truncate loop 8 or 9 times and every pin was aborted, and that no file was emptied; why each pass failed is likely (it could not reach the leader of the other group), not shown. Also `k501-mounted` NOTRUN, reached 0 of 10 |
+| 7d | `p7d/225852` | PASS (8 of 8) | none seen |
+| 7e | efs4 `/data1/efs/runs/gp7e-e94194-215618` | PASS (K508 2 of 2) | none seen |
+| 7f | `p7f/003513` | PASS (10 of 10 reached, 5 of 5 pairs, all idle samples quiet) | `p7f/232733` stays NOTRUN (host load) |
+| 8 | `p8/g101p8-e9419404-222625` | PASS | none seen |
+| 8b | `p9/g101p9-e9419404-224405` | PASS | none seen |
+| 9 | `p9/k475-20261227-230820` | PASS (9 of 9) | none seen |
+| 10a | `p10a/222401` | PASS (41 of 41) | none seen |
+| 10b, 10c | none | not run | dropped by Mike (D210) |
+
+### Added cells at `e94194048dd9` (outside the parts)
+
+| Cell | Run directory | Verdict | What it leaves out |
+|---|---|---|---|
+| `a13` on `mlx5_2` | `p5/230848-a13` | PASS | script rc 1 from `_identity-end` NOTRUN (`a13` selected alone) |
+| `k14` phases 1 to 7, TCP and RDMA | `~/orcd/scratch/efs/gate101-missing/m101c2-e94194-002926` | PASS | fault build of `efsd`; phase 5 rests on three reads |
+| `k14` "4 5 6" alone | same, and `.../m101-e94194-001830` | RED, kept | run out of order; 1.0.0 is red the same way |
+| `c5` forced stop of a fenced mount | `.../gate101-missing/m101-e94194-001830` | PASS | the other `c5` steps were not run again |
+| `sigkill-8k` x2 | fcstor004 `/data1/14/ot-e94194-a5dcbd9c` | PASS | TCP only |
+| `k54-member-down-unmount` | same | PASS (20 of 20; with two down it failed closed, 1 of 1) | TCP only |
+| `test_cluster_stop.py` | the tech lead's Mac run, Dec 28 00:58 EST | PASS as recorded | I did not read its raw log |
+
+After `fsync()` returned EIO while the servers had not decided: on 1.0.0 and 1.0.1 alike the writer reads its own bytes at once; while another
+mount asks for the file its `read()` is EIO after 16 s and its `fstat()` after 30 s; no wrong bytes in any order tried (D131, L37).
+
+Two lines beside the table, in full:
+
+- 7c, `k501-mounted`: "NOTRUN, reached 0 of 10, as in every earlier run; not a pass; K501 rests on its two unit tests (2 of 2)".
+- 5: "script line failed stays; 29 of 29 gates passed, the card check closed by the added run a13 on mlx5_2, by fable's ruling".

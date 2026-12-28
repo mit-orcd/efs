@@ -308,7 +308,7 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
   about 64 busy mounts could reach that limit (calculated, not run). *Do:* write the data again and call `fsync()` (not tested).
 - **Emptying a file when every server is at its limit** ([K510](../status/k/K510.md), the same mount test; 1.0 has it too). *When:* a
   server restarts and the others are at their connection limit. *You see:* `open()` with `O_TRUNC` or `truncate()` can return
-  `EBUSY` after 8 s: five `open()` calls in the final test run, two in 20 earlier runs. The call failed, but the file can be empty all the same
+  `EBUSY` or `EIO` after 8 s: five `open()` calls in the final test run, two in 20 earlier runs. The call failed, but the file can be empty all the same
   (POSIX says that a failed `open()` changes nothing): in a test where the server's answer came late it was emptied in 30 of 30
   runs, after the five errors of the final run in none. It is whole or empty, never mixed; data written after the error was kept in 30 of
   30 runs. *Do:* do not rely on the old content after this error; repeat the call (not tested). A repair is prepared.
