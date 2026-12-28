@@ -71,6 +71,8 @@ def imports(path, seen):
     if path.suffix != '.py':
         return seen
     for n in ast.walk(ast.parse(path.read_text(errors='replace'))):
+        if isinstance(n, ast.ImportFrom) and {a.name for a in n.names} <= {'wait', 'lane'}:
+            continue   # only a polling helper is borrowed, not that test's cluster
         names = [a.name for a in n.names] if isinstance(n, ast.Import) else [n.module] if isinstance(n, ast.ImportFrom) else []
         for m in names:
             p = local.get((m or '').split('.')[-1])
@@ -78,6 +80,13 @@ def imports(path, seen):
                 seen.add(p)
                 imports(p, seen)
     return seen
+
+# Read by hand: these only check strings or refusals, no daemon of theirs runs with the transport.
+STUBS = {'test_candidate_run.py', 'test_destructive_guards.py', 'test_fixture_interrupt.py',
+         'live/concurrent_extend_eof.py', 'live/exclusive_create_visibility.py'}  # run on a mount they are given
+# Something here really starts a daemon or a mount.
+LAUNCH = re.compile(r'\bCluster\(|\bMount\(|\bEFSD\b|Popen\([^)]*efsd|\./efsd\b|[\'"/]efsd[\'"]\s*[,)]|server\.sh|cluster\.sh|\.start\(\d')
+every_of = {}
 
 def verdict(rel):
     path = root / rel
@@ -89,7 +98,8 @@ def verdict(rel):
     found = [(rel, i, k) for i, k in settings(path)]
     if not found:
         found = [(str(p.relative_to(root)), i, k) for p in sorted(helpers) for i, k in settings(p)]
-    cluster = cluster or any(k in ('tcp', 'rdma', 'own') for _, _, k in found)  # it names a transport for something
+    cluster = cluster or any(f == rel and k in ('tcp', 'rdma', 'own') for f, _, k in found)  # it names a transport for something
+    every_of[rel] = every
     return mounted, cluster, found, body
 
 # A reason for TCP that the source itself gives (read by hand; a docstring that only says "TCP" is not one).
@@ -120,10 +130,14 @@ for rel in sorted(set(listed + hand)):
         v = 'forces RDMA'
     elif 'drop' in kinds and 'run_transport(' not in body:
         v = 'drops it (auto)'
-    else:
+    elif 'run_transport(' in body or rel.endswith('.sh') or (re.search(r'os\.environ', every_of[rel]) and LAUNCH.search(every_of[rel])):
         v = 'follows'
+    else:
+        v = 'not determined'
+    if rel.removeprefix('tests/') in STUBS:
+        v = 'starts no cluster'
     rows.append((v, rel, 'list' if rel in listed else 'hand', 'mount' if mounted else '-', where, WHY.get(rel.removeprefix('tests/'), '')))
-ORDER = ['follows', 'forces TCP', 'own switch', 'drops it (auto)', 'forces RDMA', 'starts no cluster']
+ORDER = ['follows', 'forces TCP', 'own switch', 'drops it (auto)', 'forces RDMA', 'not determined', 'starts no cluster']
 def name(r):
     n = r[1].removeprefix('tests/')
     # the forcing line, when it is in another file, names that file
@@ -145,5 +159,5 @@ for v in ORDER:
         body += ['', f'## {v}: no reason in the source', '', ', '.join(name(r) for r in got if not r[5]) + '.', '']
     else:
         body += [f'## {v}', '', ', '.join(name(r) for r in got) + '.', '']
-out = PAGE.replace('@COUNTS@', '\n'.join(count)).replace('@TABLES@', '\n'.join(body).rstrip())
+out = PAGE.replace('@TCP@', str(sum(r[0] == 'forces TCP' for r in rows))).replace('@COUNTS@', '\n'.join(count)).replace('@TABLES@', '\n'.join(body).rstrip())
 (root / 'docs/status/2026-12/tests-transport-20261228.md').write_text(out + ('' if out.endswith('\n') else '\n'))
