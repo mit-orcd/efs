@@ -14,6 +14,7 @@ root = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(root / 'tests'))
 import k33_daemons as k
 
+k.EFSD, k.MGMT, k.FUSE = root / "efsd", root / "efs-mgmt", root / "efs-fuse"
 kept = Path(sys.argv[1]).resolve()
 work = Path(tempfile.mkdtemp(prefix='efs-k549-left-'))
 env = dict(os.environ)
