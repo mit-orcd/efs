@@ -5,9 +5,12 @@ usage: run.py counts | stopped        (EFS_STORE_ROOT, TMPDIR and EFS_EVIDENCE_P
 TCP unless EFS_TRANSPORT=rdma, with EFS_RDMA_DEV and EFS_TEST_HOST (that card's IPv4 address).
 counts   one writer, eight writers with 1 MiB blocks, many small files; a new mount each, so a test build of
          count.py prints its totals per load.
-stopped  eight writers while member 3 is stopped (SIGSTOP) for 5 s and goes on; then every file is read back and
-         compared through a second mount, and the fragment files are counted: three per 128 KiB written."""
+stopped  eight writers of 512 MiB; member 3 is stopped (SIGSTOP) 1 s in, for 5 s, and goes on; then every file is
+         read back and compared through a second mount, the fragment files are counted (three per 128 KiB written)
+         and `efs-mgmt status` is asked until its "Degraded chunks" is 0."""
 import hashlib, os, re, signal, sys, tempfile, threading, time
+
+STOP_AT, STOP_S, MIB = 1.0, 5.0, 512
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
 import k33_daemons as k  # noqa: E402
@@ -30,10 +33,11 @@ def write_file(path, blocks, errors, tag):
 
 
 def writers(mount, name, n, blocks, during=None):
-    errors, sums, ts = [], {}, []
+    errors, sums, ts, done = [], {}, [], []
     for j in range(n):
         def one(j=j):
             sums[f'{name}{j}'] = write_file(mount / f'{name}{j}', blocks, errors, f'{name}{j}')
+            done.append(round(time.monotonic() - t0, 1))
         ts.append(threading.Thread(target=one))
     t0 = time.monotonic()
     for t in ts:
@@ -42,7 +46,7 @@ def writers(mount, name, n, blocks, during=None):
         during()
     for t in ts:
         t.join()
-    print(f'REC {name}: {n} x {blocks} MiB in {time.monotonic() - t0:.1f} s, errors={errors}', flush=True)
+    print(f'REC {name}: {n} x {blocks} MiB in {time.monotonic() - t0:.1f} s, errors={errors}, writers done at {sorted(done)} s', flush=True)
     assert not errors
     return sums
 
@@ -101,15 +105,17 @@ def main():
             m = k.Mount(c, 1, 'a')
 
             def stop():
-                time.sleep(2)
+                time.sleep(STOP_AT)
                 c.procs[3].send_signal(signal.SIGSTOP)
-                print('REC member 3 stopped', flush=True)
-                time.sleep(5)
+                t, at_stop = time.monotonic(), {i: frags(i) - before[i] for i in (1, 2)}
+                print(f'REC member 3 stopped {STOP_AT} s in; fragments so far {at_stop}', flush=True)
+                time.sleep(STOP_S)
+                during = {i: frags(i) - before[i] - at_stop[i] for i in (1, 2)}
                 c.procs[3].send_signal(signal.SIGCONT)
-                print('REC member 3 goes on', flush=True)
+                print(f'REC member 3 goes on after {time.monotonic() - t:.1f} s; stored during the stop {during}', flush=True)
 
             before = {i: frags(i) for i in (1, 2, 3)}
-            sums = writers(m.path, 'st', 8, 128, during=stop)
+            sums = writers(m.path, 'st', 8, MIB, during=stop)
             m.close()
             report(m, 'stopped')
             m = k.Mount(c, 1, 'b')
@@ -117,7 +123,7 @@ def main():
             print(f'REC read back through a second mount: {len(sums)} files, differing={bad}', flush=True)
             assert not bad
             m.close()
-            want = 8 * 128 * 8  # 128 KiB per chunk
+            want = 8 * MIB * 8  # 128 KiB per chunk
             end = time.monotonic() + 180
             while True:
                 got = {i: frags(i) - before[i] for i in (1, 2, 3)}
@@ -126,6 +132,19 @@ def main():
                 time.sleep(5)
             print(f'REC fragment files per member: {got}, chunks written {want}', flush=True)
             assert all(v >= want for v in got.values()), 'not three copies'
+            seen = []
+            end = time.monotonic() + 180
+            while True:
+                rc, out = k.mgmt(c.env, 'status', c.ep(1))
+                found = re.search(r'^Degraded chunks: (\d+) ', out, re.M)
+                n = int(found.group(1)) if found else None
+                if not seen or seen[-1] != n:
+                    seen.append(n)
+                if n == 0 or time.monotonic() > end:
+                    break
+                time.sleep(1)
+            print(f'REC status "Degraded chunks" from the unmount on: {seen}', flush=True)
+            assert seen[-1] == 0, f'degraded chunks left\n{out}'
         print('K595 run PASS', flush=True)
     finally:
         try:
