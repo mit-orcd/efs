@@ -99,5 +99,7 @@ A connection goes back to the pool only unsent (`write.c:5515`, `5535`, `5560`) 
 
 The mounted cells are `scripts/evidence/k594/mounted_cell.py` (three members and two mounts on one mount host), run for the tree and for the tree without the held send by `scripts/evidence/k594/run.sh`.
 
+**On `claude/102-decided` (tree of `8a3ec34ac6`):** plain and `EFS_FAULTS=1` builds, the card units on fcstor008, the units and slicers of the changed files: PASS; `sanitizer_check.sh` entries of the changed files: TSan `PASS (21 run, 0 failed)`, ASan `PASS (23 run, 0 failed)`. Mounted across fcstor006/009/011: the three cells PASS over RDMA (`without copy=7762 copied=75`) and TCP (`0 / 0`), transport lines of the mount and the three members. Whole lists: not run here.
+
 ## Edits next to K595 and K598
 `write.c:5575` is the send call only (K595 owns the TCP wait above it). `handler.c:643-708` is the GET reply only (K598 owns the PUT receive path and `rdma_message.c`, `store.c`).
