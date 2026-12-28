@@ -2332,6 +2332,7 @@ test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k543_overlap_lin
 	python3 tests/test_k549_attach_halt.py
 	python3 tests/test_k545_wal_failed_image.py
 	python3 tests/test_k595_send_poll.py
+	python3 tests/test_k594_send_copy.py
 	python3 tests/test_k33_growth.py
 	python3 tests/test_k35_fsync_degraded.py
 	python3 tests/test_k121_late_entry.py

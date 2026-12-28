@@ -588,10 +588,9 @@ void server_handle_conn(struct efs_conn *conn)
                 pthread_mutex_unlock(&g_server->lock);
 
                 uint32_t frag_len = server_frag_len(ex, req->ino);
-                /* The fragment is read straight into the reply buffer — no
-                 * per-GET malloc and no 64 KiB reply-assembly memcpy. Over
-                 * RDMA the reply buffer is a registered QP send buffer, so
-                 * the disk read is also the DMA source (zero data copies). */
+                /* The fragment is read into the reply buffer — no per-GET
+                 * malloc. Over RDMA that buffer is the connection's
+                 * registered send slot, so the reply is not copied again. */
                 uint32_t need = 1 + EFS_SUM_SIZE + frag_len;
                 uint8_t *reply = NULL;
                 int rdma_buf = 0;

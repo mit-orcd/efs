@@ -79,7 +79,7 @@ static void efs_client_node_note_reply(efs_node_id_t n){(void)n;}
 static void efs_client_node_note_fail(efs_node_id_t n){(void)n;fails++;}
 static void efs_client_node_note_ok(efs_node_id_t n){(void)n;}
 int efs_put_ticket_encode(const struct efs_put_ticket *t,uint8_t out[EFS_PUT_TICKET_WIRE_LEN]){(void)t;memset(out,7,EFS_PUT_TICKET_WIRE_LEN);return 0;}
-int efs_conn_send_msg_parts(struct efs_conn *c,uint8_t t,const void *a,uint32_t an,const void *b,uint32_t bn){
+int efs_conn_send_msg_held(struct efs_conn *c,uint8_t t,const void *a,uint32_t an,const void *b,uint32_t bn){
  (void)t;struct iovec v[2]={{(void *)a,an},{(void *)b,bn}};
  if(member(c)==slow)usleep(slow_ms*1000);
  if(member(c)==part){assert(write(c->fd,a,5)==5);return -1;}

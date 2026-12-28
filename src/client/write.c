@@ -5571,8 +5571,8 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *ticket,
                 continue;
             }
             if (at < deadline_ms && (conns[i]->rc || (ev & POLLOUT))) {
-                if (efs_conn_send_msg_parts(conns[i], EFS_MSG_PUT_CHUNK, hdrs[i], (uint32_t)sizeof(hdrs[i]),
-                                            fragments[i], frag_len) != 0) {
+                if (efs_conn_send_msg_held(conns[i], EFS_MSG_PUT_CHUNK, hdrs[i], (uint32_t)sizeof(hdrs[i]),
+                                           fragments[i], frag_len) != 0) {
                     efs_client_conn_drop(nodes[i], conns[i]);
                     efs_client_node_note_fail(nodes[i]);
                     if (failed_out)
