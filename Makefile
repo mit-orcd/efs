@@ -196,6 +196,7 @@ TEST_BINS += tests/test_wal_failed_halt
 TEST_BINS += tests/test_wal_failed_three
 TEST_BINS += tests/test_crc32 tests/test_kv_seg_stdio tests/test_kv_compact_manifest_view tests/test_kv_snap_import tests/test_kv_manifest_order tests/test_kv_fold_reopen tests/test_kv_manifest_open tests/test_kv_seg_open_errno tests/test_k503_export_memory tests/test_k503_merge tests/test_k507_damaged_apply tests/test_k580_flush_error
 TEST_BINS += tests/test_snap_import_host tests/test_snap_import_pump
+TEST_BINS += tests/test_k591_rec_mark_order
 TEST_BINS += tests/test_snap_cut_unsynced
 TEST_BINS += tests/test_snap_offered_unsynced
 TEST_BINS += tests/test_k176_full_verdict
@@ -1365,6 +1366,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_kv_seg_stdio
 	./tests/test_kv_snap_import
 	./tests/test_snap_import_host
+	./tests/test_k591_rec_mark_order
 	./tests/test_snap_import_pump
 	./tests/test_snap_cut_unsynced
 	./tests/test_snap_offered_unsynced
@@ -1736,6 +1738,8 @@ tests/test_k005_unregistered_units: tests/test_k005_unregistered_units.o $(LIB)
 tests/test_namespace_session: tests/test_namespace_session.o $(LIB)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
 
+tests/test_k591_rec_mark_order: tests/test_k591_rec_mark_order.c src/server/raft_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_k591_rec_mark_order.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB) $(LDFLAGS)
 tests/test_txn_resolve_faults: tests/test_txn_resolve_faults.o $(LIB)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS)
 
