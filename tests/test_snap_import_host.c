@@ -84,6 +84,9 @@ struct fixture {
     size_t img_len;
 };
 
+/* What else the leader's store holds, set by a caller of fixture_make (tests/test_snap_import_pump.c). */
+static void (*fixture_extra)(struct efs_kv *src);
+
 static void fixture_make(struct fixture *f)
 {
     char sub[EFS_TEST_PATH + 16];
@@ -101,6 +104,8 @@ static void fixture_make(struct fixture *f)
     CHECK(src != NULL, "open src");
     for (uint32_t i = 1; i <= N_SRC; i++)
         put_ino(src, i, 0);
+    if (fixture_extra)
+        fixture_extra(src);
     CHECK(efs_kv_lsm_flush(src) == EFS_OK, "flush src");
     CHECK(efs_kv_lsm_view_pin(src, &view) == EFS_OK, "pin");
     snprintf(f->img_path, sizeof(f->img_path), "%s/img.kvx", f->dir);
