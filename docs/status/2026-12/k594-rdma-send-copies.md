@@ -44,7 +44,7 @@ This covers every exit of the PUT: each sent connection either delivers its repl
 |---|---|---|
 | Reply taken (normal) | `conn_rdma_frame` waits for the completion before handing the reply over | `protocol.c:489` |
 | Completion fails or does not come in the send bound | same line returns `EFS_ERR_NET`; `put_recv_reply` drops | `protocol.c:489`, `write.c:5170` |
-| Cut, deadline, early end, lost connection, after the quorum | drop → `efs_conn_destroy` → `efs_rdma_conn_destroy` → `ibv_destroy_qp`, same thread, no reference count | `write.c:5764`/`5766`, `5859`, `5888`, `5904`/`5906`; `network.c:614`; `rdma.c:1322` |
+| Cut, deadline, early end, lost connection, after the quorum | drop → `efs_conn_destroy` → `efs_rdma_conn_destroy` → `ibv_destroy_qp`, same thread, no reference count | `write.c:5764`/`5766`, `5859`, `5888`, `5904`/`5906`; `network.c:614`; `rdma.c:1321` |
 | `efs-fuse` killed | the MR keeps the pages until the kernel tears the context down | the pin |
 | GET reply slot (A) | slot of the connection, reused after its CQE, freed after the QP | as before |
 
@@ -56,12 +56,14 @@ A connection goes back to the pool only unsent (`write.c:5523`, `5543`, `5568`) 
 
 **Second net:** the server refuses a PUT whose bytes do not match the ticket checksum (`put_upload.c:121`-`122`, before the store at `182`). The checksums are computed from the snapshot before the send (`write.c:7530`, send inside `7544`). The member answers `EFS_PUT_CHUNK_ERROR` (`put_upload.h:35`); the client drops the connection and marks the slot failed. It is a net, not the rule.
 
+The exits above are those of this base (`drop_one` and the early end are K536/K541 code); they are to be re-derived on the 1.0.2 base without them.
+
 ## Questions answered
 
-- **Every send completes:** `sq_sig_all = 1` and `IBV_SEND_SIGNALED` (`rdma.c:1151`, `1600`). On the usual path the completion is already reaped while the reply is waited for, so the gate polls 0 extra times. No new timer.
+- **Every send completes:** `sq_sig_all = 1` and `IBV_SEND_SIGNALED` (`rdma.c:1155`, `1616`). On the usual path the completion is already reaped while the reply is waited for, so the gate polls 0 extra times. No new timer.
 - **Pinned memory:** whole slabs, 32 MiB each, at most 64 per device (`bufpool.c:16`-`17`): 2 GiB; default budgets about 384 MiB. Untouched pages of a slab become resident. Slabs are never freed (`bufpool.c:643`), so a registration cannot outlive its memory.
 - **Registration refused** on a later slab: that slab's sends are copied, one log line per device however many slabs are refused; earlier slabs stay zero-copy. `ulimit -l` as a normal user: unlimited on fcstor008 and node9900; fstor007 not read (ssh closed, rc 255).
-- **Not inside a `write()`:** `ibv_reg_mr` of 32 MiB took 7.0-8.3 ms untouched, 0.6 ms touched (fcstor008, mlx5_2). The first send of a slab starts a detached thread that registers it (`rdma.c:224`, `238`) and is itself copied.
+- **Not inside a `write()`:** `ibv_reg_mr` of 32 MiB took 7.0-8.3 ms untouched, 0.6 ms touched (fcstor008, mlx5_2). The first send of a slab starts a detached thread that registers it (`rdma.c:226`, `240`) and is itself copied.
 - **Fork:** `efs-fuse` forks once, before any connection (`efs_fuse/main.c:1380`); fcstor008's kernel copies pinned pages on fork.
 - **Wire:** header and 5-byte frame stay in the slot, the payload is the second scatter entry; the receiver gets identical bytes.
 
@@ -85,12 +87,12 @@ A connection goes back to the pool only unsent (`write.c:5523`, `5543`, `5568`) 
 1. `tests/test_k594_send_copy.py` (ASan+UBSan and TSan; real `rdma.c` and `conn_rdma_frame` over a fake card that reads its scatter entries only at completion). Red before: 65,536 bytes copied per PUT send; no slot for a GET reply; registration on the sending thread. Further arms: bytes changed under an open send are refused by the member's own check (sliced from `put_upload.c`); a failed destroy makes the next send copy; two refused slabs give one line (both red with the change taken out). Arms: reply before the CQE with the source then changed and freed (`lifetime`), no reply and the QP destroyed (`abandon`), failed completion (`failed-send`), two segments (copied). With the gate taken out, and with `quiesce` returning at once, `lifetime` and `failed-send` are red.
 2. `tests/test_put_reply_deadline.py` (real `put_fragments_parallel_once`): no connection is pooled with a send open, and none is open when the PUT returns. Its stubs stand for the rule: the reply stub for the gate (proven by `lifetime`, `failed-send`), the drop stub for a returned `ibv_destroy_qp` (proven by `abandon`, which asserts destroy ends the QP first). Red with the leftover drop (third member silent) turned into a release, and with the drain's lost-connection drop turned into one.
 3. A real retransmit on a mounted pair needs a failing link, which needs root: NOTRUN; the fake card is the proof.
-4. Linux, fcstor008, mlx5_2, at `5633a92349` (tree of B and the page): `make` clean of new warnings, `test_rdma_xprt` and every `test_rdma_segmented` mode pass, and the units of the changed files pass. The destroy-failure and one-line changes came after that run and have run on the Mac only.
+4. Linux, fcstor008, mlx5_2, at the tree of `06445a5daf` (B and the page): `make` clean of new warnings, `test_rdma_xprt` and every `test_rdma_segmented` mode pass, and the units of the changed files pass. The destroy-failure and one-line changes came after that run: `rdma.c` at head has **not been compiled on Linux**; their unit ran on the Mac only.
 5. Not run: mounted over RDMA (write, read back, compare; a member stopped; a writer killed mid-write), TCP mounted, the ASan and TSan entries of `tests/sanitizer_check.sh`.
 
 **The test's name.** `scripts/make_test_summary.sh` runs alone (exclusive phase) any command whose text matches its `EXCLUSIVE` list, `rdma` among them, because such a test uses the card; `test-slow` may hold none (`tests/test_make_test_recipe.py` asserts it). This unit uses a fake card and no RDMA device, so it needs no exclusive slot and is not named for one. A test that opens a device keeps `rdma` in its name.
 
-**Held sends in the mounted cells** are counted without a product counter: `efs-fuse` runs under `gdb` with a breakpoint at the post in `efs_rdma_send_held` and a large ignore count; its hit count must be above 0, or the cell is NOTRUN.
+**Held sends in the mounted cells** are counted without a product counter: `efs-fuse` runs is to run under `gdb` (intended; not tried, `gdb` on the hosts not checked) with a breakpoint at the post in `efs_rdma_send_held` and a large ignore count; its hit count must be above 0, or the cell is NOTRUN.
 
 ## Edits next to K595 and K598
 `write.c:5575` is the send call only (K595 owns the TCP wait above it). `handler.c:643-708` is the GET reply only (K598 owns the PUT receive path and `rdma_message.c`, `store.c`).
