@@ -10133,6 +10133,43 @@ static void test_k121_stat_lagging_row(void)
     efs_kv_mem_free(l.f.kv);
 }
 
+/* the state today's sweep leaves on a member whose inode replica lags: the lane swept to e+1 from the command's
+ * history, the row still at e. A stat() there must not answer a size; an O_APPEND capture refuses. */
+static void test_k121_sweep_lagging_row(void)
+{
+    struct k121_late l;
+    struct efs_meta_stat before, st;
+    struct efs_fence_history h;
+    struct efs_meta_row r;
+    static struct efs_meta_append_plan plan;
+    struct efs_opid_req q;
+    uint64_t rev = 0;
+
+    k121_order_setup(&l, "k121g1");
+    CHECK(k121_pub(&l, (uint32_t)l.f.other_lane + 7 * EFS_META_LANES, 0x75, l.old_epoch, 0, 0, 0, 0) == EFS_OK,
+          "the end of file is on an other-group lane");
+    k121_stat(&l, &before);
+    CHECK(efs_meta_apply_get_inode(l.f.kv, l.f.ino, &r) == EFS_OK, "row");
+    memset(&h, 0, sizeof(h));
+    h.count = 1;
+    h.entries[0].epoch = l.old_epoch + 1;
+    h.entries[0].size = 64 * (uint64_t)EFS_MIN_CHUNK_SIZE + 100;
+    CHECK(efs_meta_apply_trunc_sweep(l.f.kv, l.f.ino, r.generation, (uint8_t)l.f.other_lane, l.old_epoch + 1,
+                                     EFS_MIN_CHUNK_SIZE, &h) == EFS_OK, "swept");
+    int rc = efs_meta_apply_getattr_rev(l.f.kv, l.f.ino, coord_fn, &l.f.cc, &st, &rev, NULL);
+    printf("K121 stat after a sweep, row lagging: rc=%d size=%llu before=%llu\n", rc, (unsigned long long)st.size,
+           (unsigned long long)before.size);
+    memset(&q, 0, sizeof(q));
+    memcpy(q.id.client_uuid, l.f.uuid, sizeof(l.f.uuid));
+    q.id.session_epoch = 1;
+    q.id.seq = 9;
+    int ac = efs_meta_capture_append(l.f.kv, l.f.ino, 10, &q, coord_fn, &l.f.cc, &plan);
+    printf("K121 append capture over the lagging row: rc=%d\n", ac);
+    CHECK(ac == EFS_ERR_BUSY, "O_APPEND gets no offset");
+    CHECK(rc != EFS_OK || st.size == before.size, "after a sweep: old size or no answer");
+    efs_kv_mem_free(l.f.kv);
+}
+
 /* K121 stage 4 (UNLINK): a file whose dentry, parent and inode row share one group, with lanes in both. */
 static void gfix_make_u(struct gfix *f, const char *name, int with_other)
 {
@@ -12098,6 +12135,7 @@ int main(int argc, char **argv)
     RUN(test_k121_design_newer_image);
     RUN(test_k121_design_own_cut_chunk);
     RUN(test_k121_stat_lagging_row);
+    RUN(test_k121_sweep_lagging_row);
     RUN(test_k121_unlink_guard);
     if (g_argc == 2 && !strcmp(g_argv[1], "test_k121_append_completion_open")) {
         g_used[1] = 1;
