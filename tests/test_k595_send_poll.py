@@ -54,9 +54,13 @@ static int held(int but){int n=0;for(int i=0;i<3;i++){int b=0;if(i!=but&&peer[i]
 static void note(char what,int m){assert(nev<16);ev[nev].what=what;ev[nev].member=m;ev[nev].held=held(m);ev[nev].waited=blocked_ms;nev++;}
 static int member(const struct efs_conn *c){return (int)(c-conns);}
 static int (*real_poll)(struct pollfd *,nfds_t,int)=poll;
+static int eintr, pollerr=-1; /* the next send polls fail with EINTR; POLLERR reported for this member */
 static int test_poll(struct pollfd *f,nfds_t n,int t){
  int out=0;for(nfds_t i=0;i<n;i++)out|=f[i].fd>=0&&(f[i].events&POLLOUT);
- uint64_t a=report_clock_ms();int r=poll(f,n,t);
+ uint64_t a=report_clock_ms();
+ if(out&&eintr){eintr--;outpolls++;errno=EINTR;return -1;}
+ int r=poll(f,n,t);
+ if(out&&pollerr>=0&&f[pollerr].fd>=0){r+=!f[pollerr].revents;f[pollerr].revents=POLLERR;}
  if(out){outpolls++;blocked_ms+=report_clock_ms()-a;expired+=r==0;}
  return r;}
 #define poll test_poll
@@ -140,6 +144,18 @@ int main(void){
  /* the deadline passes between the checkouts and the first send: nothing is written, all three go back */
  cell="deadline before the first send";puts(cell);setup();get_ms=60;run(30);get_ms=0;
  CHECK(nev==3&&at('R',0)>=0&&at('R',1)>=0&&at('R',2)>=0&&failed[0]==2&&failed[1]==2&&failed[2]==2&&!fails);done();
+ /* poll() interrupted: nothing is sent on, dropped or blamed for it; the next poll goes on, under the same bound */
+ cell="eintr";puts(cell);setup();fill(0);eintr=3;run(5000);
+ CHECK(rc==EFS_OK&&!eintr&&at('S',1)==0&&at('S',2)==1&&at('R',0)>=0&&at('D',0)<0&&ev[at('R',0)].held==2&&failed[0]==2&&!fails);
+ CHECK(expired==1&&blocked_ms<150);done();
+ /* an error on one member while another waits: the one is dropped and blamed, the other is only late */
+ cell="pollerr beside a waiting member";puts(cell);setup();fill(0);pollerr=1;run(5000);pollerr=-1;
+ CHECK(at('D',1)==0&&at('S',2)==1&&at('R',0)>at('S',2)&&at('S',1)<0&&failed[1]==1&&failed[0]==2&&!failed[2]&&fails==1);
+ CHECK(blocked_ms<150);done();
+ /* all three full: one bound, three connections returned, no member failed hard; NO_QUORUM goes to the retry loop */
+ cell="all full";puts(cell);setup();fill(0);fill(1);fill(2);run(5000);
+ CHECK(rc==EFS_ERR_NO_QUORUM&&nev==3&&at('R',0)>=0&&at('R',1)>=0&&at('R',2)>=0&&failed[0]==2&&failed[1]==2&&failed[2]==2&&!fails);
+ CHECK(expired==1&&blocked_ms>=90&&blocked_ms<150);done();
  printf("%s\n",bad?"FAIL":"PASS K595: a full socket delays no other send; one bound for all misses");
  return bad?1:0;
 }

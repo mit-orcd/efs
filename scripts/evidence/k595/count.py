@@ -14,8 +14,30 @@ NOTE = r'''
 #include <sys/ioctl.h>
 #include <linux/sockios.h>
 static uint64_t k595_sends, k595_notready, k595_missed, k595_max_ms;
+/* per member (node id 1..3): how long after the send loop began its fragment was written */
+static uint64_t k595_n[4], k595_sum_us[4], k595_top_us[4], k595_late[4];
+static uint64_t k595_us(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
+}
+static void k595_sent(uint32_t node, uint64_t us)
+{
+    if (node > 3)
+        return;
+    __atomic_fetch_add(&k595_n[node], 1, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&k595_sum_us[node], us, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&k595_late[node], us > 20000, __ATOMIC_RELAXED);
+    if (us > __atomic_load_n(&k595_top_us[node], __ATOMIC_RELAXED))
+        __atomic_store_n(&k595_top_us[node], us, __ATOMIC_RELAXED);
+}
 static void k595_total(void)
 {
+    for (int n = 1; n <= 3; n++)
+        fprintf(stderr, "K595 member %d: sends=%llu after_loop_start_avg_us=%llu max_us=%llu over_20ms=%llu\\n", n,
+                (unsigned long long)k595_n[n], (unsigned long long)(k595_n[n] ? k595_sum_us[n] / k595_n[n] : 0),
+                (unsigned long long)k595_top_us[n], (unsigned long long)k595_late[n]);
     fprintf(stderr, "K595 total sends=%llu notready=%llu missed=%llu max_ms=%llu\n", (unsigned long long)k595_sends,
             (unsigned long long)k595_notready, (unsigned long long)k595_missed, (unsigned long long)k595_max_ms);
 }
@@ -69,4 +91,9 @@ else:  # one poll for all: the sockets as the first pass finds them, and the mem
     sub('/* No request sent on this connection: safely return it to pool. */\n',
         '/* No request sent on this connection: safely return it to pool. */\n'
         '                __atomic_fetch_add(&k595_missed, 1, __ATOMIC_RELAXED);\n')
+# both loops: the time from the loop's start to each send
+sub('    /* Send on every live conn before waiting', '    uint64_t k595_loop = k595_us();\n    /* Send on every live conn before waiting')
+head, tail = s.split('uint64_t k595_loop = k595_us();', 1)
+assert tail.count('pending[i] = 1;\n') >= 1
+s = head + 'uint64_t k595_loop = k595_us();' + tail.replace('pending[i] = 1;\n', 'pending[i] = 1;\n            k595_sent(nodes[i], k595_us() - k595_loop);\n', 1)
 p.write_text(s)

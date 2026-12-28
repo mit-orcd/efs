@@ -61,6 +61,8 @@ def report(m, load):
     lines = [x for x in m.text().splitlines() if 'K595' in x]
     waits = [x for x in lines if 'K595 wait' in x]
     print(f'REC {load}: {lines[-1][lines[-1].index("K595"):] if lines else "no K595 lines"}; wait lines={len(waits)}')
+    for x in lines[-4:-1]:
+        print('   ', x[x.index('K595'):])
     for x in waits[:5] + waits[-5:]:
         print('   ', x)
     for x in m.text().splitlines():
