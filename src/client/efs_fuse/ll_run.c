@@ -138,6 +138,10 @@ void ll_setattr_run(fuse_req_t req, fuse_ino_t ino, struct stat *attr,
         rc = efs_fuse_setattr_ino(ino, attr, to_set, fi, &st);
     }
     t_req = NULL;
+    /* K510: POSIX has no EBUSY for truncate() or ftruncate(), and no program retries it. Below this a BUSY keeps the
+     * chunk dirty for the next try, so it is turned into EIO here, where the request answers. */
+    if (rc == -EBUSY && (to_set & FUSE_SET_ATTR_SIZE))
+        rc = -EIO;
     if (rc)
         fuse_reply_err(req, -rc);
     else {
