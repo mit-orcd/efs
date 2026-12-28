@@ -320,8 +320,8 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
 - **A new file that cannot be saved** ([K587](../status/2026-12/found-with-101-20261228.md#k587), forced in a mount test on 1.0 and 1.0.1; without forcing it, seen once in 17 runs of one gate
   test and in none of 177,000 files). *When:* one mount creates a file, and in the same moment (a window of about 16 millionths of a second, at
   most about a thousandth) another mount looks the name up, for example with `stat()` or `ls -l`. *You see:* `write()` succeeds, `fsync()` or `close()` returns
-  `EIO`, and the other mount shows the file empty. Opening it again or `O_TRUNC` does not help. An unmount did not end within
-  30 s. *Do:* check `close()`. Remove the file, on any mount, and write it again, or write it under another name and
+  `EIO`, and the other mount shows the file empty. Opening it again or `O_TRUNC` does not help. Other files are not
+  affected. An unmount then takes about 30 s, gives this file's bytes up and ends with exit 1 and `UNMOUNT DATA LOSS` in its log. *Do:* check `close()`. Remove the file, on any mount, and write it again, or write it under another name and
   `rename()` it over; both worked in the test. A repair is prepared.
 - **Reading while a save is undecided** (seen only in a test that holds the save back; 1.0 has it too). *When:* the servers have not decided a
   save for longer than 16 s, `fsync()` has failed or still waits, and a program on another mount opens the file. *You see:*
