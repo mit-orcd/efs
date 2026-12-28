@@ -717,8 +717,12 @@ Historical October 22 legend (retained):
 | K591 | a recovery pass can lose a shard's recovery mark as a PREPARE commits, and a transaction then given up leaves the name EBUSY | server, stranded-transaction recovery; 1.0 by reading; never seen in a running cluster | OPEN | no | [K591](k/K591.md) |
 | K592 | a fragment file with extra bytes after its right content is served by read() and not reported | damage on disk not noticed; read() returns the right bytes; 1.0 and 1.0.1 by reading | OPEN | unstated | [K592](k/K592.md) |
 | K593 | a member does not keep its own drive from filling: by source it can then fail to start after a stop; what its calls then return has not been measured | resource exhaustion; by source, not run; 1.0.1 (`156e831bb7bd`) | OPEN | no | [K593](k/K593.md) |
+| K594 | write() through a mount measured slower over RDMA than over TCP (383 against 499 MiB/s, IOR one file per rank, shared hosts) | performance; one measurement on shared hosts, not a fact about the product yet | OPEN | unstated | [K594](k/K594.md) |
+| K595 | over TCP a chunk's fragments are sent one member after another, and a socket that is not writable delays the later ones by up to 100 ms | latency under a fault or back-pressure; by source, not run | OPEN | unstated | [K595](k/K595.md) |
+| K596 | the client looks up to seven times for a chunk's PUT replies before it blocks, and a TCP fragment reply is read in five recv() calls | CPU and syscall cost per operation; by source, not run | OPEN | unstated | [K596](k/K596.md) |
+| K597 | test tool: xprt_bench labels 251 bytes as the last inline payload (a mount's is at most 219) and runs with 64 receive buffers where a mount has 6 | test tool; figures from it are read as a mount's; by source | OPEN | unstated | [K597](k/K597.md) |
 
-Current counts: 73 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 220 OPEN (593 rows).
+Current counts: 73 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 224 OPEN (597 rows).
 <!-- K-REGISTER:END -->
 
 
