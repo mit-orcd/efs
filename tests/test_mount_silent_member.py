@@ -243,6 +243,9 @@ def early_exit(work, env):
 
 
 def main():
+    if os.environ.get('EFS_TRANSPORT') == 'rdma':
+        print('test_mount_silent_member: NOTRUN (rdma asked; the silent member accepts TCP connections and never answers)')
+        return
     for binary in (EFSD, MGMT, FUSE):
         if not binary.exists():
             sys.exit(f'{binary} missing: build it with make')
