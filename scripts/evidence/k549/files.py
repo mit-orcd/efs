@@ -199,8 +199,8 @@ try:
         for i in (3, 2, 1):
             c.stop(i)
             outcome = sorted((c.dir / f'n{i}').rglob('efsd.exit'))
-            text = outcome[0].read_text() if outcome else 'no log/efsd.exit'
-            cell(f'stop-orderly-n{i}', 'outcome=orderly rc=0' in text, text.strip()[:160])
+            text = outcome[0].read_text().split() if outcome else ['no log/efsd.exit']
+            cell(f'stop-orderly-n{i}', 'outcome=orderly' in text and 'rc=0' in text, ' '.join(text))
     else:
         print('unlinked inode', uino, 'fragment files', fragments(uino), flush=True)
         dead = m
