@@ -9661,9 +9661,11 @@ static void test_k121_design_standing_stage(void)
     CHECK(efs_kv_key_chunk(lsh, l.f.ino, r.generation, lane, lane, key, &kl) == EFS_OK, "key");
     CHECK(efs_txn_apply_prepare(l.f.kv, EFS_TXN_PUBLISH, &t, &parts, key, kl, pay, sizeof(pay)) == EFS_OK, "staged");
     k121_stamped_entry(&l, 1); /* the pin goes in beside the stage */
-    CHECK(efs_txn_resolve(l.f.kv, &t, lsh, EFS_TXN_COMMIT) == EFS_ERR_BUSY, "the set's commit waits for the pin");
+    CHECK(efs_meta_apply_txn_resolve(l.f.kv, &t, lsh, EFS_TXN_COMMIT) == EFS_ERR_BUSY, "the set's commit waits for the pin");
     gfix_resolve(&l.f, EFS_TXN_COMMIT);
-    CHECK(efs_txn_resolve(l.f.kv, &t, lsh, EFS_TXN_COMMIT) == EFS_OK, "then commits at its old epoch");
+    CHECK(efs_meta_apply_txn_resolve(l.f.kv, &t, lsh, EFS_TXN_COMMIT) == EFS_OK, "then commits at its old epoch");
+    CHECK(efs_meta_apply_chunk_holds(l.f.kv, l.f.ino, r.generation, p.chunk_index, p.candidate_gen, 0, 0, NULL) == 1,
+          "and its chunk is there");
     k121_stat(&l, &st);
     CHECK(st.size == 64 * (uint64_t)EFS_MIN_CHUNK_SIZE + 100, "and takes no size");
     efs_kv_mem_free(l.f.kv);
