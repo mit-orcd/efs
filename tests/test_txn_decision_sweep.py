@@ -75,6 +75,7 @@ struct efs_raft_host {
 static uint64_t clock_ns;
 static uint64_t now_ns(void) { return clock_ns; }
 static void host_rec_mark(struct efs_raft_host *h, uint32_t shard) { (void)h; (void)shard; }
+static inline void host_rec_note(struct efs_raft_host *h,uint32_t shard){host_rec_mark(h,shard);}
 ''' + function('static void wr32be(') + function('static uint32_t rd32be(') + \
     function('static void wr64be(') + function('static uint64_t rd64be(') + r'''
 #define APPLY_LOG(...) do { if (0) printf(__VA_ARGS__); } while (0)

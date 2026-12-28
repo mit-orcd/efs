@@ -104,6 +104,8 @@ static void efs_raft_step_down(struct efs_raft *r){r->stepped++;}
 static void host_clear_incomplete(struct host_group *g){g->kv_incomplete=0;}
 static void host_beat_progress(struct efs_raft_host*h){(void)h;} /* K367: test_k367_beat.py */
 static void host_rec_mark(struct efs_raft_host *h,uint32_t shard){(void)h;(void)shard;}
+static inline void host_rec_note(struct efs_raft_host *h,uint32_t shard){host_rec_mark(h,shard);}
+static inline void host_rec_apply_end(struct efs_raft_host *h,int went_in){(void)h;(void)went_in;}
 ''' + function('static void wr64be(') + function('static uint64_t rd64be(') + \
     function('static void wr32be(') + function('static uint32_t rd32be(') + \
     function('static int apply_txn_cmd(') + function('static void unpack_opid_trailer(') + '\n' + shard_group + r'''

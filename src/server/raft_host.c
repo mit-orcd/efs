@@ -510,6 +510,9 @@ struct efs_raft_host {
     uint64_t rec_mark[EFS_KV_SHARD_MASK + 1];
     uint64_t rec_generation[EFS_KV_SHARD_MASK + 1];
     uint8_t rec_observed[EFS_KV_SHARD_MASK + 1];
+    /* K591, pump: the shards the entry being applied marks once it is committed. */
+    uint64_t rec_apply[(EFS_KV_SHARD_MASK + 64) / 64];
+    int rec_apply_any;
     uint32_t rec_hot_next, rec_cold_next; /* The recovery thread owns scan cursors. */
     uint64_t rec_found, rec_aborted, rec_resolved, rec_fail, rec_scans;
     /* W83 decision retirement: RETIREs proposed OK / failed, live
@@ -991,6 +994,8 @@ static int host_expiry_enable_txn(struct efs_raft_host *,const uint8_t *,int *);
 static int host_expiry_policy_txn(struct efs_raft_host *,const uint8_t *,int *);
 static void host_stop_senders(struct efs_raft_host *h);
 static void host_rec_mark(struct efs_raft_host *h, uint32_t shard);
+static void host_rec_note(struct efs_raft_host *h, uint32_t shard);
+static void host_rec_apply_end(struct efs_raft_host *h, int went_in);
 
 static int env_on(const char *name)
 {
@@ -2395,7 +2400,7 @@ static int apply_unlink_guard_cmd(struct efs_raft_host *h, const uint8_t *cmd, u
     /* The decision row (COMMIT or ABORT) lives on the inode's shard: arm its recovery mark so the
      * sweep retires it if the handler that proposed this entry is gone. */
     if (g.has_txn && (rc == EFS_OK || rc == EFS_ERR_STALE))
-        host_rec_mark(h, efs_kv_inode_shard(ino));
+        host_rec_note(h, efs_kv_inode_shard(ino));
     if (rc != EFS_OK) {
         if (rc != EFS_ERR_STALE && rc != EFS_ERR_BUSY)
             efs_telemetry_log(0, "raft-host: apply unlink-guard rc=%d index=%llu parent=%llu name=%s\n",
@@ -2430,7 +2435,7 @@ static int apply_decide_guard_cmd(struct efs_raft_host *h, const uint8_t *cmd, u
         int rc = efs_meta_apply_decide_guarded(h->kv, ino, &g);
 
         if (rc == EFS_OK || rc == EFS_ERR_STALE)
-            host_rec_mark(h, efs_kv_inode_shard(ino));
+            host_rec_note(h, efs_kv_inode_shard(ino));
         APPLY_LOG("raft-host: applied decide-guard ino=%llu rc=%d\n", (unsigned long long)ino, rc);
         return rc;
     }
@@ -2647,7 +2652,7 @@ static int apply_truncate_lazy_cmd(struct efs_raft_host *h, const uint8_t *cmd,
      * compares what the capture saw and writes the COMMIT decision with its effect. */
     rc = efs_meta_apply_truncate_guarded(h->kv, &t, &g, &epoch);
     if (g.has_txn && (rc == EFS_OK || rc == EFS_ERR_STALE))
-        host_rec_mark(h, efs_kv_inode_shard(t.ino));
+        host_rec_note(h, efs_kv_inode_shard(t.ino));
     if (rc != EFS_OK && rc != EFS_ERR_STALE && rc != EFS_ERR_BUSY)
         efs_telemetry_log(0, "raft-host: apply truncate-lazy rc=%d index=%llu ino=%llu\n",
                 rc, (unsigned long long)index, (unsigned long long)t.ino);
@@ -4032,7 +4037,7 @@ static int apply_txn_cmd(struct efs_raft_host *h, const uint8_t *cmd,
          * may not have replayed a PREPARE in this process. Never leave a
          * known conflicting shard behind the cold-start discovery walk. */
         if ((rc == EFS_OK || rc == EFS_ERR_BUSY) && c.klen >= 2)
-            host_rec_mark(h, ((uint32_t)c.key[0] << 8) | c.key[1]);
+            host_rec_note(h, ((uint32_t)c.key[0] << 8) | c.key[1]);
         break;
     case EFS_MD_CMD_DECIDE:
         /* R3: [DECIDE][txid:16][coord:4][dec:1][n:1][shard:4]*n, exactly.
@@ -4561,6 +4566,7 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         if (committed!=EFS_OK) ret=rc=committed;
         if (ret!=EFS_OK) efs_meta_gc_pending_apply_abort();
     }
+    host_rec_apply_end(h, scope_rc == EFS_OK && ret == EFS_OK);
     /* A successful CREATE/APPEND means this replica's KV has the row.
      * Re-enable campaign so one hollow apply cannot leave the group with
      * zero candidates. */
@@ -12581,7 +12587,7 @@ static void *host_fin_thread(void *arg)
  * shard turned one of nine fresh-parent mkdirs into a 10.4 s EBUSY.
  *
  * Which shards to look at comes from the apply path, not from a sweep: every
- * PREPARE applied on shard S marks S (host_rec_mark, first-mark time kept), and so does a
+ * PREPARE applied on shard S marks S once it is committed (K591; first-mark time kept), and so does a
  * guarded entry (TRUNCATE, UNLINK, DECIDE_GUARD) that wrote a decision row on its inode's
  * shard, where no PREPARE ever ran: the decision sweep then finds the row if its handler is gone.
  * Once a mark is HOST_REC_AGE_NS old the leader of S's group scans S's
@@ -12624,6 +12630,27 @@ static void host_rec_mark(struct efs_raft_host *h, uint32_t shard)
     h->rec_observed[shard] = 1;
     h->rec_generation[shard]++;
     pthread_mutex_unlock(&h->rec_mu);
+}
+
+/* K591. A PREPARE's mark is set only after its entry is committed: the recovery pass cannot see an uncommitted
+ * row, so a mark set inside the apply could be read, scanned against and cleared before the intent appeared. */
+static void host_rec_note(struct efs_raft_host *h, uint32_t shard)
+{
+    shard &= EFS_KV_SHARD_MASK;
+    h->rec_apply[shard / 64] |= 1ull << (shard % 64);
+    h->rec_apply_any = 1;
+}
+
+/* The end of an entry's apply: mark what it noted if it went in, whatever its verdict; forget it if it did not. */
+static void host_rec_apply_end(struct efs_raft_host *h, int went_in)
+{
+    if (!h->rec_apply_any)
+        return;
+    for (unsigned w = 0; w < sizeof(h->rec_apply) / sizeof(h->rec_apply[0]); w++)
+        for (; h->rec_apply[w]; h->rec_apply[w] &= h->rec_apply[w] - 1)
+            if (went_in)
+                host_rec_mark(h, w * 64u + (unsigned)__builtin_ctzll(h->rec_apply[w]));
+    h->rec_apply_any = 0;
 }
 
 static void host_rec_mark_all(struct efs_raft_host *h)
