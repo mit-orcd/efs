@@ -334,8 +334,8 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
   call fails; on 1.0.1 one did, and by reading, 1.0's code can end such a wait with `EIO` too). *When:* programs on two mounts write the same part of a file again
   and again, each write followed by `fsync()`. *You see:* one of them waits much longer than the others, and after 30 s without getting its turn its
   `write()` returns `EIO`. Seen once in three runs of one release test at this version, with two writers on each of two mounts for 60 s (the
-  failed run was over RDMA, on a host where other tests ran); no other call failed, and that write's bytes were not saved. The same load alone on that
-  host failed in none of 10 rounds with 1.0.1 and none of 10 with 1.0. *Do:* write again (not tested). Let only one mount at a
+  failed run was over RDMA, on a host where other tests ran); no other call failed, and that write's bytes were not saved. The same load, repeated on that
+  host alone and with four clusters at a time, failed in none of 30 rounds with 1.0.1 and none of 30 with 1.0. *Do:* write again (not tested). Let only one mount at a
   time write to the same 128 KiB part.
 - **A new file that cannot be saved** ([K587](../status/2026-12/found-with-101-20261228.md#k587), forced in a mount test on 1.0 and 1.0.1; without forcing it, seen once in 17 runs of one gate
   test and in none of 177,000 files). *When:* one mount creates a file, and in the same moment (a window of about 16 millionths of a second, at

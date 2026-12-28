@@ -346,7 +346,8 @@ other mount had published first ([K386](../k/K386.md)). The same run had `test_k
 with at least one failed call):** 1.0 (`d6c2a095ec2a`) 0 of 10, `e94194048dd9` 0 of 10. Not reproduced on either, so the count shows no difference and
 cannot rule out a small one. Calls over 8 s (only read off, not the measure): 1.0 30, longest 17.3 s; `e94194048dd9` 22, longest 23.7 s. Four more
 rounds over TCP with `e94194048dd9`: 0 failed, longest 15.9 s. The red run shared its host with the rest of the list; these rounds did not. The driver leaves out the test's
-counting of store files during the writes.
+counting of store files during the writes. A second set, named before its start, ran four clusters of one build at a time: 0 of 20 on 1.0 and 0 of 20 on
+`e94194048dd9`, no call over 8 s; it also waited 60 s after forming, so load and age changed together. The red is not reproduced and not explained.
 
 ### Added cells at `e94194048dd9` (outside the parts)
 
