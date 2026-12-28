@@ -101,6 +101,10 @@ def fragments(cluster_dir, ino):
 
 
 def attach(k):
+    # The harness's directory here holds logs only, on the shared home; the stores are agent.py's, which takes a data
+    # slot and nothing else. So EFS_STORE_ROOT stays unset and the harness's own store check does not apply here.
+    assert not os.environ.get('EFS_STORE_ROOT')
+    k.store_root = lambda: None
     guard = k.guard
     k.guard = lambda kind, value: None if value is None else guard(kind, value)
     k.subprocess = Shim(k)

@@ -7,11 +7,11 @@ shared home (the hosts cannot ssh to each other).
 A command's cluster directory (shared: logs only) is mapped to LOCAL/<its name>, where the stores are. The daemon's
 output goes to a local file and is appended to the shared log as it grows. It signals only processes it started.
 """
-import json, os, shutil, signal, subprocess, sys, time
+import json, os, re, shutil, signal, subprocess, sys, time
 from pathlib import Path
 
 cmds, local = Path(sys.argv[1]), Path(sys.argv[2])
-assert local.is_dir(), local
+assert local.is_dir() and re.match(r'/data1/\d\d/', str(local)) and os.path.ismount(local.parent), f'not on a data slot: {local}'
 procs, seen = {}, set()   # id -> [Popen, local log, offset, shared log, cluster dir shared, mapped, store arg]
 
 
