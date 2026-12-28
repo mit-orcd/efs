@@ -5559,7 +5559,10 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *ticket,
             if (!conns[i] || pending[i])
                 continue;
             short ev = pr > 0 ? pfds[i].revents : 0;
-            if (now < deadline_ms && (ev & (POLLERR | POLLHUP | POLLNVAL))) {
+            /* A send before this one may have blocked past the deadline. send_until stays on the pass's clock, so a slow
+             * send gives no member up without another look. */
+            int64_t at = (int64_t)report_clock_ms();
+            if (at < deadline_ms && (ev & (POLLERR | POLLHUP | POLLNVAL))) {
                 efs_client_conn_drop(nodes[i], conns[i]);
                 efs_client_node_note_fail(nodes[i]);
                 if (failed_out)
@@ -5567,7 +5570,7 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *ticket,
                 conns[i] = NULL;
                 continue;
             }
-            if (now < deadline_ms && (conns[i]->rc || (ev & POLLOUT))) {
+            if (at < deadline_ms && (conns[i]->rc || (ev & POLLOUT))) {
                 if (efs_conn_send_msg_parts(conns[i], EFS_MSG_PUT_CHUNK, hdrs[i], (uint32_t)sizeof(hdrs[i]),
                                             fragments[i], frag_len) != 0) {
                     efs_client_conn_drop(nodes[i], conns[i]);
@@ -5580,7 +5583,7 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *ticket,
                 pending[i] = 1;
                 continue;
             }
-            if (now >= send_until) {
+            if (now >= send_until || at >= deadline_ms) {
                 /* No request sent on this connection: safely return it to pool. */
                 efs_client_conn_release(nodes[i], conns[i]);
                 if (failed_out)

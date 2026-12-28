@@ -55,6 +55,7 @@ static int held(int but){int n=0;for(int i=0;i<3;i++){int b=0;if(i!=but&&peer[i]
 static void note(char what,int m){assert(nev<16);ev[nev].what=what;ev[nev].member=m;ev[nev].held=held(m);ev[nev].waited=blocked_ms;nev++;}
 static int member(const struct efs_conn *c){return (int)(c-conns);}
 static int part=-1; /* this member's send writes a part of the frame and fails */
+static int slow=-1,slow_ms; /* this member's send takes this long */
 static int (*real_poll)(struct pollfd *,nfds_t,int)=poll;
 static int eintr, pollerr=-1; /* the next send polls fail with EINTR; POLLERR reported for this member */
 static int test_poll(struct pollfd *f,nfds_t n,int t){
@@ -80,6 +81,7 @@ static void efs_client_node_note_ok(efs_node_id_t n){(void)n;}
 int efs_put_ticket_encode(const struct efs_put_ticket *t,uint8_t out[EFS_PUT_TICKET_WIRE_LEN]){(void)t;memset(out,7,EFS_PUT_TICKET_WIRE_LEN);return 0;}
 int efs_conn_send_msg_parts(struct efs_conn *c,uint8_t t,const void *a,uint32_t an,const void *b,uint32_t bn){
  (void)t;struct iovec v[2]={{(void *)a,an},{(void *)b,bn}};
+ if(member(c)==slow)usleep(slow_ms*1000);
  if(member(c)==part){assert(write(c->fd,a,5)==5);return -1;}
  if(writev(c->fd,v,2)!=(ssize_t)(an+bn))return -1;
  note('S',member(c));return 0;}
@@ -168,6 +170,12 @@ int main(void){
  /* the deadline passes between the checkouts and the first send: nothing is written, all three go back */
  cell="deadline before the first send";puts(cell);setup();get_ms=60;run(30);get_ms=0;
  CHECK(nev==3&&at('R',0)>=0&&at('R',1)>=0&&at('R',2)>=0&&failed[0]==2&&failed[1]==2&&failed[2]==2&&!fails);done();
+ /* the deadline passes inside member 1's send: the others, writable at the look, get nothing and go back unused */
+ cell="deadline inside a send";puts(cell);setup();slow=0;slow_ms=60;run(30);slow=-1;
+ CHECK(at('S',0)>=0&&at('S',1)<0&&at('S',2)<0&&at('R',1)>=0&&at('R',2)>=0&&at('D',1)<0&&at('D',2)<0&&failed[1]==2&&failed[2]==2);done();
+ /* a send that outlasts the bound, no deadline: a member not writable at the look is looked at again before it is given up */
+ cell="slow send beside full";puts(cell);setup();fill(1);slow=0;slow_ms=150;{pthread_t th;int fd=peer[1];drain_ms=20;assert(!pthread_create(&th,NULL,drain_later,&fd));run(5000);pthread_join(th,NULL);}slow=-1;
+ CHECK(rc==EFS_OK&&at('S',1)>=0&&!failed[1]);done();
  /* poll() interrupted: nothing is sent on, dropped or blamed for it; the next poll goes on. An interrupted
   * first look shows nothing writable, so it gives all three members time: 300 ms, still no more than one poll each */
  cell="eintr";puts(cell);setup();fill(0);eintr=3;run(5000);
