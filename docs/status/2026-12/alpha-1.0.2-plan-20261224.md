@@ -27,6 +27,8 @@ not repaired in 1.0.2. Where the text below counts K541 in, it no longer does; t
 
 **Dec 28 ([D236](../decisions.md)):** [K121](../k/K121.md)'s data loss is repaired in 1.0.2.
 
+**Dec 28 ([D237](../decisions.md)):** [K365](../k/K365.md) leaves 1.0.2 and goes to 1.1.
+
 ## Rules for this work
 
 - 1.0.1 stays frozen and its gate has the hosts first. Investigation runs on the Mac until the gate leaves a host.
