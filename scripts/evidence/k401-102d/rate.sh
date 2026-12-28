@@ -1,4 +1,4 @@
-R=/data1/07/k401t
+R=/data1/07/k401t2
 B=/data1/07/k401r # the trees, built there by the stopped RDMA series
 say() { echo "$*" >> $R/out; }; stop() { say "STOP: $*"; say DONE; exit 1; }
 export PYTHONDONTWRITEBYTECODE=1 EFS_STORE_ROOT=$R/store TMPDIR=/tmp/efs/mounts/k401r PATH=$R/bin:$PATH
