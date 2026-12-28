@@ -46,11 +46,27 @@ def sub(a, b):
 
 
 sub('static int put_fragments_parallel_once(', NOTE + '\nstatic int put_fragments_parallel_once(')
-# the loop as it was: one poll per member
-sub('            int pr = poll(&p, 1, wait_ms);\n',
-    '            struct pollfd z = p;\n'
-    '            int k595_ready = poll(&z, 1, 0) > 0 && (z.revents & POLLOUT);\n'
-    '            uint64_t k595_t0 = report_clock_ms();\n'
-    '            int pr = poll(&p, 1, wait_ms);\n'
-    '            k595_note(p.fd, frag_len, k595_ready, report_clock_ms() - k595_t0, pr == 0);\n')
+if 'int64_t send_until = 0;' not in s:  # the loop before K595: one poll per member
+    sub('            int pr = poll(&p, 1, wait_ms);\n',
+        '            struct pollfd z = p;\n'
+        '            int k595_ready = poll(&z, 1, 0) > 0 && (z.revents & POLLOUT);\n'
+        '            uint64_t k595_t0 = report_clock_ms();\n'
+        '            int pr = poll(&p, 1, wait_ms);\n'
+        '            k595_note(p.fd, frag_len, k595_ready, report_clock_ms() - k595_t0, pr == 0);\n')
+else:  # one poll for all: the sockets as the first pass finds them, and the members given up (max_ms is not measured)
+    sub('    int64_t send_until = 0;\n', '    int64_t send_until = 0;\n    int k595_first = 1;\n')
+    sub('        int pr = !tcp ? 0 :',
+        '        if (k595_first) {\n'
+        '            struct pollfd z[EFS_NUM_FRAGMENTS];\n'
+        '            memcpy(z, pfds, sizeof(z));\n'
+        '            (void)poll(z, EFS_NUM_FRAGMENTS, 0);\n'
+        '            for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)\n'
+        '                if (z[i].fd >= 0)\n'
+        '                    k595_note(z[i].fd, frag_len, (z[i].revents & POLLOUT) != 0, 0, 0);\n'
+        '            k595_first = 0;\n'
+        '        }\n'
+        '        int pr = !tcp ? 0 :')
+    sub('/* No request sent on this connection: safely return it to pool. */\n',
+        '/* No request sent on this connection: safely return it to pool. */\n'
+        '                __atomic_fetch_add(&k595_missed, 1, __ATOMIC_RELAXED);\n')
 p.write_text(s)
