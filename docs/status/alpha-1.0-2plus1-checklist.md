@@ -737,8 +737,18 @@ Historical October 22 legend (retained):
 | K611 | after a start the metadata store reads every segment again to build its filters, and the queued segments stay pinned | metadata database, start-up cost growing with the store; read in source | OPEN | unstated | [K611](k/K611.md) |
 | K612 | readdir() on a server: after the range scan each name of a page is read again from the store, 512 reads for 256 names | metadata database, work per listing; read in source | OPEN | unstated | [K612](k/K612.md) |
 | K613 | one deep project tree may load one metadata group: a nested directory goes to its parent's group (to be measured) | metadata database, a measurement row; placement read in source, load not measured | OPEN | unstated | [K613](k/K613.md) |
+| K614 | a mount that gets a second SIGTERM or SIGHUP while it is finishing after the unmount dies before it gives its session back; other mounts then get EIO until an operator fences it | client, unmount; seen once, the cause inferred from logs and source, not reproduced | OPEN | no | [K614](k/K614.md) |
+| K615 | a leader sends a follower one batch of log entries and sends the next only after its reply | performance, server Raft; read in source, no cost measured | OPEN | no | [K615](k/K615.md) |
+| K616 | one thread and one mutex serve both metadata groups, so applying one group's backlog holds up the other's proposals and reads | performance, server Raft; read in source, no cost measured | OPEN | no | [K616](k/K616.md) |
+| K617 | the member-to-member sender sends up to its depth of frames to a peer and then waits for every transport reply before it sends anything else | performance, server Raft; read in source, no cost measured | OPEN | no | [K617](k/K617.md) |
+| K618 | a snapshot cut makes two records durable with two syncs while the host mutex and the log mutex are held | performance, server Raft; read in source, no cost measured | OPEN | no | [K618](k/K618.md) |
+| K619 | a log rotation copies the tail, syncs, renames and syncs the directory while every group's appends wait | performance, server Raft; read in source, no cost measured | OPEN | no | [K619](k/K619.md) |
+| K620 | each log record is its own write() call, also when the sync is deferred | performance, server Raft; read in source, no cost measured | OPEN | no | [K620](k/K620.md) |
+| K621 | a proposal waits for the whole shared log tail to be durable, also records appended after its own for another group | performance, server Raft; read in source, no cost measured | OPEN | no | [K621](k/K621.md) |
+| K622 | a follower that imports a snapshot gets one chunk per round trip, and the last chunk again about every heartbeat while it imports | performance, server Raft; read in source, no cost measured | OPEN | no | [K622](k/K622.md) |
+| K623 | a pending read's index is moved forward by every later commit, so the read waits for writes that arrived after it | performance, server Raft; read in source, no cost measured | OPEN | no | [K623](k/K623.md) |
 
-Current counts: 73 FIXED / 254 VERIFIED / 18 VERIFY / 20 CLOSED / 9 DECIDED / 239 OPEN (613 rows).
+Current counts: 73 FIXED / 254 VERIFIED / 18 VERIFY / 20 CLOSED / 9 DECIDED / 249 OPEN (623 rows).
 <!-- K-REGISTER:END -->
 
 

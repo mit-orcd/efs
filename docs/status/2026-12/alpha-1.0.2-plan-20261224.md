@@ -109,6 +109,9 @@ are joined.
 Dec 28: `EFS_ERR_NOT_RESIDENT` (D184 step 2, Astra's branch) gets -40; -38 is `EFS_ERR_STORE`'s. The next free error number is
 -41.
 
+Dec 28, MANIFEST reader bits: 16u is `EFS_KV_READER_LEVELS` (levels 2 and deeper; defined only in the commit that writes them)
+and 32u is kept for [K506](../k/K506.md).
+
 ## The gate's source trees (fable, Dec 24)
 
 On Dec 24 the shared ORCD scratch refused new files (`EDQUOT`) while two gate trials of 1.0.1 ran; many unpacked source trees lay there.
