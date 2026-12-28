@@ -996,6 +996,7 @@ static void host_stop_senders(struct efs_raft_host *h);
 static void host_rec_mark(struct efs_raft_host *h, uint32_t shard);
 static void host_rec_note(struct efs_raft_host *h, uint32_t shard);
 static void host_rec_apply_end(struct efs_raft_host *h, int went_in);
+static void host_rec_mark_all(struct efs_raft_host *h);
 
 static int env_on(const char *name)
 {
@@ -5206,6 +5207,10 @@ static int snap_import_settle(struct efs_raft_host *h, struct host_group *g,
     /* The installed snapshot's index, not applied: apply_committed also
      * advances applied over empty and config entries. */
     ok = install_known ? install_rc == EFS_OK : efs_raft_snap_index(g->r) >= incl;
+    /* K591: this member never applied the PREPAREs behind the image's intents and decisions, so no mark names
+     * them. Both install paths (the pump's and the leader's retry) are confirmed here. */
+    if (ok)
+        host_rec_mark_all(h);
     /* K127: an image below the old applied index rolled the core back; the
      * node-local cursor and applied.N checkpoint must follow before the mark
      * goes, or a restart would resume above the store and skip entries. */
