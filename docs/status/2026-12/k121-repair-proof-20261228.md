@@ -79,29 +79,32 @@ span write 2 is refused by the apply too.
 **Today's sweep already makes the state.** `efs_meta_apply_trunc_sweep` raises the lane to e+1 and zeroes `max_end` from
 a history carried in the command; nothing waits for the member's inode replica. A publication at the new epoch does the
 same. A call ReadIndexes the inode group, then the lanes' group (`host_read_inode_lanes_reuse`): if the shrink commits and
-the sweep applies between the two and the replica still lags at the second row read, the lane is dropped and the size is
+the sweep (proposed by the GC pass `host_gc_trunc_pass`, so some time after the shrink) applies between the two and the replica still lags at the second row read, the lane is dropped and the size is
 **smaller than both old and new**. It takes a call overlapping the `truncate()` or its sweep. POSIX: `stat()` sees old or
 new; `read()` is not short on bytes present under both. Unit `sweep_lagging_row` (real sweep apply), red: 25296896
-against 58982400. Own row (number from the lead). The repair adds every shrink's RESOLVE (`stat_lagging_row`, red).
+against 58982400: shown in the apply layer, in one store built by hand, **not on a mount**; how wide the window is on a
+cluster was not measured, and the new-epoch publication route has no unit. Own row (number from the lead). The repair adds every shrink's RESOLVE (`stat_lagging_row`, red).
 
 **Cure.** Every raise of a lane epoch (sweep, publication, RESOLVE) is proposed only after the inode entry committed. So
 on a lane above the row, one fresh ReadIndex of the inode group must show the row at least there: read again after it,
-once per epoch rise; if it still does not, refuse with a code the mount retries and print a line, never a size. It
-belongs **inside the shared stat read** (under every caller below), so a reply after a committed operation does not turn
-into an error. Not a bare re-read.
+once per epoch rise; if it still does not, refuse with a code the mount retries and print a line, never a size. Split: the library
+(`efs_meta_apply_getattr_rev`, which cannot ReadIndex) answers `EFS_ERR_BUSY`, an existing code, for a lane above the row;
+the host's shared stat read does the ReadIndex and reads again, under every host caller below, so a reply after a
+committed operation does not turn into an error. The offline readers (`query_catalog.c`, `query_disk.c`) and the sim are
+not classified.
 
 | consumer | with the lane at e+1, row e | wrong result? |
 |---|---|---|
 | `stat()`; the size in LOOKUP, path lookup, hold, SETATTR/`truncate`, `utimens`, `link`, `rename`, `unlink` replies (all `efs_meta_apply_getattr*`) | lane dropped | **yes**: the mount caches it |
-| `read()` end of file, `lseek(SEEK_END)` | the mount's cached size from those replies | **yes** while cached (by reading; how long it is cached was not read) |
+| `read()` end of file, `lseek(SEEK_END)` | the mount's cached size from those replies (`read.c` 2741, 2771); a short `read()` asks again once (K187) | **yes** while cached; how long it stays cached and the server-side read path were **not traced** |
 | `O_APPEND` offset (`efs_meta_capture_append`) | BUSY | no (unit `sweep_lagging_row`: -13) |
-| second `truncate()`, EXTEND or SHRINK | may pick EXTEND from the small size; the entry carries `expect_epoch` e and the committed row is e+1: STALE | no (by reading) |
+| second `truncate()`, EXTEND or SHRINK | may pick EXTEND from the small size; the entry carries `expect_epoch` e and the committed row is e+1: STALE | no (by reading; the mount's `resize_file` only partly read) |
 | `fallocate()` | extends to an end the small size does not cover: the `truncate` is STALE as above; `KEEP_SIZE` with an end inside both sizes but past the small one answers EOPNOTSUPP | **yes**, the errno (by reading, `ll_fallocate_run`) |
-| `efs_meta_apply_size_floor` via `host_pub_cut_from` | a lower floor | no stored data cut: it only trims this REPORT's commands, more of them are sent again; nothing committed is removed (by reading) |
+| `efs_meta_apply_size_floor` via `host_pub_cut_from` | a lower floor | **open**: a low floor turns an excused loss into a cut, which drops units from this REPORT (`host_pub_cut_apply`). The answer is then not OK and the mount keeps them dirty and replays ("STALE is never an acknowledgement", `write.c`). What the replay does with them was not traced to `fsync()`; no unit |
 | `efs_meta_pack_candidate` | cannot reach the state | no: it reads lane 0 only, on the row's shard, same log as the row; the packer takes files with no other lane |
 
-So the two others need no rule of their own. No apply path reads a computed size (grep of `meta_apply`). Stat cache: by
-reading, a transient answer is kept only under the inode's old revision, a refusal is not cached; not tested.
+So the pack candidate needs no rule; the floor's answer is open. No apply path reads a computed size (grep of `meta_apply`). The host's stat
+cache was **not traced**.
 
 **The moved revision** (RESOLVE now moves it at every shrink): the per-operation table (who looks again, bound, what a
 program sees) is the second reader's by source and is **not on this page yet**.
@@ -114,9 +117,12 @@ a **new** transaction and the stage compare never sees two epochs under one id. 
 **A dead coordinator's parked PREPAREs**, when the resend crosses a shrink, are no longer aborted by the repeated id
 (K43). The K148 early path does not apply (a publication id names no issuing node). The recovery thread does:
 `host_txn_recover_pass`, every 1 s on each group's leader, takes a shard whose PREPARE mark is 5 s old
-(`HOST_REC_AGE_NS`) and records whose id time is 5 s old, decides ABORT and resolves every part. So about **6 s**, plus an
-election if the leader changes; the resend is BUSY meanwhile and the client's budget is 30 s (`write.c:1581`). By source:
-no new EIO unless recovery itself fails for over 20 s. **Not measured**; the mounted cell with a coordinator killed after
+(`HOST_REC_AGE_NS`) and records whose id time is 5 s old, decides ABORT and resolves every part. By those constants about **6 s** (a new leader starts its marks
+at its election, so 5 s after it); the resend is BUSY meanwhile and the client's budget is 30 s (`write.c:1581`). By source:
+no new EIO unless recovery takes over 30 s. K106 once
+measured 29 to 30 s when recovery sat behind the reclaim step; it has had its own thread since, and no measurement after
+that was looked up. The case may be narrower: `truncate_lazy` finishes standing publication pins before its capture
+(which set shapes take an inode pin was not checked). **Not measured**; the mounted cell with a coordinator killed after
 PREPARE, across a shrink, times `fsync()`.
 
 ### The member's pack (`tests/test_k121_repack.py`, Mac and fcstor004, real pack and apply)
