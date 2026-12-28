@@ -3,7 +3,8 @@
 
   append_cells.py check       two mounts append 4 KiB O_APPEND records to one file; appends after a truncate that grew
                               the file; all read through a third, fresh mount
-  append_cells.py speed [N]   N 4 KiB appends (default 16384): client CPU seconds per GiB; 1 GiB of 1 MiB write()s: MiB/s
+  append_cells.py speed [N]   N 4 KiB appends (default 16384) to one file, then N more, 31 to a file: client CPU
+                              seconds per GiB for each; N more over 16 files at once; 1 GiB of 1 MiB write()s: MiB/s
 K603_FUSE names another efs-fuse binary (the base's).
 """
 import os, sys, tempfile, threading, time
@@ -88,16 +89,46 @@ def speed(c, env, count):
         assert os.write(fd, data) == REC
     os.fsync(fd)
     c1, t1 = cpu(a), time.time()
+    append_s = t1 - t0
     os.close(fd)
+    # The tail cell: 31 appends into one chunk of a file, no fsync; new file after that.
+    files = max(1, count // 31)
+    c2 = cpu(a)
+    for f in range(files):
+        tfd = os.open(a.path / f'tail{f}', os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        for _ in range(31):
+            assert os.write(tfd, data) == REC
+        os.close(tfd)
+    c3 = cpu(a)
+    # Many files at once: 16 writer threads, a file each, no fsync (a taken body is cleared under its shard's lock).
+    each = max(1, count // 16)
+
+    def one(k):
+        mfd = os.open(a.path / f'many{k}', os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        for _ in range(each):
+            assert os.write(mfd, data) == REC
+        os.close(mfd)
+
+    th = [threading.Thread(target=one, args=(k,)) for k in range(16)]
+    c4, t4 = cpu(a), time.time()
+    for x in th:
+        x.start()
+    for x in th:
+        x.join()
+    c5, t5 = cpu(a), time.time()
+    for k in range(16):
+        assert (a.path / f'many{k}').stat().st_size == each * REC, f'many{k} is short'
     fd = os.open(a.path / 'plain', os.O_WRONLY | os.O_CREAT, 0o644)
     block = os.urandom(MiB)
+    t1 = time.time()
     for _ in range(1024):
         assert os.write(fd, block) == MiB
     os.fsync(fd)
     t2 = time.time()
     os.close(fd)
-    print(f'speed: append_cpu_s_per_GiB={(c1 - c0) * (1 << 30) / (count * REC):.1f} append_s={t1 - t0:.1f} '
-          f'plain_MiB_s={1024 / (t2 - t1):.0f}')
+    print(f'speed: append_cpu_s_per_GiB={(c1 - c0) * (1 << 30) / (count * REC):.1f} append_s={append_s:.1f} '
+          f'tail_cpu_s_per_GiB={(c3 - c2) * (1 << 30) / (files * 31 * REC):.1f} '
+          f'many_cpu_s_per_GiB={(c5 - c4) * (1 << 30) / (16 * each * REC):.1f} many_s={t5 - t4:.1f} plain_MiB_s={1024 / (t2 - t1):.0f}')
 
 
 work = Path(tempfile.mkdtemp(prefix='k603-', dir=os.environ.get('TMPDIR')))

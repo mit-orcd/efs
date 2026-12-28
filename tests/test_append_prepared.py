@@ -250,8 +250,12 @@ static void appends_clear_only_the_rest(void){
  struct efs_append_stage *p=NULL;cleared=0;
  assert(!efs_client_append_stage_alloc(1,8,&p));
  struct unit_ino *u=p->unit;u->n=0;
+ static uint8_t before[EFS_CHUNK_SIZE];memcpy(before,entry(0)->data,cs);
  assert(!efs_client_append_stage_enter(p));efs_client_append_stage_commit(p,4196,big);efs_client_append_stage_free(p);
  uint64_t held=cleared;
+ /* The held body: the append's bytes and nothing else changed. */
+ assert(!memcmp(entry(0)->data+4196,big,8));
+ memcpy(before+4196,big,8);assert(!memcmp(entry(0)->data,before,cs));
  printf("cleared per append: 4KiB start=%llu middle=%llu end=%llu across=%llu grown=%llu after-failed=%llu "
   "held-body=%llu; 1MiB aligned=%llu unaligned=%llu\n",(unsigned long long)start,(unsigned long long)middle,
   (unsigned long long)end,(unsigned long long)across,(unsigned long long)grown,(unsigned long long)again,
