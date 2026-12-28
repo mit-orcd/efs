@@ -66,6 +66,7 @@ struct efs_file_handle {
     struct efs_wb_description *errors;
     char *snapshot; /* Immutable virtual-file bytes owned by this open. */
     size_t snapshot_len;
+    struct efs_read_seq seq; /* read-ahead state of this open (K401) */
 };
 
 /* Set by the ll_* body for the request it serves (ll_run.c); ll_ctx()

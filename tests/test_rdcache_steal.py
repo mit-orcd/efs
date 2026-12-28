@@ -12,6 +12,10 @@ can be reused.
 K264: readers 4,096 chunks (512 MiB) apart in one file must keep their images
 at once, one stream and two inodes must still spread over the ways, and
 concurrent lanes run clean under TSan.
+
+K265: a body a reader has used is stolen before a read-ahead body still
+waiting for its reader, also from a later window; with only waiting bodies the
+oldest is taken; one that waited 1,024 steals counts as used.
 """
 from pathlib import Path
 import os
@@ -103,6 +107,15 @@ static void put(efs_ino_t ino, uint32_t ci)
     memset(src, (int)(uint8_t)ci, sizeof(src));
     (void)rdcache_put_inner(ino, ci, src, LEN, 0, 0, 0);
 }
+/* A body read-ahead stored: nobody has read it yet. put() is a demand fetch's store. */
+static void ahead(efs_ino_t ino, uint32_t ci)
+{
+    uint8_t *b = efs_buf_alloc_prefetch(LEN);
+    assert(b);
+    memset(b, (int)(uint8_t)ci, LEN);
+    if (!rdcache_put_inner(ino, ci, b, LEN, 1, 0, 0))
+        efs_buf_free(b, LEN);
+}
 static void drop_all(void)
 {
     for (unsigned s = 0; s < RDCACHE_SLOTS; s++)
@@ -130,7 +143,8 @@ static void *lane(void *arg)
     uint32_t base = (uint32_t)(uintptr_t)arg * 4096;
     for (uint32_t i = 0; i < 64; i++) {
         put(46, base + i);
-        (void)cached(46, base + i);   /* another lane may have reused the body */
+        if (!(base / 4096 % 2))       /* odd lanes leave theirs waiting (TSan) */
+            (void)cached(46, base + i);   /* another lane may have reused the body */
     }
     return NULL;
 }
@@ -174,9 +188,85 @@ static void lanes(void)
     assert(!live);
     allocs = frees = 0;
 }
+/* A chunk of ino 47 whose bucket is in 64-slot window `win`; `skip` picks another. */
+static uint32_t ci_in(unsigned win, unsigned skip)
+{
+    for (uint32_t ci = 0;; ci++)
+        if (rdcache_slot(47, ci) / 64 == win && !skip--)
+            return ci;
+}
+static int held(uint32_t ci) { return rdcache_find(rdcache_slot(47, ci), 47, ci) != NULL; }
+static void steal_one(void)
+{
+    uint8_t *b = rdcache_steal_body(LEN);
+    assert(b);
+    efs_buf_free(b, LEN);
+}
+static void order(void)
+{
+    budget = 64;
+    /* A used body in window 3 goes before a waiting one in window 0. */
+    uint32_t wait0 = ci_in(0, 0), used3 = ci_in(3, 0);
+    g_rdcache_steal_cursor = 0;
+    ahead(47, wait0);
+    put(47, used3);
+    assert(cached(47, used3));
+    steal_one();
+    assert(held(wait0) && !held(used3));
+    drop_all();
+    /* Only waiting bodies: the oldest goes, not the first window's. */
+    uint32_t old2 = ci_in(2, 0), new0 = ci_in(0, 0);
+    g_rdcache_steal_cursor = 0;
+    ahead(47, old2);
+    ahead(47, new0);
+    steal_one();
+    assert(!held(old2) && held(new0));
+    drop_all();
+    /* The search ends after 8 windows: a used body further on is not reached. */
+    uint32_t far = ci_in(9, 0);
+    g_rdcache_steal_cursor = 0;
+    ahead(47, wait0);
+    put(47, far);
+    assert(cached(47, far));
+    steal_one();
+    assert(!held(wait0) && held(far));
+    drop_all();
+    /* Waiting protects for 1,023 steals, not 1,024. */
+    for (uint32_t before = 1022; before <= 1023; before++) {
+        uint32_t waited = ci_in(0, 0), used = ci_in(0, 1);
+        g_rdcache_steal_cursor = 0;
+        ahead(47, waited);
+        g_rdcache_steal_cursor = before * 64; /* that many steals since the store */
+        put(47, used);
+        assert(cached(47, used));
+        steal_one();
+        assert(held(waited) == (before == 1022));
+        assert(held(used) == (before == 1023));
+        drop_all();
+    }
+    /* A demand fetch's body has had its reader: it goes before read-ahead... */
+    uint32_t demand3 = ci_in(3, 0);
+    g_rdcache_steal_cursor = 0;
+    ahead(47, wait0);
+    put(47, demand3);
+    steal_one();
+    assert(held(wait0) && !held(demand3));
+    drop_all();
+    /* ...and a cache of them ends a steal at the first window, not the eighth (cold random reads). */
+    uint32_t old3 = ci_in(3, 1), young0 = ci_in(0, 2);
+    g_rdcache_steal_cursor = 0;
+    put(47, old3);
+    put(47, young0);
+    steal_one();
+    assert(held(old3) && !held(young0));
+    drop_all();
+    assert(!live);
+    allocs = frees = 0;
+}
 int main(void)
 {
     lanes();
+    order();
 
     /* Real allocator stride: 64 files on one metadata shard, chunk 0.
      * Every accepted cache entry must remain readable with its own bytes;
