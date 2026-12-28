@@ -296,8 +296,9 @@ static void puts_budget(void)
     assert(efs_rmsg_rx_peek(&r) && !memcmp(efs_rmsg_rx_peek(&r)->frame,body,total));
     efs_rmsg_rx_destroy(&r);assert(!b.used);
 }
-/* K598: PUTs shorter than their header, exactly the header, and one data byte: assembled, read, freed. The data
- * offset lies past the message's end for the short ones; only its address is computed. */
+/* K598: PUTs shorter than their header, exactly the header, and one data byte: assembled, read, then released or
+ * handed over (take moves the message down to the block's start; the caller frees it). The data offset lies past
+ * the message's end for the short ones; only its address is computed, as an integer. */
 static void puts_short(void)
 {
     const unsigned head=5+EFS_PUT_HEADER_LEN,totals[]={5,6,head-1,head,head+1};
@@ -310,8 +311,14 @@ static void puts_short(void)
         assert(efs_rmsg_rx_feed(&r,wirep,segment(wirep,1,total,0,total,body))==1);
         const struct efs_rmsg_view *v=efs_rmsg_rx_peek(&r);
         assert(v && v->len==total && !memcmp(v->frame,body,total));
-        assert((uintptr_t)(v->frame+head)%4096==0);
+        assert(((uintptr_t)v->frame+head)%4096==0);
         assert(b.used==total+EFS_RMSG_PUT_SLACK);
+        if(i%2) efs_rmsg_rx_release(&r);
+        else { unsigned char *m=efs_rmsg_rx_take(&r);assert(m && !memcmp(m,body+5,total-5));free(m); }
+        assert(!b.used);
+        assert(efs_rmsg_rx_feed(&r,wirep,segment(wirep,2,total,0,total,body))==1);
+        if(!(i%2)) efs_rmsg_rx_release(&r);
+        else { unsigned char *m=efs_rmsg_rx_take(&r);assert(m && !memcmp(m,body+5,total-5));free(m); }
         efs_rmsg_rx_destroy(&r);assert(!b.used);
     }
 }

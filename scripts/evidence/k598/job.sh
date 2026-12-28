@@ -38,7 +38,8 @@ A="reclaim_inode_proof reclaim_segment_proof put_sync_commit_roots k36_recovery 
 T="reclaim reclaim_inode_proof reclaim_segment_proof put_sync_commit_roots k423_burst_space waiter_cut_rdma k36_recovery k36_segment_recovery store_durability"
 step asan sh -c "cd $R/new && EFS_SAN_LOGDIR=$R/san-asan EFS_SAN_ONLY='$A' bash tests/sanitizer_check.sh asan"
 step tsan sh -c "cd $R/new && EFS_SAN_LOGDIR=$R/san-tsan EFS_SAN_ONLY='$T' bash tests/sanitizer_check.sh tsan"
-grep -E '^(FAIL|NOTRUN)|VERDICT' $R/asan.log $R/tsan.log | cut -c1-200
+step leak sh -c "cd $R/new && EFS_LEAK_ONLY=store_overwrite bash tests/leak_check.sh"
+grep -E '^(FAIL|NOTRUN)|VERDICT' $R/asan.log $R/tsan.log $R/leak.log | cut -c1-200
 for s in address,undefined thread; do
   step rmsg-$s sh -c "cd $R/new && gcc -std=c99 -O1 -g -fsanitize=$s -fno-sanitize-recover=all -Iinclude tests/test_rdma_message.c src/common/rdma_message.c -pthread -o $R/rmsg-$s && $R/rmsg-$s"
 done
