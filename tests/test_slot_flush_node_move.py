@@ -24,8 +24,7 @@ The fix finds the entry by (ino, ci) and tells three states apart by this flush'
                   image and marked unsent (the arm the removed node_gone loop of test_put_window_callers.py covered).
                   Pins the install, not that it is right. By reading (piece c), on a mount the only way an entry in
                   upload loses its body is a newer REPORT in dcache_note_committed (owns_body does not count
-                  snapshots); that REPORT supersedes the failure (committed_late below). In code one more route:
-                  a writer bound before the take and still unowned, then efs_dcache_retire_clipped (no caller in src)
+                  snapshots); that REPORT supersedes the failure (committed_late below).
   removed         N's own inode removed while the PUT ran (dcache_drop_locked(.., -1), as dcache_retire_gone), the
                   PUT fails with an error that is not "gone": nothing of N's comes back
   recreated       as removed, then a later write() made a new dirty entry of (ino, ci) from other bytes: it keeps

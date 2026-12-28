@@ -2,7 +2,6 @@
  * Also cover the client geometry and range helpers after removing copies. */
 #include "efs/byteorder.h"
 #include "efs/meta_setattr_command.h"
-#include "efs/writer_ranges.h"
 #include "../src/client/client_internal.h"
 #include "../src/kv/kv_order.h"
 #include <assert.h>
@@ -68,9 +67,6 @@ int main(void)
     g_client.export.chunk_size=3;assert(efs_client_chunk_size()==EFS_DEFAULT_CHUNK_SIZE);
     uint8_t *frags[EFS_NUM_FRAGMENTS];efs_client_frag_ptrs(b,8,frags);
     for(unsigned i=0;i<EFS_NUM_FRAGMENTS;i++)assert(frags[i]==b+8*i);
-    assert(efs_writer_buffers_overlap(b,8,b+7,8));
-    assert(!efs_writer_buffers_overlap(b,8,b+8,8));
-    assert(!efs_writer_buffers_overlap(b,0,b,8));
     assert(kv_key_cmp(NULL,0,NULL,0)==0);
     assert(kv_key_cmp((const uint8_t *)"a",1,(const uint8_t *)"aa",2)<0);
     assert(kv_key_cmp((const uint8_t *)"\xff",1,(const uint8_t *)"a",1)>0);

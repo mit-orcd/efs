@@ -10,20 +10,19 @@ Usage: test_k114_read_sites.py getchunks|query|pinned|report|mkdir|bounded (one 
  report     K106: a REPORT with a publication id through rpc_send_recv_dual_once, with the bound the real caller sets (the default
             or more) or none, calls the hook once per attempt and after the cut repeats the same bytes on the other dual voter
             (the late copy is refused at apply, K122); without a publication id, or with a shorter bound, it never calls the
-            hook; and the hook is called from exactly ten places in
-            the whole file (rpc_send_recv_shard_once, efs_client_rpc_getchunks_fileid, query_snapshot_rpc, rpc_send_recv_dual_once, rpc_mkfs_exchange, efs_client_rpc_readdir_cur, and since K106 efs_client_rpc_writer_view, efs_client_rpc_lane_writer_view and efs_client_rpc_publication,
+            hook; and the hook is called from exactly eight places in
+            the whole file (rpc_send_recv_shard_once, efs_client_rpc_getchunks_fileid, query_snapshot_rpc, rpc_send_recv_dual_once, rpc_mkfs_exchange, efs_client_rpc_readdir_cur, and since K106 efs_client_rpc_writer_view,
             and since K263 efs_client_rpc_getattr_recv, whose failed receive makes the read run its serial sequence):
-            any other receive (lane bootstrap, publication retire, revoke ladder, mutations) that gains a call fails here;
+            any other receive (revoke ladder, mutations) that gains a call fails here;
  mkdir      K114 fix 3: an identified INODE_CREATE (a directory) through rpc_send_recv_dual_once calls the hook once per attempt,
             and after the cut repeats on the other dual voter with the same op-id bytes;
- view, lane_view, publication  K106: the writer view, the lane writer view and the publication submit/status call the hook once per
-            attempt before the receive, then repeat on another voter (the cut member is down for the next pick) instead of waiting
-            out the transport timeout or returning the error; a publication retire (query_only=2) is not cut;
+ view       K106: the writer view calls the hook once per attempt before the receive, then repeats on another voter
+            (the cut member is down for the next pick) instead of waiting out the transport timeout or returning the error;
  bounded    K114 fix 3: the same request with a bound of its own (recv_ms > 0) is not cut (the probe must not outlast it)."""
 from pathlib import Path
 import os,re,shlex,subprocess,sys,tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parent));from sanitize_env import cflags,wrap
-case=sys.argv[1];assert case in('getchunks','query','pinned','report','mkdir','bounded','view','lane_view','publication'),case
+case=sys.argv[1];assert case in('getchunks','query','pinned','report','mkdir','bounded','view'),case
 root=Path(__file__).resolve().parents[1];r=(root/'src/client/inode_rpc.c').read_text()
 def cut(t,x,y):
  """text from the definition of x (not a prototype or a call) to the next y"""
@@ -38,7 +37,7 @@ if case=='report':
   fns=re.findall(r'^[A-Za-z_][\w \*]*?\b(\w+)\([^;{]*?\)\s*\{',body[:m.start()],flags=re.M|re.S)
   found.append(fns[-1])
  want=['efs_client_rpc_readdir_cur','rpc_send_recv_shard_once','efs_client_rpc_getchunks_fileid','query_snapshot_rpc','rpc_send_recv_dual_once','rpc_mkfs_exchange',
-       'efs_client_rpc_writer_view','efs_client_rpc_lane_writer_view','efs_client_rpc_publication','efs_client_rpc_getattr_recv']
+       'efs_client_rpc_writer_view','efs_client_rpc_getattr_recv']
  assert sorted(found)==sorted(want),(found,want)
  # who may send a raw-cut exchange (K106 round 4): the helper's callers, the callers of session_command_reply, the
  # session sub-commands, and the only two senders of RAFT_MKFS. session_revoke_submit cuts a DELEGATE only (K488: judged
@@ -67,15 +66,10 @@ def build2(code):
   subprocess.run(CC+['-std=gnu11', '-include', str(root/'src/client/progress.h'), '-include', str(root/'tests/k171_wait_stubs.h'),'-pthread']+cflags()+['-Wall','-Wextra','-Werror','-Wno-unused-function','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),'-o',str(p.with_suffix(''))],check=True)
   q=subprocess.run(wrap()+[str(p.with_suffix(''))],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=90)
   print(q.stdout,end='');assert q.returncode==0,(q.returncode,q.stderr)
-if case in('view','lane_view','publication'):
- fnname={'view':'int efs_client_rpc_writer_view(','lane_view':'int efs_client_rpc_lane_writer_view(','publication':'int efs_client_rpc_publication('}[case]
- end={'view':'static int rpc_writer_retry_pause(unsigned attempt)\n{','lane_view':'int efs_client_rpc_lane_bootstrap(','publication':'\n}\n'}[case]
+if case=='view':
  full_stub='int efs_client_node_full_unheld(efs_node_id_t n){(void)n;return 0;}\n' # K387: no member is full here
- fn=full_stub+cut(r,'static struct efs_conn *rpc_hint_or_voter(','static int rpc_send_recv_dual(uint8_t type')+'\n'+cut(r,fnname,end)
- if case=='publication':fn+='\n}\n'
- call={'view':'struct efs_msg_inode_writer_view_reply o;int rc=efs_client_rpc_writer_view(5,1,0,&o);',
-       'lane_view':'struct efs_msg_lane_writer_view_reply o;int rc=efs_client_rpc_lane_writer_view(5,1,0,1<<20,&o);',
-       'publication':'struct efs_msg_publication rq;struct efs_msg_publication_reply o;memset(&rq,0,sizeof rq);int rc=efs_client_rpc_publication(&rq,QO,&o);'}[case]
+ fn=full_stub+cut(r,'static struct efs_conn *rpc_hint_or_voter(','static int rpc_send_recv_dual(uint8_t type')+'\n'+cut(r,'int efs_client_rpc_writer_view(','static int rpc_writer_retry_pause(unsigned attempt)\n{')
+ call='struct efs_msg_inode_writer_view_reply o;int rc=efs_client_rpc_writer_view(5,1,0,&o);'
  code=r"""
 #include "client_internal.h"
 #include "efs/kv_key.h"
@@ -119,13 +113,11 @@ static void expect(const char *s){order[on]=0;char got[64];int i=0;for(;i<on;i++
  if(strcmp(got,s)){fprintf(stderr,"order %s want %s\n",got,s);exit(1);}}
 int main(void){
  """+call+r"""
- if(QO==2){assert(rc==EFS_ERR_NET);expect("srd");assert(calls==0);}
- else{assert(rc==EFS_ERR_BUSY);expect("shrdshrd");assert(calls==2&&npick==2&&picked[0]==1&&picked[1]==2);}
+ assert(rc==EFS_ERR_BUSY);expect("shrdshrd");assert(calls==2&&npick==2&&picked[0]==1&&picked[1]==2);
  assert(forgets==0);   /* a silent member is a failed receive, not a hintless refusal: no noted leader is forgotten */
  puts("client read sites: scenario PASS");return 0;}
 """
- for qo in ((0,1,2) if case=='publication' else (0,)):
-  build2(code.replace('QO',str(qo)))
+ build2(code)
  sys.exit(0)
 
 DUAL=case in('report','mkdir','bounded')

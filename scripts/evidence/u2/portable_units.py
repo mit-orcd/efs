@@ -15,7 +15,7 @@ a=p.parse_args();out=a.output.resolve()
 if a.program and (not a.test or len(a.test)!=1):p.error('--program requires exactly one --test')
 if out.is_relative_to(root):raise SystemExit('evidence must be outside Git')
 out.mkdir(parents=True,exist_ok=False)
-common=['common','telemetry','metrics','checksum','settings','publication','publication_ack','membership',
+common=['common','telemetry','metrics','checksum','settings','publication','membership',
  'member_view','placement','request_receipt','protocol','frag_record','pack_ledger','packed_segment',
  'packed_reader','batch_obs','version','record_decode','session_revoke']
 sources=[p for d in ('src/meta','src/meta/meta_apply','src/kv','src/raft') for p in sorted((root/d).glob('*.c'))]
