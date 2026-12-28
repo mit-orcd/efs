@@ -48,7 +48,8 @@ handler += [fn(write_c, p) for p in ('static void fuse_call_killed(', '\nvoid fu
 # The wait of the report that utimensat() and fsync() flush through (K208).
 handler += [fn((root / 'src/client/write.c').read_text(), 'static void report_waits_on_epoch(')]
 # K510: the SIZE reply helper that fuse_setattr_held calls, before it in lookup.c.
-handler += [fn(lookup_c, 'static int size_applied_reply(')]
+if 'static int size_applied_reply(' in lookup_c:
+    handler += [fn(lookup_c, 'static int size_applied_reply(')]
 handler += [fn(lookup_c, 'static int fuse_setattr_held(')]
 # K398: the handlers' first line; this harness's cluster is never replaced.
 handler += ['#define LL_REPLACED(req, ino) do { } while (0)\n']
