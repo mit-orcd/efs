@@ -30,6 +30,7 @@ parts += [fn(rpc, p) for p in (
     'static void rpc_forget_leader(', 'static void rpc_retry_peer(')]
 # The send loop's per-thread BUSY settings, as the source declares them.
 parts += re.findall(r'^static __thread \w+ rpc_tl_busy\w*;.*\n', rpc, re.M)
+parts += [rpc[rpc.index('#define RPC_BUSY_MOVE_N'):rpc.index('\n}', rpc.index('static void rpc_note_ok('))+3]]  # K395 client rule
 parts += [fn(rpc, 'static void rpc_busy_answered(')]
 parts += [fn(rpc, p) for p in (
     'static int rpc_type_mutates(',
