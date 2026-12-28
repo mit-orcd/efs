@@ -24,10 +24,16 @@ static int allocation_after=-1;
 static void efs_buf_fault_alloc_after(int count){allocation_after=count;}
 static int refuse_allocation(void){if(allocation_after<0)return 0;if(!allocation_after)return 1;allocation_after--;return 0;}
 static void *test_calloc(size_t n,size_t size){return refuse_allocation()?NULL:calloc(n,size);}
+#if __has_include(<valgrind/memcheck.h>)
+#include <valgrind/memcheck.h>
+#else
+#define VALGRIND_MAKE_MEM_UNDEFINED(p,n) ((void)0)
+#define VALGRIND_CHECK_MEM_IS_DEFINED(p,n) 0
+#endif
 static uint8_t *bodies[64];static unsigned nbodies;static uint64_t cleared;
 static void *test_body(uint32_t n){
  if(refuse_allocation())return NULL;
- uint8_t *b=efs_buf_alloc(n);if(b){memset(b,0xA5,n);bodies[nbodies++%64]=b;}return b;
+ uint8_t *b=efs_buf_alloc(n);if(b){memset(b,0xA5,n);(void)VALGRIND_MAKE_MEM_UNDEFINED(b,n);bodies[nbodies++%64]=b;}return b;
 }
 static void *counted_memset(void *d,int v,size_t n){
  for(unsigned i=0;i<64;i++)if(bodies[i]&&(uint8_t*)d>=bodies[i]&&(uint8_t*)d<bodies[i]+EFS_CHUNK_SIZE){cleared+=n;break;}
@@ -192,34 +198,40 @@ static void stage_queues_in_order(void){
 /* K603: one append at `at` of `len` bytes into stale pool bodies: every byte of every body it wrote is the
  * append's own or zero. Returns the body bytes cleared. */
 static uint8_t big[1<<20];
+static void check_bodies(uint64_t at,size_t len,const uint8_t *src){
+ for(uint32_t ci=at/EFS_CHUNK_SIZE;ci<=(at+len-1)/EFS_CHUNK_SIZE;ci++){
+  struct dcache_ent *e=entry(ci);assert(e&&e->data&&!e->have_base);
+  assert(!VALGRIND_CHECK_MEM_IS_DEFINED(e->data,EFS_CHUNK_SIZE));
+  uint64_t base=(uint64_t)ci*EFS_CHUNK_SIZE;
+  static uint8_t seen[EFS_CHUNK_SIZE];memset(seen,'P',sizeof(seen));efs_dcache_overlay(1,ci,seen,sizeof(seen));
+  for(uint32_t j=0;j<EFS_CHUNK_SIZE;j++){
+   int mine=base+j>=at&&base+j<at+len;
+   assert(e->data[j]==(mine?src[base+j-at]:0));
+   assert(seen[j]==(mine?src[base+j-at]:'P'));
+  }
+ }
+}
 static uint64_t append_at(uint64_t at,size_t len,int failed_first){
  struct efs_append_stage *p=NULL;
  clean();owner_end=at;memset(bodies,0,sizeof(bodies));
  if(failed_first){
   assert(!efs_client_append_stage_alloc(1,len,&p));assert(!efs_client_append_stage_enter(p));
   efs_client_append_stage_free(p);
+  for(uint32_t ci=0;ci<=(at+len-1)/EFS_CHUNK_SIZE;ci++){struct dcache_ent *e=entry(ci);assert(!e||!e->data);}
  }
  cleared=0;
  assert(!efs_client_append_stage_alloc(1,len,&p));assert(!efs_client_append_stage_enter(p));
+ if(failed_first==2){efs_client_append_stage_leave(p);assert(!cleared);assert(!efs_client_append_stage_enter(p));}
  efs_client_append_stage_commit(p,at,big);efs_client_append_stage_free(p);
  uint64_t did=cleared;
- for(uint32_t ci=at/EFS_CHUNK_SIZE;ci<=(at+len-1)/EFS_CHUNK_SIZE;ci++){
-  struct dcache_ent *e=entry(ci);assert(e&&e->data&&!e->have_base);
-  uint64_t base=(uint64_t)ci*EFS_CHUNK_SIZE;
-  static uint8_t seen[EFS_CHUNK_SIZE];memset(seen,'P',sizeof(seen));efs_dcache_overlay(1,ci,seen,sizeof(seen));
-  for(uint32_t j=0;j<EFS_CHUNK_SIZE;j++){
-   int mine=base+j>=at&&base+j<at+len;
-   assert(e->data[j]==(mine?big[base+j-at]:0));
-   assert(seen[j]==(mine?big[base+j-at]:'P'));
-  }
- }
+ check_bodies(at,len,big);
  return did;
 }
 static void appends_clear_only_the_rest(void){
  const uint64_t cs=EFS_CHUNK_SIZE;
  for(size_t i=0;i<sizeof(big);i++)big[i]=(uint8_t)(i%251+1);
  uint64_t start=append_at(0,4096,0),middle=append_at(100,4096,0),end=append_at(cs-4096,4096,0),
-  across=append_at(cs-4,4096,0),grown=append_at(5*cs+7,4096,0),again=append_at(100,4096,1),
+  across=append_at(cs-4,4096,0),grown=append_at(5*cs+7,4096,0),again=append_at(100,4096,1),retried=append_at(cs-4,4096,2),
   mib=append_at(0,sizeof(big),0),mib_off=append_at(100,sizeof(big),0);
  /* The chunk has a body already (append_at left it): the staged one is not used. */
  append_at(100,4096,0);
@@ -234,7 +246,7 @@ static void appends_clear_only_the_rest(void){
   (unsigned long long)held,(unsigned long long)mib,(unsigned long long)mib_off);
  fflush(stdout);
  assert(start==cs-4096&&middle==cs-4096&&end==cs-4096&&across==2*cs-4096&&grown==cs-4096&&again==cs-4096);
- assert(!held&&!mib&&mib_off==cs);
+ assert(!held&&!mib&&mib_off==cs&&retried==2*cs-4096);
  clean();
 }
 int main(void){
@@ -257,6 +269,7 @@ int main(void){
  clean();fail_copy=2;
  assert(efs_fuse_write_buf_admitted_run_inner(NULL,&input,0,&fi)==4&&owner_end==104&&reflected==104);
  struct dcache_ent *e=entry(0);assert(e&&!e->have_base&&dcache_range_covered(e,100,4)&&!dcache_range_covered(e,0,100));
+ check_bodies(100,4,(const uint8_t*)data);
  assert(!memcmp(e->data+100,data,4));
  uint8_t decoded[128];memset(decoded,'P',sizeof(decoded));
  efs_dcache_overlay(1,0,decoded,sizeof(decoded));
