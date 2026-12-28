@@ -1,6 +1,6 @@
 # Listing a large directory: cost and repair (2026-12-28)
 
-**Verdict: design. No run yet.** Release 1.0.2, item C1 of the client review (row K602, being written);
+**Verdict: PASS (TCP and RDMA mounted cells, ASan and TSan unit entries).** Release 1.0.2, item C1 of the client review (row K602);
 neighbour [K522](../k/K522.md). Read at `83e7c58bc2` (`claude/102-trial-with-new`).
 
 ## The defect
@@ -64,12 +64,66 @@ call. A name added or removed meanwhile may or may not appear (unspecified by PO
 removed meanwhile, the next page returns `ENOENT`, which the C library reports as end of directory; a local
 Linux file system does the same.
 
-**K522 (`rewinddir()`).** With (b) a READDIR at offset 0 on a handle that holds entries only has to drop the
-list, name set, position and `done` flag. It is taken, as its own commit.
+**K522 (`rewinddir()`)** is not part of 1.0.2 (user, Dec 28). The repair on top of (b) is kept on
+`claude/k522-rewind`.
 
-## Proof
+**Who touches a handle.** The kernel takes the open file's position lock around `getdents64()` on a directory
+(`fdget_pos()`, `f_pos_lock`), also for threads that share the descriptor. The mounted run checks it with two
+threads on one descriptor.
 
-Red first, as counts: list entries visited per listing at 1,000, 10,000 and 100,000 names, and metadata
-requests before the first entry is returned. Then the unit and slicer tests of the listing code, ASan and
-TSan, and mounted runs over TCP and RDMA with 100,000 names (layout recorded), also with a second mount
-adding and removing names.
+## Results
+
+Source `4fab74ef19` (src/ as in the hand-over); base `83e7c58bc2`, the same tree with the three client files
+reverted. fcstor004, a shared host with other sessions' runs on it (load 2 to 66), private three-member loopback
+cluster with fault-hook daemons (`tests/faults/efsd`), stores on `/data1/01`, two mounts, buffered I/O, empty files.
+One run per cell: the times show size, not precision.
+
+Counts of the unit test (`tests/test_readdir_large.py`, fake server, 4 KiB replies):
+
+| Names | List steps, base -> head | Requests before the first entry, base -> head | Requests in all |
+|---|---|---|---|
+| 1,000 | 4,578 -> 1,009 | 4 -> 1 | 4 |
+| 10,000 | 404,291 -> 10,080 | 40 -> 1 | 40 |
+| 100,000 | 39,186,708 -> 100,783 | 391 -> 1 | 391 |
+
+Mounted, 100,000 names (directory layout changing: the listing reads source 0 and the lanes up to 64):
+
+| | base, TCP | head, TCP | head, RDMA |
+|---|---|---|---|
+| requests before the first entry | 391 | 1 | 1 |
+| first entry | 0.206 s | 0.001 s | 0.001 s |
+| last entry | 0.364 s | 0.331 s | 0.351 s |
+| `ls -f \| head -1` | 0.212 s | 0.013 s | 0.014 s |
+| `rm -r` | 661.7 s | 611.9 s | 663.8 s |
+| 32 open handles on 10,000 names, one reply each: efs-fuse resident memory | +125,520 kB | +2,848 kB | +2,872 kB |
+
+Head cells, all PASS on TCP and on RDMA: every name exactly once by `ls -f` and `find`; `seekdir()` back and
+forward; three listings while the other mount added and removed names; names created, removed and renamed between
+pages with the name the next page continues after removed 77 times (19,987 names, none missing or twice); two leader
+changes between pages; the member that served the last page stopped, later pages from another; two members stopped
+in the middle, `readdir()` failed with `EBUSY` after 22 s (the request's existing retry limit, not a new one) and
+the same descriptor then returned the rest exactly once; two threads on one descriptor; `rm -r`; POSIX suite
+`--filter dir` 71 of 71 and `--filter readdir` 4 of 4. A member resumed after missing 3,000 creates did not end a
+listing early: on TCP it refused the request (status 7), on RDMA it served all 3,000. In the RDMA run every
+connection of both mounts and all three members used RDMA, no TCP after setup.
+
+Linux (fcstor004): `asan-check` entries `opendir_authority_errno`, `readdir_large`, and `tsan-check` entry
+`readdir_large`, each `VERDICT: PASS`; `test_k465_long_listing` (ASan and TSan flags),
+`test_readdir_permission_authority` and `test_readdir_collection` (ASan) rc 0; `test_sanitizer_gate` PASS.
+Mounted on the same tree, TCP, all rc 0: `test_ao_readdir_live`, `test_k48_readdir`, `test_k171_exit_overwrite`,
+`test_k226_lock_release_mounted`.
+
+Not run: a sanitizer build of `efs-fuse` on a mount; the whole `make test` / `test-long` / `test-slow` lists.
+
+## Reproduce
+
+On a mount host with the pinned libfuse, in a built tree (`make all tests/faults/efsd`):
+
+```
+EFS_STORE_ROOT=<run dir on a data slot> TMPDIR=<local> \
+  python3 scripts/evidence/k602/listing_live.py --work <new dir under the run dir>
+EFS_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_2 ... --bind <the card's address>
+... --base          # an unrepaired build: counts and times only
+```
+
+Run directory, kept: `fcstor004:/data1/01/k602-4fab`.
