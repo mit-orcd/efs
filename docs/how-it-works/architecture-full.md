@@ -13801,6 +13801,11 @@ pre-flush and read several GiB/s. The number is bytes ÷ wall with the flush
 inside. `dd if=/dev/zero` is also invalid here: all-zero payloads skip PUTs.
 Use a non-zero source file.
 
+#### The first write on a new cluster
+
+Writing right after starting a new cluster can give one slow first write (a stall
+of 0.4 to 0.8 s), nothing else; the cause is not named.
+
 ### Local storage benchmarks
 
 Local engine benchmarks now belong to `efs-bench` (Oct 6 2026):
