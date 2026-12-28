@@ -739,7 +739,7 @@ check:
 .PHONY: test-bins
 test-bins: all $(TEST_SPECIAL_BINS) decoder-bins tests/test_apply_wait tests/test_k543_lastkey_fault tests/test_k543_overlap_line \
 	tests/test_k506_wrap_len tests/test_k506_wrap_compact tests/test_k506_lastkey_fault \
-	tests/test_k507_apply_read tests/test_k507_apply_compact tests/test_k507_apply_time tests/test_k507_key_length
+	tests/test_k507_apply_read tests/test_k507_apply_compact tests/test_k507_apply_time tests/test_k549_pair_merge tests/test_k507_key_length
 
 # make test: the fast, CPU-bound unit suite for every edit (each command well
 # under a second; about a minute in all). Slow tests belong in test-long.
@@ -2330,6 +2330,7 @@ test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k543_overlap_lin
 	./tests/test_k507_apply_time
 	./tests/test_k507_key_length
 	./tests/test_k549_pair_merge
+	python3 tests/test_k549_attach_halt.py
 	python3 tests/test_k33_growth.py
 	python3 tests/test_k35_fsync_degraded.py
 	python3 tests/test_k121_late_entry.py
