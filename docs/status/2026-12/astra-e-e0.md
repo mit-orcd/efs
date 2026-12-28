@@ -1,5 +1,7 @@
 # Astra E0 shared cluster
 
+State as of the date of this page; whether the cluster on fcstor012 still runs was not checked on December 28, 2026.
+
 On 2026-12-23, stock devel commit `f3ef950d96c3d615e9942f61d5509883f5839c8d` was built on fcstor012 with `make -j8 all` and private libfuse 3.18.3. The shared build is `/home/erbmi1/efs/src/f3ef950d96c3-astra`. The compressed Git archive checksum matched after transfer. Archive builds report unknown Git metadata at runtime.
 
 Cluster `8b64b225e412d5af` stays running on fcstor012 for E1–E6. All members use TCP, discovery port 0, and 34,359,738,368 bytes of quota each. At 21:23 UTC, all three were up from fstor007 with zero EFS-reported bytes used per store.
