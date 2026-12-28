@@ -573,10 +573,9 @@ int efs_fuse_setattr_ino(fuse_ino_t ino, struct stat *attr, int to_set,
     if (!(to_set & FUSE_SET_ATTR_SIZE))
         return fuse_setattr_held(ino, attr, to_set, fi, reply);
     /* Linux can combine SIZE with mode/timestamps. The nested truncate
-     * then uses this compound barrier, so its thirty-second no-progress budget (K510)
+     * then uses this compound barrier, so its absolute thirty-second end (EFS_WAIT_B_MS, K510)
      * must cover discovery, apply, reply attributes and barrier completion.
-     * K335: a truncate answered BUSY for a lock, pin or open append on the file
-     * moves it to the common no-progress budget (D64) from here. */
+     * K335: a member's file_held BUSY keeps the end; busy_end equals the end here. */
     uint64_t previous = efs_client_rpc_deadline_ms();
     uint64_t start = stats_now_ms(), deadline = start + EFS_WAIT_B_MS, busy_end = start + EFS_WAIT_B_MS;
     if (previous && previous < deadline)

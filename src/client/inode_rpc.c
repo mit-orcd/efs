@@ -4259,8 +4259,9 @@ int efs_client_rpc_setattr(efs_export_id_t export_id, efs_ino_t ino,
                 if (rc != EFS_ERR_NET && rc != EFS_ERR_NO_QUORUM && rc != EFS_ERR_BUSY)
                     break;
             }
-            if ((mask & EFS_SETATTR_SIZE) && (rc == EFS_ERR_NET || rc == EFS_ERR_NO_QUORUM || rc == EFS_ERR_BUSY)) {
-                /* K510: the last copy may still apply; the caller keeps EBUSY, and the log names the identity. */
+            if ((mask & EFS_SETATTR_SIZE) && (rc == EFS_ERR_NET || rc == EFS_ERR_NO_QUORUM)) {
+                /* K510: no answer to the last copy, so it may still apply; the caller keeps EBUSY, and the log names the
+                 * identity. A member's plain BUSY is a refusal that applied nothing: no line, EBUSY as before. */
                 fprintf(stderr, "inode-rpc: setattr ino=%llu opid=%llu: outcome unknown (rc=%d)\n",
                         (unsigned long long)ino, (unsigned long long)q.id.seq, rc);
                 rc = EFS_ERR_BUSY;
