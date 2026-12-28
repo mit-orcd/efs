@@ -43,8 +43,9 @@ def arm(cluster, a, b, control, work, name, during_drain):
             fd = creating.result(timeout=30)
             try:
                 assert os.write(fd, b'ready') == 5
-                release(go2)
-                looking.result(timeout=30)
+                if during_drain:   # after: the create's worker stays held until close() has reported
+                    release(go2)
+                    looking.result(timeout=30)
             finally:
                 os.close(fd)   # base: EIO, the report goes under a grant the file's row no longer holds
         finally:
