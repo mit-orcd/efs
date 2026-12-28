@@ -1611,6 +1611,18 @@ int efs_rdma_send_quiesce(struct efs_rdma_conn *rc)
     }
     return rc->broken ? -1 : 0;
 }
+/* A free pool slot and a data credit, waiting for both until `end`. -1: no progress, the send fails. */
+static int send_slot_wait(struct efs_rdma_conn *rc, int64_t end)
+{
+    for (;;) {
+        if (message_progress(rc,rc->nrecv)<0 || now_us()>=end) return -1;
+        int idx=send_buf_pick(rc);
+        if (idx==-1) return -1;
+        if (idx>=0 && rc->credits.sent-rc->credits.returned<rc->credits.capacity) return idx;
+        OWNER_ADD(rc->credit_stalls, 1);
+        if (message_pause(rc,end)<0) return -1;
+    }
+}
 /* Copy only the current segment into a registered pool slot. Source p1/p2
  * may be reused on return, even if the last SEND CQE has not arrived. */
 int efs_rdma_send_frame(struct efs_rdma_conn *rc, uint8_t type,
@@ -1625,14 +1637,8 @@ int efs_rdma_send_frame(struct efs_rdma_conn *rc, uint8_t type,
     int64_t end=now_us()+(int64_t)ms*1000;
     uint64_t id=++rc->tx_id;
     for (uint32_t off=0;off<total;) {
-        int idx;
-        for (;;) {
-            if (message_progress(rc,rc->nrecv)<0 || now_us()>=end) goto fail;
-            idx=send_buf_pick(rc);if (idx==-1) goto fail;
-            if (idx>=0 && rc->credits.sent-rc->credits.returned<rc->credits.capacity) break;
-            OWNER_ADD(rc->credit_stalls, 1);
-            if (message_pause(rc,end)<0) goto fail;
-        }
+        int idx=send_slot_wait(rc,end);
+        if (idx<0) goto fail;
         uint32_t n=total-off;if (n>rc->max_frame-EFS_RMSG_ENVELOPE) n=rc->max_frame-EFS_RMSG_ENVELOPE;
         struct efs_rmsg_header h={EFS_RMSG_DATA,off+n==total?EFS_RMSG_FINAL:0,id,total,off,n};
         uint8_t *b=rc->send_bufs[idx];if (efs_rmsg_encode(b,&h)) goto fail;
@@ -1653,12 +1659,38 @@ int efs_rdma_send_frame(struct efs_rdma_conn *rc, uint8_t type,
 fail:
     rc->broken=1;send_fail_dump(rc,type,"segmented send failed");return EFS_ERR_NET;
 }
-/* Initially disable direct-fill/W39 sources: every segmented send is copied
- * so TLS/client-slab lifetimes cannot outlive the operation. */
+/* A one-segment message filled in place: the caller writes the payload into the returned slot and commits it. The
+ * slot is the connection's and is reused only after its completion, so no caller's buffer is involved. NULL: build
+ * the message elsewhere and send it (too large for one segment, or the connection is broken). */
 void *efs_rdma_send_buf(struct efs_rdma_conn *rc,uint32_t n)
-{ (void)rc;(void)n;return NULL; }
+{
+    if (rc->broken || rc->reserved>=0 || rc->tx_id==UINT64_MAX ||
+        n>rc->max_frame-EFS_RMSG_ENVELOPE-5 || n>rc->messages.logical_cap-5) return NULL;
+    int ms=efs_net_remaining_ms(EFS_RDMA_SEND_WAIT_US/1000);
+    if (!ms) return NULL;
+    int idx=send_slot_wait(rc,now_us()+(int64_t)ms*1000);
+    if (idx<0) { rc->broken=1;send_fail_dump(rc,0,"no send slot");return NULL; }
+    rc->send_busy[idx]=1;rc->send_posted_us[idx]=0; /* held, not posted: never overdue */
+    rc->reserved=idx;
+    return rc->send_bufs[idx]+EFS_RMSG_ENVELOPE+5;
+}
 int efs_rdma_send_commit(struct efs_rdma_conn *rc,void *buf,uint8_t type,uint32_t n)
-{ (void)buf;(void)type;(void)n;rc->broken=1;return EFS_ERR_NET; }
+{
+    int idx=rc->reserved;
+    if (idx<0) goto fail;
+    rc->reserved=-1;rc->send_busy[idx]=0;
+    uint8_t *b=rc->send_bufs[idx];uint32_t total=5+n,wire=EFS_RMSG_ENVELOPE+total;
+    struct efs_rmsg_header h={EFS_RMSG_DATA,EFS_RMSG_FINAL,++rc->tx_id,total,0,total};
+    if (rc->broken || buf!=b+EFS_RMSG_ENVELOPE+5 || wire>rc->max_frame ||
+        efs_wire_frame_header(type,n,b+EFS_RMSG_ENVELOPE) || efs_rmsg_encode(b,&h) ||
+        efs_rmsg_credit_take(&rc->credits)!=1 ||
+        post_send(rc,SEND_WRID_POOL|idx,b,wire,wire<=rc->max_inline)) goto fail;
+    rc->send_busy[idx]=1;rc->send_posted_us[idx]=now_us();
+    OWNER_ADD(rc->data_frames, 1);OWNER_ADD(rc->data_bytes, wire);
+    rc->app_tx++;rc->logical_tx+=total;return EFS_OK;
+fail:
+    rc->broken=1;send_fail_dump(rc,type,"reply commit failed");return EFS_ERR_NET;
+}
 
 /* ---------------- recv path ---------------- */
 

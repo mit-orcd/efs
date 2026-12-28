@@ -146,7 +146,7 @@ static void setup(void)
     g_devs[0].pd = &pd; rc.dev = &g_devs[0]; rc.qp = &qp; rc.send_cq = &cq;
     for (int i = 0; i < EFS_RDMA_NSEND; i++) slot_ptr[i] = slots[i];
     rc.send_bufs = slot_ptr; rc.bufsz = rc.max_frame = sizeof slots[0]; rc.nrecv = 6;
-    rc.max_inline = 256; rc.messages.logical_cap = 1u << 20;
+    rc.max_inline = 256; rc.messages.logical_cap = 1u << 20; rc.reserved = -1;
     assert(!efs_rmsg_credit_init(&rc.credits, 6, 6));
     assert(!efs_rdma_zc_region_add(slab, sizeof slab));
 }
@@ -174,6 +174,7 @@ int main(int argc, char **argv)
         if (copied) { fprintf(stderr, "PUT fragment: %llu payload bytes copied into the send slot, want 0\n", copied); return 1; }
     } else if (!strcmp(argv[1], "get-copies")) {
         uint32_t need = 1 + 32 + SRC_BYTES;
+        assert(!efs_rdma_send_buf(&rc, rc.max_frame)); /* more than one segment: no slot */
         uint8_t *b = efs_rdma_send_buf(&rc, need);
         if (!b) { fprintf(stderr, "GET reply: no send slot to fill, so the reply is assembled elsewhere and copied\n"); return 1; }
         memset(b, 0, 33); memcpy(b + 33, orig, SRC_BYTES);

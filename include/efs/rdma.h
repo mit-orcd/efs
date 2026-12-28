@@ -83,8 +83,9 @@ struct efs_rdma_totals {
 };
 void efs_rdma_totals(struct efs_rdma_totals *out);
 
-/* Direct-fill fast path is currently disabled (returns NULL); generic reply
- * fallback segments over RDMA and copies before TLS reply storage is reused. */
+/* A one-segment message filled in place in the connection's send slot: write at most payload_len bytes into the
+ * returned address, then commit. NULL: build it elsewhere and use efs_conn_send_msg (too large, or broken). No other
+ * send on rc between the two. */
 void *efs_rdma_send_buf(struct efs_rdma_conn *rc, uint32_t payload_len);
 int efs_rdma_send_commit(struct efs_rdma_conn *rc, void *buf, uint8_t type,
                          uint32_t payload_len);
