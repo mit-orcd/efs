@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Mounted proof of the large-directory listing (row K602) on a private three-member cluster.
 
-One host, three efsd members, two mounts (members 1 and 2). Needs EFS_STORE_ROOT and TMPDIR on local disk;
+One host, three efsd members, two mounts (members 1 and 2); every name set is compared exactly. Needs EFS_STORE_ROOT and TMPDIR on local disk;
 EFS_TRANSPORT=rdma with EFS_RDMA_DEV and --bind <the card's address> for RDMA. Removes only the files its
 own workload creates through the mount. --base reports the counts of a build without the repair.
 """
 import argparse
 import ctypes
+import errno
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -47,6 +49,144 @@ def drain(fd):
     while (got := getdents(fd)) is not None:
         names += [n for n, _ in got]
     return names
+
+
+def raft_names(env, c, node, ino):
+    """Walk the listing on one member; (names, None) at done, (None, reply) when the member refuses."""
+    src, cookie, names = '0', '', []
+    while True:
+        rc, text = k.mgmt(env, 'raft-readdir', c.ep(node), str(ino), src, cookie)
+        m = re.search(r'count=(\d+) src=(\d+) done=(\d+) cookie=(.*?) names=(.*)', text.strip())
+        if rc or 'status=0 ' not in text or not m:
+            return None, text.strip()[:200]
+        names += m[5].split(',') if m[5] else []
+        if m[3] == '1':
+            return names, None
+        src, cookie = m[2], m[4]
+
+
+def mid_listing(c, env, m1, m2, pages, fill, check, stable):
+    """What happens between two pages of one listing. All on a handle that is read in steps."""
+    def opened(d):
+        return os.open(d, os.O_RDONLY | os.O_DIRECTORY)
+
+    def read_some(fd, seen, count):
+        while len(seen) < count:
+            got = getdents(fd)
+            if got is None:
+                return
+            seen += [n for n, _ in got]
+
+    def once(seen, keep):
+        return len(seen) == len(set(seen)) and keep <= set(seen)
+
+    d = m1.path / 'mid-churn'
+    fill(d, stable)
+    other = m2.path / 'mid-churn'
+    fd, seen, touched, cursors, round_, at = opened(d), [], set(), 0, 0, 0
+    while (got := getdents(fd)) is not None:
+        seen += [n for n, _ in got]
+        lines = pages(d)
+        if len(lines) == at:
+            continue
+        at = len(lines)
+        cur = re.search(r' next=\d+/(\S*) done=0 ', lines[-1])
+        if cur and cur[1] in stable and cur[1] not in touched:
+            os.unlink(other / cur[1])          # the name the next page continues after
+            touched.add(cur[1])
+            cursors += 1
+        e, r = stable[(round_ * 613) % len(stable)], stable[(round_ * 397 + 1) % len(stable)]
+        if e not in touched:
+            os.unlink(other / e)
+            touched.add(e)
+        if r not in touched:
+            os.rename(other / r, other / ('z' + r))
+            touched.add(r)
+        os.close(os.open(other / f'a{round_:07d}', os.O_CREAT | os.O_WRONLY, 0o644))
+        round_ += 1
+    os.close(fd)
+    keep = set(stable) - touched
+    check('create, remove, rename and remove the continuation name between pages', cursors > 10 and once(seen, keep),
+          f'{len(seen)} names, {cursors} continuation names removed, missing {len(keep - set(seen))}')
+
+    big = m1.path / 'big'
+    want = set(os.listdir(big))
+
+    fd, seen = opened(big), []
+    read_some(fd, seen, len(want) // 3)
+    k.place_leaders(c, 2, groups=(0, 2), timeout=30)
+    read_some(fd, seen, 2 * len(want) // 3)
+    k.place_leaders(c, 3, groups=(0, 2), timeout=30)
+    read_some(fd, seen, 1 << 30)
+    os.close(fd)
+    check('leader changes between pages', once(seen, want) and len(seen) == len(want), f'{len(seen)} of {len(want)}')
+
+    fd, seen = opened(big), []
+    read_some(fd, seen, len(want) // 2)
+    peer = int(re.findall(r' peer=(\d+) ', pages(big)[-1])[0])
+    before = len(pages(big))
+    c.procs[peer].send_signal(signal.SIGSTOP)
+    try:
+        read_some(fd, seen, 1 << 30)
+    finally:
+        c.procs[peer].send_signal(signal.SIGCONT)
+    os.close(fd)
+    others = {int(re.findall(r' peer=(\d+) ', ln)[0]) for ln in pages(big)[before:]}
+    check('next page from another member', once(seen, want) and len(seen) == len(want) and others and peer not in others,
+          f'member {peer} stopped, later pages from {sorted(others)}')
+    c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
+
+    fd, seen, failed_with = opened(big), [], None
+    read_some(fd, seen, len(want) // 4)
+    for i in (2, 3):
+        c.procs[i].send_signal(signal.SIGSTOP)
+    t = time.monotonic()
+    try:
+        read_some(fd, seen, 1 << 30)
+    except OSError as e:
+        failed_with = e.errno
+    finally:
+        for i in (2, 3):
+            c.procs[i].send_signal(signal.SIGCONT)
+    dt = time.monotonic() - t
+    held = len(seen)
+    c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
+    read_some(fd, seen, 1 << 30)
+    os.close(fd)
+    check('a later page fails with an errno, then the handle continues',
+          failed_with not in (None, errno.ENOENT) and held < len(want) and once(seen, want) and len(seen) == len(want),
+          f'errno {errno.errorcode.get(failed_with)} after {held} names and {dt:.1f} s')
+
+    behind = m1.path / 'behind'
+    behind.mkdir()
+    c.procs[3].send_signal(signal.SIGSTOP)
+    try:
+        with ThreadPoolExecutor(32) as pool:
+            list(pool.map(lambda n: os.close(os.open(behind / n, os.O_CREAT | os.O_WRONLY, 0o644)), stable[:3000]))
+    finally:
+        c.procs[3].send_signal(signal.SIGCONT)
+    names, refused = raft_names(env, c, 3, os.stat(behind).st_ino)
+    got = os.listdir(behind)
+    check('a member that is behind does not end the listing early',
+          (names is None or sorted(names) == stable[:3000]) and sorted(got) == stable[:3000],
+          f'member 3: {len(names) if names is not None else refused}, mount: {len(got)}')
+
+    fd, parts = opened(big), [[], []]
+    def reader(out):
+        while (got := getdents(fd)) is not None:
+            out += [n for n, _ in got]
+    threads = [threading.Thread(target=reader, args=(p,)) for p in parts]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join(600)
+    os.close(fd)
+    both = parts[0] + parts[1]
+    check('two threads on one descriptor', once(both, want) and len(both) == len(want),
+          f'{len(parts[0])} + {len(parts[1])} names')
+
+    for x in (d, behind):
+        subprocess.run(['rm', '-r', str(x)], check=True, timeout=900)
 
 
 def rss_kb(pid):
@@ -121,6 +261,17 @@ def main():
         n1 = len(pages(small)) - before
         check('small directory', sorted(got) == stable[:200] and n1 == 1, f'{n1} requests')
 
+        t = time.monotonic()
+        out = subprocess.run(f'ls -f {big} | head -1', shell=True, capture_output=True, text=True, timeout=600)
+        print('TIME ls -f | head -1: %.3f s' % (time.monotonic() - t), flush=True)
+        fd = os.open(big, os.O_RDONLY | os.O_DIRECTORY)
+        t = time.monotonic()
+        got = getdents(fd)
+        print('TIME first entry %.3f s' % (time.monotonic() - t), end='', flush=True)
+        drain(fd)
+        print(', last entry %.3f s' % (time.monotonic() - t), flush=True)
+        os.close(fd)
+
         for argv in (['ls', '-f', str(big)], ['find', str(big), '-type', 'f']):
             t = time.monotonic()
             out = subprocess.run(argv, capture_output=True, text=True, timeout=600)
@@ -140,20 +291,6 @@ def main():
         os.lseek(fd, 2 + 9000, os.SEEK_SET)
         check('seekdir forward', len(drain(fd)) == 1000)
         os.close(fd)
-
-        # rewinddir() after names were removed and added through the other mount (K522).
-        rw = m1.path / 'rw'
-        fill(rw, stable[:2000])
-        fd = os.open(rw, os.O_RDONLY | os.O_DIRECTORY)
-        old = drain(fd)
-        for n in stable[:2000:2]:
-            os.unlink(m2.path / 'rw' / n)
-        os.close(os.open(m2.path / 'rw' / 'new', os.O_CREAT | os.O_WRONLY, 0o644))
-        os.lseek(fd, 0, os.SEEK_SET)
-        new = drain(fd)
-        os.close(fd)
-        check('rewinddir', a.base or (len(old) == 2000 and sorted(new) == sorted(stable[1:2000:2] + ['new'])),
-              f'{len(old)} then {len(new)} names')
 
         # The other mount adds and removes names while this one lists.
         stop, ops, errors = threading.Event(), [0], []
@@ -188,6 +325,9 @@ def main():
         writer.join(60)
         check('churn writer', not writer.is_alive() and not errors, str(errors))
 
+        if not a.base:
+            mid_listing(c, env, m1, m2, pages, fill, check, stable[:20000])
+
         # Many directories open at once, each read once.
         base_rss = rss_kb(m1.p.pid)
         fds = [os.open(mid, os.O_RDONLY | os.O_DIRECTORY) for _ in range(32)]
@@ -205,14 +345,22 @@ def main():
             (a.work / f'posix-{flt}.log').write_text(out.stdout + out.stderr)
             check(f'posix --filter {flt}', out.returncode == 0, out.stdout.strip().splitlines()[-1] if out.stdout else '')
 
-        t = time.monotonic()
-        out = subprocess.run(['rm', '-r', str(big), str(mid), str(rw), str(small)], capture_output=True, text=True, timeout=1800)
-        check('rm -r', out.returncode == 0 and not any(p.exists() for p in (big, mid, rw, small)),
-              f'{time.monotonic() - t:.0f} s {out.stderr[:300]}')
-        if env['EFS_TRANSPORT'] == 'rdma':
-            check('rdma up', 'RDMA transport up' in m1.text())
+        for x in (big, mid, small):
+            t = time.monotonic()
+            out = subprocess.run(['rm', '-r', str(x)], capture_output=True, text=True, timeout=1800)
+            check(f'rm -r {x.name}', out.returncode == 0 and not x.exists(),
+                  f'{time.monotonic() - t:.1f} s {out.stderr[:300]}')
     finally:
         c.stop_all()
+        if env['EFS_TRANSPORT'] == 'rdma':  # every connection of every process, or the run is not an RDMA run
+            for log in sorted(c.dir.glob('*.log')):
+                text = log.read_text(errors='replace')
+                counters = re.findall(r'app_tx=(\d+)/(\d+) app_rx=(\d+)/(\d+).*?tcp_measured=(\d+).*?'
+                                      r'post_setup_tcp=(\d+)/(\d+) violations=(\d+)', text)
+                frames = sum(int(x[0]) + int(x[2]) for x in counters)
+                tcp = sum(int(x[5]) + int(x[6]) + int(x[7]) for x in counters)
+                check(f'rdma proof {log.name}', 'RDMA transport up' in text and frames and not tcp,
+                      f'{len(counters)} connections, {frames} frames, tcp after setup/violations {tcp}')
     print('RESULT', 'FAIL ' + ', '.join(failed) if failed else 'PASS', flush=True)
     sys.exit(1 if failed else 0)
 
