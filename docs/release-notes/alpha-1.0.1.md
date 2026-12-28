@@ -325,9 +325,10 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
   30 runs. *Do:* do not rely on the old content after this error; repeat the call (not tested). A repair is in preparation.
   The same holds for any `truncate()` or `open()` with `O_TRUNC` that ends with `EBUSY` or `EIO` after 8 s, whatever held the server up.
 - **`fsync()` `EIO` after 0.1 to 2 s while a server is being stopped** ([K589](../status/2026-12/found-with-101-20261228.md#k589), forced in a mount
-  test, 3 of 3; seen once without forcing it, on a test build with a further change; 1.0 has the same code). *When:* a server is stopped for a
+  test over TCP and RDMA, 3 of 3 each; seen once without forcing it, on a test build with a further change; 1.0 has the same code). *When:* a server is stopped for a
   restart and the server that leads does not answer it at that moment, because it hangs or is at its connection limit. *You see:* one
-  `fsync()` can return `EIO` after 0.1 to 2 s instead of waiting. *Do:* write the data again and call `fsync()` (not tested). A repair is prepared.
+  `fsync()` can return `EIO` after 0.1 to 2 s instead of waiting; by reading, calls that change names, such as `mkdir()` and `rename()`, can end
+  the same way. *Do:* write the data again and call `fsync()` (not tested). A repair for `fsync()` is prepared.
 - **`EIO` for one of several writers of the same place** ([K386](../status/k/K386.md); L102 of [alpha 1.0](alpha-1.0.md) says that no
   call fails; on 1.0.1 one did, and by reading, 1.0's code can end such a wait with `EIO` too). *When:* programs on two mounts write the same part of a file again
   and again, each write followed by `fsync()`. *You see:* one of them waits much longer than the others, and after 30 s without getting its turn its
