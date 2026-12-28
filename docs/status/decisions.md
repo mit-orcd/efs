@@ -56,7 +56,11 @@ Paused states. Nothing is dropped and no release of these pieces changes:
   (2 NOTRUN in `test`); `test-long`, asan and tsan NOTRUN; no speed cell.
 - C3: `claude/c3-land-prep-2` `12c363aeb097`.
 - K424: `claude/k424-check` `5bca58344ec9`; the series was cut at round 3, no verdict (by the tech lead).
-- K585: a Claude branch; its state follows.
+- K585: `claude/k585-join` `9cc91a9799db` (code `5be87a3a09`; page
+  `docs/status/2026-12/k585-silent-holders-20261228.md` there, not merged): stopped Dec 28, not finished, not to be landed as it
+  is. The mounted arm with silent holders fails (`fsync()` `EIO` after 30 s) 4 of 5 rounds plain and 3 of 6 on a tree with
+  trace lines, both at `7e69364533`; the second reader's finding (an answering member can be read as nobody there; by reading)
+  is not repaired.
 
 ## D233 (Dec 28, 2026): the fourteen repairs go into 1.0.3, K506 into 1.1, and K527 leaves 1.0.2
 
