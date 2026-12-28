@@ -7,8 +7,8 @@ sha=$1
 BASE=$2 RED=$3 OLD=156e831bb7bd
 export TMPDIR=$R/tmp EFS_STORE_ROOT=$R/store EFS_MOUNT_ROOT=/data1/efs/mounts/$(basename $R) EFS_EVIDENCE_PORTS=23100-23999
 mkdir -p $TMPDIR $EFS_STORE_ROOT $EFS_MOUNT_ROOT
-step() { n=$1; shift; t=$(date +%s); "$@" < /dev/null > $R/$n.log 2>&1; rc=$?
-  echo "$n rc=$rc secs=$(($(date +%s)-t)) | $(tail -n 1 $R/$n.log | cut -c1-200)"; }
+step() { n=$1; shift; t0=$(date +%s); "$@" < /dev/null > $R/$n.log 2>&1; rc=$?
+  echo "$n rc=$rc secs=$(($(date +%s)-t0)) | $(tail -n 1 $R/$n.log | cut -c1-200)"; }
 G=$HOME/orcd/scratch/efs/efs-src.git
 # send-src.sh: a commit whose history the shared repository lacks arrives as branch src/<12>-tree (same tree).
 tree() { c=$2; git -C $G cat-file -e "$c^{commit}" 2>/dev/null || c=src/${2:0:12}-tree
@@ -19,14 +19,7 @@ step red-build build red tests/test_store_overwrite
 step red-copies timeout 300 $R/red/tests/test_store_overwrite
 grep -h 'K598:\|Assertion' $R/red-copies.log
 for t in new base; do step build-$t build $t all tests/faults/efsd; done
-# Mounted write and read back over both transports on both builds, the drives compared.
-for t in base new; do for tr in rdma tcp; do
-  if [ $tr = rdma ]; then dev=mlx5_0; else dev=; fi
-  step cell-$t-$tr env EFS_TRANSPORT=$tr ${dev:+EFS_RDMA_DEV=$dev} timeout -s INT -k 60 600 python3 $R/new/scripts/evidence/k598/bytes_cell.py $R/$t
-  grep -E '^(READBACK|n[123]:)' $R/cell-$t-$tr.log
-  grep '^FRAG' $R/cell-$t-$tr.log > $R/frag-$t-$tr.txt
-done; done
-for tr in rdma tcp; do echo "frag $tr: $(wc -l < $R/frag-new-$tr.txt) files, $(cmp -s $R/frag-base-$tr.txt $R/frag-new-$tr.txt && echo EQUAL || echo DIFFER) sizes $(cut -d' ' -f2 $R/frag-new-$tr.txt | sort -u | tr '\n' ' ')"; done
+. $R/new/scripts/evidence/k598/cells.sh
 # The listed tests of common/rdma, server/handler and server/store.
 ( cd $R/new && for s in common/rdma server/handler server/store; do python3 scripts/tests_for.py $s; done | sort -u > $R/cmds )
 bins=$(cd $R/new && make -s --eval='x: ; @echo $(TEST_SPECIAL_BINS)' x)
