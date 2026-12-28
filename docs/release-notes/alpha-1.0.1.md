@@ -156,7 +156,7 @@ These say how it was shown, not how often it happens in use.
   server answered, and no call reported it. Now that server leaves the unreadable part alone and takes no more metadata changes.
   A server whose metadata may have been damaged this way under 1.0 says so when it starts. *Do:* look in the server's log for
   `do not let it supply its metadata to another (K543)`; stop that server, and do not let it supply its metadata to another one.
-  No tested repair of such a server is known.
+  No tested repair of such a server is known. Stop it for a second reason too: if it leads, all changes wait for it (K545, under Known limits).
 - **`read()` returning the previous version** ([K485](../status/k/K485.md), mount test). A `read()` on the same mount, after a `write()` had
   returned, could give the bytes of the write before. Now it gives the written bytes.
 - **Zeros after `ftruncate()` and rewrite** ([K482](../status/k/K482.md), mount test). For up to about 100 ms `read()` of a part just written again
@@ -260,6 +260,16 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
   cluster can then stop serving; how likely that is has not been measured. *Do:* do not delete or move files in the server's store to make
   it start: it can then report existing files as missing. If only one server refuses, leave it stopped; the others do not need it.
   A way to bring it back is planned for 1.0.2.
+- **`fsync()` can return 0 for data that is already lost** ([K490](../status/k/K490.md), forced in a mount test on this release, over TCP and
+  RDMA; 1.0 has it too, by reading). *When:* two things go wrong together: one server is down when data is written, so that two servers hold
+  it, and one of these two loses its copy before the program calls `fsync()`. *You see:* `fsync()` returns 0, although a `read()` on another
+  mount had already failed with `EIO`; every later `read()` of that part fails with `EIO`. *Do:* no tested way to notice it other than
+  reading the data back from another mount; write lost data again (not tested on this release). Repair planned for 1.0.2.
+- **The leading server cannot read its own metadata** ([K545](../status/k/K545.md), mount test on 1.0 and on a development build before this
+  release; not run on this release, which has the same code by reading). *When:* the server that leads the metadata cannot read one place of its metadata drive.
+  *You see:* it goes on leading, for at least 200 s in the test: `write()`, `fsync()`, `creat()` and `unlink()` return `EIO` after 30 s,
+  `read()` after 30 to 60 s, and a new mount fails. *Do:* stop the server whose log says `this server takes no more metadata changes` and leave it
+  stopped. In the test all calls then worked again and all 500 changes checked were right; started again, it stalled the cluster again.
 - **A client session ended while a drive hangs** ([K582](../status/2026-12/k582-hung-store-fence-20261226.md), mount test in which a test hook held one
   server's data directory for 90 s; 1.0 has it too, by reading). *When:* a data drive hangs on the server that leads the metadata, and a
   client session with an unfinished write there is ended, by the operator's fence or, by reading, by an unmount. *You see:* on
@@ -356,7 +366,8 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
   *You see:* `fsync()` can return `EIO`, usually after 30 to 40 s and sometimes sooner (from 8 s in our
   tests, [K541](../status/k/K541.md)), though the servers still answer. The same can happen
   between two servers: one that cannot reach a new leader because that one accepts no new connection answers "busy", and `open()` and `fsync()` return
-  `EIO` after 30 to 38 s ([K586](../status/2026-12/found-with-101-20261228.md#k586), test hook). *Do:* check why the
+  `EIO` after 30 to 38 s ([K586](../status/2026-12/found-with-101-20261228.md#k586), test hook). One call can also wait several times in a
+  row: up to 103 s was measured with a server that refused to store ([K536](../status/k/K536.md)). *Do:* check why the
   servers accept no new connection, then write the data again and call `fsync()` (not tested).
 - **A missed wake-up over RDMA** ([K588](../status/2026-12/found-with-101-20261228.md#k588), small test and a stress run of the code alone, 3 times in 34.7 million; not seen on a
   mount; 1.0 has it too). *When:* a message arrives just as the receiver goes to sleep. *You see:* that call can wait until its own limit and
@@ -410,7 +421,9 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
 
 [K480](../status/k/K480.md), [K395](../status/k/K395.md), [K478](../status/k/K478.md), [K507](../status/k/K507.md), [K509](../status/k/K509.md),
 [K510](../status/k/K510.md), [K517](../status/k/K517.md), [K526](../status/k/K526.md) (`truncate()` beyond the largest file size
-returns `EIO` instead of `EFBIG`), and the second part of [K520](../status/k/K520.md).
+returns `EIO` instead of `EFBIG`), and the second part of [K520](../status/k/K520.md). Also [K546](../status/k/K546.md),
+[K547](../status/k/K547.md), [K548](../status/k/K548.md), [K549](../status/k/K549.md) and [K550](../status/k/K550.md): found by reading
+or in small tests, see the rows.
 
 - P25 is wider than 1.0's notes said: on the mount where a call on the dead file waits, creates, removals and renames of other names in that directory wait up to 30 s and then succeed ([P25](../using/alpha-1.0-posix.md); [K556](../status/k/K556.md)).
 
