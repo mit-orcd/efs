@@ -122,8 +122,15 @@ static int arm(const char *root, const struct arm *x)
     return !ok;
 }
 
-int main(void)
+/* "pair DIR": put the two overlapping segments into an existing store, for test_k549_attach_halt.py. */
+int main(int argc, char **argv)
 {
+    if (argc == 3 && !strcmp(argv[1], "pair")) {
+        segment(argv[2], 9000001, 0, 600, 'o');
+        segment(argv[2], 9000002, 300, 600, 'N');
+        list_pair(argv[2], 0);
+        return 0;
+    }
 #define S1 "seg-1-0009000001"
 #define S2 "seg-1-0009000002"
 #define S3 "seg-1-0009000003"
