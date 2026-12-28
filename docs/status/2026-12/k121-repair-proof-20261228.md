@@ -51,18 +51,51 @@ A lane activated between the capture and the inode entry: the entry's compare is
 (`efs_meta_pin_compare`), so the entry is refused and captured again. An entry that applies late, with RESOLVE done later
 by the handler or by recovery: the stamped value is in the stored intent, and until RESOLVE the lane answers BUSY.
 
-**Without a unit:** before Q2 and between Q2 and R2, the aborted shrink, the late activation, RESOLVE by recovery.
+Now with units (second round, below): two stamped shrinks, the aborted shrink, two shrinks captured from one row.
+**Without a unit:** before Q2 and between Q2 and R2 by name, the late activation, RESOLVE by recovery.
 
 `lane_adopt` at `publish.c:412` moves a lane only when the record is newer than it. After R the stamp already holds the
 new epoch; before R the intent keeps the record out, so RESOLVE never overwrites a value a record moved.
 
-## Units (`tests/test_meta_apply`, fcstor004, `b59a193c4b`)
-Four reds, the rest of the file passes: the original late copy, `old_after_resolve`, `two_shrinks`, `absent_row` (an
-active lane with no row, its old-epoch bootstrap applying after the shrink, then the old record accepted). The gap for
-absent rows was from reading and is now shown: the stamp must create the row.
+## Units (`tests/test_meta_apply`, fcstor004, `610d5f58e7`)
+Four reds before the repair, the rest of the file passes: the original late copy, `order_old_after_resolve`,
+`order_two_shrinks`, `order_absent_row` (an active lane with no row, its old-epoch bootstrap applying after the shrink,
+then the old record accepted). They use the real capture and turn green when the product stamps the pins.
+The `design_*` cells put the stamp into the captured pins by hand (`lane_adopt`, an absent row created) and run the real
+PREPARE, entry, RESOLVE and publish: they pass, and test the design, not product code.
 ```
 make -j4 tests/test_meta_apply && ./tests/test_meta_apply
 ```
+The member side (relabel, `unconditional = 0`, the host's repack, a set as a whole) has no unit yet: it is product code.
+
+## Second round: the lead's and fable's points
+| point | answer | line | unit |
+|---|---|---|---|
+| stamp only a shrink | the capture runs before the kind is decided: stamp after `t.kind`, before the pins are prepared, only for SHRINK | `raft_host.c:28671`, `:28727`, `:28767` | `design_abort_extend` (the capture's output for an extend) |
+| new epoch | captured row's epoch + 1, under the same row digest | `append.c:427` | |
+| a second shrink from the same row | its pin is refused (the lane moved), its entry too (the epoch moved) | exact-value PREPARE; `append.c:427` | `design_two_captures` |
+| pins of an earlier copy | `host_pins_finish`, `host_trunc_own_marks` resolve by the decision; the value comes from the intent. Only the `_ONCE` kinds and the session row compare value with expected | `raft_host.c:12696`, `:28475`; `txn.c` `prepare_once_check`; `raft_host.c:24595` | `design_abort_extend`: after ABORT the lane is byte-equal |
+| stamped row without an authority row | not a new state: the REPORT path's bootstrap writes the lane row only. A late bootstrap at the old epoch changes nothing, later records and the durable bootstrap's capture work | `chunk.c` `efs_meta_apply_bootstrap_lane`; `lanes.c` `efs_meta_capture_lane_bootstrap` | `design_absent_row` |
+| row and history, one reading | not needed: the history is read after the row and `efs_fence_uncut` judges every newer entry, so a newer shrink only makes it stricter; a record labelled with the older row then meets the stamp | `raft_host.c:31402`; `fence_view.h:114` | |
+| what the client keeps | the old epoch: the reply carries a status only. The next publication of the same object sends it again and is judged anew | `write.c:8242`, `:11053` | |
+| conditional packing | `expected_gen` = the generation the member reads at the pack (the client sent the UNCOND sentinel); `delta_base_n`, `delta_base_seq` the writer's own, never the member's swept list | `host_pub_pack_inner` | `design_conditional` |
+| common cases pass at once | chunk without a row, whole image over a base without spans: yes, both kinds of lane. A base with spans or their tombstones is refused and replayed | `publish.c` span-list compare | `design_conditional` |
+| second copy | a PUBLISHED ticket answers OK before the pack judges; the same object answers OK before the base compare and the stamp. A cut record's second copy gets STALE from the preflight, as today | `raft_host.c:31889`, `:33977`; `publish.c:373`, `:812` | `design_conditional` (unticketed) |
+| K38 under relabel | with `unconditional` left at 1 the span is replaced; conditional keeps it. This is at apply level, so the first stays a documenting cell; the red that the product turns green has to slice the pack | `publish.c:495` | `order_unconditional_span`, `design_conditional` |
+| set with one cut record | the whole set goes back, as today | `raft_host.c:33977`, `host_pub_unit_stage` | |
+| own-group records of a relabelled set | packed after I, so after it in the same log: the row check accepts them; a later shrink judges them by history; conditional like the others | `publish.c:319`-`331` | `design_conditional` (own lane) |
+| standing set stage and the shrink's pin | the stage keeps other writers off the chunk key only, so the pin goes in beside it; while it stands the set's commit is BUSY, after R the commit skips the stamp and takes no size | `pub_stage.c:604`; `publish.c:410`, `:504` | none |
+| client wait | unchanged; renewed while the epoch rises | `write.c:4177`, `report_waits_on_epoch` | |
+| rename over an open file (own line) | a leased last link keeps an `nlink = 0` row, so a late publication stays readable through the descriptor; from reading | `raft_host.c` rename prepare, `efs_lease_any` | none |
+
+Every use of the record's epoch in the apply: `publish.c:225` uncut test (skipped at the row's epoch); `:285`, `:318`
+durable results only; `:320` row check; `:402` first row of an own-group lane; `:410`, `:412` stamp; `:495` K38 (above);
+`:504` size; `:532`, `:543`, `:550` the stored epoch, which later shrinks and the sweep mask by (`tsweep.c:166`-`193`);
+`pub_stage.c:43`, `:89` encoding; `:125` the set's pin; `:248` the sweep's wait; `:560`-`572` the pin's test. `late_image`
+uses none; the ticket stores 0.
+
+With the code, the storm cells print per record the number of refusals and the time from the first, stamp refusals and
+conditional refusals apart, base against repair. A record past 30 s is a question to the lead, not a bound to add.
 
 ## The other questions, from source
 - Apply does **not** compare a pin's value with its expected image for a truncate: only the `_ONCE` kinds are checked
@@ -80,9 +113,8 @@ make -j4 tests/test_meta_apply && ./tests/test_meta_apply
 ## Not done
 Also owed: size and `st_blocks` after stamp and sweep, the rows from an entry 1.0.1 writes, K208's three tests, K106/K109,
 and `truncate()`'s counts measured.
-Point 3 (both groups equal after sweep and fresh open), point 4 (host retry bound, count, K208's storm cells), point 5 (a
-second copy judged once) have no units. A difference to keep in mind for point 3: the inode group judges a late record by
-its size claim only, the member's repack by claim **and** whole chunk, so a record with an uncut claim in a cut chunk is
-accepted there and STALE (then replayed) on the other group. Not read: the shrink's pin against a standing set stage on
-one lane row. unlink and rename: a separate line, `unlink` with a holder keeps the row by reading; rename over an open
-file not read.
+Point 3 (both groups equal after sweep and fresh open), point 4 (host retry bound, count, K208's storm cells) and the
+member side of point 5 have no units. For point 3: the inode group judges a late record by its size claim only, the
+member's repack by claim **and** whole chunk, so a record with an uncut claim in a cut chunk is accepted there and STALE
+(then replayed) on the other group. Not read: whether the member ever sends one transaction id twice with another epoch
+(the stage record compare includes the epoch).
