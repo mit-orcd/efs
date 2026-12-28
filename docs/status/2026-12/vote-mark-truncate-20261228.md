@@ -1,6 +1,6 @@
 # A cut log leaves the leader's synced mark high: commit with one synced copy (red, no repair)
 
-Row: [K601](../k/K601.md). Taken unchanged below this line from `claude/vote-mark-truncate` `728d885315` (by local_de4255d0); the
+Row: [K601](../k/K601.md). Taken unchanged below this line from `claude/vote-mark-truncate` `b0a4b6d3e9` (by local_de4255d0); the
 red unit it names is on that branch.
 
 `efs_raft.durable_idx` is what this member has synced as leader; its own vote does not count above it
@@ -32,10 +32,10 @@ to the holder's sync (not measured). A restart, or a detach and re-attach, clear
   up, has the longer log and refuses both pre-vote and vote to the third member g, so while A is down f is elected.
   f losing power keeps its synced copy. Loss then needs a second failure: f unreachable when A returns, so that A and
   g elect without it.
-- **One power cut that takes A and g (or all three): a confirmed change can be lost.** A and g come back without the
-  entry. If either wins the other's vote before f asks, the two are a majority and f's entry is cut. It is a race of
-  election timers, and the cut has to fall between the answer to the caller and A's sync. With a correct mark any two
-  members include a synced copy and the change cannot be lost.
+- **One power cut that takes the leader and at least one other server, while the third does not yet hold the entry
+  synced: a confirmed change can be lost.** If only the unsynced copy's server and one without the entry elect first
+  (A with g after A and f, or A and g, or all three lost power), the entry is cut. It depends on boot order and election
+  timers. With a correct mark any two servers include a synced copy.
 
 ## 3. Releases and branches (by source, `src/raft/raft.c`)
 
@@ -61,3 +61,27 @@ be sent before the leader's sync). The other reader of the mark (hand-over readi
 
 The other shape, lowering the mark at both `truncate_from` sites, also passes (about 5 lines); the unit proves only the
 site in the batch conflict path, the direct one in the previous-term mismatch is by source.
+
+## Which repair (Dec 28)
+
+**Lower the mark at both truncations**, not the clamp. The clamp takes the tail at the election as synced. By reading,
+an election cannot start while a follower's batch is being synced (`efs_raft_tick`, `recv` and `recv_batch` return
+`EFS_ERR_BUSY` under `recv_persisting`, and a failed sync fences the group), but I have not shown every entry below
+the tail is synced on every path. Lowering at the cut does not depend on it: what is appended afterwards counts only
+once a sync covers it.
+
+**A sync from the old leadership cannot raise the mark over new entries** (trial and 1.0.1). `efs_raft_note_durable`
+takes any index, but every caller computes it under the host mutex from the current log and the current synced bytes
+(`efs_raft_disk_covered_index`): `host_durable_synced_mode` and `host_mark_durable_covered`. The index
+`host_mark_durable_covered` is given across a release of the mutex is only a threshold; the value noted is the fresh
+one. A log is cut only on a follower, which both skip and `note_durable` refuses. The one caller value passed through
+is with no disk store (tests). No second red.
+
+**A snapshot install needs nothing.** `disk_save_snap` keeps the entries above the image when the log reaches it, and
+empties the log only when it ends below the image, so no entry at or below the mark is replaced without a truncation.
+
+## Seen beside it (by reading, no red)
+
+A follower answers for entries it skips as duplicates, and for an empty `AppendEntries`, without a sync of its own.
+For a member that appended them itself as leader and has not yet synced, that answer counts an unsynced copy. Its own
+hold syncs shortly after, well inside an election timeout.
