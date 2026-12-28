@@ -33,8 +33,9 @@ build old all tests/faults/efsd > $R/build-old.log 2>&1 || echo "old build FAIL"
 step take-over timeout -s INT -k 60 900 python3 $R/new/scripts/evidence/k102-take-over/cell.py $R 2
 grep -E 'CELL|NOTRUN|1\.0\.2 read' $R/take-over.log | cut -c1-200
 # The sanitizer entries of the changed files.
-A="reclaim reclaim_inode_proof reclaim_segment_proof put_sync_commit_roots k36_recovery k36_segment_recovery store_durability rdma_handler_alignment"
-T="$A k423_burst_space waiter_cut_rdma"
+# The two modes' lists differ: a name a mode does not have fails the whole run.
+A="reclaim_inode_proof reclaim_segment_proof put_sync_commit_roots k36_recovery k36_segment_recovery store_durability rdma_handler_alignment"
+T="reclaim reclaim_inode_proof reclaim_segment_proof put_sync_commit_roots k423_burst_space waiter_cut_rdma k36_recovery k36_segment_recovery store_durability"
 step asan sh -c "cd $R/new && EFS_SAN_LOGDIR=$R/san-asan EFS_SAN_ONLY='$A' bash tests/sanitizer_check.sh asan"
 step tsan sh -c "cd $R/new && EFS_SAN_LOGDIR=$R/san-tsan EFS_SAN_ONLY='$T' bash tests/sanitizer_check.sh tsan"
 grep -E '^(FAIL|NOTRUN)|VERDICT' $R/asan.log $R/tsan.log | cut -c1-200
