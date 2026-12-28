@@ -268,8 +268,8 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
 - **The leading server cannot read its own metadata** ([K545](../status/k/K545.md), mount test on 1.0 and on a development build before this
   release; not run on this release, which has the same code by reading). *When:* the server that leads the metadata cannot read one place of its metadata drive.
   *You see:* it goes on leading, for at least 200 s in the test: `write()`, `fsync()`, `creat()` and `unlink()` return `EIO` after 30 s,
-  `read()` after 30 to 60 s, and a new mount fails. *Do:* stop the server whose log says `this server takes no more metadata changes` and leave it
-  stopped. In the test all calls then worked again and all 500 changes checked were right; started again, it stalled the cluster again.
+  `read()` after 30 to 60 s, and a new mount fails. *Do:* stop the server whose log says `this server takes no more metadata changes` (by reading; the
+  test ran before this line existed) and leave it stopped. In the test all calls then worked again and all 500 changes checked were right; started again, it stalled the cluster again.
 - **A client session ended while a drive hangs** ([K582](../status/2026-12/k582-hung-store-fence-20261226.md), mount test in which a test hook held one
   server's data directory for 90 s; 1.0 has it too, by reading). *When:* a data drive hangs on the server that leads the metadata, and a
   client session with an unfinished write there is ended, by the operator's fence or, by reading, by an unmount. *You see:* on
