@@ -381,6 +381,68 @@ static int replay_read(struct replay_reader *r, uint8_t *p, size_t n,
     return EFS_OK;
 }
 
+/* A directory's sync makes the names in it durable. 0, or -1 with errno. */
+static int dir_sync(const char *dir)
+{
+    int fd = open(dir, O_RDONLY | O_CLOEXEC);
+    int rc, e;
+
+    if (fd < 0)
+        return -1;
+    rc = fsync(fd);
+    e = errno;
+    close(fd);
+    errno = e;
+    return rc;
+}
+
+static int open_refused(const struct efs_raft_disk *d, const char *step)
+{
+    int e = errno;
+
+    /* sync: startup, before the reporter exists */
+    fprintf(stderr, "raft-log: open refused: %s/raft.log: %s failed (errno %d, %s)\n", d->dir, step, e,
+            strerror(e));
+    return EFS_ERR_IO;
+}
+
+/* K584: what replay reads may be in the page cache only (a failed fdatasync, or a process that ended before its
+ * sync, can leave its pages so), and it counts as durable once the log is open. So a SYNC open copies the header and
+ * each record replay has checked, from the buffers replay read, and writes them back in blocks. d->rec is the block:
+ * nothing appends during the open. */
+#define RAFT_BACK_BLOCK (1u << 20)
+_Static_assert(RAFT_BACK_BLOCK <= RAFT_REC_MAX, "d->rec holds a write-back block");
+struct replay_back {
+    size_t n;    /* bytes waiting in d->rec */
+    uint64_t at; /* their file offset */
+};
+
+static int back_flush(struct efs_raft_disk *d, struct replay_back *w)
+{
+    if (w->n && write_all(d->fd, d->rec, w->n, w->at) != EFS_OK)
+        return open_refused(d, "write");
+    w->at += w->n;
+    w->n = 0;
+    return EFS_OK;
+}
+
+static int back_put(struct efs_raft_disk *d, struct replay_back *w, const uint8_t *p, size_t len)
+{
+    if (d->sync_mode != EFS_RAFT_DISK_SYNC)
+        return EFS_OK;
+    while (len) {
+        size_t k = len < RAFT_BACK_BLOCK - w->n ? len : RAFT_BACK_BLOCK - w->n;
+
+        memcpy(d->rec + w->n, p, k);
+        w->n += k;
+        p += k;
+        len -= k;
+        if (w->n == RAFT_BACK_BLOCK && back_flush(d, w) != EFS_OK)
+            return EFS_ERR_IO;
+    }
+    return EFS_OK;
+}
+
 static int replay_one(struct efs_raft_disk *d, const uint8_t *p, uint32_t len, uint32_t record_crc,uint64_t end)
 {
     struct raft_disk_group *g;
@@ -452,12 +514,21 @@ static int replay_one(struct efs_raft_disk *d, const uint8_t *p, uint32_t len, u
  * boundary; leaving it would put a good record behind a bad one. */
 static int finish_replay(struct efs_raft_disk *d, uint64_t good)
 {
+    int sync = d->sync_mode == EFS_RAFT_DISK_SYNC;
     uint32_t i;
 
+    /* What was written back, and the log's name, are durable before anything is cut: a refused open has not changed
+     * the file's size. The directory on every open, since a process may have ended between creation and its sync. */
+    if (sync && fdatasync(d->fd) != 0)
+        return open_refused(d, "sync");
+    if (sync && dir_sync(d->dir) != 0)
+        return open_refused(d, "directory sync");
     if (good < d->bytes) {
         if (ftruncate(d->fd, (off_t)good) != 0)
-            return EFS_ERR_IO;
+            return open_refused(d, "truncate");
         d->bytes = good;
+        if (sync && fdatasync(d->fd) != 0)
+            return open_refused(d, "truncate sync");
     }
     d->allocated_bytes = good;
     d->live_bytes = 0;
@@ -474,6 +545,7 @@ int raft_log_replay(struct efs_raft_disk *d)
     uint8_t *buf = NULL;
     uint64_t off = RAFT_DISK_HDR_LEN;
     uint32_t cap = 0;
+    struct replay_back back = {0};
     int rc = EFS_OK;
 
     if (d->bytes == 0) {
@@ -484,7 +556,11 @@ int raft_log_replay(struct efs_raft_disk *d)
             return rc;
         d->bytes = RAFT_DISK_HDR_LEN;
         d->allocated_bytes = d->bytes;
-        return fsync(d->fd) == 0 ? EFS_OK : EFS_ERR_IO;
+        if (fsync(d->fd) != 0)
+            return open_refused(d, "sync");
+        if (d->sync_mode == EFS_RAFT_DISK_SYNC && dir_sync(d->dir) != 0)
+            return open_refused(d, "directory sync");
+        return EFS_OK;
     }
     if (d->bytes < RAFT_DISK_HDR_LEN)
         return EFS_ERR_PROTO;
@@ -493,6 +569,8 @@ int raft_log_replay(struct efs_raft_disk *d)
         return rc == EFS_ERR_NOT_FOUND ? EFS_ERR_PROTO : rc;
     if (efs_load_be32(hdr) != RAFT_DISK_MAGIC || efs_load_be32(hdr + 4) != RAFT_DISK_VERSION)
         return EFS_ERR_PROTO;
+    if (back_put(d, &back, hdr, sizeof(hdr)) != EFS_OK)
+        return EFS_ERR_IO;
     while (off + 8 <= d->bytes) {
         uint8_t fr[8];
         uint32_t crc, paylen;
@@ -532,9 +610,15 @@ int raft_log_replay(struct efs_raft_disk *d)
             free(buf);
             return rc;
         }
+        if (back_put(d, &back, fr, sizeof(fr)) != EFS_OK || back_put(d, &back, buf, paylen) != EFS_OK) {
+            free(buf);
+            return EFS_ERR_IO;
+        }
         off += 8 + paylen;
     }
     free(buf);
+    if (back_flush(d, &back) != EFS_OK)
+        return EFS_ERR_IO;
     return finish_replay(d, off);
 }
 

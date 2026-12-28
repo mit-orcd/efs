@@ -10,21 +10,54 @@ source=r'''
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include "test_tmpdir.h"
 static int write_fail, sync_fail, calls;
 static pthread_mutex_t sync_gate=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t sync_cv=PTHREAD_COND_INITIALIZER;
 static int sync_pause,sync_entered;
+/* The disk under a page cache, for K584: a failed sync leaves its pages readable, clean and not written, so only
+ * a new write of them reaches the disk. Off unless an arm sets modelled. */
+#define PAGE 4096u
+#define PAGES 512u
+static int modelled;
+static struct disk {ino_t ino;uint64_t len;uint8_t dirty[PAGES],cache[PAGES*PAGE],d[PAGES*PAGE];} disks[8];
+static struct disk *disk_of(int fd) {
+    struct stat st;assert(!fstat(fd,&st)&&st.st_size<=(off_t)sizeof(disks[0].d));
+    for(unsigned i=0;i<8;i++) {
+        if(!disks[i].ino)disks[i].ino=st.st_ino;
+        if(disks[i].ino==st.st_ino)return &disks[i];
+    }
+    assert(0);return NULL;
+}
+static void written(int fd,const void *p,size_t n,off_t off) { /* the descriptor is write-only: keep a copy */
+    struct disk *k=disk_of(fd);assert((uint64_t)off+n<=sizeof(k->cache));memcpy(k->cache+off,p,n);
+    for(uint64_t at=(uint64_t)off/PAGE;n&&at<=((uint64_t)off+n-1)/PAGE;at++)k->dirty[at]=1;
+}
+static int model_sync(int fd) {
+    struct disk *k=disk_of(fd);
+    if(sync_fail){memset(k->dirty,0,sizeof(k->dirty));errno=EIO;return -1;}
+    struct stat st;assert(!fstat(fd,&st));
+    for(unsigned i=0;i<PAGES;i++)if(k->dirty[i])memcpy(k->d+i*PAGE,k->cache+i*PAGE,PAGE);
+    memset(k->dirty,0,sizeof(k->dirty));k->len=(uint64_t)st.st_size;return 0;
+}
+static int model_truncate(int fd,off_t n) {
+    if(modelled){struct disk *k=disk_of(fd);memset(k->cache+n,0,sizeof(k->cache)-(size_t)n);if(k->len>(uint64_t)n){memset(k->d+n,0,k->len-(uint64_t)n);k->len=(uint64_t)n;}}
+    return ftruncate(fd,n);
+}
 static ssize_t fault_pwrite(int fd,const void *p,size_t n,off_t off) {
     if (write_fail && ++calls == 1) return pwrite(fd,p,n>3?3:n,off);
     if (write_fail) {errno=ENOSPC;return -1;}
+    if (modelled) written(fd,p,n,off);
     return pwrite(fd,p,n,off);
 }
 static int fault_sync(int fd) {
  pthread_mutex_lock(&sync_gate);sync_entered++;pthread_cond_broadcast(&sync_cv);
  while(sync_pause)pthread_cond_wait(&sync_cv,&sync_gate);
  pthread_mutex_unlock(&sync_gate);
+ if(modelled)return model_sync(fd);
  if(sync_fail){errno=EIO;return -1;}return fdatasync(fd);
 }
 #ifdef __linux__
@@ -38,7 +71,9 @@ static int fault_fallocate(int fd,int mode,off_t start,off_t len) {
 #endif
 #define pwrite fault_pwrite
 #define fdatasync fault_sync
+#define ftruncate model_truncate
 #include "kv_wal.c"
+#undef ftruncate
 #undef pwrite
 #ifdef __linux__
 #undef fallocate
@@ -82,6 +117,8 @@ static void reservation(void) {
     assert(!kv_wal_hold(w,0));kv_wal_close(w);
     w=open_wal(&s,count_record,&count);assert(count==1500);
     struct stat st;assert(!stat(s.wal,&st)&&(uint64_t)st.st_size>=w->bytes);
+    /* 1.5 MiB: the open before this one wrote it all back, in more than one write. */
+    kv_wal_close(w);count=0;w=open_wal(&s,count_record,&count);assert(count==1500);
     kv_wal_close(w);store_gone(&s);
 }
 
@@ -273,7 +310,82 @@ static void detached_across_switch(void) {
     assert(!kv_wal_hold(w,0));kv_wal_close(w);
     w=open_wal(&s,record,NULL);expect_order("AB");kv_wal_close(w);store_gone(&s);
 }
-int main(void){run(0);run(1);malformed_batch();interior_damage();reservation();allocation_fallback();detached_prefix();rotation();prefix_rule();two_file_sync();detached_across_switch();puts("WAL sticky failures and reopen recovery PASS");}
+/* K584. */
+static int bad;
+static void check(int ok,const char *arm,const char *what) {
+    if(!ok){fprintf(stderr,"FAIL %s: %s\n",arm,what);bad++;}
+}
+static struct kv_wal *open_plain(struct store *s) {
+    struct kv_wal *w=NULL;mask=0;norder=0;
+    int rc=kv_wal_open(s->dir,EFS_KV_LSM_SYNC,0,record,NULL,&w);
+    return rc?NULL:w;
+}
+static void power_cut(struct store *s) {
+    for(unsigned no=1;no<4;no++) {
+        char p[EFS_TEST_PATH+32];snprintf(p,sizeof(p),"%s/wal.%u",s->dir,no);
+        int fd=open(p,O_RDWR);if(fd<0)continue;
+        struct disk *k=disk_of(fd);
+        assert(!ftruncate(fd,0));assert(pwrite(fd,k->d,k->len,0)==(ssize_t)k->len);close(fd);
+    }
+}
+/* A sync fails, the process restarts without a reboot, more rows are synced, then the power goes. B is larger
+ * than 64 KiB, so a rewrite that stops early shows, and one of its pages is one no later append writes again. */
+static void unsynced_then_cut(const char *arm,int before,int switched,int filled) {
+    struct store s;store_new(&s);memset(disks,0,sizeof(disks));modelled=1;
+    static uint8_t big[20*PAGE+512];memset(big,0x5a,sizeof(big));
+    struct efs_kv_item b={EFS_KV_PUT,(const uint8_t*)"B",1,big,sizeof(big)};uint64_t seq;
+    struct kv_wal *w=open_plain(&s);assert(w);
+    if(before)put(w,"A");
+    /* Synced rows that put B across the end of the first write-back block of the open. */
+    struct efs_kv_item fill={EFS_KV_PUT,(const uint8_t*)"F",1,big,sizeof(big)};
+    for(int i=0;i<(filled?12:0);i++)assert(!kv_wal_append(w,&fill,1,&seq));
+    assert(!filled||(w->bytes<(1u<<20)&&w->bytes+sizeof(big)>(1u<<20)));
+    sync_fail=1;assert(kv_wal_append(w,&b,1,&seq)==EFS_ERR_IO);sync_fail=0;kv_wal_close(w);
+    w=open_plain(&s);assert(w&&(mask&2)); /* read back from the cache */
+    if(switched)assert(!kv_wal_prepare_next(w)&&!kv_wal_switch(w,UINT64_MAX));
+    put(w,"C");put(w,"D");kv_wal_close(w);
+    power_cut(&s);
+    w=open_plain(&s);
+    check(w!=NULL,arm,"the store opens");
+    check(w&&(mask&12)==12,arm,"C and D, synced and acknowledged, are there");
+    check(!before||(w&&(mask&1)),arm,"A is there");
+    kv_wal_close(w);modelled=0;store_gone(&s);
+}
+/* The open itself cannot write or sync what it read: refused, and no file removed. */
+static void open_cannot_persist(void) {
+    for(unsigned fail=0;fail<2;fail++) {
+        struct store s;store_new(&s);
+        struct kv_wal *w=open_plain(&s);assert(w);put(w,"A");
+        assert(!kv_wal_prepare_next(w));kv_wal_close(w); /* an empty part the open would remove */
+        sync_fail=(int)fail;write_fail=(int)!fail;calls=1;
+        check(!open_plain(&s),fail?"the open's sync fails":"the open's write fails","refused");
+        sync_fail=write_fail=0;
+        check(!gone(&s,1)&&!gone(&s,2),"a refused open","both parts are still there");
+        w=open_plain(&s);check(w&&(mask&1),"after it","A replays");
+        kv_wal_close(w);store_gone(&s);
+    }
+}
+/* A torn tail is cut only after what is kept is durable: with the sync failing, the file keeps its size. */
+static void cut_after_sync(void) {
+    struct store s;store_new(&s);
+    struct kv_wal *w=open_plain(&s);assert(w);put(w,"A");kv_wal_close(w);
+    struct stat st;assert(!stat(s.wal,&st));
+    const off_t size=st.st_size+4096;assert(!truncate(s.wal,size));
+    sync_fail=1;check(!open_plain(&s),"a torn tail, the sync fails","refused");sync_fail=0;
+    check(!stat(s.wal,&st)&&st.st_size==size,"a torn tail, the sync fails","nothing cut");
+    w=open_plain(&s);check(w&&(mask&1),"a torn tail","A replays");
+    check(!stat(s.wal,&st)&&st.st_size<size,"a torn tail","cut once the log is durable");
+    kv_wal_close(w);store_gone(&s);
+}
+int main(void){run(0);run(1);malformed_batch();interior_damage();reservation();allocation_fallback();detached_prefix();rotation();prefix_rule();two_file_sync();detached_across_switch();
+unsynced_then_cut("switched without an append",1,1,0);
+unsynced_then_cut("appended after it",1,0,0);
+unsynced_then_cut("the header's own sync failed",0,0,0);
+unsynced_then_cut("across the first write-back block",1,0,1);
+open_cannot_persist();
+cut_after_sync();
+if(bad)return 1;
+puts("WAL sticky failures and reopen recovery PASS");}
 '''
 with tempfile.TemporaryDirectory(prefix='efs-wal-faults-') as directory:
     p=Path(directory)/'test.c';p.write_text(source)

@@ -463,6 +463,46 @@ static int read_exact(FILE *f, uint8_t *p, uint32_t n)
     return ferror(f) ? EFS_ERR_IO : EFS_ERR_NOT_FOUND;
 }
 
+static int not_durable(const char *path)
+{
+    /* sync: startup, before the reporter exists */
+    fprintf(stderr, "kv-wal: %s: cannot write the replayed log again and sync it (errno %d, %s);"
+            " the log does not open, nothing removed\n", path, errno, strerror(errno));
+    return EFS_ERR_IO;
+}
+
+/* The copy replay read, on its way back into its file: in order from offset 0, AGAIN_CAP at a time, since a write
+ * per record made a start on a large log take seconds. */
+#define AGAIN_CAP (1u << 20)
+struct again {
+    uint8_t *p;
+    size_t n;
+    uint64_t at;
+    int fd;
+};
+
+static int again_flush(struct again *a)
+{
+    int rc = write_all(a->fd, a->p, a->n, a->at);
+    a->at += a->n;
+    a->n = 0;
+    return rc;
+}
+
+static int again_put(struct again *a, const uint8_t *src, size_t len)
+{
+    while (len) {
+        size_t k = len < AGAIN_CAP - a->n ? len : AGAIN_CAP - a->n;
+        memcpy(a->p + a->n, src, k);
+        a->n += k;
+        src += k;
+        len -= k;
+        if (a->n == AGAIN_CAP && again_flush(a) != EFS_OK)
+            return EFS_ERR_IO;
+    }
+    return EFS_OK;
+}
+
 /* One file. expect is the ordinal its header must name, or UINT64_MAX for the oldest file. *fits is 0 when
  * the file is empty or does not continue the older one: nothing was read and nothing was changed. */
 static int replay_file(const char *path, uint64_t expect, uint64_t *first, uint64_t *records, uint64_t *end_off,
@@ -497,7 +537,13 @@ static int replay_file(const char *path, uint64_t expect, uint64_t *first, uint6
     if (expect != UINT64_MAX && *first != expect) { fclose(f); return EFS_OK; }
     *fits = 1;
     valid_end = WAL_HDR;
-    for (;;) {
+    /* A failed fdatasync can leave its pages readable, clean and not on disk, so that a later one does not write
+     * them: only writing them again does, and the log goes on after them (K584). So every byte kept is written again,
+     * from the copy replay read. */
+    struct again again = {.p = malloc(AGAIN_CAP), .fd = fileno(f)};
+    if (!again.p) { fclose(f); return EFS_ERR_NOMEM; }
+    if (again_put(&again, head, WAL_HDR) != EFS_OK) rc = not_durable(path);
+    while (rc == EFS_OK) {
         uint32_t crc, paylen, n, off, i;
 
         rc = read_exact(f, hdr, 8);
@@ -559,6 +605,10 @@ static int replay_file(const char *path, uint64_t expect, uint64_t *first, uint6
         }
         if (rc == EFS_OK && off != paylen) rc = EFS_ERR_PROTO;
         if (rc != EFS_OK) break;
+        if (again_put(&again, hdr, 8) != EFS_OK || again_put(&again, buf, paylen) != EFS_OK) {
+            rc = not_durable(path);
+            break;
+        }
         off = 4;
         for (i = 0; i < n; i++) {
             uint8_t op = buf[off++];
@@ -587,12 +637,12 @@ static int replay_file(const char *path, uint64_t expect, uint64_t *first, uint6
         }
         if(ferror(f)) rc=EFS_ERR_IO;
     }
-    if (rc == EFS_OK && repair_tail) {
-        if (ftruncate(fileno(f), valid_end) != 0 ||
-            fdatasync(fileno(f)) != 0) rc = EFS_ERR_IO;
-    }
-    /* Older files stay part of the log until a flush removes them: make what was just read durable. */
-    if (rc == EFS_OK && fdatasync(fileno(f)) != 0) rc = EFS_ERR_IO;
+    /* Older files stay part of the log until a flush removes them: what is kept is durable before anything is cut,
+     * appended or removed. */
+    if (rc == EFS_OK && (again_flush(&again) != EFS_OK || fdatasync(fileno(f)) != 0)) rc = not_durable(path);
+    if (rc == EFS_OK && repair_tail &&
+        (ftruncate(fileno(f), valid_end) != 0 || fdatasync(fileno(f)) != 0)) rc = not_durable(path);
+    free(again.p);
     free(buf);
     *end_off = (uint64_t)valid_end;
     if (fclose(f) != 0 && rc == EFS_OK) rc = EFS_ERR_IO;

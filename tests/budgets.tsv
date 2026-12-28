@@ -786,6 +786,7 @@ python3 tests/test_kv_compact_no_wait.py	30	1	fast suite, 30 s ceiling	test	kv	C
 ./tests/test_kv_block_hash	30	1	fast suite, 30 s ceiling	test	kv	Differential cached-block lookup, bounded memory and allocation fallback
 python3 tests/test_raft_replay_reads.py	30	1	fast suite, 30 s ceiling	test	raft	Real durable replay: bounded reads, boundary payloads and nondestructive EIO
 python3 tests/test_raft_append_offsets.py	30	1	fast suite, 30 s ceiling	test	raft	A concurrent append during fsync cannot change another record's offsets
+python3 tests/test_k584_raft_replay_durable.py	30	1	fast suite, 30 s ceiling	test	raft	An open writes the replayed Raft log again: records read from the page cache survive a power cut (K584)
 ./tests/test_mtime_barrier	30	1	fast suite, 30 s ceiling	test	meta/meta_apply.mtime	Exact-image mtime fencing, publication races, and durable decision recovery
 ./tests/test_session_fence_guard	30	1	fast suite, 30 s ceiling	test	meta/session,meta/txn	K129 round 3 review: the session fence against the shared exact-value guard on the real session row: BUSY until every guard holder resolved (also decided but unresolved); a PREPARE after the fence is STALE with no record
 ./tests/test_session_owned_capture	30	1	fast suite, 30 s ceiling	test	meta/meta_apply	K5 / I23 review finding S2: a session-owned executor checks the session (efs_session_accept), then captures
