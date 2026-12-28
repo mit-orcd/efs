@@ -14,6 +14,7 @@
 #include "efs/kv_lsm.h"
 #include "efs/kv_snap.h"
 #include "efs/pack_mapping.h"
+#include "efs/delegation.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -8913,6 +8914,180 @@ static void test_k121_window_open(void)
     efs_kv_mem_free(f.kv);
 }
 
+/* K121: truncate() returned EIO with its barrier's END lost, the program then writes and fsync()s, and the first copy of
+ * the shrink applies late. The written chunk is past the new size, on a lane of the other group (no new fence there). */
+struct k121_late {
+    struct gfix f;
+    uint64_t old_epoch, end;
+    uint32_t ci;
+};
+
+static void k121_late_setup(struct k121_late *l, const char *name)
+{
+    struct efs_delegation d;
+    struct efs_meta_row r;
+    struct efs_opid id;
+
+    gfix_make(&l->f, name, 1);
+    l->ci = (uint32_t)l->f.other_lane + 2 * EFS_META_LANES;
+    l->end = (uint64_t)(l->ci + 1) * EFS_MIN_CHUNK_SIZE;
+    CHECK(efs_meta_apply_get_inode(l->f.kv, l->f.ino, &r) == EFS_OK, "row");
+    l->old_epoch = r.content_epoch;
+    memset(&id, 0, sizeof(id));
+    memcpy(id.client_uuid, l->f.uuid, sizeof(l->f.uuid));
+    id.session_epoch = 1;
+    id.seq = 500;
+    CHECK(efs_delegation_get(l->f.kv, l->f.ino, r.generation, &d) == EFS_OK, "delegation");
+    CHECK(efs_delegation_apply(l->f.kv, l->f.ino, r.generation, &id, EFS_DELEG_BARRIER_BEGIN,
+                               d.revision, 0) == EFS_OK, "the truncate's barrier begins");
+    CHECK(efs_delegation_get(l->f.kv, l->f.ino, r.generation, &d) == EFS_OK &&
+              d.phase == EFS_DELEG_PAUSED, "the file is paused under it");
+}
+
+/* One publication on the other group's lane at a given content epoch, as a REPORT packed under that epoch carries it. */
+static int k121_late_record(struct k121_late *l, uint64_t epoch)
+{
+    struct efs_meta_row r;
+    struct efs_meta_chunk ch;
+    struct efs_meta_pub p;
+
+    CHECK(efs_meta_apply_get_inode(l->f.kv, l->f.ino, &r) == EFS_OK, "row");
+    fill_ch(&ch);
+    memset(&p, 0, sizeof(p));
+    p.ino = l->f.ino;
+    p.chunk_index = l->ci;
+    p.new_size = l->end;
+    p.candidate_gen = 0xBEEF;
+    p.coding_profile_id = EFS_META_PROFILE_K2F1;
+    p.content_epoch = epoch;
+    p.now = T0 + 6;
+    p.ch = ch;
+    p.lane_local = 1;
+    p.inode_gen = r.generation;
+    p.mtime_gen = r.mtime_gen;
+    return efs_meta_apply_publish(l->f.kv, &p);
+}
+
+/* The late copy of a shrink to 64 chunks + 100, as the handler builds it when it finally runs. */
+static void k121_late_copy_build(struct k121_late *l)
+{
+    gfix_capture(&l->f, EFS_META_TRUNCATE_SHRINK, 64 * (uint64_t)EFS_MIN_CHUNK_SIZE + 100, 1);
+    l->f.t.barrier_seq = 500;
+}
+
+static void test_k121_late_copy_then_record(void)
+{
+    struct k121_late l;
+    struct k121_seen a;
+    uint64_t e = 0;
+
+    k121_late_setup(&l, "k121late1");
+    k121_late_copy_build(&l);
+    gfix_pin(&l.f);
+    CHECK(efs_meta_apply_truncate_guarded(l.f.kv, &l.f.t, &l.f.g, &e) == EFS_OK, "END lost: the late copy applies");
+    gfix_resolve(&l.f, EFS_TXN_COMMIT);
+    int rc = k121_late_record(&l, l.old_epoch);
+    k121_look(l.f.kv, &l.f.cc, l.f.ino, &a);
+    printf("K121 late copy then record: record rc=%d, size %llu, record ends at %llu\n", rc,
+           (unsigned long long)a.size, (unsigned long long)l.end);
+    CHECK(rc != EFS_OK || a.size >= l.end, "a record the server accepts is visible (else fsync() 0, bytes missing)");
+    efs_kv_mem_free(l.f.kv);
+}
+
+static void test_k121_late_record_then_copy(void)
+{
+    struct k121_late l;
+    struct k121_seen before, a;
+
+    /* the copy was built before the record: its pins and compare are older than the record */
+    k121_late_setup(&l, "k121late2");
+    k121_late_copy_build(&l);
+    k121_look(l.f.kv, &l.f.cc, l.f.ino, &before);
+    CHECK(k121_late_record(&l, l.old_epoch) == EFS_OK, "the record is accepted");
+    for (uint32_t i = 0; i < l.f.plan.npins; i++) {
+        const struct efs_meta_mtime_image *im = &l.f.plan.pins[i];
+        CHECK(efs_txn_prepare_excl_value(l.f.kv, &l.f.txid, &l.f.plan.parts, im->key, im->klen, im->expected,
+                  im->expected_len, EFS_TXN_PUT, im->value, im->new_len) == EFS_ERR_STALE,
+              "the late copy's pin refuses the moved lane");
+    }
+    /* the copy had not reached the handler: its tuple is the one the caller saw before the record */
+    CHECK(k121_precond(l.f.kv, &l.f.cc, l.f.ino, 7, 2, 0, &before) == EFS_ERR_STALE,
+          "the handler refuses the caller's old tuple");
+    k121_look(l.f.kv, &l.f.cc, l.f.ino, &a);
+    CHECK(a.size >= l.end, "the record's bytes are visible");
+    efs_kv_mem_free(l.f.kv);
+}
+
+static void test_k121_late_copy_after_end(void)
+{
+    struct k121_late l;
+    struct k121_seen a;
+    struct efs_delegation d;
+    struct efs_meta_row r;
+    struct efs_opid id;
+    uint64_t e = 0;
+
+    k121_late_setup(&l, "k121late3");
+    k121_late_copy_build(&l);
+    memset(&id, 0, sizeof(id));
+    memcpy(id.client_uuid, l.f.uuid, sizeof(l.f.uuid));
+    id.session_epoch = 1;
+    id.seq = 500;
+    CHECK(efs_meta_apply_get_inode(l.f.kv, l.f.ino, &r) == EFS_OK, "row");
+    CHECK(efs_delegation_get(l.f.kv, l.f.ino, r.generation, &d) == EFS_OK, "delegation");
+    CHECK(efs_delegation_apply(l.f.kv, l.f.ino, r.generation, &id, EFS_DELEG_BARRIER_CANCEL, d.revision, 0) == EFS_OK,
+          "the barrier is cancelled, as efs_metadata_end does");
+    gfix_pin(&l.f);
+    CHECK(efs_meta_apply_truncate_guarded(l.f.kv, &l.f.t, &l.f.g, &e) == EFS_ERR_STALE, "the late copy is refused");
+    gfix_resolve(&l.f, EFS_TXN_ABORT);
+    CHECK(k121_late_record(&l, l.old_epoch) == EFS_OK, "the record is accepted");
+    k121_look(l.f.kv, &l.f.cc, l.f.ino, &a);
+    CHECK(a.size >= l.end, "the record's bytes are visible");
+    efs_kv_mem_free(l.f.kv);
+}
+
+/* the copy is late as an entry: its pins stand when the record arrives */
+static void test_k121_late_record_under_pins(void)
+{
+    struct k121_late l;
+    uint64_t e = 0;
+
+    k121_late_setup(&l, "k121late4");
+    k121_late_copy_build(&l);
+    gfix_pin(&l.f);
+    int rc = k121_late_record(&l, l.old_epoch);
+    printf("K121 record under the pins: rc=%d\n", rc);
+    CHECK(rc != EFS_OK, "a pinned lane takes no record");
+    CHECK(efs_meta_apply_truncate_guarded(l.f.kv, &l.f.t, &l.f.g, &e) == EFS_OK, "the entry applies");
+    gfix_resolve(&l.f, EFS_TXN_COMMIT);
+    efs_kv_mem_free(l.f.kv);
+}
+
+/* control, no late copy and no barrier: a truncate that succeeds, then a record still carrying the old epoch */
+static void test_k121_shrink_then_record(void)
+{
+    struct k121_late l;
+    struct k121_seen a;
+    struct efs_meta_row r;
+    uint64_t e = 0;
+
+    gfix_make(&l.f, "k121ctl", 1);
+    l.ci = (uint32_t)l.f.other_lane + 2 * EFS_META_LANES;
+    l.end = (uint64_t)(l.ci + 1) * EFS_MIN_CHUNK_SIZE;
+    CHECK(efs_meta_apply_get_inode(l.f.kv, l.f.ino, &r) == EFS_OK, "row");
+    l.old_epoch = r.content_epoch;
+    gfix_capture(&l.f, EFS_META_TRUNCATE_SHRINK, 64 * (uint64_t)EFS_MIN_CHUNK_SIZE + 100, 1);
+    gfix_pin(&l.f);
+    CHECK(efs_meta_apply_truncate_guarded(l.f.kv, &l.f.t, &l.f.g, &e) == EFS_OK, "the shrink applies");
+    gfix_resolve(&l.f, EFS_TXN_COMMIT);
+    int rc = k121_late_record(&l, l.old_epoch);
+    k121_look(l.f.kv, &l.f.cc, l.f.ino, &a);
+    printf("K121 plain shrink then record: record rc=%d, size %llu, record ends at %llu\n", rc,
+           (unsigned long long)a.size, (unsigned long long)l.end);
+    CHECK(rc == EFS_OK && a.size < l.end, "the apply layer alone does this after any shrink (arm 1 is no different)");
+    efs_kv_mem_free(l.f.kv);
+}
+
 /* K121 stage 4 (UNLINK): a file whose dentry, parent and inode row share one group, with lanes in both. */
 static void gfix_make_u(struct gfix *f, const char *name, int with_other)
 {
@@ -10848,6 +11023,11 @@ int main(int argc, char **argv)
     RUN(test_k204_req_guard);
     RUN(test_k121_guard_edges);
     RUN(test_k121_window_open);
+    RUN(test_k121_late_copy_then_record);
+    RUN(test_k121_late_record_then_copy);
+    RUN(test_k121_late_copy_after_end);
+    RUN(test_k121_late_record_under_pins);
+    RUN(test_k121_shrink_then_record);
     RUN(test_k121_unlink_guard);
     if (g_argc == 2 && !strcmp(g_argv[1], "test_k121_append_completion_open")) {
         g_used[1] = 1;
