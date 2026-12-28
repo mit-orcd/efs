@@ -382,9 +382,9 @@ with tempfile.TemporaryDirectory(prefix='efs-append-prepared-') as tmp:
         for label, old, new in (
             ('exclusive admission', 'pub_slots[i].acceptors && !pub_slots[i].exclusive', 'pub_slots[i].acceptors'),
             ('slot watch released', 'efs_watch_drop(&pub_held[slot]);', ';'),
-            ('unit freeze', 'if (u->append_prepared) {', 'if (0) {'),
-            ('sparse range ownership', 'struct dcache_init in = {0, 0, 0, off, n};', 'struct dcache_init in = {1, 0, 1, off, n};'),
-            ('authoritative EOF', 'p->ino, offset + p->size);', 'p->ino, cur.size);'),
+            ('unit freeze', 'if (unit && u->append_prepared) {', 'if (0) {'),
+            ('sparse range ownership', 'struct dcache_init in = {0, 0, 0, off, n, 0, &p->own[i]};', 'struct dcache_init in = {1, 0, 1, off, n, 0, &p->own[i]};'),
+            ('authoritative EOF', 'efs_export_set_size(&g_client.export, p->ino, offset + p->size);', 'efs_export_set_size(&g_client.export, p->ino, cur.size);'),
         ):
             assert c.count(old) == 1, (label, c.count(old))
             p.write_text(c.replace(old, new))
