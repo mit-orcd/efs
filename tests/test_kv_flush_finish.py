@@ -7,6 +7,7 @@ writer and must publish nothing; abrupt exit then exercises WAL recovery.
 KV_FLUSH_SOURCE may select a serial control; it must fail the overlap check.
 """
 from sanitize_env import libefs  # K416: the libefs.a this harness links
+from sanitize_env import cflags  # a sanitized libefs.a needs the flags here too
 import os
 from pathlib import Path
 import shlex
@@ -16,7 +17,7 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 source = Path(os.environ.get('KV_FLUSH_SOURCE', root / 'src/kv/kv_compact.c'))
 cc = shlex.split(os.environ.get('CC', 'cc'))
-extra = ['-fsanitize=address,undefined', '-fno-omit-frame-pointer'] if os.environ.get('EFS_TEST_SANITIZE') == '1' else []
+extra = cflags()
 code = r'''
 #include "kv_lsm_internal.h"
 #include <assert.h>

@@ -88,7 +88,13 @@ struct efs_raft {
     uint64_t reply_seq, starved_seq, peer_reply_seq[EFS_RAFT_MAX_PEERS]; /* K106: append replies counted; the count when the flag went up */
     uint64_t peer_starved_until[EFS_RAFT_MAX_PEERS]; /* K106: ticks until which the peer said its listener cannot accept */
     int pressure;              /* host: state machine at its watermark */
+    int image_refused;         /* the host answered an image chunk with EFS_ERR_STORE (K545) */
+    int peer_refuses[EFS_RAFT_MAX_PEERS]; /* from each reply: send that peer no image */
+    uint64_t refused_probe_tick[EFS_RAFT_MAX_PEERS]; /* and no probe before this tick */
     int listener_starved;      /* host (K106): the member's listener cannot take a connection: it refuses a TimeoutNow */
+    int apply_failed, apply_lost; /* apply_lost: an image went over a failing store; only a rebuild ends it */
+    uint64_t apply_try_tick;
+    int apply_try_io;        /* the last apply returned EIO, or no memory since one did */
     uint64_t pressure_ticks;   /* consecutive low-capacity leader ticks */
     uint64_t campaigns_held, capacity_stepdowns, capacity_log_tick;
     unsigned last_commit_bits; /* W145: quorum that made the last leader commit */
@@ -136,6 +142,7 @@ struct efs_raft {
     efs_raft_snap_read_fn snap_read;
     efs_raft_snap_close_fn snap_close;
     efs_raft_snap_chunk_fn snap_chunk;
+    int (*snap_barrier)(void *app);
     uint32_t snap_chunk_bytes;
     void *snap_handle;
     uint64_t snap_total;
@@ -484,6 +491,8 @@ static int send_msg(struct efs_raft *r, struct efs_raft_msg *m)
 {
     if (!r->send)
         return EFS_ERR_INVAL;
+    if (m->type == EFS_RAFT_MSG_AE_REP || m->type == EFS_RAFT_MSG_SNAP_REP)
+        m->refuses_image = r->image_refused;
     m->from = r->id;
     m->term = r->current_term;
     m->group = r->group;
@@ -637,6 +646,26 @@ static int read_own_term_committed(struct efs_raft *r)
     return log_term(r,r->commit_index,&term)==EFS_OK && term==r->current_term;
 }
 
+/* K545: why the last apply could not run. Only a failed store also stops reads and reclaim (efs_raft_apply_failed);
+ * both causes give up the lead. Only a success ends it: another refusal of the same entry is not "works again". */
+enum { APPLY_OK, APPLY_IO, APPLY_NOMEM };
+
+static void apply_note(struct efs_raft *r, int rc, uint64_t idx)
+{
+    int now = rc == EFS_OK ? APPLY_OK : rc == EFS_ERR_IO ? APPLY_IO :
+              rc == EFS_ERR_NOMEM && r->apply_failed == APPLY_OK ? APPLY_NOMEM : r->apply_failed;
+
+    if (now == r->apply_failed || r->apply_lost)
+        return;
+    __atomic_store_n(&r->apply_failed, now, __ATOMIC_RELEASE);
+    efs_telemetry_log(0, "raft: group=%u apply %s at index=%llu\n", r->group,
+            now == APPLY_IO ? "fails with an I/O error; this member does not lead until it works" :
+            now == APPLY_NOMEM ? "fails for lack of memory; this member does not lead until it works" : "works again",
+            (unsigned long long)idx);
+    if (now == APPLY_OK)
+        r->image_refused = 0; /* the leader hears it with the next reply and may send an image */
+}
+
 static int apply_committed(struct efs_raft *r)
 {
     if (r->recv_replies)
@@ -655,8 +684,10 @@ static int apply_committed(struct efs_raft *r)
         rc = r->store->get(r->store_ctx, idx, &term, NULL, &clen);
         if (rc == EFS_ERR_INVAL) {
             cmd = clen ? malloc(clen) : NULL;
-            if (clen && !cmd)
+            if (clen && !cmd) {
+                apply_note(r, EFS_ERR_NOMEM, idx);
                 return EFS_ERR_NOMEM;
+            }
             rc = r->store->get(r->store_ctx, idx, &term, cmd, &clen);
         }
         if (rc != EFS_OK) {
@@ -679,9 +710,24 @@ static int apply_committed(struct efs_raft *r)
             }
             maybe_leave(r);
         } else if (r->apply && clen > 0) {
+            /* K545/K507: a failed apply is retried once per election timeout; heartbeats call here far more often. */
+            if (r->apply_try_io && r->ticks - r->apply_try_tick < (uint64_t)r->election_ticks) {
+                free(cmd);
+                return EFS_ERR_IO;
+            }
+            r->apply_try_tick = r->ticks;
             rc = r->apply(r->app, idx, term, cmd, clen);
+            r->apply_try_io = rc == EFS_ERR_IO || (rc == EFS_ERR_NOMEM && r->apply_try_io); /* no memory after EIO stays throttled */
+            apply_note(r, rc, idx);
             if (rc != EFS_OK) {
                 free(cmd);
+                /* K545: a failed read on a leader does not wait out low_capacity's dwell: the same read blocking may
+                 * reach K507's halt first. The dwell stays for the other causes. */
+                if (rc == EFS_ERR_IO && r->role == EFS_RAFT_LEADER && !solo(r)) {
+                    efs_telemetry_log(0, "raft: group=%u leader steps down: apply-failed at index=%llu\n", r->group,
+                            (unsigned long long)idx); /* unthrottled: leader_exit_note may drop its line */
+                    leader_step_down_now(r, "apply-failed");
+                }
                 return rc;
             }
         }
@@ -712,8 +758,17 @@ static int append_local(struct efs_raft *r, uint64_t term, const uint8_t *cmd,
         return rc;
     idx = last_i + 1;
     rc = r->store->append(r->store_ctx, idx, term, cmd, clen);
-    if (rc != EFS_OK)
+    if (rc != EFS_OK) {
+        /* K545: a log that cannot be written stays so until a restart, and heartbeats write nothing: leave now,
+         * by the follower's path for the same failure. */
+        if (rc == EFS_ERR_IO && r->role == EFS_RAFT_LEADER && !solo(r)) {
+            efs_telemetry_log(0, "raft: group=%u leader steps down: append-failed at index=%llu\n", r->group,
+                    (unsigned long long)idx);
+            leader_step_down_now(r, "append-failed");
+            fence_storage(r);
+        }
         return rc;
+    }
     r->match_index[r->id] = idx;
     install_log_cfg(r, cmd, clen, idx);
     if (index_out)
@@ -804,6 +859,8 @@ static int send_snap(struct efs_raft *r, int to)
 
     if (r->snap_idx == 0)
         return EFS_OK;
+    if (r->peer_refuses[to])
+        return EFS_ERR_AGAIN; /* the caller sends an empty AppendEntries at its own pace */
     incl = r->snap_idx;
     incl_t = r->snap_term;
     rc = snap_ensure(r, incl);
@@ -991,6 +1048,12 @@ static int send_ae_behind(struct efs_raft *r, int to, int data_only,
 
     if (ae_inflight_fresh(r, to, ni))
         return EFS_OK;
+    if (r->peer_refuses[to] && ni <= r->snap_idx) {
+        /* It can take neither the image nor the entries: a heartbeat, not one probe per write. */
+        if (data_only || r->ticks < r->refused_probe_tick[to]) /* a data pass must not take the heartbeat's turn */
+            return EFS_OK;
+        r->refused_probe_tick[to] = r->ticks + r->heartbeat_ticks;
+    }
     rc = send_snap(r, to);
     /* snap_idx 0: send_snap sent nothing. Still probe, or this peer
      * gets no AppendEntries and its election timer fires. */
@@ -1422,6 +1485,8 @@ static int become_leader(struct efs_raft *r)
     memset(r->snap_off, 0, sizeof(r->snap_off));
     memset(r->snap_importing, 0, sizeof(r->snap_importing));
     memset(r->snap_retry_tick, 0, sizeof(r->snap_retry_tick));
+    memset(r->peer_refuses, 0, sizeof(r->peer_refuses));
+    memset(r->refused_probe_tick, 0, sizeof(r->refused_probe_tick));
     memset(r->ae_inflight, 0, sizeof(r->ae_inflight));
     memset(r->ae_inflight_commit, 0, sizeof(r->ae_inflight_commit));
     memset(r->ae_inflight_end, 0, sizeof(r->ae_inflight_end));
@@ -1463,7 +1528,7 @@ static int become_leader(struct efs_raft *r)
  * its no-op and the tail but admits no new work until they are applied. */
 static int low_capacity(const struct efs_raft *r)
 {
-    if (r->pressure)
+    if (r->pressure || r->apply_failed)
         return 1;
     if (!r->max_unapplied)
         return 0;
@@ -2051,6 +2116,7 @@ static int on_ae_rep(struct efs_raft *r, const struct efs_raft_msg *in)
         return EFS_OK;
     r->peer_reply_seq[in->from] = ++r->reply_seq;
     heard_stamp(r, in); /* refusals count: the link works */
+    r->peer_refuses[in->from] = in->refuses_image;
     /* A commit probe echoes vote_granted. Clearing inflight here would
      * forget an entry batch that is still unanswered. */
     if (!in->vote_granted) {
@@ -2107,6 +2173,8 @@ static int on_ae_rep(struct efs_raft *r, const struct efs_raft_msg *in)
             (void)send_ae(r, in->from, 1);
         try_commit(r);
         apply_committed(r);
+        if (r->role != EFS_RAFT_LEADER)
+            return EFS_OK; /* K545: a failed apply read ended the lead: send nothing as a leader */
         if (r->commit_index != prev_commit) {
             /* Commit advanced: push the new commit index to every peer NOW.
              * A follower's local apply (and anyone waiting on it, e.g. a
@@ -2177,6 +2245,9 @@ static int on_ae_rep(struct efs_raft *r, const struct efs_raft_msg *in)
         if (ni < 1)
             ni = 1;
         r->next_index[in->from] = ni;
+        /* K545: a member that takes no image would refuse the next probe too; the heartbeat asks again. */
+        if (r->peer_refuses[in->from] && ni <= r->snap_idx)
+            return EFS_OK;
         /* A zero-prefix rejection can be either a fresh empty follower or
          * an operator resync whose log cannot be trusted. A replacement
          * leader has match_index==0 for both: requiring earlier success
@@ -2216,6 +2287,12 @@ static int snap_installed(struct efs_raft *r, struct efs_raft_msg *m,
     uint64_t last_i = 0, last_t = 0;
     int rc;
 
+    /* K545: an import running when the store failed finishes here; a later good apply must not end the state. */
+    if (r->apply_failed == APPLY_IO && !r->apply_lost) {
+        r->apply_lost = 1;
+        efs_telemetry_log(0, "raft: group=%u snapshot image at index=%llu installed over a failing store; this member "
+                "stays out until it is rebuilt: efsd --rebuild-kv STORAGE\n", r->group, (unsigned long long)incl);
+    }
     /* Persist membership before save_snap may discard its log entries. */
     if (take_cfg) {
         __atomic_store_n(&r->app_old, cfg_old, __ATOMIC_RELEASE);
@@ -2362,6 +2439,9 @@ static int on_snap_req(struct efs_raft *r, const struct efs_raft_msg *in)
     /* Already applied through incl: truncate, do not import an older
      * image over a newer KV. */
     if (!repair && r->last_applied >= incl) {
+        /* The record names rows this member applied; they may not be durable yet. */
+        if (r->snap_barrier && (rc = r->snap_barrier(r->app)) != EFS_OK)
+            return rc;
         return snap_installed(r, &m, incl, incl_t, 0, 0, 0);
     }
     if (offset == 0) {
@@ -2388,10 +2468,10 @@ static int on_snap_req(struct efs_raft *r, const struct efs_raft_msg *in)
             return snap_reject(r, &m, last_i);
     }
     rc = r->snap_chunk(r->app, incl, incl_t, offset, user, ulen, done);
-    if (rc == EFS_ERR_AGAIN) {
-        /* The host refused chunk 0 of this image: another image is still
-         * importing and nothing of this one was kept. rx_* and imp_* stay
-         * with the image that is running; the leader retries. */
+    r->image_refused = rc == EFS_ERR_STORE;
+    if (rc == EFS_ERR_AGAIN || rc == EFS_ERR_STORE) {
+        /* The host kept nothing of this chunk: chunk 0 while another image is still importing (the leader retries;
+         * rx_* and imp_* stay with the image that is running), or a store that takes no image (the reply says so). */
         m.success = 1;
         m.vote_granted = 0;
         m.prev_index = offset;
@@ -2487,6 +2567,7 @@ static int on_snap_rep(struct efs_raft *r, const struct efs_raft_msg *in)
     if (in->from < 0 || in->from >= EFS_RAFT_MAX_PEERS)
         return EFS_OK;
     heard_stamp(r, in);
+    r->peer_refuses[in->from] = in->refuses_image;
     r->ae_inflight[in->from] = 0;
     if (!in->success) {
         if (getenv("EFS_RAFT_DBG"))
@@ -2535,6 +2616,8 @@ static int on_snap_rep(struct efs_raft *r, const struct efs_raft_msg *in)
     r->snap_retry_tick[in->from] = 0;
     try_commit(r);
     apply_committed(r);
+    if (r->role != EFS_RAFT_LEADER)
+        return EFS_OK;
     if (r->next_index[in->from] <= r->match_index[r->id])
         return send_ae(r, in->from, 0);
     return EFS_OK;
@@ -2591,6 +2674,7 @@ struct efs_raft *efs_raft_new(const struct efs_raft_cfg *cfg)
     r->snap_read = cfg->snap_read;
     r->snap_close = cfg->snap_close;
     r->snap_chunk = cfg->snap_chunk;
+    r->snap_barrier = cfg->snap_barrier;
     r->snap_chunk_bytes = cfg->snap_chunk_bytes;
     rc = r->store->load_hard(r->store_ctx, &r->current_term, &r->voted_for);
     if (rc != EFS_OK) {
@@ -2708,13 +2792,16 @@ int efs_raft_tick(struct efs_raft *r)
         if (!solo(r) && low_capacity(r)) {
             if (++r->pressure_ticks >= 4u * (uint64_t)r->election_ticks) {
                 r->capacity_stepdowns++;
-                efs_telemetry_log(0, "raft: group=%u leader steps down: low capacity "
+                const char *why = r->apply_failed == APPLY_IO ? "apply-failed" :
+                        r->apply_failed == APPLY_NOMEM ? "apply-failed: no memory" : "capacity";
+                efs_telemetry_log(0, "raft: group=%u leader steps down: %s "
                         "for %llu ticks (pressure=%d applied=%llu commit=%llu)\n",
-                        r->group, (unsigned long long)r->pressure_ticks,
+                        r->group, r->apply_failed ? why : "low capacity",
+                        (unsigned long long)r->pressure_ticks,
                         r->pressure, (unsigned long long)r->last_applied,
                         (unsigned long long)r->commit_index);
                 r->pressure_ticks = 0;
-                leader_step_down_now(r, "capacity");
+                leader_step_down_now(r, why);
                 return EFS_OK;
             }
         } else {
@@ -2985,6 +3072,7 @@ static int recv_batch_finish(struct efs_raft *r, int prior)
         reply.vote_granted = q->reply[i].probe;
         reply.busy = q->reply[i].busy;
         reply.starved = q->reply[i].starved;
+        reply.refuses_image = r->image_refused;
         reply.match_index = q->reply[i].match;
         reply.last_log_index = q->reply[i].read;
         reply.from = r->id;
@@ -3080,6 +3168,11 @@ static int leader_over_bound(struct efs_raft *r)
 void efs_raft_set_max_unapplied(struct efs_raft *r, uint64_t max)
 {
     if (r) r->max_unapplied = max;
+}
+
+int efs_raft_apply_failed(const struct efs_raft *r)
+{
+    return r && __atomic_load_n(&r->apply_failed, __ATOMIC_ACQUIRE) == APPLY_IO;
 }
 
 void efs_raft_set_pressure(struct efs_raft *r, int over)
@@ -3381,6 +3474,8 @@ int efs_raft_snapshot(struct efs_raft *r)
         return EFS_OK;
     if (r->last_applied <= r->snap_idx)
         return EFS_OK;
+    if (r->snap_barrier && (rc = r->snap_barrier(r->app)) != EFS_OK)
+        return rc;
     if (r->snap_open) {
         void *h = NULL;
         uint64_t total = 0;
@@ -3588,6 +3683,16 @@ int efs_raft_step_down(struct efs_raft *r)
     return EFS_OK;
 }
 
+/* K545: this member's store failed. A single voter keeps the lead, as the tick's capacity exit leaves it. */
+void efs_raft_store_failed(struct efs_raft *r)
+{
+    if (!r || r->role == EFS_RAFT_FOLLOWER || solo(r))
+        return;
+    if (r->role == EFS_RAFT_LEADER) /* unthrottled: leader_exit_note may drop its line */
+        efs_telemetry_log(0, "raft: group=%u leader steps down: store failed\n", r->group);
+    (void)efs_raft_step_down(r);
+}
+
 int efs_raft_transfer(struct efs_raft *r, int target)
 {
     if (r && r->recv_persisting) return EFS_ERR_BUSY;
@@ -3745,6 +3850,7 @@ int efs_raft_read_control(struct efs_raft *r,const struct efs_raft_msg *in)
         reply.type=EFS_RAFT_MSG_AE_REP;reply.from=r->id;reply.to=in->from;
         reply.group=r->group;reply.term=r->current_term;reply.boot_id=r->boot_id;
         reply.success=1;reply.vote_granted=1;reply.last_log_index=in->last_log_index;reply.starved=r->listener_starved;
+        reply.refuses_image=r->image_refused; /* the one reply that does not pass send_msg */
         return r->send && r->send(r->net,&reply)==EFS_OK ? 1 : 0;
     }
     if (!r || !in || r->storage_failed || r->recv_persisting || r->recv_replies ||

@@ -11,6 +11,7 @@ EFS_FUSE_SOURCE=<old files> is the negative control."""
 from pathlib import Path
 import shutil, subprocess, sys, tempfile
 import csrc
+from csrc import root
 s = csrc.module('efs_fuse')
 assert 'static int setattr_gone_by_path(' in s, \
     'no setattr_gone_by_path: a chmod, chown or utimens by path of a removed inode answers ENOENT'
@@ -150,8 +151,8 @@ int main(void)
     assert(go(FUSE_SET_ATTR_MTIME, 0, 0, 0, -ENOENT, 0) == -ESTALE);
     /* a handle comes with an ftruncate; a mode beside its size (a set-id file, if the kernel keeps the bit killing) */
     assert(go(FUSE_SET_ATTR_MODE | FUSE_SET_ATTR_SIZE, -EPERM, 0, -ENOENT, 0, 1) == -ENOENT);
-    /* K335: the entry of ftruncate() says a held BUSY may move its 8 s to 30 s from its start, and only while it runs */
-    assert(busy_seen==now_ms+30000 && !busy_end);
+    /* K510: the SIZE path sets no busy end of its own: a held BUSY is bounded by the request's end (was: start + 30 s, K335) */
+    assert(busy_seen==0 && !busy_end);
     assert(go(FUSE_SET_ATTR_MODE | FUSE_SET_ATTR_SIZE, -EPERM, 0, 0, 0, 1) == 0);
     assert(go(FUSE_SET_ATTR_MODE | FUSE_SET_ATTR_SIZE, -EPERM, 0, -EACCES, 0, 0) == -EACCES);
     context.uid=0;assert(go(FUSE_SET_ATTR_MODE | FUSE_SET_ATTR_SIZE, -EIO, 0, 0, 0, 1)==-EIO);context.uid=100;
@@ -241,8 +242,8 @@ int main(void)
     for (unsigned i=0;i<sizeof(flags)/sizeof(flags[0]);i++)
         for (unsigned j=0;j<sizeof(ceilings)/sizeof(ceilings[0]);j++) {
             now_ms=1000;deadline=ceilings[j];deadline_visits=0;
-            expected_deadline=(flags[i]&FUSE_SET_ATTR_SIZE) ?
-                (deadline && deadline<9000 ? deadline : 9000) : deadline;
+            /* K510: the SIZE path keeps the request's end (the caller's ceiling); it sets no 8 s bound of its own */
+            expected_deadline=deadline;
             assert(go(flags[i],0,0,0,0,1)==0);
             assert(deadline==ceilings[j] && deadline_visits>=2);
         }
@@ -266,10 +267,23 @@ static void efs_wait_scope_leave(struct efs_wait_scope *s) { (void)s; }
 static void fuse_kill_watch(void) { }
 static int fuse_interrupt_end(int rc) { return rc; }
 '''
+# K510: the real efs_client_rpc_past_deadline (inode_rpc.c) with its clock on the harness's virtual time.
+# Its dependencies are stubbed: the request end and the cancel flag are 0 here (no request scope).
+def _cfn(path, sig):
+    t = (root / path).read_text()
+    a = t.index(sig)
+    return t[a:t.index('\n}\n', a) + 3]
+RPC = ('#define clock_gettime(c, t) fake_clock_gettime(c, t)\n'
+       'static int fake_clock_gettime(int c, struct timespec *ts) { (void)c; ts->tv_sec = now_ms / 1000; ts->tv_nsec = (now_ms % 1000) * 1000000L; return 0; }\n'
+       'static uint64_t efs_net_deadline_ms(void) { return deadline; }\n'
+       'static uint64_t efs_request_end_ms(void) { return 0; }\n'
+       'static int efs_wait_cancelled(void) { return 0; }\n'
+       + _cfn('src/client/inode_rpc.c', 'static int rpc_past_deadline(void)\n')
+       + _cfn('src/client/inode_rpc.c', 'int efs_client_rpc_past_deadline(void)\n'))
 def run(f, ca=CA):
     d = tempfile.mkdtemp()
     try:
-        c = Path(d) / 'a.c'; c.write_text(PRE + WATCH + ca + paused + f + MAIN)
+        c = Path(d) / 'a.c'; c.write_text(PRE + WATCH + RPC + ca + paused + f + MAIN)
         r = subprocess.run(['cc', '-I'+str(Path(__file__).resolve().parents[1]/'include'),
                             '-I'+str(Path(__file__).resolve().parents[1]/'src/client'), '-o', d + '/a', str(c)], capture_output=True, text=True)
         if r.returncode: raise RuntimeError(r.stderr)
@@ -285,9 +299,9 @@ muts = (('combined kernel mode treated as chmod', fn.replace(' && mode_only', ''
         ('chmod unmapped', fn.replace('setattr_gone_by_path(efs_fuse_chmod_ino(ino, attr->st_mode), fi)', 'efs_fuse_chmod_ino(ino, attr->st_mode)')),
         ('chown unmapped', fn.replace('setattr_gone_by_path(efs_fuse_chown_ino(ino, uid, gid), fi)', 'efs_fuse_chown_ino(ino, uid, gid)')),
         ('utimens unmapped', fn.replace('setattr_gone_by_path(efs_fuse_utimens_ino(ino, tv), fi)', 'efs_fuse_utimens_ino(ino, tv)')),
-        ('SIZE bound omitted', fn.replace('efs_client_rpc_set_deadline_ms(deadline);', 'efs_client_rpc_set_deadline_ms(previous);')),
-        ('caller ceiling extended', fn.replace('previous && previous < deadline', 'previous && previous > deadline')),
-        ('caller ceiling not restored', fn.replace('efs_client_rpc_set_deadline_ms(previous);', 'efs_client_rpc_set_deadline_ms(deadline);')),
+        ('SIZE path sets its own 8 s bound again', fn.replace('int rc = fuse_setattr_held(ino, attr, to_set, fi, reply);', 'efs_client_rpc_set_deadline_ms(stats_now_ms() + 8000);\n    int rc = fuse_setattr_held(ino, attr, to_set, fi, reply);')),
+        ('setattr path extends the request end', fn.replace('int rc = fuse_setattr_held(ino, attr, to_set, fi, reply);', 'efs_client_rpc_set_deadline_ms(efs_client_rpc_deadline_ms() + 5000);\n    int rc = fuse_setattr_held(ino, attr, to_set, fi, reply);')),
+        ('request end dropped after the call', fn.replace('if (rc == -EBUSY && efs_client_rpc_past_deadline())', 'efs_client_rpc_set_deadline_ms(0);\n    if (rc == -EBUSY && efs_client_rpc_past_deadline())')),
         ('no utimens check', fn.replace('setattr_gone_by_path(check_utimens_perm(ino, to_set), fi)', '0')),
         ('one NOW is a touch', fn.replace('(to_set & FUSE_SET_ATTR_ATIME_NOW) && (to_set', '(to_set & FUSE_SET_ATTR_ATIME_NOW) || (to_set')),
         ('a touch needs the owner', fn.replace('touch ? check_access(&row, ctx->uid, ctx->gid, W_OK) : -EPERM', '-EPERM')),

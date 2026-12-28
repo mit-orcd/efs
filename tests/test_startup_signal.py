@@ -90,8 +90,8 @@ def wait_for(path, pattern, process, seconds=20):
 
 
 def fields(record):
-    assert len(record) == 200 and record[:8] == b"EFSDUR03"
-    assert struct.unpack_from(">Q", record, 192)[0] == crc32(record[:192])
+    assert len(record) == 208 and record[:8] == b"EFSDUR04"
+    assert struct.unpack_from(">Q", record, 200)[0] == crc32(record[:200])
     return struct.unpack_from(">QQQ", record, 8)
 
 

@@ -192,9 +192,12 @@ TEST_BINS += tests/test_append_interleave
 TEST_SRCS += tests/test_crc32.c tests/test_kv_seg_stdio.c tests/test_kv_compact_manifest_view.c tests/test_kv_snap_import.c tests/test_kv_manifest_order.c tests/test_kv_fold_reopen.c tests/test_kv_manifest_open.c tests/test_kv_seg_open_errno.c tests/test_k580_flush_error.c tests/test_k503_export_memory.c tests/test_k503_merge.c
 TEST_SRCS += tests/test_wb_interface.c tests/test_open_interface.c tests/test_find_res_interface.c tests/test_put_window_interface.c tests/test_group_view.c tests/test_read_proof.c tests/test_append_queue.c
 TEST_BINS += tests/test_wb_interface tests/test_open_interface tests/test_find_res_interface tests/test_put_window_interface tests/test_group_view tests/test_read_proof tests/test_append_queue
-TEST_BINS += tests/test_crc32 tests/test_kv_seg_stdio tests/test_kv_compact_manifest_view tests/test_kv_snap_import tests/test_kv_manifest_order tests/test_kv_fold_reopen tests/test_kv_manifest_open tests/test_kv_seg_open_errno tests/test_k580_flush_error tests/test_k503_export_memory tests/test_k503_merge
+TEST_BINS += tests/test_wal_failed_halt
+TEST_BINS += tests/test_wal_failed_three
+TEST_BINS += tests/test_crc32 tests/test_kv_seg_stdio tests/test_kv_compact_manifest_view tests/test_kv_snap_import tests/test_kv_manifest_order tests/test_kv_fold_reopen tests/test_kv_manifest_open tests/test_kv_seg_open_errno tests/test_k503_export_memory tests/test_k503_merge tests/test_k507_damaged_apply tests/test_k580_flush_error
 TEST_BINS += tests/test_snap_import_host tests/test_snap_import_pump
 TEST_BINS += tests/test_snap_cut_unsynced
+TEST_BINS += tests/test_snap_offered_unsynced
 TEST_BINS += tests/test_k176_full_verdict
 
 SERVER_SRCS = src/server/put_fence.c src/server/put_upload.c src/server/put_orphan.c src/server/efsd.c src/server/store.c src/server/store_nvme.c src/server/storage_roots.c \
@@ -203,7 +206,7 @@ SERVER_SRCS = src/server/put_fence.c src/server/put_upload.c src/server/put_orph
               src/server/peer_pool.c src/server/writer.c \
               src/server/iostats.c src/server/thread.c \
               src/server/raft_host.c src/server/append_queue.c src/server/group_view.c src/server/read_proof.c src/server/reclaim.c src/server/segment_store.c src/server/segment_rebuild.c \
-              src/server/packer.c src/server/member_store.c src/server/discovery.c \
+              src/server/packer.c src/server/member_store.c src/server/discovery.c src/server/kv_rebuild.c \
               src/server/recovery.c
 SERVER_OBJS = $(SERVER_SRCS:.c=.o)
 
@@ -306,6 +309,7 @@ test-report-pressure:
 	python3 tests/test_k191_one_file.py
 	python3 tests/test_k171_commit_wait.py
 	python3 tests/test_put_sync_commit_roots.py
+	python3 tests/test_k102_take_over_101.py
 	python3 tests/test_k171_progress.py
 	python3 tests/test_report_partial_verdict.py
 	python3 tests/test_report_snapshot_locks.py
@@ -320,6 +324,10 @@ test-report-pressure:
 	python3 tests/test_node_probe_exchange.py
 	python3 tests/test_node_probe_exchange.py short_read
 	python3 tests/test_node_probe_exchange.py wait_answer
+	python3 tests/test_k538_unnoted_reply.py unnoted
+	python3 tests/test_k538_unnoted_reply.py noted
+	python3 tests/test_k538_unnoted_reply.py silent
+	python3 tests/test_k538_unnoted_reply.py redial
 	python3 tests/test_node_waiter_cut.py halted
 	python3 tests/test_node_waiter_cut.py slow
 	python3 tests/test_node_waiter_cut.py two
@@ -480,6 +488,8 @@ test-create-errors: $(LIB) tests/faults/efsd
 	python3 tests/test_node_left_refused.py
 	python3 tests/test_shutdown_bounded.py
 	python3 tests/test_apply_unsupported.py
+	python3 tests/test_k507_mixed_builds.py
+	python3 tests/test_k507_import_halt.py
 
 test-fold-observation:
 	python3 tests/test_u1_owned_write.py
@@ -668,7 +678,7 @@ all: $(LIB) efsd efs-fuse efs-bench efs-mgmt tests
 # helpers built with extra flags). They are real prerequisites of test and
 # test-long, never built inside a recipe, so test-long works on its own and a
 # parallel make cannot start a test before its binary exists.
-TEST_SPECIAL_BINS = tests/live/k201_committed_read tests/test_read_proof_shutdown_client tests/faults/efsd tests/test_k88_chunk_hints tests/faults/test_follower_bound tests/faults/test_reduce_scan_unlocked tests/faults/symlink-replay-client tests/faults/flock-client tests/faults/mapttl-client tests/faults/fullwait-client tests/nodirect_fs tests/test_put_storage_fence tests/test_put_seq_floor tests/test_put_stream_sweep tests/test_put_upload_server tests/test_put_orphan_server tests/test_data_commit tests/test_data_commit_index tests/faults/test_kv_compact_crash tests/test_ba_delete_accounting tests/test_ba_upload_retire
+TEST_SPECIAL_BINS = tests/live/k201_committed_read tests/test_read_proof_shutdown_client tests/faults/efsd tests/faults/efsd-cap128 tests/test_k88_chunk_hints tests/faults/test_follower_bound tests/faults/test_reduce_scan_unlocked tests/faults/symlink-replay-client tests/faults/flock-client tests/faults/mapttl-client tests/faults/fullwait-client tests/nodirect_fs tests/test_put_storage_fence tests/test_put_seq_floor tests/test_put_stream_sweep tests/test_put_upload_server tests/test_put_orphan_server tests/test_data_commit tests/test_data_commit_index tests/test_k490_lost_copy tests/test_k490_member_mark tests/faults/test_kv_compact_crash tests/test_ba_delete_accounting tests/test_ba_upload_retire
 
 # blake3-bench always relinks so a stale binary cannot linger after CPU changes.
 FORCE:
@@ -730,11 +740,14 @@ check:
 # Everything any test needs, built in one parallel make before tests start
 # (scripts/make_test_summary.sh).
 .PHONY: test-bins
-test-bins: all $(TEST_SPECIAL_BINS) decoder-bins tests/test_apply_wait tests/test_k543_lastkey_fault tests/test_k543_overlap_line
+test-bins: all $(TEST_SPECIAL_BINS) decoder-bins tests/test_apply_wait tests/test_k543_lastkey_fault tests/test_k543_overlap_line \
+	tests/test_k506_wrap_len tests/test_k506_wrap_compact tests/test_k506_lastkey_fault \
+	tests/test_k507_apply_read tests/test_k507_apply_compact tests/test_k507_apply_time tests/test_k507_key_length
 
 # make test: the fast, CPU-bound unit suite for every edit (each command well
 # under a second; about a minute in all). Slow tests belong in test-long.
 test: all $(TEST_SPECIAL_BINS) decoder-bins
+	python3 tests/test_k548_rebuild_named.py
 	python3 tests/test_applied_checkpoint_processes.py
 	python3 tests/test_applied_checkpoint_oracle.py
 	python3 tests/test_k566_perror_export.py
@@ -753,6 +766,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k37_events.py
 	python3 tests/test_raft_log_entries.py
 	python3 tests/test_env_inventory.py
+	python3 tests/test_err_values.py
 	python3 tests/test_gate101_scripts.py
 	python3 tests/test_destructive_guards.py
 	python3 tests/test_k436_sender_obs.py
@@ -809,6 +823,10 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_put_orphan_server
 	./tests/test_data_commit
 	./tests/test_data_commit_index
+	./tests/test_k490_lost_copy
+	./tests/test_k490_member_mark
+	python3 tests/test_k490_rewrite_short.py
+	python3 tests/test_k490_truncate_unread.py
 	python3 tests/test_orcd_dd_profile.py
 	python3 tests/test_orcd_ior_exit.py
 	python3 tests/test_applied_interval.py
@@ -1135,6 +1153,15 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_host_outbox.py
 	python3 tests/test_k367_beat.py
 	python3 tests/test_k367_retract.py
+	python3 tests/test_k545_reads_refused.py
+	python3 tests/test_k545_halted_member.py
+	python3 tests/test_k545_image_refused.py
+	python3 tests/test_k546_undecided_waits.py
+	python3 tests/test_k546_hidden_row.py
+	python3 tests/test_k546_hidden_store.py
+	python3 tests/test_k546_row_serve.py
+	python3 tests/test_k546_resolve_between.py
+	python3 tests/test_k546_segment_absent.py
 	python3 tests/test_raft_read_probe.py
 	python3 tests/test_raft_read_admission.py
 	python3 tests/test_kv_leader_pressure.py
@@ -1331,6 +1358,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_snap_import_host
 	./tests/test_snap_import_pump
 	./tests/test_snap_cut_unsynced
+	./tests/test_snap_offered_unsynced
 	./tests/test_kv_compact_manifest_view
 	./tests/test_kv_manifest_order
 	./tests/test_kv_manifest_open
@@ -1339,6 +1367,9 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_k580_flush_error drain
 	./tests/test_k503_export_memory
 	./tests/test_k503_merge
+	./tests/test_k507_damaged_apply
+	./tests/test_wal_failed_halt
+	./tests/test_wal_failed_three
 	./tests/test_kv_fold_reopen
 	./tests/test_pack_validate_once
 	./tests/test_kv_reader_gate
@@ -1627,11 +1658,11 @@ clean:
 	rm -f $(COMMON_OBJS) $(SERVER_OBJS) $(CLIENT_OBJS) $(BENCH_CLIENT_OBJ) $(BENCH_STORE_OBJS) $(MGMT_OBJ)
 	rm -f src/sim/sim.o src/sim/sim_raft.o src/sim/sim_ctrl.o src/sim/sim_txn.o src/sim/sim_ns.o src/sim/sim_sess.o src/sim/sim_dir.o src/sim/sim_lock.o src/sim/sim_disk.o src/sim/opid.o
 	rm -f $(LIB) efsd efs-fuse efs-bench efs-kv-bench efs-mgmt blake3-bench
-	rm -f tests/live/k201_committed_read tests/test_k88_chunk_hints tests/perf/tcp_rdma/xprt_bench tests/faults/fault_sim tests/faults/symlink-replay-client tests/faults/flock-client tests/faults/mapttl-client tests/faults/mapttl_ops.o tests/faults/fullwait-client tests/faults/fullwait_write.o tests/faults/fullwait_delegation.o tests/faults/fullwait_fuse_write.o tests/faults/test_follower_bound tests/faults/test_reduce_scan_unlocked tests/faults/test_kv_compact_crash tests/faults/efsd tests/nodirect_fs
+	rm -f tests/live/k201_committed_read tests/test_k88_chunk_hints tests/perf/tcp_rdma/xprt_bench tests/faults/fault_sim tests/faults/symlink-replay-client tests/faults/flock-client tests/faults/mapttl-client tests/faults/mapttl_ops.o tests/faults/fullwait-client tests/faults/fullwait_write.o tests/faults/fullwait_delegation.o tests/faults/fullwait_fuse_write.o tests/faults/test_follower_bound tests/faults/test_reduce_scan_unlocked tests/faults/test_kv_compact_crash tests/faults/efsd tests/faults/efsd-cap128 tests/nodirect_fs
 	rm -rf tests/faults/server tests/faults/kv
 	rm -f $(TEST_BINS) tests/test_put_storage_fence tests/test_put_seq_floor tests/test_put_stream_sweep tests/test_put_upload_server tests/test_put_orphan_server
 	rm -f tests/test_ba_delete_accounting tests/test_ba_upload_retire
-	rm -f tests/test_data_commit tests/test_data_commit_index tests/measure/*_smoke tests/measure/bench_query_disk_scale tests/measure/bench_query_disk_concurrent
+	rm -f tests/test_data_commit tests/test_data_commit_index tests/test_k490_lost_copy tests/test_k490_member_mark tests/measure/*_smoke tests/measure/bench_query_disk_scale tests/measure/bench_query_disk_concurrent
 	rm -f .build_id.stamp
 
 # Pattern-specific, so every build of these files gets its ISA flag: deps/blake3/ and the K416 fault-unit copy.
@@ -1710,11 +1741,15 @@ tests/test_put_stream_sweep: tests/test_put_stream_sweep.c src/server/put_fence.
 tests/test_put_upload_server: tests/test_put_upload_server.c src/server/put_upload.c src/server/put_fence.c include/efs/put_upload.h include/efs/put_ticket.h src/server/server_internal.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< $(LIB) $(LDFLAGS)
 
+# K490: a proof that finds a published copy lost marks its slot.
+tests/test_k490_member_mark: tests/test_k490_member_mark.c tests/test_put_upload_server.c src/server/put_upload.c src/server/put_fence.c include/efs/put_upload.h include/efs/put_ticket.h src/server/server_internal.h $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< $(LIB) $(LDFLAGS)
+
 # D31 member side: real put_orphan.c and storage floor; mock authority and disk.
 tests/test_put_orphan_server: tests/test_put_orphan_server.c src/server/put_orphan.c src/server/put_fence.c include/efs/put_ticket.h src/server/server_internal.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< $(LIB) $(LDFLAGS)
 
-tests/test_data_commit tests/test_data_commit_index: %: %.c tests/test_data_commit.c src/client/data_commit.c src/client/progress.c src/client/progress.h src/client/client_internal.h include/efs/protocol.h
+tests/test_data_commit tests/test_data_commit_index tests/test_k490_lost_copy: %: %.c tests/test_data_commit.c src/client/data_commit.c src/client/progress.c src/client/progress.h src/client/client_internal.h include/efs/protocol.h
 	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< src/client/progress.c -lpthread
 # Publication coalescing is shared by the real worker and its policy gate.
 src/server/raft_host.o tests/test_query_refresh: src/server/query_refresh.h src/server/query_export_lease.h
@@ -1722,6 +1757,7 @@ src/server/read_proof.o: src/server/read_index_pair_remote.h
 src/server/raft_host.o src/server/group_view.o src/server/read_proof.o: src/server/group_view.h src/server/group_view_impl.h
 src/server/raft_host.o src/server/read_proof.o: src/server/read_proof.h src/server/read_proof_impl.h src/server/read_proof_host.h
 src/server/raft_host.o: src/server/write_prof.h src/server/apply_ring.h
+src/server/raft_host.o src/server/kv_rebuild.o src/server/efsd.o: src/server/kv_rebuild.h
 
 # Ticket wire changes must rebuild both endpoints and their actual handler.
 src/client/put_upload.o src/server/put_upload.o src/server/handler.o: include/efs/put_upload.h include/efs/put_ticket.h
@@ -1771,7 +1807,7 @@ tests/faults/test_kv_compact_crash: tests/faults/test_kv_compact_crash.c src/kv/
 # (linked ahead of $(LIB), so the archive's plain copies are not used), so
 # ./efsd never carries them. Named efsd: the stop script only signals an efsd.
 FAULT_SERVER_OBJS = $(patsubst src/server/%.c,tests/faults/server/%.o,$(SERVER_SRCS))
-FAULT_KV_OBJS = tests/faults/kv/kv_lsm.o tests/faults/kv/kv_compact.o
+FAULT_KV_OBJS = tests/faults/kv/kv_lsm.o tests/faults/kv/kv_compact.o tests/faults/kv/kv_wal.o
 # K389: raft_host.c (fault build) calls efs_raft_fault_cap/ceiling, which exist only in a fault-built raft.c.
 FAULT_RAFT_OBJS = tests/faults/raft/raft.o tests/faults/raft/raft_disk.o
 # A8: dir_layout.c reads EFS_FAULT_DIR_SPREAD_MIN only with the gate on.
@@ -1844,6 +1880,12 @@ tests/faults/common/%.o: src/common/%.c $(wildcard include/efs/*.h)
 	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(INCLUDES) -c -o $@ $<
 tests/faults/efsd: $(FAULT_SERVER_OBJS) $(FAULT_KV_OBJS) $(FAULT_RAFT_OBJS) $(FAULT_META_OBJS) $(FAULT_COMMON_OBJS) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(FAULT_SERVER_OBJS) $(FAULT_KV_OBJS) $(FAULT_RAFT_OBJS) $(FAULT_META_OBJS) $(FAULT_COMMON_OBJS) $(LIB) $(LDFLAGS)
+# K395: the fault daemon with a connection cap of 128, for the unit that fills it with busy uploads.
+tests/faults/server/efsd-cap128.o: src/server/efsd.c .build_id.stamp
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DEFS_FAULTS=1 -DEFS_SERVER_MAX_CONNS=128 $(INCLUDES) -c -o $@ $<
+tests/faults/efsd-cap128: tests/faults/server/efsd-cap128.o $(FAULT_SERVER_OBJS) $(FAULT_KV_OBJS) $(FAULT_RAFT_OBJS) $(FAULT_META_OBJS) $(FAULT_COMMON_OBJS) $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(filter-out tests/faults/server/efsd.o,$(FAULT_SERVER_OBJS)) $(FAULT_KV_OBJS) $(FAULT_RAFT_OBJS) $(FAULT_META_OBJS) $(FAULT_COMMON_OBJS) $(LIB) $(LDFLAGS)
 # Task W: exercise the parked real LSM compactor, not a plain library whose
 # fault hook is compiled out. Reuse the daemon's fault KV object overrides.
 tests/faults/test_follower_bound: tests/test_follower_bound.c $(FAULT_KV_OBJS) $(LIB) .build_id.stamp
@@ -1921,10 +1963,21 @@ k122-retained-cleanup-check: efsd efs-fuse efs-mgmt tests/faults/efsd tests/faul
 
 test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memory
 	./tests/test_k503_export_memory late
+	python3 tests/test_k102_join_bad_block.py
+	python3 tests/test_k102_join_bad_block.py leads
+	python3 tests/test_k102_join_bad_block.py rebuild
+	python3 tests/test_k102_join_rebuild_refused.py
+	python3 tests/test_k102_join_leader_other_group.py
+	python3 tests/test_k102_join_row_eio.py
+	python3 tests/test_k102_join_row_eio.py rebuild
+	python3 tests/test_k102_join_row_eio.py wal
+	python3 tests/test_k102_join_segment_guard.py
 	python3 tests/test_put_quota_reclaim.py
 	python3 tests/test_k176_full_store.py
 	python3 tests/test_k423_burst_space.py
 	python3 tests/test_k457_eio_mounted.py
+	python3 tests/test_k395_member_allowance.py
+	python3 tests/test_k395_busy_uploads.py
 	python3 tests/test_k201_mounted.py
 	python3 tests/test_k201_mounted.py dropped
 	python3 tests/test_k218_utimens_concurrent.py
@@ -1948,6 +2001,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memo
 	python3 tests/test_mkfs_salt_race.py
 	python3 tests/test_k498_unformed_inbox.py
 	python3 tests/test_k498_init_once.py
+	python3 tests/test_k548_rebuild.py
 	python3 tests/test_k33_autoid.py
 	python3 tests/test_k33_client_view.py
 	python3 tests/test_k33_interrupt.py
@@ -2239,7 +2293,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memo
 
 # -rdynamic: the test names kv_seg_last_key on its stack to know which read to fail
 tests/test_k543_lastkey_fault: tests/test_k543_lastkey_fault.c $(LIB)
-	$(CC) $(CFLAGS) $(INCLUDES) -rdynamic -Wl,--wrap=pread -Wl,--wrap=malloc -o $@ $< $(LIB) $(LDFLAGS)
+	$(CC) $(CFLAGS) $(INCLUDES) -rdynamic -Wl,--wrap=pread -Wl,--wrap=malloc -Wl,--wrap=fsync -o $@ $< $(LIB) $(LDFLAGS)
 
 tests/test_k543_overlap_line: tests/test_k543_overlap_line.c $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -rdynamic -Wl,--wrap=rename -Wl,--wrap=pread -Wl,--wrap=malloc -o $@ $< $(LIB) $(LDFLAGS)
@@ -2247,9 +2301,16 @@ tests/test_k543_overlap_line: tests/test_k543_overlap_line.c $(LIB)
 # make test-slow: the test-long cells that take 95 s or more at eight copies at once, split off so test-long keeps its
 # 1,750 s bound. Not part of `make test` or `make test-long`; `make test-all` runs all three, so nothing leaves the gate.
 .PHONY: test-slow
-test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k543_lastkey_fault tests/test_k543_overlap_line
+test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k543_overlap_line tests/test_k506_wrap_len tests/test_k506_wrap_compact tests/test_k506_lastkey_fault tests/test_k507_apply_read tests/test_k507_apply_compact tests/test_k507_apply_time tests/test_k507_key_length tests/test_k543_lastkey_fault
 	./tests/test_k543_lastkey_fault
 	./tests/test_k543_overlap_line
+	./tests/test_k506_wrap_len
+	./tests/test_k506_wrap_compact
+	./tests/test_k506_lastkey_fault
+	./tests/test_k507_apply_read
+	./tests/test_k507_apply_compact
+	./tests/test_k507_apply_time
+	./tests/test_k507_key_length
 	python3 tests/test_k33_growth.py
 	python3 tests/test_k35_fsync_degraded.py
 	python3 tests/test_k121_late_entry.py
@@ -2258,6 +2319,9 @@ test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k543_lastkey_fau
 	EFS_B6_MODES=slow python3 tests/test_b6_unavailable.py
 	python3 tests/test_d4_progress.py
 	python3 tests/test_pump_logging.py
+	python3 tests/test_k510_open_trunc_behaviour.py
+	python3 tests/test_k510_truncate_caller.py
+	python3 tests/test_k510_stale_resize_loop.py
 	python3 tests/test_d4_plateau.py
 	python3 tests/test_k136_replica_digest.py
 	python3 tests/test_e3_catchup.py 3
@@ -2266,6 +2330,8 @@ test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k543_lastkey_fau
 	python3 tests/test_w159_apply_wait.py
 	python3 tests/posix/posix_expiry.py --private
 	python3 tests/test_k22_snapshot_import.py
+	python3 tests/test_k507_damaged_member.py
+	python3 tests/test_k507_damaged_member.py live
 # K416: the fault-build units and harnesses. Its own fault libefs.a in FAULT_UNITS_DIR, never the plain $(LIB), so
 # a case behind EFS_FAULTS cannot be skipped silently. FAULT_UNITS_DIR and FAULT_UNITS_EXTRA (e.g. -fsanitize=thread,
 # with its own LDFLAGS and a separate dir) give the tsan run. The target needs EFS_STORE_ROOT (the run's store
@@ -2349,15 +2415,50 @@ tests/test_kv_seg_stdio: override LDFLAGS += -Wl,--wrap=malloc -Wl,--wrap=setvbu
 tests/test_kv_snap_import: override LDFLAGS += -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=free
 # Compiles the real raft_host.c in this TU, like tests/decoders/apply; --wrap lets the
 # test cancel an import from inside its open and see that the pass takes h->mu before its export.
-tests/test_snap_import_pump: override LDFLAGS += -Wl,--wrap=calloc -Wl,--wrap=efs_kv_import_step -Wl,--wrap=efs_kv_import_open -Wl,--wrap=efs_kv_lsm_flush -Wl,--wrap=pthread_mutex_lock -Wl,--wrap=efs_raft_snap_imported -Wl,--wrap=efs_raft_request_resync -Wl,--wrap=efs_raft_resync_pending -Wl,--wrap=efs_raft_applied -Wl,--wrap=efs_raft_snap_index -Wl,--wrap=efs_raft_voters -Wl,--wrap=efs_raft_role -Wl,--wrap=efs_raft_snap_import_drop -Wl,--wrap=efs_kv_lsm_sync_now -Wl,--wrap=pthread_cond_wait -Wl,--wrap=efs_raft_term -Wl,--wrap=efs_raft_commit -Wl,--wrap=efs_raft_leader -Wl,--wrap=efs_raft_read_round -Wl,--wrap=efs_raft_read_pending -Wl,--wrap=efs_raft_read_index -Wl,--wrap=efs_raft_read_context -Wl,--wrap=efs_raft_read_quorum -Wl,--wrap=efs_raft_read_proven -Wl,--wrap=fsync
+tests/test_snap_import_pump: override LDFLAGS += -Wl,--wrap=calloc -Wl,--wrap=efs_kv_import_step -Wl,--wrap=efs_kv_import_open -Wl,--wrap=efs_kv_lsm_flush -Wl,--wrap=pthread_mutex_lock -Wl,--wrap=efs_raft_snap_imported -Wl,--wrap=efs_raft_apply_failed -Wl,--wrap=efs_raft_request_resync -Wl,--wrap=efs_raft_resync_pending -Wl,--wrap=efs_raft_applied -Wl,--wrap=efs_raft_snap_index -Wl,--wrap=efs_raft_voters -Wl,--wrap=efs_raft_role -Wl,--wrap=efs_raft_snap_import_drop -Wl,--wrap=efs_kv_lsm_sync_now -Wl,--wrap=pthread_cond_wait -Wl,--wrap=efs_raft_term -Wl,--wrap=efs_raft_commit -Wl,--wrap=efs_raft_leader -Wl,--wrap=efs_raft_read_round -Wl,--wrap=efs_raft_read_pending -Wl,--wrap=efs_raft_read_index -Wl,--wrap=efs_raft_read_context -Wl,--wrap=efs_raft_read_quorum -Wl,--wrap=efs_raft_read_proven -Wl,--wrap=fsync
 tests/test_snap_import_pump: tests/test_snap_import_pump.c tests/test_snap_import_host.c src/server/raft_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_snap_import_pump.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB) $(LDFLAGS)
 tests/test_snap_cut_unsynced: override LDFLAGS += -Wl,--wrap=fsync -Wl,--wrap=fdatasync -Wl,--wrap=efs_raft_log_new_bytes
 tests/test_snap_cut_unsynced: tests/test_snap_cut_unsynced.c src/server/raft_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_snap_cut_unsynced.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB) $(LDFLAGS)
+tests/test_snap_offered_unsynced: override LDFLAGS += -Wl,--wrap=fsync -Wl,--wrap=fdatasync -Wl,--wrap=efs_raft_log_new_bytes
+tests/test_snap_offered_unsynced: tests/test_snap_offered_unsynced.c tests/test_snap_cut_unsynced.c src/server/raft_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_snap_offered_unsynced.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB) $(LDFLAGS)
 tests/test_snap_import_host: override LDFLAGS += -Wl,--wrap=efs_kv_import_open -Wl,--wrap=efs_kv_lsm_flush -Wl,--wrap=pthread_mutex_lock -Wl,--wrap=fsync
 tests/test_snap_import_host: tests/test_snap_import_host.c src/server/raft_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_snap_import_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB) $(LDFLAGS)
+# K507: the real host_apply over a damaged segment.
+tests/test_k506_wrap_len: tests/test_k506_wrap_len.c $(LIB) src/kv/kv_lsm_internal.h
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
+
+# -rdynamic: the test names kv_seg_last_key on its stack to know which read to fail
+tests/test_k506_lastkey_fault: tests/test_k506_lastkey_fault.c $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -rdynamic -Wl,--wrap=pread -Wl,--wrap=malloc -o $@ $< $(LIB) $(LDFLAGS)
+
+tests/test_k507_apply_read: tests/test_k507_apply_read.c $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
+
+tests/test_k507_apply_compact: tests/test_k507_apply_compact.c $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -Wl,--wrap=pread -o $@ $< $(LIB) $(LDFLAGS)
+
+tests/test_k507_apply_time: tests/test_k507_apply_time.c $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -Wl,--wrap=pread -o $@ $< $(LIB) $(LDFLAGS)
+
+tests/test_k507_key_length: tests/test_k507_key_length.c $(LIB) src/kv/kv_lsm_internal.h
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
+
+tests/test_k506_wrap_compact: tests/test_k506_wrap_compact.c $(LIB) src/kv/kv_lsm_internal.h
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
+
+tests/test_k507_damaged_apply: tests/test_k507_damaged_apply.c src/server/raft_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_k507_damaged_apply.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB) $(LDFLAGS)
+tests/test_k507_damaged_apply: override LDFLAGS += -Wl,--wrap=pread
+tests/test_wal_failed_halt: tests/test_wal_failed_halt.c src/server/raft_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_wal_failed_halt.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB) $(LDFLAGS)
+tests/test_wal_failed_halt: override LDFLAGS += -Wl,--wrap=fsync -Wl,--wrap=fdatasync
+tests/test_wal_failed_three: tests/test_wal_failed_three.c src/server/raft_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_wal_failed_three.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB) $(LDFLAGS)
+tests/test_wal_failed_three: override LDFLAGS += -Wl,--wrap=fsync -Wl,--wrap=fdatasync
 tests/test_kv_compact_manifest_view: override LDFLAGS += -Wl,--wrap=fsync
 # The wrap holds the fold at its first input row, before it takes its output number.
 tests/test_kv_fold_reopen: override LDFLAGS += -Wl,--wrap=kv_seg_iter_next

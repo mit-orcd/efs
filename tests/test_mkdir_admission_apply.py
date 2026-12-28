@@ -3,6 +3,7 @@
 Linux libefs.a required. No daemon, mount, network or live fixture.
 """
 from sanitize_env import libefs  # K416: the libefs.a this harness links
+from sanitize_env import cflags  # a sanitized libefs.a needs the flags here too
 from pathlib import Path
 import os, shlex, subprocess, tempfile
 import csrc
@@ -74,7 +75,7 @@ static void submit_tail(struct efs_raft_host *h,const uint8_t *cmd,uint32_t clen
 static void host_kv_cursor(uint8_t group,uint64_t index,uint8_t *key,uint8_t *value){memset(key,0,7);key[0]=255;key[1]=group;memset(value,0,16);wr64be(value,index);}
 #define efs_meta_gc_pending_apply_abort() ((void)0)
 static int apply_finish(struct efs_raft_host *h,const uint8_t *cmd,uint32_t clen,int rc){
- int ret=rc,scope_rc=0;uint64_t index=1;struct {uint8_t group;} lane={0},*g=&lane;
+ int ret=rc,scope_rc=0,injected=0,rows=0;(void)rows;uint64_t index=1;struct {uint8_t group;} lane={0},*g=&lane;
 '''+apply_finish+r'''
  return ret;
 }
@@ -250,5 +251,5 @@ int main(void) {
 '''
 with tempfile.TemporaryDirectory(prefix='efs-mkdir-admit-test-') as d:
     p=Path(d)/'t.c';p.write_text(code)
-    subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-O1','-g','-Wall','-Wextra','-Werror','-D_GNU_SOURCE','-I'+str(root/'include'),'-I'+str(root/'tests'),str(p),libefs(),'-pthread','-lm','-ldl','-Wl,--wrap=efs_meta_apply_mkdir_log_op','-o',str(p.with_suffix(''))],check=True)
+    subprocess.run(shlex.split(os.environ.get('CC','cc'))+cflags()+['-std=gnu11','-O1','-g','-Wall','-Wextra','-Werror','-D_GNU_SOURCE','-I'+str(root/'include'),'-I'+str(root/'tests'),str(p),libefs(),'-pthread','-lm','-ldl','-Wl,--wrap=efs_meta_apply_mkdir_log_op','-o',str(p.with_suffix(''))],check=True)
     subprocess.run([str(p.with_suffix(''))],check=True,timeout=45)

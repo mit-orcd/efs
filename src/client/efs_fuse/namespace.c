@@ -832,9 +832,15 @@ static int efs_fuse_truncate_run(fuse_ino_t ino, off_t size,
     if (prc != 0)
         return prc == -ENOENT && by_path ? -ESTALE : prc;
     /* K170: publish what is buffered first, waiting for cache room; at the deadline EAGAIN, uncut. */
+    /* K490: except bytes no flush can store, their chunk's old data being unreadable: they stay dirty, and those the
+     * cut removes are dropped after it. */
+    efs_dcache_truncate_scope(1);
     int rc = efs_append_flush_report("truncate", (efs_ino_t)ino);
+    efs_dcache_truncate_scope(0);
     if (rc == EFS_OK)
         rc = efs_client_truncate((efs_ino_t)ino, (uint64_t)size);
+    if (rc == EFS_OK)
+        efs_dcache_truncate_unread((efs_ino_t)ino, (uint64_t)size);
     if (rc == EFS_ERR_NOT_FOUND && by_path)
         return -ESTALE;
     return efs_rc_to_errno(rc);
@@ -868,42 +874,25 @@ int efs_fuse_truncate_ino(fuse_ino_t ino, off_t size,
         return -EACCES;
     if (efs_client_metadata_seq)
         return efs_fuse_truncate_run(ino, size, fi); /* compound SETATTR holds the barrier */
-    uint64_t previous = efs_client_rpc_deadline_ms();
-    /* K335: 8 s for an answer. A member that answers BUSY with file_held (a lock, pin or open append on the file) moves
-     * the end to the common no-progress budget (D64). Whoever shortens the caller's deadline says where such an answer
-     * may move it: here for open(O_TRUNC), also under create's 30 s; lookup.c where SETATTR set the 8 s already. */
-    uint64_t start = stats_now_ms(), deadline = start + 8000, busy_end = start + EFS_WAIT_B_MS;
-    if (previous && previous < deadline)
-        deadline = previous;
-    if (previous && previous < busy_end)
-        busy_end = previous;
-    int own = deadline != previous;
-    /* Include access discovery and flushing without extending a caller budget. */
-    efs_client_rpc_set_deadline_ms(deadline);
     struct efs_metadata_barrier barrier = {0};
     struct efs_inode row;
     int rc = efs_client_stat_refresh(ino, &row);
     if (rc == EFS_OK && truncate_same_size_own(ino, &row, size, fi)) {
-        efs_client_rpc_set_deadline_ms(previous);
         return 0;
     }
     if (rc == EFS_OK)
         rc = efs_metadata_begin(&barrier, &row, 0);
     if (rc == EFS_OK) {
         efs_client_metadata_seq = barrier.id.seq;
-        if (own)
-            efs_client_rpc_set_busy_end_ms(busy_end);
         rc = efs_fuse_truncate_run(ino, size, fi);
-        if (own)
-            efs_client_rpc_set_busy_end_ms(0);
         efs_client_metadata_seq = 0;
     } else
         rc = rc == EFS_ERR_NOT_FOUND && !(fi && fi->fh) ? -ESTALE : efs_rc_to_errno(rc);
     int end = efs_metadata_end(&barrier);
     if (!rc && end != EFS_OK)
         rc = efs_rc_to_errno(end);
-    /* Only what was changed here: a caller's own bound that a BUSY answer moved stays, its reply is still to be read. */
-    if (own)
-        efs_client_rpc_set_deadline_ms(previous);
+    /* K510: a spent bound (the caller's or the request's) answers EIO; a BUSY from the pool's checkout deadline is not a refusal. */
+    if (rc == -EBUSY && efs_client_rpc_past_deadline())
+        rc = -EIO;
     return rc;
 }

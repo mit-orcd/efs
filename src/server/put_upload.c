@@ -40,6 +40,16 @@ static int put_refuse_stopping(const struct efs_put_ticket *t,uint32_t fi)
  * EFS_FAULT_PUT_STOP_AFTER=<n> raises SIGTERM on this member right after it
  * stored its n-th fragment, so the orderly stop begins with that PUT in
  * hand. */
+/* A named file holding a number: every upload is refused that many ms after it came. */
+static int put_test_hold_ms(void)
+{
+    const char *p=getenv("EFS_FAULT_PUT_BUSY_FILE");
+    FILE *f=p?fopen(p,"r"):NULL;
+    int ms=0;
+    if(f){if(fscanf(f,"%d",&ms)!=1)ms=0;fclose(f);}
+    return ms;
+}
+
 static int put_test_busy(void)
 {
     /* The path is read once, by whichever connection thread comes first;
@@ -77,6 +87,7 @@ static void put_test_stop_after_store(void)
     raise(SIGTERM);
 }
 #else
+static int put_test_hold_ms(void) { return 0; }
 static int put_test_busy(void) { return 0; }
 static void put_test_stop_after_store(void) { }
 #endif
@@ -96,6 +107,8 @@ int server_put_upload(struct efsd_server *s,const uint8_t *body,uint32_t bytes,
 static int put_upload(struct efsd_server *s,const uint8_t *body,uint32_t bytes,
                       uint8_t *path_used)
 {
+    int hold=put_test_hold_ms();
+    if(hold>0){usleep((useconds_t)hold*1000);return EFS_ERR_BUSY;}
     if(path_used)*path_used=0xff;
     if(!s || !body || !path_used || bytes<EFS_PUT_UPLOAD_HEADER_LEN)return EFS_ERR_INVAL;
     uint32_t export_id=1,fi;
@@ -326,6 +339,23 @@ int server_data_prove(struct efsd_server *s,const uint8_t *body,uint32_t bytes,u
         rc=server_store_prove(s,ex,it,n);
         server_export_put(s,ex);
         for(uint32_t j=0;j<n;j++)verdicts[idx[j]]=it[j].verdict;
+        /* K490: a published copy that is gone or wrong gets its slot's recovery mark here, so the rebuild restores it
+         * although the client may write none. Without the mark the answer is not ABSENT: the next fsync asks again. */
+        int no_verdict=0;
+        for(uint32_t j=0;j<n;j++){
+            struct efs_put_ticket t;
+            /* One wait for a leader per batch, not one per fragment: the rest is asked again. */
+            if(it[j].verdict==EFS_PROVE_ABSENT&&no_verdict){verdicts[idx[j]]=EFS_PROVE_ERROR;continue;}
+            if(it[j].verdict!=EFS_PROVE_ABSENT||
+               efs_put_ticket_decode(in[idx[j]].ticket,EFS_PUT_TICKET_WIRE_LEN,&t)!=EFS_OK)continue;
+            struct efs_meta_degraded d={.ino=t.ino,.inode_gen=t.inode_gen,.object_gen=t.object,.chunk_index=t.ci,
+                .lane=(uint8_t)(t.ci%EFS_META_LANES),.missing_mask=(uint8_t)(1u<<it[j].fi)};
+            memcpy(d.nodes,t.nodes,sizeof(d.nodes));
+            memcpy(d.checksums,t.checksums,sizeof(d.checksums));
+            int mrc=server_raft_host_recovery_mark(&d);
+            /* STALE: another slot is marked (one per object). NOT_FOUND: the object is superseded. */
+            if(mrc!=EFS_OK&&mrc!=EFS_ERR_STALE&&mrc!=EFS_ERR_NOT_FOUND){verdicts[idx[j]]=EFS_PROVE_ERROR;no_verdict=1;}
+        }
         static uint64_t said;
         if(rc!=EFS_OK && __atomic_add_fetch(&said,1,__ATOMIC_RELAXED)<=8)
             efs_telemetry_log(0,"data-prove: %u of %u fragments reached the store, barrier rc=%d\n",n,q->count,rc);

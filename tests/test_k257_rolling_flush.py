@@ -124,7 +124,7 @@ static void *chunk_put_worker(void *arg){
 static int put_pool_run(struct chunk_put_job *,uint32_t);
 ''' + pipe + ''.join(('static pthread_mutex_t g_put_init=PTHREAD_MUTEX_INITIALIZER;\n' if f == 'put_pool_ensure' else '')
                      + (fn(f) if re.search(r'\b' + f + r'\([^;{]+?\)\n\{', s) else '') for f in pool_fns) \
-     + fn('dcache_flush_ino_pass') + fn('dcache_flush_owned_pass') + r'''
+     + 'static int dcache_truncate_skips(efs_ino_t i, uint32_t c) { (void)i; (void)c; return 0; } /* K490: not a truncate */\n' + fn('dcache_flush_ino_pass') + fn('dcache_flush_owned_pass') + r'''
 static int result[2];
 static void *flush(void *arg){
  unsigned o=arg!=NULL;efs_ino_t ino=42+o;struct put_win_flush r={ino};

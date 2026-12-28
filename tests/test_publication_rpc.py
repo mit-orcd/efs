@@ -53,6 +53,8 @@ static struct efs_conn *raft_voter_conn_skip(uint32_t shard, efs_node_id_t *nid,
     return NULL;
 }
 static void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;drops++;}
+static unsigned notes; /* K538: a reply not awaited is noted on its own line; an awaited one by the release */
+__attribute__((unused)) static void efs_client_node_note_reply(efs_node_id_t n){(void)n;notes++;}
 static void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;releases++;}
 int efs_conn_send_msg(struct efs_conn *c,uint8_t t,const void *p,uint32_t n)
 {
@@ -79,7 +81,7 @@ case EFS_INODE_RPC_NOT_FOUND:return EFS_ERR_NOT_FOUND;case EFS_INODE_RPC_STALE:r
 static void reset(void)
 {
  calls=sleeps=drops=releases=targets=0;down_mask=0;picked=0;fail_send=fail_recv=bad_type=bad_length=expired=query=0;last_target=0;
- session_checks=fences=0;session_ready=EFS_OK;
+ session_checks=fences=0;session_ready=EFS_OK;notes=0;
  struct efs_meta_pub p;assert(efs_publication_from_rec(&rec,100,&p)==EFS_OK);p.publication_id=request.id;
  for(unsigned i=0;i<8;i++) {memset(&replies[i],0,sizeof(replies[i]));replies[i].state=EFS_PUBLICATION_COMMITTED;
  assert(efs_publication_digest(&p,replies[i].digest)==EFS_OK);}
@@ -149,6 +151,8 @@ int main(void)
  assert(efs_client_rpc_publication(&request,2,&out)==EFS_ERR_PROTO);
  reset();query=2;replies[0].state=EFS_PUBLICATION_RETIRED;replies[0].verdict=EFS_META_PUBLICATION_RETIRED;
  assert(efs_client_rpc_publication(&request,2,&out)==EFS_OK && out.state==EFS_PUBLICATION_RETIRED);
+ assert(notes==1); /* K538: retire is not awaited */
+ reset();assert(efs_client_rpc_publication(&request,0,&out)==EFS_OK && !notes); /* awaited: not this line's */
  for(unsigned mode=0;mode<3;mode++) {
   reset();query=mode;replies[0].rpc.status=EFS_INODE_RPC_STALE;
   out.state=EFS_PUBLICATION_COMMITTED;

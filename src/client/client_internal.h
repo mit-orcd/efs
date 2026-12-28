@@ -227,6 +227,8 @@ struct efs_client {
      * cut them), the one waiter running the exchange, and when the last ended. */
 #define CONN_WAIT_CUT 2 /* conn_wait: 0 no wait, 1 an owner waits for a reply, 2 a verdict shut the socket */
     int conn_wait[EFS_MAX_NODES][EFS_CLIENT_CONNS_PER_NODE];
+    /* K538: a wait on this slot ended uncut; the release after it (the reply was read) notes the member. */
+    uint8_t conn_awaited[EFS_MAX_NODES][EFS_CLIENT_CONNS_PER_NODE];
     int conn_dial_fd[EFS_MAX_NODES][EFS_CLIENT_CONNS_PER_NODE]; /* fd + 1 of a dial inside its declaration, 0 none */
     int node_exch_busy[EFS_MAX_NODES];
     int64_t node_exch_end_ms[EFS_MAX_NODES];
@@ -950,6 +952,10 @@ int efs_dcache_drain_pending(void);
 int efs_dcache_flush_pressure_ino(efs_ino_t ino);
 uint64_t efs_dcache_puts_done(void); /* snapshots whose PUT succeeded, process-wide */
 int efs_dcache_flush_ino(efs_ino_t ino);
+/* K490: a truncate's flush steps past a chunk whose old data cannot be read (scope), and after the cut drops the
+ * unflushed bytes of it at and past `size`. */
+void efs_dcache_truncate_scope(int on);
+void efs_dcache_truncate_unread(efs_ino_t ino, uint64_t size);
 void efs_dcache_reclaim_stop(void);
 /* Drop a cached chunk only if it is not dirty (peer layout change). */
 void efs_dcache_drop_if_clean(efs_ino_t ino, uint32_t ci);

@@ -62,6 +62,8 @@ static int efs_client_victim_known(efs_ino_t i,int r,struct efs_victim *v){(void
 static int efs_client_victim_lookup(efs_ino_t p,const char *n,struct efs_victim *v){(void)p;(void)n;memset(v,0,sizeof(*v));return 0;}
 static int efs_client_rpc_unlink(unsigned ex,efs_ino_t p,const char *name,bool directory,const struct efs_victim *vic){(void)vic;(void)ex;(void)p;(void)name;(void)directory;mutations++;return rpc_rc;}
 static int efs_client_rpc_past_deadline(void){return 0;}
+static uint64_t efs_request_end_ms(void){return 0;}static uint64_t efs_wait_now_ms(void){return 0;}
+static int efs_client_retry_pause(unsigned attempt){(void)attempt;return EFS_OK;}
 static uint64_t call_deadline;static uint64_t efs_client_rpc_deadline_ms(void){return call_deadline;}static void efs_client_rpc_set_deadline_ms(uint64_t value){call_deadline=value;}
 static void efs_client_stage_pin(efs_ino_t ino){(void)ino;}
 static void efs_client_stage_unpin(efs_ino_t ino){(void)ino;}

@@ -121,6 +121,8 @@ kv_manifest_order|tests/test_kv_manifest_order
 kv_fold_reopen|tests/test_kv_fold_reopen
 kv_reader_gate|tests/test_kv_reader_gate
 raft_store|tests/test_raft_store
+wal_failed_halt|tests/test_wal_failed_halt
+wal_failed_three|tests/test_wal_failed_three
 # Task EM: sequence binaries whose stores start KV compactor threads.
 meta_apply|tests/test_meta_apply
 append_transaction|tests/test_append_transaction
@@ -128,6 +130,13 @@ session|tests/test_session
 reclaim|tests/test_reclaim
 reclaim_inode_proof|tests/test_reclaim --inode-proof-lock
 reclaim_segment_proof|tests/test_reclaim --segment-proof-lock
+k546_hidden_row|tests/test_k546_hidden_row.py
+k546_row_serve|tests/test_k546_row_serve.py
+k546_resolve_between|tests/test_k546_resolve_between.py
+k546_hidden_store|tests/test_k546_hidden_store.py
+k546_segment_absent|tests/test_k546_segment_absent.py
+k546_undecided_waits|tests/test_k546_undecided_waits.py
+k545_halted_member|tests/test_k545_halted_member.py
 query_disk_io|tests/test_query_disk_io
 query_dirty_ascending|tests/test_query_disk_io dirty-ascending
 query_dirty_descending|tests/test_query_disk_io dirty-descending
@@ -136,6 +145,7 @@ query_dirty_deep|tests/test_query_disk_io dirty-deep
 query_delta|EFS_QUERY_DELTA_PARENTS=64 EFS_QUERY_DELTA_LANES=1 EFS_QUERY_DELTA_MULTI_LANES=1 tests/test_query_delta
 # Client write path (data commit workers) and the member view readers.
 data_commit|tests/test_data_commit
+k490_lost_copy|tests/test_k490_lost_copy
 member_view|tests/test_member_view
 # Task DM: the real write-back pool (workers, drains, stop) through writeback.h.
 wb_interface|tests/test_wb_interface
@@ -218,6 +228,9 @@ k150_collector|tests/test_k150_collector.py
 open_lease|tests/test_open_lease.py
 k470_open_real|tests/test_k470_open_real.py
 k410_setattr_busy|tests/test_k410_setattr_busy.py
+k510_open_trunc|tests/test_k510_open_trunc_behaviour.py
+k510_truncate_caller|tests/test_k510_truncate_caller.py
+k510_stale_resize|tests/test_k510_stale_resize_loop.py
 k165_report_wait|tests/test_k165_report_wait.py
 k171_fixture_barrier|tests/test_k171_fixture_barrier.py
 k171_unit_gate|tests/test_k171_unit_gate.py
@@ -325,6 +338,7 @@ stop_blocked_stderr|tests/test_stop_blocked_stderr.py
 k005_fence|tests/test_k005_fenced_mutations.py
 snap_import_host|tests/test_snap_import_host
 snap_cut_unsynced|tests/test_snap_cut_unsynced
+snap_offered_unsynced|tests/test_snap_offered_unsynced
 snap_import_pump|tests/test_snap_import_pump
 k500_base_label|tests/test_k500_base_label.py
 # K485: a reader's pull beside this mount's commit, both on the row floors.
@@ -355,6 +369,13 @@ heartbeat_shutdown|tests/test_heartbeat_shutdown.py
 startup_signal|tests/test_startup_signal.py
 reclaim_inode_proof|tests/test_reclaim --inode-proof-lock
 reclaim_segment_proof|tests/test_reclaim --segment-proof-lock
+k546_hidden_row|tests/test_k546_hidden_row.py
+k546_row_serve|tests/test_k546_row_serve.py
+k546_resolve_between|tests/test_k546_resolve_between.py
+k546_hidden_store|tests/test_k546_hidden_store.py
+k546_segment_absent|tests/test_k546_segment_absent.py
+k546_undecided_waits|tests/test_k546_undecided_waits.py
+k545_halted_member|tests/test_k545_halted_member.py
 rdma_handler_alignment|tests/test_rdma_handler_alignment.py
 stage_evict_lru|tests/test_stage_evict_lru.py
 # Harnesses with an ASan switch (EFS_TEST_SANITIZE / EFS_SANITIZE / --sanitize).
@@ -443,6 +464,9 @@ k150_collector|tests/test_k150_collector.py
 open_lease|tests/test_open_lease.py
 k470_open_real|tests/test_k470_open_real.py
 k410_setattr_busy|tests/test_k410_setattr_busy.py
+k510_open_trunc|tests/test_k510_open_trunc_behaviour.py
+k510_truncate_caller|tests/test_k510_truncate_caller.py
+k510_stale_resize|tests/test_k510_stale_resize_loop.py
 k165_report_wait|tests/test_k165_report_wait.py
 k171_fixture_barrier|tests/test_k171_fixture_barrier.py
 k171_unit_gate|tests/test_k171_unit_gate.py
@@ -500,6 +524,7 @@ put_orphan|tests/test_put_orphan
 put_orphan_server|tests/test_put_orphan_server
 put_seq_floor|tests/test_put_seq_floor
 data_commit|tests/test_data_commit
+k490_lost_copy|tests/test_k490_lost_copy
 retained_namespace_audit|tests/test_retained_namespace_audit
 wire|tests/test_wire
 kv_lsm|tests/test_kv_lsm
@@ -510,8 +535,11 @@ kv_manifest_open|tests/test_kv_manifest_open
 kv_snap_import|tests/test_kv_snap_import
 snap_import_host|tests/test_snap_import_host
 snap_cut_unsynced|tests/test_snap_cut_unsynced
+snap_offered_unsynced|tests/test_snap_offered_unsynced
 snap_import_pump|tests/test_snap_import_pump
 raft|tests/test_raft
+wal_failed_halt|tests/test_wal_failed_halt
+wal_failed_three|tests/test_wal_failed_three
 # Task EM: the other sequence binaries (EG case filter; raft, sim and txn
 # start no thread, so they are on this list only).
 raft_store|tests/test_raft_store

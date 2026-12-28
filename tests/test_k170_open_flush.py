@@ -15,7 +15,7 @@ writers are stubs.
 Paths: the four write() calls that publish first: unit (a unit past 64 chunks), burst (O_APPEND
 periodic publication), reserve (O_APPEND finding unpublished data), sync (O_SYNC and O_DSYNC); and
 fsync, close, fallocate, utimens, truncate, which get no deadline from their caller (K171: none of
-their own either, so their waits end for lack of progress; truncate 8 s).
+their own either, so their waits end for lack of progress; truncate: its request's end).
 Modes, with every drain copy slot held by "other drains":
   <path>:release   a held copy comes back once the writer waits: the write succeeds.
   <path>:deadline  nothing comes back: EAGAIN at the deadline (EIO for sync, fsync and close, whose
@@ -95,8 +95,8 @@ product = (re.search(r'^#define FUSE_UNIT_GATED.*$', f, re.M)[0] + '\n' + fn(f, 
            ''.join(fn(f, n, True) for n in ('append_lock', 'append_retry_wait', 'append_publication_wait',
                                             'append_identity_take', 'append_release_sent')) +
            fn(r, 'efs_client_rpc_too_late', True) +
-           ''.join(fn(w, n) for n in ('efs_client_unit_begin', 'efs_client_unit_end',
-                                      'dcache_steal_dirty', 'dcache_flush_ino_pass')) +
+           ''.join(fn(w, n) for n in ('efs_client_unit_begin', 'efs_client_unit_end', 'dcache_steal_dirty')) +
+           'static int dcache_truncate_skips(efs_ino_t i, uint32_t c) { (void)i; (void)c; return 0; } /* K490: not a truncate */\n' + fn(w, 'dcache_flush_ino_pass') +
            fn(w, 'dcache_flush_ino_devel', True) + fn(w, 'dcache_flush_owned_pass', True) + fn(w, 'efs_dcache_flush_ino') +
            fn(f, 'efs_append_flush_report_run') + fn(f, 'append_flush_room_run', True) +
            fn(f, 'efs_append_flush_report') + fn(f, 'efs_utimens_flush_dirty') +
@@ -104,7 +104,7 @@ product = (re.search(r'^#define FUSE_UNIT_GATED.*$', f, re.M)[0] + '\n' + fn(f, 
            fn(f, 'fuse_unit_begin') + fn(f, 'fuse_append_prepared') +
            fn(f, 'fuse_fsync_run', True) + fn(f, 'efs_fuse_fsync_ino') +
            fn(f, 'efs_fuse_flush_ino') +
-           fn(f, 'efs_rc_to_errno') + fn(f, 'efs_fuse_truncate_run') + fn(f, 'truncate_same_size_own') + fn(f, 'efs_fuse_truncate_ino') +
+           fn(f, 'efs_rc_to_errno') + 'void efs_dcache_truncate_scope(int on) { (void)on; }\nvoid efs_dcache_truncate_unread(efs_ino_t i, uint64_t n) { (void)i; (void)n; }\n' + fn(f, 'efs_fuse_truncate_run') + fn(f, 'truncate_same_size_own') + fn(f, 'efs_fuse_truncate_ino') +
            fn(f, 'll_fallocate_run'))
 
 code = r'''
@@ -208,7 +208,7 @@ static void stub_wait(void){
  t.tv_sec+=(time_t)(ms/1000);t.tv_nsec+=(long)(ms%1000)*1000000L;if(t.tv_nsec>=1000000000L){t.tv_sec++;t.tv_nsec-=1000000000L;}
  pthread_cond_timedwait(&stub_cv,&stub_mu,&t);}
 static unsigned refuse_next;
-static __thread uint64_t pass_dl[64];static __thread unsigned ndl; /* the deadline each pass ran under */
+static __thread uint64_t pass_dl[64],pass_rq[64];static __thread unsigned ndl; /* the RPC deadline, and the request's end, each pass ran under */
 static int late;
 static int flush_pipe_drain(struct flush_pipe *p){
  /* late: a pass that got its copy runs out the deadline, as a PUT or REPORT wait does */
@@ -217,7 +217,7 @@ static int flush_pipe_drain(struct flush_pipe *p){
 /* The product's copy allocation (dcache_steal_dirty_budgeted): refusal returns the allocator's result. */
 static int dcache_steal_dirty_budgeted(efs_ino_t i,uint32_t c,uint8_t **copy,uint32_t *len,uint64_t *bg,uint64_t *seq,uint32_t *end,uint32_t *o,uint32_t *n,struct efs_chunk_entry *obs,int *have){
  (void)end;(void)i;(void)c;(void)bg;(void)seq;(void)o;(void)n;(void)obs;(void)have;int rc;
- if(ndl<64)pass_dl[ndl++]=deadline;
+ if(ndl<64){pass_rq[ndl]=efs_request_end_ms();pass_dl[ndl++]=deadline;}
  if(put_win_owning())own_passes++;else plain_passes++;
  /* a cancellation point inside the pass, no stub lock held; it polls: macOS can lose a cancel sent as a thread enters pause() */
  if(park){__atomic_store_n(&parked,1,__ATOMIC_SEQ_CST);for(;;){pthread_testcancel();sched_yield();}}
@@ -452,18 +452,28 @@ int main(int argc,char **argv){
   int eio=sync||!strcmp(path,"fsync")||!strcmp(path,"close"); /* accepted bytes: a failed sync */
   int entry=!strcmp(path,"fsync")||!strcmp(path,"close")||!strcmp(path,"utimens")||!strcmp(path,"fallocate")||!strcmp(path,"truncate");
   /* the deadline the entry gives itself when its caller has none: K171, only truncate's */
-  uint64_t own=!strcmp(path,"truncate")?8000:0;
+  int trunc=!strcmp(path,"truncate");
   if(!strcmp(mode,"release")){
    hold_all();pthread_t t;assert(!pthread_create(&t,NULL,releaser,NULL));
    /* a writer that never waits (the base) must not leave the releaser asleep */
    uint64_t t0=stats_now_ms();
+   /* K510: truncate has no clock of its own. Its request's end (the ll handler's LL_REQUEST, entered here) bounds it. */
+   struct efs_request_end rq={0};uint64_t req_before=efs_wait_now_ms(),req_end=0;
+   if(trunc){efs_request_end_enter(&rq);req_end=efs_request_end_ms();}
    int rc=do_write(path,3,entry?0:5000,&took);
    printf("%s rc=%d took_ms=%llu passes=%u cond_waits=%u\n",argv[1],rc,(unsigned long long)took,passes[3],cond_waits);fflush(stdout);
    assert(rc==0&&took<5000&&!dirty[3]);
    assert(!pthread_join(t,NULL));assert(passes[3]<=4);
-   /* one deadline for all passes; K171: none where the caller has none, but truncate's own */
-   assert(ndl>=2&&(!entry?pass_dl[0]>t0:own?pass_dl[0]>=t0+own&&pass_dl[0]<t0+own+LATE_MS:!pass_dl[0]));
-   assert(truncates==!strcmp(path,"truncate"));
+   assert(ndl>=2);
+   if(trunc){
+    /* the request's end is entry time + the 30 s budget B; each pass ran under exactly that end, never later */
+    assert(req_end>=req_before+EFS_WAIT_B_MS&&req_end<=efs_wait_now_ms()+EFS_WAIT_B_MS);   /* was: entry + 8 s (K171) */
+    assert(pass_rq[0]==req_end);                      /* the pass runs under its request's end (was: entry + 8 s) */
+    for(unsigned i=0;i<ndl;i++)assert(pass_rq[i]==req_end&&(!pass_dl[i]||pass_dl[i]==req_end)); /* and sets no bound of its own */
+    efs_request_end_leave(&rq);efs_client_rpc_set_deadline_ms(0);
+   }else
+    assert(!entry?pass_dl[0]>t0:!pass_dl[0]);  /* a write's caller ceiling; fsync, close, utimens, fallocate: none */
+   assert(truncates==(unsigned)trunc);
    for(unsigned i=1;i<ndl;i++)assert(pass_dl[i]==pass_dl[0]);
   }else if(!strcmp(mode,"deadline")){
    hold_all();

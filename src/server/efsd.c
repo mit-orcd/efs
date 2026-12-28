@@ -13,11 +13,13 @@
 #include "discovery.h"
 #include <arpa/inet.h>
 #include "storage_roots.h"
+#include "kv_rebuild.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/file.h>
 #include <errno.h>
 #include <dirent.h>
 #include <mntent.h>
@@ -195,6 +197,48 @@ static int parse_host_port(const char *str, char *host, size_t host_len, uint16_
 
 /* Live handler threads (accept path). Used to cap concurrent conns. */
 static volatile int g_live_conns;
+/* K395: how many of them are charged to the member allowance, and the allowance for the members there are. An
+ * ordinary connection is one of the others. Atomic; g_member_lock only makes check-and-charge one step. */
+static volatile int g_member_conns;
+static pthread_mutex_t g_member_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct efsd_server *g_member_server;
+static unsigned member_peers(void)
+{
+    static unsigned seen = 1;
+    /* node_count is written under s->lock. Never wait for it here (the accept loop calls this): when it is taken, the
+     * last count read will do. */
+    if (g_member_server && !pthread_mutex_trylock(&g_member_server->lock)) {
+        __atomic_store_n(&seen, g_member_server->node_count, __ATOMIC_RELAXED);
+        pthread_mutex_unlock(&g_member_server->lock);
+    }
+    unsigned n = __atomic_load_n(&seen, __ATOMIC_RELAXED);
+    if (n > EFS_MAX_NODES)
+        n = EFS_MAX_NODES;
+    return n > 1 ? n - 1 : 1; /* a store not yet formed still takes one peer's worth */
+}
+static int ordinary_conns(void)
+{
+    return __atomic_load_n(&g_live_conns, __ATOMIC_SEQ_CST) - __atomic_load_n(&g_member_conns, __ATOMIC_SEQ_CST);
+}
+static int member_charge(void)
+{
+    pthread_mutex_lock(&g_member_lock);
+    int ok = __atomic_load_n(&g_member_conns, __ATOMIC_SEQ_CST) < (int)(member_peers() * EFS_MEMBER_CONNS_PER_PEER);
+    if (ok)
+        __atomic_add_fetch(&g_member_conns, 1, __ATOMIC_SEQ_CST);
+    pthread_mutex_unlock(&g_member_lock);
+    return ok;
+}
+static void member_release(void)
+{
+    __atomic_sub_fetch(&g_member_conns, 1, __ATOMIC_SEQ_CST);
+}
+/* handler.c: this connection declared the member bit under the ordinary cap. With no room it stays ordinary. */
+static void member_declared(void)
+{
+    if (member_charge())
+        efs_tls_conn_member = 1;
+}
 /* K106: nonzero while the listener cannot take a new connection: the leader of a group that cannot be dialed is
  * reachable only over connections already held, and heartbeats keep the followers from electing another. The value
  * is the cause, and each cause clears on the event that ends it: any accept that succeeds (all causes); the
@@ -256,13 +300,14 @@ static void accept_starved_set(int cause, const char *why)
 /* Registered before thread creation, removed before close. Shutdown never
  * operates on a stale descriptor that another thread may have reused. */
 static pthread_mutex_t g_conn_lock = PTHREAD_MUTEX_INITIALIZER;
-static int g_conn_fds[EFS_SERVER_MAX_CONNS]; /* fd + 1; zero means free */
+#define CONN_SLOTS (EFS_SERVER_MAX_CONNS + EFS_MEMBER_CONNS_MAX)
+static int g_conn_fds[CONN_SLOTS]; /* fd + 1; zero means free */
 
 static int conn_register(int fd)
 {
     int found = 0;
     pthread_mutex_lock(&g_conn_lock);
-    for (unsigned i = 0; i < EFS_SERVER_MAX_CONNS; i++) {
+    for (unsigned i = 0; i < CONN_SLOTS; i++) {
         if (!g_conn_fds[i]) { g_conn_fds[i] = fd + 1; found = 1; break; }
     }
     pthread_mutex_unlock(&g_conn_lock);
@@ -272,7 +317,7 @@ static int conn_register(int fd)
 static void conn_unregister(int fd)
 {
     pthread_mutex_lock(&g_conn_lock);
-    for (unsigned i = 0; i < EFS_SERVER_MAX_CONNS; i++) {
+    for (unsigned i = 0; i < CONN_SLOTS; i++) {
         if (g_conn_fds[i] == fd + 1) { g_conn_fds[i] = 0; break; }
     }
     pthread_mutex_unlock(&g_conn_lock);
@@ -281,7 +326,7 @@ static void conn_unregister(int fd)
 static void conn_wake_readers(void)
 {
     pthread_mutex_lock(&g_conn_lock);
-    for (unsigned i = 0; i < EFS_SERVER_MAX_CONNS; i++)
+    for (unsigned i = 0; i < CONN_SLOTS; i++)
         if (g_conn_fds[i]) (void)shutdown(g_conn_fds[i] - 1, SHUT_RD);
     pthread_mutex_unlock(&g_conn_lock);
 }
@@ -707,9 +752,11 @@ static int shutdown_bounded(struct efsd_server *s, uint64_t t0)
     return rc;
 }
 
+/* ARG is the descriptor times two, plus one when the accept loop already charged the member allowance. */
 static void *conn_thread(void *arg)
 {
-    int fd = (intptr_t)arg;
+    int fd = (intptr_t)arg >> 1;
+    efs_tls_conn_member = (intptr_t)arg & 1;
     /* No SO_RCVTIMEO: a 60s idle timeout FINed pooled client fds and left
      * the FUSE pool in CLOSE-WAIT, so later PUTs never reached the cluster.
      * Wait forever for the next request; keepalive reaps a dead peer. */
@@ -720,6 +767,8 @@ static void *conn_thread(void *arg)
     if (!conn) {
         conn_unregister(fd);
         close(fd);
+        if (efs_tls_conn_member)
+            member_release();
         __sync_fetch_and_sub(&g_live_conns, 1);
         return NULL;
     }
@@ -728,8 +777,105 @@ static void *conn_thread(void *arg)
     conn_unregister(fd);
     efs_conn_destroy(conn); /* QP (if upgraded) + fd */
     server_handler_tls_cleanup();
+    if (efs_tls_conn_member)
+        member_release();
     __sync_fetch_and_sub(&g_live_conns, 1);
     return NULL;
+}
+
+/* Registers FD and starts its handler; MEMBER: the allowance is already charged. Closes FD on failure. */
+static void conn_start(int fd, int member)
+{
+    __sync_add_and_fetch(&g_live_conns, 1);
+    if (conn_register(fd)) {
+        if (efsd_pthread_create_detached(conn_thread, (void *)(((intptr_t)fd << 1) | member)) == 0)
+            return;
+        conn_unregister(fd);
+    }
+    if (member)
+        member_release();
+    __sync_fetch_and_sub(&g_live_conns, 1);
+    close(fd);
+}
+
+/* K395: over the ordinary cap a connection waits here, without a thread, for its declaration: with the member bit and
+ * room in the allowance it is served, else closed. Only the accept loop touches this. */
+/* len, type, then the declaration. */
+#define DECL_FRAME_BYTES (5 + (int)sizeof(struct efs_msg_client_hello))
+/* How long a waiting connection may take to send its declaration. Set from the arrival times that the admission line
+ * prints, measured between hosts under load. */
+#define MEMBER_WAIT_MS 50u
+static struct { int fd; uint64_t since_ms; } g_wait[EFS_MEMBER_WAIT_MAX];
+static unsigned g_nwait;
+
+static void wait_drop(unsigned i)
+{
+    g_wait[i] = g_wait[--g_nwait];
+}
+
+static int wait_add(int fd)
+{
+    int lowat = DECL_FRAME_BYTES; /* poll() reports the socket only when the whole declaration is in */
+    if (g_nwait >= member_peers() * EFS_MEMBER_WAIT_PER_PEER)
+        return 0;
+    (void)setsockopt(fd, SOL_SOCKET, SO_RCVLOWAT, &lowat, sizeof(lowat));
+    g_wait[g_nwait].fd = fd;
+    g_wait[g_nwait++].since_ms = shutdown_now_ms();
+    return 1;
+}
+
+/* Waiting place I has bytes, or has ended: serve it or close it. The declaration is only peeked at; the handler
+ * receives and answers it. */
+static void wait_ready(unsigned i)
+{
+    int fd = g_wait[i].fd, lowat = 1;
+    uint8_t frame[DECL_FRAME_BYTES];
+    uint32_t len;
+    struct efs_msg_client_hello h;
+    uint64_t took = shutdown_now_ms() - g_wait[i].since_ms;
+    ssize_t n = recv(fd, frame, sizeof(frame), MSG_PEEK | MSG_DONTWAIT);
+    if (n < 0 && (errno == EAGAIN || errno == EINTR))
+        return;
+    wait_drop(i);
+    if (n == DECL_FRAME_BYTES) {
+        memcpy(&len, frame, sizeof(len));
+        memcpy(&h, frame + 5, sizeof(h));
+        if (ntohl(len) == 1 + sizeof(h) && frame[4] == EFS_MSG_CLIENT_HELLO &&
+            efs_client_hello_check(&h, sizeof(h)) == EFS_OK && (h.features & EFS_HELLO_F_SERVER) &&
+            member_charge()) {
+            efs_telemetry_log(0, "member-pool: admitted over the cap, declaration after %llu ms\n",
+                              (unsigned long long)took);
+            (void)setsockopt(fd, SOL_SOCKET, SO_RCVLOWAT, &lowat, sizeof(lowat));
+            conn_start(fd, 1);
+            return;
+        }
+    }
+    close(fd);
+    accept_starved_set(STARVED_CAP, "connection cap");
+}
+
+/* Closes the places whose time is up; returns how long poll() may wait. */
+static int wait_expire(void)
+{
+    uint64_t now = shutdown_now_ms();
+    int next = 250;
+    for (unsigned i = g_nwait; i-- > 0;) {
+        uint64_t due = g_wait[i].since_ms + MEMBER_WAIT_MS;
+        if (now >= due) {
+            /* A declaration already here counts, however late the accept loop is to look. */
+            uint8_t frame[DECL_FRAME_BYTES];
+            if (recv(g_wait[i].fd, frame, sizeof(frame), MSG_PEEK | MSG_DONTWAIT) == DECL_FRAME_BYTES) {
+                wait_ready(i);
+                continue;
+            }
+            close(g_wait[i].fd);
+            wait_drop(i);
+            accept_starved_set(STARVED_CAP, "connection cap");
+        } else if (due - now < (uint64_t)next) {
+            next = (int)(due - now);
+        }
+    }
+    return next;
 }
 
 /* When the first SIGTERM/SIGINT arrived (monotonic ms); 0 before. The
@@ -1266,6 +1412,172 @@ static int cut_short(const char *meta_root, const char *names)
     return boot;
 }
 
+/* One member's RAFT_STATUS, 0 when it cannot be read. */
+static int rebuild_ask(const struct efs_member *m, struct efs_msg_raft_status_reply *out)
+{
+    int fd = efs_connect_tcp(m->addr, m->port);
+    if (fd < 0)
+        return 0;
+    efs_set_recv_timeout(fd, 2000);
+    efs_set_send_timeout(fd, 2000);
+    uint8_t type = 0;
+    void *reply = NULL;
+    uint32_t len = 0;
+    int ok = efs_fd_declare(fd) == EFS_OK && efs_send_msg(fd, EFS_MSG_RAFT_STATUS, NULL, 0) == 0 &&
+             efs_recv_msg(fd, &type, &reply, &len) == 0 && type == EFS_MSG_RAFT_STATUS_REPLY && len == sizeof(*out);
+    if (ok) {
+        memcpy(out, reply, sizeof(*out));
+        ok = out->rc == EFS_OK && out->ngroups <= EFS_RAFT_HOST_MAX_GROUPS;
+    }
+    free(reply);
+    close(fd);
+    return ok;
+}
+
+static const struct efs_raft_group_status *rebuild_group(const struct efs_msg_raft_status_reply *r, uint8_t group)
+{
+    for (uint32_t i = 0; i < r->ngroups; i++)
+        if (r->groups[i].group == group && r->groups[i].hosted)
+            return &r->groups[i];
+    return NULL;
+}
+
+/* One look at the other members. 1 when each group has a majority of its voters, without this member, with a sound
+ * engine that has applied what the group's leader had committed before they were asked again; else why says who not. */
+static int rebuild_sources(const struct member_store *ms, struct efs_msg_raft_status_reply *st, char *why, size_t len)
+{
+    const struct efs_membership *all = &ms->members;
+    uint64_t commit[2] = {0, 0}, term[2] = {0, 0};
+    uint32_t voters[2] = {0, 0};
+    const uint8_t groups[2] = {0, 2};
+
+    for (uint32_t i = 0; i < all->count; i++) {
+        if (all->m[i].id == ms->member_id || !rebuild_ask(&all->m[i], &st[i]))
+            continue;
+        for (int g = 0; g < 2; g++) {
+            const struct efs_raft_group_status *gs = rebuild_group(&st[i], groups[g]);
+            if (gs && gs->role == EFS_RAFT_LEADER && gs->term >= term[g]) {
+                term[g] = gs->term;
+                commit[g] = gs->commit_index;
+                voters[g] = gs->voters;
+            }
+        }
+    }
+    size_t at = 0;
+    int sound[2] = {0, 0};
+    why[0] = 0;
+    for (uint32_t i = 0; i < all->count && at < len; i++) {
+        const struct efs_member *m = &all->m[i];
+        if (m->id == ms->member_id)
+            continue;
+        if (!rebuild_ask(m, &st[i])) {
+            at += (size_t)snprintf(why + at, len - at, "member %u (%s:%u) does not answer; ", m->id, m->addr, m->port);
+            continue;
+        }
+        for (int g = 0; g < 2 && at < len; g++) {
+            const struct efs_raft_group_status *gs = rebuild_group(&st[i], groups[g]);
+            if (!voters[g] || !(voters[g] & (1u << (m->id - 1))))
+                continue;
+            if (!gs || gs->halted)
+                at += (size_t)snprintf(why + at, len - at, "member %u (%s:%u) does not serve group %u (failed store or "
+                        "halted); ", m->id, m->addr, m->port, groups[g]);
+            else if (gs->resync_pending || gs->applied_index < commit[g])
+                at += (size_t)snprintf(why + at, len - at, "member %u (%s:%u) has not caught up in group %u (applied "
+                        "%llu of %llu%s): wait for it; ", m->id, m->addr, m->port, groups[g],
+                        (unsigned long long)gs->applied_index, (unsigned long long)commit[g],
+                        gs->resync_pending ? ", waiting for an image" : "");
+            else
+                sound[g]++;
+        }
+    }
+    int ok = 1;
+    for (int g = 0; g < 2; g++) {
+        if (!voters[g]) {
+            if (at < len)
+                at += (size_t)snprintf(why + at, len - at, "group %u has no leader among the other members; ",
+                        groups[g]);
+            ok = 0;
+        } else if (sound[g] < __builtin_popcount(voters[g]) / 2 + 1)
+            ok = 0;
+    }
+    return ok;
+}
+
+/* K548: the rebuilt member copies its metadata from the others. With fewer than a majority of them sound, emptying
+ * one more engine can leave nobody to copy from, so it is refused before anything is renamed. A rebuild that was
+ * begun is finished without asking. */
+static int rebuild_allowed(const char *store, char *why, size_t len)
+{
+    char path[EFS_MAX_PATH + 32], err[256];
+    static uint8_t buf[EFS_IDENTITY_FILE_LEN + 1];
+    static struct member_store ms;
+
+    if (efs_kv_rebuild_pending(store) != 0)
+        return 1; /* begun, or the store cannot be looked into: efs_kv_rebuild says which */
+    snprintf(path, sizeof(path), "%s/owner.lock", store);
+    int lock = open(path, O_RDWR | O_CLOEXEC);
+    if (lock >= 0) {
+        int running = flock(lock, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK;
+        close(lock);
+        if (running)
+            return 1; /* efs_kv_rebuild says so, under the lock it takes */
+    }
+    snprintf(path, sizeof(path), "%s/identity.bin", store);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        if (errno == ENOENT)
+            return 1; /* no identity: efs_kv_rebuild refuses it */
+        snprintf(why, len, "%s cannot be opened: %s (errno %d)", path, strerror(errno), errno);
+        return 0;
+    }
+    ssize_t got = read(fd, buf, sizeof(buf));
+    close(fd);
+    if (got < 0 || member_store_identity_decode(buf, (size_t)got, &ms, err, sizeof(err)) != EFS_OK) {
+        snprintf(why, len, "%s cannot be read: the other members are not known", path);
+        return 0;
+    }
+    if (ms.members.count < EFS_FORMATION_MIN) {
+        snprintf(why, len, "%s names no formed cluster", path);
+        return 0;
+    }
+    struct efs_msg_raft_status_reply *st = calloc(ms.members.count, sizeof(*st));
+    if (!st) {
+        snprintf(why, len, "no memory");
+        return 0;
+    }
+    int ok = 0;
+    /* a follower's applied index trails the leader's commit by a round trip while writes go on */
+    for (int i = 0; i < 10 && !(ok = rebuild_sources(&ms, st, why, len)); i++)
+        usleep(200 * 1000);
+    free(st);
+    return ok;
+}
+
+/* efsd --rebuild-kv STORAGE: K548, once, with the member stopped. Returns the exit status. */
+static int rebuild_member_kv(const char *meta_root)
+{
+    char mdraft[EFS_MAX_PATH + 16], err[EFS_MAX_PATH + 256];
+    snprintf(mdraft, sizeof(mdraft), "%s/mdraft", meta_root);
+    /* sync: startup, before the reporter exists */
+    fprintf(stderr, "rebuild: this member's metadata is taken from the other two members; both must be up and their "
+            "stores sound.\nrebuild: the old engine is kept at %s/kv.damaged and is never deleted by the server.\n"
+            "rebuild: two engines are on this drive until you remove that directory by hand.\n", mdraft);
+    char why[1024];
+    if (!rebuild_allowed(mdraft, why, sizeof(why))) {
+        /* sync: startup, before the reporter exists */
+        fprintf(stderr, "--rebuild-kv refused: %s. Nothing was changed.\n", why);
+        return 1;
+    }
+    if (efs_kv_rebuild(mdraft, err, sizeof(err)) != EFS_OK) {
+        /* sync: startup, before the reporter exists */
+        fprintf(stderr, "--rebuild-kv refused: %s\n", err);
+        return 1;
+    }
+    /* sync: startup, before the reporter exists */
+    fprintf(stderr, "rebuild: done. Start the member as before; it takes each group's image from its leader.\n");
+    return 0;
+}
+
 /* efsd --init-cluster ADDR:PORT STORAGE [ROOT...]: write the first member's identity, once, and exit. ROOT repeats a
  * storage root that is a plain directory beside mount points. Returns the exit status. */
 static int init_new_cluster(struct efsd_server *s, const char *meta_root, const char **again, int nagain)
@@ -1408,7 +1720,7 @@ int main(int argc, char **argv)
     server_peer_pool_init();
 
     const char *pos[2 + EFS_MAX_STORAGE_PATHS], *listen_ep = NULL;
-    int join = 0, init_cluster = 0, npos = 0;
+    int join = 0, init_cluster = 0, rebuild = 0, npos = 0;
     char seed_host[64] = "";
     uint16_t seed_port = 0;
     server.discovery_port = EFS_DISCOVERY_PORT;
@@ -1420,6 +1732,8 @@ int main(int argc, char **argv)
             g_join_member_down = 1;
         } else if (strcmp(argv[i], "--init-cluster") == 0) {
             init_cluster = 1;
+        } else if (strcmp(argv[i], "--rebuild-kv") == 0) {
+            rebuild = 1;
         } else if (strcmp(argv[i], "--listen") == 0 && i + 1 < argc) {
             listen_ep = argv[++i];
         } else if (strcmp(argv[i], "--discovery-port") == 0 && i + 1 < argc) {
@@ -1502,7 +1816,10 @@ int main(int argc, char **argv)
      * efsd ADDR:PORT STORAGE      start a node that STORAGE already names
      * efsd --join [SEED] STORAGE  join (SEED, or discovery) or restart */
     const char *storage = NULL, *endpoint = NULL;
-    if (join && npos == 2) {
+    if (rebuild) {
+        if (!join && !init_cluster && npos == 1)
+            storage = pos[0];
+    } else if (join && npos == 2) {
         storage = pos[1];
         if (parse_host_port(pos[0], seed_host, sizeof(seed_host), &seed_port) != 0) {
             /* sync: startup, before the reporter exists */
@@ -1585,6 +1902,8 @@ int main(int argc, char **argv)
     /* K498: forming a cluster is a one-time act. A start on a store that names no member (an empty drive, a
      * directory under a drive that did not mount) must not become a new cluster's first node. Before anything is
      * created, so a refusal leaves the directory as it was. */
+    if (rebuild)
+        return rebuild_member_kv(server.meta_storage[0] ? server.meta_storage : server.storage_path);
     if (!join) {
         const char *meta_root = server.meta_storage[0] ? server.meta_storage : server.storage_path;
         if (init_cluster)
@@ -1741,6 +2060,14 @@ int main(int argc, char **argv)
                               sizeof(err)) != EFS_OK) {
             /* sync: startup, before the reporter exists */
             fprintf(stderr, "member store refused: %s\n", err);
+            return 1;
+        }
+        /* Looked at under the store lock, which --rebuild-kv holds while it works. */
+        if (efs_kv_rebuild_pending(mdraft) != 0) {
+            /* sync: startup, before the reporter exists */
+            fprintf(stderr, "member store refused: %s holds an unfinished rebuild; run efsd --rebuild-kv again\n",
+                    mdraft);
+            member_store_close(&server.mstore);
             return 1;
         }
         struct timespec ts;
@@ -2004,7 +2331,11 @@ int main(int argc, char **argv)
     }
     /* Past this point use the serving shutdown path. A concurrent stop
      * leaves running false and cannot enter the accept loop. */
-    server_put_sync_serving();
+    if (server_put_sync_serving() != EFS_OK) {
+        /* sync: startup, before the reporter exists */
+        fprintf(stderr, "store: cannot write a durability record; not serving\n");
+        return 1;
+    }
     if (server_writer_pool_start(&server) != 0) {
         /* sync: startup, before the reporter exists */
         fprintf(stderr, "Failed to start writer pool (%d threads, %u paths)\n",
@@ -2084,9 +2415,29 @@ int main(int argc, char **argv)
             efs_telemetry_log(0, "efsd strace pid=%d -> %s\n", (int)g_strace_pid, strace_path);
     }
 
+    g_member_server = &server;
+    server_member_declared_hook = member_declared;
+    {
+        /* What the member allowance needs: the ordinary places, and per peer the connections accepted from it, the
+         * pool's own to it and its waiting places, plus the listener; store files come on top. A warning only. */
+        struct rlimit rl;
+        unsigned long long per_peer = 2 * EFS_MEMBER_CONNS_PER_PEER + EFS_MEMBER_WAIT_PER_PEER,
+                           now_need = EFS_SERVER_MAX_CONNS + 1 + per_peer * member_peers(),
+                           full_need = EFS_SERVER_MAX_CONNS + 1 + per_peer * (EFS_MAX_NODES - 1);
+        if (getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur < full_need)
+            efs_telemetry_log(0, "member-pool: descriptor limit %llu; needed %llu for the members now, %llu for %d "
+                              "(store files not counted)\n",
+                              (unsigned long long)rl.rlim_cur, now_need, full_need, EFS_MAX_NODES);
+    }
+
     while (__atomic_load_n(&server.running, __ATOMIC_ACQUIRE)) {
-        struct pollfd listener = { .fd = server.listen_fd, .events = POLLIN };
-        int ready = poll(&listener, 1, 250);
+        struct pollfd fds[1 + EFS_MEMBER_WAIT_MAX];
+        int wait_ms = wait_expire();
+        unsigned waiting = g_nwait;
+        fds[0] = (struct pollfd){ .fd = server.listen_fd, .events = POLLIN };
+        for (unsigned i = 0; i < waiting; i++)
+            fds[1 + i] = (struct pollfd){ .fd = g_wait[i].fd, .events = POLLIN };
+        int ready = poll(fds, 1 + waiting, wait_ms);
         if (!__atomic_load_n(&server.running, __ATOMIC_ACQUIRE))
             break;
         accept_starved_flush(); /* a change held back is printed with nobody dialing too */
@@ -2095,6 +2446,10 @@ int main(int argc, char **argv)
             efs_telemetry_log(0, "listener poll: %s\n", strerror(errno));
             break;
         }
+        /* Downwards: wait_ready() moves the last place into the one it frees. */
+        for (unsigned i = waiting; ready > 0 && i-- > 0;)
+            if (fds[1 + i].revents)
+                wait_ready(i);
         if (!ready) {
             int cause = __atomic_load_n(&g_accept_starved, __ATOMIC_ACQUIRE); /* nobody is dialing: has the cause ended? */
             if (cause == STARVED_FDS) {
@@ -2103,11 +2458,13 @@ int main(int argc, char **argv)
                     close(probe);
                     accept_starved_set(STARVED_NONE, "descriptor free");
                 }
-            } else if (cause == STARVED_CAP && __sync_add_and_fetch(&g_live_conns, 0) < EFS_SERVER_MAX_CONNS) {
+            } else if (cause == STARVED_CAP && ordinary_conns() < EFS_SERVER_MAX_CONNS) {
                 accept_starved_set(STARVED_NONE, "under the connection cap");
             }
             continue;
         }
+        if (!(fds[0].revents & (POLLIN | POLLERR | POLLHUP | POLLNVAL)))
+            continue;
         struct sockaddr_storage addr;
         socklen_t addrlen = sizeof(addr);
         int fd = accept(server.listen_fd, (struct sockaddr *)&addr, &addrlen);
@@ -2147,27 +2504,22 @@ int main(int argc, char **argv)
             continue;
         }
 
-        int live = __sync_add_and_fetch(&g_live_conns, 1);
-        if (live > EFS_SERVER_MAX_CONNS) {
-            __sync_fetch_and_sub(&g_live_conns, 1);
-            close(fd);
-            accept_starved_set(STARVED_CAP, "connection cap");
-            /* No pause: the dial is taken off the queue, so nothing spins, and every dial behind it
-             * is waiting for its answer (at 10 ms each, 350 queued dials read as a silent member). */
+        if (ordinary_conns() >= EFS_SERVER_MAX_CONNS) {
+            /* No pause here: each turn takes one pending connection and then blocks in poll(), and a pause would
+             * hold up the next member's. */
+            if (!wait_add(fd)) {
+                close(fd);
+                accept_starved_set(STARVED_CAP, "connection cap");
+            }
             continue;
         }
 
         accept_starved_set(STARVED_NONE, "accepted");
-        if (!conn_register(fd)) {
-            __sync_fetch_and_sub(&g_live_conns, 1);
-            close(fd);
-            continue;
-        }
-        if (efsd_pthread_create_detached(conn_thread, (void *)(intptr_t)fd) != 0) {
-            conn_unregister(fd);
-            __sync_fetch_and_sub(&g_live_conns, 1);
-            close(fd);
-        }
+        conn_start(fd, 0);
+    }
+    while (g_nwait) {
+        close(g_wait[0].fd);
+        wait_drop(0);
     }
 
     if (server.listen_fd >= 0) {

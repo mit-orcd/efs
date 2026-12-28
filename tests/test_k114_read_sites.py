@@ -113,6 +113,7 @@ void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn *c){assert(c==(
 int efs_conn_recv_msg(struct efs_conn *c,uint8_t *t,void **p,uint32_t *l){(void)c;(void)t;(void)p;(void)l;order[on++]='r';return -1;}
 int efs_client_conn_was_cut(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;return 0;}
 void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;order[on++]='d';}
+void efs_client_node_note_reply(efs_node_id_t n){(void)n;} /* K538 */
 void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}
 """+fn+r"""
 static void expect(const char *s){order[on]=0;char got[64];int i=0;for(;i<on;i++)got[i]=(char)order[i];got[i]=0;
@@ -221,6 +222,7 @@ int efs_conn_recv_msg(struct efs_conn *c, uint8_t *type, void **body, uint32_t *
 int efs_client_conn_was_cut(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;return 0;}
 void efs_client_conn_drop(efs_node_id_t n, struct efs_conn *c)
 { assert(c == &connections[n]); drops++; }
+void efs_client_node_note_reply(efs_node_id_t n){(void)n;} /* K538 */
 void efs_client_conn_release(efs_node_id_t n, struct efs_conn *c)
 { assert(c == &connections[n]); releases++; }
 ''' + exchange + raw_revoke + query + r'''
@@ -337,6 +339,7 @@ void efs_conn_set_recv_timeout(struct efs_conn *c,int ms){c->recv_timeout_ms=ms>
 int efs_conn_recv_msg(struct efs_conn *c,uint8_t *t,void **p,uint32_t *l){(void)c;(void)t;(void)p;(void)l;order[on++]='r';return -1;}
 int efs_client_conn_was_cut(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;return 0;}
 void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;order[on++]='d';}
+void efs_client_node_note_reply(efs_node_id_t n){(void)n;} /* K538 */
 void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}
 '''+dual+r'''
 static void reset(void){hook_calls=on=past=npick=nsent=0;down[1]=down[2]=0;hook_bound=-1;c1.recv_timeout_ms=c2.recv_timeout_ms=0;}
@@ -386,6 +389,7 @@ void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn *c){assert(c==(
 int efs_conn_recv_msg(struct efs_conn *c,uint8_t *t,void **p,uint32_t *l){(void)c;(void)t;(void)p;(void)l;order[on++]='r';return -1;}
 int efs_client_conn_was_cut(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;return 0;}
 void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;order[on++]='d';}
+void efs_client_node_note_reply(efs_node_id_t n){(void)n;} /* K538 */
 void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}
 void efs_client_epoch_note(efs_ino_t i,uint64_t e){(void)i;(void)e;}
 '''+fn+r'''

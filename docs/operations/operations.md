@@ -101,7 +101,14 @@ run the same build. EFS provides no backward compatibility, migration or
 downgrade path. A format change requires a freshly formatted cluster, with
 explicit authorization to replace that cluster's stores. A refused store is
 never permission to erase it. `mkfs` initializes an export; it is not a format
-converter or wipe command. Compile on the target machine class because native
+converter or wipe command.
+
+The one exception is 1.0.1 to 1.0.2: a 1.0.2 server takes over a 1.0.1 server's
+store. Stop every server and mount, change them all together, then start the
+servers. At the first start the server judges its drives and refuses data writes
+until that ends (`reclaim: first start on a 1.0.1 store`). There is no way back:
+once a 1.0.2 server has started on a store, 1.0.1 cannot open it. A store that
+1.0.1 had already damaged stays damaged. Compile on the target machine class because native
 CPU instructions can make binaries incompatible with a different host.
 
 ## Running the binaries yourself
@@ -208,6 +215,30 @@ case leave `mdraft/` alone.
 
 A store that started before and lost `identity.bin`, or a wiped store at a
 member's endpoint, is refused.
+
+### A member whose metadata writes stopped
+
+`efs-mgmt raft-status` says `store writes stopped` and `restart efsd`: a full
+drive, no memory or a failed write stopped its metadata engine, and nothing on
+the drive is marked bad. It leads nothing. Free the space or memory and restart
+it; do not rebuild it. A flush that finds no memory to read its new file back
+ends the same way (`kv-flush: no memory to read back`). A group with no
+traffic shows this only from its next apply on.
+
+### A member whose metadata store is damaged
+
+Its log says so (`inconsistent rows` or an apply I/O error) and it then leads
+and answers no group. Rebuild one member at a time, only while the others serve:
+stop it and run `efsd --rebuild-kv STORAGE` (add `--meta-storage PATH` if you
+start it with one), then start it as before. Identity, vote, log and data are
+kept; the old metadata engine stays in `mdraft/kv.damaged`, taking space on the
+same drive, until you remove it by hand.
+
+The command first asks the other members. It refuses, changing nothing, unless
+in each group a majority of the voters, without this member, has a sound
+metadata store that has caught up with the group's leader; the message names the
+members that do not answer, have failed or have not caught up. So a second
+rebuild is refused until the first member has caught up.
 
 ### A member whose store is lost
 

@@ -132,6 +132,9 @@ struct efs_raft_msg {
     /* K106, AE_REP only: this follower's listener cannot take a new connection, so it cannot be a leader anyone can
      * dial: a leader that cannot accept either does not hand over to it. Wire: bit 2 of the success byte. */
     int starved;
+    /* AE_REP and SNAP_REP (K545): this member can take no snapshot image until its state changes: the leader sends it
+     * none and does not answer its refusals before the next heartbeat. Wire: bit 3 of the success byte. */
+    int refuses_image;
     uint32_t nentries;
     struct efs_raft_entry entries[EFS_RAFT_AE_MAX]; /* batched AE payloads */
     /* W19: entry bytes already sit in this buffer at EFS_WIRE_RAFT_HDR_LEN.
@@ -255,6 +258,10 @@ struct efs_raft_cfg {
     efs_raft_snap_read_fn snap_read;
     efs_raft_snap_close_fn snap_close;
     efs_raft_snap_chunk_fn snap_chunk;
+    /* Optional. Called before every save_snap at an index this member applied itself (efs_raft_snapshot, and an
+     * image offered at an index already applied): what it applied must be durable when this returns EFS_OK,
+     * because the record is. Any other return: no record is written and, for an offered image, no success answer. */
+    int (*snap_barrier)(void *app);
     /* User bytes per chunk. 0 → EFS_RAFT_SNAP_CHUNK. Chunk 0 also
      * carries the 8-byte config prefix inside the same 4 MiB cap. */
     uint32_t snap_chunk_bytes;
@@ -330,6 +337,7 @@ uint64_t efs_raft_log_floor(const struct efs_raft *r);
 int efs_raft_tracks_log_bytes(const struct efs_raft *r);
 uint64_t efs_raft_log_new_bytes(const struct efs_raft *r);
 int efs_raft_leader(const struct efs_raft *r); /* -1 if unknown */
+void efs_raft_store_failed(struct efs_raft *r); /* K545: leave the lead or a campaign at once */
 
 /* W145: per-peer replication progress as this node sees it (meaningful on
  * the leader), plus counters that name why a peer is not catching up.
@@ -373,6 +381,8 @@ int efs_raft_log_progress(struct efs_raft *r, struct efs_raft_log_progress *out)
  * a follower refuses an AppendEntries batch that would cross it (busy
  * reply, no drop), a leader refuses proposals with EFS_ERR_BUSY. Heartbeats
  * and commit/apply always proceed, so the backlog drains. 0 = unbounded. */
+/* K545: 1 from an apply that returned EFS_ERR_IO until one succeeds (not for lack of memory). */
+int efs_raft_apply_failed(const struct efs_raft *r);
 void efs_raft_set_max_unapplied(struct efs_raft *r, uint64_t max);
 /* The cap derived from the replica's memory budget (bytes): each retained
  * unapplied entry costs a resident index record; budget/256, at least two

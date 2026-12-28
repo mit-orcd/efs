@@ -573,21 +573,12 @@ int efs_fuse_setattr_ino(fuse_ino_t ino, struct stat *attr, int to_set,
     if (!(to_set & FUSE_SET_ATTR_SIZE))
         return fuse_setattr_held(ino, attr, to_set, fi, reply);
     /* Linux can combine SIZE with mode/timestamps. The nested truncate
-     * then uses this compound barrier, so its ordinary eight-second bound
-     * must cover discovery, apply, reply attributes and barrier completion.
-     * K335: a truncate answered BUSY for a lock, pin or open append on the file
-     * moves it to the common no-progress budget (D64) from here. */
-    uint64_t previous = efs_client_rpc_deadline_ms();
-    uint64_t start = stats_now_ms(), deadline = start + 8000, busy_end = start + EFS_WAIT_B_MS;
-    if (previous && previous < deadline)
-        deadline = previous;
-    if (previous && previous < busy_end)
-        busy_end = previous;
-    efs_client_rpc_set_deadline_ms(deadline);
-    efs_client_rpc_set_busy_end_ms(busy_end);
+     * then uses this compound barrier; the request's end (K510, D64) bounds
+     * discovery, apply, reply attributes and barrier completion. */
     int rc = fuse_setattr_held(ino, attr, to_set, fi, reply);
-    efs_client_rpc_set_busy_end_ms(0);
-    efs_client_rpc_set_deadline_ms(previous);
+    /* K510: a spent bound (the caller's or the request's) answers EIO, as the truncate step does (namespace.c). */
+    if (rc == -EBUSY && efs_client_rpc_past_deadline())
+        rc = -EIO;
     return rc;
 }
 

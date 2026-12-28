@@ -6,6 +6,7 @@
 #include "../common/query_stage_trace.h"
 #include "efs/query_policy.h"
 #include "server_internal.h"
+#include "kv_rebuild.h"
 #include "group_view.h"
 #include "read_proof.h"
 #include "append_queue.h"
@@ -274,7 +275,7 @@ struct host_group {
     uint64_t applied_saved;
     uint64_t applied_saved_us; /* checkpoint owner: last recovery-prefix save */
     uint64_t cursor_durable;   /* atomic: validated KV cursor after a successful barrier */
-    uint8_t cut_sync_failed;   /* host_maybe_snapshot has said it; pump, h->mu */
+    uint8_t cut_sync_failed;   /* host_snap_barrier has said it; pump, h->mu */
     int applied_fd;            /* checkpoint owner: applied.<g>, held open; -1 */
     /* Snapshot file for this group. The pump pins a view and the GC
      * thread writes snap-<group>-<incl>.kvx. part_* is the follower's
@@ -301,13 +302,14 @@ struct host_group {
      * group returns BUSY. The other group keeps applying: the scan is a
      * pinned view and does not hold the LSM lock. */
     int import_block;
-    /* K119: mirrors the durable import mark (host_import_mark_key): set
+    /* K119: mirrors the durable import mark (efs_import_mark_key): set
      * before the first batch of an import is written, cleared after the Raft
      * core has installed the image. While set the store may be partly at an
      * image: host_apply, host_query_capable and the election veto refuse. It
      * is set again at startup when the mark is found. import_failed hands a
      * failure to the pump once (log, resync request if dirty). */
     int import_dirty;
+    int rebuild_named;
     uint64_t import_marked_gen; /* import_gen whose first batch found the mark synced */
     int import_settle;       /* snap_mu: a finished import awaits its install check */
     uint64_t import_settle_incl;
@@ -340,6 +342,7 @@ struct host_group {
     /* Stored-reader notification: 0 clean, 1 recording key, 2 published.
      * Readers only publish; the pump owns Raft step-down under h->mu. */
     int damaged_row;
+    uint64_t rows_index; /* the last entry reported as inconsistent rows */
     uint32_t damaged_key_len;
     uint8_t damaged_key[EFS_KV_KEY_MAX];
     /* K33 (M6): this node is not a target voter of the group under the
@@ -1638,7 +1641,7 @@ static int outbox_pure_read_control(const uint8_t *buf,uint32_t len)
 {
     static const uint8_t no_progress[44]={0};
     return buf && len==EFS_WIRE_RAFT_HDR_LEN &&
-           ((buf[0]==EFS_RAFT_MSG_AE_REP && (buf[3]&~4u)==1) || /* the starved bit is advisory */
+           ((buf[0]==EFS_RAFT_MSG_AE_REP && (buf[3]&~12u)==1) || /* the starved and refuses bits are advisory */
             (buf[0]==EFS_RAFT_MSG_AE_REQ && buf[3]==0)) &&
            buf[2]==1 && rd64be(buf+28) &&
            !memcmp(buf+36,no_progress,sizeof(no_progress));
@@ -1712,7 +1715,8 @@ static void host_fill_ae_hdr(uint8_t *p, const struct efs_raft_msg *msg)
     q[0] = msg->type;
     q[1] = msg->group;
     q[2] = (uint8_t)(msg->vote_granted ? 1 : 0);
-    q[3] = (uint8_t)((msg->success ? 1 : 0) | (msg->busy ? 2 : 0) | (msg->starved ? 4 : 0));
+    q[3] = (uint8_t)((msg->success ? 1 : 0) | (msg->busy ? 2 : 0) | (msg->starved ? 4 : 0) |
+                     (msg->refuses_image ? 8 : 0));
     q += 4;
     wr32be(q, (uint32_t)msg->from); q += 4;
     wr32be(q, (uint32_t)msg->to); q += 4;
@@ -4216,6 +4220,8 @@ static int apply_put_ticket_batch_cmd(struct efs_raft_host *h, const uint8_t *cm
 
 static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t term, uint8_t group,
                                const uint8_t *cmd, uint32_t clen);
+static void host_store_damaged(struct host_group *g, int why);
+static void host_set_halt(struct host_group *g, int why);
 
 /* W127/B4: stop serving the group. No campaign, step down, refuse its
  * proposals and reads; keep the diagnostic. KV cursor and applied stay put. */
@@ -4230,7 +4236,16 @@ static void host_mark_incompatible(struct host_group *g, uint64_t index, uint64_
     g->incompat_tag = cmd && clen ? cmd[0] : 0;
     g->incompat_sub = cmd && clen > 1 ? cmd[1] : 0;
     __atomic_store_n(&g->incompatible, 1, __ATOMIC_RELEASE);
-    if (!cmd) {
+    if (g->halt_txn == EFS_ERR_STORE) {
+        efs_telemetry_log(0,
+                "raft-host: group=%u INCOMPATIBLE entry index=%llu term=%llu tag=%u sub=%u: this member's KV store holds "
+                "an unreadable block (see the kv-store line); apply halted, group not served\n",
+                g->group, (unsigned long long)index, (unsigned long long)term,
+                (unsigned)g->incompat_tag, (unsigned)g->incompat_sub);
+    } else if (g->halt_txn == EFS_ERR_IO) {
+        efs_telemetry_log(0, "raft-host: group=%u INCOMPATIBLE at applied=%llu term=%llu: this member's KV store failed (WAL, flush or merge); "
+                "apply halted, group not served\n", g->group, (unsigned long long)index, (unsigned long long)term);
+    } else if (!cmd) {
         efs_telemetry_log(0,
                 "raft-host: group=%u INCOMPATIBLE stored row shard=%u kind=%u key_len=%u at applied=%llu term=%llu: "
                 "malformed stored encoding; apply halted, group not served\n",
@@ -4279,6 +4294,16 @@ static void host_kv_cursor(uint8_t group,uint64_t index,uint8_t key[7],uint8_t v
 {
     memcpy(key,"\xff\xffraft",6); key[6]=group;
     wr64be(value,index); wr64be(value+8,~index);
+}
+
+/* The KV cursor without an entry: what the store holds where no apply wrote it (a no-op or configuration entry, an
+ * installed image). The start check needs it at or above every SNAP record. The caller syncs. */
+static int host_cursor_put(struct efs_raft_host *h, uint8_t group, uint64_t index)
+{
+    uint8_t key[7], value[16];
+
+    host_kv_cursor(group, index, key, value);
+    return efs_kv_put(h->kv, key, sizeof(key), value, sizeof(value));
 }
 
 #if EFS_FAULTS
@@ -4336,6 +4361,31 @@ static void host_fault_ae_gap(const uint8_t *payload)
 }
 #endif
 
+/* K507: what a command handler is known to answer. Anything else is still
+ * consumed (halting on it would halt every member on one correct answer); it is
+ * counted and logged, and a fault build stops so a new code is seen. */
+static void host_note_verdict(int rc, const uint8_t *cmd, uint32_t clen)
+{
+    static uint64_t unknown;
+
+    switch (rc) {
+    case EFS_OK: case EFS_ERR_NOT_FOUND: case EFS_ERR_EXIST: case EFS_ERR_INVAL: case EFS_ERR_PROTO:
+    case EFS_ERR_NOT_EMPTY: case EFS_ERR_BUSY: case EFS_ERR_STALE: case EFS_ERR_ACCES: case EFS_ERR_NAMETOOLONG:
+    case EFS_ERR_AGAIN: case EFS_ERR_DEADLK: case EFS_ERR_NOLCK: case EFS_ERR_NODATA: case EFS_ERR_OVERFLOW:
+    case EFS_ERR_QUOTA: case EFS_ERR_FENCED: case EFS_ERR_UNREGISTERED: case EFS_ERR_FOREIGN_OPEN:
+    case EFS_ERR_ISDIR: case EFS_ERR_NOTDIR: case EFS_ERR_REPORT_ABORTED: case EFS_ERR_DELEGATION:
+        return;
+    default:
+        break;
+    }
+    efs_telemetry_log(0, "raft-host: unlisted verdict rc=%d tag=%u sub=%u count=%llu\n", rc, (unsigned)cmd[0],
+                      clen > 1 ? (unsigned)cmd[1] : 0u,
+                      (unsigned long long)__atomic_add_fetch(&unknown, 1, __ATOMIC_RELAXED));
+#if EFS_FAULTS
+    abort();
+#endif
+}
+
 static int host_apply(void *app, uint64_t index, uint64_t term,
                       const uint8_t *cmd, uint32_t clen)
 {
@@ -4346,7 +4396,7 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         host_beat_progress(h); /* K367: the previous step of this pass returned */
     uint64_t a0 = 0;
     uint64_t wp0 = write_prof_on() ? wprof_now() : 0;
-    int rc, ret;
+    int rc, ret, injected = 0, rows = 0;
 
     if (g && (__atomic_load_n(&g->import_block, __ATOMIC_ACQUIRE) ||
               __atomic_load_n(&g->import_dirty, __ATOMIC_ACQUIRE)))
@@ -4384,6 +4434,10 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         if (gate && access(gate,F_OK)==0) return EFS_ERR_BUSY;
     }
     host_fault_leader_apply_hold(g);
+    /* This member's apply of the group lags, its store is sound: defer the entry here, before anything runs.
+     * Not IO, which K545 takes for a failed store; and not through the dispatch below, where BUSY is a verdict. */
+    if (host_fault_group_held(g->group))
+        return EFS_ERR_BUSY;
 #endif
     if (raft_obs_on())
         a0 = now_us_();
@@ -4394,6 +4448,7 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
      * and counter notes are visible before that commit; see
      * docs/how-it-works/apply-visibility.md. */
     int scope_rc=efs_kv_lsm_apply_begin(h->kv);
+    efs_meta_apply_rows_ino=0;
     if (scope_rc!=EFS_OK) rc=scope_rc;
     else {
     efs_meta_gc_pending_apply_start(); /* D26: under the writers lock */
@@ -4407,8 +4462,7 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         fprintf(stderr,"txn-fault: refused persistence index=%llu tag=%u group=%u\n",
                 (unsigned long long)index,cmd[0],g->group);
         rc=EFS_ERR_IO;
-    } else if (host_fault_group_held(g->group)) {
-        rc=EFS_ERR_IO; /* test-only: this member's apply of the group lags; the same index is retried */
+        injected=1; /* stands for a failed store */
     } else
 #endif
     rc = host_apply_dispatch(h, index, term, g->group, cmd, clen);
@@ -4501,6 +4555,10 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         host_kv_cursor(g->group,index,key,value);
         struct efs_kv_item cursor={EFS_KV_PUT,key,sizeof(key),value,sizeof(value)};
         int committed=efs_kv_lsm_apply_end(h->kv,ret==EFS_OK?&cursor:NULL);
+        /* A failed store read or write marks the scope, and apply_end returns the
+         * mark. EIO without it was computed from this member's rows: said in the
+         * log below; the entry is not applied, never skipped. */
+        rows=ret==EFS_ERR_IO && committed==EFS_OK && !injected;
         if (committed!=EFS_OK) ret=rc=committed;
         if (ret!=EFS_OK) efs_meta_gc_pending_apply_abort();
     }
@@ -4525,21 +4583,35 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         apply_us = wprof_now();
         wprof_add(WP_APPLY, apply_us - wp0);
     }
-    if (ret == EFS_ERR_TXN_FULL || ret == EFS_ERR_TXN_VALUE) {
-        g->halt_txn = ret;
+    if (ret == EFS_ERR_TXN_FULL || ret == EFS_ERR_TXN_VALUE || ret == EFS_ERR_STORE) {
+        host_set_halt(g, ret);
         g->halt_shard = h->full_shard;
         g->halt_txid = h->full_txid;
     }
-    if (ret == EFS_ERR_UNSUPPORTED || ret == EFS_ERR_TXN_FULL || ret == EFS_ERR_TXN_VALUE) {
+    if (ret == EFS_ERR_UNSUPPORTED || ret == EFS_ERR_TXN_FULL || ret == EFS_ERR_TXN_VALUE ||
+        ret == EFS_ERR_STORE) {
         /* The scope was aborted and the cursor not written: nothing of this
          * entry reached the committed KV table. Counter notes are separate
          * process state (see apply-visibility.md). Applied does not move (the core retries and
          * meets the sticky state). */
         host_mark_incompatible(g, index, term, cmd, clen);
+        if (ret == EFS_ERR_STORE)
+            host_store_damaged(g, EFS_ERR_STORE); /* the other group and reclaim use the same store */
         return ret;
     }
+    if (ret == EFS_OK)
+        host_note_verdict(rc, cmd, clen);
     efs_arc_store(&g->arc[index & HOST_APPLY_RC_MASK], index, term, rc,
                   h->apply_extra, apply_us);
+    /* K545: the groups share one store, so broken rows of one make it a failed store (the EIO returned below). */
+    if (rows && g->rows_index != index) { /* retried once per election timeout */
+        g->rows_index = index;
+        efs_telemetry_log(0, "raft-host: group=%u index=%llu tag=%u sub=%u: inconsistent rows, ino=%llu is missing "
+                "or wrong (0: not named); entry not applied, and this member leads and answers no group. To bring it "
+                "back, stop this member and run efsd --rebuild-kv STORAGE (needs a member that is not failed)\n",
+                g->group, (unsigned long long)index, (unsigned)cmd[0], clen > 1 ? cmd[1] : 0u,
+                (unsigned long long)efs_meta_apply_rows_ino);
+    }
     return ret;
 }
 
@@ -4661,18 +4733,12 @@ static void snap_import_free_diff(struct host_group *g)
  * image. The delete is not synced: a lost delete restarts the member dirty
  * and it asks for a resync; an image at its own applied index then imports
  * (K127). */
-static void host_import_mark_key(uint8_t group, uint8_t key[7])
-{
-    memcpy(key, "\xff\xffimpt", 6);
-    key[6] = group;
-}
-
 static int snap_import_mark_set(struct efs_raft_host *h, struct host_group *g)
 {
     uint8_t key[7], one = 1;
     int rc;
 
-    host_import_mark_key(g->group, key);
+    efs_import_mark_key(g->group, key);
     rc = efs_kv_put(h->kv, key, sizeof(key), &one, 1);
     if (rc == EFS_OK)
         rc = efs_kv_lsm_sync_now(h->kv);
@@ -4688,17 +4754,72 @@ static int snap_import_mark_clear(struct efs_raft_host *h, struct host_group *g)
     uint8_t key[7];
     int rc;
 
-    host_import_mark_key(g->group, key);
+    efs_import_mark_key(g->group, key);
     rc = efs_kv_del(h->kv, key, sizeof(key));
     if (rc == EFS_ERR_NOT_FOUND)
         rc = EFS_OK;    /* already gone: cleared */
     if (rc == EFS_OK)
         __atomic_store_n(&g->import_dirty, 0, __ATOMIC_RELEASE);
+        g->rebuild_named = 0;
     return rc;
 }
 
 /* K127: defined after persist_applied and the pump workers (see host_applied_rewind). */
 static int host_applied_rewind(struct efs_raft_host *h, struct host_group *g);
+
+static void host_pump_kick(struct efs_raft_host *h);
+
+/* K545: the one writer of halt_txn. STORE and IO say the store is bad and stay: TXN_FULL, TXN_VALUE or a heal do not
+ * replace them (STORE replaces IO). */
+static void host_set_halt(struct host_group *g, int why)
+{
+    int old = __atomic_load_n(&g->halt_txn, __ATOMIC_ACQUIRE);
+
+    while (old != why && old != EFS_ERR_STORE && (old != EFS_ERR_IO || why == EFS_ERR_STORE))
+        if (__atomic_compare_exchange_n(&g->halt_txn, &old, why, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            return;
+}
+
+/* "This member's store has failed", the one place that says so: why is EFS_ERR_STORE (a block cannot be read, K507) or
+ * EFS_ERR_IO (the KV WAL). Halt the group (the pump marks it, as for a stored row) and stop asking for images: one is
+ * installed by comparing it with this store, so a new one meets the same failure for ever. A failed read stays named.
+ * Any thread. */
+static void host_store_damaged(struct host_group *g, int why)
+{
+    int empty = 0;
+
+    host_set_halt(g, why);
+    if (__atomic_compare_exchange_n(&g->damaged_row, &empty, 2, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        g->damaged_key_len = 0;
+    host_pump_kick(g->host);
+}
+
+/* attach_replica, g->r set and no import mark: a store whose cursor is below the log's snapshot point has lost rows the
+ * log no longer holds. It is not served: applies and elections stay off and an image is asked for, as after a cut-off
+ * import. applied.N is not asked: it is written without the rows. */
+static int host_cursor_behind(struct efs_raft_host *h, struct host_group *g)
+{
+    uint8_t key[7], value[16], got[16];
+    uint32_t len = sizeof(got);
+    uint64_t cursor = 0, snap = efs_raft_snap_index(g->r);
+
+    host_kv_cursor(g->group, 0, key, value);
+    int rc = efs_kv_get(h->kv, key, sizeof(key), got, &len);
+    if (rc == EFS_OK) {
+        if (len != sizeof(got) || rd64be(got + 8) != ~rd64be(got))
+            return EFS_ERR_PROTO;
+        cursor = rd64be(got);
+    } else if (rc != EFS_ERR_NOT_FOUND)
+        return rc;
+    if (cursor >= snap)
+        return EFS_OK;
+    __atomic_store_n(&g->import_dirty, 1, __ATOMIC_RELEASE);
+    efs_telemetry_log(0, "raft-snap: group=%u store cursor %llu is behind the log's snapshot point %llu: rows are "
+            "missing, not served, waiting for an image\n", g->group, (unsigned long long)cursor,
+            (unsigned long long)snap);
+    (void)efs_raft_request_resync(g->r);
+    return EFS_OK;
+}
 
 /* attach_replica, g->r set: a mark found at startup means an import was cut
  * off. The group does not apply or campaign until a new image completes. */
@@ -4708,15 +4829,19 @@ static int snap_import_mark_load(struct efs_raft_host *h, struct host_group *g)
     uint32_t vl = sizeof(v);
     int rc;
 
-    host_import_mark_key(g->group, key);
+    efs_import_mark_key(g->group, key);
     rc = efs_kv_get(h->kv, key, sizeof(key), v, &vl);
     if (rc == EFS_ERR_NOT_FOUND)
-        return EFS_OK;
+        return host_cursor_behind(h, g);
     /* Unreadable mark: unknown, so treated as present (fail closed). */
     __atomic_store_n(&g->import_dirty, 1, __ATOMIC_RELEASE);
     efs_telemetry_log(0, "raft-snap: group=%u %s: store may be partly at an "
             "image, waiting for a new one\n", g->group, rc == EFS_OK ?
             "an import was cut off" : "the import mark could not be read");
+    if (rc == EFS_ERR_PROTO) { /* a new image cannot be installed over it */
+        host_store_damaged(g, EFS_ERR_STORE);
+        return EFS_OK;
+    }
     /* Unreadable: write the mark (the next import also writes it before its
      * first batch, so a failure here is not the only guard). A failure leaves
      * the group dirty with the resync requested: the runtime callers of
@@ -4864,7 +4989,7 @@ static int snap_import_poll(struct efs_raft_host *h, struct host_group *g,
                 uint8_t key[7];
 
                 /* A clean store: no mark may be left unsynced behind. */
-                host_import_mark_key(g->group, key);
+                efs_import_mark_key(g->group, key);
                 (void)efs_kv_del(h->kv, key, sizeof(key));
             }
         }
@@ -4873,6 +4998,8 @@ static int snap_import_poll(struct efs_raft_host *h, struct host_group *g,
         /* The pump's KV WAL hold defers this fsync past the ack, and the
          * ack saves the Raft snapshot record at once: the last batch must
          * be durable first, or a crash leaves a record over a stale KV. */
+        if (*rc == EFS_OK && done)
+            *rc = host_cursor_put(h, g->group, g->import_incl);
         if (*rc == EFS_OK && done)
             *rc = efs_kv_lsm_sync_now(h->kv);
         step_us = now_us_() - step_t0;
@@ -4953,17 +5080,24 @@ static int snap_import_poll(struct efs_raft_host *h, struct host_group *g,
         /* W130/K6: an image that covers the halt point replaces the row
          * state the apply refused, so the halt heals with it. The import
          * itself decodes every row it writes: an image this build cannot
-         * serve fails the import instead, and the halt stands. */
-        if (__atomic_load_n(&g->incompatible, __ATOMIC_ACQUIRE) &&
+         * serve fails the import instead, and the halt stands.
+         * K507: an import that began before the store was found damaged
+         * heals nothing: the unreadable block is still there. */
+        if (g->halt_txn != EFS_ERR_STORE && g->halt_txn != EFS_ERR_IO &&
+            __atomic_load_n(&g->incompatible, __ATOMIC_ACQUIRE) &&
             g->import_incl >= g->incompat_index) {
-            __atomic_store_n(&g->damaged_row, 0, __ATOMIC_RELEASE);
-            __atomic_store_n(&g->incompatible, 0, __ATOMIC_RELEASE);
-            g->halt_txn = 0;
-            efs_telemetry_log(0,
-                    "raft-host: group=%u snapshot import incl=%llu covers the "
-                    "halted entry %llu: halt cleared, group served again\n",
-                    g->group, (unsigned long long)g->import_incl,
-                    (unsigned long long)g->incompat_index);
+            /* A read can find the store damaged between the test above and here: the setter keeps that reason, and
+             * then nothing is cleared and nothing says so. */
+            host_set_halt(g, 0);
+            if (!__atomic_load_n(&g->halt_txn, __ATOMIC_ACQUIRE)) {
+                __atomic_store_n(&g->damaged_row, 0, __ATOMIC_RELEASE);
+                __atomic_store_n(&g->incompatible, 0, __ATOMIC_RELEASE);
+                efs_telemetry_log(0,
+                        "raft-host: group=%u snapshot import incl=%llu covers the "
+                        "halted entry %llu: halt cleared, group served again\n",
+                        g->group, (unsigned long long)g->import_incl,
+                        (unsigned long long)g->incompat_index);
+            }
         }
         pthread_mutex_unlock(&h->snap_mu);
         unlink(g->part_path);
@@ -5006,10 +5140,16 @@ static int snap_import_failed(struct efs_raft_host *h, struct host_group *g)
     efs_telemetry_log(0, "raft-snap: import failed group=%u incl=%llu rc=%d: "
             "%s\n", g->group, (unsigned long long)incl, rc, dirty ?
             "store changed, waiting for an image" : "cleared");
+    /* K548: once, until an image installs: the command for a store that cannot take one. */
+    if (!g->rebuild_named) {
+        g->rebuild_named = 1;
+        efs_telemetry_log(0, "raft-snap: group=%u if imports keep failing, stop this member and run "
+                "efsd --rebuild-kv STORAGE\n", g->group);
+    }
     /* Untouched store: the member is an ordinary follower again and the
      * leader's snapshot mode or log catches it up. A resync would make it
      * reject every AppendEntries and not campaign. */
-    if (dirty)
+    if (dirty && g->halt_txn != EFS_ERR_STORE)
         (void)efs_raft_request_resync(g->r);
     return 1;
 }
@@ -5067,6 +5207,15 @@ static int host_snap_chunk(void *app, uint64_t incl, uint64_t incl_term,
 
     if (!h || !h->kv)
         return EFS_ERR_INVAL;
+    if (g->halt_txn == EFS_ERR_STORE || g->halt_txn == EFS_ERR_IO)
+        return EFS_ERR_STORE; /* K507: this store cannot take an image, for good */
+    if (efs_raft_apply_failed(g->r)) { /* K545: the answer K507 gives for a damaged store, until apply works */
+        static int said;
+        if (!__atomic_exchange_n(&said, 1, __ATOMIC_RELAXED))
+            efs_telemetry_log(0, "raft-host: group=%u this store fails with I/O errors: refusing the snapshot image "
+                    "at index=%llu\n", g->group, (unsigned long long)incl);
+        return EFS_ERR_STORE;
+    }
     /* Retry of the chunk that closed the file, including a one-chunk
      * snapshot whose retry comes back at offset 0. The bytes are already
      * in the .part; the GC thread is diffing them into the KV. */
@@ -5208,6 +5357,24 @@ static uint64_t host_snap_window_bytes(void)
     return EFS_RAFT_SNAP_BYTES;
 }
 
+/* The core's snap_barrier: a SNAP record is durable as soon as it is written, and the pump holds the KV WAL's fsync
+ * while it applies, so what the record covers is synced first (raft_disk.h). Caller holds h->mu. A failed WAL stays
+ * failed, so the line is said once. */
+static int host_snap_barrier(void *app)
+{
+    struct host_group *g = app;
+    int rc = EFS_OK;
+    /* a store that may be partly at an image says nothing about what it holds */
+    if (!__atomic_load_n(&g->import_dirty, __ATOMIC_ACQUIRE))
+        rc = host_cursor_put(g->host, g->group, efs_raft_applied(g->r));
+    if (rc == EFS_OK)
+        rc = efs_kv_lsm_sync_now(g->host->kv);
+    if (rc != EFS_OK && !g->cut_sync_failed)
+        efs_telemetry_log(0, "raft-snap: kv wal sync failed, log not cut group=%u rc=%d\n", g->group, rc);
+    g->cut_sync_failed = rc != EFS_OK;
+    return rc;
+}
+
 static int host_maybe_snapshot(struct efs_raft_host *h, int gi)
 {
     uint64_t applied, snap;
@@ -5236,18 +5403,7 @@ static int host_maybe_snapshot(struct efs_raft_host *h, int gi)
     /* efs_raft_snapshot → host_snap_open flushes again and pins. A BUSY
      * open still records the snap point; the file follows on the GC thread. */
     uint64_t started = now_us_();
-    /* save_snap makes the cut durable at once, and the pump holds the KV WAL's fsync here: what the cut covers is
-     * synced first (raft_disk.h). A failed WAL stays failed, so the line is said once. */
-    int rc = efs_kv_lsm_sync_now(h->kv);
-    if (rc != EFS_OK) {
-        if (!h->g[gi].cut_sync_failed)
-            efs_telemetry_log(0, "raft-snap: kv wal sync failed, log not cut group=%u rc=%d\n",
-                    h->g[gi].group, rc);
-        h->g[gi].cut_sync_failed = 1;
-        return rc;
-    }
-    h->g[gi].cut_sync_failed = 0;
-    rc = efs_raft_snapshot(h->g[gi].r);
+    int rc = efs_raft_snapshot(h->g[gi].r);
     uint64_t elapsed = now_us_() - started;
     if (elapsed > 20000)
         efs_telemetry_log(0, "raft-snap: advance group=%u applied=%llu elapsed_us=%llu rc=%d\n",
@@ -6693,8 +6849,32 @@ static void read_prof_tick(void)
     efs_telemetry_log(0, "%s\n", line);
 }
 
+/* K545: the groups share one KV store, so one failed apply or damaged row makes every read and verdict here suspect. */
+static int host_store_failed(const struct efs_raft_host *h)
+{
+    for (int i = 0; i < HOST_NGROUPS; i++) {
+        if (!h->g[i].hosted)
+            continue;
+        /* A malformed row is not this: the store read it, so only that group halts (W165). */
+        int why = __atomic_load_n(&h->g[i].halt_txn, __ATOMIC_ACQUIRE);
+        if ((h->g[i].r && efs_raft_apply_failed(h->g[i].r)) || why == EFS_ERR_STORE || why == EFS_ERR_IO)
+            return 1;
+    }
+    return 0;
+}
+
+/* K545: name the leader when known. A new mount told of none asks only this member and fails. */
+static int host_refuse_failed_store(struct efs_raft_host *h, uint8_t group, int *hint)
+{
+    if (hint)
+        *hint = host_halted_hint(h, group);
+    return EFS_ERR_NOT_PRIMARY;
+}
+
 static int host_read_index(struct efs_raft_host *h,uint8_t group,int *hint)
 {
+    if (host_store_failed(h))
+        return host_refuse_failed_store(h, group, hint);
     return read_proof_read(&h->rp,group,hint);
 }
 
@@ -6710,6 +6890,8 @@ static unsigned host_read_start_requested(struct efs_raft_host *h)
 static int host_read_index_pair(struct efs_raft_host *h,uint8_t first,
                                 uint8_t second,int *hint)
 {
+    if (host_store_failed(h))
+        return host_refuse_failed_store(h, first, hint);
     return read_proof_read_pair(&h->rp,first,second,hint);
 }
 
@@ -7602,7 +7784,7 @@ static int host_inode_resendable(uint8_t req_type, uint32_t reqlen)
     switch (req_type) {
     case EFS_MSG_INODE_GETATTR: case EFS_MSG_INODE_LOOKUP: case EFS_MSG_INODE_LOOKUP_PATH:
     case EFS_MSG_INODE_READLINK: case EFS_MSG_INODE_READDIR: case EFS_MSG_INODE_GETCHUNKS:
-    case EFS_MSG_INODE_APPEND_HOLDERS:
+    case EFS_MSG_INODE_APPEND_HOLDERS: case EFS_MSG_INODE_ROWS_READ:
         return 1;
     case EFS_MSG_INODE_HOLD: return reqlen == sizeof(struct efs_msg_inode_hold) + EFS_OPID_WIRE_LEN;
     /* the nonblocking lock; the longer, retained form is not covered */
@@ -10468,6 +10650,31 @@ static int host_heartbeat_due(uint64_t now, uint64_t *previous, uint64_t tick_ga
     return 1;
 }
 
+/* Pump thread, h->mu held. Halts the groups marked for their store: a damaged row, or a failed KV WAL. */
+static void host_halt_marked_groups(struct efs_raft_host *h)
+{
+    /* A failed KV WAL append or fsync is sticky: nothing can be applied until a restart, and a quiet group would
+     * never find out. Halt as for an unreadable store. A lock-only probe: no I/O. */
+    /* A failed flush or merge that says the store is bad counts the same, with no apply after it. */
+    int covered, wal_failed = efs_kv_lsm_sync_covered(h->kv, 0, &covered) == EFS_ERR_IO ||
+                              efs_kv_lsm_store_bad(h->kv);
+
+    for (unsigned di = 0; di < HOST_NGROUPS; ++di) {
+        struct host_group *dg = &h->g[di];
+        /* Also a group already halted for a malformed row: the store has now failed. */
+        if (wal_failed && dg->r) {
+            int why = __atomic_load_n(&dg->halt_txn, __ATOMIC_ACQUIRE);
+            if (why != EFS_ERR_STORE && why != EFS_ERR_IO) /* once: it kicks this pump */
+                host_store_damaged(dg, EFS_ERR_IO);
+        }
+        if (dg->r && !__atomic_load_n(&dg->incompatible, __ATOMIC_ACQUIRE) &&
+            __atomic_load_n(&dg->damaged_row, __ATOMIC_ACQUIRE) == 2) {
+            host_mark_incompatible(dg, efs_raft_applied(dg->r), efs_raft_term(dg->r), NULL, 0);
+            host_publish_group(h, dg->group);
+        }
+    }
+}
+
 /* K475: one line when a voter falls silent or stops storing, one when it returns; by change of state, so a
  * flapping voter logs each change and a steady one nothing more. */
 static void host_silent_log(struct efs_raft_host *h, int i)
@@ -10554,15 +10761,7 @@ static void *host_pump(void *arg)
             t_wait = now_us_() - c0;
             c0 = now_us_();
         }
-        for (unsigned di = 0; di < HOST_NGROUPS; ++di) {
-            struct host_group *dg = &h->g[di];
-            if (dg->r && !__atomic_load_n(&dg->incompatible, __ATOMIC_ACQUIRE) &&
-                __atomic_load_n(&dg->damaged_row, __ATOMIC_ACQUIRE) == 2) {
-                host_mark_incompatible(dg, efs_raft_applied(dg->r),
-                                       efs_raft_term(dg->r), NULL, 0);
-                host_publish_group(h, dg->group);
-            }
-        }
+        host_halt_marked_groups(h);
         host_stop_leading(h, server_stop_requested());
         host_pending_reads(h);
         /* Readers queued for a fresh round since the last cycle. */
@@ -10636,8 +10835,13 @@ static void *host_pump(void *arg)
                         /* K113: a member whose KV is mid-import (or whose
                          * Raft position lags the finished import) must not
                          * campaign: the same veto as KV pressure. */
-                        efs_raft_set_pressure(h->g[i].r, kv_over ||
+                        /* K545: a failed store refuses reads in every group,
+                         * so this member must lead none of them. */
+                        int failed = host_store_failed(h);
+                        efs_raft_set_pressure(h->g[i].r, kv_over || failed ||
                                 snap_import_pending(h, &h->g[i]));
+                        if (failed) /* not after low_capacity's dwell: it leads and refuses until then */
+                            efs_raft_store_failed(h->g[i].r);
                         (void)efs_raft_tick(h->g[i].r);
                         host_silent_log(h, i);
                     }
@@ -10912,6 +11116,7 @@ static int attach_replica(struct efs_raft_host *h, int gi, uint32_t cfg_voters)
     cfg.snap_read = host_snap_read;
     cfg.snap_close = host_snap_close;
     cfg.snap_chunk = host_snap_chunk;
+    cfg.snap_barrier = host_snap_barrier;
     h->g[gi].r = efs_raft_new(&cfg);
     if (!h->g[gi].r)
         return EFS_ERR_NOMEM;
@@ -13483,6 +13688,8 @@ static void host_snap_import_pass(struct efs_raft_host *h)
         if (rc == EFS_OK) {
             rc = efs_kv_lsm_view_export(view, group, local);
             efs_kv_lsm_view_unpin(view);
+            if (rc == EFS_ERR_PROTO) /* this store, not the image */
+                host_store_damaged(&h->g[gi], EFS_ERR_STORE);
         }
         efs_telemetry_log(0, "raft-snap: import export group=%u rc=%d ms=%llu\n",
                 group, rc, (unsigned long long)((now_us_() - t0) / 1000));
@@ -19544,12 +19751,32 @@ void server_raft_host_status(struct efs_msg_raft_status_reply *out)
     int starved_report = server_accept_starved_report();
     pthread_mutex_lock(&h->mu);
     out->ngroups = HOST_NGROUPS;
+    struct efs_kv_read_state rs;
+    efs_kv_lsm_read_state(&rs);
+    out->kv_read_pass = rs.pass;
+    out->kv_read_errno = rs.err;
+    out->kv_read_off = rs.off;
+    memcpy(out->kv_read_file, rs.file, sizeof(out->kv_read_file));
     for (i = 0; i < HOST_NGROUPS; i++) {
         struct efs_raft_group_status *gs = &out->groups[i];
         gs->group = h->g[i].group;
         gs->hosted = h->g[i].hosted;
         gs->retired = (uint8_t)__atomic_load_n(&h->g[i].retired, __ATOMIC_ACQUIRE);
         gs->voters = h->g[i].voters;
+        if (__atomic_load_n(&h->g[i].incompatible, __ATOMIC_ACQUIRE))
+            gs->halted = h->g[i].halt_txn == EFS_ERR_STORE ? 1 : 2;
+        if (h->g[i].hosted && gs->halted != 1 && host_store_failed(h))
+            { /* every group of the member, for as long as it lasts */
+            /* 4 only when the engine itself stopped taking writes: a failed apply on a working engine is broken rows */
+            uint64_t act[8];
+            int covered, stopped = efs_kv_lsm_transaction_activity(h->kv, act) == EFS_ERR_IO ||
+                                   efs_kv_lsm_sync_covered(h->kv, 0, &covered) == EFS_ERR_IO;
+            /* read after the stopped probes: a drive error landing between them must not leave a "restart" */
+            int bad = efs_kv_lsm_store_bad(h->kv);
+            for (unsigned o = 0; o < HOST_NGROUPS; o++)
+                bad |= h->g[o].halt_txn == EFS_ERR_STORE; /* K507: an unreadable block in either group */
+            gs->halted = !bad && stopped ? 4 : 3;
+        }
         gs->leader = -1;
         gs->joint = 0;
         if (h->g[i].hosted && h->g[i].r) {
@@ -20334,36 +20561,148 @@ uint32_t server_member_filter(struct efs_node *nodes, uint32_t count)
     return kept;
 }
 
-/* W124 fail-closed recovery: *dead = 1 only on proof that ino was deleted.
- * A linearizable read (ReadIndex on the inode's group, then the local
- * replica) must show the row absent while the key carries transaction
- * history (inode numbers are never reallocated) and no pending intent.
- * Any doubt is an error, so the caller never fences a live file: INVAL when
- * the inode's group is not hosted here, otherwise retryable. */
-int server_raft_host_inode_reaped(efs_ino_t ino, int *dead)
+static int host_inode_rpc_peer(struct efs_raft_host *h, int rid, uint8_t req_type,
+                               const void *req, uint32_t reqlen,
+                               uint8_t reply_type, void *out, uint32_t outlen);
+
+/* Is the file's row in this store? A RESOLVE installs the row and drops the intent in one apply, so "no row" counts
+ * only when the row is read after the intent; a row found by the first read needs no intent scan. After a ReadIndex a
+ * number collected before it has its create prepared, numbers are not reused and a rename rewrites the row in one apply,
+ * so no intent and then no row means it is gone or this store lost it. EFS_OK: present. EFS_ERR_NOT_FOUND: absent.
+ * Anything else proves nothing. */
+static int host_inode_row_state(struct efs_raft_host *h, efs_ino_t ino, uint8_t *key, uint32_t *kl)
+{
+    struct efs_meta_row row;
+    int busy, rc = efs_meta_apply_get_inode(h->kv, ino, &row);
+    if (rc != EFS_ERR_NOT_FOUND) return rc;
+    rc = efs_kv_key_inode(efs_kv_inode_shard(ino), ino, key, kl);
+    if (rc != EFS_OK) return rc;
+    busy = efs_txn_key_busy(h->kv, key, *kl);
+    rc = efs_meta_apply_get_inode(h->kv, ino, &row);
+    return rc == EFS_ERR_NOT_FOUND && busy != EFS_OK ? busy : rc;
+}
+
+/* K546: the group's other voters answer for a batch of rows, each from its own store after its own ReadIndex. */
+void server_raft_host_inode_rows_serve(const struct efs_msg_inode_rows_read *q,
+                                       struct efs_msg_inode_rows_read_reply *r)
 {
     struct efs_raft_host *h = g_host;
-    struct efs_meta_row row;
+    int hint = -1, rc;
+    r->group = q->group;
+    r->count = q->count;
+    r->rc = EFS_ERR_NOT_PRIMARY;
+    if (!h || !host_accepting(h) || !h->kv) return;
+    if (q->count > EFS_INODE_ROWS_MAX ||
+        (q->group != EFS_RAFT_GROUP_SHARD && q->group != EFS_RAFT_GROUP_SHARD2)) { r->rc = EFS_ERR_INVAL; return; }
+    if (!host_hosts(h, (uint8_t)q->group)) return; /* never forward: only this member's own read counts */
+    rc = host_read_index(h, (uint8_t)q->group, &hint);
+    r->rc = rc;
+    if (rc != EFS_OK) return;
+    for (uint32_t i = 0; i < q->count; i++) {
+        uint8_t key[EFS_KV_KEY_MAX];
+        uint32_t kl = 0;
+        efs_ino_t ino = q->ino[i];
+        r->row[i] = EFS_INODE_ROW_UNKNOWN; /* a failed read or a pending intent proves nothing */
+        if (ino <= EFS_ROOT_INO || efs_raft_shard_group(efs_kv_inode_shard(ino)) != q->group) continue;
+        rc = host_inode_row_state(h, ino, key, &kl);
+        if (rc == EFS_OK) r->row[i] = EFS_INODE_ROW_PRESENT;
+        else if (rc == EFS_ERR_NOT_FOUND) r->row[i] = EFS_INODE_ROW_ABSENT;
+    }
+}
+
+/* This member's store alone, after a ReadIndex: *dead when the row is absent, the key carries transaction history
+ * (inode numbers are never reallocated) and no intent is pending. */
+static int host_inode_row_dead(struct efs_raft_host *h, efs_ino_t ino, int *dead)
+{
     uint8_t key[EFS_KV_KEY_MAX];
     uint32_t kl = 0;
     uint64_t version = 0;
-    int hint = -1, rc;
+    int rc;
     *dead = 0;
-    if (!h || !host_accepting(h) || !h->kv || ino <= EFS_ROOT_INO) return EFS_ERR_NOT_PRIMARY;
-    uint8_t group = efs_raft_shard_group(efs_kv_inode_shard(ino));
-    if (!host_hosts(h, group)) return EFS_ERR_INVAL; /* cannot judge here */
-    rc = host_read_index(h, group, &hint);
-    if (rc != EFS_OK) return rc;
-    rc = efs_meta_apply_get_inode(h->kv, ino, &row);
+    rc = host_inode_row_state(h, ino, key, &kl);
     if (rc == EFS_OK) return EFS_OK;
     if (rc != EFS_ERR_NOT_FOUND) return rc;
-    rc = efs_kv_key_inode(efs_kv_inode_shard(ino), ino, key, &kl);
-    if (rc == EFS_OK) rc = efs_txn_key_busy(h->kv, key, kl);
-    if (rc != EFS_OK) return rc;
     rc = efs_txn_ver_get(h->kv, key, kl, &version);
     if (rc != EFS_OK) return rc;
     *dead = version > 0;
     return EFS_OK;
+}
+
+/* Ask every other voter about the q->count files this store finds dead (q->ino[k] is the caller's at[k]). Any voter
+ * that has the row wins; dead needs a majority of the voters, this member counted, to say absent. */
+static void host_inode_rows_ask(struct efs_raft_host *h, const struct efs_msg_inode_rows_read *q,
+                                const uint32_t *at, int *rc, uint8_t *dead)
+{
+    uint32_t voters = host_route_voters(h, (uint8_t)q->group);
+    int have = 0, self = hosts_group(h->raft_id, voters);
+    uint8_t absent[EFS_INODE_ROWS_MAX] = {0}, present[EFS_INODE_ROWS_MAX] = {0};
+    struct efs_msg_inode_rows_read_reply *r = malloc(sizeof(*r));
+    for (int i = 0; i < EFS_RAFT_MAX_PEERS; i++)
+        have += hosts_group(i, voters);
+    for (int rid = 0; r && rid < EFS_RAFT_MAX_PEERS; rid++) {
+        if (rid == h->raft_id || !hosts_group(rid, voters)) continue;
+        uint32_t kept = 0;
+        memset(r, 0, sizeof(*r));
+        if (host_inode_rpc_peer(h, rid, EFS_MSG_INODE_ROWS_READ, q,
+                                (uint32_t)(offsetof(struct efs_msg_inode_rows_read, ino) +
+                                           q->count * sizeof(q->ino[0])),
+                                EFS_MSG_INODE_ROWS_READ_REPLY, r, sizeof(*r)) != 0 ||
+            r->rc != EFS_OK || r->group != q->group || r->count != q->count)
+            continue; /* no answer */
+        for (uint32_t k = 0; k < q->count; k++) {
+            if (r->row[k] == EFS_INODE_ROW_ABSENT) absent[k]++;
+            else if (r->row[k] == EFS_INODE_ROW_PRESENT) { present[k] = 1; kept++; }
+        }
+        if (kept)
+            efs_telemetry_log(0, "reclaim: group %u: this member's store lacks %u inode rows that member %d has: "
+                              "kept\n", q->group, kept, rid + 1);
+    }
+    free(r);
+    for (uint32_t k = 0; k < q->count; k++) {
+        if (present[k]) continue;
+        if (absent[k] + self > have / 2) dead[at[k]] = 1;
+        else rc[at[k]] = EFS_ERR_BUSY;
+    }
+}
+
+/* W124 fail-closed recovery: dead[i] = 1 only on proof that ino[i] was deleted. K546: this member's store can lack a
+ * row by itself, so it is not proof; the group's other voters must agree. Any doubt is an error in rc[i], so the
+ * caller never fences a live file: INVAL when the inode's group is not hosted here, otherwise retryable. One request
+ * per voter and group, and none when this store finds every file present. */
+void server_raft_host_inodes_reaped(const efs_ino_t *ino, uint32_t n, int *rc, uint8_t *dead)
+{
+    static const uint8_t groups[] = {EFS_RAFT_GROUP_SHARD, EFS_RAFT_GROUP_SHARD2};
+    struct efs_raft_host *h = g_host;
+    for (uint32_t i = 0; i < n; i++) { dead[i] = 0; rc[i] = EFS_ERR_NOT_PRIMARY; }
+    if (!h || !host_accepting(h) || !h->kv || n > EFS_INODE_ROWS_MAX) return;
+    struct efs_msg_inode_rows_read *q = malloc(sizeof(*q));
+    if (!q) return;
+    for (unsigned g = 0; g < sizeof(groups); g++) {
+        uint32_t at[EFS_INODE_ROWS_MAX];
+        int hint = -1, ri = EFS_OK, proven = 0;
+        q->group = groups[g];
+        q->count = 0;
+        for (uint32_t i = 0; i < n; i++) {
+            if (ino[i] <= EFS_ROOT_INO || efs_raft_shard_group(efs_kv_inode_shard(ino[i])) != groups[g]) continue;
+            if (host_group_incompatible(h, groups[g])) continue; /* halted (W165): no verdict from its rows, ask again */
+            if (!host_hosts(h, groups[g])) { rc[i] = EFS_ERR_INVAL; continue; } /* cannot judge here */
+            if (!proven) { ri = host_read_index(h, groups[g], &hint); proven = 1; }
+            int d = 0;
+            rc[i] = ri != EFS_OK ? ri : host_inode_row_dead(h, ino[i], &d);
+            if (rc[i] == EFS_OK && d) { at[q->count] = i; q->ino[q->count++] = ino[i]; }
+        }
+        if (q->count) host_inode_rows_ask(h, q, at, rc, dead);
+    }
+    free(q);
+}
+
+int server_raft_host_inode_reaped(efs_ino_t ino, int *dead)
+{
+    int rc = EFS_ERR_NOT_PRIMARY;
+    uint8_t d = 0;
+    server_raft_host_inodes_reaped(&ino, 1, &rc, &d);
+    *dead = d;
+    return rc;
 }
 
 _Static_assert(EFS_PACK_OBJECT_READ_BYTES == EFS_PACK_OBJECT_MAX_BYTES,
@@ -20373,8 +20712,9 @@ _Static_assert(EFS_PACK_OBJECT_READ_BYTES == EFS_PACK_OBJECT_MAX_BYTES,
  * replica of the segment's group, so PUT_SEGMENT admission and segment
  * reclaim there read the object from a voter: the routed leader first,
  * then every other voter of the routing view. Only a hosting voter's
- * answer after its ReadIndex counts (EFS_OK with the object, or NOT_FOUND:
- * absent at a linearizable point). Transport errors, refusals, a wrong
+ * answer after its ReadIndex counts: any that has the object wins (EFS_OK);
+ * NOT_FOUND needs a majority of the voters to say absent (K546), `absent`
+ * of them already counted by the caller. Transport errors, refusals, a wrong
  * echo or an undecodable object never prove anything: they try the next
  * voter and end in EFS_ERR_BUSY, so the PUT is refused and the reclaim
  * stays BUSY. */
@@ -20389,14 +20729,19 @@ static uint32_t host_pack_degraded_mask(struct efs_raft_host *h, uint32_t group,
     return rc == EFS_OK ? mask : EFS_PACK_READ_DEGRADED_BAD;
 }
 
+__thread int server_pack_absent_by_majority; /* set by the segment PUT around its authority read */
 static int host_pack_object_remote(struct efs_raft_host *h, uint32_t group, uint64_t id,
-                                   uint64_t gen, struct efs_pack_object *out, uint32_t *degraded)
+                                   uint64_t gen, struct efs_pack_object *out, uint32_t *degraded,
+                                   int absent)
 {
     struct efs_msg_pack_object_read q = {.group = group, .id = id, .generation = gen};
     struct efs_msg_pack_object_read_reply *r = calloc(1, sizeof(*r));
     uint32_t voters = host_route_voters(h, (uint8_t)group), tried = 0;
     int first = host_fwd_leader_pick(h, (uint8_t)group, -1), rc = EFS_ERR_BUSY;
     if (!r) return EFS_ERR_BUSY;
+    int have = 0;
+    for (int i = 0; i < EFS_RAFT_MAX_PEERS; i++)
+        have += hosts_group(i, voters);
     for (int k = -1; k < EFS_RAFT_MAX_PEERS; k++) {
         int rid = k < 0 ? first : k;
         if (rid < 0 || rid >= EFS_RAFT_MAX_PEERS || rid == h->raft_id ||
@@ -20409,7 +20754,12 @@ static int host_pack_object_remote(struct efs_raft_host *h, uint32_t group, uint
             continue;
         if (r->group != group || r->id != id || r->generation != gen)
             continue;
-        if (r->rc == EFS_ERR_NOT_FOUND) { rc = EFS_ERR_NOT_FOUND; break; }
+        if (r->rc == EFS_ERR_NOT_FOUND) {
+            /* A PUT only refuses on absence, so it does not wait for a silent voter once a majority has said so. Who
+             * may delete on absence asks every voter: one that holds the object wins (two stores may hide a row). */
+            if (++absent > have / 2 && server_pack_absent_by_majority) break;
+            continue;
+        }
         if (r->rc != EFS_OK || !r->len || r->len > sizeof(r->object) ||
             efs_pack_object_decode(r->object, r->len, out) != EFS_OK ||
             out->ledger.segment_id != id || out->ledger.segment_generation != gen ||
@@ -20420,6 +20770,8 @@ static int host_pack_object_remote(struct efs_raft_host *h, uint32_t group, uint
         break;
     }
     free(r);
+    if (rc != EFS_OK && absent > have / 2)
+        rc = EFS_ERR_NOT_FOUND;
     return rc;
 }
 
@@ -20458,7 +20810,7 @@ int server_raft_host_pack_state(uint32_t group, uint64_t id, uint64_t gen,
     if (!h || !host_accepting(h) || !h->kv) return EFS_ERR_NOT_PRIMARY;
     if (!efs_pack_group_anchor(group)) return EFS_ERR_INVAL;
     if (!host_hosts(h, (uint8_t)group))
-        return host_pack_object_remote(h, group, id, gen, out, degraded);
+        return host_pack_object_remote(h, group, id, gen, out, degraded, 0);
     int rc = host_read_index(h, (uint8_t)group, &hint);
     /* A hosting storage follower may lag its applied prefix under pressure.
      * An explicit failed local proof is not an absent/cancelled object. Ask
@@ -20466,9 +20818,12 @@ int server_raft_host_pack_state(uint32_t group, uint64_t id, uint64_t gen,
      * data-only node does. The serving RPC never forwards, validates the full
      * identity and still requires ReadIndex; fatal local errors stay fatal. */
     if (rc == EFS_ERR_BUSY || rc == EFS_ERR_NOT_PRIMARY)
-        return host_pack_object_remote(h, group, id, gen, out, degraded);
+        return host_pack_object_remote(h, group, id, gen, out, degraded, 0);
     if (rc != EFS_OK) return rc;
     rc = efs_pack_object_get(h->kv, group, id, gen, out);
+    if (rc == EFS_ERR_NOT_FOUND) /* K546: this store's own absence is one answer, not proof */
+        return host_pack_object_remote(h, group, id, gen, out, degraded,
+                                       hosts_group(h->raft_id, host_route_voters(h, (uint8_t)group)));
     if (rc == EFS_OK && degraded) *degraded = host_pack_degraded_mask(h, group, id, gen);
     return rc;
 }
@@ -20540,6 +20895,11 @@ int server_raft_host_gc_running(void)
 {
     struct efs_raft_host *h = g_host;
     return h && __atomic_load_n(&h->running, __ATOMIC_ACQUIRE) && __atomic_load_n(&h->gc_running, __ATOMIC_ACQUIRE);
+}
+int server_raft_host_store_failed(void)
+{
+    struct efs_raft_host *h = g_host;
+    return h && __atomic_load_n(&h->running, __ATOMIC_ACQUIRE) && host_store_failed(h);
 }
 struct efs_kv *server_raft_host_kv(void)
 {
@@ -22063,7 +22423,10 @@ static void host_remove_reply(struct efs_raft_host *h, efs_ino_t parent, const c
     struct efs_meta_row r2;
     struct efs_meta_stat st2;
 
-    if (rep->extra > 0 && efs_meta_apply_get_inode(h->kv, rep->ino, &r2) == EFS_OK) {
+    /* K545: the inode's group was not proven here, so a failed store or a halted group does not supply attributes. */
+    if (rep->extra > 0 && !host_store_failed(h) &&
+        !host_group_incompatible(h, efs_raft_shard_group(efs_kv_inode_shard(rep->ino))) &&
+        efs_meta_apply_get_inode(h->kv, rep->ino, &r2) == EFS_OK) {
         host_stat_from_row(&r2, &st2);
         stat_to_inode(&st2, &out->inode);
     } else {

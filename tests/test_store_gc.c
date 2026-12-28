@@ -39,7 +39,10 @@ static int gc_unlink(const char*p){if(fault==4){errno=EACCES;return -1;}return u
 void server_raft_host_expiry_status(struct efs_expiry_status *out){memset(out,0,sizeof(*out));}
 int64_t server_raft_host_ledger_count(unsigned gi,int kind){(void)gi;(void)kind;return -1;}
 int server_raft_host_active(void){return 0;}
+int server_raft_host_store_failed(void){return 0;}
 int server_raft_host_inode_reaped(efs_ino_t ino,int *dead){(void)ino;*dead=0;return EFS_ERR_NOT_PRIMARY;}
+void server_raft_host_inodes_reaped(const efs_ino_t *ino,uint32_t n,int *rc,uint8_t *dead)
+{for(uint32_t i=0;i<n;i++){int d=0;rc[i]=server_raft_host_inode_reaped(ino[i],&d);dead[i]=d!=0;}}
 /* The reclaim deleter's two durable steps: death bit, then whole-inode delete. */
 /* The startup inventory efsd.c runs: the local counter is the full scan,
  * never the advisory usage.bin snapshot. */

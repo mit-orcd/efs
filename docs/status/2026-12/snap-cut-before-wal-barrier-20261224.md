@@ -1,6 +1,6 @@
 # A log cut ahead of the KV WAL's barrier loses applied rows at power loss (Dec 24 2026)
 
-**Verdict: FAIL (red unit) on `053dd76e95bb`.** The smallest repair is prepared on `claude/snap-cut-sync`: **PASS there, not landing** without fable's go. The code path is in 1.0
+**Verdict: FAIL (red unit) on `053dd76e95bb`.** A second path with the same order, `raft.c:2365`, is **red on the repaired `src`** (`f35d3fc961aa`); it is repaired only on `claude/snap-cut-callback` (1.0.2, not landing, below). The smallest repair is prepared on `claude/snap-cut-sync`: **PASS there, not landing** without fable's go. The code path is in 1.0
 (`host_maybe_snapshot`, `efs_raft_snapshot` at `v1.0.0-alpha`, the tech lead's check); the unit was not run there.
 Found while writing the K354 form (branch `claude/k354-image-on-demand`). Rows: [K562](../k/K562.md), and [K563](../k/K563.md) for the second path.
 
@@ -160,14 +160,11 @@ else one more round (up to two `fdatasync`s). Neither barrier takes `h->mu` and 
 `fdatasync`, so no lock order is reversed. It is not the memtable flush wait that `bbcbcb5ad7` took off the pump.
 `efs_raft_snapshot` has this one caller. The other `save_snap` is `snap_installed` (`raft.c:2235`):
 - after a finished import (`raft.c:2448`), behind the import's own `efs_kv_lsm_sync_now` (K108): safe in this order;
-- **the same order, not repaired: `raft.c:2365`**, a received image at `snap_idx < incl <= last_applied` ("already
-  applied: truncate, do not import"), inside `drain_inbox` under the pump's KV hold, and `snap_installed` makes the
-  record durable even while the raft sync is held. By source, **not run**; how often a leader sends such an image is
-  not traced.
+- **the same order, not repaired: `raft.c:2365`**, the "already applied" image: see the second path below.
 
 **Owed**
 - **The sync's length on the pump, measured once under load on a physical member.**
-- A ruling on `raft.c:2365`.
+- `raft.c:2365`: built on `claude/snap-cut-callback` (below); fable's ruling on it, and landing it in 1.0.2.
 
 - **The new log line shown printing on a mounted run.** It prints only when the KV WAL's sync fails: one member with an
   `fdatasync` failure injected on its WAL at a cut.
@@ -257,7 +254,7 @@ The order to keep: a SNAP record at index N may reach the disk only after the KV
 | regular cut, `efs_raft_snapshot` (`raft.c:3407`, one caller `raft_host.c:5250`; a cut asked for by `send_snap` comes the same way) | advances to `last_applied` | `raft_host.c:5241` (the repair); **none in 1.0** | 1.0: yes (red unit). Repair: no |
 | installed image, chunk path (`raft.c:2437`): `host_snap_chunk` answers OK only from a finished import | advances to the image | the import's `sync_now` on its last step (4877, K108) | no |
 | installed image, finished on the pump (`raft.c:2462`, `raft_host.c:5186`) | advances to the image | the same, 4877 | no |
-| `on_snap_req` "already applied", `snap_idx < incl <= last_applied` (`raft.c:2365`, from `drain_inbox` under the pump's hold) | advances to `incl` | **none** | **yes: open** |
+| `on_snap_req` "already applied", `snap_idx < incl <= last_applied` (`raft.c:2365`, from `drain_inbox` under the pump's hold) | advances to `incl` | **none** | **yes: red** (below) |
 | `on_snap_req`, image at or below `snap_idx`, or below the applied index and `snap_idx` | none; answers success | | |
 | restart: `efs_raft_new` reads it (`raft.c:2601`), and `efs_raft_restore_applied` raises `last_applied` to at least it (3351) | no advance: what an earlier cut or install wrote | | the loss shows here, silently |
 | raft log replay and rotation (`raft_log.c:436`, 916) | the SNAP record as written | | |
@@ -295,6 +292,153 @@ not `efsd`'s disk store: `src/server` names nothing of `raft_mem.c`):
 - `snap_installed`: called at 2365, 2437, 2462; `efs_raft_snapshot`: once outside `src/sim/`.
 Text search only: a write through another name of the struct field would not show; none was found by reading these.
 
+## The second path (`raft.c:2365`): red before the callback form
+
+This section describes the tree without that form.
+
+`tests/test_snap_offered_unsynced.c` (branch `claude/snap-cut-offered`, built by `make tests/test_snap_offered_unsynced`,
+**not** in `make test`: red on purpose). A follower of three voters; one `drain_inbox` takes the leader's
+AppendEntries (100 rows, committed) and then an InstallSnapshot at `incl` = 100, under the pump's KV WAL hold; then
+power is lost. Real: `drain_inbox`, the wire decode, the receive batch, `on_snap_req`, `snap_installed`. The test tells the path was taken by the member's answer to the offer. Stand-ins are
+named in its header (`host_receive_persist` among them). fcstor009 at `f35d3fc961aa`, three runs, each the same:
+
+| arm | SNAP record | rows gone after the loss |
+|---|---|---|
+| no image offered (control) | none | 0 of 100 |
+| image offered after the release (control) | 100 | 0 of 100 |
+| image offered under the hold | 100 | **100 of 100**, KV cursor 0, member says applied 100 |
+
+### When a leader offers such an image (by source)
+
+Two things must meet. **The offer:** any `SNAP_REQ`, whatever its offset, at `snap_idx < incl <= last_applied` with
+no resync pending takes this path. A leader sends one when it holds the peer in `snap_pending` or believes `next_index`
+is below its log floor, so its knowledge of the peer is **behind** the peer. **The loss:** rows at or below `incl` must
+still be unsynced. The pump takes the hold before `drain_inbox` (`raft_host.c:10601`) and releases once per cycle
+(10726), or hands the release to the KV worker; so those rows were applied in the offer's own cycle, or in one whose
+barrier is still running. An offer later than that loses nothing (the control arm).
+
+- **AppendEntries delayed past the image.** They move the member past a queued image; the host drops the queued import
+  (`raft_host.c:13432`, state back to idle), and the leader, still `snap_pending`, retries the chunk. The top of
+  `on_snap_req` sends that retry here.
+- **Replies lost or late** while the leader cuts: its `next_index` for a peer that did apply falls below its floor.
+- **A stale AppendEntries below the follower's own `snap_idx`** is answered with hint = that `snap_idx`
+  (`raft.c:1831`), which can lie below `incl`. The other rejections hint at or above what the member applied
+  (`last_i`, or a walk that stops at the commit). `become_leader` clears `snap_pending`.
+- A repeat of the image the member **installed** does not: then `incl <= snap_idx`, answered without a cut.
+- The comment at `on_ae_rep` says a commit probe with a compacted prefix can rebase the leader to a snapshot; not
+  traced.
+
+**How often:** no number. In the two k22 runs above, with a stalled and resumed member, the daemons' logs hold 121 and
+80 `on_snap_req` lines and **none** at `snap_idx < incl <= my_applied`.
+
+### A form on paper, 1.0.2
+
+**The member cuts nothing there**: at `incl <= last_applied` with no resync it answers success with
+`match_index = incl` and returns, keeping its log `(snap_idx, applied]`; its own cadence cuts later. One condition
+changes, no sync is added.
+
+- **The leader** does the same as today: that reply is what an install sends (`vote_granted`, `match_index = incl`), so
+  `snap_pending` is released, `match_index` rises, `next_index = incl + 1`.
+- **What relies on `snap_idx = incl` afterwards:** one assertion, `test_resync_between_snapshot_and_applied`
+  (`tests/test_raft.c:3188`, K127): "clean member: image 6 not imported ... `efs_raft_snap_index(r) == 6`". Its other
+  halves (no import, applied does not move back) hold. No K127 or K113 repair path goes through it (excluded by
+  `repair`, or installs). The D39 model already answers "no-import" without truncating (`tests/d39_model.py:805`);
+  `src/sim/` has no such offer.
+- **Run with the form** (a throwaway edit of the one call, fcstor009, not committed): `tests/test_raft.c` fails that
+  line and no other, `tests/test_raft_store.c` passes, and the unit above is **PASS**, 0 of 100 gone.
+- **Not looked at:** whether a member that keeps the longer log can hit its log bound sooner under repeated offers.
+
+**The other form, a sync from the core before every `save_snap` at an index it applied itself:** one `cfg` hook,
+called by `efs_raft_snapshot` (replacing the host's line) and by this path; `raft.c` and the host change, the simulator
+and tests leave it unset. Cost: one `efs_kv_lsm_sync_now` on the pump under `h->mu` per such offer, the same as a cut;
+offers were not seen in the runs above. It keeps K127's assertion. One place states the rule, and a third caller would
+have to remember it either way.
+
+## The callback form, built (1.0.2, `claude/snap-cut-callback`, not landing)
+
+`cfg.snap_barrier`: the core calls it before every `save_snap` at an index the member applied itself, in
+`efs_raft_snapshot` and on the already-applied image path. The host's `host_snap_barrier` is the sync and the log-once
+line, moved out of `host_maybe_snapshot`; no direct sync call is left there. A failed barrier: no record, and for an
+offered image no reply at all (the leader retries). Installed images keep the import's own sync. It sits before
+`snap_open` in the cut, where the direct call was. The K127 assertion (`tests/test_raft.c:3188`) is kept.
+
+The offered-image unit is now in `make test` and both sanitizer lists (counts 186/179), with a fourth arm: offered twice
+with the KV sync failing: no success answer, no record, one line, 0 rows gone.
+
+fcstor009 at `e0cd60f61c05`, `/data1/07/k485-callback/`:
+
+| check | result |
+|---|---|
+| both cut units, `test_raft`, `test_raft_store`, three runs | PASS 12/12 |
+| mutant: the cut does not call the barrier | cut unit FAIL (100 rows gone in each of four arms); offered unit PASS |
+| mutant: the cut ignores its result | cut unit FAIL (100 gone, sync failing with the freeze refused); offered unit PASS |
+| mutant: the offered path does not call it | offered unit FAIL (100 gone under the hold and with the sync failing); cut unit PASS |
+| mutant: the offered path ignores its result | offered unit FAIL (100 gone with the sync failing); cut unit PASS |
+| 224 `tests/test_*.py` that read `raft_host.c` or `raft.c` and start no daemon | 223 pass; `test_k389_held_slice.py` NOTRUN (needs the fault build) |
+| ASan 28 entries, TSan 17 (those reading either file, `raft`, `raft_store` and both cut units) | PASS 28/28, 17/17 |
+
+The form built is not the one on paper above (a success answer with `match_index` and no record): the path still cuts,
+after the barrier. **Ruling on 2365's form and the sha: fable's.** What the leader does when a failed barrier sends it no
+reply: not traced.
+
+The two cut units set the callback themselves and the core takes none as no barrier, so
+`tests/test_k367_retract.py` now asserts the host's wiring: red with the line removed.
+
+**NOTRUN:** `make test` as a whole, any daemon or mounted test of this form, the fault-build units, the simulator.
+
+## After the callback form: the failed barrier, a failed WAL, the start side
+
+### What the leader does with the silence (by source, `claude/snap-cut-callback` `8a4acbcd84`; not run)
+
+A failed barrier on the offered image sends no reply, and the step's error is dropped (`raft_host.c`, `(void)efs_raft_recv_batch`).
+- **It resends, at heartbeat spacing, for good.** `send_snap` leaves the peer `snap_pending` and marked in flight; only a
+  SNAP reply clears it. No give-up, no growing pause. Offset stays 0, so each round reads and ships chunk 0 (at most
+  4 MiB; a smaller image whole). No new export: the handle is cached.
+- **The member gets the image in place of entries**, so it appends and applies nothing new. `on_snap_req` resets its
+  election timer before the barrier: it never campaigns.
+- **Quorum: the core alone would not hear it; the server may.** No image reply means no `heard_stamp`. But the K367
+  probe (`efs_raft_beat`, sent beside SNAP traffic, which does not count as a probe, `raft_host.c:1845`) is answered, and
+  that reply does count, when the leader's `match_index` for the peer is 0 or still has a term. With a compacted
+  match no probe is built, and the peer is absent from check-quorum. It proves no new match either way: no commit, no
+  read.
+- **A whole image every round** is possible once the leader cuts above the member's frozen applied index: that goes to
+  the import, whose mark is a KV write, fails on the failed WAL, is reported "cleared", and the leader starts again.
+
+### A member whose KV WAL has failed (`claude/wal-failed-halt`, from the join `b626d8c634`; not landing)
+
+On the join, K545 halts service only after an **apply** fails (`apply_committed`), so with nothing proposed nothing
+ends it, whatever the number of voters (by source). The branch halts it as for an unreadable store: the pump asks the
+WAL once per cycle (`efs_kv_lsm_sync_covered`, lock only) and marks each group: no leading, no campaign, no apply, no
+image; line `this member's KV WAL failed; apply halted, group not served`. Only a restart ends it.
+
+`tests/test_wal_failed_halt.c`: the real `server_raft_host_start`, one voter, the KV's fdatasync failing once, nothing
+proposed. fcstor009, `/data1/07/k485-walhalt/`, head `f7c02e37a6`:
+
+| check | result |
+|---|---|
+| `raft_host.c` of `b626d8c634` | FAIL 3/3: both groups lead and serve; `efs_raft_apply_failed` 0 0, `host_store_failed` 0 (K545 not engaged) |
+| with the halt | PASS 3/3: halted 2 of 2 |
+| `test_k507_damaged_apply`, `test_raft` | rc 0 |
+| 231 `tests/test_*.py` that read `raft_host.c` and start no daemon | 230 pass; `test_k507_import_halt.py` failed to compile (its stub lacked `EFS_ERR_IO`; added, then PASS on the Mac only) |
+| ASan and TSan, entries `wal_failed_halt` and `raft_store` | PASS 2/2 each |
+
+**Not covered:** the LSM's own failed flag (`kv_compact.c`, a failed flush or compaction) is not asked. **NOTRUN:**
+`make test`; `test_make_test_recipe.py` asserts at `b626d8c634` itself on `tests/pattern_init_gate.py` (K416), so the new
+unit's recipe and budget row are unchecked; a member of three; a daemon; the other sanitizer entries.
+
+### The start side: design, no code
+
+1. Invariant: when a SNAP record at N is durable, the store's durable cursor is at least N.
+2. Regular cut and offered image: `host_snap_barrier` puts the cursor at `efs_raft_applied` (never lower), then syncs.
+3. So a no-op or config entry at the cut, which writes no cursor, is covered at the one place that cuts.
+4. Installed image: the import puts the cursor at incl in its last batch, synced before `snap_installed` saves the record.
+5. A K127 resync installs at or above `snap_idx`: rule 4 applies; `host_applied_rewind` still lowers the checkpoints.
+6. Start (`attach_replica`): compare what `load_applied` returns (the higher of KV cursor and `applied.N`) with `snap_idx`.
+7. Below: say group, cursor and `snap_idx`; set the existing import-dirty state and request a resync: no serve until it.
+8. An unreadable or malformed cursor fails the attach, as now. The silent raise in `efs_raft_restore_applied` becomes a refusal.
+9. If every voter is below, none has an image to give: the group stays down and says why. That is intended.
+10. No old stores: a fresh format. Red first: a cut at a no-op, restart, must serve; a lost row under a record, restart, must not.
+
 ## The other find on the K354 page
 
 The restart-time `send_snap` path that does not converge is [K461](../k/K461.md) (open).
@@ -315,3 +459,35 @@ node9901, one run each, all members on the one host, metadata group 0 only; `ela
 
 The last row moved the wrong way and is not explained: one run each, not timed, so not tied to a cut nor cleared of it; the deadlines are
 10 s and 8 s. Not covered: members on separate hosts, group 1, a client call log with times across a cut.
+
+## Joined with the halt; three voters; the start side built
+
+Branch `claude/102-halt-callback` (base `b626d8c634`, the server join): `claude/wal-failed-halt` plus the callback form. Code under test `a923599f78` (second-loss cells: test `018fe5208b`, same source). fcstor009, mount-free, stores and temporaries under `/data1/07/k485-join`. Nothing merged or pushed.
+
+**Three voters, one member's KV WAL fails** (`tests/test_wal_failed_three.c`, in `make test` and both sanitizer lists; 3 s alone, row ceiling 5 s).
+
+- Inside the log window the halted member is sent AppendEntries only: 600 in 200 heartbeats at one proposal a heartbeat (1,200 entry bytes), 200 (0 bytes) when quiet, no InstallSnapshot. It acknowledges and applies nothing. The other two go on. After a restart with a sound WAL it catches up from the log. The same with the failed member as leader.
+- Quorum: two of three still commit, and the halted member still counts for commit, so losing a second member (follower or leader) does not stop writes while it takes entries, leaving one member that applies them; once it is at its unapplied-log bound, the second loss stops the group (unit, four cells; the bound is set small there).
+- Way back: a restart once the WAL is sound catches it up from the log (shown here); a store that is not sound needs K548's rebuild, which is not built (today: bring the member in with an empty store directory).
+- Below the floor (cell `image`, outside `make test`, red by design): 163 InstallSnapshot in 200 heartbeats, each answered "still importing" (3.0 MB in this run, up to 4 MiB a chunk). With the `raft.c` change of `claude/k515-resend-pause` applied as a throwaway: 10 in 200 heartbeats, one image after the restart. No second pause built: the join wants K515.
+- By source, not in the unit: an offered image at or below the applied index of a halted member (a leader with a stale view) fails the barrier, so that member stays silent to it.
+
+**The LSM's own `io_failed`** does not lead to this halt: the barrier reads only the WAL's flag, and `kv_compact.c` never sets that one. By source, after a failed flush or compaction a writing apply gets `EFS_ERR_IO` (on the join the leader steps down, "apply-failed"), reads go on being served, and with nothing proposed nothing happens.
+
+**Start side.** The barrier and the import write the KV cursor, so each `SNAP` record has a cursor at or above it. At attach, a cursor below `snap_idx` sets the import-dirty state, logs `store cursor N is behind the log's snapshot point M` and asks for an image. It compares the KV cursor, not `applied.N`, which is written without the rows.
+
+- Red (`raft_host.c` of `34de29c92e`): a cut on a no-op entry leaves cursor 0 under record 1; an installed image leaves cursor 0 under record 21; a store that lost a row under record 21 is served and the row never returns.
+- Green: the first two restart served; the third is refused and an image brings the row back, with and without traffic.
+- Removing any one of the barrier write, the import write or the start check turns the unit red.
+- One promise changed: a forward install now raises an older cursor to the image (`test_snap_import_pump`, `INCL - 3` case); it used to leave it. Removing the lowering in `host_applied_rewind` still turns that unit red.
+
+Not built from the ten lines: line 8 (the silent raise in `efs_raft_restore_applied` is unchanged) and a cell for line 9 (every voter below). The check runs only when there is no import mark, which already refuses.
+
+**Checks.** 233 Python source-slicing units, 0 failed; the C units of `raft_host.c`, `test_raft`, `test_raft_store` pass; ASan and TSan on six entries pass. `tests/test_make_test_recipe.py` fails on the base's `tests/pattern_init_gate.py` (K416); with that one name excluded it passes (gate budget 1,431 s of 1,750 s). NOTRUN: daemon restart cells, `make test` and the new log line on a real mount (all need a mount host, after the gate).
+
+Reproduce:
+
+```sh
+make -j16 tests/test_wal_failed_three tests/test_snap_import_pump && ./tests/test_wal_failed_three && ./tests/test_snap_import_pump
+./tests/test_wal_failed_three image   # red without K515
+```

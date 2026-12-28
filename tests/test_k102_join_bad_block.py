@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""K102 join red 4: a block that fails validation on its first read must stop what damaged_row stops.
+
+Three loopback efsd; member 1 leads group A, member 3 leads group B and is the one damaged. A file in A is made, then
+enough others that member 3 has its inode row in a segment. Member 3 is stopped, the data block holding that row is
+overwritten, it starts again and takes B's lead back. A chmod of the file through member 1 makes member 3's apply read
+the block: group A halts there ("unreadable KV block").
+PASS: member 3 no longer serves group B as its leader (a CREATE sent to it is refused, or it does not lead B), and its
+reclaim deleter keeps a segment file it has accepted for deletion: an unreadable block is a failed store.
+With the argument "row" the damage is a stored row that does not decode, which is NOT a failed store: only group A halts
+(member 3 does not serve it), B stays served and the deleter removes the file. "leads" is the K545 step-down arm.
+"rebuild" is "leads" followed by K548: the member is brought back with `efsd --rebuild-kv`.
+No mount. NOTRUN states exit 2.
+"""
+import datetime, struct, subprocess, sys, time
+import k102_cluster as h
+from k102_cluster import ask, GCSEG
+
+ROW = sys.argv[1:] == ['row']
+REBUILD = sys.argv[1:] == ['rebuild']
+LEADS = REBUILD or sys.argv[1:] == ['leads']   # member 3 applies the unreadable row of A while it leads B
+BOUND_S = 10.0
+env = {'EFS_FAULT_MEMTABLE_BYTES': str(1 << 20)}   # segments after a few thousand files
+MAX_FILES = 20000
+
+
+def key_places(key):
+    """(segment path, block offset, block length) of each data block, not a segment's first, that holds the row's key.
+
+    A segment ends with its index, [klen u32][first key][offset u64][length u32] per block, and a 32-byte footer whose
+    first word is the index's offset (as tests/test_k507_damaged_member.py reads it)."""
+    for s in sorted((t.c.dir / 'n3').rglob('*.sst')):
+        try:
+            data = s.read_bytes()
+        except FileNotFoundError:   # compaction removed it under the scan (member 3 is still up)
+            continue
+        index_at = struct.unpack('<Q', data[-32:-24])[0]
+        at = data.find(key)
+        if not 0 <= at < index_at:
+            continue
+        pos, end = index_at, 0
+        while pos < len(data) - 32:
+            klen = struct.unpack('<I', data[pos:pos + 4])[0]
+            off, length = struct.unpack('<QI', data[pos + 4 + klen:pos + 16 + klen])
+            if off != end:
+                break
+            end = off + length
+            if off and off <= at < end:
+                yield s, off, length
+            pos += 16 + klen
+
+
+def stamp(line):
+    return datetime.datetime.fromisoformat(line.split()[0].replace('Z', '+00:00')).timestamp()
+
+
+def leads_after_failed_store():
+    """A failed store gives up its lead of the other group at once, takes none back, and the other two serve both."""
+    end = time.monotonic() + 10 * h.k.SLOW
+    while t.c.node_id(3) in t.c.leader_placement(1).values() and time.monotonic() < end:
+        time.sleep(0.05)
+    log = t.c.last_run(3).splitlines()
+    halt = next(stamp(x) for x in log if 'unreadable block' in x and 'INCOMPATIBLE' in x)
+    fails = []
+    for g in (b,):     # A was never led here: a leader meets the block in its serve path first
+        gone = [x for x in log if f'group={g} leader steps down' in x and stamp(x) >= halt - 0.05]
+        ms = (stamp(gone[0]) - halt) * 1000 if gone else None
+        print(f'group {g} lead given up {ms} ms after the halt: {gone[0][25:140] if gone else None}')
+        if ms is None or ms > 500 * h.k.SLOW:
+            fails.append(f'group {g} lead held {ms} ms')
+    # Five election timeouts and a transfer aimed at it, per group: no lead, and no reply that names itself.
+    me, n, self_named, led = t.c.node_id(3), 0, [], []
+    for g, d_g in ((a, d), (b, dirb)):
+        other = next(i for i in (1, 2) if t.c.node_id(i) == t.c.leader_placement(1)[g])
+        rc, out = h.k.mgmt(t.env, 'raft-step-down', t.c.ep(other), str(g), str(me))
+        print(f'transfer of group {g} to member 3: rc={rc} {out.strip()[:100]}')
+        t1 = time.monotonic()
+        while time.monotonic() - t1 < 5:
+            n += 1
+            st, primary, _ = t.call(3, 'create', d_g, f'q{n}', 0o100644)
+            if st == 7 and primary == me:
+                self_named.append((g, n))
+            if t.c.leader_placement(1)[g] == me:
+                led.append((g, round(time.monotonic() - t1, 2)))
+            time.sleep(0.1)
+    if self_named: fails.append(f'member 3 named itself {len(self_named)} times')
+    if led: fails.append(f'member 3 led again: {led[:3]}')
+    for g, d_g in ((a, d), (b, dirb)):      # one write and one read through each group, from the other two
+        ino = t.make(1, d_g, 'after')
+        ok = t.read_at(1, d_g) or t.read_at(2, d_g)
+        print(f'group {g} from members 1 and 2: created ino={ino}, getattr ok={ok}')
+        if not ok: fails.append(f'group {g} not served by the others')
+    rc, out = h.k.mgmt(t.env, 'raft-status', t.c.ep(3))
+    print('member 3 raft-status:', ' | '.join(x.strip()[:120] for x in out.splitlines() if 'group' in x))
+    print(f'member 3 group a (commit, applied)={t.applied(3).get(a)}; member 1 {t.applied(1).get(a)}')
+    said = out.count('store failed, not leading, still voting; rebuild from a sound member: efsd --rebuild-kv')
+    if said != 2: fails.append(f'raft-status says it for {said} of 2 groups')
+    print('PASS' if not fails else f'FAIL {fails}', 'test_k102_join_bad_block leads')
+    return 1 if fails else 0
+
+
+if REBUILD:
+    h.cut_logs()
+t = h.Three('k102d', extra_env=env)
+
+
+def notrun(why):
+    """Every NOTRUN names the state that made it one."""
+    print(f'NOTRUN: {why}; placement {t.c.leader_placement(1)}; (commit, applied) per group: member 1 {t.applied(1)}, member 3 {t.applied(3)}')
+    for line in t.c.last_run(3).splitlines()[-15:]:
+        print('  member 3:', line[:200])
+    sys.exit(2)
+
+try:
+    h.k.place_leaders(t.c, 1)
+    dirs = t.one_per_group()
+    a, b = 0, 2
+    d, dirb = dirs[a], dirs[b]
+    filled = t.fill(dirs) if REBUILD else []
+    for n in range(64):   # a row that sorts first sits in a segment's first block, which key_places leaves alone
+        if n:             # a file's key follows its directory's shard: try another directory of A
+            d = t.make(1, 1, f'h{n}', 0o040755)
+            if t.group(d) != a:
+                continue
+        f = t.make(1, d, f'f{n}')
+        key = bytes.fromhex(subprocess.check_output([t.tool, 'key', str(f)], text=True).strip())
+        if key[0] >= 2:
+            break
+    assert t.group(f) == a and key[0] >= 2, key.hex()
+    print(f'file ino={f} key={key.hex()}')
+    h.k.place_leaders(t.c, 1, groups=(a,))
+    if not ROW:
+        n = 0
+        while not list(key_places(key)):
+            if n >= MAX_FILES:
+                notrun(f'{n} files and no segment of member 3 holds the row')
+            for _ in range(200):
+                t.make(1, d, f'p{n}')
+                n += 1
+        print(f'{n} files made before the row was in a segment')
+    while t.applied(3)[a][1] < t.applied(1)[a][0]:
+        time.sleep(0.2)
+    t.c.stop(3)
+    if ROW:
+        t.damage('garble', 3, f)
+    else:
+        places = list(key_places(key))
+        for s, off, length in places:
+            with open(s, 'r+b') as out:
+                out.seek(off)
+                out.write(b'\xff' * length)
+        print(f'overwrote the row\'s data block in {len(places)} segment(s): {[(x.name, o, n) for x, o, n in places]}')
+    t.restart(3, extra_env=env)
+    t.c.wait_voters([1, 2, 3], lambda i, v: v == {0: (1, 7), 2: (1, 7)})
+    h.k.place_leaders(t.c, 3, groups=(b,))
+    h.k.place_leaders(t.c, 1, groups=(a,))
+    end = time.monotonic() + 30 * h.k.SLOW
+    while t.call(3, 'create', dirb, f'w{time.monotonic_ns()}', 0o100644)[0] != 0:
+        if time.monotonic() > end:
+            notrun('member 3 did not serve group B before the block was read')
+        time.sleep(0.2)
+    if t.c.leader_placement(1)[b] != t.c.node_id(3):
+        notrun('member 3 does not lead group B before the block is read')
+    end = time.monotonic() + 30 * h.k.SLOW
+    while True:
+        st, _, out = t.call(1, 'setattr', f, 1, 0o100600)
+        if st == 0 or time.monotonic() > end:
+            break
+        time.sleep(0.2)
+    print(f'chmod through member 1: status={st}; member 3 group A (commit, applied)={t.applied(3)[a]}')
+    want = rf'group={a} INCOMPATIBLE'
+    try:
+        t.c.wait_log(3, want if ROW else r'INCOMPATIBLE entry index=\d+ .*unreadable block', timeout=30)
+    except AssertionError:
+        notrun('group A did not halt on member 3')
+    for line in t.c.last_run(3).splitlines():
+        if 'INCOMPATIBLE' in line or 'does not validate' in line:
+            print(line[:200])
+            break
+
+    if LEADS:
+        rc = leads_after_failed_store()
+        if rc or not REBUILD:
+            sys.exit(rc)
+        bad = t.rebuild(3, dirs, [f, *filled])
+        print(f'FAIL {bad}' if bad else 'PASS', 'test_k102_join_bad_block rebuild')
+        sys.exit(1 if bad else 0)
+
+    ident, gen = 0x104001, 1
+    seg = t.c.dir / 'n3' / 'data' / 'segments' / f'g{b}' / f'{ident & 0xfff:03x}' / f'{ident:016x}.{gen:x}.0'
+    seg.parent.mkdir(parents=True, exist_ok=True)
+    seg.write_bytes(bytes(8192))
+
+    t0, served = time.monotonic(), True
+    n = 0
+    while served and time.monotonic() - t0 < BOUND_S * h.k.SLOW:
+        n += 1
+        st, primary, _ = t.call(3, 'create', dirb, f'z{n}', 0o100644)
+        leads = t.c.leader_placement(1)[b] == t.c.node_id(3)
+        served = leads and st == 0
+        time.sleep(0.2)
+    print(f'member 3, CREATE in group B after A halted: status={st} primary={primary}; member 3 leads B: {leads}')
+
+    kind, body = ask(t.c.ports[3], GCSEG, struct.pack('>BBBBIQQ', b, 0, 0, 0, 1, ident, gen))
+    print(f'delete accepted by member 3: reply type {kind} {body[:12].hex()}')
+    time.sleep(5)
+    print(f'segment file still there 5 s after the delete: {seg.exists()}')
+    if ROW:     # a malformed row is not a failed store: B stays served
+        served = not served
+    if ROW:   # member 3 forwards calls for A, so what it refuses shows in its status: A halted, not led, B not halted
+        said = h.k.mgmt(t.env, 'raft-status', t.c.ep(3))[1].count('halted: entry or row it cannot apply')
+        a_refused = said == 1 and t.c.leader_placement(1)[a] != t.c.node_id(3)
+    fails = ([] if not served else ['member 3 ' + ('stopped serving' if ROW else 'still serves') + ' group B']) + \
+            ([] if ROW or seg.exists() else ['the deleter removed the file']) + \
+            (['the deleter kept the file'] if ROW and seg.exists() else []) + \
+            (['group A is not the one halted on member 3'] if ROW and not a_refused else [])
+    print('PASS' if not fails else f'FAIL {fails}', 'test_k102_join_bad_block', 'row' if ROW else 'bad-block')
+    sys.exit(1 if fails else 0)
+finally:
+    t.stop()

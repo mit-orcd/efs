@@ -28,6 +28,7 @@ Checked, through host_apply:
 Not covered: a running Raft group or cluster (NOTRUN).
 """
 from sanitize_env import libefs  # K416: the libefs.a this harness links
+from sanitize_env import cflags  # a sanitized libefs.a needs the flags here too
 from pathlib import Path
 import os, re, shlex, subprocess, tempfile
 import csrc
@@ -85,9 +86,12 @@ struct host_group {
     int damaged_row;uint32_t damaged_key_len;uint8_t damaged_key[EFS_KV_KEY_MAX];
     uint64_t incompat_index,incompat_term;uint32_t incompat_len;uint8_t incompat_tag,incompat_sub;
     int halt_txn;uint32_t halt_shard;struct efs_txid halt_txid;
+    uint64_t rows_index;
     struct efs_raft *r;struct efs_raft_host *host;struct efs_arc_slot arc[HOST_APPLY_RC_RING];
 };
 struct efs_raft_host {struct efs_kv *kv;int snap_batch;uint64_t apply_extra,obs_apply_cnt,obs_apply_cycle_us,apply_progress;uint32_t full_shard;struct efs_txid full_txid;};
+static void host_set_halt(struct host_group *g,int why){g->halt_txn=why;} /* the rule: test_k545_halted_member */
+static void host_store_damaged(struct host_group *g,int why){g->damaged_row=2;g->halt_txn=why;}
 static int write_prof_on(void){return 0;}
 static uint64_t wprof_now(void){return 0;}
 static void wprof_add(int k,uint64_t v){(void)k;(void)v;}
@@ -108,7 +112,7 @@ static int host_apply_dispatch(struct efs_raft_host *h,uint64_t index,uint64_t t
     assert(cmd[0]==EFS_MD_CMD_DECIDE || cmd[0]==EFS_MD_CMD_TXN_RETIRE);
     return apply_txn_cmd(h,cmd,clen);
 }
-''' + function('static void host_kv_cursor(') + '\n' + function('static void host_mark_incompatible(') + '\n' \
+''' + function('static void host_kv_cursor(') + '\n' + function('static void host_note_verdict(') + '\n' + function('static void host_mark_incompatible(') + '\n' \
     + function('static int host_apply(void *app') + r'''
 /* The whole store, keys and values. */
 struct dump {uint8_t *b;size_t n,cap;};
@@ -275,7 +279,9 @@ int main(int argc,char **argv){
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-txn-apply-exact-') as d:
-    d = Path(d); cc = shlex.split(os.environ.get('CC', 'cc'))
+    d = Path(d); cc = shlex.split(os.environ.get('CC', 'cc')) + cflags()
+    if '-fsanitize=thread' in cc:
+        cc.append('-Wno-error=tsan')  # gcc cannot instrument apply_ring.h's fence (as test_apply_ring.py)
     flags = ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-D_GNU_SOURCE', '-I'+str(root/'include'), '-I'+str(root/'src/common')]
     (d/'t.c').write_text(code)
     subprocess.run(cc+flags+[str(d/'t.c'), libefs(), '-pthread', '-lm', '-ldl', '-o', str(d/'t')], check=True)

@@ -34,7 +34,10 @@ static int counting_access(const char *p, int m) { accesses++; return access(p, 
 void server_raft_host_expiry_status(struct efs_expiry_status *out){memset(out,0,sizeof(*out));}
 int64_t server_raft_host_ledger_count(unsigned gi,int kind){(void)gi;(void)kind;return -1;}
 int server_raft_host_active(void){return 0;}
+int server_raft_host_store_failed(void){return 0;}
 int server_raft_host_inode_reaped(efs_ino_t ino,int *dead){(void)ino;*dead=0;return EFS_ERR_NOT_PRIMARY;}
+void server_raft_host_inodes_reaped(const efs_ino_t *ino,uint32_t n,int *rc,uint8_t *dead)
+{for(uint32_t i=0;i<n;i++){int d=0;rc[i]=server_raft_host_inode_reaped(ino[i],&d);dead[i]=d!=0;}}
 
 /* One ticketed store as put_upload.c makes it: the stream context is set around nvme_put. */
 static uint32_t run_shard;

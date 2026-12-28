@@ -13,7 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k
 
-PROTOCOL = 27  # EFS_PROTOCOL_VERSION
+PROTOCOL = 28  # EFS_PROTOCOL_VERSION
 
 env = {key: val for key, val in os.environ.items() if not key.startswith('EFS_FAULT_')}
 work = Path(tempfile.mkdtemp(prefix='efs-k498-init-', dir=os.environ.get('TMPDIR'))).resolve()
@@ -119,7 +119,7 @@ try:
             assert '--join' not in got[1] and '--init-cluster ADDR' not in got[1], got[1]
         (shut / 'mdraft').chmod(0o755)
 
-    # 1.0.1: a store a 1.0 seed wrote (tests/fixtures/k498-10-seed, v1.0.0-alpha at 127.0.0.1:18111) is a member's:
+    # 1.0.1, and 1.0.2 (D219): a store a 1.0 seed wrote (tests/fixtures/k498-10-seed, v1.0.0-alpha at 127.0.0.1:18111) is a member's:
     # the plain start reads it and refuses only the changed endpoint, never "no member identity"
     ten = fresh('ten')
     shutil.copytree(Path(__file__).resolve().parent / 'fixtures' / 'k498-10-seed', ten / 'mdraft')

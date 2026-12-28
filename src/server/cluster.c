@@ -535,7 +535,6 @@ static uint64_t hb_now_ms(void)
  * EFS_HEARTBEAT_MS + EFS_HB_PROBE_MS each. */
 _Static_assert(EFS_MAX_NODES <= 32, "a member set is one 32-bit mask (server_raft_host_peers_heard)");
 #define EFS_HB_DOWN_FAILS 3
-#define EFS_HB_DOWN_MS    30000
 #define EFS_HB_PROBE_MS   EFS_HEARTBEAT_MS
 struct hb_peer {
     uint32_t streak;

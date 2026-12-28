@@ -116,6 +116,42 @@ static int unformed_metadata(uint8_t type)
     return 1;
 }
 
+/* K395: what members send on their connections: the daemon's own requests and the client requests it forwards (the
+ * unformed_metadata() set). A type missing here is logged, not refused; a run of the suites must print none. */
+static int member_request_type(uint8_t type)
+{
+    switch (type) {
+    case EFS_MSG_HEARTBEAT: case EFS_MSG_HELLO: case EFS_MSG_RAFT: case EFS_MSG_RAFT_MKFS:
+    case EFS_MSG_DATA_COMMIT: case EFS_MSG_GET_CHUNK: case EFS_MSG_REBUILD_PUT:
+    case EFS_MSG_PUT_ORPHAN_DELETE: case EFS_MSG_PUT_SEGMENT: case EFS_MSG_GET_SEGMENT:
+    case EFS_MSG_SEGMENT_AUDIT: case EFS_MSG_PACK_OBJECT_READ: case EFS_MSG_GC_INODE_BATCH:
+    case EFS_MSG_GC_FRAG_BATCH: case EFS_MSG_GC_SEGMENT_BATCH: case EFS_MSG_RECOVERY_SCAN:
+    case EFS_MSG_STORAGE_SESSION_FENCE:
+    case EFS_MSG_INODE_LOOKUP: case EFS_MSG_INODE_CREATE: case EFS_MSG_INODE_GETATTR:
+    case EFS_MSG_INODE_READDIR: case EFS_MSG_INODE_UNLINK: case EFS_MSG_INODE_SETATTR:
+    case EFS_MSG_INODE_LINK: case EFS_MSG_REPORT_CHUNKS: case EFS_MSG_INODE_GETCHUNKS:
+    case EFS_MSG_INODE_APPEND: case EFS_MSG_INODE_LOOKUP_PATH: case EFS_MSG_INODE_HOLD:
+    case EFS_MSG_INODE_FLOCK: case EFS_MSG_INODE_RENAME_AT: case EFS_MSG_XATTR:
+    case EFS_MSG_INODE_WRITER_VIEW: case EFS_MSG_LANE_WRITER_VIEW: case EFS_MSG_LANE_BOOTSTRAP:
+    case EFS_MSG_PUBLICATION: case EFS_MSG_PUBLICATION_STATUS: case EFS_MSG_PUBLICATION_RETIRE:
+    case EFS_MSG_QUERY_SNAPSHOT: case EFS_MSG_CREATE_RETAINED: case EFS_MSG_RETAINED_ABANDON:
+    case EFS_MSG_INODE_READLINK: case EFS_MSG_INODE_APPEND_HOLDERS:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+static void member_type_unlisted_log(int fd, uint8_t type)
+{
+    struct sockaddr_in pa;
+    socklen_t pl = sizeof(pa);
+    char addr[INET_ADDRSTRLEN] = "?";
+    if (getpeername(fd, (struct sockaddr *)&pa, &pl) == 0 && pa.sin_family == AF_INET)
+        inet_ntop(AF_INET, &pa.sin_addr, addr, sizeof(addr));
+    efs_telemetry_log(0, "member-pool: unlisted request type=%u from %s\n", type, addr);
+}
+
 /* K1/W145 part 4: after a stop request a handler finishes the request in
  * hand, then closes its connection instead of reading the next one. Pooled
  * RDMA clients kept one handler alive for minutes by retrying a group read
@@ -163,8 +199,12 @@ static int handler_stop_gate(void)
     return 1;
 }
 
+void (*server_member_declared_hook)(void);
+__thread int efs_tls_conn_member;
+
 void server_handle_conn(struct efs_conn *conn)
 {
+    int member_first = 0; /* K395: the first request of a member-allowance connection is in */
     int fd = conn->fd;
     struct efs_decl_gate decl = {0}; /* W133: one declaration per connection */
 #if EFS_FAULTS
@@ -228,6 +268,8 @@ void server_handle_conn(struct efs_conn *conn)
             uint32_t len = 0;
             if (efs_recv_all(fd, &len, sizeof(len)) != 0) {
                 /* Idle SO_RCVTIMEO must not kill a pooled client fd. */
+                if ((errno == EAGAIN || errno == EWOULDBLOCK) && efs_tls_conn_member && !member_first)
+                    break; /* K395: a member connection that never asks anything gives its place back */
                 if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
                     continue;
                 break;
@@ -297,10 +339,20 @@ void server_handle_conn(struct efs_conn *conn)
         }
         if (gate == EFS_GATE_ANSWERED) {
             /* The declaration was answered by the gate; nothing to dispatch. */
+            if (decl.server && !efs_tls_conn_member && server_member_declared_hook)
+                server_member_declared_hook();
+            if (efs_tls_conn_member && !member_first)
+                efs_set_recv_timeout(fd, EFS_HB_DOWN_MS);
             if (rdma_frame)
                 efs_rdma_message_release(conn->rc);
             free(to_free);
             continue;
+        }
+        if (efs_tls_conn_member && !member_first && type != EFS_MSG_RDMA_SETUP) {
+            member_first = 1;
+            efs_set_recv_timeout(fd, 0);
+            if (!member_request_type(type))
+                member_type_unlisted_log(fd, type);
         }
 #if EFS_FAULTS
         int fault_held = 0;
@@ -801,6 +853,19 @@ void server_handle_conn(struct efs_conn *conn)
             efs_conn_send_msg(conn,EFS_MSG_STORAGE_SESSION_FENCE_REPLY,&reply,sizeof(reply));
             break;
         }
+        case EFS_MSG_INODE_ROWS_READ: {
+            const struct efs_msg_inode_rows_read *q = payload;
+            struct efs_msg_inode_rows_read_reply *rep = calloc(1, sizeof(*rep));
+            if (!rep) { close_conn = 1; break; }
+            rep->rc = EFS_ERR_INVAL;
+            size_t head = offsetof(struct efs_msg_inode_rows_read, ino);
+            if (payload_len >= head && q->count <= EFS_INODE_ROWS_MAX &&
+                payload_len == head + q->count * sizeof(q->ino[0]))
+                server_raft_host_inode_rows_serve(q, rep);
+            efs_conn_send_msg(conn, EFS_MSG_INODE_ROWS_READ_REPLY, rep, sizeof(*rep));
+            free(rep);
+            break;
+        }
         case EFS_MSG_PACK_OBJECT_READ: {
             struct efs_msg_pack_object_read_reply *rep = calloc(1, sizeof(*rep));
             if (!rep) { close_conn = 1; break; }
@@ -1007,6 +1072,8 @@ void server_handle_conn(struct efs_conn *conn)
             if (reply.head.rc == EFS_OK)
                 reply.head.rc = server_put_sync_commit(g_server, &reply.head.roots);
             reply.head.boot_epoch = g_server->put_boot_epoch;
+            /* K490: read after the barrier; the client proves again what this member acknowledged when it moves. */
+            reply.head.reserved = (uint32_t)__atomic_load_n(&g_server->put_lost_finds, __ATOMIC_ACQUIRE);
             /* K110: what an earlier incarnation's last barrier covered. */
             if (reply.head.rc == EFS_OK)
                 reply.head.history = server_put_sync_history(reply.hist);

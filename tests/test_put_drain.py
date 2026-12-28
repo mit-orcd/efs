@@ -24,6 +24,7 @@ Three storage members are modelled as in tests/test_put_orphan.c.
    delayed DRAIN applied after the new leader finished (a no-op).
 """
 from sanitize_env import libefs  # K416: the libefs.a this harness links
+from sanitize_env import cflags  # a sanitized libefs.a needs the flags here too
 from pathlib import Path
 import os, shlex, subprocess, sys, tempfile
 import csrc
@@ -637,7 +638,7 @@ with tempfile.TemporaryDirectory(prefix='efs-put-drain-') as d:
     p = Path(d) / 'test.c'
     p.write_text(code)
     exe = p.with_suffix('')
-    subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-include', str(root/'tests/k171_wait_stubs.h'), '-Wall', '-Wextra', '-Werror',
+    subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + cflags() + ['-std=gnu11', '-include', str(root/'tests/k171_wait_stubs.h'), '-Wall', '-Wextra', '-Werror',
                    '-I' + str(root / 'include'), str(p), libefs(), '-pthread', '-lm', '-ldl', '-libverbs', '-o', str(exe)], check=True)
     kv = Path(d) / 'kv'
     kv.mkdir()
