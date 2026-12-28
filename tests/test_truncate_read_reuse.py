@@ -52,6 +52,7 @@ static int host_resize_resolve(void *u,const struct efs_txid *t,const struct efs
 static int host_resize_resolve_at(void *u,const struct efs_txid *t,const struct efs_txn_parts *pp,uint32_t c,int d){(void)u;(void)t;(void)pp;(void)c;(void)d;return EFS_OK;}
 uint32_t efs_txn_coordinator(const struct efs_txid *t,const struct efs_txn_parts *pp){(void)t;(void)pp;return 0;}
 int efs_meta_capture_lane_pins(struct efs_kv *kv,efs_ino_t ino,efs_txn_coord_fn co,void *ctx,struct efs_meta_pin_plan *out){(void)kv;(void)ino;(void)co;(void)ctx;memset(out,0,sizeof(*out));return EFS_OK;}
+int efs_meta_apply_truncate_receipt(struct efs_kv *kv,efs_ino_t ino,const struct efs_opid_req *q,struct efs_opid_reply *rep){(void)kv;(void)ino;(void)q;(void)rep;return 0;} /* no receipt */
 int efs_meta_pin_row(const struct efs_meta_pin_cmp *c,struct efs_meta_row *out){(void)c;(void)out;return EFS_OK;}
 int efs_meta_pin_guard_pack(const struct efs_meta_pin_guard *g,uint8_t *out,uint32_t cap,uint32_t *len){(void)g;assert(cap>=33);memset(out,0,33);*len=33;return EFS_OK;} /* the guard of a truncate without pins is 33 bytes (test_k121_guard asserts it), so the entry is 94 + 33 */
 #define APPLY_LOG(...) do {} while (0)

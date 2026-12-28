@@ -176,6 +176,8 @@ static int efs_client_rpc_getattr_permissions(efs_export_id_t e, efs_ino_t i, st
 static void vic_mut(efs_ino_t i) { (void)i; }
 static void vic_note(const struct efs_inode *i) { (void)i; }
 static __thread int rpc_tl_busy_to_caller;
+struct rpc_busy_skip { efs_node_id_t nid; uint64_t refused; };
+static __thread struct { unsigned run; efs_node_id_t nid; struct rpc_busy_skip gone; } rpc_busy_call; /* K395 */
 static int rpc_writer_retry_pause(unsigned attempt) { (void)attempt; return EFS_OK; }
 static int opid_begin(struct efs_opid_req *q) { memset(q, 0, sizeof(*q)); q->id.seq = 7; return 0; }
 static void opid_refresh_ack(struct efs_opid_req *q) { (void)q; }
