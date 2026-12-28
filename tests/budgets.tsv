@@ -1404,4 +1404,4 @@ K531_OTHER=1 K531_SAMEFILE=1 python3 tests/test_k531_superseded_puts.py	60	1	tes
 K531_OTHER=1 K531_SPANPASS=1 python3 tests/test_k531_superseded_puts.py	60	1	test-long: its stream is 4,096 tickets and the build cannot set that; about 12 s on the Mac	test-long	client/write,client/put_ticket_owner	K531 unit: the places of a stream under a rewriter: the one pass goes to the head chunk, a flush keeps its places
 ./tests/test_k549_pair_merge	5	1	fcstor012, one at a time: 0.04 s; 5 s is the floor	test-slow	kv	K549: two level 1 segments over one key range are named and never merged	store-scratch
 python3 tests/test_k549_attach_halt.py	5	2	fcstor012, in a serial list: 2 s; 5 s is the floor	test-slow	server/raft-host	K549: a member whose store holds an overlapping level 1 pair halts both groups at the start	store-scratch
-python3 tests/test_k545_attach_fail_reader.py	30	1	fast suite, 30 s ceiling	test	server/raft-host	A runtime attach whose check fails shows no reader a core that goes away	
+python3 tests/test_k545_attach_fail_reader.py	30	1	fast suite, 30 s ceiling	test	server/raft-host	A runtime attach whose check fails shows no reader a core that goes away
