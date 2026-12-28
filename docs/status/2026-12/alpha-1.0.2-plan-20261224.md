@@ -7,6 +7,10 @@ record once the user has typed it in that session; until then the rows below kee
 
 Written by fable from the rows and from the tech lead's lane message of the same day. Nothing here is built yet.
 
+**Dec 28 ([D227](../decisions.md)):** five items that had not started move to 1.0.3: [K567](../k/K567.md), [K550](../k/K550.md),
+[K547](../k/K547.md)'s rule for grant 0 (the refusal of a sessionless `ACTIVATE_LANE` stays), [K593](../k/K593.md)'s c1 and c5,
+and two small parts of [K584](../k/K584.md). The text below is as written on Dec 24.
+
 ## Rules for this work
 
 - 1.0.1 stays frozen and its gate has the hosts first. Investigation runs on the Mac until the gate leaves a host.

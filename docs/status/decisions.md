@@ -29,6 +29,21 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D227 (Dec 28, 2026): what of 1.0.2 has not started moves to 1.0.3
+
+The user, typed in the "fable questions" session: "i want items of 1.0.2 that have not started yet, be moved to 1.0.3", and to
+the list that followed: "do as Proposed for 1.0.3 (no repair code yet)". The five:
+
+- [K567](k/K567.md) (changes the release named in D218, not its rest);
+- [K550](k/K550.md) (changes D211);
+- [K547](k/K547.md)'s rule for grant 0 (changes D211); what stays in 1.0.2 of K547 is only the refusal of a sessionless
+  `ACTIVATE_LANE`;
+- [K593](k/K593.md)'s parts c1 and c5;
+- [K584](k/K584.md)'s two small parts: errno and offset in the message of a read error at the Raft log's open, and a failed
+  `fstat()` there taken for a new log.
+
+Not decided: the release of [K506](k/K506.md), [K527](k/K527.md), and the place of 1.0.3 beside 1.1.
+
 ## D225 (Dec 28, 2026): the K386 limit of D159 also stands for 1.0.1
 
 The user was asked whether the limit of Dec 18 (D159: a slow tail of many writers on one range, "no call fails") stands for 1.0.1, although a
