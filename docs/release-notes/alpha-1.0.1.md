@@ -267,6 +267,12 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
   `EIO` after about 31 s, or take that long, on both mounts tested, one of them on the up-to-date server. In the test, with
   files of 8 MiB, 5 of 8 `stat()` calls failed and 3 answered after 17 to 30 s. Creating files worked there. These calls change
   nothing, so no data is lost (by reading). *Do:* call it again once the servers have caught up (not tested).
+- **Two servers stopped in a cluster of four or more** (K585, mount test on one host, over TCP and RDMA; 1.0 has it too, by
+  reading). *When:* two servers stop at about the same time, and both are among the three chosen for a new part of a file.
+  *You see:* `write()` can return -1 with `EIO` after about 0.8 s, although enough servers are up to store the data. In the test,
+  one `write()` of 64 KiB failed in 15 of 56 runs with five servers and in 16 of 16 with four. A `write()` of 128 KiB and the
+  `fsync()` after it returned 0 in all 28 runs. *Do:* write the same data again. In the test the second `write()` succeeded at
+  once all 24 times it was tried, and the data read back was right.
 - **A server with a full or failed metadata drive is sent the metadata again and again** ([K576](../status/2026-12/k576-image-resend-20261226.md), by reading, not run on 1.0.1).
   *When:* a server's metadata drive is full, fails or is damaged while the server takes a full copy of the metadata from another
   one. *You see:* no call fails for this; the copy is sent again without pause, which uses network and processor on both servers.
