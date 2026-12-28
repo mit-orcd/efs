@@ -128,7 +128,7 @@ int main(void)
     int bad = 0;
     unsigned sizes[] = {1000, 10000, 100000};
     for (unsigned k = 0; k < 3; k++) {
-        unsigned n = sizes[k], pages = (n + 255) / 256;
+        unsigned n = sizes[k], pages = (n + EFS_READDIR_MAX - 1) / EFS_READDIR_MAX;
         fill(n); opened(); drain(0); once(n);
         assert(emitted == n && dots == 2);
         printf("%u names: %llu list steps, %u requests before the first entry, %u requests in all, %d replies\n",
@@ -158,7 +158,7 @@ int main(void)
     assert(step(0) > 0); closed();
     opened(); fail_at = 3; fail_rc = EFS_ERR_IO;
     off_t off = 0; int rc; while ((rc = step(off)) > 0) off = last_off;
-    assert(rc == -EIO && emitted == 512);
+    assert(rc == -EIO && emitted == 2 * EFS_READDIR_MAX);
     drain(off); once(1000); assert(emitted == 1000); closed();
 
     /* A name returned again by a later page (directory split) is returned once. */

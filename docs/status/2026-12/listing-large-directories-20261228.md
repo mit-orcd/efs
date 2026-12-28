@@ -67,16 +67,18 @@ Linux file system does the same.
 **K522 (`rewinddir()`)** is not part of 1.0.2 (user, Dec 28). The repair on top of (b) is kept on
 `claude/k522-rewind`.
 
-**Who touches a handle.** The kernel takes the open file's position lock around `getdents64()` on a directory
-(`fdget_pos()`, `f_pos_lock`), also for threads that share the descriptor. The mounted run checks it with two
-threads on one descriptor.
+**Who touches a handle.** Upstream Linux `fuse_readdir()` (`fs/fuse/readdir.c`) holds the open file's
+`ff->readdir.lock` around the whole READDIR (the host's kernel source was not read), and `getdents64()` also takes
+the file position lock. So two threads that share a descriptor do not reach one handle at once.
 
 ## Results
 
-Source `4fab74ef19` (src/ as in the hand-over); base `83e7c58bc2`, the same tree with the three client files
-reverted. fcstor004, a shared host with other sessions' runs on it (load 2 to 66), private three-member loopback
+Mounted cells and Linux sanitizer entries ran at `4fab74ef19` on `claude/102-trial-with-new`; the base is
+`83e7c58bc2`, the same tree with the three client files reverted. The commits were then moved to
+`claude/102d-k602` (on `claude/102-decided`), where only the Mac tests ran. fcstor004, a shared host with other sessions' runs on it (load 2 to 66), private three-member loopback
 cluster with fault-hook daemons (`tests/faults/efsd`), stores on `/data1/01`, two mounts, buffered I/O, empty files.
-One run per cell: the times show size, not precision.
+One run per cell: the times show size, not precision. The mounts were under the run directory on `/data1/01`, not
+under `/tmp/efs/mounts/<run>` as `AGENTS.md` asks.
 
 Counts of the unit test (`tests/test_readdir_large.py`, fake server, 4 KiB replies):
 
@@ -86,7 +88,8 @@ Counts of the unit test (`tests/test_readdir_large.py`, fake server, 4 KiB repli
 | 10,000 | 404,291 -> 10,080 | 40 -> 1 | 40 |
 | 100,000 | 39,186,708 -> 100,783 | 391 -> 1 | 391 |
 
-Mounted, 100,000 names (directory layout changing: the listing reads source 0 and the lanes up to 64):
+Mounted, 100,000 names. The directory was being split: one TCP listing received 100,005 names for 100,000, and the
+client dropped the five repeats.
 
 | | base, TCP | head, TCP | head, RDMA |
 |---|---|---|---|
@@ -103,8 +106,9 @@ pages with the name the next page continues after removed 77 times (19,987 names
 changes between pages; the member that served the last page stopped, later pages from another; two members stopped
 in the middle, `readdir()` failed with `EBUSY` after 22 s (the request's existing retry limit, not a new one) and
 the same descriptor then returned the rest exactly once; two threads on one descriptor; `rm -r`; POSIX suite
-`--filter dir` 71 of 71 and `--filter readdir` 4 of 4. A member resumed after missing 3,000 creates did not end a
-listing early: on TCP it refused the request (status 7), on RDMA it served all 3,000. In the RDMA run every
+`--filter dir` 71 of 71 and `--filter readdir` 4 of 4. A member resumed after missing 3,000 creates, asked
+directly, did not end a listing early: on TCP it refused (`EFS_INODE_RPC_NOT_PRIMARY`), on RDMA it served all
+3,000. Through the mount this is NOTRUN: all 12 pages of that directory came from member 2. In the RDMA run every
 connection of both mounts and all three members used RDMA, no TCP after setup.
 
 Linux (fcstor004): `asan-check` entries `opendir_authority_errno`, `readdir_large`, and `tsan-check` entry
@@ -113,14 +117,21 @@ Linux (fcstor004): `asan-check` entries `opendir_authority_errno`, `readdir_larg
 Mounted on the same tree, TCP, all rc 0: `test_ao_readdir_live`, `test_k48_readdir`, `test_k171_exit_overwrite`,
 `test_k226_lock_release_mounted`.
 
-Not run: a sanitizer build of `efs-fuse` on a mount; the whole `make test` / `test-long` / `test-slow` lists.
+Not run: a sanitizer build of `efs-fuse` on a mount (so no TSan run of the two threads on one descriptor); the whole `make test` / `test-long` / `test-slow` lists.
+
+## Memory
+
+An entry is `struct readdir_ent`, 400 bytes on x86_64 (256 of name, 144 of `struct stat`). A listing read to the
+end holds all entries until the handle closes, before and after: about 40 MB for 100,000 names, in an array grown
+by doubling (52 MB reserved). Partly read handles now hold only what was read (table above). The set of names
+seen is now held until the listing is done, not only during the first call.
 
 ## Reproduce
 
 On a mount host with the pinned libfuse, in a built tree (`make all tests/faults/efsd`):
 
 ```
-EFS_STORE_ROOT=<run dir on a data slot> TMPDIR=<local> \
+EFS_STORE_ROOT=<run dir on a data slot> EFS_MOUNT_ROOT=/tmp/efs/mounts TMPDIR=<local> \
   python3 scripts/evidence/k602/listing_live.py --work <new dir under the run dir>
 EFS_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_2 ... --bind <the card's address>
 ... --base          # an unrepaired build: counts and times only
