@@ -29,6 +29,22 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D232 (Dec 28, 2026): fourteen errors are not repaired in 1.0.2
+
+The user, typed in the tech lead's session, asked "Should 1.0.2 fix these 14 errors too (the 13 from before, plus K522)?",
+answered "No, later". The fourteen: [K522](k/K522.md), [K535](k/K535.md), [K536](k/K536.md), [K541](k/K541.md),
+[K578](k/K578.md), [K579](k/K579.md), [K580](k/K580.md), [K583](k/K583.md), [K585](k/K585.md), [K587](k/K587.md),
+[K588](k/K588.md), [K589](k/K589.md), [K590](k/K590.md) and [K591](k/K591.md). Which later release is not decided. The repairs
+exist on branches and are kept; each row names its branch. This answers questions A and B1 of the bucket page
+(`claude/bucket-k578-k591`); K506 (B2), K527 (B3), K129 and C stay open.
+
+## D231 (Dec 28, 2026): the metadata database isolation work is handed to Astra
+
+The user, typed in fable's session and relayed by fable: "i want to handover the matadata database isolation work to astra.
+stop the ongoing work and produce a handover summary with instructons for astra to continue". It changes
+[D197](#d197-dec-23-2026-astra-does-discovery-and-measurement-for-future-features-no-verify-work) for this track only.
+Landing 2 (D184 P2 and P3) still lands with landing 3; [K601](k/K601.md) and the 1.0.2 store repairs are not handed over.
+
 ## D230 (Dec 28, 2026): K601's repair goes into 1.0.3
 
 The user, typed in the tech lead's session: "Yes, put the K601 repair into 1.0.3". So [K601](k/K601.md) is 1.0.3 work, the

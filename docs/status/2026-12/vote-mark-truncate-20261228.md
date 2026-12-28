@@ -1,6 +1,6 @@
 # A cut log leaves the leader's synced mark high: commit with one synced copy (red, no repair)
 
-Row: [K601](../k/K601.md). Taken unchanged below this line from `claude/vote-mark-truncate` `b0a4b6d3e9` (by local_de4255d0); the
+Row: [K601](../k/K601.md). Taken unchanged below this line from `claude/vote-mark-truncate` `a001c7e691` (by local_de4255d0); the
 red unit it names is on that branch.
 
 `efs_raft.durable_idx` is what this member has synced as leader; its own vote does not count above it
@@ -80,8 +80,23 @@ is with no disk store (tests). No second red.
 **A snapshot install needs nothing.** `disk_save_snap` keeps the entries above the image when the log reaches it, and
 empties the log only when it ends below the image, so no entry at or below the mark is replaced without a truncation.
 
-## Seen beside it (by reading, no red)
+## A follower's answer without a sync of its own: no confirmed change rests on it (by reading, no red)
 
-A follower answers for entries it skips as duplicates, and for an empty `AppendEntries`, without a sync of its own.
-For a member that appended them itself as leader and has not yet synced, that answer counts an unsynced copy. Its own
-hold syncs shortly after, well inside an election timeout.
+A follower does answer an empty `AppendEntries`, and a lone duplicate entry (one entry, not batched), without syncing.
+Lines: 1.0.1 `156e831bb7` / trial `4a2c0353e8`, `src/raft/raft.c` unless named.
+
+- **Not while its first sync runs.** Only the pump thread takes appends (`drain_inbox`), and it is inside the sync;
+  the second copy waits in the inbox. `efs_raft_recv` and `recv_batch` return `EFS_ERR_BUSY` under `recv_persisting`
+  (2771, 3005 / 2864, 3099), and the control path that runs on other threads refuses replication replies then (3750 /
+  3883). In a receive batch the replies are held until the batch's sync, and an empty request ends the batch first
+  (2831 / 2924).
+- **Not after a failed sync.** A batch fences the group (2970 / 3063), a single append fences on the store call's
+  error, and a fenced group takes nothing more (2776 / 2869). A restarted process writes the replayed log again and
+  syncs it before it counts as durable (K584, `raft_log.c`, `finish_replay`; in both refs).
+- **What is left is not counted.** Unsynced entries in a follower's log can only be ones it appended itself as leader.
+  A new leader commits only an entry of its own term (1358 / 1421), and this member holds such an entry only through an
+  append from that leader, which syncs the whole log before the answer (341, 331 / 348, 338;
+  `raft_log_defer_end`). So an answer over older entries alone cannot complete a commit, and the answer that can is
+  behind a sync that covers them.
+
+The earlier note here said such an answer "counts an unsynced copy". It is sent, but it cannot commit anything.

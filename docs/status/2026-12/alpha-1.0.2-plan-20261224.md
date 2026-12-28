@@ -19,6 +19,9 @@ RDMA write.
 [K602](../k/K602.md), [K265](../k/K265.md) and [K603](../k/K603.md). K401's part A and K265's demand fix are already in local
 devel with landing 1.
 
+**Dec 28 ([D232](../decisions.md)):** fourteen errors, K522, K535, K536, K541, K578 to K580, K583, K585 and K587 to K591, are
+not repaired in 1.0.2. Where the text below counts K541 in, it no longer does; their repairs are kept on branches.
+
 ## Rules for this work
 
 - 1.0.1 stays frozen and its gate has the hosts first. Investigation runs on the Mac until the gate leaves a host.
