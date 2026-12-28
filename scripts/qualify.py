@@ -877,7 +877,7 @@ class Qualify:
         names = [g.name for g in gates]
         chosen = self.args.gates or [
             name for name in names
-            if name != 'k31-rdma-mount' or self.cluster.get('transport') == 'rdma'
+            if name not in RDMA_ONLY or self.cluster.get('transport') == 'rdma'
         ]
         for name in chosen + self.args.skip:
             if name not in names:
@@ -1360,14 +1360,21 @@ def live_transport(q):
     return 'rdma', q.cluster.get('rdma_dev')
 
 
-def live_gate(build, rdma=False):
+# The steps below that repeat a TCP-only live step over RDMA; skipped unless the cluster's transport is rdma.
+RDMA_ONLY = ('k31-rdma-mount', 'k13-tickets-rdma', 'fragment-integrity-rdma', 'd5-expiry-rdma')
+
+
+def live_gate(build, rdma=False, only=False):
     """A harness that starts its own private cluster on the private host.
     rdma=True: the harness takes the cluster's transport (cluster.rdma_dev names
-    the HCA); other harnesses stay TCP and are labelled so."""
+    the HCA); other harnesses stay TCP and are labelled so.
+    only=True: skipped unless the cluster's transport is rdma."""
     def gate(q, g):
         src = q.source(q.private['host'])
         work = live_dir(q, g)
         transport, dev = live_transport(q) if rdma else ('tcp', None)
+        if only and transport != 'rdma':
+            return NOTRUN, 'needs cluster.transport rdma; the step without -rdma is the TCP run'
         env = ''
         if transport == 'rdma':
             if not dev:
@@ -1421,14 +1428,14 @@ def b_k14(q, src, work, port, transport):
 
 
 def b_k13(q, src, work, port, transport):
-    return [('k13', f'python3 tests/live/k13_ticket_cluster.py --source {shlex.quote(src)} '
+    return [('k13', f'EFS_TRANSPORT={transport} python3 tests/live/k13_ticket_cluster.py --source {shlex.quote(src)} '
              f'--work {shlex.quote(work)}/run --port {port + 10}', False)], \
         dict(ports=f'{port + 10}-{port + 12}', stream_mib=256)
 
 
 def b_fragment(q, src, work, port, transport):
     return [('fragment-integrity', f'mkdir -p {shlex.quote(work)}/tmp && TMPDIR={shlex.quote(work)}/tmp '
-             f'python3 tests/live/fragment_integrity.py', False)], dict(configs='O_DIRECT x 1/2 roots')
+             f'EFS_TRANSPORT={transport} python3 tests/live/fragment_integrity.py', False)], dict(configs='O_DIRECT x 1/2 roots')
 
 
 def b_gc(q, src, work, port, transport):
@@ -1472,11 +1479,11 @@ def b_d5(q, src, work, port, transport):
     if not 1024 < d5_port <= 65532:
         raise ValueError('no valid D5 range clear of parent endpoints')
     w, m = shlex.quote(work), shlex.quote(str(mount_path(work)))
-    return [('d5-expiry', f'mkdir -p {w}/r1 {w}/r2 {m}/mnt {m}/peer && python3 tests/posix/posix_expiry.py '
+    return [('d5-expiry', f'mkdir -p {w}/r1 {w}/r2 {m}/mnt {m}/peer && EFS_TRANSPORT={transport} python3 tests/posix/posix_expiry.py '
              f'{m}/mnt --suite expiry --root {w}/r1 --root {w}/r2 --peer-mount {m}/peer '
              f'--port {d5_port} --jobs {q.fixture["posix_jobs"]} --timeout-s {q.fixture["posix_timeout_s"]}',
              False)], \
-        dict(ports=f'{d5_port}-{d5_port + 3}', members=4, transport='tcp',
+        dict(ports=f'{d5_port}-{d5_port + 3}', members=4,
              posix_timeout_s=q.fixture['posix_timeout_s'],
              policy='cluster expiry policy off by default, then on/off/on at runtime (D43)')
 
@@ -2892,13 +2899,19 @@ def gates(plugins):
              doc='scripts/evidence/k14/k14_atomic_cluster.sh, private cluster'),
         Gate('k13-tickets', live_gate(b_k13), 'C4 (K13)', 'POSIX and concurrent I/O', deadline_s=3600,
              doc='tests/live/k13_ticket_cluster.py, private cluster'),
+        Gate('k13-tickets-rdma', live_gate(b_k13, rdma=True, only=True), 'C4 (K13)', 'POSIX and concurrent I/O', deadline_s=3600,
+             doc='tests/live/k13_ticket_cluster.py, private cluster'),
         Gate('fragment-integrity', live_gate(b_fragment), 'B2', 'Placement/capacity and decode',
+             deadline_s=3600, doc='tests/live/fragment_integrity.py, private clusters'),
+        Gate('fragment-integrity-rdma', live_gate(b_fragment, rdma=True, only=True), 'B2', 'Placement/capacity and decode',
              deadline_s=3600, doc='tests/live/fragment_integrity.py, private clusters'),
         Gate('gc-reclamation', live_gate(b_gc, rdma=True), 'D2', 'Packing/shared-fragment GC', deadline_s=7200,
              doc='tests/live/gc_reclamation.py, private four-node cluster'),
         Gate('ao-readdir', live_gate(b_ao, rdma=True), 'C4 (K74)', 'POSIX and concurrent I/O', deadline_s=3600,
              doc='scripts/evidence/ao/qualify_ao_readdir.py, private four-node cluster'),
         Gate('d5-expiry', live_gate(b_d5), 'D5', 'Packing/shared-fragment GC', deadline_s=3600,
+             doc='tests/posix/posix_expiry.py (cluster expiry policy, lifecycle, POSIX core), private four-node cluster'),
+        Gate('d5-expiry-rdma', live_gate(b_d5, rdma=True, only=True), 'D5', 'Packing/shared-fragment GC', deadline_s=3600,
              doc='tests/posix/posix_expiry.py (cluster expiry policy, lifecycle, POSIX core), private four-node cluster'),
         Gate('e1-manifest', g_e1, 'E1, E2', 'Full payloads + orderly restart', partial_needs=('restart',),
              deadline_s=3600, doc='acknowledged-file manifest verified after orderly stop/start'),
@@ -3124,7 +3137,7 @@ def write_summary(q, run, results, sums):
             L.append(f'- {r["gate"]} NOTRUN: {r["reason"]}')
     if len(hosts) < len(c.get('nodes', [])) or c.get('owned'):
         L.append('- Daemons share hosts: not distinct failure domains (A4).')
-    L.append('- The live harnesses run on private single-host loopback clusters (TCP, or RDMA when the cluster description sets transport rdma and rdma_dev; k13, fragment-integrity and d5-expiry are TCP only); not distinct failure domains.')
+    L.append('- The live harnesses run on private single-host loopback clusters (TCP, or RDMA when the cluster description sets transport rdma and rdma_dev; k13, fragment-integrity and d5-expiry run over TCP, and again as -rdma steps); not distinct failure domains.')
     L.append('- TODO: other limitations.\n')
     L.append('## Raw evidence\n')
     L.append(f'- `{run["driver_host"]}:{out}` — {sums["files"]} files listed in `SHA256SUMS` '

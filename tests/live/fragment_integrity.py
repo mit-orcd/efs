@@ -27,6 +27,7 @@ import time
 source = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(source/'tests/live'))
 import ticket_put
+from k33_daemons import run_transport, transport_lines  # noqa: E402
 class Get(c.Structure):
     _fields_ = [('eid', c.c_uint32), ('ino', c.c_uint64), ('ci', c.c_uint32),
                 ('fi', c.c_uint32), ('gen', c.c_uint64)]
@@ -82,7 +83,7 @@ def main():
             with fixture_work() as work:
                 cluster=ticket_put.Cluster(source,work,extra=['--quota','16M'],
                                            storage=lambda i:[Path(work)/f'n{i+1}'/f'root{index}' for index in range(roots)],
-                                           env=os.environ)
+                                           env=os.environ, transport=run_transport(os.environ))
                 try:
                     cluster.form()
                     helper=ticket_put.build_helper(source,Path(work)/'client-put-ticket')
@@ -199,6 +200,9 @@ def main():
                     path.write_bytes(original);good()
                 finally:
                     cluster.close()
+                if cluster.env['EFS_TRANSPORT'] == 'rdma':  # before the logs go with the directory
+                    bad_lines = transport_lines([Path(work)/f'n{i+1}.log' for i in range(3)], True)
+                    assert not bad_lines, bad_lines
     print('Fragment corruption: O_DIRECT, one/two roots PASS',flush=True)
 
 if __name__ == '__main__':

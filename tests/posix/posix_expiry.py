@@ -104,8 +104,9 @@ def command(argv):
         parser.error('--jobs and --timeout-s must be positive')
     if args.mount.resolve() == args.peer_mount.resolve():
         parser.error('primary and peer mount paths must differ')
+    transport = 'rdma' if os.environ.get('EFS_TRANSPORT') == 'rdma' else 'tcp'
     cmd = [sys.executable, str(SOURCE / 'tests/live/gc_reclamation.py'),
-           '--expiry', '--transport', 'tcp',
+           '--expiry', '--transport', transport,
            '--expiry-only', '--disable-efs-commands', '--mount', str(args.mount.resolve()),
            '--peer-mount', str(args.peer_mount.resolve()), '--port', str(args.port)]
     if not args.no_posix:
@@ -124,7 +125,7 @@ def command(argv):
     # D42/D43: no environment switch for .efs or expiry (efsd refuses them).
     env = {k: v for k, v in os.environ.items()
            if k not in ('EFS_COMMANDS', 'EFS_COMMANDS_SERVER', 'EFS_EXPIRY')}
-    env['EFS_TRANSPORT'] = 'tcp'
+    env['EFS_TRANSPORT'] = transport
     return cmd, env, private
 
 

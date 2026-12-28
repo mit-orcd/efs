@@ -63,7 +63,7 @@
   },
   "once": {
    "tcp": "loopback-3 (live harnesses: private single-host TCP clusters) and make test-all on the candidate",
-   "rdma": "loopback-3 with transport rdma and rdma_dev: append-failover, k14-torn-read, gc-reclamation, ao-readdir (private single-host clusters, TCP carries RDMA setup); k13, fragment-integrity, d5-expiry are TCP only (D60 Q3, H4 not built)"
+   "rdma": "loopback-3 with transport rdma and rdma_dev: append-failover, k14-torn-read, gc-reclamation, ao-readdir (private single-host clusters, TCP carries RDMA setup); k13, fragment-integrity and d5-expiry run over TCP, and again as -rdma steps"
   }
  },
  "fixture": {
@@ -115,7 +115,7 @@
    },
    "purpose": "driver dry run and the topology-independent live harnesses, once per candidate (D60 Q2: each live harness runs once at its own fixed size, never also at 6 and 9)",
    "host": "any host: pass --work DIR for stores, mounts and logs; the default ports can be moved with --port-base/--private-port-base; RDMA: add --rdma-dev HCA on a host that has one (a topology is a property set, never a host)",
-   "rdma_gates": ["k31-rdma-mount"],
+   "rdma_gates": ["k31-rdma-mount", "k13-tickets-rdma", "fragment-integrity-rdma", "d5-expiry-rdma"],
    "gates": [
     "identity",
     "topology",
@@ -169,7 +169,7 @@
     "clients": "1 host, 2 mounts",
     "fixture_overrides": "e4 2000 small + 2 x 32 MiB per member, soak 0.25 h rehearsal, posix_timeout_s 150"
    },
-   "rdma": "add --rdma-dev HCA: daemons, mounts and the live harnesses then run over RDMA (k13, fragment-integrity, d5-expiry stay TCP)",
+   "rdma": "add --rdma-dev HCA: daemons, mounts and the live harnesses then run over RDMA (k13, fragment-integrity and d5-expiry run over TCP, and again as -rdma steps)",
    "shape": {
     "members": 3,
     "hosts": 1,
@@ -187,6 +187,7 @@
    },
    "purpose": "D43 dry run: the d5-expiry gate (its own private four-node expiry fixture) beside a four-member driver cluster",
    "host": "any host: pass --work DIR for stores, mounts and logs; the default ports can be moved with --port-base/--private-port-base; RDMA: add --rdma-dev HCA on a host that has one (a topology is a property set, never a host)",
+   "rdma_gates": ["d5-expiry-rdma"],
    "gates": [
     "identity",
     "topology",
@@ -209,7 +210,7 @@
     "clients": "1 host, 2 mounts",
     "fixture_overrides": "posix_timeout_s 150 (d5-expiry fixture)"
    },
-   "rdma": "add --rdma-dev HCA: daemons, mounts and the live harnesses then run over RDMA (k13, fragment-integrity, d5-expiry stay TCP)",
+   "rdma": "add --rdma-dev HCA: daemons, mounts and the live harnesses then run over RDMA (k13, fragment-integrity and d5-expiry run over TCP, and again as -rdma steps)",
    "shape": {
     "members": 4,
     "hosts": 1,
@@ -232,6 +233,7 @@
    },
    "purpose": "Stage 2 five-member end-to-end rehearsal; one host, two FUSE clients, member-scaled fixtures",
    "host": "any host: pass --work DIR for stores, mounts and logs; the default ports can be moved with --port-base/--private-port-base; RDMA: add --rdma-dev HCA on a host that has one (a topology is a property set, never a host)",
+   "rdma_gates": ["k13-tickets-rdma", "fragment-integrity-rdma", "d5-expiry-rdma"],
    "gates": [
     "identity",
     "topology",
@@ -286,7 +288,7 @@
     "clients": "1 host, 2 mounts",
     "fixture_overrides": "as loopback-3"
    },
-   "rdma": "add --rdma-dev HCA: daemons, mounts and the live harnesses then run over RDMA (k13, fragment-integrity, d5-expiry stay TCP)",
+   "rdma": "add --rdma-dev HCA: daemons, mounts and the live harnesses then run over RDMA (k13, fragment-integrity and d5-expiry run over TCP, and again as -rdma steps)",
    "shape": {
     "members": 5,
     "hosts": 1,
@@ -309,7 +311,7 @@
    },
    "purpose": "6-member (D48) gate cell on one host: the size-dependent gates only. The live harnesses and the soak start their own private clusters and do not depend on the member count: they run once, in loopback-3",
    "host": "any host: pass --work DIR for stores, mounts and logs; the default ports can be moved with --port-base/--private-port-base; RDMA: add --rdma-dev HCA on a host that has one (a topology is a property set, never a host)",
-   "rdma_gates": ["k31-rdma-mount"],
+   "rdma_gates": ["k31-rdma-mount", "k13-tickets-rdma", "fragment-integrity-rdma", "d5-expiry-rdma"],
    "gates": [
     "identity",
     "topology",
@@ -363,7 +365,7 @@
     "clients": "1 host, 2 mounts",
     "fixture_overrides": "e4 2000 small + 2 x 32 MiB per member, soak 0.25 h rehearsal, posix_timeout_s 150"
    },
-   "rdma": "add --rdma-dev HCA: daemons, mounts and the live harnesses then run over RDMA (k13, fragment-integrity, d5-expiry stay TCP)",
+   "rdma": "add --rdma-dev HCA: daemons, mounts and the live harnesses then run over RDMA (k13, fragment-integrity and d5-expiry run over TCP, and again as -rdma steps)",
    "skip": [
     "append-failover",
     "k14-torn-read",
@@ -396,7 +398,7 @@
    },
    "purpose": "9-member (D48) gate cell on one host: the size-dependent gates only. The live harnesses and the soak start their own private clusters and do not depend on the member count: they run once, in loopback-3",
    "host": "any host: pass --work DIR for stores, mounts and logs; the default ports can be moved with --port-base/--private-port-base; RDMA: add --rdma-dev HCA on a host that has one (a topology is a property set, never a host)",
-   "rdma_gates": ["k31-rdma-mount"],
+   "rdma_gates": ["k31-rdma-mount", "k13-tickets-rdma", "fragment-integrity-rdma", "d5-expiry-rdma"],
    "gates": [
     "identity",
     "topology",
@@ -450,7 +452,7 @@
     "clients": "1 host, 2 mounts",
     "fixture_overrides": "e4 2000 small + 2 x 32 MiB per member, soak 0.25 h rehearsal, posix_timeout_s 150"
    },
-   "rdma": "add --rdma-dev HCA: daemons, mounts and the live harnesses then run over RDMA (k13, fragment-integrity, d5-expiry stay TCP)",
+   "rdma": "add --rdma-dev HCA: daemons, mounts and the live harnesses then run over RDMA (k13, fragment-integrity and d5-expiry run over TCP, and again as -rdma steps)",
    "skip": [
     "append-failover",
     "k14-torn-read",
@@ -807,7 +809,7 @@
    "prerequisites": [
     "an EFS_FAULTS build for K14 phases beyond 1 2 3 7 8 9 and lost-reply mode"
    ],
-   "note": "append-failover, k14-torn-read, gc-reclamation and ao-readdir run over RDMA when the cluster sets transport rdma and rdma_dev; k13, fragment-integrity and d5-expiry run on TCP loopback"
+   "note": "append-failover, k14-torn-read, gc-reclamation and ao-readdir run over RDMA when the cluster sets transport rdma and rdma_dev; k13, fragment-integrity and d5-expiry run on TCP loopback, and again over RDMA as -rdma steps"
   },
   "C5": {
    "checks": [

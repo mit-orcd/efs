@@ -104,7 +104,7 @@ def free_base(count):
 class Cluster:
     """`members` efsd on 127.0.0.1:base.., stores under EFS_STORE_ROOT (linked as work/n<i>), formed with raft-mkfs.
     storage(i) -> list of storage roots for member i; extra -> efsd flags."""
-    def __init__(self, source, work, members=3, base=None, extra=(), storage=None, env=None):
+    def __init__(self, source, work, members=3, base=None, extra=(), storage=None, env=None, transport='tcp'):
         self.source, self.work, self.members = Path(source), Path(work), members
         # Hold every member port until close(): a member that is killed and
         # restarted must find its port again, not one an outgoing connection took.
@@ -113,7 +113,7 @@ class Cluster:
         self.extra = list(extra)
         self.storage = storage or (lambda i: [self.work / f'n{i+1}'])
         # W153: the member count comes from formation; EFS_MD_RAFT_N stops efsd.
-        self.env = {k: v for k, v in dict(env or {}, EFS_TRANSPORT='tcp').items() if k != 'EFS_MD_RAFT_N'}
+        self.env = {k: v for k, v in dict(env or {}, EFS_TRANSPORT=transport).items() if k != 'EFS_MD_RAFT_N'}
         self.procs, self.logs, self.joined = {}, [], set()
 
     def roots(self, i):

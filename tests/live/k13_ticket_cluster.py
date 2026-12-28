@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """K13 private three-daemon gate: the ticketed PUT/REPORT path end to end.
 
-Starts three efsd on 127.0.0.1 (three committed members, EFS_TRANSPORT=tcp) with
+Starts three efsd on 127.0.0.1 (three committed members, EFS_TRANSPORT, tcp when unset) with
 stores under --work, one FUSE mount, and checks:
   * default PUT/flush: written files read back exactly (warm and cold),
     fsync succeeds, unflushed deletes and overwrites settle, and a clean
@@ -21,6 +21,7 @@ import argparse, hashlib, os, random, re, signal, socket, subprocess, sys, threa
 from raft_form import form
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from k33_daemons import run_transport, transport_lines  # noqa: E402
 from store_root import mount_path  # noqa: E402
 
 ap = argparse.ArgumentParser()
@@ -35,7 +36,7 @@ assert 1024 <= a.port and a.port + 2 <= 65535, 'ports must be in 1024-65535'
 work.mkdir(parents=True, exist_ok=True)
 mnt = mount_path(work) / 'mnt'; mnt.mkdir(parents=True, exist_ok=True)
 roots = [work / f'n{i+1}' for i in range(3)]
-env = dict(os.environ, EFS_TRANSPORT='tcp', TMPDIR=str(work / 'tmp'))
+env = dict(os.environ, EFS_TRANSPORT=run_transport(os.environ), TMPDIR=str(work / 'tmp'))
 (work / 'tmp').mkdir(exist_ok=True)
 servers = {}
 client = None
@@ -349,6 +350,9 @@ try:
     log(f'the foreign-session replay was the only refused record ({len(probe)} log lines, reason=ticket) PASS')
     assert outstanding == 0, f'{outstanding} tickets left unsettled at clean unmount'
     log('all mount tickets settled (retired or abandoned) by clean unmount PASS')
+    if env['EFS_TRANSPORT'] == 'rdma':
+        bad = transport_lines([work / f'n{i + 1}.log' for i in range(3)] + [work / 'fuse.log'], True)
+        assert not bad, bad
     log('K13 private three-daemon ticket gate PASS')
 finally:
     try:

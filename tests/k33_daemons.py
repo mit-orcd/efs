@@ -468,16 +468,8 @@ class Cluster:
         rdma prints them too, and fails on a line that is not rdma, or on none: a test that set TCP itself, or lost the
         setting, cannot pass as an rdma run."""
         asked = os.environ.get('EFS_TRANSPORT') == 'rdma'
-        if not (asked or os.environ.get('MEMBER_PROOF')):
-            return
-        for f in [self.dir / f'n{i}.log' for i in self.ports] + self.mount_logs:
-            # a member this cluster declares that never made a log is named as one without a transport line
-            text = f.read_text(errors='replace') if f.exists() else ''
-            said = sorted(set(re.findall(r'(?:efsd|efs-fuse): transport .*', text)))
-            lines = [f'MEMBER-TRANSPORT {f.name} {x}' for x in said] or [f'MEMBER-TRANSPORT-NONE {f.name}']
-            print('\n'.join(lines), file=sys.stderr, flush=True)
-            if asked:
-                self.unmount_failures += [f'rdma asked, not shown: {x}' for x in lines if ': transport rdma: rdma on ' not in x]
+        if asked or os.environ.get('MEMBER_PROOF'):
+            self.unmount_failures += transport_lines([self.dir / f'n{i}.log' for i in self.ports] + self.mount_logs, asked)
 
     def _report(self):
         for n in self.notes:
@@ -647,6 +639,20 @@ def voters_ok(nid, v, count):
     g2 = 0xe if count >= 4 else 7
     return (v[0][1] == 7 and (v[0][0] == 1) == (nid <= 3) and v[2][1] == g2 and
             (v[2][0] == 1) == (nid in ((2, 3, 4) if count >= 4 else (1, 2, 3))))
+
+
+def transport_lines(files, asked):
+    """Print each member or mount log's transport lines. Asked for rdma, return why they do not show it: any other line,
+    or a log without one (a member that never made a log is named too). Else []."""
+    bad = []
+    for f in files:
+        text = f.read_text(errors='replace') if f.exists() else ''
+        said = sorted(set(re.findall(r'(?:efsd|efs-fuse): transport .*', text)))
+        lines = [f'MEMBER-TRANSPORT {f.name} {x}' for x in said] or [f'MEMBER-TRANSPORT-NONE {f.name}']
+        print('\n'.join(lines), file=sys.stderr, flush=True)
+        if asked:
+            bad += [f'rdma asked, not shown: {x}' for x in lines if ': transport rdma: rdma on ' not in x]
+    return bad
 
 
 def run_transport(env):
