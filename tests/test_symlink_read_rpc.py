@@ -18,6 +18,7 @@ code=r'''
 #include <stdio.h>
 struct server { unsigned id; };
 struct efs_raft_host { int running,n; struct efs_kv *kv; struct server *s; };
+#define host_no_second_hop(h) 0 /* K583: these requests come from a client */
 struct host_txn_read_context { struct efs_raft_host *host; uint8_t covered; int unhosted_coordinator; };
 static struct efs_raft_host *g_host;
 #define host_accepting(h) ((h)->running)

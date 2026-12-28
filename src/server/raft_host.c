@@ -7952,6 +7952,20 @@ cut_log:
     return -1;
 }
 
+/* K583: a request a member forwarded is not forwarded again by a member that hosts both groups: two members that
+ * are each behind would hand it back and forth until the client gives up. It answers NOT_PRIMARY, and the first
+ * member asks the next one. A member without both groups still forwards (placement). The handler sets the mark from
+ * the connection's declaration (EFS_HELLO_F_SERVER). */
+static __thread int host_from_member;
+void server_raft_host_from_member(int yes)
+{
+    host_from_member = yes;
+}
+static int host_no_second_hop(struct efs_raft_host *h)
+{
+    return host_from_member && host_hosts(h, EFS_RAFT_GROUP_SHARD) && host_hosts(h, EFS_RAFT_GROUP_SHARD2);
+}
+
 /* Bounce an inode RPC to a peer that hosts every listed group. Never
  * targets self, so a dual-host that hosts all groups never forwards
  * (no 1↔2 loop). */
@@ -7965,6 +7979,7 @@ static void host_inode_forward(struct efs_raft_host *h, uint8_t req_type,
 
     memset(out, 0, sizeof(*out));
     out->status = EFS_INODE_RPC_NOT_PRIMARY;
+    if (host_no_second_hop(h)) return;
     for (tries = 0; tries < __atomic_load_n(&h->n,__ATOMIC_ACQUIRE); tries++) {
         rid = host_pick_peer(h, groups, ng, skip);
         if (rid < 0)
@@ -8042,6 +8057,7 @@ static void host_fwd_lookup(struct efs_raft_host *h, efs_ino_t parent,
     strncpy(req.name, name, EFS_MAX_NAME - 1);
     memset(&out->rpc, 0, sizeof(out->rpc));
     out->rpc.status = EFS_INODE_RPC_NOT_PRIMARY;
+    if (host_no_second_hop(h)) return;
     int skip = -1;
     for (int tries = 0; tries < __atomic_load_n(&h->n, __ATOMIC_ACQUIRE); tries++) {
         int rid = host_pick_peer(h, groups, ng, skip);
@@ -8093,6 +8109,7 @@ static void host_fwd_readlink(struct efs_raft_host *h, efs_ino_t ino,
     int skip = -1;
     memset(out, 0, sizeof(*out));
     out->rpc.status = EFS_INODE_RPC_NOT_PRIMARY;
+    if (host_no_second_hop(h)) return;
     for (int tries = 0; tries < __atomic_load_n(&h->n, __ATOMIC_ACQUIRE); tries++) {
         int rid = host_pick_peer(h, groups, ng, skip);
         if (rid < 0) return;
@@ -8282,6 +8299,7 @@ static void host_fwd_lookup_path(struct efs_raft_host *h, efs_ino_t start,
         strncpy(req.path, path, sizeof(req.path) - 1);
     memset(out, 0, sizeof(*out));
     out->status = EFS_INODE_RPC_NOT_PRIMARY;
+    if (host_no_second_hop(h)) return;
     for (tries = 0; tries < __atomic_load_n(&h->n,__ATOMIC_ACQUIRE); tries++) {
         rid = host_pick_peer(h, groups, ng, skip);
         if (rid < 0)
@@ -22953,6 +22971,7 @@ static void host_retained_create_forward(struct efs_raft_host *h,
 {
     int skip=-1;
     out->rpc.status=EFS_INODE_RPC_NOT_PRIMARY;
+    if (host_no_second_hop(h)) return;
     for(int attempt=0;attempt<__atomic_load_n(&h->n,__ATOMIC_ACQUIRE);attempt++) {
         int peer=host_pick_peer(h,groups,ng,skip);
         if(peer<0)return;

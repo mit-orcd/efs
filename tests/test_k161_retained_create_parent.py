@@ -46,7 +46,7 @@ HARNESS = r'''
 #include <string.h>
 #include <sys/stat.h>
 struct efs_kv;
-struct efs_raft_host { int running; int n; struct efs_kv *kv; };
+struct efs_raft_host { int running; int n; struct efs_kv *kv; int raft_id; };
 #define host_accepting(h) ((h)->running)
 static struct efs_raft_host *g_host;
 ''' + struct('host_txn_read_context', text) + r'''
@@ -87,6 +87,7 @@ int efs_opid_req_valid(const struct efs_opid_req *q) { return q->id.seq != 0; }
 #define efs_telemetry_log(...) ((void)0)
 static int host_create_refuse(struct efs_raft_host *h, uint32_t shard, const struct efs_opid_req *q, int verdict, int *hint)
 { (void)h; (void)shard; (void)q; (void)hint; return verdict; }
+static int host_namespace_leader_hint(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return -1; } /* K583 */
 ''' + cut(r'^static int host_get_dir_row\(', text) + cut(r'^void server_raft_host_create_retained\(', text) + r'''
 static int run(int rc, int unhosted, struct efs_msg_create_retained_reply *out)
 {

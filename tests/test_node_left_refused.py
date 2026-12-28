@@ -73,6 +73,9 @@ int efs_recv_all(int fd, void *buf, size_t len)
     return 0;
 }
 static int dispatched, dispatched_type = -1;
+/* K583: the mark the handler gives the raft host, as seen by the dispatcher. */
+static int from_member = -1, seen_mark = -1;
+static void server_raft_host_from_member(int yes) { from_member = yes; }
 static uint32_t membership = 3; /* nodes the deleted handler would have shrunk */
 /* W133 gate stub with the real undeclared policy: before a declaration
  * only CLIENT_HELLO and HEARTBEAT pass (test_declaration_gate covers the
@@ -80,8 +83,13 @@ static uint32_t membership = 3; /* nodes the deleted handler would have shrunk *
 int efs_decl_gate_frame(struct efs_decl_gate *g, struct efs_conn *c, uint8_t type,
                         const void *payload, uint32_t len)
 {
-    (void)c; (void)payload; (void)len;
+    (void)c;
     assert(!EFS_MSG_IS_RETIRED(type));
+    if (type == EFS_MSG_CLIENT_HELLO) { /* test_declaration_gate covers how the real gate sets server */
+        g->declared = 1;
+        g->server = len && *(const uint8_t *)payload;
+        return EFS_GATE_ANSWERED;
+    }
     return !g->declared && type != EFS_MSG_HEARTBEAT ? EFS_GATE_REFUSE : EFS_GATE_DISPATCH;
 }
 /* K1/W145 part 4 stop gate: no stop is requested in this fixture, so every
@@ -103,6 +111,7 @@ static void member_type_unlisted_log(int fd, uint8_t t) { (void)fd; (void)t; }
         default:
             (void)rc;
             dispatched++;
+            seen_mark = from_member;
             dispatched_type = type;
             membership--;
             break;
@@ -136,8 +145,27 @@ static int run(uint8_t type, uint32_t plen, int half_close, uint8_t *reply, size
     close(sv[1]);
     return closed_unanswered ? 0 : n > 0 ? (int)n : -1;
 }
+/* One connection: an optional declaration, then a heartbeat; returns the mark at dispatch. */
+static int mark_of(int declare, uint8_t server)
+{
+    int sv[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    if (declare) send_frame(sv[1], EFS_MSG_CLIENT_HELLO, &server, 1);
+    send_frame(sv[1], EFS_MSG_HEARTBEAT, NULL, 0);
+    assert(shutdown(sv[1], SHUT_WR) == 0);
+    struct efs_conn conn; memset(&conn, 0, sizeof(conn));
+    conn.kind = EFS_CONN_TCP; conn.is_server = 1; conn.fd = sv[0];
+    seen_mark = -1;
+    server_handle_conn(&conn);
+    close(sv[0]); close(sv[1]);
+    return seen_mark;
+}
 int main(void)
 {
+    assert(mark_of(1, 1) == 1); /* a daemon's connection */
+    assert(mark_of(1, 0) == 0); /* a mount's, on the thread that just served a daemon */
+    assert(mark_of(1, 1) == 1 && mark_of(0, 0) == 0); /* undeclared */
+    dispatched = 0; dispatched_type = -1; membership = 3;
     uint8_t reply[64];
     /* NODE_LEFT with the old 4-byte node_id payload: refused, no reply, closed. */
     assert(run(24, 4, 0, reply, sizeof(reply)) == 0);

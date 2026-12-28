@@ -394,6 +394,7 @@ void server_handle_conn(struct efs_conn *conn)
             free(to_free);
             break;
         }
+        server_raft_host_from_member(decl.server);
         if (gate == EFS_GATE_ANSWERED) {
             /* The declaration was answered by the gate; nothing to dispatch. */
             if (decl.server && !efs_tls_conn_member && server_member_declared_hook)

@@ -654,6 +654,7 @@ int server_raft_host_query_read(int (*consume)(void *,const struct efs_server_qu
 int server_raft_host_query_snapshot(const struct efs_msg_query_snapshot *req, void **reply, uint32_t *len);
 int server_raft_host_query_page(const struct efs_msg_query_snapshot_v4 *req,void **reply,uint32_t *len);
 void server_raft_host_query_reply_free(void *reply);
+void server_raft_host_from_member(int yes); /* K583: this thread serves a request from a daemon */
 void server_raft_host_getattr(efs_ino_t ino, struct efs_msg_inode_reply *out);
 void server_raft_host_readlink(efs_ino_t ino,
                                struct efs_msg_inode_readlink_reply *out);
