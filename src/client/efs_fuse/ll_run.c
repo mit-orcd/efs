@@ -743,18 +743,12 @@ void ll_readdir(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
                        dh->parent_mode, cookie))
             goto send;
     }
-    cookie++;
-    {
-        size_t i;
-        for (i = 0; i < dh->count; i++, cookie++) {
-            if (off >= cookie)
-                continue;
-            if (dirbuf_add(req, buf, size, &used, dh->ents[i].name,
-                           (fuse_ino_t)dh->ents[i].st.st_ino,
-                           dh->ents[i].st.st_mode, cookie))
-                goto send;
-        }
-    }
+    /* Entry i has cookie i + 3: start at the caller's place, not at entry 0. */
+    for (size_t i = off > 2 ? (size_t)off - 2 : 0; i < dh->count; i++)
+        if (dirbuf_add(req, buf, size, &used, dh->ents[i].name,
+                       (fuse_ino_t)dh->ents[i].st.st_ino,
+                       dh->ents[i].st.st_mode, (off_t)i + 3))
+            break;
     /* .stats / .find are lookup-only (same as the high-level path
      * intercept). Emitting them here makes shutil.rmtree / posix listdir
      * see reserved names and fail unlink with EACCES. */
