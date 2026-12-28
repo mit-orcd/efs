@@ -106,7 +106,7 @@ int main(void)
     int rc = truncate_once();
     printf("arm1 silent: rc=%d sends=%u ms=%llu first_cut=%llu\n", rc, sends,
            (unsigned long long)TOOK, (unsigned long long)(sends > 1 ? sent_at[1] - sent_at[0] : 0));
-    assert(sends >= 2);
+    assert(sends >= 2 && rc == EFS_ERR_IO);
     for (unsigned i = 1; i < sends; i++)
         assert(sent_seq[i] == sent_seq[0]);
     assert(sent_at[1] - sent_at[0] == B);

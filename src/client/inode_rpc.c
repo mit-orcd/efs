@@ -4237,14 +4237,26 @@ int efs_client_rpc_setattr(efs_export_id_t export_id, efs_ino_t ino,
                 opid_refresh_ack(&q);
                 memcpy(buf, &req, sizeof(req));
                 uint32_t slen = opid_suffix(buf, sizeof(req), &q);
+                /* K510: a silent member is cut after one B without progress and sent again under the same id. */
+                struct efs_wait_scope clip;
+                if (mask & EFS_SETATTR_SIZE)
+                    efs_wait_scope_enter(&clip, efs_wait_now_ms() + EFS_WAIT_B_MS);
                 rc = rpc_send_recv_admitted(efs_kv_inode_shard(ino), &q.id,
                                             EFS_MSG_INODE_SETATTR, buf, slen,
                                             EFS_MSG_INODE_SETATTR_REPLY, &r,
                                             sizeof(r), 0, NULL);
+                if (mask & EFS_SETATTR_SIZE)
+                    efs_wait_scope_leave(&clip);
                 if (rc == EFS_OK && r.status == EFS_INODE_RPC_BUSY)
                     rc = EFS_ERR_BUSY;
                 if (rc != EFS_ERR_NET && rc != EFS_ERR_NO_QUORUM && rc != EFS_ERR_BUSY)
                     break;
+            }
+            if ((mask & EFS_SETATTR_SIZE) && (rc == EFS_ERR_NET || rc == EFS_ERR_NO_QUORUM || rc == EFS_ERR_BUSY)) {
+                /* K510: the last copy may still apply; the caller gets EIO, and the log names the identity. */
+                fprintf(stderr, "inode-rpc: setattr ino=%llu opid=%llu: outcome unknown (rc=%d)\n",
+                        (unsigned long long)ino, (unsigned long long)q.id.seq, rc);
+                rc = EFS_ERR_IO;
             }
         }
         opid_end(slot);
