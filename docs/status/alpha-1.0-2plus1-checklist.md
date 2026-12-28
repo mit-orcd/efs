@@ -691,8 +691,10 @@ Historical October 22 legend (retained):
 | K565 | while every server's metadata store has no room, no server leads, and calls wait or fail | availability at a full memtable; also in 1.0 | OPEN | no | [K565](k/K565.md) |
 | K566 | an efs-fuse process can stay for ever after its unmount, and other mounts then get EIO on the files it had open | client hang at exit; also in 1.0 | FIXED | yes | [K566](k/K566.md) |
 | K567 | after a power loss a server can refuse to start, because its metadata store is ahead of its own log | a server does not start after a power loss or kernel crash; also in 1.0 | OPEN | no | [K567](k/K567.md) |
+| K568 | no test shows that the record of an overwritten object outlives a server that is down, and is retired after it returns | test, space reclamation with one server down | OPEN | no | [K568](k/K568.md) |
+| K569 | truncate() to a size can lose to a steady writer on another mount for as long as that writer runs | client and server, fairness of truncate() between mounts | OPEN | no | [K569](k/K569.md) |
 
-Current counts: 74 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 193 OPEN (567 rows).
+Current counts: 74 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 195 OPEN (569 rows).
 <!-- K-REGISTER:END -->
 
 
