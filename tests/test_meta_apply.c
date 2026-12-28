@@ -9637,6 +9637,7 @@ static void test_k121_design_standing_stage(void)
     p.ticketed = 1;
     p.put_id = sender;
     p.put_id.seq = 0x57;
+    p.candidate_gen = efs_meta_candidate_gen(sender.client_uuid, 1, 0x57, p.chunk_index, 0); /* the ticket's object */
     p.publication_id = p.put_id;
     p.put_fragment_len = EFS_MIN_CHUNK_SIZE / 2;
     p.put_member_mask = 7;
