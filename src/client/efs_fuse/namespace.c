@@ -872,7 +872,7 @@ int efs_fuse_truncate_ino(fuse_ino_t ino, off_t size,
     /* K335: 8 s for an answer. A member that answers BUSY with file_held (a lock, pin or open append on the file) moves
      * the end to the common no-progress budget (D64). Whoever shortens the caller's deadline says where such an answer
      * may move it: here for open(O_TRUNC), also under create's 30 s; lookup.c where SETATTR set the 8 s already. */
-    uint64_t start = stats_now_ms(), deadline = start + 8000, busy_end = start + EFS_WAIT_B_MS;
+    uint64_t start = stats_now_ms(), deadline = start + EFS_WAIT_B_MS, busy_end = start + EFS_WAIT_B_MS;
     if (previous && previous < deadline)
         deadline = previous;
     if (previous && previous < busy_end)

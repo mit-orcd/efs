@@ -4240,7 +4240,7 @@ int efs_client_rpc_setattr(efs_export_id_t export_id, efs_ino_t ino,
                 /* K510: a silent member is cut after one B without progress and sent again under the same id. */
                 struct efs_wait_scope clip;
                 if (mask & EFS_SETATTR_SIZE)
-                    efs_wait_scope_enter(&clip, efs_wait_now_ms() + EFS_WAIT_B_MS);
+                    efs_wait_scope_enter(&clip, efs_wait_now_ms() + 8000u); /* K510: the eight seconds a truncate has always had (lookup.c) */
                 rc = rpc_send_recv_admitted(efs_kv_inode_shard(ino), &q.id,
                                             EFS_MSG_INODE_SETATTR, buf, slen,
                                             EFS_MSG_INODE_SETATTR_REPLY, &r,

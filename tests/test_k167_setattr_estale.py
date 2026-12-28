@@ -242,7 +242,7 @@ int main(void)
         for (unsigned j=0;j<sizeof(ceilings)/sizeof(ceilings[0]);j++) {
             now_ms=1000;deadline=ceilings[j];deadline_visits=0;
             expected_deadline=(flags[i]&FUSE_SET_ATTR_SIZE) ?
-                (deadline && deadline<9000 ? deadline : 9000) : deadline;
+                (deadline && deadline<31000 ? deadline : 31000) /* K510: start + 30 s (EFS_WAIT_B_MS) */ : deadline;
             assert(go(flags[i],0,0,0,0,1)==0);
             assert(deadline==ceilings[j] && deadline_visits>=2);
         }

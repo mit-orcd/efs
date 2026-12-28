@@ -31,7 +31,6 @@ __thread uint64_t efs_client_metadata_seq;
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-#define B EFS_WAIT_B_MS
 static uint64_t now_ms = 5000, deadline;
 uint64_t efs_wait_now_ms(void) { return now_ms; }
 int efs_wait_sleep(pthread_cond_t *c, pthread_mutex_t *m, uint64_t until)
@@ -98,36 +97,36 @@ static int truncate_once(void)
 #define TOOK (now_ms - began)
 int main(void)
 {
-    /* Arm 1: the member keeps the reply but never answers; the thread deadline
-     * is 8 s out and no caller scope. Each silent send is cut after B and sent
-     * again under the same id until the deadline. */
+    /* The end a truncate's caller sets (lookup.c, namespace.c): the product's
+     * thirty-second no-progress budget, with the product's constants. */
+    const uint64_t END = EFS_WAIT_B_MS;
+    /* (a) base: the first copy is silent for ever; the base sends once and
+     * waits out the end. Red on e94194048dd9. */
     memset(&m, 0, sizeof(m)); m.silent_left = 1000;
-    deadline = now_ms + 8 * B;
+    deadline = now_ms + END;
     int rc = truncate_once();
-    printf("arm1 silent: rc=%d sends=%u ms=%llu first_cut=%llu\n", rc, sends,
-           (unsigned long long)TOOK, (unsigned long long)(sends > 1 ? sent_at[1] - sent_at[0] : 0));
-    assert(sends >= 2 && rc == EFS_ERR_IO);
-    for (unsigned i = 1; i < sends; i++)
-        assert(sent_seq[i] == sent_seq[0]);
-    assert(sent_at[1] - sent_at[0] == B);
-    assert(TOOK >= 8 * B && TOOK <= 8 * B + B);
+    printf("a silent for ever: rc=%d sends=%u ms=%llu\n", rc, sends, (unsigned long long)TOOK);
+    assert(sends >= 2);
+    /* (c) silent for ever: cut each 8 s, the same id each time, EIO at the end. */
+    assert(rc == EFS_ERR_IO && TOOK == END && sends == 4);
+    for (unsigned i = 0; i < sends; i++)
+        assert(sent_seq[i] == sent_seq[0] && sent_at[i] - sent_at[0] == i * 8000u);
     deadline = 0;
-
-    /* Arm 2: the first copy stays silent (its reply lost); the resend under the
-     * same id is answered by another member and the call succeeds. */
+    /* (b) silent for 8 s, the member answering the second copy: one id, success. */
     memset(&m, 0, sizeof(m)); m.silent_left = 1; m.ok_at = 2;
-    deadline = now_ms + 8 * B;
+    deadline = now_ms + END;
     rc = truncate_once();
-    printf("arm2 resend: rc=%d sends=%u ids=%llu/%llu\n", rc, sends,
-           (unsigned long long)sent_seq[0], (unsigned long long)sent_seq[1]);
-    assert(rc == EFS_OK && sends == 2 && sent_seq[0] == sent_seq[1]);
+    printf("b silent 8 s then answered: rc=%d sends=%u ids=%llu/%llu gap=%llu\n", rc, sends,
+           (unsigned long long)sent_seq[0], (unsigned long long)sent_seq[1],
+           (unsigned long long)(sent_at[1] - sent_at[0]));
+    assert(rc == EFS_OK && sends == 2 && sent_seq[0] == sent_seq[1] && sent_at[1] - sent_at[0] == 8000u);
     deadline = 0;
-    puts("K510 setattr: silent truncate cut at B and resent under its id; resend answered PASS");
+    puts("K510 setattr: silent truncate cut at 8 s and resent under its id; end at 30 s with EIO PASS");
     return 0;
 }
 '''
 flags = ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-I' + str(root / 'include'),
-         '-I' + str(root / 'src/client'), '-DEFS_WAIT_B_MS=1000u', '-DEFS_WAIT_HOOKS',
+         '-I' + str(root / 'src/client'), '-DEFS_WAIT_HOOKS',
          '-ffunction-sections', '-fdata-sections']
 gc = '-Wl,--gc-sections' if sys.platform.startswith('linux') else '-Wl,-dead_strip'
 with tempfile.TemporaryDirectory(prefix='efs-k510-setattr-') as d:
