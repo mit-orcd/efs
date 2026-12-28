@@ -29,6 +29,14 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D229 (Dec 28, 2026): seven client rows go into 1.2; the five most severe client findings go into 1.0.2
+
+The user, in the "fable questions" session: "Yes, 1.2" to "Put the seven new client rows into 1.2, with measurement first?",
+and then "i want all 5 fixed in 1.0.2" to the five most severe client findings: [K401](k/K401.md), [K365](k/K365.md),
+[K602](k/K602.md), [K265](k/K265.md) and [K603](k/K603.md). So those five are 1.0.2, and D211's list grows by them;
+[K604](k/K604.md) to [K608](k/K608.md) are 1.2 client, measurement first. K401's part A and K265's demand fix are already in
+local devel with landing 1 and are carried over to 1.0.2.
+
 ## D228 (Dec 28, 2026): K594, K595 and K598 go into 1.0.2
 
 The user, typed in the tech lead's session: "i want these in 1.0.2 / Three whole copies per write over RDMA Yes K598, 1.1 /

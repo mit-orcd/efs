@@ -725,8 +725,15 @@ Historical October 22 legend (retained):
 | K599 | fixed work per PUT and GET on a member that does not depend on the data: allocations, copies, locks and wakeups | performance, member CPU per operation; to be profiled | OPEN | unstated | [K599](k/K599.md) |
 | K600 | the zero-payload write path of a member is never taken at 1.0.1; C3 makes it reachable again, so nothing is deleted | dead code on the write path; by source, not run | CLOSED | unstated | [K600](k/K600.md) |
 | K601 | a member that lost and regained leadership counts its own copy before it is synced; a power cut of two members can then lose a confirmed change | loss of a confirmed change at a power cut; by source and a unit, never seen in a run | OPEN | unstated | [K601](k/K601.md) |
+| K602 | readdir(): the whole directory is fetched before the first entry is returned, and every later reply walks the list again from entry 0 | client, work done for nothing; nothing measured for this row | OPEN | unstated | [K602](k/K602.md) |
+| K603 | write() of 4 KiB with O_APPEND allocates and zeroes two whole chunk buffers before it reserves its place | client, work done for nothing; nothing measured for this row | OPEN | unstated | [K603](k/K603.md) |
+| K604 | read(): each batch of chunk fetches starts one worker after the previous batch, so 8 batches of 8 use 15 of 64 workers | client, work done for nothing; nothing measured for this row | OPEN | unstated | [K604](k/K604.md) |
+| K605 | write(): every search for a chunk to send out starts at shard 0 and takes each shard's mutex in turn | client, work done for nothing; nothing measured for this row | OPEN | unstated | [K605](k/K605.md) |
+| K606 | write() of an aligned 1 MiB: by the review the payload is copied twice before parity and send, three times over cached data | client, work done for nothing; nothing measured for this row | OPEN | unstated | [K606](k/K606.md) |
+| K607 | read() of a sparse 256 KiB file asks metadata for the same two chunk mappings three times (by the review) | client, work done for nothing; nothing measured for this row | OPEN | unstated | [K607](k/K607.md) |
+| K608 | rename() in one directory makes several requests one after another and asks the server for the parent directory twice | client, work done for nothing; nothing measured for this row | OPEN | unstated | [K608](k/K608.md) |
 
-Current counts: 73 FIXED / 254 VERIFIED / 18 VERIFY / 20 CLOSED / 9 DECIDED / 227 OPEN (601 rows).
+Current counts: 73 FIXED / 254 VERIFIED / 18 VERIFY / 20 CLOSED / 9 DECIDED / 234 OPEN (608 rows).
 <!-- K-REGISTER:END -->
 
 

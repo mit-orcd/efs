@@ -15,6 +15,10 @@ and two small parts of [K584](../k/K584.md). The text below is as written on Dec
 the copy of outgoing RDMA payloads, the client's wait for each socket in turn over TCP, and the member's copies of an incoming
 RDMA write.
 
+**Dec 28 ([D229](../decisions.md)):** five client items are added to 1.0.2: [K401](../k/K401.md), [K365](../k/K365.md),
+[K602](../k/K602.md), [K265](../k/K265.md) and [K603](../k/K603.md). K401's part A and K265's demand fix are already in local
+devel with landing 1.
+
 ## Rules for this work
 
 - 1.0.1 stays frozen and its gate has the hosts first. Investigation runs on the Mac until the gate leaves a host.
