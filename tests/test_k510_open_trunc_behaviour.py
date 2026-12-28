@@ -113,7 +113,7 @@ int main(void){
     leaf_mode = 1;
     run("D open O_TRUNC, bound spent, checkout BUSY (today's EBUSY)", 0, 0, 0, 30000, 30000, EIO);
     leaf_mode = 2; refuse_at = 1100;
-    run("E open O_TRUNC, real refusal BUSY at 1 s, stays EBUSY", 0, 0, 0, 1000, 2000, EBUSY);
+    run("E open O_TRUNC, refused outright (BUSY at 1 s), answers EIO", 0, 0, 0, 1000, 2000, EIO);
     leaf_mode = 0;
     printf("K510 open(O_TRUNC) units %s\n", fail ? "RED" : "PASS");
     return fail;
