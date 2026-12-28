@@ -8922,6 +8922,7 @@ struct k121_late {
     struct gfix f;
     uint64_t old_epoch, end;
     uint32_t ci;
+    uint64_t seq; /* request number: a repeated one is answered from the receipt and shrinks nothing */
 };
 
 static void k121_late_setup(struct k121_late *l, const char *name)
@@ -8931,6 +8932,7 @@ static void k121_late_setup(struct k121_late *l, const char *name)
     struct efs_opid id;
 
     gfix_make(&l->f, name, 1);
+    l->seq = 0;
     l->ci = (uint32_t)l->f.other_lane + 2 * EFS_META_LANES;
     l->end = (uint64_t)(l->ci + 1) * EFS_MIN_CHUNK_SIZE;
     CHECK(efs_meta_apply_get_inode(l->f.kv, l->f.ino, &r) == EFS_OK, "row");
@@ -9098,6 +9100,7 @@ static void k121_order_setup(struct k121_late *l, const char *name)
     struct efs_meta_row r;
 
     gfix_make(&l->f, name, 1);
+    l->seq = 0;
     l->ci = (uint32_t)l->f.other_lane + 2 * EFS_META_LANES;
     l->end = (uint64_t)(l->ci + 1) * EFS_MIN_CHUNK_SIZE;
     CHECK(efs_meta_apply_get_inode(l->f.kv, l->f.ino, &r) == EFS_OK, "row");
@@ -9108,9 +9111,10 @@ static void k121_shrink(struct k121_late *l, int resolve)
 {
     uint64_t e = 0;
 
-    gfix_capture(&l->f, EFS_META_TRUNCATE_SHRINK, 64 * (uint64_t)EFS_MIN_CHUNK_SIZE + 100, 1);
+    gfix_capture(&l->f, EFS_META_TRUNCATE_SHRINK, 64 * (uint64_t)EFS_MIN_CHUNK_SIZE + 100, ++l->seq);
     gfix_pin(&l->f);
     CHECK(efs_meta_apply_truncate_guarded(l->f.kv, &l->f.t, &l->f.g, &e) == EFS_OK, "the shrink applies");
+    CHECK(e == l->f.t.expect_epoch + 1, "a new shrink, not a replay");
     if (resolve)
         gfix_resolve(&l->f, EFS_TXN_COMMIT);
 }
@@ -9260,11 +9264,13 @@ static void k121_stamped_shrink(struct k121_late *l, int decision)
 {
     uint64_t e = 0;
 
-    gfix_capture(&l->f, EFS_META_TRUNCATE_SHRINK, 64 * (uint64_t)EFS_MIN_CHUNK_SIZE + 100, 1);
+    gfix_capture(&l->f, EFS_META_TRUNCATE_SHRINK, 64 * (uint64_t)EFS_MIN_CHUNK_SIZE + 100, ++l->seq);
     k121_stamp(l);
     k121_stamped_pin(l);
-    if (decision == EFS_TXN_COMMIT)
+    if (decision == EFS_TXN_COMMIT) {
         CHECK(efs_meta_apply_truncate_guarded(l->f.kv, &l->f.t, &l->f.g, &e) == EFS_OK, "the shrink applies");
+        CHECK(e == l->f.t.expect_epoch + 1, "a new shrink, not a replay");
+    }
     gfix_resolve(&l->f, decision);
 }
 
@@ -9444,6 +9450,8 @@ static void k121_stamped_entry(struct k121_late *l, uint64_t seq)
     k121_stamp(l);
     k121_stamped_pin(l);
     CHECK(efs_meta_apply_truncate_guarded(l->f.kv, &l->f.t, &l->f.g, &e) == EFS_OK, "the entry applies");
+    CHECK(e == l->f.t.expect_epoch + 1, "a new shrink, not a replay");
+    l->seq = seq;
 }
 
 static void k121_stat(struct k121_late *l, struct efs_meta_stat *st)
