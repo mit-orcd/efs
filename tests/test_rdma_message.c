@@ -280,6 +280,41 @@ static void puts_aligned(void)
         }
     }
 }
+/* K598: a PUT is charged its slack too. A budget that held three whole-fragment PUTs holds two; the third is
+ * refused and poisons the stream (the connection is retired), and the two queued stay readable. */
+static void puts_budget(void)
+{
+    const unsigned total=5+EFS_PUT_HEADER_LEN+65536;
+    static unsigned char wirep[86016],body[5+EFS_PUT_HEADER_LEN+65536];
+    be32(body,total-4);body[4]=EFS_MSG_PUT_CHUNK;
+    struct efs_rmsg_budget b={3*total,0};struct efs_rmsg_rx r;
+    assert(!efs_rmsg_rx_init(&r,&b,3*total,86016,total,4));
+    assert(efs_rmsg_rx_feed(&r,wirep,segment(wirep,1,total,0,total,body))==1);
+    assert(efs_rmsg_rx_feed(&r,wirep,segment(wirep,2,total,0,total,body))==1);
+    assert(efs_rmsg_rx_feed(&r,wirep,segment(wirep,3,total,0,total,body))==-1);
+    assert(r.broken && b.used==2*(total+EFS_RMSG_PUT_SLACK));
+    assert(efs_rmsg_rx_peek(&r) && !memcmp(efs_rmsg_rx_peek(&r)->frame,body,total));
+    efs_rmsg_rx_destroy(&r);assert(!b.used);
+}
+/* K598: PUTs shorter than their header, exactly the header, and one data byte: assembled, read, freed. The data
+ * offset lies past the message's end for the short ones; only its address is computed. */
+static void puts_short(void)
+{
+    const unsigned head=5+EFS_PUT_HEADER_LEN,totals[]={5,6,head-1,head,head+1};
+    static unsigned char wirep[86016],body[5+EFS_PUT_HEADER_LEN+1];
+    for(unsigned i=0;i<sizeof(totals)/sizeof(*totals);i++) {
+        const unsigned total=totals[i];
+        be32(body,total-4);body[4]=EFS_MSG_PUT_CHUNK;
+        struct efs_rmsg_budget b={1u<<20,0};struct efs_rmsg_rx r;
+        assert(!efs_rmsg_rx_init(&r,&b,1u<<20,86016,1u<<20,2));
+        assert(efs_rmsg_rx_feed(&r,wirep,segment(wirep,1,total,0,total,body))==1);
+        const struct efs_rmsg_view *v=efs_rmsg_rx_peek(&r);
+        assert(v && v->len==total && !memcmp(v->frame,body,total));
+        assert((uintptr_t)(v->frame+head)%4096==0);
+        assert(b.used==total+EFS_RMSG_PUT_SLACK);
+        efs_rmsg_rx_destroy(&r);assert(!b.used);
+    }
+}
 static void credits(void)
 {
     struct efs_rmsg_credits c;
@@ -318,7 +353,7 @@ static void *worker(void *unused)
 }
 int main(void)
 {
-    setup();golden();sizes();failures();direct();puts_aligned();credits();pthread_t t[8];
+    setup();golden();sizes();failures();direct();puts_aligned();puts_budget();puts_short();credits();pthread_t t[8];
     for(unsigned i=0;i<8;i++) assert(!pthread_create(&t[i],NULL,worker,NULL));
     for(unsigned i=0;i<8;i++) assert(!pthread_join(t[i],NULL));
     assert(!shared.used);

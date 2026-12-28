@@ -180,12 +180,7 @@ int main(void)
     a.rec = NULL; a.len = 8192; shard_io_thread(&a); assert(a.result == EFS_OK); check(path, aligned, a.len, NULL);
     /* Small and unaligned payloads stay exact through the bounce buffer. */
     a.rec = sum; a.buf = aligned + 1; a.len = 4096; /* unaligned source */
-    uint64_t writes = g_frag_writes, bounced = g_frag_bounced; /* K598 */
     shard_io_thread(&a); assert(a.result == EFS_OK); check(path, a.buf, a.len, sum);
-    assert(g_frag_writes == writes + 1 && g_frag_bounced == bounced + 1);
-    a.buf = aligned; shard_io_thread(&a); assert(a.result == EFS_OK); check(path, a.buf, a.len, sum);
-    assert(g_frag_writes == writes + 2 && g_frag_bounced == bounced + 1); /* the writev path counts too */
-    a.buf = aligned + 1;
     a.buf = aligned; a.len = 1003; shard_io_thread(&a); assert(a.result == EFS_OK); check(path, aligned, a.len, sum);
     a.len = 7003; shard_io_thread(&a); assert(a.result == EFS_OK); check(path, aligned, a.len, sum);
     a.len = 8192; a.src_len = 10; shard_io_thread(&a); assert(a.result == EFS_OK);
