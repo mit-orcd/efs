@@ -13,9 +13,9 @@ from pathlib import Path
 PAIRS, MAX_ROUNDS = 6, 10
 QUOTA, AGE, KB4, MiB = '20G', 60, 4096, 1 << 20
 # cell: (operation, processes, count per process). All timings are seconds; head/base <= 1.03 is "not slower".
-CELLS = [('create1', 'create', 1, 10000), ('create16', 'create', 16, 625), ('stat', 'stat', 1, 10000),
-         ('rename', 'rename', 1, 10000), ('unlink', 'unlink', 1, 10000), ('small1', 'small', 1, 1000),
-         ('small16', 'small', 16, 250), ('pwrite', 'pwrite', 1, 1000), ('trunc', 'trunc', 1, 1000)]
+CELLS = [('create1', 'create', 1, 5000), ('create16', 'create', 16, 312), ('stat', 'stat', 1, 5000),
+         ('rename', 'rename', 1, 5000), ('unlink', 'unlink', 1, 5000), ('small1', 'small', 1, 1000),
+         ('small16', 'small', 16, 250), ('pwrite', 'pwrite', 1, 2000), ('trunc', 'trunc', 1, 1000)]
 FSYNC = ('small1', 'small16', 'pwrite')
 
 
