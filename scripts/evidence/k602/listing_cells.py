@@ -50,7 +50,7 @@ def main():
         m2 = k.Mount(c, 2, 'mnt2')
 
         def fill(d, names):
-            with ThreadPoolExecutor(32) as pool:
+            with ThreadPoolExecutor(6) as pool:
                 list(pool.map(lambda n: os.close(os.open(d / n, os.O_CREAT | os.O_WRONLY, 0o644)), names))
 
         def made(name, count):

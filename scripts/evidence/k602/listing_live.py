@@ -161,7 +161,7 @@ def mid_listing(c, env, m1, m2, pages, fill, check, stable):
     behind.mkdir()
     c.procs[3].send_signal(signal.SIGSTOP)
     try:
-        with ThreadPoolExecutor(32) as pool:
+        with ThreadPoolExecutor(6) as pool:
             list(pool.map(lambda n: os.close(os.open(behind / n, os.O_CREAT | os.O_WRONLY, 0o644)), stable[:3000]))
     finally:
         c.procs[3].send_signal(signal.SIGCONT)
@@ -237,7 +237,7 @@ def main():
 
         def fill(d, names):
             d.mkdir()
-            with ThreadPoolExecutor(32) as pool:
+            with ThreadPoolExecutor(6) as pool:
                 list(pool.map(lambda n: os.close(os.open(d / n, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)), names))
 
         t = time.monotonic()
