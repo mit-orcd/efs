@@ -52,7 +52,7 @@ A connection goes back to the pool only unsent (`write.c:5523`, `5543`, `5568`) 
 
 **Quorum with the third member silent:** the PUT drains for at most min(2000 ms, budget left) (`write.c:5836`-`5838`, K393, unchanged), then drops that connection (`5904`/`5906`) before it returns. The rule adds nothing there; an idle QP destroy measured 226-606 µs on fcstor008.
 
-**A destroy that fails** (nonzero `ibv_destroy_qp`, not seen): one log line with the device and errno, and every later send on that device is copied (`qp_destroy` in `rdma.c`, read by `zc_mr`). No retry and no quarantine: bytes that change under a send of the surviving queue pair are refused by the member before it stores them, because the ticket checksum was computed before the send, so nothing wrong is stored.
+**A destroy that fails** (nonzero `ibv_destroy_qp`, not seen): one log line with the device and errno, and every later send on that device is copied (`qp_destroy` in `rdma.c`, read by `zc_mr`). No retry and no quarantine: bytes that change under a send of the surviving queue pair are refused by the member before it stores them, because the ticket checksum was computed before the send, so nothing wrong is stored. The snapshot is not held back. The per-device off switch and its one log line are the second reader's two requirements for the withdrawn quarantine, now tied to the only event left.
 
 **Second net:** the server refuses a PUT whose bytes do not match the ticket checksum (`put_upload.c:121`-`122`, before the store at `182`). The checksums are computed from the snapshot before the send (`write.c:7530`, send inside `7544`). The member answers `EFS_PUT_CHUNK_ERROR` (`put_upload.h:35`); the client drops the connection and marks the slot failed. It is a net, not the rule.
 
