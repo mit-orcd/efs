@@ -143,6 +143,12 @@ assert cross_modes and not [m for m in cross_modes if (m in cross_wired) == (m i
 assert not set(cross_reasons) - set(cross_modes), 'NOT_WIRED_MODES names no mode: %s' % (set(cross_reasons) - set(cross_modes))
 assert not unrun, 'Python tests never run by `make test-all` and not listed with a reason (W139): %s' % unrun
 stale = sorted(s for s in NOT_WIRED if s in tokens or not (root / s).exists())
+# C units kept out of make test because they are red on purpose (tech lead, 1.0.2).
+RED_C = {
+    'tests/test_k547_grant.c': 'red until K547 larger part, 1.0.3: a session without an open can still write, chmod and setxattr',
+    'tests/test_k548_resync.c': 'red: shows that a resync import leaves a damaged store wrong; efsd --rebuild-kv avoids the import',
+}
+assert not [s for s in RED_C if not (root / s).exists() or s[:-2] in (root / 'Makefile').read_text()], 'RED_C entry wired or gone'
 assert not stale, 'NOT_WIRED entries that are wired or gone: %s' % stale
 
 # A shell line that reads $? after a $( ) of the same command gets that substitution's status, not the command's:
