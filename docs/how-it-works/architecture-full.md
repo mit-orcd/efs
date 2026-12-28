@@ -1993,6 +1993,11 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D230 (Dec 28, 2026): K601's repair goes into 1.0.3
+
+The user, typed in the tech lead's session: "Yes, put the K601 repair into 1.0.3". So [K601](../status/k/K601.md) is 1.0.3 work, the
+sixth item beside D227's. The tech lead had recommended 1.0.2; the user's decision stands.
+
 ### D229 (Dec 28, 2026): seven client rows go into 1.2; the five most severe client findings go into 1.0.2
 
 The user, in the "fable questions" session: "Yes, 1.2" to "Put the seven new client rows into 1.2, with measurement first?",
