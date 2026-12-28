@@ -19,6 +19,7 @@ reply = run[run.index('void ll_readdir('):run.index('void ll_releasedir(')]
 reply, loops = re.subn(r'\bfor \(([^;]*);', r'for (\1; steps++,', reply)
 
 code = r'''
+#include "efs/busy_pace.h"
 #include "efs/metadata.h"
 #include "efs/protocol.h"
 #include <assert.h>
@@ -51,6 +52,13 @@ static int fuse_stat_errno(int rc) { return rc == EFS_ERR_NOT_FOUND ? -ENOENT : 
 static int refreshes, stats;
 static int efs_client_stat_refresh(efs_ino_t ino, struct efs_inode *p) { refreshes++; *p = (struct efs_inode){.ino = ino, .mode = S_IFDIR | 0755}; return 0; }
 static int efs_client_stat_ino(efs_ino_t ino, struct efs_inode *p) { stats++; *p = (struct efs_inode){.ino = ino, .mode = S_IFDIR | 0755}; return 0; }
+
+/* No request here, so dirh_page() asks once; its retry is test_k465_long_listing. */
+static uint64_t efs_request_end_ms(void) { return 0; }
+static uint64_t efs_wait_now_ms(void) { return 0; }
+static void efs_request_end_renew(void) { }
+static void efs_client_rpc_set_deadline_ms(uint64_t ms) { (void)ms; }
+static int efs_client_rpc_past_deadline(void) { return 0; }
 
 /* Server: names n0000000 .. in order; a request continues strictly after after_name. */
 #define SLOTS 210000

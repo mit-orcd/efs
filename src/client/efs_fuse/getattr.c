@@ -7,6 +7,7 @@
 #include "namespace.h"
 #include "release.h"
 #include "../commands/source.h"
+#include "efs/busy_pace.h"
 
 uint64_t fuse_now_us(void)
 {
@@ -348,6 +349,28 @@ static int efs_fuse_readdir_ino(fuse_ino_t ino, struct readdir_collect_arg *col,
     return 0;
 }
 
+/* One page. A member that cannot serve it yet is asked again until the request's end (D64), as the
+ * first page's calls are; the RPC itself stops at 16 attempts. A failed call publishes nothing. */
+static int dirh_page(efs_ino_t ino, struct efs_inode *ents, uint32_t *n,
+                     uint32_t *src, char *name, uint32_t *done)
+{
+    const uint64_t end = efs_request_end_ms();
+    int rc;
+
+    efs_client_rpc_set_deadline_ms(end);
+    for (unsigned tries = 0; ; tries++) {
+        rc = efs_client_rpc_readdir_cur(g_client.export_id, ino, ents, n, src, name, done);
+        if ((rc != EFS_ERR_BUSY && rc != EFS_ERR_NOT_PRIMARY && rc != EFS_ERR_NET) ||
+            efs_client_rpc_past_deadline() || efs_wait_now_ms() >= end)
+            break;
+        usleep(EFS_BUSY_PACE_MS(tries) * 1000u);
+    }
+    efs_client_rpc_set_deadline_ms(0);
+    if (rc == EFS_OK)
+        efs_request_end_renew();
+    return rc;
+}
+
 static int dirh_pages(struct efs_dirh *dh, size_t want)
 {
     while (!dh->done && dh->col.count <= want) {
@@ -355,8 +378,9 @@ static int dirh_pages(struct efs_dirh *dh, size_t want)
         uint32_t n = EFS_READDIR_MAX, src = dh->next_src, done = 0;
         char name[EFS_MAX_NAME];
         memcpy(name, dh->next_name, sizeof(name));
-        int rc = efs_client_rpc_readdir_cur(g_client.export_id, dh->ino,
-                                            ents, &n, &src, name, &done);
+        int rc = dirh_page(dh->ino, ents, &n, &src, name, &done);
+        if (rc == EFS_ERR_BUSY || rc == EFS_ERR_NOT_PRIMARY)
+            return -EIO; /* POSIX lists no EBUSY for readdir() */
         if (rc != 0)
             return fuse_stat_errno(rc);
         if (readdir_collect_page(&dh->col, ents, n) != 0)

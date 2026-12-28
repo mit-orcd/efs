@@ -8,6 +8,7 @@ s=csrc.module('efs_fuse')
 hdr=(root/'src/client/efs_fuse/getattr.h').read_text();structs=hdr[hdr.index('struct readdir_ent {'):hdr.index('uint64_t fuse_now_us(void);')]
 m=re.search(r'(?:static )?int efs_fuse_readdir_ino\([^;]+?\n\{',s)
 a=m.start();b=s.index('\n}',a)+2
+PAGE='static int dirh_page(efs_ino_t ino,struct efs_inode *e,uint32_t *n,uint32_t *src,char *name,uint32_t *done){return efs_client_rpc_readdir_cur(g_client.export_id,ino,e,n,src,name,done);} /* its retry: test_k465_long_listing */\n'
 pa=s.index('static int dirh_pages(struct efs_dirh *dh, size_t want)\n{');pb=s.index('\n}',pa)+2
 ca_at=re.search(r'(?:static )?int check_access\([^;]+?\n\{',s).start();d=s.index('\n}',ca_at)+2
 c=re.search(r'^int check_mode\([^;]+?\)\n\{',s,re.M).start()
@@ -59,7 +60,7 @@ static int efs_client_rpc_readdir_cur(efs_export_id_t id,efs_ino_t ino,struct ef
 }
 static int vq_lookup(uint64_t ino,efs_ino_t *parent,char *term,size_t n){(void)ino;(void)parent;(void)term;(void)n;return -1;}
 static int readdir_collect_page(struct readdir_collect_arg*c,const struct efs_inode*p,uint32_t n){(void)c;(void)p;(void)n;return 0;}
-'''+s[a:b]+s[pa:pb]+LIST+s[s.index('int efs_fuse_access_ino('):s.index('\n}',s.index('int efs_fuse_access_ino('))+2]+r'''
+'''+s[a:b]+PAGE+s[pa:pb]+LIST+s[s.index('int efs_fuse_access_ino('):s.index('\n}',s.index('int efs_fuse_access_ino('))+2]+r'''
 static void reset(void){fresh_calls=local_calls=lists=result=empty_pages=0;context.uid=1001;fresh=(struct efs_inode){.ino=99,.uid=1001,.gid=1001,.mode=S_IFDIR|0300};stale=(struct efs_inode){.ino=99,.uid=1001,.gid=1001,.mode=S_IFDIR|0755};}
 int main(void){struct readdir_collect_arg col={0};struct efs_inode row;
  reset();assert(list_all(99,&col,&row)==-EACCES);assert(fresh_calls==1&&!local_calls&&!lists);

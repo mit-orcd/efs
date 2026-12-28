@@ -14,7 +14,8 @@
  * Failure behaviour
  *   efs_fuse_getattr_ino, efs_fuse_access_ino and dirh_fill return a
  *   negative errno; an authority or availability failure keeps its own
- *   errno (EBUSY, EAGAIN, ESTALE, EIO), never ENOENT (I9). A failed
+ *   errno (EBUSY, EAGAIN, ESTALE, EIO), never ENOENT (I9). A listing page no
+ *   member serves within the request's end is EIO, not EBUSY. A failed
  *   dirh_fill keeps the entries and the server position it had, so the next
  *   READDIR continues there. */
 

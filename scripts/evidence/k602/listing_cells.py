@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Mounted cells of row K602 that run by themselves, on the cluster of listing_live.py.
 
-outage: members 2 and 3 are stopped before the first readdir(), then after it, and the errno and name
-counts are printed. It runs on a build with or without the repair (--base only changes what is expected).
+outage: members 2 and 3 are stopped before the first readdir(), then after it, then after it for 25 s only,
+and the errno and name counts are printed. It runs on a build with or without the repair (--base only changes what is expected).
 spread: a directory changes from local to spread layout between two pages of one listing; needs the fault
 build (EFS_FAULT_DIR_SPREAD_MIN).
 removed: the other mount empties and removes a half-read directory; prints what the program's next calls get,
@@ -63,14 +63,17 @@ def main():
             return d, set(names)
 
         if a.cell == 'outage':
-            for when in ('before the first readdir', 'after the first readdir'):
-                d, want = made(when.split()[0], 10000)
+            for when in ('before the first readdir', 'after the first readdir', 'after it, back after 25 s'):
+                d, want = made(when.split()[-1] if when[-1] == 's' else when.split()[0], 10000)
                 fd, seen, failed_with = os.open(d, os.O_RDONLY | os.O_DIRECTORY), [], None
                 if when.startswith('after'):
                     seen += [n for n, _ in getdents(fd)]
                 had = len(seen)
                 for i in (2, 3):
                     c.procs[i].send_signal(signal.SIGSTOP)
+                back = threading.Timer(25, lambda: [c.procs[i].send_signal(signal.SIGCONT) for i in (2, 3)])
+                if when.endswith('25 s'):
+                    back.start()
                 t = time.monotonic()
                 try:
                     while (got := getdents(fd)) is not None:
@@ -78,6 +81,7 @@ def main():
                 except OSError as e:
                     failed_with = e.errno
                 finally:
+                    back.cancel()
                     for i in (2, 3):
                         c.procs[i].send_signal(signal.SIGCONT)
                 dt = time.monotonic() - t
@@ -88,8 +92,9 @@ def main():
                 print(f'OUTAGE {when}: had {had}, errno {errno.errorcode.get(failed_with)} after {during} names and '
                       f'{dt:.1f} s; same handle then ends at {len(seen)}', flush=True)
                 # The first readdir() ends EIO at 30 s on either build. A later one needs no member without the
-                # repair (the first held every name); with it, it asks for a page and ends EBUSY.
-                want_errno = errno.EIO if when.startswith('before') else None if a.base else errno.EBUSY
+                # repair (the first held every name); with it, it asks for a page and waits as the first one does.
+                want_errno = (errno.EIO if when.startswith('before') else
+                              None if a.base or when.endswith('25 s') else errno.EIO)
                 check(f'members stopped {when}', failed_with == want_errno and sorted(seen) == sorted(want))
         elif a.cell == 'removed':
             for how in ('getdents64', 'readdir'):

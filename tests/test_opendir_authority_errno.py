@@ -45,7 +45,9 @@ static const struct fuse_ctx *ll_ctx(void){return NULL;}
 static int check_access(const struct efs_inode *row,unsigned uid,unsigned gid,int mode){(void)row;(void)uid;(void)gid;(void)mode;return 0;}
 static int readdir_collect_page(struct readdir_collect_arg *col,struct efs_inode *ents,unsigned n){(void)col;(void)ents;(void)n;collect_calls++;return 0;}
 static int efs_client_rpc_readdir_cur(uint64_t export_id,uint64_t parent,struct efs_inode *ents,uint32_t *n,uint32_t *src,char *name,uint32_t *done){(void)export_id;(void)parent;(void)ents;(void)src;(void)name;readdir_calls++;*n=0;*done=1;return readdir_rc;}
-'''+function('fuse_stat_errno')+function('ll_opendir')+function('efs_fuse_readdir_ino')+function('dirh_pages')+r'''
+'''+function('fuse_stat_errno')+function('ll_opendir')+function('efs_fuse_readdir_ino')+r'''
+static int dirh_page(efs_ino_t ino,struct efs_inode *e,uint32_t *n,uint32_t *src,char *name,uint32_t *done){return efs_client_rpc_readdir_cur(g_client.export_id,ino,e,n,src,name,done);} /* its retry: test_k465_long_listing */
+'''+function('dirh_pages')+r'''
 static int list_all(fuse_ino_t ino,struct readdir_collect_arg*col,struct efs_inode*row){
  struct efs_dirh dh={.ino=ino,.col=*col};int rc=efs_fuse_readdir_ino(ino,&dh.col,row);if(!rc)rc=dirh_pages(&dh,SIZE_MAX);*col=dh.col;return rc;}
 int main(void){
@@ -61,7 +63,9 @@ int main(void){
  kind=0;ll_opendir((void*)1,42,NULL);assert(opens==2&&!allocations);
  struct readdir_collect_arg col={0};stat_rc=0;is_dir=1;kind=0;
  for(unsigned i=0;i<sizeof(cases)/sizeof(*cases);i++){
-  readdir_rc=cases[i][0];assert(list_all(42,&col,NULL)==-cases[i][1]);
+  readdir_rc=cases[i][0];
+  int want=cases[i][1]==EBUSY?EIO:cases[i][1]; /* K602: a listing page is never EBUSY */
+  assert(list_all(42,&col,NULL)==-want);
   assert(!collect_calls&&!col.count); /* no partial listing after refusal */
  }
  unsigned before=readdir_calls;stat_rc=EFS_ERR_BUSY;readdir_rc=0;
