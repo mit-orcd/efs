@@ -43,7 +43,7 @@ so 4 KiB appends save about half, not all.
 
 ## Mounted and sanitizers (fstor007, source `4419bd22d3`, host shared)
 
-`append_cells.py check`: two mounts, two threads each, 300 records of 4 KiB per thread with O_APPEND, every record
+`scripts/evidence/k603/append_cells.py check`: two mounts, two threads each, 300 records of 4 KiB per thread with O_APPEND, every record
 exactly once through a third mount; an append after an ftruncate that grew the file reads zeros in the gap (three
 sizes). PASS over TCP and RDMA (mlx5_0). `test_k137_shared_append`, `test_k211_append_beside`,
 `test_k272_append_second_fd` PASS on both; `test_k188_held_append` PASS on TCP.
