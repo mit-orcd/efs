@@ -42,6 +42,7 @@ MODE = sys.argv[1] if len(sys.argv) > 1 else 'slow'
 assert MODE in ('slow', 'stopped', 'fenced', 'session', 'overwrite', 'unflushed',
                 'overwrite-receipt', 'overwrite-receipt-miss'), MODE
 FENCED = MODE in ('fenced', 'session')
+RECEIPT_FORM = MODE in ('slow', 'overwrite') or MODE.startswith('overwrite-receipt')
 
 
 def commit_sum(c, node):
@@ -72,8 +73,10 @@ def main():
     env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
     env['EFS_TRANSPORT'] = 'tcp'
     env['EFS_RAFT_DBG'] = '1'   # the apply lines `applied truncate-lazy`
-    if MODE.startswith('overwrite-receipt'):
-        env['EFS_FAULT_TRUNC_KEEP_CALLER'] = '1'   # the held copy goes on past its gone caller, to the receipt
+    # The receipt form is the default for slow and overwrite: the held copy goes on past its gone caller to the receipt
+    # of its committed identity (a build with the repair). Base builds ignore the hook: their copy reaches the state check.
+    if RECEIPT_FORM:
+        env['EFS_FAULT_TRUNC_KEEP_CALLER'] = '1'
     if MODE == 'overwrite-receipt-miss':
         env['EFS_FAULT_TRUNC_RECEIPT_MISS'] = '1'  # deliberate break: the probe finds no receipt
     c = k.Cluster(work, 'c', (1, 2, 3), env)
@@ -205,44 +208,28 @@ def main():
             # index alone is not a proposal of the held copy: D needs the index moved AND no handler refusal.
             proposed = len(set(commits)) != 1 and not refused
             res = ('B' if not proposed else 'E') if got == want else 'D'
-        elif MODE.startswith('overwrite-receipt'):
-            # R: the late copy was answered from the receipt of its committed identity (the replay line on a member),
-            # nothing cut, the bytes the caller wrote after the call are unchanged. miss: no receipt, so the state
-            # check must refuse it (B); a cut is D.
+        else:
+            # Outcomes (every mode but session): R the late copy was answered from the receipt of its committed identity
+            # (the replay line on a member), nothing cut, the caller's bytes stand: a pass for order a; B the state check
+            # refused it: a pass (base order, or the receipt-miss break); A safe, the copy was dropped as abandoned before
+            # any check, nothing proposed: NOTRUN for the mode, never a pass; D bytes cut: red; E intact but an entry was
+            # proposed and nothing refused it or replayed it: red.
             lines = ''.join(c.last_run(i) for i in (1, 2, 3))
             replay = 'truncate replayed from receipt' in lines
             moved = re.search(r'truncate refused: state moved', lines)
+            abandoned = 'truncate abandoned, its caller is gone' in lines
             if got != want:
                 res = 'D'
-            elif MODE == 'overwrite-receipt' and replay and not moved:
+            elif replay and not moved:
                 res = 'R'
-            elif MODE == 'overwrite-receipt-miss' and moved:
-                res = 'B'
-            else:
-                res = 'E'
-            print(f'receipt replay line seen: {bool(replay)}; state-moved refusal seen: {bool(moved)}', flush=True)
-        else:
-            # Outcomes: B the state check refused the late copy; A safe, the check was not reached (the copy was
-            # dropped as abandoned, nothing proposed: NOTRUN for the mode, never a pass); D bytes cut; E intact but an
-            # entry was proposed and no handler refusal was logged.
-            abandoned = 'truncate abandoned, its caller is gone' in c.last_run(HOLD_NODE)
-            if got != want:
-                res = 'D'
-            elif refused:
+            elif moved:
                 res = 'B'
             elif abandoned:
                 res = 'A'
             else:
                 res = 'E'
-        if MODE == 'unflushed':
-            # a truncate that ran first and then the write is a valid order; so is an fsync error; a silent mix is not
-            after = b'A' * 50000 + b'\0' * 150000 + b'Z' * 60000
-            if got == want or fsync_err:
-                res = 'B'
-            elif got == after:
-                res = 'C'   # the late copy ran: it cut the old bytes; the caller's unflushed write came after it
-            else:
-                res = 'D'
+            print(f'receipt replay line seen: {bool(replay)}; state-moved refusal seen: {bool(moved)}; '
+                  f'abandoned seen: {bool(abandoned)}', flush=True)
         print(f'step 6: after the late copy: size {sz} (was {len(want)}), bytes equal: {got == want}', flush=True)
         print(f'K121 late truncate: RESULT {res} ' + {'R': '(answered from the receipt of the committed identity: nothing cut, the caller bytes stand)', 'B': '(late copy refused by the state check)', 'A': '(safe: the late copy was dropped as abandoned, the state check was not reached: NOTRUN for this mode)', 'D': '(bytes CUT: acknowledged data lost)', 'E': '(data intact, but an entry was proposed for the held copy and no handler refusal was logged)', 'C': '(late copy APPLIED after its error: it cut bytes 50000-200000; the unflushed write survived)'}.get(res, '(unclassified)'), flush=True)
     finally:
