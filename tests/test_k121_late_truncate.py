@@ -111,12 +111,21 @@ def main():
                 c.procs[STOP_NODE].send_signal(signal.SIGCONT)
                 c.procs[HOLD_NODE].send_signal(signal.SIGCONT)
         print(f"step 3: truncate returned {r} ; cut line seen: {'node-waiter-cut' in m.text() or 'node-dial-silent' in m.text()}", flush=True)
-        assert 'error' in r, f'the truncate succeeded ({r}): the repeat did not fail, order not produced'
+        # K510: the repaired client's second copy (to another member) applies the cut at about 8 s; the copy
+        # held on node 3 is still in flight. Order a: the cut succeeded (50000 bytes), the caller writes after
+        # the call ended and fsyncs, the late first copy then arrives: nothing it cut may be acknowledged data.
+        # Order error: the call failed (the first copy's own 8 s bound, or the base's EBUSY): the old order.
+        if r.get('value') == 'ok' and MODE != 'stopped':
+            assert r['seconds'] < 20, r
+            order, size0 = 'a', 50000
+        else:
+            assert 'error' in r, f'the truncate neither failed nor succeeded at 8 s ({r}): order not produced'
+            order, size0 = 'error', 200000
         k.place_leaders(c, HOLD_NODE, groups=(0, 2), timeout=60)
         st = f.stat().st_size
         chk = k.Mount(c, MOUNT_NODE, 'chk')   # a fresh mount: no cached attributes
         st2 = (chk.path / 'd' / 'f').stat().st_size
-        print(f'step 3: size after the error: first mount {st}, fresh mount {st2}', flush=True)
+        print(f'step 3: order {order}; size after the call: first mount {st}, fresh mount {st2}', flush=True)
         if MODE == 'stopped' and st == st2 == 50000:
             # the client's repeat (same identity) was applied when the members resumed: the caller got an error for a
             # truncate that took effect. The held first copy then only meets its receipt. Not the order under test.
@@ -124,36 +133,41 @@ def main():
                   'caller saw an error for an applied truncate; no acknowledged data is cut after that', flush=True)
             res = 'B'
             return 2
-        assert st == st2 == 200000, (st, st2)
+        assert st == st2 == size0, (st, st2)
         if FENCED:
             m.close()
             m = k.Mount(c, MOUNT_NODE, 'mnt1b')   # the first mount's session is gone; a new one reads the file
             f = m.path / 'd' / 'f'
         ufd = None
         if MODE == 'overwrite':
+            o0, n0 = (10000, 20000) if order == 'a' else (60000, 100000)
             with open(f, 'r+b') as h:
-                h.seek(60000)
-                h.write(b'Y' * 100000)
-            want = b'A' * 60000 + b'Y' * 100000 + b'A' * 40000
+                h.seek(o0)
+                h.write(b'Y' * n0)
+                h.flush()
+                os.fsync(h.fileno())
+            want = b'A' * o0 + b'Y' * n0 + b'A' * (size0 - o0 - n0)
             assert f.read_bytes() == want
-            print('step 4: 100000 bytes inside the file overwritten, size unchanged, reads back whole', flush=True)
+            print(f'step 4: {n0} bytes inside the file overwritten at {o0}, size unchanged, reads back whole', flush=True)
         elif MODE == 'session':
-            want = b'A' * 200000
+            want = b'A' * size0
             assert f.read_bytes() == want
             print('step 4: remounted, nothing written; state unchanged since the caller looked', flush=True)
         elif MODE == 'unflushed':
             ufd = os.open(f, os.O_RDWR)
-            os.pwrite(ufd, b'Z' * 60000, 200000)   # no fsync, no close: the data is the caller's, still on this client
-            want = b'A' * 200000 + b'Z' * 60000
+            os.pwrite(ufd, b'Z' * 60000, size0)   # no fsync, no close: the data is the caller's, still on this client
+            want = b'A' * size0 + b'Z' * 60000
             print('step 4: 60000 bytes written past the end, not flushed', flush=True)
         else:
             with open(f, 'r+b') as h:
-                h.seek(200000)
+                h.seek(size0)
                 h.write(b'Z' * 60000)
-            assert f.stat().st_size == 260000
-            want = b'A' * 200000 + b'Z' * 60000
+                h.flush()
+                os.fsync(h.fileno())
+            assert f.stat().st_size == size0 + 60000
+            want = b'A' * size0 + b'Z' * 60000
             assert f.read_bytes() == want
-            print('step 4: file extended to 260000 bytes, reads back whole', flush=True)
+            print(f'step 4: file extended to {size0 + 60000} bytes, fsynced, reads back whole', flush=True)
         commits = []
         if MODE == 'session':
             commits.append(commit_sum(c, HOLD_NODE))

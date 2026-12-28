@@ -525,13 +525,14 @@ static int fuse_setattr_apply(fuse_ino_t ino, struct stat *attr, int to_set,
     return 0;
 }
 
-/* K510: the server applied a truncate (its answer row is kept in the local cache by resize_file), but the attribute
- * read after it failed: the reply is that row with the new size, so the call does not fail on the read. */
-static int setattr_applied_reply(fuse_ino_t ino, const struct stat *attr, struct stat *reply)
+/* K510: after an applied truncate the SETATTR answer (the post-cut row) is in the local cache, put there by resize_file:
+ * that is the reply, no GETATTR. Only without a cached row is the attribute read made, and its own errno is returned. */
+static int size_applied_reply(fuse_ino_t ino, const struct stat *attr, struct stat *reply,
+                              struct fuse_file_info *fi, const struct efs_metadata_barrier *barrier)
 {
     struct efs_inode row;
     if (efs_client_stat_local((efs_ino_t)ino, &row) != EFS_OK)
-        return -EIO;
+        return barrier ? efs_fuse_getattr_paused(barrier, reply) : efs_fuse_getattr_ino(ino, reply, fi);
     fill_stat_from_inode(reply, &row);
     reply->st_size = attr->st_size;
     return 0;
@@ -546,20 +547,16 @@ static int fuse_setattr_held(fuse_ino_t ino, struct stat *attr, int to_set,
         int rc = fuse_setattr_apply(ino, attr, to_set, fi);
         if (rc)
             return rc;
-        rc = efs_fuse_getattr_ino(ino, reply, fi);
-        if (rc && (to_set & FUSE_SET_ATTR_SIZE)) {
-            /* K510: the truncate is applied; a failed read after it must not fail the call. */
-            fprintf(stderr, "fuse: setattr ino=%llu: truncate applied, attribute read failed (rc=%d); reply from the cache\n",
-                    (unsigned long long)ino, rc);
-            rc = setattr_applied_reply(ino, attr, reply);
-        }
-        return rc;
+        if (to_set & FUSE_SET_ATTR_SIZE)
+            return size_applied_reply(ino, attr, reply, fi, NULL);
+        return efs_fuse_getattr_ino(ino, reply, fi);
     }
     struct efs_inode row;
     int rc = efs_client_stat_refresh(ino, &row);
     if (rc != EFS_OK)
         return setattr_gone_by_path(efs_rc_to_errno(rc), fi);
     struct efs_metadata_barrier barrier = {0};
+    int applied = 0;
     rc = efs_metadata_begin(&barrier, &row, 0);
     if (rc == EFS_OK) {
         efs_client_metadata_seq = barrier.id.seq;
@@ -579,21 +576,21 @@ static int fuse_setattr_held(fuse_ino_t ino, struct stat *attr, int to_set,
             efs_wait_scope_leave(&scope);
         }
         efs_client_metadata_seq = 0;
-        if (!rc && (to_set & FUSE_SET_ATTR_SIZE) && S_ISREG(row.mode)) {
-            /* K510: the truncate is applied; a failed read after it must not fail the call (see above). */
-            int grc = efs_fuse_getattr_paused(&barrier, reply);
-            if (grc) {
-                fprintf(stderr, "fuse: setattr ino=%llu: truncate applied, attribute read failed (rc=%d); reply from the cache\n",
-                        (unsigned long long)ino, grc);
-                grc = setattr_applied_reply(ino, attr, reply);
-            }
-            rc = grc;
+        if (!rc && (to_set & FUSE_SET_ATTR_SIZE)) {
+            applied = 1;
+            rc = size_applied_reply(ino, attr, reply, fi, S_ISREG(row.mode) ? &barrier : NULL);
         } else if (!rc)
             rc = S_ISREG(row.mode) ? efs_fuse_getattr_paused(&barrier, reply) :
                                      efs_fuse_getattr_ino(ino, reply, fi);
     } else
         rc = efs_rc_to_errno(rc);
     int end = efs_metadata_end(&barrier);
+    if (applied && end != EFS_OK) {
+        /* K510: the truncate is applied; the barrier's end failing afterwards does not turn it into a failed call. */
+        fprintf(stderr, "fuse: setattr ino=%llu: truncate applied, barrier end failed (rc=%d); the call stands\n",
+                (unsigned long long)ino, end);
+        return rc;
+    }
     return rc ? rc : efs_rc_to_errno(end);
 }
 
