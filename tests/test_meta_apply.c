@@ -9278,6 +9278,14 @@ static uint32_t k121_lane_bytes(struct k121_late *l, uint8_t *out)
     return efs_kv_get(l->f.kv, key, kl, out, &len) == EFS_OK ? len : 0;
 }
 
+/* A record on another chunk of the lane: it makes the lane's row, and the cell's own record stays unpublished. */
+static void k121_lane_row(struct k121_late *l)
+{
+    l->ci += EFS_META_LANES;
+    CHECK(k121_late_record(l, l->old_epoch) == EFS_OK, "a row on the lane");
+    l->ci -= EFS_META_LANES;
+}
+
 /* stamped: old refused after RESOLVE, the relabelled epoch applies; a second shrink moves both on */
 static void test_k121_design_orders(void)
 {
@@ -9285,13 +9293,15 @@ static void test_k121_design_orders(void)
     struct k121_seen a;
 
     k121_order_setup(&l, "k121d1");
-    CHECK(k121_late_record(&l, l.old_epoch) == EFS_OK, "a row on the lane");
+    k121_lane_row(&l);
     k121_stamped_shrink(&l, EFS_TXN_COMMIT);
     CHECK(k121_late_record(&l, l.old_epoch) == EFS_ERR_STALE, "old epoch refused");
     CHECK(k121_late_record(&l, l.old_epoch + 1) == EFS_OK, "relabelled applies");
     k121_look(l.f.kv, &l.f.cc, l.f.ino, &a);
     CHECK(a.size >= l.end, "and is visible");
     k121_stamped_shrink(&l, EFS_TXN_COMMIT);
+    l.ci += 2 * EFS_META_LANES; /* another object of the same lane, past the cut */
+    l.end = (uint64_t)(l.ci + 1) * EFS_MIN_CHUNK_SIZE;
     CHECK(k121_late_record(&l, l.old_epoch + 1) == EFS_ERR_STALE, "first epoch refused after the second shrink");
     CHECK(k121_late_record(&l, l.old_epoch + 2) == EFS_OK, "second epoch applies");
     efs_kv_mem_free(l.f.kv);
@@ -9304,7 +9314,7 @@ static void test_k121_design_abort_extend(void)
     uint8_t before[LANE_VAL], after[LANE_VAL];
 
     k121_order_setup(&l, "k121d2");
-    CHECK(k121_late_record(&l, l.old_epoch) == EFS_OK, "a row on the lane");
+    k121_lane_row(&l);
     uint32_t n = k121_lane_bytes(&l, before);
     k121_stamped_shrink(&l, EFS_TXN_ABORT);
     CHECK(n && k121_lane_bytes(&l, after) == n && !memcmp(before, after, n), "ABORT: the lane is byte-equal");
@@ -9327,7 +9337,7 @@ static void test_k121_design_two_captures(void)
     uint64_t e = 0;
 
     k121_order_setup(&l, "k121d3");
-    CHECK(k121_late_record(&l, l.old_epoch) == EFS_OK, "a row on the lane");
+    k121_lane_row(&l);
     gfix_capture(&l.f, EFS_META_TRUNCATE_SHRINK, 63 * (uint64_t)EFS_MIN_CHUNK_SIZE, 2);
     k121_stamp(&l);
     second = l.f;
@@ -9387,11 +9397,10 @@ static void test_k121_design_conditional(void)
 
         k121_order_setup(&l, own ? "k121d6" : "k121d5");
         l.ci = (uint32_t)(own ? l.f.own_lane : l.f.other_lane);
-        CHECK(k121_late_record(&l, l.old_epoch) == EFS_OK, "a row on the lane");
         CHECK(efs_meta_apply_get_inode(l.f.kv, l.f.ino, &r) == EFS_OK, "row");
         memset(&p, 0, sizeof(p));
         p.ino = l.f.ino;
-        p.chunk_index = l.ci + EFS_META_LANES;      /* no row yet */
+        p.chunk_index = l.ci + 5 * EFS_META_LANES;  /* no row yet */
         p.new_size = (uint64_t)(p.chunk_index + 1) * EFS_MIN_CHUNK_SIZE;
         p.coding_profile_id = EFS_META_PROFILE_K2F1;
         p.content_epoch = l.old_epoch;
