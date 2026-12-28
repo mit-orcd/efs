@@ -175,6 +175,31 @@ int main(void)
     for (unsigned i = 0; i < 5000; i++) if (i % 3) assert(seen[i] == 1);
     closed();
 
+    /* Created, removed and renamed between pages, and each time the very name the next page continues
+     * after is removed: a name that exists during the whole listing appears exactly once. */
+    {
+        static unsigned char touched[SLOTS];
+        unsigned cursors = 0;
+        fill(6000);
+        for (unsigned i = 1; i < 6000; i += 2) present[i] = 0;
+        opened();
+        struct efs_dirh *dh = (struct efs_dirh *)(uintptr_t)fi.fh;
+        off = 0;
+        for (unsigned round = 0; step(off) > 0; round++) {
+            off = last_off;
+            if (dh->done) continue;
+            unsigned cur = (unsigned)atoi(dh->next_name + 1);
+            if (present[cur]) { present[cur] = 0; touched[cur] = 1; cursors++; }
+            unsigned e = (round * 613 % 3000) * 2, o = (round * 397 % 3000) * 2 + 1;
+            present[e] = 0; touched[e] = 1;          /* removed, or renamed from */
+            present[o] = 1; touched[o] = 1;          /* created, or renamed to */
+        }
+        assert(cursors >= 5 && !error);
+        for (unsigned i = 0; i < 6000; i++) assert(seen[i] <= 1);
+        for (unsigned i = 0; i < 6000; i += 2) if (!touched[i]) assert(seen[i] == 1);
+        closed();
+    }
+
     puts("large listing: counts grow with the entries, seekdir, failed and empty pages, repeats and churn PASS");
     return 0;
 }
