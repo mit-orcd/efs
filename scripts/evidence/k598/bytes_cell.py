@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """K598: files of 4, 60, 64 KiB, an odd length, two chunks and zeros, written through one mount and read back through
-a second one; then every fragment file on the three members' drives, as (size, sha of the payload) lines, and the
+a second one; then every fragment file on the three members' drives, as (path, size, sha of the whole file) lines, and the
 members' stop lines.
 
 argv: TREE (built: tests/faults/efsd efs-fuse efs-mgmt). Transport and device from the environment. Run it on the
@@ -47,13 +47,14 @@ finally:
     c.stop_all()
 frags = []
 for i in (1, 2, 3):
-    for d, _, names in os.walk(c.dir / f'n{i}' / 'data'):
+    top = c.dir / f'n{i}' / 'data'
+    for d, _, names in os.walk(top):
         for f in names:
             p = Path(d) / f
-            raw = p.read_bytes()
-            frags.append((len(raw), hashlib.sha256(raw[:-4096]).hexdigest()))
-for size, digest in sorted(frags):
-    print('FRAG', size, digest)
+            raw = p.read_bytes()  # the whole file, the record's tail page included
+            frags.append((str(p.relative_to(top)), len(raw), hashlib.sha256(raw).hexdigest()))
+for name, size, digest in sorted(frags):
+    print('FRAG', name, size, digest)
 for i in (1, 2, 3):
     said = (c.dir / f'n{i}.log').read_text(errors='replace')
     for line in said.splitlines():

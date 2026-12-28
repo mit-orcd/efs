@@ -6,4 +6,4 @@ for t in base new; do for tr in rdma tcp; do
   grep -E '^(READBACK|n[123]:)' $R/cell-$t-$tr.log
   grep '^FRAG' $R/cell-$t-$tr.log > $R/frag-$t-$tr.txt
 done; done
-for tr in rdma tcp; do echo "frag $tr: $(wc -l < $R/frag-new-$tr.txt) files, $(cmp -s $R/frag-base-$tr.txt $R/frag-new-$tr.txt && echo EQUAL || echo DIFFER) sizes $(cut -d' ' -f2 $R/frag-new-$tr.txt | sort -u | tr '\n' ' ')"; done
+for tr in rdma tcp; do echo "frag $tr: $(wc -l < $R/frag-new-$tr.txt) files, $(cmp -s $R/frag-base-$tr.txt $R/frag-new-$tr.txt && echo EQUAL || echo DIFFER) sizes $(cut -d' ' -f3 $R/frag-new-$tr.txt | sort -u | tr '\n' ' ')"; done
