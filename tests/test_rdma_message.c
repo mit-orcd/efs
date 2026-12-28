@@ -1,3 +1,4 @@
+#include "efs/protocol.h"
 #include "efs/rdma_message.h"
 #include <assert.h>
 #include <pthread.h>
@@ -219,6 +220,55 @@ static void direct(void)
     assert(efs_rmsg_rx_feed(&r,wire,reply(1,FULL,0,FULL))==-1);
     untouched();assert(!allocs && !b.used);
 }
+/* K598: a PUT's fragment data lies on 4096 in the assembly buffer; every other message keeps malloc's base.
+ * Every free gets the pointer alloc returned (release, destroy of a partial message, poisoned stream). */
+static unsigned char *live[4];
+static void *tracked_alloc(size_t n)
+{
+    for(unsigned i=0;i<4;i++) if(!live[i]) return live[i]=malloc(n);
+    return NULL;
+}
+static void tracked_free(void *p)
+{
+    for(unsigned i=0;i<4;i++) if(live[i]==p) { live[i]=NULL;free(p);return; }
+    assert(!"freed a pointer alloc did not return");
+}
+static void puts_aligned(void)
+{
+    const unsigned data=5+EFS_PUT_HEADER_LEN,total=data+65536;
+    static unsigned char wirep[86016],body[5+EFS_PUT_HEADER_LEN+65536];
+    for(unsigned i=0;i<total;i++) body[i]=(unsigned char)(i*31u);
+    be32(body,total-4);
+    /* one segment; several; a first segment of only the 5 bytes that name the type */
+    const unsigned first[]={total,4096,5},rest[]={total,4096,30000};
+    for(unsigned mode=0;mode<3;mode++) for(unsigned other=0;other<2;other++) {
+        body[4]=other ? EFS_MSG_PUT_CHUNK+1 : EFS_MSG_PUT_CHUNK;
+        struct efs_rmsg_budget b={1u<<20,0};struct efs_rmsg_rx r;
+        assert(!efs_rmsg_rx_init(&r,&b,1u<<20,86016,1u<<20,2));
+        r.alloc=tracked_alloc;r.dealloc=tracked_free;
+        for(unsigned off=0;off<total;) {
+            unsigned n=off?rest[mode]:first[mode];if(n>total-off)n=total-off;
+            if(n>86016-32)n=86016-32;
+            assert(efs_rmsg_rx_feed(&r,wirep,segment(wirep,1,total,off,n,body))==(off+n==total));
+            off+=n;
+        }
+        const struct efs_rmsg_view *v=efs_rmsg_rx_peek(&r);
+        assert(v && v->len==total && !memcmp(v->frame,body,total));
+        if(!other) assert((uintptr_t)(v->frame+data)%4096==0);
+        else assert((uintptr_t)v->frame%16==0);
+        assert(b.used==total+(other?0:4095) && r.used==b.used);
+        efs_rmsg_rx_release(&r);assert(!b.used && !r.used);
+        /* a partial message, then destroy; and then a poisoned stream */
+        for(unsigned poison=0;poison<2;poison++) {
+            assert(!efs_rmsg_rx_init(&r,&b,1u<<20,86016,1u<<20,2));
+            r.alloc=tracked_alloc;r.dealloc=tracked_free;
+            assert(!efs_rmsg_rx_feed(&r,wirep,segment(wirep,1,total,0,100,body)));
+            if(poison) assert(efs_rmsg_rx_feed(&r,wirep,segment(wirep,2,total,100,100,body))==-1);
+            efs_rmsg_rx_destroy(&r);assert(!b.used && !r.used);
+            for(unsigned i=0;i<4;i++) assert(!live[i]);
+        }
+    }
+}
 static void credits(void)
 {
     struct efs_rmsg_credits c;
@@ -257,10 +307,10 @@ static void *worker(void *unused)
 }
 int main(void)
 {
-    setup();golden();sizes();failures();direct();credits();pthread_t t[8];
+    setup();golden();sizes();failures();direct();puts_aligned();credits();pthread_t t[8];
     for(unsigned i=0;i<8;i++) assert(!pthread_create(&t[i],NULL,worker,NULL));
     for(unsigned i=0;i<8;i++) assert(!pthread_join(t[i],NULL));
     assert(!shared.used);
-    puts("RDMA message foundation: golden bytes, 64MiB+ framing, malformed streams, allocation/queue/global refusal, direct one-frame receive, credits and concurrent reservations PASS");
+    puts("RDMA message foundation: golden bytes, 64MiB+ framing, malformed streams, allocation/queue/global refusal, direct one-frame receive, PUT data on 4096, credits and concurrent reservations PASS");
     return 0;
 }
