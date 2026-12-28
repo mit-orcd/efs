@@ -1,8 +1,33 @@
 # Three live gate steps over TCP and RDMA on the 1.0.2 base, December 28, 2026
 
-**Verdict: PASS.** `k13-tickets`, `fragment-integrity` and `d5-expiry` pass over TCP and, as new `-rdma` steps, over RDMA
-in one `qualify.py` run; each script forced back to TCP fails when RDMA is asked for. For 1.0.2's release run. Branch
-`claude/102d-transport` on `claude/102-decided` `f6cfa91a19`, not merged. Tests and scripts only.
+**Verdict: PASS for two steps.** `k13-tickets` and `d5-expiry` pass over TCP and, as new `-rdma` steps, over RDMA;
+`fragment-integrity` stays TCP only and prints NOTRUN when RDMA is asked for (tech lead's ruling: its probes send their
+PUTs over its own TCP sockets, so its load is never on RDMA). For 1.0.2's release run. Branch `claude/102d-transport`,
+with `claude/102-decided` `f902fc764b` merged in, not merged elsewhere. Tests and scripts only.
+
+## With `f902fc764b` merged: `54aea6db62`
+
+fcstor003, `mlx5_2`, held shared. sha256: `efsd` `1e0412d4cb94`, `efs-fuse` `1728e6252201`, `tests/faults/efsd`
+`c747e5a9e9e2`. Reproduce: `scripts/evidence/tests_transport/gate_rdma_shapes.sh RUN /data1/NN TREE_REF COMMIT12`.
+
+| Loopback cell, `--rdma-dev mlx5_2` | `k13-tickets-rdma` | `d5-expiry-rdma` |
+|---|---|---|
+| 4 members | PASS, 24 s | PASS, 130 s |
+| 5 members | PASS, 27 s | PASS, 122 s |
+| 6 members | PASS, 24 s | PASS, 127 s |
+| 9 members | PASS, 28 s | PASS, 134 s |
+
+Each `k13` step prints 4 lines and each `d5` step 5, all `rdma on mlx5_2`; `cell_unshown` shows every one. Both steps
+start their own clusters (3 and 4 members), so the cell's size changes only the shared cluster beside them. The 4 member
+matrix entry lists `d5-expiry` only; `k13-tickets-rdma` was selected by name there.
+
+In the same run: `test_qualify_driver.py`, `test_candidate_run.py` (whole tree) and `test_fixture_interrupt.py` pass under
+3.9; `fragment-integrity` passes as its TCP step (6 tcp lines) and prints NOTRUN under `rdma`; `docs-check` passes on the
+Mac. The 13 lock cells and the breaks were not rerun on this merge.
+
+## Before the ruling and the merge: `01224d3e6c5d`
+
+The run below is on the base `f6cfa91a19` and had the `fragment-integrity-rdma` step, since removed.
 
 - Run: commit `01224d3e6c5d` (binaries carry it), fcstor003, `mlx5_2`, held shared, one three-member loopback cell with
   `--rdma-dev`. sha256: `efsd` `cd986d27b358`, `efs-fuse` `60da35e9caf5`, `tests/faults/efsd` `59794a87ef59`.
@@ -19,10 +44,6 @@ in one `qualify.py` run; each script forced back to TCP fails when RDMA is asked
 | `d5-expiry-rdma` | PASS, 132 | 5 `rdma on mlx5_2` | shown |
 
 `identity` and `topology` passed in the same run.
-
-**What `fragment-integrity-rdma` shows:** members that started on RDMA, and the client helper run with
-`EFS_TRANSPORT=rdma`. The test's PUT probes go over its own TCP sockets, so it does not show the PUT path over RDMA.
-`cell_unshown` says shown from the shared cluster's logs; this step's own proof is the six printed lines.
 
 **Nothing set** (the three scripts run directly, `d5` with `--no-posix`): all exit 0, members and mounts tcp.
 `fragment`'s two cluster-founding commands print `auto`, as before this change (`ticket_put.py` gives them no environment).
@@ -41,12 +62,12 @@ raised StopIteration`; `test_tree`: `AssertionError: Lists differ: ['K001: plan 
 from a copy of the tree without `docs/`. With the whole tree it passes here, as do `test_qualify_driver.py`,
 `test_namespace_fixture.py` and `test_fixture_interrupt.py`. Nothing to repair.
 
-**Not run:** the whole gate; the matrix's 4, 5, 6 and 9 member topologies with the new steps.
+**Not run:** the whole gate.
 
-**For the release run.** An RDMA cell gains three steps, about 170 s (the `Q3R` row's 5,700 s against a 5,284 s dry
-run). `gate_count_qualify` counts what is selected, so no number changes. `gate101/common.sh`'s "on tcp, no RDMA mode"
-text is now wrong for these three. `GATE_DEEPEST` guards `k269-getattr-reuse/run`; `k13-tickets-rdma/run/tmp` (a mount)
-is 2 bytes deeper and `fragment-integrity-rdma/tmp` 5.
+**For the release run.** An RDMA cell gains two steps, about 160 s (the `Q3R` row's 5,700 s against a 5,284 s dry run).
+`gate_count_qualify` counts what is selected, so no number changes. `gate101/common.sh`'s "on tcp, no RDMA mode" text is
+now wrong for `k13-tickets` and `d5-expiry`. `GATE_DEEPEST` guards `k269-getattr-reuse/run`; `k13-tickets-rdma/run/tmp`
+(a mount) is 2 bytes deeper.
 
-**Left on fcstor003:** under `/data1/12`: `de42tp`, `de42tp2`, `de42tp3`, `de42tl`; under `/tmp/efs/runs`, `/tmp/efs/logs`
-and `/tmp/efs/mounts`: the same four names. Nothing mounted or running.
+**Left on fcstor003:** under `/data1/12`: `de42tp`, `de42tp2`, `de42tp3`, `de42tl`, `de42sh`; under `/tmp/efs/runs`,
+`/tmp/efs/logs` and `/tmp/efs/mounts`: the same names. Nothing mounted or running.
