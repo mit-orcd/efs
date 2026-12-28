@@ -48,6 +48,9 @@ handler = [fn(write_c, p) for p in ('static void fuse_call_interrupted(', 'stati
 handler += [fn(write_c, p) for p in ('static void fuse_call_killed(', '\nvoid fuse_kill_watch(') if p in write_c]
 # The wait of the report that utimensat() and fsync() flush through (K208).
 handler += [fn((root / 'src/client/write.c').read_text(), 'static void report_waits_on_epoch(')]
+# K510: the SIZE reply helper that fuse_setattr_held calls, before it in lookup.c.
+if 'static int size_applied_reply(' in lookup_c:
+    handler += [fn(lookup_c, 'static int size_applied_reply(')]
 handler += [fn(lookup_c, 'static int fuse_setattr_held(')]
 # K398: the handlers' first line; this harness's cluster is never replaced.
 handler += ['#define LL_REPLACED(req, ino) do { } while (0)\n']
@@ -203,7 +206,7 @@ typedef struct fake_req *fuse_req_t;
 struct fake_req { int unused; };
 struct fuse_ctx { int pid; };
 struct fuse_file_info { int unused; };
-struct stat_stub { int unused; };
+struct stat_stub { int unused; off_t st_size; };
 #define FUSE_SET_ATTR_MODE 1
 #define FUSE_SET_ATTR_UID 2
 #define FUSE_SET_ATTR_GID 4
@@ -274,7 +277,12 @@ static int fuse_setattr_apply(fuse_ino_t ino, struct stat_stub *attr, int to_set
     }
     return efs_rc_to_errno(efs_client_rpc_setattr(1, ino, EFS_SETATTR_MODE, 0600, 0, 0, 0, 0, 0, 0, 0, NULL, NULL));
 }
-static int efs_fuse_getattr_paused(struct efs_metadata_barrier *b, struct stat_stub *s)
+/* support.c:1120: the size of the row (stat_set_size_blocks) */
+static void fill_stat_from_inode(struct stat_stub *s, const struct efs_inode *r) { s->st_size = (off_t)r->size; }
+/* ops.c:1516-1525: EFS_OK with the cached row, else NOT_FOUND. No chmod or utimens reaches size_applied_reply's SIZE branch. */
+int efs_client_stat_local(efs_ino_t i, struct efs_inode *out)
+{ (void)i; (void)out; return EFS_ERR_NOT_FOUND; }
+static int efs_fuse_getattr_paused(const struct efs_metadata_barrier *b, struct stat_stub *s) /* getattr.h:48 */
 { (void)b; (void)s; return 0; }
 static int efs_fuse_getattr_ino(fuse_ino_t i, struct stat_stub *s, struct fuse_file_info *fi)
 {

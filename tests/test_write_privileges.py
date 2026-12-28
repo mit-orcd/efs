@@ -197,7 +197,7 @@ int main(void){
  }
  /* Truncate asks whatever is held. */
  reset(0644);hold(S_IFREG|0644);assert(!cut(&f));assert(asks==1 && truncates==1);
- reset(06777);f.flags=0;assert(!cut(&f));assert(chmods==1 && truncates==1 && flushes==1 && truncate_deadline_seen==0); /* K510: a truncate sets no bound of its own */
+ reset(06777);f.flags=0;assert(!cut(&f));assert(chmods==1 && truncates==1 && flushes==1 && truncate_deadline_seen==31000);
  reset(06777);ctx.uid=200;assert(!cut(0));assert(chmods==1 && truncates==1);
  reset(06755);permission_error=-EACCES;assert(cut(0)==-EACCES && !chmods && !flushes && !truncates);
  reset(06755);flush_rc=EFS_ERR_IO;assert(cut(&f)==-EIO && chmods==1 && !truncates);
@@ -232,7 +232,7 @@ mutants=[('dirty EOF adoption',body.replace('efs_client_rpc_getattr_permissions(
  ('virtual metadata mutation',body.replace('virt_kind(ino) || ', '')),
  ('truncate bypass',body.replace('int prc = fuse_kill_privileges(ino);','int prc = 0;')),
  ('truncate premature publication',body.replace('int prc = fuse_kill_privileges(ino);','int prc = (efs_append_flush_report("truncate", (efs_ino_t)ino), fuse_kill_privileges(ino));')),
- ('truncate sets its own 8 s bound',body.replace('int prc = fuse_kill_privileges(ino);','deadline = now_ms + 8000; int prc = fuse_kill_privileges(ino);')),
+ ('truncate budget extended',body.replace('deadline = start + EFS_WAIT_B_MS','deadline = start + EFS_WAIT_B_MS + 1')),
  ('CAP_FSETID ignored',body.replace(' || (ctx->uid && caller_capable(CAP_FSETID, -1, -1))','')),
  ('uid 0 asks the row first',body.replace('!ctx->uid && caller_capable','0 && caller_capable')),
  ('zero stripped',body.replace('if (!size || off < 0', '(void)size; if (off < 0')),

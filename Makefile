@@ -1181,6 +1181,9 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k167_victim_lease_recheck.py
 	python3 tests/test_k167_truncate_estale.py
 	python3 tests/test_k167_setattr_estale.py
+	python3 tests/test_k510_setattr_resend.py
+	python3 tests/test_k510_truncate_attr.py
+	python3 tests/test_k121_late_truncate.py --judge-selftest
 	python3 tests/test_k134_mtime_rerun.py
 	python3 tests/test_k165_report_wait.py
 	python3 tests/test_host_batch_handoff.py
@@ -1990,6 +1993,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memo
 	python3 tests/test_k102_join_segment_guard.py
 	python3 tests/test_put_quota_reclaim.py
 	python3 tests/test_k176_full_store.py
+	python3 tests/test_k510_truncate_wire.py
 	python3 tests/test_k423_burst_space.py
 	python3 tests/test_k457_eio_mounted.py
 	python3 tests/test_k395_member_allowance.py

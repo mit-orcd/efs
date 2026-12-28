@@ -51,27 +51,28 @@ int main(void) {
  /* success: one cut, and the call sets no bound of its own */
  flush_rc=EFS_OK;
  assert(!efs_fuse_truncate_ino(1,0,&fi));
- assert(truncates==1&&!deadline);
- /* access error on a path truncate (no handle): EACCES before the flush */
- access_rc=-1;int before=flushes;
- assert(efs_fuse_truncate_ino(1,0,NULL)==-EACCES);
- assert(flushes==before&&truncates==1&&!fixture_barriers&&!efs_client_metadata_seq);
- access_rc=0;
- /* nested budget (K510): the caller's bound already spent at entry: EAGAIN, uncut, nothing flushed */
- deadline=1000;before=flushes;int tbefore=truncates;
+ assert(truncates==1&&seen==31000&&!deadline); /* 2c0830a9ea: the truncate's end is 30 s without progress */
+ assert(busy_seen==31000&&!busy_end);
+ /* Under a caller's bound (SETATTR's 8 s) this sets no end of its own, and a deadline a held BUSY moved is still
+  * moved on return: the caller reads the reply under it. */
+ busy_seen=0;deadline=9000;held_to=31000;assert(!efs_fuse_truncate_ino(1,0,&fi));
+ assert(!busy_seen&&deadline==31000);
+ deadline=0;assert(!efs_fuse_truncate_ino(1,0,&fi));
+ assert(busy_seen==31000&&!busy_end&&!deadline); /* its own bound is put back */
+ /* open(O_CREAT|O_TRUNC) of an existing file runs under create's 30 s: the 8 s and its extension are set here, never
+  * past the caller's, and the caller's is put back. */
+ held_to=0; /* the 31000 left by the case above must not move this one */
+ busy_seen=0;deadline=20000;assert(!efs_fuse_truncate_ino(1,0,&fi));
+ assert(!busy_seen&&!busy_end&&deadline==20000); /* the 30 s end is past the caller's 20 s: none set here (K510 2c0830a9ea) */
+ truncates=1;deadline=0;
+ int before=flushes;deadline=1000;
  assert(efs_fuse_truncate_ino(1,0,&fi)==-EAGAIN);
- assert(flushes==before&&truncates==tbefore&&deadline==1000);
- deadline=0;
- /* refused cut: the truncate returns BUSY, under a spent bound or a live one; truncate() is answered EIO */
- truncate_rc=EFS_ERR_BUSY;expire_on_cut=1;deadline=0;
- assert(efs_fuse_truncate_ino(1,0,&fi)==-EIO);
- expire_on_cut=0;deadline=0;
- assert(!fixture_barriers&&!efs_client_metadata_seq);
- deadline=now+5000;
- assert(efs_fuse_truncate_ino(1,0,&fi)==-EBUSY);
- assert(deadline==now+5000);                          /* the call did not move the caller's bound */
- deadline=0;
- /* the error adapter: BUSY from discovery stays BUSY; EIO stays EIO; a negative size is EINVAL */
+ assert(flushes==before&&deadline==1000);
+ deadline=0;stat_rc=EFS_ERR_IO;
+ assert(efs_fuse_truncate_ino(1,0,NULL)==-EIO);
+ assert(flushes==before&&seen==31000&&!deadline);
+ assert(efs_fuse_truncate_ino(1,-1,&fi)==-EINVAL);
+ /* Real errno adapter: BUSY is distinct from already-expired admission. */
  stat_rc=EFS_ERR_BUSY;before=flushes;
  assert(efs_fuse_truncate_ino(1,0,NULL)==-EBUSY);
  assert(flushes==before&&!deadline);

@@ -345,6 +345,10 @@ int efs_meta_apply_truncate_precond(struct efs_kv *kv, efs_ino_t ino,
     rc = efs_opid_probe(v_rc, vrc, &q->id, &rep);
     if (rc < 0)
         return rc;
+#if EFS_FAULTS
+    if (rc == 1 && getenv("EFS_FAULT_TRUNC_RECEIPT_MISS")) /* K121 receipt arm (test only): no receipt found */
+        rc = 0;
+#endif
     if (rc == 1)
         return EFS_OK;
     if (!e->revision || e->revision != revision || e->epoch != epoch ||
@@ -401,6 +405,12 @@ static int truncate_lazy_inner(struct efs_kv *kv,
     rc = efs_opid_probe(v_rc, vrc, &t->q.id, &rep);
     if (rc < 0)
         return rc;
+#if EFS_FAULTS
+    if (rc == 1 && getenv("EFS_FAULT_TRUNC_RECEIPT_MISS")) /* K121 receipt arm (test only): no receipt found */
+        rc = 0;
+    if (rc == 1)
+        fprintf(stderr, "raft-host: truncate replayed from receipt ino=%llu\n", (unsigned long long)t->ino);
+#endif
     if (rc == 1) {
         if (!rep.ino)
             return EFS_ERR_STALE; /* acknowledged and reclaimed: no result */

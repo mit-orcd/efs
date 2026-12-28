@@ -28605,6 +28605,12 @@ static int host_file_held(struct efs_raft_host *h, efs_ino_t ino)
  * stopped and resumed) must not cut: the application may have been told the call failed. */
 static int host_caller_gone(efs_ino_t ino)
 {
+#if EFS_FAULTS
+    /* K121 receipt arm (test only): EFS_FAULT_TRUNC_KEEP_CALLER lets a copy whose caller is gone go on, so the
+     * receipt answers it. Not set in production. */
+    if (getenv("EFS_FAULT_TRUNC_KEEP_CALLER"))
+        return 0;
+#endif
     if (!efs_tls_req_conn || !efs_conn_peer_closed(efs_tls_req_conn))
         return 0;
     APPLY_LOG("raft-host: truncate abandoned, its caller is gone ino=%llu\n", (unsigned long long)ino);

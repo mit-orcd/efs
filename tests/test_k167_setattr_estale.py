@@ -58,7 +58,8 @@ static int __attribute__((unused)) caller_capable(int c,long long u,long long g)
 #define FUSE_SET_ATTR_MTIME 32
 #define FUSE_SET_ATTR_ATIME_NOW 64
 #define FUSE_SET_ATTR_MTIME_NOW 128
-static unsigned trunc_calls, timestamp_calls;
+static unsigned trunc_calls, timestamp_calls, chown_calls;
+static int cache_miss; /* the cached row after an applied cut is missing (the reply then reads) */
 static int virt_kind(fuse_ino_t i) { (void)i;return 0; }
 static uint64_t efs_client_metadata_seq;
 static uint64_t now_ms=1000, deadline, expected_deadline;
@@ -112,16 +113,20 @@ int efs_metadata_end(struct efs_metadata_barrier *b) {
 }
 static int efs_rc_to_errno(int rc) { assert(rc==EFS_OK || rc==EFS_ERR_IO);return rc ? -EIO : 0; }
 static int r_chmod, r_chown, r_trunc, r_utimens, compound_step;
+static int applied_cut; /* this call's cut applied: its reply row is cached (resize_file upserts it, 111552d8e4) */
+/* ops.c:1516-1525: EFS_OK with the cached row, else NOT_FOUND */
+int efs_client_stat_local(efs_ino_t i, struct efs_inode *out)
+{ if (!applied_cut || cache_miss) return EFS_ERR_NOT_FOUND; *out = (struct efs_inode){.ino=i,.generation=1,.mode=S_IFREG|0644}; return EFS_OK; }
 int efs_fuse_chmod_ino(fuse_ino_t i, mode_t m) { check_deadline(); (void)i; (void)m; return r_chmod; }
 int efs_fuse_chown_ino(fuse_ino_t i, uid_t u, gid_t g) {
-    check_deadline();
+    check_deadline(); ++chown_calls;
     if (compound_step) {
         assert(compound_step==1 && holding && efs_client_metadata_seq && i==7 && u==73 && g==81);
         ++compound_step;
     }
     return r_chown;
 }
-int efs_fuse_truncate_ino(fuse_ino_t i, off_t n, struct fuse_file_info *f) { check_deadline(); (void)i; (void)n; (void)f; ++trunc_calls; return r_trunc; }
+int efs_fuse_truncate_ino(fuse_ino_t i, off_t n, struct fuse_file_info *f) { check_deadline(); (void)i; (void)n; (void)f; ++trunc_calls; applied_cut = !r_trunc; return r_trunc; }
 int efs_fuse_utimens_ino(fuse_ino_t i, const struct timespec tv[2]) {
     ++timestamp_calls;
     check_deadline();
@@ -137,11 +142,11 @@ MAIN = r'''
 static int go(int set, int c, int o, int t, int u, int handle)
 {
     struct stat st = {0}; struct fuse_file_info fi = {5};
-    trunc_calls = timestamp_calls = 0;
+    trunc_calls = timestamp_calls = chown_calls = 0; applied_cut = 0;
     r_chmod = c; r_chown = o; r_trunc = t; r_utimens = u;
     struct stat reply={0};
     int rc=efs_fuse_setattr_ino(7, &st, set, handle ? &fi : 0, &reply);
-    assert(!holding && (rc || reply.st_size==7));return rc;
+    assert(!holding && (rc || reply.st_size==((set & FUSE_SET_ATTR_SIZE) && applied_cut ? st.st_size : 7) /* an applied SIZE answers from its cached row (lookup.c size_applied_reply) */));return rc;
 }
 int main(void)
 {
@@ -242,10 +247,11 @@ int main(void)
     for (unsigned i=0;i<sizeof(flags)/sizeof(flags[0]);i++)
         for (unsigned j=0;j<sizeof(ceilings)/sizeof(ceilings[0]);j++) {
             now_ms=1000;deadline=ceilings[j];deadline_visits=0;
-            /* K510: the SIZE path keeps the request's end (the caller's ceiling); it sets no 8 s bound of its own */
-            expected_deadline=deadline;
+            expected_deadline=(flags[i]&FUSE_SET_ATTR_SIZE) ?
+                (deadline && deadline<31000 ? deadline : 31000) /* K510: start + 30 s (EFS_WAIT_B_MS) */ : deadline;
             assert(go(flags[i],0,0,0,0,1)==0);
-            assert(deadline==ceilings[j] && deadline_visits>=2);
+            /* an applied SIZE answers from its cached row: the cut is the only deadline visit (lookup.c size_applied_reply, 111552d8e4) */
+            assert(deadline==ceilings[j] && deadline_visits>=((flags[i]&FUSE_SET_ATTR_SIZE) ? 1 : 2));
         }
     const int failure_flags=FUSE_SET_ATTR_SIZE|FUSE_SET_ATTR_UID|FUSE_SET_ATTR_MTIME;
     for (int phase=0;phase<5;phase++) {
@@ -253,9 +259,21 @@ int main(void)
         refresh_error=phase==0 ? EFS_ERR_IO : 0;
         reply_error=phase==3 ? EFS_ERR_IO : 0;
         end_error=phase==4 ? EFS_ERR_IO : 0;
-        assert(go(failure_flags,0,phase==1 ? -EIO : 0,phase==2 ? -EIO : 0,0,1)==-EIO);
+        /* 111552d8e4: an applied cut is not failed by its reply read (phase 3) or its barrier end (phase 4) */
+        assert(go(failure_flags,0,phase==1 ? -EIO : 0,phase==2 ? -EIO : 0,0,1)==((phase==3||phase==4) ? 0 : -EIO));
         assert(deadline==1200 && deadline_visits && !holding);
+        /* the counters: in phases 3 and 4 the cut, UID and MTIME all returned 0 before the reply */
+        if (phase==3||phase==4) assert(trunc_calls==1 && chown_calls==1 && timestamp_calls==1);
     }
+    /* the cached row is missing and the reply read fails: the read's own error, as the base returned it (EFS_ERR_IO here) */
+    cache_miss=1;reply_error=EFS_ERR_IO;
+    assert(go(FUSE_SET_ATTR_SIZE,0,0,0,0,1)==EFS_ERR_IO && !holding);
+    assert(go(failure_flags,0,0,0,0,1)==-EIO && !holding);
+    cache_miss=0;reply_error=0;
+    /* the barrier's end fails for a call without SIZE: EIO as before */
+    end_error=EFS_ERR_IO;
+    assert(go(FUSE_SET_ATTR_MTIME,0,0,0,0,0)==-EIO && !holding);
+    end_error=0;
     return 0;
 }
 '''
@@ -312,6 +330,9 @@ muts = (('combined kernel mode treated as chmod', fn.replace(' && mode_only', ''
         ('truncate times checked', fn.replace('if (!(to_set & FUSE_SET_ATTR_SIZE)) {', 'if (1) {')))
 muts += (("file group passed as the caller's", fn.replace(
     'check_access(&row, ctx->uid, ctx->gid, W_OK)', 'check_access(&row, ctx->uid, row.gid, W_OK)')),)
+muts += (('applied never set', fn.replace('applied = 1;', '')),
+         ('size_applied_reply always takes the read', fn.replace(
+             'if (efs_client_stat_local((efs_ino_t)ino, &row) != EFS_OK)', 'if (efs_client_stat_local((efs_ino_t)ino, &row) != EFS_OK || 1)')))
 ca_muts = (('group compared the wrong way', CA.replace('gid == ino->gid ||', 'gid != ino->gid ||')),
            ('supplementary groups ignored', CA.replace(' || caller_in_group(ino->gid))', ')')))
 for n, m in muts:

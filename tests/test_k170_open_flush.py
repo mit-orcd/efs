@@ -15,7 +15,7 @@ writers are stubs.
 Paths: the four write() calls that publish first: unit (a unit past 64 chunks), burst (O_APPEND
 periodic publication), reserve (O_APPEND finding unpublished data), sync (O_SYNC and O_DSYNC); and
 fsync, close, fallocate, utimens, truncate, which get no deadline from their caller (K171: none of
-their own either, so their waits end for lack of progress; truncate: its request's end).
+their own either, so their waits end for lack of progress; truncate 30 s, K510).
 Modes, with every drain copy slot held by "other drains":
   <path>:release   a held copy comes back once the writer waits: the write succeeds.
   <path>:deadline  nothing comes back: EAGAIN at the deadline (EIO for sync, fsync and close, whose
@@ -452,7 +452,7 @@ int main(int argc,char **argv){
   int eio=sync||!strcmp(path,"fsync")||!strcmp(path,"close"); /* accepted bytes: a failed sync */
   int entry=!strcmp(path,"fsync")||!strcmp(path,"close")||!strcmp(path,"utimens")||!strcmp(path,"fallocate")||!strcmp(path,"truncate");
   /* the deadline the entry gives itself when its caller has none: K171, only truncate's */
-  int trunc=!strcmp(path,"truncate");
+  uint64_t own=!strcmp(path,"truncate")?30000:0; /* K510: 30 s, EFS_WAIT_B_MS */
   if(!strcmp(mode,"release")){
    hold_all();pthread_t t;assert(!pthread_create(&t,NULL,releaser,NULL));
    /* a writer that never waits (the base) must not leave the releaser asleep */
