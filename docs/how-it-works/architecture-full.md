@@ -1993,6 +1993,15 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D236 (Dec 28, 2026): K121's data loss is repaired in 1.0.2
+
+The user, typed in the tech lead's session, asked "Should the repair for this data loss (K121) go into 1.0.2?": "Yes, into
+1.0.2". It goes with [D53](#d53--k121-and-k126-do-not-break-posix-close-the-remaining-window-user-nov-12): the window is to
+be closed.
+
+- [K121](../status/k/K121.md) is OPEN again and is 1.0.2 work: after a `truncate()` that returned an error, a later `pwrite()` and
+  `fsync()` can succeed and the bytes be gone.
+
 ### D235 (Dec 28, 2026): K614's repair goes into 1.0.3
 
 The user, typed in the tech lead's session: "Yes, put the K614 repair into 1.0.3."
