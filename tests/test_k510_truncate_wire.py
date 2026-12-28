@@ -196,6 +196,7 @@ static int truncate_once(void)
 }
 int main(void)
 {
+    setvbuf(stdout, NULL, _IONBF, 0); /* the arm lines survive an assertion abort */
     lfd = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in a;
     memset(&a, 0, sizeof a);
@@ -248,8 +249,9 @@ with tempfile.TemporaryDirectory(prefix='efs-k510-wire-') as d:
     cc = shlex.split(os.environ.get('CC', 'cc'))
     subprocess.run(cc + cflags() + flags + [str(p)] + [str(root / o) for o in objs] +
                    [gc, '-pthread', '-lm', '-o', exe], check=True)
-    out = subprocess.run(wrap() + [exe], check=True, timeout=120, stdout=subprocess.PIPE,
-                         stderr=subprocess.STDOUT, text=True).stdout
-    sys.stdout.write(out)
+    r = subprocess.run(wrap() + [exe], timeout=120, stdout=subprocess.PIPE,
+                       stderr=subprocess.STDOUT, text=True)
+    sys.stdout.write(r.stdout)
+    assert r.returncode == 0, 'the unit failed (see above)'
     # One outcome line: the silent-for-ever truncate. The answered copy prints none.
-    assert out.count('outcome unknown') == 1, out
+    assert r.stdout.count('outcome unknown') == 1, r.stdout
