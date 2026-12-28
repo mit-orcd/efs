@@ -63,7 +63,7 @@ static int rpc_send_recv_admitted(uint32_t shard, const struct efs_opid *id, uin
         /* The real receive honours only the thread deadline (network.c efs_recv_all), not a wait scope. */
         while (deadline && now_ms < deadline)
             now_ms += 10;
-        return EFS_ERR_NET;
+        return EFS_ERR_BUSY; /* the retry-stop at the deadline gives BUSY */
     }
     if (m.ok_at && sends >= m.ok_at) {
         r->status = EFS_INODE_RPC_OK;

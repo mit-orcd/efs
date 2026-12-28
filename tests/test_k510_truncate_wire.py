@@ -162,7 +162,8 @@ static int rpc_send_recv_admitted(uint32_t shard, const struct efs_opid *id, uin
         rc = efs_conn_recv_msg(c, &rt, &pl, &pn);
     if (rc != 0) {
         efs_conn_destroy(c);
-        return EFS_ERR_NET;
+        /* As the retry-stop of the product: a receive that ended at the deadline is BUSY. */
+        return efs_client_rpc_past_deadline() ? EFS_ERR_BUSY : EFS_ERR_NET;
     }
     memcpy(reply, pl, pn < reply_len ? pn : reply_len);
     free(pl);

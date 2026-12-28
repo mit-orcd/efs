@@ -4272,7 +4272,6 @@ int efs_client_rpc_setattr(efs_export_id_t export_id, efs_ino_t ino,
                  * NET keeps its errno, as before; a member's plain BUSY is a refusal that applied nothing: no line. */
                 fprintf(stderr, "inode-rpc: setattr ino=%llu opid=%llu: outcome unknown (rc=%d)\n",
                         (unsigned long long)ino, (unsigned long long)q.id.seq, rc);
-                rc = EFS_ERR_BUSY;
             }
         }
         opid_end(slot);
