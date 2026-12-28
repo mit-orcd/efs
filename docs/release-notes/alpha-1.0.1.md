@@ -151,6 +151,12 @@ These say how it was shown, not how often it happens in use.
   *What stays:* on a drive that can return wrong data after a power loss during a write, a second power loss during a start can cost that
   server entries; the other servers have them. On a file system that writes changed data to a new place (copy-on-write or
   thin volumes), a full drive refuses the start; the stores we test are on XFS.
+- **Removed files coming back after a read error on a server's drive** ([K543](../status/k/K543.md), small test; 1.0 has the defect).
+  If a server could not read one place of its metadata, files removed with `unlink()` could be listed and opened again when that
+  server answered, and no call reported it. Now that server leaves the unreadable part alone and takes no more metadata changes.
+  A server whose metadata may have been damaged this way under 1.0 says so when it starts. *Do:* look in the server's log for
+  `do not let it supply its metadata to another (K543)`; stop that server, and do not let it supply its metadata to another one.
+  No tested repair of such a server is known.
 - **`read()` returning the previous version** ([K485](../status/k/K485.md), mount test). A `read()` on the same mount, after a `write()` had
   returned, could give the bytes of the write before. Now it gives the written bytes.
 - **Zeros after `ftruncate()` and rewrite** ([K482](../status/k/K482.md), mount test). For up to about 100 ms `read()` of a part just written again
