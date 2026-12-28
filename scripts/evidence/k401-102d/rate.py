@@ -1,12 +1,17 @@
-"""K401/K265 paired rates. rate.py HOST_IP: cluster of the base's efsd over loopback TCP; per cell base and head in turn, order swapped
+"""K401/K265 paired rates. R=RUNDIR rate.py [tcp|rdma [CELL...]] (default: tcp and the ten cells of the first run).
+A cluster of the base's efsd (TCP on loopback, RDMA on ibs1f0); per cell base and head in turn, order swapped
 each round, fresh mount per run. Round 0 is a discarded warm pass."""
 import json, os, re, statistics, subprocess, sys, tempfile, time
 from pathlib import Path
-R, B = Path('/data1/07/k401t2'), Path('/data1/07/k401r')
+R, B = Path(os.environ.get('R', '/data1/07/k401t2')), Path('/data1/07/k401r')
+TRANSPORT, ONLY = (sys.argv[1:2] or ['tcp'])[0], sys.argv[2:]
 sys.path.insert(0, str(B / 'base/tests'))
 import k33_daemons as k  # noqa: E402
 k.EFSD, k.MGMT = B / 'base/efsd', B / 'base/efs-mgmt'
-env = dict(os.environ, EFS_TRANSPORT='tcp')
+env = dict(os.environ, EFS_TRANSPORT=TRANSPORT, EFS_RDMA_DEV='mlx5_2')
+if TRANSPORT == 'rdma':
+    k.HOST = re.search(r'inet (\S+)/', subprocess.run(['ip', '-4', '-o', 'addr', 'show', 'ibs1f0'], check=True,
+                                                       capture_output=True, text=True).stdout)[1]
 work = Path(tempfile.mkdtemp(prefix='rate-', dir=os.environ['TMPDIR']))
 c = k.Cluster(work, 'c', [1, 2, 3], env)
 BIG, SECS, ROUNDS = 16 << 30, 15, 6
@@ -15,6 +20,9 @@ CELLS = [('seq1', 'seq', 1, 1048576), ('seq32', 'seq', 32, 1048576), ('streams5'
          ('stride12', 'stride', 1, 12), ('r4k8', 'rand', 8, 4096), ('r128k1', 'rand', 1, 131072),
          ('r128k32', 'rand', 32, 131072), ('seq8', 'seq', 8, 1048576), ('seq64k1', 'seq', 1, 65536),
          ('r1m8', 'rand1m', 8, 0)]
+MORE = [('seq128k1', 'seq', 1, 131072), ('shuf1', 'shuffle', 1, 131072)]
+if ONLY:
+    CELLS = [x for x in CELLS + MORE if x[0] in ONLY or ONLY == ['all']]
 
 def leaders():
     return dict(c.leader_placement(1))
