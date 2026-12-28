@@ -43,20 +43,22 @@ This covers every exit of the PUT: each sent connection either delivers its repl
 | Way out | What ends the send | Line |
 |---|---|---|
 | Reply taken (normal) | `conn_rdma_frame` waits for the completion before handing the reply over | `protocol.c:489` |
-| Completion fails or does not come in the send bound | same line returns `EFS_ERR_NET`; `put_recv_reply` drops | `protocol.c:489`, `write.c:5170` |
-| Cut, deadline, early end, lost connection, after the quorum | drop → `efs_conn_destroy` → `efs_rdma_conn_destroy` → `ibv_destroy_qp`, same thread, no reference count | `write.c:5764`/`5766`, `5859`, `5888`, `5904`/`5906`; `network.c:614`; `rdma.c:1321` |
+| Completion fails or does not come in the send bound | same line returns `EFS_ERR_NET`; `put_recv_reply` drops | `protocol.c:489`, `write.c:5163` |
+| Cut, deadline, early end, lost connection, after the quorum | drop → `efs_conn_destroy` → `efs_rdma_conn_destroy` → `ibv_destroy_qp`, same thread, no reference count | `write.c:5755`, `5786`, `5847`, `5876`, `5892`/`5894`; `network.c:614`; `rdma.c:1321` |
 | `efs-fuse` killed | the MR keeps the pages until the kernel tears the context down | the pin |
 | GET reply slot (A) | slot of the connection, reused after its CQE, freed after the QP | as before |
 
-A connection goes back to the pool only unsent (`write.c:5523`, `5543`, `5568`) or after a taken reply (`put_recv_reply`, `5131`-`5167`). No connection and no third ticket is handed to another thread or owner (`put_ticket_owner.c` uses no connection).
+A connection goes back to the pool only unsent (`write.c:5515`, `5535`, `5560`) or after a taken reply (`put_recv_reply`, `5125`-`5160`). No connection and no third ticket is handed to another thread or owner (`put_ticket_owner.c` uses no connection).
 
-**Quorum with the third member silent:** the PUT drains for at most min(2000 ms, budget left) (`write.c:5836`-`5838`, K393, unchanged), then drops that connection (`5904`/`5906`) before it returns. The rule adds nothing there; an idle QP destroy measured 226-606 µs on fcstor008.
+**Quorum with the third member silent:** the PUT drains for at most min(2000 ms, budget left) (`write.c:5824`-`5826`, K393, unchanged), then drops that connection (`5892`/`5894`) before it returns. The rule adds nothing there; an idle QP destroy measured 226-606 µs on fcstor008.
 
 **A destroy that fails** (nonzero `ibv_destroy_qp`, not seen): one log line with the device and errno, and every later send on that device is copied (`qp_destroy` in `rdma.c`, read by `zc_mr`). No retry and no quarantine: bytes that change under a send of the surviving queue pair are refused by the member before it stores them, because the ticket checksum was computed before the send, so nothing wrong is stored. The snapshot is not held back. The per-device off switch and its one log line are the second reader's two requirements for the withdrawn quarantine, now tied to the only event left.
 
-**Second net:** the server refuses a PUT whose bytes do not match the ticket checksum (`put_upload.c:121`-`122`, before the store at `182`). The checksums are computed from the snapshot before the send (`write.c:7530`, send inside `7544`). The member answers `EFS_PUT_CHUNK_ERROR` (`put_upload.h:35`); the client drops the connection and marks the slot failed. It is a net, not the rule.
+**Second net:** the server refuses a PUT whose bytes do not match the ticket checksum (`put_upload.c:121`-`122`, before the store at `182`). The checksums are computed from the snapshot before the send (`write.c:7410`, send inside `7424`). The member answers `EFS_PUT_CHUNK_ERROR` (`put_upload.h:35`); the client drops the connection and marks the slot failed. It is a net, not the rule.
 
-The exits above are those of this base (`drop_one` and the early end are K536/K541 code); they are to be re-derived on the 1.0.2 base without them.
+**Re-read on `claude/102-decided` (`f6cfa91a19`):** the line numbers in this section are of that base rebased. The exits are the same kinds: unsent releases, a taken reply, or a drop. **One unanswered PUT per connection:** the only held send is `write.c:5567`, one per checked-out connection per attempt, and that connection is pooled only unsent or after its reply; the client sends `EFS_MSG_PUT_CHUNK` nowhere else.
+
+**Rebase conflicts, resolved by hand:** `tests/budgets.tsv` (rows of tests this base does not have left out); `tests/test_put_reply_deadline.py` (`put_answered_err` not on this base); the edits to `test_k457_answered_error.py`, `test_k536_put_states.py` and `test_k541_early_ends.py` dropped with those files. Product code merged without a conflict.
 
 ## Questions answered
 
@@ -64,7 +66,7 @@ The exits above are those of this base (`drop_one` and the early end are K536/K5
 - **Pinned memory:** whole slabs, 32 MiB each, at most 64 per device (`bufpool.c:16`-`17`): 2 GiB; default budgets about 384 MiB. Untouched pages of a slab become resident. Slabs are never freed (`bufpool.c:643`), so a registration cannot outlive its memory.
 - **Registration refused** on a later slab: that slab's sends are copied, one log line per device however many slabs are refused; earlier slabs stay zero-copy. `ulimit -l` as a normal user: unlimited on fcstor008 and node9900; fstor007 not read (ssh closed, rc 255).
 - **Not inside a `write()`:** `ibv_reg_mr` of 32 MiB took 7.0-8.3 ms untouched, 0.6 ms touched (fcstor008, mlx5_2). The first send of a slab starts a detached thread that registers it (`rdma.c:226`, `240`) and is itself copied.
-- **Fork:** `efs-fuse` forks once, before any connection (`efs_fuse/main.c:1380`); fcstor008's kernel copies pinned pages on fork.
+- **Fork:** `efs-fuse` forks once, before any connection (`efs_fuse/main.c:1392`); fcstor008's kernel copies pinned pages on fork.
 - **Wire:** header and 5-byte frame stay in the slot, the payload is the second scatter entry; the receiver gets identical bytes.
 
 ## Hazards
