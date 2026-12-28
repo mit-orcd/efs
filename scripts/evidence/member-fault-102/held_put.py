@@ -36,16 +36,20 @@ def put(path, out):
     call(out, 'close', lambda: os.close(fd))
 
 
-def fresh(c, name, rel):
-    """The bytes as a mount that has cached nothing reads them."""
+def fresh(c, name, rel, out):
+    """The bytes as a mount that has cached nothing reads them; a failed unmount of that mount is recorded, not raised."""
     m = k.Mount(c, 1, name)
     try:
         got = (m.path / rel).read_bytes()
-        return 'equal' if got == DATA else f'DIFFERENT len={len(got)}'
+        v = 'equal' if got == DATA else f'DIFFERENT len={len(got)}'
     except OSError as e:
-        return errno.errorcode.get(e.errno, e.errno)
-    finally:
+        v = errno.errorcode.get(e.errno, e.errno)
+    t0 = time.monotonic()
+    try:
         m.close()
+    except AssertionError as e:
+        out.setdefault('unmount_failed', []).append(f'{name} after {time.monotonic() - t0:.1f} s: {str(e)[:300]}')
+    return v
 
 
 def main(how):
@@ -96,7 +100,7 @@ def main(how):
         rel = f'f{n}'
         out.update(res)
         if not t.is_alive():
-            out['fresh_mount_during'] = fresh(c, 'rd1', rel)
+            out['fresh_mount_during'] = fresh(c, 'rd1', rel, out)
         hold.unlink(missing_ok=True)
         if how == 'stop':
             c.procs[VICTIM].send_signal(signal.SIGCONT)
@@ -105,18 +109,18 @@ def main(how):
             t.join(60)
             out.update(res)
             time.sleep(5)
-        out['fresh_mount_after'] = fresh(c, 'rd2', rel)
+        out['fresh_mount_after'] = fresh(c, 'rd2', rel, out)
         out['fuse_alive'] = m.p.poll() is None
         cqe1 = len(re.findall(CQE, m.text()))
         second = {}
         put(m.path / 'second', second)
         out['second_write'] = second
-        out['second_fresh'] = fresh(c, 'rd3', 'second')
+        out['second_fresh'] = fresh(c, 'rd3', 'second', out)
         time.sleep(5)
         out['cqe_lines'] = {'during_fault': cqe1 - cqe0, 'after_the_second_write': len(re.findall(CQE, m.text())) - cqe1}
         good = (out['returned'] and out.get('write') == len(DATA) and out.get('fsync') == 'ok' and out.get('close') == 'ok' and
                 out['fresh_mount_after'] == 'equal' and out['fuse_alive'] and second.get('fsync') == 'ok' and
-                out['second_fresh'] == 'equal' and out['cqe_lines']['after_the_second_write'] == 0)
+                out['second_fresh'] == 'equal' and out['cqe_lines']['after_the_second_write'] == 0 and not out.get('unmount_failed'))
         print('HELD ' + json.dumps(out), flush=True)
         for line in re.findall(CQE, m.text())[:8]:
             print('HELD mount: ' + line, flush=True)
