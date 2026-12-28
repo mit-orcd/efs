@@ -1,0 +1,56 @@
+diff --git a/docs/status/2026-12/astra-k-a.md b/docs/status/2026-12/astra-k-a.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..d1a1db16068e968f287f7308f3ea0d61f4447f6c
+--- /dev/null
++++ b/docs/status/2026-12/astra-k-a.md
+@@ -0,0 +1,50 @@
++# Group A · EFS and local filesystem syscall results
++
++[Tracker #778](http://127.0.0.1:8765/ui/board/778) · 23 December 2026
++
++Stock devel commit `5b909410181d09d0c8222cc54a7619967a7702df`, built
++with `make all` and private libfuse 3.18.3. The `ka-778` fixture uses
++two mounts on fstor007 and three TCP members on fcstor012, each backed
++by one drive with a 64 GiB quota. Both hosts were shared. The check
++compares syscall results and counts with the local filesystem on
++fstor007.
++
++| Row | Check | EFS | Local | Comparison |
++|---|---|---|---|---|
++| [K158](../k/K158.md) | Hard link names the symbolic link itself in 1,000 attempts per round | Pending | Pending | Pending |
++| [K374](../k/K374.md) | mtime stays fixed after fsync and a second mount's stat five seconds later | Pending | Pending | Pending |
++| [K377](../k/K377.md) | A write after an explicit future mtime updates mtime to the time of the write | Pending | Pending | Pending |
++| [K12](../k/K012.md) | Each of 1,000 new names per round has one exclusive-create winner and seven EEXIST returns | Pending | Pending | Pending |
++| [K273](../k/K273.md) | Append, extending pwrite, append and fsync return the expected counts and preserve content | Pending | Pending | Pending |
++| [K390](../k/K390.md) | In 1,000 checks per round, fstat after fsync covers the end of the writer's own write while a peer appends | Pending | Pending | Pending |
++| [K262](../k/K262.md) | Concurrent read/write record contents | NOTRUN | NOTRUN | Assigned to a separate comparison |
++| [K520](../k/K520.md) | Previously measured by the tech lead | NOTRUN | NOTRUN | Outside this run |
++
++## Fixture and method
++
++The member addresses were `10.1.223.66:23778`, `10.1.223.66:23779`
++and `10.1.223.66:23780`. The respective stores were
++`/data1/04/ka-778/n1`, `/data1/05/ka-778/n2` and
++`/data1/06/ka-778/n3`. The client paths were
++`/data1/efs/mounts/ka-778/mnt-0` and `/data1/efs/mounts/ka-778/mnt-1`.
++The local fixture was `/data1/efs/runs/ka-778/local`.
++
++The same Python probe runs three rounds per check and uses separate
++names by check and round. In the local comparison both path arguments
++refer to the local directory. For each row, from the retained
++fstor007 run root, the commands are
++
++```sh
++python3 -u probe.py "$row" /data1/efs/runs/ka-778/local /data1/efs/runs/ka-778/local local
++python3 -u probe.py "$row" /data1/efs/mounts/ka-778/mnt-0 /data1/efs/mounts/ka-778/mnt-1 efs
++```
++
++The probe records call returns and errno in per-row logs. The EFS
++fixture and logs are kept for Group B. A result with no observed
++failure is bounded by the number of completed attempts.
++
++Each host received an uncompressed 75,786,240-byte `git archive` of
++the full tracked tree, including source, tests, documentation and
++tracked results. Untracked files and locally built products were
++excluded. Source staging through the shared ORCD relay was slow around
++20:40 UTC, when both hosts had extracted about 10 MiB.

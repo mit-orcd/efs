@@ -1,0 +1,20 @@
+commit	K393	network.c	subject
+287326a9df8a381bfb9ddfd447b291055c90a504	yes	no	K393: retry interrupted PUT drain polls within the original deadline
+1051b28786d43c05fca053c7c5ddc4f62f4931f6	yes	no	K393: charge pending watch setup to the original PUT drain deadline
+2f1cc0f33cf925d68cdf1a1a6c43be7654c7c519	yes	no	K393: retire failed local PUT watches after harvesting valid replies
+f30b867f2c6f005dfa56950378a48c6b9b3549fd	yes	no	K393: recheck the PUT budget after TCP write readiness
+2f82fd187d0245c1101b65d09bb9666a30d9f824	yes	no	K393: retry interrupted TCP PUT readiness within the original poll window
+e5f1ec81d69200421633d1d5add7d85f594ba091	yes	no	K393: keep local TCP PUT poll failures out of peer health
+710f565e2031a8bde6d237677e2471a75c54e3b7	yes	no	K393: sample TCP PUT expiry after the send poll times out
+31507a904ff22fd12d4fe555dcc1439aca5e2b8e	yes	no	K393: isolate local allocation failures while draining PUT replies
+120c6795d1b41577891845fed790b463325054e1	yes	no	K393 experiment: retry a live unsent TCP slot after quorum on socket timeout
+d0b093bd111ba4b028fe824783a6aacff25cfce0	yes	no	K393: recheck PUT progress after the post-quorum BUSY pause
+285d840303db7d2202f09438332b0ae454e0d1aa	yes	no	K393: recheck PUT progress after pre-quorum BUSY pacing
+bcf57e801848c7840658976f41b6b8d1c40f2169	yes	no	Recheck the PUT wait after FULL pacing and hard backoff before another attempt
+2f424a3a5f897322593988a28bdce126700e57b1	yes	no	K393: check PUT progress before invalidating for an immediate hard-slot retry
+6ee67adba2236549e32be7af555967ca0c3eee6e	yes	no	K393: retain QUOTA when FULL replacement exhausts the PUT wait
+050166956d53c6c03cb1a2e58ef7309ebab636fd	yes	yes	K393 keep interrupted local TCP flag operations out of peer cooldown
+779cbef66f0c1453d079f94dc8e7b957ea47cb05	yes	yes	K393/K387: distinguish local TCP flag deadlines from peer timeouts
+ad37f2608ad786fccec14d0b809f6c4d02cecc3a	yes	yes	K393 classify spent TCP entry budget as local before socket creation
+300c5d1aad1ec72e64d1249c3fe6a5fd4218bab8	no	yes	K387: distinguish socket creation pressure from lookalike connect errors for PUT
+cc57f7bdbcaa7d763250d08dfb65161fc7f7c4ab	no	yes	Check the TCP deadline after socket setup and after restoring descriptor flags

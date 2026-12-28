@@ -1,0 +1,4 @@
+worktree_branch	base	expected_tree	review_commit	patch
+astra/discover-k-a	5b909410181d09d0c8222cc54a7619967a7702df	197c03c1d3c97bfe4e2d6af3c3606fa6577e2786	5a1e3cfa83c99344fffc73c05a442bfce5b2d291	drafts/astra--discover-k-a.patch
+sol-roadmap/k310-client-counters	98ab8e02cc787e107d68857e0f423a29c4ebc725	5b7a105a33eb518598ef9f667412da3a472ac2d0	e66056e97b2fa2ef8b138e61bc8e5529ed9da767	drafts/sol-roadmap--k310-client-counters.patch
+verify/sol-raft-762-evidence	f62b1db5a1eeef3b39adc03b073a358c97dd03a1	841143cd470710f5db7292cc0348a4f7882dedf7	5e4f7103016feae6f47cd801cfacfc33228b1f34	drafts/verify--sol-raft-762-evidence.patch

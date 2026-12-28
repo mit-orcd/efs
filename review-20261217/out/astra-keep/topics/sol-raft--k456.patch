@@ -1,0 +1,768 @@
+diff --git a/include/efs/raft.h b/include/efs/raft.h
+index 45f2edc4d4f640f4d9713dc1afdf627e355d691f..22c001fe63ac0ea09c0508c8606ebdbc5c0d53d7 100644
+--- a/include/efs/raft.h
++++ b/include/efs/raft.h
+@@ -38,7 +38,7 @@ static inline int efs_raft_voters_valid(uint32_t voters)
+ /* InstallSnapshot chunk. last_log_* = lastIncluded. prev_index = byte
+  * offset into the user blob. success = 1 on the last chunk. entries[0]
+  * is the chunk; offset 0 starts with app_old:4, app_new:4, then user
+- * bytes. SNAP_REP prev_index is the next offset; vote_granted = 1 once
++ * bytes. SNAP_REP last_log_index echoes the image index, prev_index is the next offset; vote_granted = 1 once
+  * the follower has installed the snapshot. */
+ #define EFS_RAFT_MSG_SNAP_REQ 5
+ #define EFS_RAFT_MSG_SNAP_REP 6
+diff --git a/src/raft/raft.c b/src/raft/raft.c
+index f1392d35bd8277f35b8bad9730f6eca378729bad..89048363a866ba980dc6cd7d88c6b8e064e29725 100644
+--- a/src/raft/raft.c
++++ b/src/raft/raft.c
+@@ -14,6 +14,18 @@ struct recv_replies {
+     uint64_t obs_started, obs_entries;
+ };
+
++/* Four maximum election intervals (2 * election_ticks each).
++ * Initial value until K113 part b measures 512 MiB transfer/import times. */
++#define SNAP_PIN_EXPIRY_ELECTION_TICKS 8u
++
++/* The cache and each active peer hold one reference to a completed image. */
++struct snap_image {
++    void *handle;
++    uint64_t index, term, bytes;
++    uint32_t old_voters, new_voters;
++    unsigned refs;
++};
++
+ struct efs_raft {
+     int id;
+     struct recv_replies *recv_replies; /* stack-owned, only inside recv_batch */
+@@ -130,16 +142,18 @@ struct efs_raft {
+     efs_raft_snap_close_fn snap_close;
+     efs_raft_snap_chunk_fn snap_chunk;
+     uint32_t snap_chunk_bytes;
+-    void *snap_handle;
+-    uint64_t snap_total;
+-    uint64_t snap_handle_incl;
++    struct snap_image *snap_latest;
++    struct snap_image *snap_peer[EFS_RAFT_MAX_PEERS];
++    uint64_t snap_config_index;
++    uint32_t snap_config_old, snap_config_new;
+     uint64_t snap_off[EFS_RAFT_MAX_PEERS];
+-    uint64_t snap_peer_incl[EFS_RAFT_MAX_PEERS];
+-    uint8_t snap_pending[EFS_RAFT_MAX_PEERS]; /* final KV import still needs SNAP replies */
++    uint64_t snap_sent_end[EFS_RAFT_MAX_PEERS];
+     /* No-progress InstallSnapshot ack: do not read another chunk until
+      * this tick. Propose wakes were copying the same chunk every time
+      * the follower answered BUSY. An empty AppendEntries still goes out. */
+     uint64_t snap_retry_tick[EFS_RAFT_MAX_PEERS];
++    uint64_t snap_last_reply_tick[EFS_RAFT_MAX_PEERS];
++    uint32_t snap_restart;
+     /* Follower staging cursor. Offset 0 restarts it. */
+     uint64_t rx_incl;
+     uint64_t rx_term;
+@@ -355,10 +369,42 @@ static void beat_retract(struct efs_raft *r)
+         r->retract(r->net, r->group);
+ }
+
++static void snap_image_release(struct efs_raft *r, struct snap_image *image)
++{
++    if (!image || --image->refs)
++        return;
++    if (image->handle && r->snap_close)
++        r->snap_close(image->handle);
++    free(image);
++}
++
++static void snap_peer_release(struct efs_raft *r, int peer)
++{
++    snap_image_release(r, r->snap_peer[peer]);
++    r->snap_peer[peer] = NULL;
++    r->snap_off[peer] = 0;
++    r->snap_sent_end[peer] = 0;
++    r->snap_retry_tick[peer] = 0;
++    r->snap_last_reply_tick[peer] = 0;
++    r->snap_restart &= ~(1u << peer);
++}
++
++static void snap_release_removed_peers(struct efs_raft *r)
++{
++    uint32_t peers = peer_mask(r);
++    for (int i = 0; i < EFS_RAFT_MAX_PEERS; ++i)
++        if (!(peers & (1u << i)) &&
++            (r->snap_peer[i] || (r->snap_restart & (1u << i))))
++            snap_peer_release(r, i);
++}
++
+ static void set_follower(struct efs_raft *r)
+ {
+-    if (r->role == EFS_RAFT_LEADER)
++    if (r->role == EFS_RAFT_LEADER) {
+         beat_retract(r);
++        for (int i = 0; i < EFS_RAFT_MAX_PEERS; ++i)
++            snap_peer_release(r, i);
++    }
+     r->role = EFS_RAFT_FOLLOWER;
+ }
+
+@@ -445,6 +491,7 @@ static void install_log_cfg(struct efs_raft *r, const uint8_t *cmd,
+         r->cold_idx = idx;
+         r->learners &= ~a;
+     }
++    snap_release_removed_peers(r);
+ }
+
+ static int reload_cfg_from_log(struct efs_raft *r)
+@@ -665,6 +712,7 @@ static int apply_committed(struct efs_raft *r)
+                 __atomic_store_n(&r->app_new, 0, __ATOMIC_RELEASE);
+             }
+             beat_retract(r); /* K367: the peer set may have lost a member */
++            snap_release_removed_peers(r);
+             rc = save_cfg(r);
+             if (rc != EFS_OK) {
+                 free(cmd);
+@@ -757,30 +805,32 @@ static uint32_t snap_chunk_cap(const struct efs_raft *r)
+ /* Open the snapshot for incl. BUSY = export not readable yet (caller
+  * retries). NOT_FOUND = this index has no bytes; the caller retries at
+  * last_applied (a restarted leader whose file is gone). */
+-static int snap_ensure(struct efs_raft *r, uint64_t incl)
++static int snap_ensure(struct efs_raft *r, uint64_t incl, uint64_t term)
+ {
+-    void *h = NULL;
+-    uint64_t total = 0;
+-    int rc;
+-
+-    if (r->snap_handle && r->snap_handle_incl == incl)
++    if (r->snap_latest && r->snap_latest->index == incl)
+         return EFS_OK;
+-    if (!r->snap_open) {
+-        if (r->snap_handle && r->snap_close)
+-            r->snap_close(r->snap_handle);
+-        r->snap_handle = NULL;
+-        r->snap_total = 0;
+-        r->snap_handle_incl = incl;
+-        return EFS_OK;
+-    }
+-    rc = r->snap_open(r->app, incl, &h, &total);
+-    if (rc != EFS_OK)
++    if (incl == r->last_applied) {
++        r->snap_config_index = incl;
++        r->snap_config_old = r->app_old;
++        r->snap_config_new = r->app_new;
++    }
++    if (incl != r->snap_config_index && r->snap_open)
++        return EFS_ERR_NOT_FOUND; /* configuration of an old export is unknown */
++    struct snap_image *image = calloc(1, sizeof(*image));
++    if (!image)
++        return EFS_ERR_NOMEM;
++    image->refs = 1;
++    image->index = incl;
++    image->term = term;
++    image->old_voters = incl == r->snap_config_index ? r->snap_config_old : r->app_old;
++    image->new_voters = incl == r->snap_config_index ? r->snap_config_new : r->app_new;
++    int rc = r->snap_open ? r->snap_open(r->app, incl, &image->handle, &image->bytes) : EFS_OK;
++    if (rc != EFS_OK) {
++        snap_image_release(r, image);
+         return rc;
+-    if (r->snap_handle && r->snap_close)
+-        r->snap_close(r->snap_handle);
+-    r->snap_handle = h;
+-    r->snap_total = total;
+-    r->snap_handle_incl = incl;
++    }
++    snap_image_release(r, r->snap_latest);
++    r->snap_latest = image;
+     return EFS_OK;
+ }
+
+@@ -795,52 +845,43 @@ static int send_snap(struct efs_raft *r, int to)
+     uint32_t chunk, user_room, user_n, plen, got = 0;
+     int done, rc;
+
+-    if (r->snap_idx == 0)
+-        return EFS_OK;
+-    incl = r->snap_idx;
+-    incl_t = r->snap_term;
+-    rc = snap_ensure(r, incl);
+-    if ((rc == EFS_ERR_NOT_FOUND || rc == EFS_ERR_AGAIN) && r->snap_handle &&
+-        r->snap_handle_incl > r->snap_idx &&
+-        log_term(r, r->snap_handle_incl, &incl_t) == EFS_OK) {
+-        /* W147: an image newer than the stored snap point is already open.
+-         * Keep sending it. Re-exporting at the moving applied index gave
+-         * every send a new incl and reset the peer's offset to 0, so a
+-         * 5.2 GB transfer on orcd-mini never finished while the group
+-         * committed. */
+-        incl = r->snap_handle_incl;
+-        rc = EFS_OK;
+-    } else if (rc == EFS_ERR_NOT_FOUND || rc == EFS_ERR_AGAIN) {
+-        /* The stored snap point has no file (process restart). Re-export
+-         * at the current applied index, which is exactly the state the
+-         * caller holds the SM lock over. */
+-        incl = r->last_applied;
+-        rc = log_term(r, incl, &incl_t);
+-        /* The applied index was compacted between the two lookups.
+-         * AGAIN, not NOT_FOUND: the caller sends an empty AppendEntries
+-         * and retries. NOT_FOUND here used to fail the proposer's RPC,
+-         * and a client fsync mapped that to EIO. */
+-        if (rc == EFS_ERR_NOT_FOUND)
+-            return EFS_ERR_AGAIN;
+-        if (rc != EFS_OK)
+-            return rc;
+-        rc = snap_ensure(r, incl);
+-    }
+-    if (rc == EFS_ERR_BUSY)
+-        return EFS_ERR_AGAIN;
+-    if (rc != EFS_OK)
+-        return rc;
+-    if (r->snap_peer_incl[to] != incl) {
+-        r->snap_off[to] = 0;
+-        r->snap_peer_incl[to] = incl;
+-        r->snap_retry_tick[to] = 0;
++    struct snap_image *image = r->snap_peer[to];
++    if (!image) {
++        if (!r->snap_idx)
++            return EFS_OK;
++        if (r->snap_latest && r->snap_latest->index >= r->snap_idx) {
++            image = r->snap_latest;
++        } else {
++            incl = r->snap_idx;
++            incl_t = r->snap_term;
++            rc = snap_ensure(r, incl, incl_t);
++            if (rc == EFS_ERR_NOT_FOUND || rc == EFS_ERR_AGAIN) {
++                /* W147: if the old export is missing, open the current
++                 * applied image once and cache it across peer sends. */
++                incl = r->last_applied;
++                rc = log_term(r, incl, &incl_t);
++                if (rc == EFS_OK)
++                    rc = snap_ensure(r, incl, incl_t);
++            }
++            if (rc == EFS_ERR_BUSY || rc == EFS_ERR_NOT_FOUND)
++                return EFS_ERR_AGAIN;
++            if (rc != EFS_OK)
++                return rc;
++            image = r->snap_latest;
++        }
++        image->refs++;
++        r->snap_peer[to] = image;
++        r->snap_last_reply_tick[to] = r->ticks;
++        r->snap_restart &= ~(1u << to);
+     }
++    incl = image->index;
++    incl_t = image->term;
+     /* Follower still importing this offset. Skip the pread; the caller
+      * sends an empty AppendEntries so the election timer stays quiet. */
+     if (r->ticks < r->snap_retry_tick[to])
+         return EFS_ERR_AGAIN;
+     off = r->snap_off[to];
+-    total = r->snap_total;
++    total = image->bytes;
+     if (off > total)
+         off = 0;
+     chunk = snap_chunk_cap(r);
+@@ -857,15 +898,15 @@ static int send_snap(struct efs_raft *r, int to)
+     if (!pay)
+         return EFS_ERR_NOMEM;
+     if (off == 0) {
+-        efs_store_be32(pay, r->app_old);
+-        efs_store_be32(pay + 4, r->app_new);
++        efs_store_be32(pay, image->old_voters);
++        efs_store_be32(pay + 4, image->new_voters);
+     }
+     if (user_n) {
+         if (!r->snap_read) {
+             free(pay);
+             return EFS_ERR_INVAL;
+         }
+-        rc = r->snap_read(r->snap_handle, off, pay + (off == 0 ? 8u : 0u),
++        rc = r->snap_read(image->handle, off, pay + (off == 0 ? 8u : 0u),
+                           user_n, &got);
+         if (rc != EFS_OK || got != user_n) {
+             free(pay);
+@@ -891,9 +932,12 @@ static int send_snap(struct efs_raft *r, int to)
+     /* Publish before send: in-process transports may deliver its reply
+      * synchronously. Only a completed image ACK releases this ownership;
+      * an AppendEntries ACK proves log bytes, never the pending KV import. */
+-    r->snap_pending[to] = 1;
++    r->snap_sent_end[to] = off + user_n;
+     rc = send_msg(r, &m);
+     free(pay);
++    /* Synchronous replies can finish the transfer, or send another chunk. */
++    if (!r->snap_peer[to] || r->snap_peer[to]->index != incl || r->snap_off[to] != off)
++        return rc;
+     if (rc == EFS_OK)
+         /* The reply or one heartbeat retransmits. UINT64_MAX: this is no
+          * entry batch, so no reply "covers" it in the batch counters. */
+@@ -1050,7 +1094,8 @@ static int send_ae(struct efs_raft *r, int to, int data_only)
+     ni = r->next_index[to];
+     if (ni == 0)
+         ni = 1;
+-    if (r->snap_pending[to] || ni < efs_raft_log_floor(r)) {
++    if (r->snap_peer[to] || (r->snap_restart & (1u << to)) ||
++        ni < efs_raft_log_floor(r)) {
+         /* Same one-outstanding rule as the entry batch below: a snapshot
+          * per propose to a peer in the snap window is a multi-MiB blob per
+          * propose. on_snap_rep clears it; the heartbeat retransmits.
+@@ -1406,10 +1451,8 @@ static int become_leader(struct efs_raft *r)
+         r->next_index[i] = last_i + 1;
+         r->match_index[i] = (i == r->id) ? last_i : 0;
+     }
+-    memset(r->snap_pending, 0, sizeof(r->snap_pending));
+-    memset(r->snap_peer_incl, 0, sizeof(r->snap_peer_incl));
+-    memset(r->snap_off, 0, sizeof(r->snap_off));
+-    memset(r->snap_retry_tick, 0, sizeof(r->snap_retry_tick));
++    for (i = 0; i < EFS_RAFT_MAX_PEERS; ++i)
++        snap_peer_release(r, i);
+     memset(r->ae_inflight, 0, sizeof(r->ae_inflight));
+     memset(r->ae_inflight_commit, 0, sizeof(r->ae_inflight_commit));
+     memset(r->ae_inflight_end, 0, sizeof(r->ae_inflight_end));
+@@ -2303,6 +2346,7 @@ static int on_snap_req(struct efs_raft *r, const struct efs_raft_msg *in)
+     m.type = EFS_RAFT_MSG_SNAP_REP;
+     m.to = in->from;
+     m.leader_commit = in->leader_commit;
++    m.last_log_index = in->last_log_index; /* echo image identity */
+     rc = last_log(r, &last_i, &last_t);
+     if (rc != EFS_OK)
+         return rc;
+@@ -2377,6 +2421,10 @@ static int on_snap_req(struct efs_raft *r, const struct efs_raft_msg *in)
+     }
+     rc = r->snap_chunk(r->app, incl, incl_t, offset, user, ulen, done);
+     if (rc == EFS_ERR_AGAIN) {
++        if (getenv("EFS_RAFT_DBG"))
++            efs_telemetry_log(0, "raft[%u]: snapshot chunk refused from=%d incl=%llu off=%llu import=%llu\n",
++                              r->group, in->from, (unsigned long long)incl,
++                              (unsigned long long)offset, (unsigned long long)r->imp_incl);
+         /* The host refused chunk 0 of this image: another image is still
+          * importing and nothing of this one was kept. rx_* and imp_* stay
+          * with the image that is running; the leader retries. */
+@@ -2445,6 +2493,7 @@ int efs_raft_snap_imported(struct efs_raft *r, uint64_t incl, uint64_t term)
+     memset(&m, 0, sizeof(m));
+     m.type = EFS_RAFT_MSG_SNAP_REP;
+     m.to = -1; /* snap_installed installs and sends nothing */
++    m.last_log_index = incl;
+     to = r->leader;
+     r->imp_incl = 0;
+     rc = snap_installed(r, &m, incl, term, r->imp_old, r->imp_new, 1);
+@@ -2474,47 +2523,47 @@ static int on_snap_rep(struct efs_raft *r, const struct efs_raft_msg *in)
+         return EFS_OK;
+     if (in->from < 0 || in->from >= EFS_RAFT_MAX_PEERS)
+         return EFS_OK;
++    int peer = in->from;
++    struct snap_image *image = r->snap_peer[peer];
++    if (!image || in->last_log_index != image->index) {
++        if (image && in->success && in->vote_granted && getenv("EFS_RAFT_DBG"))
++            efs_telemetry_log(0, "raft[%u]: stale snapshot final ACK from=%d incl=%llu active=%llu\n",
++                              r->group, peer, (unsigned long long)in->last_log_index,
++                              (unsigned long long)image->index);
++        return EFS_OK;
++    }
+     heard_stamp(r, in);
+-    r->ae_inflight[in->from] = 0;
+     if (!in->success) {
+-        if (getenv("EFS_RAFT_DBG"))
+-            efs_telemetry_log(0, "raft[%u]: on_snap_rep REJECT from=%d match=%llu "
+-                    "snap_idx=%llu\n", r->group, in->from,
+-                    (unsigned long long)in->match_index,
+-                    (unsigned long long)r->snap_idx);
+-        r->snap_off[in->from] = 0;
+-        r->snap_retry_tick[in->from] = 0;
+-        if (r->snap_idx)
+-            r->next_index[in->from] = r->snap_idx;
++        r->ae_inflight[peer] = 0;
++        r->snap_off[peer] = 0;
++        r->snap_retry_tick[peer] = r->ticks + r->heartbeat_ticks;
+         return EFS_OK;
+     }
+     if (!in->vote_granted) {
+-        /* Same offset: the follower is still importing. One chunk is
+-         * already in flight; the next heartbeat retries. Propose wakes
+-         * must not pread the chunk again. */
+-        if (in->prev_index == r->snap_off[in->from]) {
+-            uint32_t hb = r->heartbeat_ticks ? r->heartbeat_ticks : 1;
+-
+-            r->snap_retry_tick[in->from] = r->ticks + hb;
++        if (in->prev_index == r->snap_off[peer]) {
++            /* The receiver refused this chunk or is still importing it. */
++            r->snap_last_reply_tick[peer] = r->ticks;
++            r->ae_inflight[peer] = 0;
++            r->snap_retry_tick[peer] = r->ticks + r->heartbeat_ticks;
+             return EFS_OK;
+         }
+-        r->snap_retry_tick[in->from] = 0;
+-        r->snap_off[in->from] = in->prev_index;
+-        rc = send_snap(r, in->from);
+-        if (rc == EFS_ERR_AGAIN)
++        if (in->prev_index <= r->snap_off[peer] || in->prev_index != r->snap_sent_end[peer])
+             return EFS_OK;
+-        return rc;
+-    }
+-    /* A delayed ACK for an older image cannot release a newer import. */
+-    if (r->snap_pending[in->from] &&
+-        in->match_index < r->snap_peer_incl[in->from])
++        r->ae_inflight[peer] = 0;
++        r->snap_retry_tick[peer] = 0;
++        r->snap_off[peer] = in->prev_index;
++        r->snap_last_reply_tick[peer] = r->ticks;
++        rc = send_snap(r, peer);
++        return rc == EFS_ERR_AGAIN ? EFS_OK : rc;
++    }
++    if (in->match_index < image->index)
+         return EFS_OK;
+-    r->snap_pending[in->from] = 0;
+-    if (in->match_index > r->match_index[in->from])
+-        r->match_index[in->from] = in->match_index;
+-    r->next_index[in->from] = r->match_index[in->from] + 1;
+-    r->snap_off[in->from] = 0;
+-    r->snap_retry_tick[in->from] = 0;
++    /* An ahead hint proves this image, not the intervening log suffix. */
++    if (image->index > r->match_index[peer])
++        r->match_index[peer] = image->index;
++    snap_peer_release(r, peer);
++    r->ae_inflight[peer] = 0;
++    r->next_index[peer] = r->match_index[peer] + 1;
+     try_commit(r);
+     apply_committed(r);
+     if (r->next_index[in->from] <= r->match_index[r->id])
+@@ -2616,8 +2665,9 @@ void efs_raft_free(struct efs_raft *r)
+ {
+     if (!r)
+         return;
+-    if (r->snap_handle && r->snap_close)
+-        r->snap_close(r->snap_handle);
++    for (int i = 0; i < EFS_RAFT_MAX_PEERS; ++i)
++        snap_peer_release(r, i);
++    snap_image_release(r, r->snap_latest);
+     free(r);
+ }
+
+@@ -2708,6 +2758,15 @@ int efs_raft_tick(struct efs_raft *r)
+                 return EFS_OK;
+             }
+         }
++        uint64_t pin_expiry = SNAP_PIN_EXPIRY_ELECTION_TICKS * (uint64_t)r->election_ticks;
++        for (int i = 0; i < EFS_RAFT_MAX_PEERS; i++) {
++            if (r->snap_peer[i] && r->ticks - r->snap_last_reply_tick[i] >= pin_expiry) {
++                snap_peer_release(r, i);
++                /* An intervening log ACK does not prove the KV import. */
++                r->snap_restart |= 1u << i;
++                r->ae_inflight[i] = 0;
++            }
++        }
+         r->hb_elapsed++;
+         if (r->hb_elapsed >= r->heartbeat_ticks)
+             return broadcast_ae(r);
+@@ -3349,27 +3408,14 @@ int efs_raft_snapshot(struct efs_raft *r)
+         return EFS_OK;
+     if (r->last_applied <= r->snap_idx)
+         return EFS_OK;
+-    if (r->snap_open) {
+-        void *h = NULL;
+-        uint64_t total = 0;
+-
+-        rc = r->snap_open(r->app, r->last_applied, &h, &total);
+-        if (rc == EFS_ERR_BUSY) {
+-            /* Export is queued. The snap point below is this index;
+-             * send_snap reads the file when it is ready. */
+-        } else if (rc != EFS_OK) {
+-            return rc;
+-        } else {
+-            if (r->snap_handle && r->snap_close)
+-                r->snap_close(r->snap_handle);
+-            r->snap_handle = h;
+-            r->snap_total = total;
+-            r->snap_handle_incl = r->last_applied;
+-        }
+-    }
+     rc = log_term(r, r->last_applied, &t);
+     if (rc != EFS_OK)
+         return rc;
++    if (r->snap_open) {
++        rc = snap_ensure(r, r->last_applied, t);
++        if (rc != EFS_OK && rc != EFS_ERR_BUSY)
++            return rc;
++    }
+     rc = save_cfg(r);
+     if (rc != EFS_OK) return rc;
+     rc = r->store->save_snap(r->store_ctx, r->last_applied, t);
+diff --git a/tests/test_raft.c b/tests/test_raft.c
+index dbb80e928558f8d5b3609caadfb21a2236a358c0..dee0cbe53008fad6e31c65dd06f2c733991d8945 100644
+--- a/tests/test_raft.c
++++ b/tests/test_raft.c
+@@ -4,6 +4,7 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <unistd.h>
+
+ static int failures = 0;
+ static int ack_window_fixture_mode;
+@@ -39,8 +40,9 @@ struct net {
+     int snap_hold_left;
+     uint64_t snap_held_off;
+     int snap_restart_watch;
+-    uint64_t snap_restart_off;
++    uint64_t snap_restart_off, snap_restart_incl;
+     int snap_restart_seen;
++    uint64_t snap_first_image[EFS_RAFT_MAX_PEERS];
+     int flow_zero_probe, flow_refuse_data; /* transport pressure fixture */
+     int hold_ae_replies; /* deliver append bytes but delay their acknowledgements */
+     int capture_read;
+@@ -101,9 +103,11 @@ struct app {
+     int drop_blob; /* next snap_open fails once; the retry re-exports */
+     uint64_t missing_at; /* W147: snap_open of this index always fails (file gone) */
+     int opens;           /* W147: successful snap_open calls (exports) */
++    int closes;
+ };
+
+ struct snap_mem {
++    struct app *owner;
+     uint8_t *p;
+     uint32_t len;
+ };
+@@ -143,6 +147,7 @@ static int snap_open(void *app_, uint64_t incl, void **handle, uint64_t *total)
+         free(b);
+         return EFS_ERR_NOMEM;
+     }
++    b->owner = a;
+     b->len = len;
+     b->p[0] = a->last;
+     wr32_t(b->p + 1, (uint32_t)a->n);
+@@ -173,6 +178,7 @@ static void snap_close(void *handle)
+
+     if (!b)
+         return;
++    b->owner->closes++;
+     free(b->p);
+     free(b);
+ }
+@@ -273,8 +279,11 @@ static int send_now(void *net, const struct efs_raft_msg *msg)
+     }
+     if (msg->type == EFS_RAFT_MSG_SNAP_REQ) {
+         n->snap_chunks++;
++        if (!n->snap_first_image[msg->to])
++            n->snap_first_image[msg->to] = msg->last_log_index;
+         if (n->snap_restart_watch && !n->snap_restart_seen) {
+             n->snap_restart_off = msg->prev_index;
++            n->snap_restart_incl = msg->last_log_index;
+             n->snap_restart_seen = 1;
+         }
+         if (n->snap_hold && msg->to == n->snap_hold_to) {
+@@ -3636,21 +3645,21 @@ static void test_snap_chunks(void)
+  * the group kept committing, each export got a new index, the peer's offset
+  * went back to 0, and a 5.2 GB transfer never finished. A transfer must keep
+  * the image it started while the leader commits between chunks. */
+-static void test_snap_transfer_survives_commits(void)
++static void snap_transfer_survives_commits(int advance_ready_image, int test_expiry, int keep_replying)
+ {
+     struct net n;
+-    struct efs_raft_store *st[3];
+-    struct app app[3];
++    struct efs_raft_store *st[4];
++    struct app app[4];
+     struct efs_raft_cfg cfg;
+     int i, lid, fol, keep;
+
+-    boot_n(&n, st, app, &cfg, 3, 0x7);
++    boot_n(&n, st, app, &cfg, 4, 0x7);
+     cfg.snap_open = snap_open;
+     cfg.snap_read = snap_read;
+     cfg.snap_close = snap_close;
+     cfg.snap_chunk = snap_chunk;
+     cfg.snap_chunk_bytes = 16;
+-    for (i = 0; i < 3; i++) {
++    for (i = 0; i < 4; i++) {
+         efs_raft_free(n.r[i]);
+         app[i].wide = 1;
+         cfg.id = i; cfg.store = st[i]; cfg.store_ctx = st[i]; cfg.app = &app[i];
+@@ -3677,7 +3686,7 @@ static void test_snap_transfer_survives_commits(void)
+     app[lid].missing_at = efs_raft_snap_index(n.r[lid]);
+     efs_raft_free(n.r[lid]);
+     cfg.id = lid; cfg.store = st[lid]; cfg.store_ctx = st[lid]; cfg.app = &app[lid];
+-    cfg.election_ticks = 2; cfg.heartbeat_ticks = 1; cfg.voters = 0x7; cfg.n = 3;
++    cfg.election_ticks = 2; cfg.heartbeat_ticks = 1; cfg.voters = 0x7; cfg.n = 4;
+     n.r[lid] = test_raft_new(&cfg);
+     CHECK(n.r[lid] != NULL, "leader restarted");
+     efs_raft_allow_campaign(n.r[keep], 0);
+@@ -3687,31 +3696,174 @@ static void test_snap_transfer_survives_commits(void)
+             break;
+     CHECK(leader_id(&n) == lid, "restarted node leads again");
+     app[lid].opens = 0;
++    app[lid].closes = 0;
+     efs_raft_free(n.r[fol]);
+     efs_raft_mem_free(st[fol]);
+     st[fol] = efs_raft_mem_create();
+     cfg.id = fol; cfg.store = st[fol]; cfg.store_ctx = st[fol]; cfg.app = &app[fol];
+-    cfg.election_ticks = 400; cfg.voters = 0x7; cfg.n = 3;
++    cfg.election_ticks = 400; cfg.voters = 0x7; cfg.n = 4;
+     n.r[fol] = test_raft_new(&cfg);
+     CHECK(n.r[fol] != NULL, "empty follower needs a snapshot");
+     efs_raft_allow_campaign(n.r[fol], 0);
+     n.snap_hold = 1;
+     n.snap_hold_to = fol;
++    int advanced = 0;
+     /* One chunk per tick, and a fresh commit before every tick. */
+     for (i = 0; i < 40 && !app[fol].part_applied; i++) {
+         uint8_t cmd = (uint8_t)('A' + (i % 26));
+         uint64_t idx = 0;
+         CHECK(efs_raft_propose(n.r[lid], &cmd, 1, &idx) == EFS_OK, "commit during transfer");
++        if (advance_ready_image && !advanced && n.snap_held_off) {
++            uint64_t expected = n.snap_held_off;
++            n.snap_restart_seen = 0;
++            n.snap_restart_watch = 1;
++            CHECK(efs_raft_tick(n.r[lid]) == EFS_OK, "observe active image");
++            CHECK(n.snap_restart_seen && n.snap_restart_off == expected, "retry at positive offset");
++            uint64_t active = n.snap_restart_incl;
++            CHECK(efs_raft_snapshot(n.r[lid]) == EFS_OK, "open a newer ready image");
++            CHECK(efs_raft_snap_index(n.r[lid]) > active, "ready image advanced");
++            if (test_expiry) {
++                /* The restarted leader uses a 2-tick election interval,
++                 * giving a maximum interval of 4 and a pin bound of 16. */
++                const int bound = 16;
++                struct efs_raft_msg again = {
++                    .type = EFS_RAFT_MSG_SNAP_REP, .from = fol, .to = lid,
++                    .term = efs_raft_term(n.r[lid]), .boot_id = 1,
++                    .last_log_index = active, .prev_index = expected, .success = 1,
++                };
++                CHECK(efs_raft_recv(n.r[lid], &again) == EFS_OK, "mark last correlated reply");
++                CHECK(app[lid].opens - app[lid].closes == 2, "active and latest exports are open");
++                for (int tick = 1; tick <= bound + keep_replying; tick++) {
++                    n.snap_restart_seen = 0;
++                    CHECK(efs_raft_tick(n.r[lid]) == EFS_OK, "advance the leader's logical clock");
++                    if (keep_replying || tick < bound) {
++                        CHECK(app[lid].opens - app[lid].closes == 2, "pin survives before expiry");
++                        CHECK(n.snap_restart_seen && n.snap_restart_incl == active &&
++                              n.snap_restart_off == expected, "pinned export retries at the same offset");
++                    } else {
++                        CHECK(app[lid].opens - app[lid].closes == 1, "expiry closes the old export at the bound");
++                        CHECK(n.snap_restart_seen && n.snap_restart_incl == efs_raft_snap_index(n.r[lid]) &&
++                              !n.snap_restart_off, "next retry uses the latest image at byte zero");
++                    }
++                    /* At the halfway point, only the matching reply renews
++                     * the pin. The silent case gets the same reply for J. */
++                    if (tick == bound / 2) {
++                        if (!keep_replying)
++                            again.last_log_index = efs_raft_snap_index(n.r[lid]);
++                        CHECK(efs_raft_recv(n.r[lid], &again) == EFS_OK, "deliver same-offset reply");
++                    }
++                }
++                n.snap_restart_watch = 0;
++                advanced = 1;
++                continue;
++            }
++            struct efs_raft_msg stale = {
++                .type = EFS_RAFT_MSG_SNAP_REP, .from = fol, .to = lid,
++                .term = efs_raft_term(n.r[lid]), .boot_id = 1,
++                .last_log_index = active - 1, .prev_index = expected + 16,
++                .match_index = efs_raft_snap_index(n.r[lid]), .success = 1,
++            };
++            int chunks = n.snap_chunks;
++            CHECK(efs_raft_recv(n.r[lid], &stale) == EFS_OK, "ignore stale progress");
++            stale.success = 0;
++            CHECK(efs_raft_recv(n.r[lid], &stale) == EFS_OK, "ignore stale rejection");
++            stale.success = 1;
++            stale.vote_granted = 1;
++            CHECK(efs_raft_recv(n.r[lid], &stale) == EFS_OK, "ignore stale final ACK");
++            CHECK(n.snap_chunks == chunks, "stale replies send no additional chunk");
++            n.snap_restart_seen = 0;
++            CHECK(efs_raft_tick(n.r[lid]) == EFS_OK, "retry after a ready image advances");
++            CHECK(n.snap_restart_seen && n.snap_restart_incl == active &&
++                  n.snap_restart_off == expected, "active image and byte offset survive a ready replacement");
++            n.snap_restart_watch = 0;
++            CHECK(efs_raft_change(n.r[lid], 0xf) == EFS_ERR_BUSY, "begin adding a learner");
++            for (int tick = 0; tick < 8 && !n.snap_first_image[3]; tick++)
++                CHECK(efs_raft_tick(n.r[lid]) == EFS_OK, "bring the learner to the snapshot");
++            CHECK(n.snap_first_image[3] == efs_raft_snap_index(n.r[lid]),
++                  "new learner starts on the ready image while the old transfer is pinned");
++            advanced = 1;
++        }
+         n.snap_hold_left = 1;
+         CHECK(efs_raft_tick(n.r[lid]) == EFS_OK, "tick");
+     }
+     n.snap_hold = 0;
++    CHECK(!advance_ready_image || advanced, "advanced image fixture exercised");
+     CHECK(app[fol].part_applied, "snapshot transfer completes while the leader commits");
+     CHECK(app[lid].opens <= 2, "the leader keeps one export instead of one per send");
+     free(app[0].part);
+     free(app[1].part);
+     free(app[2].part);
+-    free_n(&n, st, 3);
++    free(app[3].part);
++    free_n(&n, st, 4);
++}
++
++static void test_snap_transfer_survives_commits(void)
++{
++    snap_transfer_survives_commits(0, 0, 0);
++}
++
++static void test_snap_transfer_survives_new_image(void)
++{
++    snap_transfer_survives_commits(1, 0, 0);
++}
++
++static void test_snapshot_pin_expiry(void)
++{
++    snap_transfer_survives_commits(1, 1, 0);
++    snap_transfer_survives_commits(1, 1, 1);
++}
++
++static void test_k113_snapshot_diagnostics(void)
++{
++    const char *env = getenv("EFS_RAFT_DBG");
++    char *saved = env ? strdup(env) : NULL;
++    CHECK(!env || saved, "save the debug knob");
++    if (env && !saved)
++        return;
++    for (int debug = 0; debug <= 1; debug++) {
++        FILE *log = tmpfile();
++        int saved_stderr = dup(STDERR_FILENO);
++        CHECK(log && saved_stderr >= 0, "open diagnostic capture");
++        if (!log || saved_stderr < 0) {
++            if (log)
++                fclose(log);
++            if (saved_stderr >= 0)
++                close(saved_stderr);
++            break;
++        }
++        CHECK((debug ? setenv("EFS_RAFT_DBG", "1", 1) : unsetenv("EFS_RAFT_DBG")) == 0,
++              "configure the debug knob");
++        fflush(stderr);
++        int redirected = dup2(fileno(log), STDERR_FILENO);
++        CHECK(redirected >= 0, "capture diagnostics");
++        if (redirected >= 0) {
++            test_snapshot_refused_image_keeps_import();
++            test_snap_transfer_survives_new_image();
++        }
++        fflush(stderr);
++        int restored = dup2(saved_stderr, STDERR_FILENO);
++        close(saved_stderr);
++        CHECK(restored >= 0, "restore stderr");
++
++        char line[512];
++        int refusal = 0, stale_ack = 0;
++        rewind(log);
++        while (fgets(line, sizeof(line), log)) {
++            if (strstr(line, "raft[0]: snapshot chunk refused from=0 incl=9 off=0 import=5"))
++                refusal++;
++            if (strstr(line, "raft[0]: stale snapshot final ACK from=1 incl=9 active=10"))
++                stale_ack++;
++        }
++        CHECK(refusal == (debug ? 2 : 0), "refusal diagnostic fields and debug gating");
++        CHECK(stale_ack == debug, "stale final ACK diagnostic fields and debug gating");
++        fclose(log);
++    }
++    if (saved) {
++        CHECK(setenv("EFS_RAFT_DBG", saved, 1) == 0, "restore debug knob");
++        free(saved);
++    } else {
++        CHECK(unsetenv("EFS_RAFT_DBG") == 0, "restore unset debug knob");
++    }
+ }
+
+ /* Empty AppendEntries that matches prev must not report a stale
+@@ -5577,6 +5729,9 @@ int main(int argc, char **argv)
+         RUN(test_install_snapshot_restarted_leader);
+         RUN(test_snap_chunks);
+         RUN(test_snap_transfer_survives_commits);
++        RUN(test_snap_transfer_survives_new_image);
++        RUN(test_k113_snapshot_diagnostics);
++        RUN(test_snapshot_pin_expiry);
+     }
+     if (g_list)
+         return 0;

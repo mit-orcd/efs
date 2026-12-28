@@ -1,0 +1,77 @@
+diff --git a/docs/how-it-works/architecture-full.md b/docs/how-it-works/architecture-full.md
+index be6d9d45212224915e81860056d17dc4707a2996..c3fed5cc654f7c12cd17abcf61c74383d6f8cd41 100644
+GIT binary patch
+delta 340
+zcmXBO%}T>S5C?GTxAp54=BS4xZ3Pc{C_xAWYO7T7ARd<8X&6j)>u$CIFZJfN;9KM@
+z_$J<c0`U!;MA#oJyUc(7Uq8d|-{I>==e=G&B-Xs3hI`V=R1S)g3Ir*%A|*;Z2kEUv
+zUBa^$In79ll8gra2a9uSl$XuJ<8c^9d@MSjmo9QfJVn)iX3%B^gWlk*-#_g|Nji>4
+z!OdMfN|R-J8Q-RpaagDm4wS|!2TqzfHu(#}s=c(K?b11NGo3-k<y;68OBrdALsQ%M
+z5@v#O&n<Ym5Tt>V^aW_sv=wB*SSZkD2-op+3e<I=Q0Bs-dRx^Uw#L@k2HRv?Y@6+{
+TUDjoLY@Z#l!_QTHlwAD*ITwKw
+
+delta 73
+zcmaF((f-<d`-UxylUKFRTg?c>OhC*G#4JF}3dC$c%nrmHK+FlmTtLhX#5_RE3&ece
+K=dI><_5}b-mm=^0
+
+diff --git a/docs/how-it-works/architecture.html b/docs/how-it-works/architecture.html
+index 990fa3267f47cf32c0334397bc21f9c634b47765..533c1ae111651c84adff0a09079ae3be45304191 100644
+GIT binary patch
+delta 336
+zcmXBOyGjF55C&k3w-|4UlEOv?``ugw3k6{j0vkf2L`h+F*fUuMchA|JvunUc3yol@
+z#Xg51_zYqzSo<7WIL6|G`HTN&zTVnD@9mr0nU})HUH*Aq*&?gOMQuz<>alg=lwx$6
+z_2yoqv0JaT{I1t=PR_iJ-|~;VQ@_`BW4UwKGWrS?4E|d%Z9yQEBq>tdhafWsRSKg_
+zL^Py8q@-2;{9USEgTX)>X~70MLCNuwa6CP17Nr(=1rp>b6+*~s)`gy-kd%nv?>n8P
+zFccJJ1}(Q^K?-<D9e~oD6F~;Fff!AQaP0N_Ko%qhkuWIT{IOH6J{33Z{a{jHvuuvd
+dvjw)uifoCM*fLvTt89&}vofo^4kjB9+rJohdd>g<
+
+delta 88
+zcmex!+Uwy-uZ9-JElgKhr(e6uEYSYHjR}aEftUq|S%H`hh}nUd1Bf|+m<x!xftUw~
+Vd4ZS@i1~pSq*rkJ|2Cn&asU)9E-(N9
+
+diff --git a/docs/how-it-works/read-proof-lifetime.md b/docs/how-it-works/read-proof-lifetime.md
+index 0eea78b647cd28fea18f6bd025b99f981aa7345f..e171eec8da767a4ad52843b2ee6486daa62d99f9 100644
+--- a/docs/how-it-works/read-proof-lifetime.md
++++ b/docs/how-it-works/read-proof-lifetime.md
+@@ -9,7 +9,7 @@ in [read_proof.h](../../src/server/read_proof.h); the short ownership chain is:
+ | Publish to wake | `host_publish_view` copies core state. `host_waiters_wake` evaluates predicates after publication. Registration re-reads the view inside `group_view_wait_lock`, so a publish before registration cannot lose a wake. A publish alone is not a wake. |
+ | Parked request | `host_waiter_sleep` owns its slot until its wait returns; it unregisters under the wait lock. Slot condition variables live until group-view destruction, including signals issued after releasing the scan lock. |
+ | Follower remote call | The coalescer links a caller-stack waiter under its leaf lock. Success/error freezes that caller's first sufficient reply. Return and timeout unlink before releasing the lock. A timed-out waiter does not cancel the issuing RPC. |
+-| Pair helper | `host_read_index_remote_pair` borrows a stack task. The caller waits for `worker->done` even when its first proof fails, then releases the worker. Idle persistent workers retain no usable host/task reference. |
++| Pair helper | `host_read_pair_begin` borrows a stack task for the remote pair or the first-leader/second-follower pair. `host_read_pair_finish` waits for `worker->done` even when the first proof fails, then releases the worker and preserves the first proof's error/hint. Idle persistent workers retain no usable host/task reference. |
+ | Handler drain | `shutdown_bounded` closes admission and wakes idle connection readers, then `shutdown_drain` waits for handlers **and their TLS cleanup**. Exceeding the bound exits without tearing down shared state. |
+ | Background users | The efsd teardown phases join rejoin, recovery, packer, writers and reclaim before `sd_raft`; it stops heartbeat before `server_raft_host_stop`. Host stop drains fence workers and joins query, membership, GC, recovery and finalizer threads before stopping the pump. |
+ | Destruction | Host stop joins the pump and sender threads before core/group-view destruction and host free. It is not an operation that cancels arbitrary concurrent callers. Startup packer failure stops heartbeat and the host before the accept loop begins. |
+diff --git a/docs/status/2026-11/readindex-entry-map-20261108.md b/docs/status/2026-11/readindex-entry-map-20261108.md
+index 80391bff2346ed9eba3a170e53ead81de8ee4d22..9dbf954b10b7c90ef6735030e64175d96c3f9678 100644
+--- a/docs/status/2026-11/readindex-entry-map-20261108.md
++++ b/docs/status/2026-11/readindex-entry-map-20261108.md
+@@ -33,7 +33,7 @@ Task V4 stage B: rows whose Line column names `src/server/read_proof.c` moved th
+ | `host_read_index_admitted` | `src/server/read_proof.c:280` | round: the reader | `host_read_index`, `host_read_index_pair`, `server_raft_host_submit` (proof endpoint, `proof_only=1`) | none | `h->mu` (direct-mode begin), `h->cv_mu` (sleep), `h->s`, `h->raft_id`, `h->n`, `h->telemetry`, `g_read_prof`, `HOST_READ_TRIES`, `HOST_TICK_US`; `g_ri_coal` through `host_remote_read_index` | none |
+ | `host_read_index` | 5616 (declared 2347) | round: entry | 56 functions: every server_raft_host_* metadata handler that reads rows, the expiry, GC, publication, session and txn paths, `host_read_index_pair`, `host_read_inode_lanes_reuse` | `src/server/read_index_pair_remote.h` (`host_read_pair_run`, `host_read_index_scalar_pair`, `host_read_index_remote_pair`), `src/server/publication_session_fast.h` (`host_session_establish_reuse`) | none | none |
+ | `host_read_pair_capacity` | `src/server/read_proof.c:446` | pair path | `HOST_READ_PAIR_LIMIT` macro, used by `host_read_pair_init` | `src/server/read_index_pair_remote.h` | none | `read_index_pair_remote.h` |
+-| `host_read_pair_note` | `src/server/read_proof.c:450` | pair path | `HOST_READ_PAIR_NOTE` macro, used by `host_read_index_remote_pair` | `src/server/read_index_pair_remote.h` | `g_read_prof` (`pair_parallel`, `pair_scalar`) | `read_index_pair_remote.h` |
++| `host_read_pair_note` | `src/server/read_proof.c:450` | pair path | `HOST_READ_PAIR_NOTE` macro, used by `host_read_pair_begin` | `src/server/read_index_pair_remote.h` | `g_read_prof` (`pair_parallel`, `pair_scalar`) | `read_index_pair_remote.h` |
+ | `host_read_index_pair` | 5646 | pair path | `server_raft_host_lookup`, `server_raft_host_mkdir`, `server_raft_host_query_page`, `server_raft_host_query_read`, `host_query_source_once`, `host_append_authority`, `host_read_inode_lanes_mask` | none | `h->mu`, `h->s`, view copies | `read_index_pair_remote.h` (`host_read_index_scalar_pair`, `host_read_index_remote_pair`) |
+ | `host_wait_applied_mode` | 5740 | apply wait | `host_wait_applied`, `host_wait_applied_own` | none | `h->cv_mu`, `h->apply_progress`, `h->obs_wait_timeouts`, `h->obs_wait_timeouts_own`, `h->obs_wait_extends`, `h->telemetry`, `HOST_READ_TRIES`, `HOST_TICK_US`, `HOST_APPLY_WAIT_CAP_US` | `apply_wait.h` (`efs_apply_wait_start`, `efs_apply_wait_expired`, `efs_apply_wait_remaining_us`) |
+ | `host_wait_applied` | 5808 (declared 5009) | apply wait: a ReadIndex served behind a follower's apply (one fixed budget) | `host_read_index_admitted` | none | none | none |
+@@ -48,7 +48,9 @@ Task V4 stage B: rows whose Line column names `src/server/read_proof.c` moved th
+ | `host_wait_refs` | 18638 | proposal verdict wait | `host_txn_commit`, `host_append_batch_decide`, `host_append_reserve_decide`, `host_mkdir_alloc_reserve`, `host_pub_unit_abort`, `host_resize_resolve`, `host_wait_refs_each`, `server_raft_host_mkdir`, `server_raft_host_rmdir` | none | `struct host_idx_ref`; `host_apply_rc` | none |
+ | `host_wait_refs_each` | 24335 | proposal verdict wait | `host_pub_unit_commit` | none | `struct host_idx_ref`; `host_apply_rc` | none |
+ | `host_read_pair_run` | `src/server/read_index_pair_remote.h:29` | pair path (worker thread) | started by `host_read_pair_init` | header | `host_read_pair_mu`, `struct host_read_pair_worker`, `efs_net_deadline_ms` | the header itself |
+-| `host_read_pair_init` | `src/server/read_index_pair_remote.h:48` | pair path | `pthread_once` from `host_read_index_remote_pair` | header | `host_read_pair_workers`, `host_read_pair_count`, `HOST_READ_PAIR_WORKERS`, `HOST_READ_PAIR_STACK` | the header itself |
++| `host_read_pair_init` | `src/server/read_index_pair_remote.h:51` | pair path | `pthread_once` from `host_read_pair_begin` | header | `host_read_pair_workers`, `host_read_pair_count`, `HOST_READ_PAIR_WORKERS`, `HOST_READ_PAIR_STACK` | the header itself |
++| `host_read_pair_begin` | `src/server/read_index_pair_remote.h:83` | pair worker reservation | `host_read_index_remote_pair`, `read_proof_read_pair` | header | `host_read_pair_mu`, `host_read_pair_workers`, `host_read_pair_count` | the header itself |
++| `host_read_pair_finish` | `src/server/read_index_pair_remote.h:98` | pair completion and error order | `host_read_index_remote_pair`, `read_proof_read_pair` | header | `host_read_pair_mu`, `struct host_read_pair_worker`, `struct host_read_pair_task` | the header itself |
+ | `host_read_index_scalar_pair` | `src/server/read_index_pair_remote.h:74` | pair path | `host_read_index_pair`, `host_read_index_remote_pair` | header | none | the header itself |
+ | `host_read_index_remote_pair` | `src/server/read_index_pair_remote.h:80` | pair path | `host_read_index_pair` | header | `host_read_pair_mu`, `host_read_pair_once`, `host_read_pair_workers` | the header itself |
+ 
+diff --git a/docs/status/README.md b/docs/status/README.md
+index 98a3d9738d399700cf638a5f0054094dd6191ab7..dddfc8f3d37b3d1b5f6e9baf171691ca917c8ac5 100644
+--- a/docs/status/README.md
++++ b/docs/status/README.md
+@@ -66,3 +66,5 @@ Keep supporting pages discoverable in the catalog. Accepted design does not
+ establish completed implementation.
+ 
+ [Qualified guard/stop integration candidate on frozen9305](2026-12/qualified-guard-stop-integration-20261201.md) ports only the two reviewed corrections and tests. Local model/compile checks and original local stop-start failure are explicit; source-bound Linux evidence is carried separately. No mtime repair/runtime/merge PASS.
++
++[Frozen Windows mtime candidate: current qualification and reproduction](../../results/soak/windows-mtime-20261130/FINAL-QUALIFICATION.md) records scoped reviewed results and pending gates. Original timeout failures remain open; no repair or merge PASS is declared.

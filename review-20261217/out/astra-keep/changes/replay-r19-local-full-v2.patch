@@ -1,0 +1,428 @@
+diff --git a/.gitignore b/.gitignore
+index bd4be20d7..a80c69fc7 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -154,3 +154,5 @@ tests/test_crc32
+ tests/test_k88_chunk_hints
+ tests/test_kv_seg_stdio
+ tests/test_kv_compact_manifest_view
++
++/tests/test_recovery_reclaim
+diff --git a/Makefile b/Makefile
+index 51b03931d..ca48a3abc 100644
+--- a/Makefile
++++ b/Makefile
+@@ -167,6 +167,7 @@ TEST_BINS += tests/test_retained_namespace_audit
+ TEST_BINS += tests/test_kv_reader_gate
+ TEST_SRCS += tests/test_append_interleave.c
+ TEST_BINS += tests/test_append_interleave tests/test_recovery_barrier_owner
++TEST_BINS += tests/test_recovery_reclaim
+ TEST_SRCS += tests/test_wb_interface.c tests/test_open_interface.c tests/test_find_res_interface.c
+ TEST_BINS += tests/test_wb_interface tests/test_open_interface tests/test_find_res_interface
+ TEST_BINS += tests/test_crc32 tests/test_kv_seg_stdio tests/test_kv_compact_manifest_view
+@@ -578,6 +579,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins tests/test_recovery_report evidence-
+ 	python3 tests/test_session_revoke_parallel.py
+ 	./tests/test_put_upload_server
+ 	./tests/test_recovery_barrier_owner
++	./tests/test_recovery_reclaim
+ 	./tests/test_put_orphan_server
+ 	./tests/test_data_commit
+ 	./tests/test_data_commit_index
+@@ -1524,6 +1526,9 @@ tests/test_recovery_journal_faults: tests/test_recovery_journal_faults.c tests/t
+ tests/test_recovery_barrier_owner: tests/test_recovery_barrier_owner.c tests/test_tmpdir.h src/recovery/journal.c $(RECOVERY_HASH_SRCS) include/efs/recovery_journal.h
+ 	$(CC) $(CFLAGS) $(INCLUDES) $(RECOVERY_PORTABLE) -o $@ $< $(RECOVERY_HASH_SRCS) -lpthread
+ 
++tests/test_recovery_reclaim: tests/test_recovery_reclaim.c src/recovery/journal.c $(RECOVERY_HASH_SRCS) include/efs/recovery_journal.h include/efs/tmpdir.h
++	$(CC) $(CFLAGS) $(INCLUDES) $(RECOVERY_PORTABLE) -o $@ $< $(RECOVERY_HASH_SRCS) -lpthread
++
+ # W123 no-extra-sync journal; caller owns the durability barrier.
+ tests/test_recovery_journal: tests/test_recovery_journal.c src/recovery/journal.c src/common/checksum.c $(LIB)
+ 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
+diff --git a/include/efs/recovery_journal.h b/include/efs/recovery_journal.h
+index a467f3945..7086dc957 100644
+--- a/include/efs/recovery_journal.h
++++ b/include/efs/recovery_journal.h
+@@ -114,4 +114,42 @@ int efs_recovery_journal_has_retired(const struct efs_recovery_journal *);
+ int efs_recovery_journal_retired(struct efs_recovery_journal *,const unsigned char key[32]);
+ int efs_recovery_journal_retire(struct efs_recovery_journal *,const struct efs_recovery_reference *);
+ void efs_recovery_journal_fail(struct efs_recovery_journal *);
++/* Reclamation admission tokens are LOCAL capabilities, never wire authority.
++ * Capture BEFORE a fresh linearizable metadata authorization of the exact
++ * request; serialize validation with physical creation AND enrollment. Every
++ * internal writer must obey this contract too. Replacement/reopen invalidates
++ * outstanding tokens. After the first snapshot, bind() refuses unknown keys;
++ * only bind_authorized() can enroll them. Existing exact live retries retain
++ * their tags, but a token cannot override a retained retirement fence. */
++struct efs_recovery_admission_token { uint64_t owner, generation; };
++int efs_recovery_journal_admission(struct efs_recovery_journal *,
++    struct efs_recovery_admission_token *);
++int efs_recovery_journal_admit(struct efs_recovery_journal *,
++    const struct efs_recovery_admission_token *);
++int efs_recovery_journal_bind_authorized(struct efs_recovery_journal *,uint32_t,
++    const unsigned char object[32],const unsigned char checksum[32],
++    const struct efs_recovery_admission_token *,struct efs_recovery_tag *);
++/* Explicit owner transaction, NOT an autonomous GC policy. Caller excludes
++ * ALL writers, pending fd barriers, physical GC and header updates through the
++ * swap. A released, physically collected certificate for paired_generation is
++ * required. forget returns 1 ONLY with authoritative permanent request rejection,
++ * no metadata/reader/rebuild dependency and completed durable physical GC for
++ * that exact retired binding; 0 retains; negative aborts. No absence heuristic.
++ * The same authority must reject a late retry under a NEW connection/token.
++ * max_scan bounds old map+boot visits; max_bytes bounds the replacement image.
++ * On success replaces *journal, returns a caller-owned fd in *replacement_fd;
++ * caller closes the old fd. Never retarget or reuse an old journal/token.
++ * Snapshot format reserves prefix bytes 176..191 as its persistent format
++ * anchor. Header owners MUST preserve this anchor on every later update.
++ * This prevents a header-only/truncated snapshot being read as an empty log.
++ * An adapter that overwrites all 192 prefix bytes is not snapshot-capable.
++ * On failure leaves *journal in place. I/O errors poison it. Failed temporary
++ * files are retained. After rename/directory failure admission MUST stop;
++ * cold recovery may see either complete image, never a partial snapshot.
++ * No runtime adapter is authorized merely by calling these primitives. */
++int efs_recovery_journal_reclaim(struct efs_recovery_journal **journal,int directory_fd,
++    const char *name,const char *temporary,uint64_t paired_generation,
++    size_t max_scan,uint64_t max_bytes,
++    int (*forget)(void *,const struct efs_recovery_reference *),void *,
++    int *replacement_fd);
+ #endif
+diff --git a/src/recovery/journal.c b/src/recovery/journal.c
+index 364519013..5b9d25a22 100644
+--- a/src/recovery/journal.c
++++ b/src/recovery/journal.c
+@@ -1,6 +1,8 @@
+ #include "efs/recovery_journal.h"
+ #include "efs/checksum.h"
+ #include <errno.h>
++#include <fcntl.h>
++#include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+ #include <sys/stat.h>
+@@ -11,6 +13,7 @@ struct boot_proof { uint32_t boot, epoch; };
+ struct efs_recovery_journal {
+     int fd, failed, any_retired;
+     uint64_t barrier_owner;
++    uint64_t admission_generation;
+     uint32_t committed_epoch;
+     struct efs_recovery_certificate certificate;
+     int sealed, certificate_committed, released, retained_loaded, post_seal_binding;
+@@ -41,6 +44,7 @@ static uint64_t get(const unsigned char *p)
+ {uint64_t v=0;for(unsigned i=0;i<8;i++)v=(v<<8)|p[i];return v;}
+ static void put(unsigned char *p,uint64_t v)
+ {for(unsigned i=8;i>0;i--){p[i-1]=(unsigned char)v;v>>=8;}}
++static int snapshot_open(struct efs_recovery_journal *,off_t);
+ static size_t slot(const unsigned char key[32],size_t cap)
+ {return (size_t)(get(key)^get(key+8)^get(key+16)^get(key+24))&(cap-1);}
+ static struct binding *lookup(struct efs_recovery_journal *j,const unsigned char key[32])
+@@ -166,6 +170,18 @@ int efs_recovery_journal_open(int fd,struct efs_recovery_journal **out)
+     struct efs_recovery_journal *j=calloc(1,sizeof(*j));if(!j)return -ENOMEM;
+     j->fd=fd;j->end=EFS_RECOVERY_JOURNAL_OFFSET;int rc=0;
+     if((rc=reserve_barrier_owner(&j->barrier_owner)))goto fail;
++    unsigned char anchor[16];ssize_t anchor_read;
++    do {anchor_read=pread(fd,anchor,sizeof(anchor),EFS_RECOVERY_JOURNAL_OFFSET-16);}while(anchor_read<0&&errno==EINTR);
++    if(anchor_read!=sizeof(anchor)){rc=anchor_read<0?-errno:-EIO;goto fail;}
++    if(!memcmp(anchor,"EFSW123S",8)) {
++        if(get(anchor+8)!=1){rc=-EBADMSG;goto fail;}
++        if((rc=snapshot_open(j,st.st_size)))goto fail;
++    } else if(st.st_size-j->end>=EFS_RECOVERY_JOURNAL_RECORD) {
++        unsigned char magic[8];ssize_t n;
++        do {n=pread(fd,magic,sizeof(magic),j->end);}while(n<0&&errno==EINTR);
++        if(n!=sizeof(magic)){rc=n<0?-errno:-EIO;goto fail;}
++        if(!memcmp(magic,"EFSW123S",8)){rc=-EBADMSG;goto fail;}
++    }
+     while(st.st_size-j->end>=EFS_RECOVERY_JOURNAL_RECORD) {
+         unsigned char p[128];size_t done=0;
+         while(done<sizeof(p)) {
+@@ -200,8 +216,8 @@ int efs_recovery_journal_start(struct efs_recovery_journal *j,uint32_t boot,
+     if(!rc)j->committed_epoch=0;
+     return rc;
+ }
+-int efs_recovery_journal_bind(struct efs_recovery_journal *j,uint32_t epoch,
+-    const unsigned char key[32],const unsigned char sum[32],struct efs_recovery_tag *tag)
++static int bind(struct efs_recovery_journal *j,uint32_t epoch,
++    const unsigned char key[32],const unsigned char sum[32],struct efs_recovery_tag *tag,int authorized)
+ {
+     if(!j || !key || !sum || !tag || !epoch || !j->nboot)return -EINVAL;
+     if(j->failed)return -EIO;
+@@ -210,6 +226,7 @@ int efs_recovery_journal_bind(struct efs_recovery_journal *j,uint32_t epoch,
+     if(b && b->seq) {
+         if(b->retired||memcmp(b->sum,sum,32))return -ESTALE;
+     } else {
++        if(j->admission_generation&&!authorized)return -ESTALE;
+         if(epoch<=j->boots[j->nboot-1].epoch)return -EINVAL;
+         uint64_t seq=((uint64_t)j->boots[j->nboot-1].boot<<32)|epoch;
+         int rc=append(j,2,seq,key,sum,0,0);if(rc)return rc;b=lookup(j,key);
+@@ -217,6 +234,28 @@ int efs_recovery_journal_bind(struct efs_recovery_journal *j,uint32_t epoch,
+     tag->root[0]=j->root[0];tag->root[1]=j->root[1];tag->seq=b->seq;
+     return 0;
+ }
++int efs_recovery_journal_bind(struct efs_recovery_journal *j,uint32_t epoch,
++    const unsigned char key[32],const unsigned char sum[32],struct efs_recovery_tag *tag)
++{return bind(j,epoch,key,sum,tag,0);}
++int efs_recovery_journal_admission(struct efs_recovery_journal *j,
++    struct efs_recovery_admission_token *t)
++{
++    if(!t)return -EINVAL;memset(t,0,sizeof(*t));
++    if(!j||!j->nboot)return -EINVAL;if(j->failed)return -EIO;
++    if(j->sealed&&!j->released)return -EBUSY;
++    *t=(struct efs_recovery_admission_token){j->barrier_owner,j->admission_generation};return 0;
++}
++int efs_recovery_journal_admit(struct efs_recovery_journal *j,
++    const struct efs_recovery_admission_token *t)
++{
++    if(!j||!t)return -EINVAL;if(j->failed)return -EIO;
++    if(t->owner!=j->barrier_owner||t->generation!=j->admission_generation)return -ESTALE;
++    return j->sealed&&!j->released?-EBUSY:0;
++}
++int efs_recovery_journal_bind_authorized(struct efs_recovery_journal *j,uint32_t epoch,
++    const unsigned char key[32],const unsigned char sum[32],
++    const struct efs_recovery_admission_token *t,struct efs_recovery_tag *tag)
++{int rc=efs_recovery_journal_admit(j,t);return rc?rc:bind(j,epoch,key,sum,tag,1);}
+ int efs_recovery_journal_proof(struct efs_recovery_journal *j,uint32_t epoch)
+ {
+     if(!j || !j->nboot)return -EINVAL;
+@@ -456,3 +495,202 @@ int efs_recovery_journal_retired(struct efs_recovery_journal *j,const unsigned c
+ 
+ int efs_recovery_journal_has_retired(const struct efs_recovery_journal *j)
+ {return j?__atomic_load_n(&j->any_retired,__ATOMIC_ACQUIRE):0;}
++
++/* R19 complete-image replacement. Snapshot framing is deliberately distinct
++ * from append records: a missing footer (even exactly at a record boundary)
++ * is corruption, never an uncommitted append suffix. Ordinary START/BIND/
++ * PROOF/SEAL records may follow the authenticated snapshot. */
++static int image_read(int fd,unsigned char p[128],off_t at)
++{
++    size_t done=0;
++    while(done<128) {
++        ssize_t n=pread(fd,p+done,128-done,at+(off_t)done);
++        if(n<0&&errno==EINTR)continue;
++        if(n<=0)return n<0?-errno:-EBADMSG;
++        done+=(size_t)n;
++    }
++    return get(p+120)==efs_crc32(p,120)?0:-EBADMSG;
++}
++static int image_zero(const unsigned char *p,size_t n)
++{for(size_t i=0;i<n;i++)if(p[i])return 0;return 1;}
++static void image_hash(unsigned char digest[32],const unsigned char p[128])
++{unsigned char frame[160];memcpy(frame,digest,32);memcpy(frame+32,p,128);efs_hash(frame,sizeof(frame),digest);}
++static int image_write(int fd,unsigned char p[128],off_t *at,unsigned char digest[32])
++{
++    put(p+120,efs_crc32(p,120));size_t done=0;
++    while(done<128) {
++        ssize_t n=pwrite(fd,p+done,128-done,*at+(off_t)done);
++        if(n<0&&errno==EINTR)continue;
++        if(n<=0)return n<0?-errno:-EIO;
++        done+=(size_t)n;
++    }
++    *at+=128;image_hash(digest,p);return 0;
++}
++static size_t boot_slot(const struct efs_recovery_journal *j,uint32_t boot)
++{
++    size_t lo=0,hi=j->nboot;
++    while(lo<hi){size_t mid=lo+(hi-lo)/2;if(j->boots[mid].boot<boot)lo=mid+1;else hi=mid;}
++    return lo<j->nboot&&j->boots[lo].boot==boot?lo:SIZE_MAX;
++}
++static int snapshot_open(struct efs_recovery_journal *j,off_t size)
++{
++    unsigned char p[128],digest[32]={0};int rc=image_read(j->fd,p,j->end);if(rc)return rc;
++    uint64_t nb=get(p+40),nk=get(p+48),nc=get(p+56),bytes=get(p+72);
++    if(memcmp(p,"EFSW123S",8)||get(p+8)!=1||!(get(p+16)|get(p+24))||!get(p+32)||
++       !nb||nb>SIZE_MAX/sizeof(*j->boots)||nk>SIZE_MAX/sizeof(*j->map)||nc!=1||
++       get(p+64)>UINT32_MAX||get(p+80)>1||!image_zero(p+88,32)||
++       size<j->end||bytes<4*128||bytes>(uint64_t)(size-j->end)||bytes%128||
++       nb>bytes/128||nk>bytes/128||nb+nk+3!=bytes/128)return -EBADMSG;
++    j->root[0]=get(p+16);j->root[1]=get(p+24);j->admission_generation=get(p+32);
++    j->committed_epoch=(uint32_t)get(p+64);j->post_seal_binding=(int)get(p+80);
++    image_hash(digest,p);j->end+=128;
++    for(uint64_t i=0;i<nb;i++,j->end+=128) {
++        if((rc=image_read(j->fd,p,j->end)))return rc;
++        uint64_t boot=get(p+8),epoch=get(p+16);
++        if(memcmp(p,"EFSW123B",8)||!boot||boot>UINT32_MAX||epoch>UINT32_MAX||
++           !image_zero(p+24,96)||(j->nboot&&boot<=j->boots[j->nboot-1].boot))return -EBADMSG;
++        if((rc=reserve_boot(j)))return rc;
++        j->boots[j->nboot++]=(struct boot_proof){(uint32_t)boot,(uint32_t)epoch};image_hash(digest,p);
++    }
++    if(j->boots[j->nboot-1].epoch!=j->committed_epoch)return -EBADMSG;
++    for(uint64_t i=0;i<nk;i++,j->end+=128) {
++        if((rc=image_read(j->fd,p,j->end)))return rc;
++        uint64_t seq=get(p+72),retired=get(p+80),post=get(p+88);
++        if(memcmp(p,"EFSW123K",8)||!(uint32_t)seq||retired>1||post>1||
++           !image_zero(p+96,24)||boot_slot(j,(uint32_t)(seq>>32))==SIZE_MAX)return -EBADMSG;
++        struct binding *b=lookup(j,p+8);if(b&&b->seq)return -EBADMSG;
++        if((rc=grow(j)))return rc;b=lookup(j,p+8);
++        memcpy(b->key,p+8,32);memcpy(b->sum,p+40,32);b->seq=seq;b->retired=(int)retired;
++        b->enrolled=post?UINT64_MAX:0;j->count++;if(retired)j->any_retired=1;image_hash(digest,p);
++    }
++    if((rc=image_read(j->fd,p,j->end)))return rc;
++    uint64_t gen=get(p+8),seq=get(p+16),inc=get(p+24);
++    if(memcmp(p,"EFSW123C",8)||!gen||!inc||inc>UINT32_MAX||
++       inc>j->boots[j->nboot-1].boot||(seq>>32)!=j->boots[j->nboot-1].boot||
++       (uint32_t)seq>j->committed_epoch||image_zero(p+32,32)||image_zero(p+64,32)||
++       !image_zero(p+96,24))return -EBADMSG;
++    j->certificate=(struct efs_recovery_certificate){.root={j->root[0],j->root[1]},
++        .generation=gen,.seq=seq,.incarnation=inc};
++    memcpy(j->certificate.decision,p+32,32);memcpy(j->certificate.retained,p+64,32);
++    image_hash(digest,p);j->end+=128;
++    if((rc=image_read(j->fd,p,j->end)))return rc;
++    if(memcmp(p,"EFSW123E",8)||memcmp(p+8,digest,32)||!image_zero(p+40,80))return -EBADMSG;
++    j->end+=128;j->certificate_end=j->end;j->sealed=j->certificate_committed=1;
++    /* No release or physical membership cache survives reopen. */
++    return 0;
++}
++static int image_leaf(const char *s)
++{return s&&*s&&strcmp(s,".")&&strcmp(s,"..")&&!strchr(s,'/');}
++int efs_recovery_journal_reclaim(struct efs_recovery_journal **owner,int dir,
++    const char *name,const char *temporary,uint64_t generation,size_t max_scan,uint64_t max_bytes,
++    int (*forget)(void *,const struct efs_recovery_reference *),void *arg,int *replacement_fd)
++{
++    if(!replacement_fd)return -EINVAL;*replacement_fd=-1;
++    if(!owner||!*owner||dir<0||!image_leaf(name)||!image_leaf(temporary)||
++       !strcmp(name,temporary)||!forget)return -EINVAL;
++    struct efs_recovery_journal *j=*owner,*next=NULL;int rc=0,fd=-1;
++    if(j->failed)return -EIO;
++    if(!j->nboot||!j->sealed||!j->released||!j->certificate_committed||!j->retained_loaded||
++       j->certificate.generation!=generation||j->committed_epoch!=j->boots[j->nboot-1].epoch)return -EBUSY;
++    if(j->admission_generation==UINT64_MAX)return -EOVERFLOW;
++    if(j->capacity>max_scan||j->nboot>max_scan-j->capacity)return -E2BIG;
++    struct stat original,named;
++    if(fstat(j->fd,&original)||fstatat(dir,name,&named,AT_SYMLINK_NOFOLLOW))return -errno;
++    if(!S_ISREG(named.st_mode)||original.st_dev!=named.st_dev||original.st_ino!=named.st_ino||
++       original.st_size!=j->end||named.st_size!=j->end)return -ESTALE;
++    /* Build the replacement index before touching any filesystem name. The
++     * callback supplies the missing external proof, never a physical scan's
++     * inference of metadata death. Retained membership always wins. */
++    next=calloc(1,sizeof(*next));if(!next)return -ENOMEM;
++    next->fd=-1;next->root[0]=j->root[0];next->root[1]=j->root[1];
++    next->admission_generation=j->admission_generation+1;
++    if((rc=reserve_barrier_owner(&next->barrier_owner)))goto done;
++    unsigned char *used=calloc(j->nboot,1);if(!used){rc=-ENOMEM;goto done;}
++    used[j->nboot-1]=1;
++    for(size_t i=0;i<j->capacity;i++) {
++        const struct binding *b=j->map+i;if(!b->seq)continue;
++        int drop=0;
++        if(b->retired&&!retained_contains(j,b->key)) {
++            struct efs_recovery_reference ref={.tag={{j->root[0],j->root[1]},b->seq}};
++            memcpy(ref.object,b->key,32);memcpy(ref.checksum,b->sum,32);
++            drop=forget(arg,&ref);if(drop<0){rc=drop;break;}
++            if(drop>1){rc=-EINVAL;break;}
++        }
++        if(drop)continue;
++        size_t boot=boot_slot(j,(uint32_t)(b->seq>>32));
++        if(boot==SIZE_MAX){rc=-EBADMSG;break;}used[boot]=1;
++        if((rc=grow(next)))break;*lookup(next,b->key)=*b;next->count++;
++        if(b->retired)next->any_retired=1;
++    }
++    for(size_t i=0;!rc&&i<j->nboot;i++)if(used[i]) {
++        if((rc=reserve_boot(next)))break;next->boots[next->nboot++]=j->boots[i];
++    }
++    free(used);if(rc)goto done;
++    if(next->nboot>UINT64_MAX/128-3||next->count>UINT64_MAX/128-next->nboot-3){rc=-EOVERFLOW;goto done;}
++    uint64_t bytes=(next->count+next->nboot+3)*128ull;
++    if(bytes>INT64_MAX-EFS_RECOVERY_JOURNAL_OFFSET||
++       bytes+EFS_RECOVERY_JOURNAL_OFFSET>max_bytes){rc=-E2BIG;goto done;}
++    if(j->retained_count) {
++        next->retained_keys=malloc(j->retained_count*32);
++        if(!next->retained_keys){rc=-ENOMEM;goto done;}
++        memcpy(next->retained_keys,j->retained_keys,j->retained_count*32);
++    }
++    next->retained_count=j->retained_count;next->retained_loaded=next->released=1;
++    next->sealed=next->certificate_committed=1;next->certificate=j->certificate;
++    next->committed_epoch=j->committed_epoch;next->post_seal_binding=j->post_seal_binding;
++    fd=openat(dir,temporary,O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
++    if(fd<0){rc=-errno;goto done;}
++    unsigned char prefix[EFS_RECOVERY_JOURNAL_OFFSET];size_t done_bytes=0;
++    while(done_bytes<sizeof(prefix)) {
++        ssize_t n=pread(j->fd,prefix+done_bytes,sizeof(prefix)-done_bytes,(off_t)done_bytes);
++        if(n<0&&errno==EINTR)continue;if(n<=0){rc=n<0?-errno:-EIO;goto io_fail;}done_bytes+=(size_t)n;
++    }
++    memcpy(prefix+sizeof(prefix)-16,"EFSW123S",8);put(prefix+sizeof(prefix)-8,1);
++    done_bytes=0;
++    while(done_bytes<sizeof(prefix)) {
++        ssize_t n=pwrite(fd,prefix+done_bytes,sizeof(prefix)-done_bytes,(off_t)done_bytes);
++        if(n<0&&errno==EINTR)continue;if(n<=0){rc=n<0?-errno:-EIO;goto io_fail;}done_bytes+=(size_t)n;
++    }
++    unsigned char p[128]={0},digest[32]={0};off_t at=EFS_RECOVERY_JOURNAL_OFFSET;
++    memcpy(p,"EFSW123S",8);put(p+8,1);put(p+16,j->root[0]);put(p+24,j->root[1]);
++    put(p+32,next->admission_generation);put(p+40,next->nboot);put(p+48,next->count);put(p+56,1);
++    put(p+64,next->committed_epoch);put(p+72,bytes);put(p+80,next->post_seal_binding);
++    if((rc=image_write(fd,p,&at,digest)))goto io_fail;
++    for(size_t i=0;i<next->nboot;i++) {
++        memset(p,0,sizeof(p));memcpy(p,"EFSW123B",8);put(p+8,next->boots[i].boot);put(p+16,next->boots[i].epoch);
++        if((rc=image_write(fd,p,&at,digest)))goto io_fail;
++    }
++    for(size_t i=0;i<next->capacity;i++) {
++        struct binding *b=next->map+i;if(!b->seq)continue;
++        int post=b->enrolled>=(uint64_t)j->certificate_end;
++        memset(p,0,sizeof(p));memcpy(p,"EFSW123K",8);memcpy(p+8,b->key,32);memcpy(p+40,b->sum,32);
++        put(p+72,b->seq);put(p+80,b->retired);put(p+88,post);
++        if((rc=image_write(fd,p,&at,digest)))goto io_fail;
++        b->enrolled=post?UINT64_MAX:0;
++    }
++    memset(p,0,sizeof(p));memcpy(p,"EFSW123C",8);put(p+8,j->certificate.generation);
++    put(p+16,j->certificate.seq);put(p+24,j->certificate.incarnation);
++    memcpy(p+32,j->certificate.decision,32);memcpy(p+64,j->certificate.retained,32);
++    if((rc=image_write(fd,p,&at,digest)))goto io_fail;
++    memset(p,0,sizeof(p));memcpy(p,"EFSW123E",8);memcpy(p+8,digest,32);
++    if((rc=image_write(fd,p,&at,digest)))goto io_fail;
++    next->end=next->certificate_end=at;
++    int err;do{err=fsync(fd);}while(err&&errno==EINTR);
++    if(err){rc=-errno;goto io_fail;}
++    /* Name ownership is frozen by the caller. Refuse a mismatched inode a
++     * second time before rename; this does not substitute for that exclusion. */
++    if(fstatat(dir,name,&named,AT_SYMLINK_NOFOLLOW)){rc=-errno;goto io_fail;}
++    if(named.st_dev!=original.st_dev||named.st_ino!=original.st_ino||named.st_size!=original.st_size) {
++        rc=-ESTALE;goto io_fail;
++    }
++    if(renameat(dir,temporary,dir,name)){rc=-errno;goto io_fail;}
++    do{err=fsync(dir);}while(err&&errno==EINTR);
++    if(err){rc=-errno;goto io_fail;}
++    next->fd=fd;*replacement_fd=fd;fd=-1;*owner=next;next=NULL;
++    efs_recovery_journal_close(j);goto done;
++io_fail:
++    efs_recovery_journal_fail(j);
++done:
++    if(fd>=0&&close(fd)&&!rc){rc=-errno;efs_recovery_journal_fail(j);}
++    efs_recovery_journal_close(next);return rc;
++}
+diff --git a/tests/budgets.tsv b/tests/budgets.tsv
+index 6f5cb79cc..e5f030b8c 100644
+--- a/tests/budgets.tsv
++++ b/tests/budgets.tsv
+@@ -732,3 +732,5 @@ python3 tests/test_raft_snap_window.py	30	1	fast suite, 30 s ceiling	test	recove
+ python3 tests/test_recovery_reclaim_shutdown.py	30	1	fast suite, 30 s ceiling	test	recovery	test recovery reclaim shutdown.py regression
+ python3 tests/test_packer_recovery_scope.py	30	1	fast suite, 30 s ceiling	test	recovery	test packer recovery scope.py regression
+ ./tests/test_conn_attempt	30	1	fast suite, 30 s ceiling	test	recovery	test conn attempt regression
++
++./tests/test_recovery_reclaim	5	1	R19 engine-only: provisional budget; isolated Mac native <1s; full daemon/fleet qualification NOTRUN	test-long	recovery/journal	W123 R19 exact retained proofs, snapshot faults, bounded churn and serialized concurrent consumers
+diff --git a/tests/live/w123-focused.sh b/tests/live/w123-focused.sh
+index d17cf43bc..ebe74dbf4 100755
+--- a/tests/live/w123-focused.sh
++++ b/tests/live/w123-focused.sh
+@@ -17,7 +17,7 @@ else
+     tail -15 "$W123_RESULTS/retained-data.log"
+     failed=1
+ fi
+-for name in data_commit pub_stage put_orphan membership member_view kv_seg_stdio crc32 placement reclaim kv_indexed kv_peek_order kv_lsm kv_compact_batch kv_compact_manifest_view kv_flush_cohort kv_manifest_order kv_fold_reopen recovery_root recovery_disk recovery_journal recovery_journal_faults recovery_retention recovery_snapshot recovery_boundary recovery_install recovery_generation recovery_driver recovery_retire recovery_checkpoint recovery_checkpoint_async recovery_origin_pair recovery_baseline recovery_gc recovery_namespace recovery_loss recovery_report recovery_prepare recovery_admission recovery_objects recovery_capture recovery_wire store_overwrite store_durability store_gc writer_routing put_ticket publication_session publication_ack publication_recovery lane_bootstrap_recovery meta_apply raft_store raft; do
++for name in data_commit pub_stage put_orphan membership member_view kv_seg_stdio crc32 placement reclaim kv_indexed kv_peek_order kv_lsm kv_compact_batch kv_compact_manifest_view kv_flush_cohort kv_manifest_order kv_fold_reopen recovery_root recovery_disk recovery_journal recovery_journal_faults recovery_reclaim recovery_retention recovery_snapshot recovery_boundary recovery_install recovery_generation recovery_driver recovery_retire recovery_checkpoint recovery_checkpoint_async recovery_origin_pair recovery_baseline recovery_gc recovery_namespace recovery_loss recovery_report recovery_prepare recovery_admission recovery_objects recovery_capture recovery_wire store_overwrite store_durability store_gc writer_routing put_ticket publication_session publication_ack publication_recovery lane_bootstrap_recovery meta_apply raft_store raft; do
+     if timeout 120 "./tests/test_$name" >"$W123_RESULTS/$name.log" 2>&1; then
+         printf '%s PASS\n' "$name"
+     else
+diff --git a/tests/live/w123-sanitizers.sh b/tests/live/w123-sanitizers.sh
+index b7c38faa2..c6b5d6e01 100644
+--- a/tests/live/w123-sanitizers.sh
++++ b/tests/live/w123-sanitizers.sh
+@@ -48,6 +48,14 @@ ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 \
+     deps/blake3/blake3_portable.c -lpthread -o "$W123_RESULTS/journal-owner-san"
+ ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 \
+     timeout 120 "$W123_RESULTS/journal-owner-san" >"$W123_RESULTS/journal-owner-san.log" 2>&1
++"$cc" "${flags[@]}" -DBLAKE3_USE_NEON=0 -DBLAKE3_NO_SSE2 -DBLAKE3_NO_SSE41 \
++    -DBLAKE3_NO_AVX2 -DBLAKE3_NO_AVX512 tests/test_recovery_reclaim.c \
++    src/common/checksum.c deps/blake3/blake3.c deps/blake3/blake3_dispatch.c \
++    deps/blake3/blake3_portable.c -lpthread -o "$W123_RESULTS/journal-reclaim-san"
++mkdir "$W123_RESULTS/journal-reclaim-stores"
++ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 \
++    timeout 120 "$W123_RESULTS/journal-reclaim-san" "$W123_RESULTS/journal-reclaim-stores" >"$W123_RESULTS/journal-reclaim-san.log" 2>&1
++printf 'journal reclamation ENGINE ASan/UBSan PASS (does not establish R19 runtime acceptance)\n'
+ printf 'journal ASan/UBSan PASS (all dependencies instrumented, leaks checked)\n'
+ "$cc" "${flags[@]}" -DBLAKE3_USE_NEON=0 -DBLAKE3_NO_SSE2 -DBLAKE3_NO_SSE41 \
+     -DBLAKE3_NO_AVX2 -DBLAKE3_NO_AVX512 tests/test_recovery_journal_faults.c \

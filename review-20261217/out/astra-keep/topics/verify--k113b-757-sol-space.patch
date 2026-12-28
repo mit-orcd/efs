@@ -1,0 +1,231 @@
+diff --git a/docs/status/2026-12/k113b-retained-snapshot-20261223.md b/docs/status/2026-12/k113b-retained-snapshot-20261223.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..7f2a9c1bc539db0d9c9e2a3e4dc18274d04be97d
+--- /dev/null
++++ b/docs/status/2026-12/k113b-retained-snapshot-20261223.md
+@@ -0,0 +1,47 @@
++# K113 b production-window snapshot import, Dec 23
++
++**NOTRUN as of the initial preparation checkpoint.** The tracker listed
++fstor007 held for K485 sanitizer work and the K427 cluster runs. Thread #757
++requires fstor007 to be clear of the tech lead's work. The tracker also listed
++node9900 held for K475, and the K113 row names fstor007 for this cell.
++No ORCD checkout, remote staging, build, mount or workload took place.
++
++The planned source is devel at `46c6abdc098a69d0cc48cd376e5d79028b056a2d`
++at preparation time. Read devel again before execution. Verification harness
++commit `3381bae8c7ae003ea6fd5cc00a9f5ee45db9a9d9` adds log retention,
++a per-member log-size series during the stall, and a runner. Local checks
++passed for Bash syntax, Python parsing, default and evidence-specific
++directory routing, and `git diff --check`.
++
++## Reproduction
++
++On a tracker-granted private cluster slot on fstor007, archive the
++verification tree into `$HOME/orcd/scratch/efs/k113b-757-01a2a398/tree`.
++Start a screen with its log under the same scratch run directory.
++From that screen run:
++
++```sh
++bash "$HOME/orcd/scratch/efs/k113b-757-01a2a398/tree/scripts/evidence/k113/k113b_retained.sh" \
++  "$HOME/orcd/scratch/efs/k113b-757-01a2a398/tree" k113b-757-01a2a398 \
++  46c6abdc098a69d0cc48cd376e5d79028b056a2d 3381bae8c7ae003ea6fd5cc00a9f5ee45db9a9d9 \
++  25770-25789
++```
++
++Use the recorded commits and unique range for the actual run. This command
++uses three loopback members with RDMA via mlx5_0 and the existing K22
++production driver with the 512 MiB snapshot window. Workload writers open,
++write and close files through the FUSE mount while member 3 is stopped.
++The harness resumes it after four snapshot advances past its match index in
++each group. It checks install and catch-up, reads back the retained manifest
++byte for byte, and verifies new writes and reads through member 3. Check
++member and mount transport lines, per-group snapshot indexes and
++`raft-snap: end` export lines (image bytes and duration), import start
++and install lines, sampled peak RSS, and wall times. The import-active
++refusal path returns `EFS_ERR_AGAIN` without an explicit log line on this
++source. Record any provable refusals separately from offers.
++
++The planned raw evidence directory above and the private
++`/data1/efs/runs/k113b-757-01a2a398` store do not exist from this session.
++No run timings, image or import counts, log growth, peak RSS or POSIX
++results were measured. Leave any eventual raw evidence and store in place
++pending Mike's explicit cleanup approval.
+diff --git a/scripts/evidence/k113/k113b_retained.sh b/scripts/evidence/k113/k113b_retained.sh
+new file mode 100644
+index 0000000000000000000000000000000000000000..a5e6918243b030904e411c1f331e0f5760a817eb
+--- /dev/null
++++ b/scripts/evidence/k113/k113b_retained.sh
+@@ -0,0 +1,47 @@
++#!/usr/bin/env bash
++# Run inside a screen with its log in the scratch run directory.
++set -euo pipefail
++
++tree=${1:?source tree}
++run=${2:?private run name}
++source_commit=${3:?tested devel commit}
++verify_commit=${4:?verification commit}
++ports=${5:?reserved private port range}
++[[ $(hostname -s) == fstor007 && $run =~ ^k113b-[a-z0-9-]+$ ]]
++[[ $source_commit =~ ^[0-9a-f]{40}$ && $verify_commit =~ ^[0-9a-f]{40}$ ]]
++[[ $ports =~ ^[0-9]+-[0-9]+$ ]]
++scratch="${HOME:?}/orcd/scratch/efs/$run"
++[[ $tree == "$scratch/tree" && -d $tree ]]
++cd "$tree"
++
++finish() {
++    local rc=$?
++    printf '%s\n' "$rc" > "$scratch/run.rc"
++    printf 'K113 b exit=%s utc=%s\n' "$rc" "$(date -u +%FT%TZ)"
++}
++trap finish EXIT
++printf 'devel=%s verification=%s utc=%s host=%s ports=%s\n' \
++    "$source_commit" "$verify_commit" "$(date -u +%FT%TZ)" "$(hostname -f)" "$ports"
++
++export TMPDIR="$scratch/tmp" EFS_STORE_ROOT="/data1/efs/runs/$run"
++export K22_KEEP=1 K22_EVIDENCE_MOUNTS="/data1/efs/mounts/$run"
++export EFS_TEST_NORMAL_UNMOUNT=1 PYTHONDONTWRITEBYTECODE=1
++export EFS_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_0 EFS_EVIDENCE_PORTS="$ports"
++unset EFS_FAULT_SNAP_BYTES EFS_RAFT_SNAP_BYTES K22_STOP_DEADLINE K22_CATCH_BOUND K22_DRAIN_BOUND
++unset K22_QUOTA K22_BIG_RING K22_RSS_FACTOR K22_RSS_SLACK MEMBER_PROOF
++
++mountpoint -q /data1
++for parent in /data1/efs/runs /data1/efs/mounts; do
++    [[ -d $parent && -w $parent && -x $parent ]]
++done
++[[ -d /sys/class/infiniband/$EFS_RDMA_DEV/device && -r /dev/fuse && -w /dev/fuse ]]
++command -v fusermount3
++df -h /data1 "$scratch"
++df -i /data1 "$scratch"
++mkdir "$TMPDIR" "$EFS_STORE_ROOT" "$K22_EVIDENCE_MOUNTS"
++PYTHONPATH=tests python3 -c 'from store_root import store_root; print("store root:", store_root())'
++
++make -j4 tests/faults/efsd efs-fuse efs-mgmt efs-bench > "$scratch/build.log" 2>&1
++sha256sum tests/faults/efsd efs-fuse efs-mgmt efs-bench
++printf 'POSIX workload start utc=%s\n' "$(date -u +%FT%TZ)"
++PYTHONUNBUFFERED=1 bash scripts/evidence/k22/k22_snapshot_import.sh "$tree"
+diff --git a/tests/k33_daemons.py b/tests/k33_daemons.py
+index 35f3fe64867b3aa0f0879f4b24e53273e5de3b08..708be2271f86f782c1a0a344dfb5f5835f0d9768 100644
+--- a/tests/k33_daemons.py
++++ b/tests/k33_daemons.py
+@@ -61,7 +61,7 @@ for fd in procs:
+     except ProcessLookupError:
+         pass
+ for path in mounts:
+-    subprocess.run([sys.argv[1], '-uz', path], capture_output=True)
++    subprocess.run([sys.argv[1], sys.argv[2], path], capture_output=True)
+ '''
+ _janitor = None
+
+@@ -70,7 +70,9 @@ def guard(kind, value):
+     """Hand `value` (kind 'pid' or 'mount') to the janitor."""
+     global _janitor
+     if _janitor is None:
+-        _janitor = subprocess.Popen([tool('setsid'), sys.executable, '-c', JANITOR, tool('fusermount3')],
++        unmount = '-u' if os.environ.get('EFS_TEST_NORMAL_UNMOUNT') == '1' else '-uz'
++        _janitor = subprocess.Popen([tool('setsid'), sys.executable, '-c', JANITOR,
++                                     tool('fusermount3'), unmount],
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE,   # stderr: the test's own log
+                                     text=True, **NO_COPY)
+         _janitor.stdout.readline()   # until setsid has run, killing the test's group kills the janitor too
+@@ -147,15 +149,22 @@ def mgmt(env, *args):
+ class Cluster:
+     poll_max = 1.0   # longest sleep between two looks in the formation and placement waits; a test may lower its own
+
+-    def __init__(self, work, name, ids, env, disc_port=0, hosts=None):
++    def __init__(self, work, name, ids, env, disc_port=0, hosts=None, *, evidence_mount_root=None):
+         # Stores (and the logs beside them) go on the data volume; work/name links there. Without EFS_STORE_ROOT
+         # nothing can start (start() refuses), which is enough for the units that drive a Cluster with stubs.
+-        if os.environ.get('EFS_STORE_ROOT'):
++        if evidence_mount_root is not None:
++            self.dir = work / name
++            self.dir.mkdir()
++            self.store = store_dir(self.dir / 'store')
++            self.mnt = evidence_mount_root / work.name / name
++        elif os.environ.get('EFS_STORE_ROOT'):
+             self.dir = store_dir(work / name)
+         else:
+             self.dir = work / name
+             self.dir.mkdir()
+-        self.mnt = mount_path(work) / '.m' / name   # mount points stay off the store volume (a host may refuse FUSE there)
++        if evidence_mount_root is None:
++            self.store = self.dir
++            self.mnt = mount_path(work) / '.m' / name
+         self.env = env
+         self.disc_port = disc_port
+         self.hosts = hosts or {}
+@@ -233,7 +242,7 @@ class Cluster:
+         """join: None (seed / restart by endpoint), a node number, 'discover'
+         (no SEED: local-subnet discovery on lo) or an ADDR:PORT string."""
+         store_root()
+-        store = self.dir / (store or f'n{i}')
++        store = self.store / (store or f'n{i}')
+         store.mkdir(exist_ok=True)
+         # A new store that asks its seed before the seed listens loses a whole join retry.
+         if (isinstance(join, int) and not any(store.iterdir()) and self.alive(join) and
+diff --git a/tests/test_k22_snapshot_import.py b/tests/test_k22_snapshot_import.py
+index 84aeae0e8f6dfb67ef66a49127544a96b469687b..a3201afa26224ffff2b9dbeda3108b32b032e802 100644
+--- a/tests/test_k22_snapshot_import.py
++++ b/tests/test_k22_snapshot_import.py
+@@ -34,6 +34,11 @@ for b in (EFSD, MGMT):
+     if not b.exists():
+         sys.exit(f'{b} missing: run make first')
+
++KEEP = os.environ.get('K22_KEEP') == '1'
++EVIDENCE_MOUNTS = os.environ.get('K22_EVIDENCE_MOUNTS')
++if EVIDENCE_MOUNTS and not KEEP:
++    sys.exit('K22_EVIDENCE_MOUNTS requires K22_KEEP=1')
++
+ SNAP_BYTES = int(os.environ.get('K22_SNAP_BYTES', str(1 << 20)))  # fault knob, per daemon; 0 = production window
+ STOP_DEADLINE = int(os.environ.get('K22_STOP_DEADLINE', '900'))
+ CATCH_BOUND = int(os.environ.get('K22_CATCH_BOUND', '300'))
+@@ -58,7 +63,8 @@ def mgmt(*args):
+
+
+ def Cluster(name, ids):
+-    return _Cluster(work, name, ids, env)
++    return _Cluster(work, name, ids, env,
++                    evidence_mount_root=Path(EVIDENCE_MOUNTS) if EVIDENCE_MOUNTS else None)
+
+
+ def fuse_ok():
+@@ -247,8 +253,14 @@ try:
+     deadline = time.time() + STOP_DEADLINE
+     hit = False
+     slog = open(c.dir / 'samples.log', 'w')
++    log_sizes = open(c.dir / 'log-sizes.tsv', 'w', buffering=1) if KEEP else None
++    if log_sizes:
++        log_sizes.write('seconds\tn1_bytes\tn2_bytes\tn3_bytes\n')
+     while time.time() < deadline:
+         time.sleep(5)
++        if log_sizes:
++            sizes = [str((c.dir / f'n{i}.log').stat().st_size) for i in (1, 2, 3)]
++            log_sizes.write('\t'.join([str(int(time.time() - t0)), *sizes]) + '\n')
+         ls = leaders(c)
+         for g, (node, d) in ls.items():
+             try:
+@@ -269,6 +281,9 @@ try:
+         if all(len(v) >= 4 for v in seen.values()):
+             hit = True
+             break
++    if log_sizes:
++        log_sizes.close()
++    slog.close()
+     if not hit:
+         print('[k22snap] last node-1 status:\n' + raw_status(c, 1))
+         print('[k22snap] last node-2 status:\n' + raw_status(c, 2))
+@@ -389,10 +404,11 @@ finally:
+     if c:
+         c.stop_all()
+     import sys as _sys
+-    if _sys.exc_info()[0] is None:
+-        shutil.rmtree(work, ignore_errors=True)
++    if KEEP or _sys.exc_info()[0] is not None:
++        print(f'[k22snap] work dir retained: {work}')
+     else:
+-        print(f'[k22snap] work dir kept for forensics: {work}')
++        shutil.rmtree(work, ignore_errors=True)
++    if _sys.exc_info()[0] is not None:
+         for i in (1, 2, 3):
+             lp = work / 'snapimp' / f'n{i}.log'
+             if lp.exists():

@@ -1,0 +1,28 @@
+diff --git a/tests/test_metadata_only_mount.py b/tests/test_metadata_only_mount.py
+index 3d71b4fa848915dba0b92d8b9096a628c214a991..f4e5921d3f031a30f192c9276ece724807cfaa9d 100644
+--- a/tests/test_metadata_only_mount.py
++++ b/tests/test_metadata_only_mount.py
+@@ -57,13 +57,21 @@ def main():
+     assert empty.stat().st_size == 0
+     refused('truncate', lambda: os.truncate(empty, 1))
+     os.truncate(empty, 0)
++    with empty.open('rb', buffering=0) as reader:
++        assert reader.read(1) == b'' and os.fstat(reader.fileno()).st_size == 0
++    print('rb reopen EOF size close PASS', flush=True)
+     with empty.open('rb+', buffering=0) as f, (run / 'copy').open('xb+', buffering=0) as dst:
+         fd = f.fileno()
++        assert os.read(fd, 1) == b'' and os.fstat(fd).st_size == 0
++        print('rb+ reopen EOF size PASS', flush=True)
+         refused('ftruncate', lambda: os.ftruncate(fd, 1))
+         os.ftruncate(fd, 0)
+         refused('fallocate', lambda: fallocate(fd))
+-        refused('copy_file_range', lambda: os.copy_file_range(fd, dst.fileno(), 1))
+-        assert os.fstat(dst.fileno()).st_size == 0
++        # Linux returns EOF before dispatch. test_metadata_only_client.py checks
++        # the callback's EOPNOTSUPP separately.
++        assert os.copy_file_range(fd, dst.fileno(), 1) == 0
++        assert os.fstat(fd).st_size == os.fstat(dst.fileno()).st_size == 0
++        print('copy_file_range EOF, both sizes zero PASS', flush=True)
+         assert os.read(fd, 1) == b'' and os.fstat(fd).st_size == 0
+         os.fsync(fd)
+     (run / 'copy').unlink()
