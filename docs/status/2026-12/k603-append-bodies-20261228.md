@@ -64,18 +64,119 @@ The whole lists of `client/write` and `client/efs_fuse.write` were run on the ol
 `1e6effc1c7`): 200 of 202 PASS, `test_k252_mounted` and `test_k249_close_slot_put` PASS on a fault build. Not rerun on
 the new base.
 
-## Speed: plan, not measured yet
+## Speed: less client CPU, an append is no faster (PASS on the bars, fcstor006, Dec 28)
 
-Base: the head of `claude/102-decided`; head: the same tree with K603's commits. One host held alone, three loopback
-members and one mount on it. Ranks 1 (one writer process). Six rounds, base and head alternating within each.
+Verdict: the repair lowers efs-fuse CPU in all three append cells; 4,096 appends take about 59 s in both arms (14.4 ms
+each). That waiting is not K603's (row K627). Base `f6cfa91a19`, head `342517b695`; native `make all` with gcc 11.5.0
+(efs-fuse sha256 head `409bca069aae...`, base `5d1b2154ea6e...`; both arms ran the head's efsd, the server source is
+the same). fcstor006 held alone, three loopback members and one mount, TCP, stores on `/data1/02` (nvme6n1, 0 MB
+written in 30 idle seconds, 4.8 GB in every run), cluster 60 s old at the first measured write, six pairs, order
+alternating.
 
-| cell | block per file | transfer | fsync | figure |
-|---|---|---|---|---|
-| appends, one file | 16,384 transfers (64 MiB) | 4 KiB | once, at the end | efs-fuse utime+stime, s per GiB |
-| appends into one cached tail chunk | 31 transfers per file, 528 files | 4 KiB | none | the same |
-| appends to many files at once | 1,024 transfers, 16 files, one thread each | 4 KiB | none | the same, and wall seconds |
-| plain write() | 1 GiB | 1 MiB | once, at the end | MiB/s |
+| cell (ratio per round, then the median) | base | head | median ratio | bar | |
+|---|---|---|---|---|---|
+| append, one file: CPU s/GiB, head/base | 19.2 to 22.4 | 18.6 to 19.2 | 0.88 (5 of 6 rounds below 1, one equal) | below 1.00 in 5 of 6 | PASS |
+| 31 appends per file: CPU s/GiB, head/base | 15.4 to 17.3 | 11.5 to 13.5 | 0.79 (6 of 6 below 1) | at most 1.03 | PASS |
+| 16 files at once: CPU s/GiB, head/base | 31.4 to 32.6 | 25.6 to 26.2 | 0.82 (6 of 6 below 1) | at most 1.03 | PASS |
+| append, one file: wall s, head/base | 59.0 to 59.1 | 58.8 to 59.2 | 1.00 | at most 1.03 | PASS |
+| 16 files at once: wall s, head/base | 6.0 to 6.1 | 5.9 to 6.1 | 1.00 | at most 1.03 | PASS |
+| plain 1 MiB write(): MiB/s, head/base | 444 to 471 | 438 to 472 | 1.00 | at least 0.97 | PASS |
 
-Statistic: the median over six rounds of the per-round ratio (better over worse, so above 1 is a gain: base/head for
-CPU, head/base for MiB/s). "Not slower": median at least 0.97. A gain is claimed only from 1.03 with 5 of 6 rounds
-above 1. Say whether other work wrote to the drive, and write it if a figure moves by less than its own spread.
+Per round, head/base (append CPU; 31-per-file CPU; 16-files CPU; MiB/s): 1: 0.85, 0.78, 0.82, 0.99. 2: 0.94, 0.88,
+0.82, 0.98. 3: 0.85, 0.83, 0.82, 1.06. 4: 0.91, 0.78, 0.80, 1.00. 5: 1.00, 0.72, 0.82, 1.00. 6: 0.83, 0.81, 0.83, 1.00.
+
+In CPU per append, the one-file cell is about 83 us on the base and 71 us on the head (medians). The clock ticks every
+10 ms and a run's append cell is about 30 ticks, so one round resolves about 3%.
+
+Set after the plan above: 4,096 appends per cell instead of 16,384, chosen before any measured round, to fit the time
+on the host (14 ms per append). The pairs counted here have both metadata groups moved to member 1 before the 60 s
+wait; leaders were `{0: 1, 2: 1}` at start and end of all twelve runs. That rule was set after three runs of a first
+series had been seen.
+
+### First series: placement left to the election
+
+Only round 5 had the same leaders in both arms; the other five are not comparable, leaders differ. Where group 2 was
+led by another member than group 0, writes were slower (plain 404 to 415 MiB/s, 63.5 s for the appends). The code cannot
+cause it: both arms run one efsd binary and the leaders are printed before any client mounts.
+
+| round | arm: leaders {group: member}; append CPU s/GiB, append s, 31-per-file CPU, 16-files CPU, 16-files s, MiB/s |
+|---|---|
+| 1 | base {0:1,2:1}: 21.8, 58.9, 16.7, 31.4, 6.0, 472. head {0:1,2:3}: 20.5, 63.5, 14.7, 25.6, 6.5, 405 |
+| 2 | base {0:3,2:2}: 20.5, 67.8, 20.5, 39.0, 8.7, 414. head {0:1,2:3}: 20.5, 63.5, 14.1, 26.2, 6.4, 404 |
+| 3 | base {0:1,2:1}: 21.8, 59.0, 14.1, 30.7, 6.0, 447. head {0:1,2:2}: 21.1, 63.6, 14.1, 27.5, 6.5, 415 |
+| 4 | base {0:1,2:2}: 23.7, 63.8, 17.3, 30.7, 6.5, 407. head {0:1,2:3}: 20.5, 63.7, 14.7, 26.2, 6.4, 406 |
+| 5 (counts) | base {0:1,2:2}: 23.7, 63.4, 17.9, 32.0, 6.5, 410. head {0:1,2:2}: 19.8, 63.5, 14.7, 25.6, 6.5, 408 |
+| 6 | base {0:1,2:1}: 21.8, 59.0, 15.4, 32.0, 6.0, 459. head {0:1,2:2}: 19.2, 63.5, 15.4, 25.6, 6.5, 411 |
+
+### What is left of the head's append CPU (hint for K627)
+
+One `perf record -F 4999` of efs-fuse, 40 s inside the one-file append cell, outside the series: kernel 61%, efs-fuse
+21%, libc 13%, vdso 3%, libfuse 1%. Largest symbols: `retbleed_return_thunk` 3.8%,
+`efs_client_append_stage_enter` 3.5% (the walk of the 64 shards), `blake3_hash_many_avx2` 2.8%, `pthread_mutex_lock`
+2.6%, `memset` 2.4%. This is CPU only; where the 14 ms of waiting go was not measured.
+
+### Reproduce
+
+`bash pairs.sh build`, then `bash pairs.sh run`, on a host held alone, with the two source trees unpacked under the
+paths it names and `wrap.py` saved as `~/efs/k603-wrap2.py`. Both ran outside the repository; nothing on the host was
+removed (kept: `/data1/02/k603-c60d`, `~/orcd/scratch/efs/src/k603-speed-{head,base}-c60d`, `/tmp/efs/mounts/k603-c60d`).
+The profile is the same wrapper plus `perf record -F 4999 -p <efs-fuse pid> -- sleep 40`, 8 s after the cluster-age line.
+
+`wrap.py`:
+
+```python
+# K603 speed wrapper: cluster 60 s old before the first measured write (age printed), metadata leaders printed.
+import os, runpy, sys, time
+sys.path.insert(0, 'tests')
+import k33_daemons as k
+born = []
+start, members, stop = k.Cluster.start, k.Cluster.wait_members, k.Cluster.stop_all
+def start_(self, *a, **kw):
+    born or born.append(time.time())
+    return start(self, *a, **kw)
+def members_(self, *a, **kw):
+    r = members(self, *a, **kw)
+    k.place_leaders(self, 1)
+    time.sleep(max(0, 60 - (time.time() - born[0])))
+    print(f'cluster age {time.time() - born[0]:.0f} s, leaders {self.leader_placement(1)}', flush=True)
+    return r
+def stop_(self):
+    print(f'leaders at end {self.leader_placement(1)}', flush=True)
+    return stop(self)
+k.Cluster.start, k.Cluster.wait_members, k.Cluster.stop_all = start_, members_, stop_
+sys.argv = ['append_cells.py'] + sys.argv[1:]
+runpy.run_path('scripts/evidence/k603/append_cells.py', run_name='__main__')
+```
+
+`pairs.sh`:
+
+```bash
+#!/bin/bash
+# K603 speed pairs on fcstor006, held alone. usage: pairs.sh trial|build|run. Deletes nothing.
+R=/data1/02/k603-c60d; L=$R/log-placed
+H=$HOME/orcd/scratch/efs/src/k603-speed-head-c60d; B=$HOME/orcd/scratch/efs/src/k603-speed-base-c60d
+mkdir -p $L $R/tmp /tmp/efs/mounts/k603-c60d
+export EFS_STORE_ROOT=$R TMPDIR=$R/tmp EFS_MOUNT_ROOT=/tmp/efs/mounts/k603-c60d EFS_TRANSPORT=tcp
+if [ "$1" = build ]; then
+  for p in "$H 342517b695f7" "$B f6cfa91a1930"; do set -- $p; mkdir -p $1
+    [ -e $1/Makefile ] || git -C $HOME/orcd/scratch/efs/efs-src.git archive src/$2-tree | tar -x -C $1 || exit 1
+    (cd $1 && timeout 1200 make -j24 all > $L/build-$2.log 2>&1) || { echo BUILD FAIL $2; exit 1; }
+  done
+  sha256sum $H/efs-fuse $B/efs-fuse $H/efsd | cut -c1-80; gcc --version | head -1; echo BUILD OK; exit
+fi
+cd $H || exit 1
+one() { # $1 round $2 arm $3 count
+  local fuse=$H/efs-fuse; [ $2 = base ] && fuse=$B/efs-fuse
+  K603_FUSE=$fuse timeout 900 python3 $HOME/efs/k603-wrap2.py speed $3 > $L/$1-$2.log 2>&1
+  echo "round $1 $2 rc=$? :: $(grep -E '^cluster age|^speed:|^leaders at end' $L/$1-$2.log | tr '\n' ' ')"
+  [ -s $L/$1-$2.log ] && grep -m3 -E 'Error|assert' $L/$1-$2.log | cut -c1-200
+}
+if [ "$1" = trial ]; then one trial head ${2:-512}; echo TRIAL DONE; exit; fi
+written() { awk '$3=="nvme6n1"{printf "%.0f", $10*512/1e6}' /proc/diskstats; }
+a=$(written); sleep 30; echo "drive nvme6n1 idle 30 s: $(( $(written) - a )) MB written; $(uptime)"
+for r in 1 2 3 4 5 6; do
+  if [ $((r % 2)) = 1 ]; then order="base head"; else order="head base"; fi
+  for arm in $order; do w=$(written); one $r $arm 4096; echo "  drive wrote $(( $(written) - w )) MB; load $(cut -d' ' -f1-3 /proc/loadavg)"; done
+done
+echo PAIRS DONE
+```
