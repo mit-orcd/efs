@@ -4,12 +4,15 @@
 # and old (1.0.1) for the take-over. Every step's log is $R/NAME.log; one line per step goes to stdout. Removes nothing.
 set -u
 sha=$1
-BASE=b3fb1bda84 RED=1f4505d6e8 OLD=156e831bb7bd
+BASE=$2 RED=$3 OLD=156e831bb7bd
 export TMPDIR=$R/tmp EFS_STORE_ROOT=$R/store EFS_MOUNT_ROOT=/data1/efs/mounts/$(basename $R) EFS_EVIDENCE_PORTS=23100-23999
 mkdir -p $TMPDIR $EFS_STORE_ROOT $EFS_MOUNT_ROOT
 step() { n=$1; shift; t=$(date +%s); "$@" < /dev/null > $R/$n.log 2>&1; rc=$?
   echo "$n rc=$rc secs=$(($(date +%s)-t)) | $(tail -n 1 $R/$n.log | cut -c1-200)"; }
-tree() { mkdir -p $R/$1 && git -C $HOME/orcd/scratch/efs/efs-src.git archive $2 | tar -x -C $R/$1; }
+G=$HOME/orcd/scratch/efs/efs-src.git
+# send-src.sh: a commit whose history the shared repository lacks arrives as branch src/<12>-tree (same tree).
+tree() { c=$2; git -C $G cat-file -e "$c^{commit}" 2>/dev/null || c=src/${2:0:12}-tree
+  mkdir -p $R/$1 && git -C $G archive $c | tar -x -C $R/$1; [ -f $R/$1/Makefile ] || { echo "no source for $2"; exit 1; }; }
 build() { ( cd $R/$1 && shift && nice make -j8 "$@" ); }
 tree new $sha; tree base $BASE; tree red $RED; tree old $OLD
 step red-build build red tests/test_store_overwrite
