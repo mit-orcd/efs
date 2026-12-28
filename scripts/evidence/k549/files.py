@@ -153,6 +153,8 @@ work = Path(tempfile.mkdtemp(prefix='efs-up-'))
 env = {a: b for a, b in os.environ.items() if not a.startswith('EFS_FAULT_')}
 env['EFS_TRANSPORT'] = k.run_transport(env)
 c = k.Cluster(work, 'u', [1, 2, 3], env, hosts=HOSTS)
+for i in (2, 3):    # there from the start: another host sees a changed shared file at open, a new one only later
+    (work / f'hold{i}').write_text('-1')
 holder, ok = None, False
 try:
     use('1.0.1')
