@@ -15,6 +15,7 @@
 #include "efs/kv_snap.h"
 #include "efs/pack_mapping.h"
 #include "efs/delegation.h"
+#include "efs/put_ticket.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -9631,6 +9632,15 @@ static void test_k121_design_standing_stage(void)
     memset(&sender, 0, sizeof(sender));
     memcpy(sender.client_uuid, l.f.uuid, sizeof(l.f.uuid));
     sender.session_epoch = 1;
+    struct efs_put_ticket tk;
+    p.fresh_object = 1; /* a stage carries an admitted ticket */
+    p.ticketed = 1;
+    p.put_id = sender;
+    p.put_id.seq = 0x57;
+    p.publication_id = p.put_id;
+    p.put_fragment_len = EFS_MIN_CHUNK_SIZE / 2;
+    p.put_member_mask = 7;
+    CHECK(efs_put_ticket_from_pub(&p, &tk) == EFS_OK && efs_put_ticket_admit(l.f.kv, &tk) == EFS_OK, "admitted");
     memcpy(t.bytes, &born, 8);
     memset(t.bytes + 8, 0x5E, 8);
     memset(&parts, 0, sizeof(parts));
