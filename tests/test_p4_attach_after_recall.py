@@ -3,10 +3,11 @@
 
 Mount A creates a file and is held between the create reply and the attach; mount B stat()s the name, which recalls
 the rights the create gave A, and A's callback gives them back. A then writes and closes: every call succeeds and B
-reads the bytes. Arm "drain" lets the attach go while A's callback has stored everything and not yet surrendered.
-Usage: tests/test_p4_attach_after_recall.py [after|drain]
+reads the bytes. Arm "drain" lets the attach go while A's callback has stored everything and not yet surrendered;
+arm "kill" kills the creating process while its attach waits for that drain.
+Usage: tests/test_p4_attach_after_recall.py [after|drain|kill]
 """
-import os, sys, tempfile
+import os, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 
@@ -57,11 +58,43 @@ def arm(cluster, a, b, control, work, name, during_drain):
     assert (a.path / name).read_bytes() == b'ready'
 
 
+def killed(cluster, a, b, control, work):
+    """A drain holds the file while the create attaches: a SIGKILL ends the open() without waiting for the drain."""
+    held, held2 = work / 'attach-kill', work / 'surrender-kill'
+    os.mkfifo(held)
+    os.mkfifo(held2)
+    go = os.open(held, os.O_RDWR | os.O_NONBLOCK)
+    go2 = os.open(held2, os.O_RDWR | os.O_NONBLOCK)
+    control.write_text(f'created-attach 0 {held}\n')
+    creator = subprocess.Popen([sys.executable, '-c', 'import os,sys;os.open(sys.argv[1], os.O_CREAT|os.O_EXCL|os.O_WRONLY)',
+                                str(a.path / 'kill')])
+    with ThreadPoolExecutor(1) as pool:
+        try:
+            a.wait_log(r'u1-held phase=created-attach ')
+            control.write_text(f'surrender 0 {held2}\n')
+            looking = pool.submit(os.stat, b.path / 'kill')
+            a.wait_log(r'u1-held phase=surrender ')
+            release(go)
+            time.sleep(0.3)   # the attach now waits for the drain's transition
+            assert creator.poll() is None, 'open() returned while the drain held the file'
+            creator.kill()
+            creator.wait(timeout=3)   # the hold itself ends only after 8 s
+            release(go2)
+            looking.result(timeout=30)
+        finally:
+            release(go)
+            release(go2)
+            creator.kill()
+            os.close(go)
+            os.close(go2)
+    assert (b.path / 'kill').stat().st_size == 0
+
+
 def main():
     if not k.fuse_ok():
         print('SKIP: no FUSE')
         return 0
-    arms = sys.argv[1:] or ['after', 'drain']
+    arms = sys.argv[1:] or ['after', 'drain', 'kill']
     work = Path(tempfile.mkdtemp(prefix='p4-attach-'))
     control = work / 'hold'
     env = dict(os.environ)
@@ -80,9 +113,12 @@ def main():
                 k.FUSE = normal
                 b = k.Mount(c, 2, f'b-{name}', env=dict(env, EFS_DCACHE_TRACE='1'))
                 (a.path / f'warm-{name}').write_bytes(b'w')   # A's callback workers are running
-                arm(c, a, b, control, work, name, name == 'drain')
+                if name == 'kill':
+                    killed(c, a, b, control, work)
+                else:
+                    arm(c, a, b, control, work, name, name == 'drain')
                 print(f'PASS {name}', flush=True)
-            except (AssertionError, OSError) as e:
+            except (AssertionError, OSError, subprocess.TimeoutExpired) as e:
                 print(f'FAIL {name}: {e!r}', flush=True)
                 failed.append(name)
             finally:

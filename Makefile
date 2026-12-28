@@ -1003,6 +1003,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_put_ticket_owner.py
 	python3 tests/test_k171_ticket_wait.py
 	python3 tests/test_k397_file_grant.py
+	python3 tests/test_k587_create_attach.py
 	python3 tests/test_put_ticket_compact.py
 	python3 tests/test_stage3_tiny_ticket_rounds.py
 	python3 tests/test_stage3_round_phases.py
@@ -2139,6 +2140,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memo
 	python3 tests/test_k236_cross_mount.py --own-barrier
 	python3 tests/test_k236_cross_mount.py --reopen
 	python3 tests/test_k236_cross_mount.py --parked-open
+	python3 tests/test_p4_attach_after_recall.py
 	python3 tests/test_k240_report_no_id.py
 	python3 tests/test_k171_exit_overwrite.py
 	python3 tests/test_k190_wave.py none

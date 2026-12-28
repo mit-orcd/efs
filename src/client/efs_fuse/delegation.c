@@ -911,8 +911,10 @@ int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi
         (void)efs_fault_delegation_hold("created-attach", ino);
 #endif
     int drains = ok && created; /* the create's grant is taken with no drain of this file running */
+    /* A drain can hold the file: wait no longer than this open() may, and ask as any open if it does not let go. */
+    if (drains && wb_lock_budget(&f->transition) != EFS_OK)
+        drains = created = 0;
     if (drains) {
-        pthread_mutex_lock(&f->transition);
         /* A recall may have taken the create's rights already (another mount stat()ed the name): then ask, as any
          * open. A bucket neighbour's SURRENDER costs one rights query. */
         created = seen == efs_delegation_surrenders(ino);
