@@ -43,7 +43,10 @@ exist on branches and are kept; each row names its branch. This answers question
 The user, typed in fable's session and relayed by fable: "i want to handover the matadata database isolation work to astra.
 stop the ongoing work and produce a handover summary with instructons for astra to continue". It changes
 [D197](#d197-dec-23-2026-astra-does-discovery-and-measurement-for-future-features-no-verify-work) for this track only.
-Landing 2 (D184 P2 and P3) still lands with landing 3; [K601](k/K601.md) and the 1.0.2 store repairs are not handed over.
+Landing 2 (D184 P2 and P3, `b268fe138a74`) does not land with landing 3. The user, in fable's session, relayed: first "yes
+land it", and minutes later "ok, so we dont land it....... astra takes over the local branch"; the second counts. Astra brings
+`b268fe138a74` onto devel as its first piece through the usual check. K261 and K331 (D226) go in without it, as
+`claude/landing-3b` on devel. [K601](k/K601.md) and the 1.0.2 store repairs are not handed over.
 
 ## D230 (Dec 28, 2026): K601's repair goes into 1.0.3
 
@@ -312,6 +315,7 @@ The user, Dec 22, to fable, passed on to the coordinator, on whether the 2^32 pl
 
 fable's reading, marked as such:
 
+- Dec 28 ([D231](#d231-dec-28-2026-the-metadata-database-isolation-work-is-handed-to-astra)): the isolation work is held by Astra; its first piece is `b268fe138a74` (P2 and P3) onto devel.
 - Order of the metadata track: the standalone start (D173), then filling the store up to 2^32 items per node (D178), then profiling and optimizing the full store.
 - The figures in section 6 of the [metadata database design](2026-12/metadata-database-design-20261222.md) stay planning targets, not gates.
 - No metadata performance fix is chosen from runs on an empty store. [K360](k/K360.md), [K368](k/K368.md), [K362](k/K362.md) and [K463](k/K463.md) wait for the filled store. [K352](k/K352.md) does not wait: it is a correctness limit on the way to a full store.
