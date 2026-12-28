@@ -267,33 +267,74 @@ int main(void)
     WANT(report(93, &r) == EFS_ERR_STALE && spans() == 0, "an uncut claim in a cut chunk is refused");
     efs_kv_mem_free(host.kv);
 
-    for (int fold = 0; fold < 2; fold++) {
+    /* write 1's late record against write 2. Write 1's ticket is admitted AFTER write 2's publication, so K122's
+     * late_image cannot refuse it: only the epoch rule stands between them. rule = 0 is this unit's own copy of a
+     * relabel WITHOUT the newer-epoch rule (the record names the row's epoch), to prove the guard can fail. */
+    static const char *const arm[] = {"late image", "late fold", "late span over a span", "late span over an image"};
+    for (int k = 0; k < 4; k++) for (int rule = 1; rule >= 0; rule--) {
         base = setup();
-        if (fold) {
+        if (k == 1) {
             sp = rec(94, 2, base, 16);
             admit(94, &sp);
             CHECK(report(94, &sp) == EFS_OK, "span before write 1");
         }
-        r = rec(93, 2, EFS_CHUNK_BASE_UNCOND, 0); /* write 1 */
-        if (fold) {
+        r = k >= 2 ? rec(93, 2, base, 16) : rec(93, 2, EFS_CHUNK_BASE_UNCOND, 0); /* write 1 */
+        if (k == 1) {
             struct efs_meta_delta ds[EFS_CHUNK_DELTA_MAX];
             uint32_t nd = 0;
             CHECK(efs_meta_apply_get_chunk_deltas(host.kv, ino, 1, ds, EFS_CHUNK_DELTA_MAX, &nd,
                                                   &r.delta_base_seq) == EFS_OK && nd == 1, "read the span");
             r.delta_base_n = nd;
         }
-        admit(93, &r);
         shrink(4 * CSZ);
-        struct efs_chunk_rec two = rec(94, 3, base, 0); /* write 2 */
-        if (fold) { /* write 2 read the span too */
+        struct efs_chunk_rec two = rec(94, 3, base, k == 2 ? 16 : 0); /* write 2 */
+        if (k == 1) { /* write 2 read the span too */
             two.delta_base_n = r.delta_base_n;
             two.delta_base_seq = r.delta_base_seq;
         }
         admit(94, &two);
         CHECK(report(94, &two) == EFS_OK, "write 2");
+        uint64_t stood = chunk().generation;
+        uint32_t lived = spans();
+        if (!rule)
+            r.publish_epoch = row_epoch();
+        admit(93, &r);
         rc = report(93, &r);
-        WANT(rc == EFS_ERR_STALE && chunk().generation == two.chunk_generation,
-             fold ? "write 2 stands against write 1's late fold" : "write 2 stands against write 1's late image");
+        int kept = rc == EFS_ERR_STALE && chunk().generation == stood && spans() == lived;
+        char name[80];
+        snprintf(name, sizeof name, "write 2 stands: %s%s", arm[k], rule ? "" : " (rule left out)");
+        if (rule)
+            WANT(kept, name);
+        else
+            printf("%s %s: rc=%d\n", kept ? "KEPT  " : "BROKEN", name, rc);
+        efs_kv_mem_free(host.kv);
+    }
+
+    /* write 2 lands between write 1's pack and apply. An image write 1: K122 late_image (publish.c) refuses it, its
+     * ticket admitted before write 2 published. A span write 1 has no expected_gen compare: what does the apply say? */
+    static const char *const gap[] = {"image, then an image", "span, then an image", "span, then a span"};
+    for (int k = 0; k < 3; k++) {
+        base = setup();
+        r = k ? rec(93, 2, base, 16) : rec(93, 2, EFS_CHUNK_BASE_UNCOND, 0);
+        shrink(4 * CSZ);
+        r.publish_epoch = row_epoch(); /* as relabelled */
+        admit(93, &r);
+        struct efs_opid s = session(93);
+        uint8_t cmd[4096], lg;
+        uint32_t len = 0;
+        int hint = 0;
+        CHECK(host_pub_pack(&host, &r, NULL, &hint, 0, NULL, &s, 0, cmd, &len, &lg) == EFS_OK && len, "pack write 1");
+        struct efs_meta_pub one = packed;
+        struct efs_chunk_rec two = rec(94, 3, base, k == 2 ? 16 : 0);
+        admit(94, &two);
+        CHECK(report(94, &two) == EFS_OK, "write 2");
+        uint64_t stood = chunk().generation;
+        uint32_t lived = spans();
+        rc = efs_meta_apply_publish(host.kv, &one);
+        printf("  gap %s: apply rc=%d spans %u -> %u\n", gap[k], rc, lived, spans());
+        char name[80];
+        snprintf(name, sizeof name, "write 2 stands between pack and apply: %s", gap[k]);
+        WANT(rc == EFS_ERR_STALE && chunk().generation == stood && spans() == lived, name);
         efs_kv_mem_free(host.kv);
     }
     printf("red=%d\n", red);
