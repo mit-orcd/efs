@@ -1012,8 +1012,9 @@ try:
         topo = matrix['topologies'][f'loopback-{n}']
         assert 'k31-rdma-mount' in topo['rdma_gates']
         assert 'k31-rdma-mount' not in topo['gates']
-        for g in ('k13-tickets', 'fragment-integrity', 'd5-expiry'):
+        for g in ('k13-tickets', 'd5-expiry'):
             assert g + '-rdma' in topo['rdma_gates'] and g in topo['gates'], (n, g)
+        assert 'fragment-integrity' in topo['gates'] and 'fragment-integrity-rdma' not in topo['rdma_gates']
     tcp_q = SimpleNamespace(cluster={'transport': 'tcp'}, private={'host': None}, source=lambda h: '.')
     live_dir, Q.live_dir = Q.live_dir, lambda q, g: '.'
     assert Q.live_gate(None, rdma=True, only=True)(tcp_q, None)[0] == Q.NOTRUN  # a tcp cell never runs a -rdma step

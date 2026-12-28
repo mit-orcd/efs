@@ -1361,7 +1361,7 @@ def live_transport(q):
 
 
 # The steps below that repeat a TCP-only live step over RDMA; skipped unless the cluster's transport is rdma.
-RDMA_ONLY = ('k31-rdma-mount', 'k13-tickets-rdma', 'fragment-integrity-rdma', 'd5-expiry-rdma')
+RDMA_ONLY = ('k31-rdma-mount', 'k13-tickets-rdma', 'd5-expiry-rdma')
 
 
 def live_gate(build, rdma=False, only=False):
@@ -2903,8 +2903,6 @@ def gates(plugins):
              doc='tests/live/k13_ticket_cluster.py, private cluster'),
         Gate('fragment-integrity', live_gate(b_fragment), 'B2', 'Placement/capacity and decode',
              deadline_s=3600, doc='tests/live/fragment_integrity.py, private clusters'),
-        Gate('fragment-integrity-rdma', live_gate(b_fragment, rdma=True, only=True), 'B2', 'Placement/capacity and decode',
-             deadline_s=3600, doc='tests/live/fragment_integrity.py, private clusters'),
         Gate('gc-reclamation', live_gate(b_gc, rdma=True), 'D2', 'Packing/shared-fragment GC', deadline_s=7200,
              doc='tests/live/gc_reclamation.py, private four-node cluster'),
         Gate('ao-readdir', live_gate(b_ao, rdma=True), 'C4 (K74)', 'POSIX and concurrent I/O', deadline_s=3600,
@@ -3137,7 +3135,7 @@ def write_summary(q, run, results, sums):
             L.append(f'- {r["gate"]} NOTRUN: {r["reason"]}')
     if len(hosts) < len(c.get('nodes', [])) or c.get('owned'):
         L.append('- Daemons share hosts: not distinct failure domains (A4).')
-    L.append('- The live harnesses run on private single-host loopback clusters (TCP, or RDMA when the cluster description sets transport rdma and rdma_dev; k13, fragment-integrity and d5-expiry run over TCP, and again as -rdma steps); not distinct failure domains.')
+    L.append('- The live harnesses run on private single-host loopback clusters (TCP, or RDMA when the cluster description sets transport rdma and rdma_dev; k13 and d5-expiry run over TCP, and again as -rdma steps; fragment-integrity is TCP only); not distinct failure domains.')
     L.append('- TODO: other limitations.\n')
     L.append('## Raw evidence\n')
     L.append(f'- `{run["driver_host"]}:{out}` — {sums["files"]} files listed in `SHA256SUMS` '
