@@ -9166,6 +9166,66 @@ static void test_k121_order_two_shrinks(void)
     efs_kv_mem_free(l.f.kv);
 }
 
+/* An active lane of the other group with no row yet: its bootstrap, packed under the old epoch, applies after the
+ * shrink. The old record that follows must be refused. RED before the repair. */
+static void test_k121_order_absent_row(void)
+{
+    struct k121_late l;
+    struct efs_meta_row r;
+    int lane;
+
+    k121_order_setup(&l, "k121o5");
+    for (lane = l.f.other_lane + 1; lane < EFS_META_LANES; lane++)
+        if (efs_raft_shard_group(efs_kv_lane_shard(l.f.ino, (uint8_t)lane)) !=
+            efs_raft_shard_group(efs_kv_inode_shard(l.f.ino)))
+            break;
+    CHECK(lane < EFS_META_LANES, "a second lane in the other group");
+    CHECK(efs_meta_apply_activate_lanes_at(l.f.kv, l.f.ino, 1ull << lane, l.old_epoch) == EFS_OK, "activated");
+    CHECK(efs_meta_apply_get_inode(l.f.kv, l.f.ino, &r) == EFS_OK, "row");
+    l.ci = (uint32_t)lane + 2 * EFS_META_LANES;
+    k121_shrink(&l, 1);
+    CHECK(efs_meta_apply_bootstrap_lane(l.f.kv, l.f.ino, r.generation, (uint8_t)lane, l.old_epoch) == EFS_OK,
+          "the bootstrap applies late");
+    CHECK(k121_late_record(&l, l.old_epoch) == EFS_ERR_STALE, "an old record on the late-bootstrapped lane is refused");
+    efs_kv_mem_free(l.f.kv);
+}
+
+/* Documents what the apply does with the captured epoch (green): an unconditional image is refused while another
+ * writer's unseen span is of its epoch or newer, and replaces it once the image is labelled with a later one. So the
+ * host must not relabel a record and keep it unconditional. */
+static void test_k121_order_unconditional_span(void)
+{
+    struct k121_late l;
+    struct efs_meta_row r;
+    struct efs_meta_pub p;
+
+    k121_order_setup(&l, "k121o6");
+    CHECK(efs_meta_apply_get_inode(l.f.kv, l.f.ino, &r) == EFS_OK, "row");
+    l.ci = (uint32_t)l.f.other_lane;
+    memset(&p, 0, sizeof(p));
+    p.ino = l.f.ino;
+    p.chunk_index = l.ci;
+    p.new_size = (uint64_t)(l.ci + 1) * EFS_MIN_CHUNK_SIZE;
+    p.coding_profile_id = EFS_META_PROFILE_K2F1;
+    p.content_epoch = l.old_epoch;
+    p.now = T0 + 6;
+    fill_ch(&p.ch);
+    p.lane_local = 1;
+    p.inode_gen = r.generation;
+    p.mtime_gen = r.mtime_gen;
+    p.candidate_gen = 0x5A;
+    p.delta_off = 4096;
+    p.delta_len = 4096;
+    CHECK(efs_meta_apply_publish(l.f.kv, &p) == EFS_OK, "another writer's span");
+    p.delta_off = p.delta_len = 0;
+    p.candidate_gen = 0xF0;
+    p.unconditional = 1;
+    CHECK(efs_meta_apply_publish(l.f.kv, &p) == EFS_ERR_STALE, "at its own epoch the image is refused");
+    p.content_epoch = l.old_epoch + 1;
+    CHECK(efs_meta_apply_publish(l.f.kv, &p) == EFS_OK, "labelled later it replaces the span");
+    efs_kv_mem_free(l.f.kv);
+}
+
 /* K121 stage 4 (UNLINK): a file whose dentry, parent and inode row share one group, with lanes in both. */
 static void gfix_make_u(struct gfix *f, const char *name, int with_other)
 {
@@ -11110,6 +11170,8 @@ int main(int argc, char **argv)
     RUN(test_k121_order_relabelled);
     RUN(test_k121_order_old_after_resolve);
     RUN(test_k121_order_two_shrinks);
+    RUN(test_k121_order_absent_row);
+    RUN(test_k121_order_unconditional_span);
     RUN(test_k121_unlink_guard);
     if (g_argc == 2 && !strcmp(g_argv[1], "test_k121_append_completion_open")) {
         g_used[1] = 1;
