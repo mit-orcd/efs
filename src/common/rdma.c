@@ -236,18 +236,6 @@ static void *zc_register(void *arg)
     return NULL;
 }
 
-/* K594: a QP that was not destroyed may still read a held source, so no more
- * held sends on its device. Bytes changed under an open one are refused by the
- * member before it stores them (put_upload.c: the ticket checksum is computed
- * before the send), so nothing wrong is stored. */
-static void qp_destroy(struct efs_rdma_conn *rc)
-{
-    int e = ibv_destroy_qp(rc->qp);
-    if (e && !__atomic_exchange_n(&g_zc_off[rc->dev - g_devs], 1, __ATOMIC_ACQ_REL))
-        efs_telemetry_log(0, "efs: RDMA queue pair destroy failed on %s (errno %d, %s); sends are copied from now on\n",
-                          rc->dev->name, e, strerror(e));
-}
-
 /* The device's MR over the region holding [p, p+len); NULL: copy (also while it is being registered). */
 static struct ibv_mr *zc_mr(const struct efs_rdma_dev *dev, const void *p, size_t len)
 {
@@ -1322,6 +1310,18 @@ int efs_rdma_server_accept(struct efs_conn *c, const void *payload,
     setup_local(rc,&local);
     if (efs_rmsg_setup_encode(reply,&local)) { efs_rdma_conn_destroy(rc);return -1; }
     *reply_len=EFS_RMSG_SETUP_BYTES; setup_publish(c,rc);return 0;
+}
+
+/* K594: a QP that was not destroyed may still read a held source, so no more
+ * held sends on its device. Bytes changed under an open one are refused by the
+ * member before it stores them (put_upload.c: the ticket checksum is computed
+ * before the send), so nothing wrong is stored. */
+static void qp_destroy(struct efs_rdma_conn *rc)
+{
+    int e = ibv_destroy_qp(rc->qp);
+    if (e && !__atomic_exchange_n(&g_zc_off[rc->dev - g_devs], 1, __ATOMIC_ACQ_REL))
+        efs_telemetry_log(0, "efs: RDMA queue pair destroy failed on %s (errno %d, %s); sends are copied from now on\n",
+                          rc->dev->name, e, strerror(e));
 }
 
 void efs_rdma_conn_destroy(struct efs_rdma_conn *rc)

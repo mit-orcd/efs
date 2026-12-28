@@ -135,7 +135,7 @@ int efs_net_remaining_ms(int cap) { return cap; }
 static int64_t now_us(void) { static int64_t t; return ++t; }
 static void rdma_memcheck_send(const void *b, uint32_t n) { (void)b; (void)n; }
 static void send_fail_dump(struct efs_rdma_conn *rc, uint8_t t, const char *why) { (void)rc; (void)t; (void)why; }
-''' + span('#define ZC_MAX_REGIONS', '/* Conn registry:') + function(rdma, 'static int reap_sends(') + \
+''' + span('#define ZC_MAX_REGIONS', '/* Conn registry:') + function(rdma, 'static void qp_destroy(') + function(rdma, 'static int reap_sends(') + \
     function(rdma, 'static int send_buf_prepare(') + function(rdma, 'static int send_buf_pick(') + \
     function(rdma, 'static int post_send(') + r'''
 static int message_progress(struct efs_rdma_conn *rc, unsigned frames) { (void)frames; return rc->broken ? -1 : reap_sends(rc); }
