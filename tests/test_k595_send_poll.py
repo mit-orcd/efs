@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""K595: over TCP a member whose socket takes nothing does not delay the sends to the other members.
+
+The real put_fragments_parallel_once of src/client/write.c over real sockets (socketpairs; a full one is filled to
+EAGAIN). The connection pool, the node marks and the reply side are stubs; a send is a real write."""
+from pathlib import Path
+import os, shlex, subprocess, sys, tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent)); from sanitize_env import cflags, wrap
+
+root = Path(__file__).resolve().parents[1]
+s = (root / 'src/client/write.c').read_text()
+
+
+def fn(name):
+    a = s.index(name)
+    return s[a:s.index('\n}', a) + 2] + '\n'
+
+
+early = s[s.index('static void put_early_exit_note('):s.index('static int put_fragments_parallel_once(')]
+code = r'''
+#include "efs/protocol.h"
+#include "efs/put_upload.h"
+#include <assert.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <sys/uio.h>
+#include <time.h>
+#include <unistd.h>
+
+struct efs_conn {void *rc; int fd;};
+static __thread uint32_t put_answered_err;
+static struct efs_conn conns[3];
+static int peer[3];
+static struct {uint32_t export_id;} g_client;
+static uint64_t deadline;
+static uint64_t report_clock_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
+static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
+static int efs_client_rpc_past_deadline(void){return deadline && report_clock_ms()>=deadline;}
+
+/* What left, in order: 'S' a frame written, 'R' a connection returned, 'D' dropped; `held` is how many of the other
+ * members' frames were in their peers' receive buffers at that moment. */
+static struct {char what; int member, held;} ev[16];
+static int nev, fails, outpolls, expired;
+static uint64_t blocked_ms;
+static int held(int but){int n=0;for(int i=0;i<3;i++){int b=0;if(i!=but&&peer[i]>=0){assert(!ioctl(peer[i],FIONREAD,&b));n+=b==EFS_PUT_UPLOAD_HEADER_LEN+1;}}return n;}
+static void note(char what,int m){assert(nev<16);ev[nev].what=what;ev[nev].member=m;ev[nev].held=held(m);nev++;}
+static int member(const struct efs_conn *c){return (int)(c-conns);}
+static int (*real_poll)(struct pollfd *,nfds_t,int)=poll;
+static int test_poll(struct pollfd *f,nfds_t n,int t){
+ int out=0;for(nfds_t i=0;i<n;i++)out|=f[i].fd>=0&&(f[i].events&POLLOUT);
+ uint64_t a=report_clock_ms();int r=poll(f,n,t);
+ if(out){outpolls++;blocked_ms+=report_clock_ms()-a;expired+=r==0;}
+ return r;}
+#define poll test_poll
+
+static int efs_client_node_is_down(efs_node_id_t n){(void)n;return 0;}
+static int efs_client_op_silent(efs_node_id_t n){(void)n;return 0;}
+static struct efs_conn *efs_client_conn_get(efs_node_id_t n){return &conns[n-1];}
+static void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;note('D',member(c));}
+static void efs_client_conn_drop_one(efs_node_id_t n,struct efs_conn *c){(void)n;note('D',member(c));}
+static void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){(void)n;note('R',member(c));}
+static void efs_client_node_note_reply(efs_node_id_t n){(void)n;}
+static void efs_client_node_note_fail(efs_node_id_t n){(void)n;fails++;}
+static void efs_client_node_note_ok(efs_node_id_t n){(void)n;}
+int efs_put_ticket_encode(const struct efs_put_ticket *t,uint8_t out[EFS_PUT_TICKET_WIRE_LEN]){(void)t;memset(out,7,EFS_PUT_TICKET_WIRE_LEN);return 0;}
+int efs_conn_send_msg_parts(struct efs_conn *c,uint8_t t,const void *a,uint32_t an,const void *b,uint32_t bn){
+ (void)t;struct iovec v[2]={{(void *)a,an},{(void *)b,bn}};
+ if(writev(c->fd,v,2)!=(ssize_t)(an+bn))return -1;
+ note('S',member(c));return 0;}
+int efs_conn_put_reply_watch(struct efs_conn *c,int budget){(void)c;(void)budget;return EFS_CONN_REPLY_READY;}
+__attribute__((unused)) static void efs_wait_event(void){}
+__attribute__((unused)) static void efs_store_moved(void){}
+__attribute__((unused)) static int efs_wait_one_clock(void){return 0;}
+#define efs_wait_cut_rc() EFS_ERR_BUSY
+struct efs_progress;static __thread struct efs_progress *t_bg_report;static void efs_progress_event(struct efs_progress *r){(void)r;}
+static void efs_file_stored(efs_ino_t ino){(void)ino;}
+static void put_full_accepted(efs_node_id_t n){(void)n;}
+static int put_full_refused(efs_node_id_t n,const struct efs_put_full *a){(void)n;(void)a;return 0;}
+static uint64_t noted;static uint64_t efs_client_commit_note(efs_node_id_t n){(void)n;return ++noted;}
+int efs_conn_recv_put_reply(struct efs_conn *c,uint8_t *t,uint8_t *status,uint8_t *path,uint64_t *epoch,uint64_t *ack,struct efs_put_full *full){(void)c;(void)full;*epoch=123;*ack=0;*t=EFS_MSG_PUT_CHUNK_REPLY;*status=EFS_PUT_CHUNK_OK;*path=0xff;return 0;}
+''' + fn('static int put_recv_reply(') + fn('static void put_drain_verdict(') + fn('static int put_reply_pollfds(') \
+    + early + fn('static int put_fragments_parallel_once(') + r'''
+static void setup(void){
+ for(int i=0;i<3;i++){int sv[2];assert(!socketpair(AF_UNIX,SOCK_STREAM,0,sv));conns[i].fd=sv[0];peer[i]=sv[1];}
+ nev=fails=outpolls=expired=0;blocked_ms=0;}
+static void done(void){for(int i=0;i<3;i++){close(conns[i].fd);if(peer[i]>=0)close(peer[i]);}}
+static void fill(int i){char z[4096]={0};int fl=fcntl(conns[i].fd,F_GETFL);fcntl(conns[i].fd,F_SETFL,fl|O_NONBLOCK);
+ while(write(conns[i].fd,z,sizeof z)>0){}while(write(conns[i].fd,z,1)>0){}assert(errno==EAGAIN||errno==EWOULDBLOCK);
+ fcntl(conns[i].fd,F_SETFL,fl);struct pollfd p={.fd=conns[i].fd,.events=POLLOUT};assert(!real_poll(&p,1,0));}
+static void *drain_later(void *a){char z[4096];usleep(20000);int fd=*(int *)a;fcntl(fd,F_SETFL,O_NONBLOCK);while(read(fd,z,sizeof z)>0){}return NULL;}
+static int failed[3],acked[3],rc;
+static void run(uint64_t budget){
+ struct efs_put_ticket ticket={.ino=1,.ci=0,.nodes={1,2,3},.fragment_len=1};
+ static const uint8_t byte=9;const uint8_t *fr[3]={&byte,&byte,&byte};int quota[3]={0};uint64_t seq[3]={0},epoch[3]={0},pos[3]={0};
+ memset(acked,0,sizeof acked);deadline=report_clock_ms()+budget;
+ rc=put_fragments_parallel_once(&ticket,fr,failed,acked,quota,seq,epoch,pos);
+ printf("  rc=%d events:",rc);for(int i=0;i<nev;i++)printf(" %c%d/%d",ev[i].what,ev[i].member,ev[i].held);
+ printf(" pollout=%d expired=%d blocked_ms=%llu\n",outpolls,expired,(unsigned long long)blocked_ms);fflush(stdout);}
+static const char *cell;
+#define CHECK(x) do{if(!(x)){printf("  FAIL %s: %s\n",cell,#x);bad++;}}while(0)
+static int at(char what,int m){for(int i=0;i<nev;i++)if(ev[i].what==what&&ev[i].member==m)return i;return -1;}
+int main(void){
+ int bad=0;g_client.export_id=1;
+ /* every socket writable: three sends in fragment order, one poll, nothing waited */
+ cell="healthy";puts(cell);setup();run(5000);
+ CHECK(rc==EFS_OK&&at('S',0)==0&&at('S',1)==1&&at('S',2)==2&&outpolls==1&&!expired);done();
+ /* the first member's socket is full: the other two frames are with their members before it is given up */
+ cell="first full";puts(cell);setup();fill(0);run(5000);
+ CHECK(rc==EFS_OK&&at('S',0)<0&&at('R',0)>=0&&at('D',0)<0&&failed[0]==2&&!failed[1]&&!failed[2]&&!fails);
+ CHECK(at('R',0)>=0&&ev[at('R',0)].held==2);CHECK(expired==1&&blocked_ms<150);done();
+ /* two full: the third leaves first, and both misses share one member's bound */
+ cell="two full";puts(cell);setup();fill(0);fill(1);run(5000);
+ CHECK(rc==EFS_ERR_NO_QUORUM&&at('S',2)==0&&at('R',0)>0&&at('R',1)>0&&failed[0]==2&&failed[1]==2&&!failed[2]&&!fails);
+ CHECK(expired==1&&blocked_ms>=90&&blocked_ms<150);done();
+ /* a socket that becomes writable inside the bound is sent on, after the others */
+ cell="drains";puts(cell);setup();fill(0);{pthread_t th;int fd=peer[0];assert(!pthread_create(&th,NULL,drain_later,&fd));run(5000);pthread_join(th,NULL);}
+ CHECK(rc==EFS_OK&&at('S',1)==0&&at('S',2)==1&&at('S',0)==2&&!failed[0]&&!expired);done();
+ /* a closed peer is a dead member, not back-pressure */
+ cell="closed";puts(cell);setup();close(peer[0]);peer[0]=-1;run(5000);
+ CHECK(rc==EFS_OK&&at('D',0)>=0&&at('S',0)<0&&failed[0]==1&&fails==1);done();
+ /* the caller's deadline is inside the bound: the others leave first and the miss comes at the deadline */
+ cell="deadline";puts(cell);setup();fill(0);run(30);
+ CHECK(at('S',1)>=0&&at('S',2)>=0&&failed[0]==2&&blocked_ms<80);done();
+ printf("%s\n",bad?"FAIL":"PASS K595: a full socket delays no other send; one bound for all misses");
+ return bad?1:0;
+}
+'''
+with tempfile.TemporaryDirectory(prefix='efs-k595-') as d:
+    p = Path(d) / 't.c'
+    p.write_text(code)
+    subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-D_GNU_SOURCE'] + cflags() + ['-Wall', '-Wextra', '-Werror',
+                   '-Wno-unused-function', '-pthread', '-I' + str(root / 'include'), str(p), '-o', str(p.with_suffix(''))], check=True)
+    sys.exit(subprocess.run(wrap() + [str(p.with_suffix(''))], timeout=60).returncode)
