@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""The upgrade from the released 1.0.1 on files: three members, one mount, 1.0.1's binaries, then this tree's.
+
+  files.py OLD_TREE      OLD_TREE: 1.0.1 built with `make all tests/faults/efsd`; this tree built with `make all`.
+
+1.0.1 writes whole chunks, small appends, a shrunk and extended file, hard links and holds an unlinked file open.
+Members 3 and 2 then stop applying one Raft group each (K136 hook) while namespace operations go on, so their logs hold
+entries that apply only after the start. The mount and members 2 and 3 are killed, member 1 stopped, all three started
+with this tree. Then: every member's rows, every file's stat and checksum, the unlinked file, new writes, a second
+start, and what 1.0.1 does on the stores afterwards (observed, no verdict). Transport and device from the environment.
+Needs EFS_STORE_ROOT, EFS_MOUNT_ROOT. A failed run keeps its directory."""
+import hashlib, os, re, subprocess, sys, tempfile, time
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(root / 'tests'))
+import k33_daemons as k
+
+old = Path(sys.argv[1]).resolve()
+BINS = {'1.0.1': (old / 'tests/faults/efsd', old / 'efs-mgmt', old / 'efs-fuse'),
+        '1.0.2': (root / 'efsd', root / 'efs-mgmt', root / 'efs-fuse')}
+FAILED = []
+
+
+def use(v):
+    k.EFSD, k.MGMT, k.FUSE = BINS[v]
+    print(f'--- {v} binaries', flush=True)
+
+
+def cell(name, ok, said=''):
+    print(f'CELL {name}: {"PASS" if ok else "FAIL"} {said}', flush=True)
+    if not ok:
+        FAILED.append(name)
+
+
+def up(extra=lambda i: None):
+    for i in (1, 2, 3):
+        c.start(i, join=1 if i > 1 else None, quota='4G', extra_env=extra(i))
+    for i in (1, 2, 3):
+        c.wait_log(i, r'raft-host: up ', timeout=300)
+    c.wait_voters([1, 2, 3], lambda i, v: v == {0: (1, 7), 2: (1, 7)}, timeout=300)
+
+
+def down():
+    for i in list(c.procs):
+        c.stop(i)
+
+
+def digests(i):
+    return {g: k.kv_digest(c, i, g) for g in (0, 2)}
+
+
+def write(path, data, flags=os.O_CREAT | os.O_WRONLY, at=None):
+    fd = os.open(path, flags, 0o644)
+    try:
+        assert (os.write(fd, data) if at is None else os.pwrite(fd, data, at)) == len(data)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def body(tag, n):
+    seed = hashlib.sha256(tag.encode()).digest()
+    return (seed * (n // len(seed) + 1))[:n]
+
+
+def snapshot(top):
+    out = {}
+    for d, subs, files in os.walk(top):
+        for n in sorted(subs) + sorted(files):
+            p = Path(d) / n
+            s = os.lstat(p)
+            out[str(p.relative_to(top))] = (s.st_ino, s.st_mode, s.st_nlink, s.st_size if p.is_file() else 0,
+                                            s.st_mtime_ns, s.st_ctime_ns,
+                                            hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else '')
+    return out
+
+
+def fragments(ino):
+    """Fragment files of one inode on the three members' drives."""
+    s = f'{ino:020d}'
+    part = '/' + '/'.join(s[i:i + 4] for i in range(0, 20, 4)) + '/'
+    return sum(part in str(p) for i in (1, 2, 3) for p in (c.dir / f'n{i}' / 'data').rglob('*') if p.is_file())
+
+
+def differing(a, b):
+    return {g: sorted(x for x in set(a[g]['kinds']) | set(b[g]['kinds']) if a[g]['kinds'].get(x) != b[g]['kinds'].get(x))
+            for g in (0, 2)}
+
+
+def check_files(label, want):
+    m = k.Mount(c, 2, f'm{label}')
+    got = snapshot(m.path)
+    bad = sorted(n for n in set(want) | set(got) if want.get(n) != got.get(n))
+    cell(f'{label}-files', not bad, f'{len(want)} names: inode, mode, links, size, mtime, ctime, sha256; differ: '
+         + (str({n: (want.get(n), got.get(n)) for n in bad[:3]}) if bad else 'none'))
+    m.close()
+
+
+# The holder of the unlinked file is its own process: an fd of this one on the mount would stall its later children.
+HOLD = ('import os,sys,time\n'
+        'fd = os.open(sys.argv[1], os.O_CREAT | os.O_RDWR, 0o644)\n'
+        'os.write(fd, b"u" * 1048576); os.fsync(fd); print(os.fstat(fd).st_ino, flush=True)\n'
+        'os.unlink(sys.argv[1]); print("unlinked", flush=True); time.sleep(3600)\n')
+
+work = Path(tempfile.mkdtemp(prefix='efs-up-'))
+env = {a: b for a, b in os.environ.items() if not a.startswith('EFS_FAULT_')}
+env['EFS_TRANSPORT'] = k.run_transport(env)
+c = k.Cluster(work, 'u', [1, 2, 3], env)
+holder, ok = None, False
+try:
+    use('1.0.1')
+    up(lambda i: {'EFS_FAULT_GROUP_APPLY_FILE': str(work / f'hold{i}')})
+    k.place_leaders(c, 1)
+    m = k.Mount(c, 1, 'm')
+    top = m.path
+    for name, n in (('w128k', 131072), ('w512k', 524288), ('w8m', 8 << 20), ('odd', 12345)):
+        write(top / name, body(name, n))
+    for n in range(300):
+        write(top / 'app', body(str(n), 137), os.O_CREAT | os.O_WRONLY | os.O_APPEND)
+    write(top / 'se', body('se', 1 << 20))
+    os.truncate(top / 'se', 100000)
+    os.truncate(top / 'se', 300000)
+    write(top / 'se', b'tail', at=400000)
+    write(top / 'h', body('h', 65536))
+    os.link(top / 'h', top / 'h2')
+    os.mkdir(top / 'd')
+    os.link(top / 'h', top / 'd' / 'h3')
+    holder = subprocess.Popen([sys.executable, '-c', HOLD, str(top / 'unlinked')], stdout=subprocess.PIPE, text=True)
+    uino = int(holder.stdout.readline())
+    assert holder.stdout.readline().strip() == 'unlinked'
+    time.sleep(3)
+    (work / 'hold3').write_text('0')
+    (work / 'hold2').write_text('2')
+    time.sleep(1)
+    for n in range(200):
+        (top / 'd' / f'late{n}').touch()
+    os.rename(top / 'odd', top / 'd' / 'odd-moved')
+    os.chmod(top / 'w128k', 0o600)
+    os.truncate(top / 'w512k', 200000)
+    time.sleep(2)
+    want = snapshot(top)
+    rows = digests(1)
+    behind = {(i, g): (k.kv_position(c, i, g)[0], rows[g]['applied']) for i, g in ((3, 0), (2, 2))}
+    print('applied on the held member and on member 1:', behind, flush=True)
+    cell('unapplied-before-stop', all(a < b for a, b in behind.values()), str(behind))
+    print('transport:', sorted(set(re.findall(r'(?:efsd|efs-fuse): transport .*', c.log(1) + m.text()))), flush=True)
+    print('unlinked inode', uino, 'fragment files', fragments(uino), flush=True)
+    c.mounts.remove(m)
+    m.p.kill()
+    m.p.wait(60)
+    holder.kill()
+    holder.wait(60)
+    subprocess.run([k.tool('fusermount3'), '-u', str(top)], check=True)
+    for i in (2, 3):
+        c.expect_exit(i)
+        c.procs[i].kill()
+        c.procs.pop(i).wait(60)
+    c.stop(1)
+
+    use('1.0.2')
+    (work / 'hold2').unlink()
+    (work / 'hold3').unlink()
+    t0 = time.monotonic()
+    up()
+    print(f'1.0.2 up after {time.monotonic() - t0:.1f} s', flush=True)
+    for i in (1, 2, 3):
+        for x in c.last_run(i).splitlines():
+            if re.search(r'first start|recovery: (started|verified)|reclaim: recovery|missing or damaged|INCOMPATIBLE|halt', x):
+                print(f'  n{i}: {x[:220]}', flush=True)
+    k.assert_replicas_identical(c, nodes=[1, 2, 3], timeout=300)
+    cell('rows-members-equal', True, 'the three members hold the same rows in both groups')
+    now = digests(1)
+    for g in (0, 2):
+        print(f'group {g} keys {rows[g]["keys"]} under 1.0.1, {now[g]["keys"]} under 1.0.2; kinds (count, before, after):',
+              {x: (rows[g]['kinds'].get(x, (0,))[0], now[g]['kinds'].get(x, (0,))[0])
+               for x in differing(rows, now)[g]}, flush=True)
+    check_files('start1', want)
+    print('unlinked inode fragment files after the start', fragments(uino), flush=True)
+
+    m = k.Mount(c, 1, 'w')
+    new = body('post', 4 << 20)
+    write(m.path / 'post', new)
+    before = (m.path / 'app').read_bytes()
+    write(m.path / 'app', b'after', os.O_WRONLY | os.O_APPEND)
+    os.link(m.path / 'post', m.path / 'd' / 'post2')
+    os.truncate(m.path / 'se', 50)
+    r = k.Mount(c, 2, 'r')
+    cell('writes-after-upgrade', (r.path / 'post').read_bytes() == new and (r.path / 'app').read_bytes() == before + b'after'
+         and (r.path / 'd' / 'post2').stat().st_nlink == 2 and (r.path / 'se').stat().st_size == 50,
+         'new 4 MiB file, append, hard link, shrink, read through member 2')
+    end, t0 = time.monotonic() + 240, time.monotonic()
+    while fragments(uino) and time.monotonic() < end:
+        time.sleep(5)
+    print(f'unlinked inode fragment files {fragments(uino)} after {time.monotonic() - t0:.0f} s more', flush=True)
+    cell('unlinked-name-absent', not (r.path / 'unlinked').exists())
+    r.close()
+    m.close()
+    m = k.Mount(c, 1, 's')
+    want = snapshot(m.path)
+    m.close()
+    down()
+
+    up()
+    said = [f'n{i}: {x[:200]}' for i in (1, 2, 3) for x in c.last_run(i).splitlines()
+            if re.search(r'first start|missing or damaged|recovery uncertain|INCOMPATIBLE|halt', x)]
+    cell('second-start-quiet', not said, str(said[:4]) if said else 'no take-over, rebuild or halt line')
+    k.assert_replicas_identical(c, nodes=[1, 2, 3], timeout=300)
+    check_files('start2', want)
+    down()
+
+    use('1.0.1')
+    for i in (1, 2, 3):
+        c.expect_exit(i)
+        c.start(i, join=1 if i > 1 else None, quota='4G')
+    time.sleep(30)
+    for i in (1, 2, 3):
+        rc, status = k.mgmt(c.env, 'raft-status', c.ep(i))
+        said = [x[:220] for x in c.last_run(i).splitlines()
+                if re.search(r'INCOMPATIBLE|refus|unsupported|not readable|EFSDUR|identity|raft-host: up', x)]
+        print(f'1.0.1 AFTERWARDS member {i}: alive={c.alive(i)} exit={c.procs[i].poll()} raft-status rc={rc} '
+              f'{status.strip()[-160:]!r} said={said[:4]}', flush=True)
+    ok = not FAILED
+finally:
+    if holder and holder.poll() is None:
+        holder.kill()
+    c.stop_all()
+    print('failed cells:', FAILED or 'none', flush=True)
+    print(f'{"DONE" if ok else "RED"}; directory: {c.dir.resolve()}', flush=True)
+sys.exit(0 if ok else 1)
