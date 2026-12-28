@@ -9645,7 +9645,7 @@ static void test_k121_design_standing_stage(void)
         p.ch.nodes[i] = (efs_node_id_t)(i + 1);
     CHECK(efs_session_create(l.f.kv, sender.client_uuid, 1) == EFS_OK &&
               efs_session_register(l.f.kv, sender.client_uuid, 1, lsh) == EFS_OK &&
-              efs_session_establish(l.f.kv, 1, sender.client_uuid, 1) == EFS_OK, "session on the lane's shard");
+              efs_session_establish(l.f.kv, lsh, sender.client_uuid, 1) == EFS_OK, "session on the lane's shard");
     int arc = efs_put_ticket_from_pub(&p, &tk);
     arc = arc == EFS_OK ? efs_put_ticket_admit(l.f.kv, &tk) : arc;
     printf("K121 stage ticket admit rc=%d\n", arc);
