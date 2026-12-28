@@ -2138,15 +2138,9 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memo
 	python3 tests/test_k122_same_chunk.py multi8
 	python3 tests/test_k122_same_chunk.py multi8-1w
 	python3 tests/test_k122_same_chunk.py multi2
-	python3 tests/test_k121_late_truncate.py slow
-	python3 tests/test_k121_late_truncate.py fenced
-	python3 tests/test_k121_late_truncate.py session
-	python3 tests/test_k121_late_truncate.py overwrite
-	python3 tests/test_k121_fwd.py
 	python3 tests/test_k121_pin_recovery.py
 	python3 tests/test_k121_dup_entry.py
 	python3 tests/test_k121_unlink_link.py
-	python3 tests/test_k121_decision_rows.py
 	python3 tests/test_k121_client_refresh.py
 	python3 tests/test_k126_victim.py
 	python3 tests/test_smoke_symlink.py
@@ -2365,6 +2359,12 @@ test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k543_overlap_lin
 # a case behind EFS_FAULTS cannot be skipped silently. FAULT_UNITS_DIR and FAULT_UNITS_EXTRA (e.g. -fsanitize=thread,
 # with its own LDFLAGS and a separate dir) give the tsan run. The target needs EFS_STORE_ROOT (the run's store
 # directory, per the store rules): tests/test_fault_units.py refuses to run without it.
+	python3 tests/test_k121_late_truncate.py slow
+	python3 tests/test_k121_late_truncate.py fenced
+	python3 tests/test_k121_late_truncate.py session
+	python3 tests/test_k121_late_truncate.py overwrite
+	python3 tests/test_k121_fwd.py
+	python3 tests/test_k121_decision_rows.py
 FAULT_UNITS_DIR ?= tests/faults/units
 FAULT_UNITS_EXTRA ?=
 FAULT_UNITS_LIB = $(FAULT_UNITS_DIR)/libefs.a
