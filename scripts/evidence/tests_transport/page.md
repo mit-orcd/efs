@@ -1,7 +1,8 @@
 # Which transport the mounted tests use when RDMA is asked for, December 28, 2026
 
 **Verdict: @TCP@ test scripts set TCP in their own source, so an outside `EFS_TRANSPORT=rdma` does not reach them.** Read on
-`devel` `9f147251d8d7`; nothing was run. Regenerate: `python3 scripts/evidence/tests_transport/table.py`.
+`devel` `9f147251d8d7`; nothing was run. Regenerate: `python3 scripts/evidence/tests_transport/table.py`
+(its text comes from `scripts/evidence/tests_transport/page.md`).
 
 @COUNTS@
 
