@@ -12664,8 +12664,10 @@ static void host_rec_mark_all(struct efs_raft_host *h)
     uint32_t s;
 
     pthread_mutex_lock(&h->rec_mu);
-    for (s = 0; s <= EFS_KV_SHARD_MASK; s++)
+    for (s = 0; s <= EFS_KV_SHARD_MASK; s++) {
         if (!h->rec_mark[s]) h->rec_mark[s] = now;
+        h->rec_generation[s]++; /* a pass that scanned before this must not clear the mark */
+    }
     pthread_mutex_unlock(&h->rec_mu);
 }
 
