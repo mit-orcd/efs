@@ -724,8 +724,9 @@ Historical October 22 legend (retained):
 | K598 | a member copies a 64 KiB RDMA PUT three times before the drive write, where one copy is enough | performance, CPU per PUT; by source, not run | OPEN | unstated | [K598](k/K598.md) |
 | K599 | fixed work per PUT and GET on a member that does not depend on the data: allocations, copies, locks and wakeups | performance, member CPU per operation; to be profiled | OPEN | unstated | [K599](k/K599.md) |
 | K600 | the zero-payload write path of a member is never taken at 1.0.1; C3 makes it reachable again, so nothing is deleted | dead code on the write path; by source, not run | CLOSED | unstated | [K600](k/K600.md) |
+| K601 | a member that lost and regained leadership counts its own copy before it is synced; a power cut of two members can then lose a confirmed change | loss of a confirmed change at a power cut; by source and a unit, never seen in a run | OPEN | unstated | [K601](k/K601.md) |
 
-Current counts: 73 FIXED / 254 VERIFIED / 18 VERIFY / 20 CLOSED / 9 DECIDED / 226 OPEN (600 rows).
+Current counts: 73 FIXED / 254 VERIFIED / 18 VERIFY / 20 CLOSED / 9 DECIDED / 227 OPEN (601 rows).
 <!-- K-REGISTER:END -->
 
 
