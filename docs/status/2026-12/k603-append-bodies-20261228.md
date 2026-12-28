@@ -62,7 +62,18 @@ ASan list entries whose test reads `write.c`: 59 run, 1 failed (that one). TSan:
 passes under ASan and under valgrind 3.28.0 with each pool body marked undefined.
 `test_make_test_recipe.py` and docs-check pass.
 
-## Speed: not measured yet
+## Speed: plan, not measured yet
 
-Waits for 1.0.2's new base (`claude/102-decided`). `append_cells.py speed`: client CPU seconds per GiB of 4 KiB
-appends (efs-fuse's utime+stime), and plain 1 MiB writes in MiB/s (bar: head/base at least 0.97, median of six pairs).
+Base: the head of `claude/102-decided`; head: the same tree with K603's commits. One host held alone, three loopback
+members and one mount on it. Ranks 1 (one writer process). Six rounds, base and head alternating within each.
+
+| cell | block per file | transfer | fsync | figure |
+|---|---|---|---|---|
+| appends, one file | 16,384 transfers (64 MiB) | 4 KiB | once, at the end | efs-fuse utime+stime, s per GiB |
+| appends into one cached tail chunk | 31 transfers per file, 528 files | 4 KiB | none | the same |
+| appends to many files at once | 1,024 transfers, 16 files, one thread each | 4 KiB | none | the same, and wall seconds |
+| plain write() | 1 GiB | 1 MiB | once, at the end | MiB/s |
+
+Statistic: the median over six rounds of the per-round ratio (better over worse, so above 1 is a gain: base/head for
+CPU, head/base for MiB/s). "Not slower": median at least 0.97. A gain is claimed only from 1.03 with 5 of 6 rounds
+above 1. Say whether other work wrote to the drive, and write it if a figure moves by less than its own spread.
