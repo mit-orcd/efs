@@ -337,6 +337,11 @@ Run directories are under `~/orcd/scratch/efs/gate101/e94194048dd9/` unless a pa
 | 10a | `p10a/222401` | PASS (41 of 41) | none seen |
 | 10b, 10c | none | not run | dropped by Mike (D210) |
 
+**Red once outside the run, at the same commit:** `python3 tests/test_k133_orphan_bodies.py`, green in both runs of part 1 above
+(`p1/215456`, `p1/225130`), failed in a whole `make -i test-long` of `e94194048dd9` on node9900 over RDMA (Dec 28, 02:00, run directory
+`/data1/efs/runs/lists-a5dcbd9c/e94194048dd9`): one `write()` returned `EIO` after 30.0 s, 1,275 rounds of its REPORT, each refused because the
+other mount had published first ([K386](../k/K386.md)). The same run had `test_k211_turn_content.py` (K388) and `test_k432_k425_mounted.py race` (K535), both known.
+
 ### Added cells at `e94194048dd9` (outside the parts)
 
 | Cell | Run directory | Verdict | What it leaves out |
