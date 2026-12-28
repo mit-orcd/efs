@@ -7,7 +7,7 @@ reads the bytes. Arm "drain" lets the attach go while A's callback has stored ev
 Usage: tests/test_p4_attach_after_recall.py [after|drain]
 """
 import os, sys, tempfile
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 
 import k33_daemons as k
@@ -35,13 +35,16 @@ def arm(cluster, a, b, control, work, name, during_drain):
                 a.wait_log(r'u1-held phase=surrender ')
             else:
                 looking.result(timeout=30)   # B's barrier has ended: A's rights are gone
+            if not during_drain:
+                control.write_text(f'created-view 0 {held2}\n')   # base: the create's worker must not look before the write
             release(go)
+            if during_drain and not wait([creating], timeout=1.5).done:
+                release(go2)   # the attach waits for the drain
             fd = creating.result(timeout=30)
             try:
                 assert os.write(fd, b'ready') == 5
-                if during_drain:
-                    release(go2)
-                    looking.result(timeout=30)
+                release(go2)
+                looking.result(timeout=30)
             finally:
                 os.close(fd)   # base: EIO, the report goes under a grant the file's row no longer holds
         finally:

@@ -59,6 +59,8 @@ static int attr_started;
 /* K301, under mu, by inode bucket: counts what a parked lookup or stat may be waiting for. A shared bucket costs an
  * extra look; a counter of the file's own would keep its record alive for as long as the call is parked. */
 static uint64_t attr_wakes[DELEG_BUCKETS];
+/* under mu, by inode bucket: SURRENDERs sent. A file's record can be gone by the time a create attaches. */
+static uint64_t surrenders[DELEG_BUCKETS];
 static unsigned live;
 static uint64_t sequence;
 
@@ -411,6 +413,11 @@ static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
     }
     /* Only a completed drain permits an ambiguous command reply to be
      * resolved from durable state. A failed flush returns to its caller. */
+    if (action == EFS_DELEG_SURRENDER) {
+        pthread_mutex_lock(&mu);
+        surrenders[f->ino % DELEG_BUCKETS]++; /* before the send: an attach that saw the old count runs before this drain */
+        pthread_mutex_unlock(&mu);
+    }
 #if EFS_FAULTS
     /* p4: a drain that has stored everything and not yet given the rights back. */
     if (action == EFS_DELEG_SURRENDER)
@@ -874,7 +881,15 @@ static int file_grant(efs_ino_t ino, uint64_t gen, uint64_t *out)
     return rc == EFS_OK || rc == EFS_ERR_NOT_FOUND ? rc : EFS_ERR_BUSY;
 }
 
-int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi, int created)
+uint64_t efs_delegation_surrenders(efs_ino_t ino)
+{
+    pthread_mutex_lock(&mu);
+    uint64_t n = surrenders[ino % DELEG_BUCKETS];
+    pthread_mutex_unlock(&mu);
+    return n;
+}
+
+int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi, int created, uint64_t seen)
 {
     struct efs_file_handle *h = efs_file_handle(fi);
     if (!h || !gen)
@@ -890,19 +905,30 @@ int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi
     f->handles++;
     pthread_mutex_unlock(&mu);
     int rc = EFS_ERR_IO;
+#if EFS_FAULTS
+    /* p4: keeps the create between its reply and this attach until a test lets it go. */
+    if (ok && created)
+        (void)efs_fault_delegation_hold("created-attach", ino);
+#endif
+    int drains = ok && created; /* the create's grant is taken with no drain of this file running */
+    if (drains) {
+        pthread_mutex_lock(&f->transition);
+        /* A recall may have taken the create's rights already (another mount stat()ed the name): then ask, as any
+         * open. A bucket neighbour's SURRENDER costs one rights query. */
+        created = seen == efs_delegation_surrenders(ino);
+        if (!created)
+            transition_release(f);
+    }
     if (ok && created) {
         /* D83: the open step's reply is the grant (revision 1). A worker tells the other group now; open() does not
          * wait for it, since nothing is published under the grant before file_grant has seen it done. */
-#if EFS_FAULTS
-        /* p4: keeps the create between its reply and this attach until a test lets it go. */
-        (void)efs_fault_delegation_hold("created-attach", ino);
-#endif
         pthread_mutex_lock(&mu);
         f->exclusive_revision = f->grant = 1;
         f->mirror_due = 1;
         f->references++;
         pthread_mutex_unlock(&mu);
         set_mode(f, 1, 0, 1);
+        transition_release(f);
         if (!schedule_callback(f))
             file_put(f);
         rc = EFS_OK;
