@@ -146,6 +146,7 @@ try:
     cell('unapplied-before-stop', all(a < b for a, b in behind.values()), str(behind))
     print('transport:', sorted(set(re.findall(r'(?:efsd|efs-fuse): transport .*', c.log(1) + m.text()))), flush=True)
     print('unlinked inode', uino, 'fragment files', fragments(uino), flush=True)
+    dead = m
     c.mounts.remove(m)
     m.p.kill()
     m.p.wait(60)
@@ -189,11 +190,13 @@ try:
     cell('writes-after-upgrade', (r.path / 'post').read_bytes() == new and (r.path / 'app').read_bytes() == before + b'after'
          and (r.path / 'd' / 'post2').stat().st_nlink == 2 and (r.path / 'se').stat().st_size == 50,
          'new 4 MiB file, append, hard link, shrink, read through member 2')
+    k.fence_exited_mount(c, dead)
     end, t0 = time.monotonic() + 240, time.monotonic()
     while fragments(uino) and time.monotonic() < end:
         time.sleep(5)
     print(f'unlinked inode fragment files {fragments(uino)} after {time.monotonic() - t0:.0f} s more', flush=True)
     cell('unlinked-name-absent', not (r.path / 'unlinked').exists())
+    cell('unlinked-space-freed-after-fence', not fragments(uino), f'fragment files of inode {uino}: {fragments(uino)}')
     r.close()
     m.close()
     m = k.Mount(c, 1, 's')
@@ -210,16 +213,20 @@ try:
     down()
 
     use('1.0.1')
-    for i in (1, 2, 3):
+    for i in (1, 2, 3):  # each on its own store, by endpoint: a joiner would only wait for a seed that left
+        c.start(i, quota='4G', init=False)
         c.expect_exit(i)
-        c.start(i, join=1 if i > 1 else None, quota='4G')
     time.sleep(30)
     for i in (1, 2, 3):
-        rc, status = k.mgmt(c.env, 'raft-status', c.ep(i))
         said = [x[:220] for x in c.last_run(i).splitlines()
                 if re.search(r'INCOMPATIBLE|refus|unsupported|not readable|EFSDUR|identity|raft-host: up', x)]
-        print(f'1.0.1 AFTERWARDS member {i}: alive={c.alive(i)} exit={c.procs[i].poll()} raft-status rc={rc} '
-              f'{status.strip()[-160:]!r} said={said[:4]}', flush=True)
+        print(f'1.0.1 AFTERWARDS member {i}: alive={c.alive(i)} exit={c.procs[i].poll()} said={said[:4]}', flush=True)
+    down()
+    use('1.0.2')
+    up()
+    k.assert_replicas_identical(c, nodes=[1, 2, 3], timeout=300)
+    check_files('after-101', want)
+    down()
     ok = not FAILED
 finally:
     if holder and holder.poll() is None:
