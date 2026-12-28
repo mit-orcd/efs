@@ -411,6 +411,11 @@ static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
     }
     /* Only a completed drain permits an ambiguous command reply to be
      * resolved from durable state. A failed flush returns to its caller. */
+#if EFS_FAULTS
+    /* p4: a drain that has stored everything and not yet given the rights back. */
+    if (action == EFS_DELEG_SURRENDER)
+        (void)efs_fault_delegation_hold("surrender", f->ino);
+#endif
     rc = recall_apply(f, id, action, p.revision, w);
     if (mark && rc == EFS_ERR_STALE) { /* refused: the state moved first, perhaps by a peer's recall */
         /* K488: or this SURRENDER applied and was asked again. A recall leaves the mount the owner until it
@@ -888,6 +893,10 @@ int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi
     if (ok && created) {
         /* D83: the open step's reply is the grant (revision 1). A worker tells the other group now; open() does not
          * wait for it, since nothing is published under the grant before file_grant has seen it done. */
+#if EFS_FAULTS
+        /* p4: keeps the create between its reply and this attach until a test lets it go. */
+        (void)efs_fault_delegation_hold("created-attach", ino);
+#endif
         pthread_mutex_lock(&mu);
         f->exclusive_revision = f->grant = 1;
         f->mirror_due = 1;
