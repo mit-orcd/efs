@@ -29,6 +29,26 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D235 (Dec 28, 2026): K614's repair goes into 1.0.3
+
+The user, typed in the tech lead's session: "Yes, put the K614 repair into 1.0.3."
+
+- [K614](k/K614.md) is 1.0.3 work. It still owes a red with the second signal first, then the repair.
+
+## D234 (Dec 28, 2026): Claude work unrelated to 1.0.2 is wound down
+
+The user, typed in the tech lead's session: "wind down all work unrelated to 1.0.2". Typed to fable, by its report: "wind
+down is only for claude work that's unrelated to 1.0.2", so Astra's and Grok's work goes on.
+
+Paused states. Nothing is dropped and no release of these pieces changes:
+
+- Landing 3b: `claude/landing-3b` `f77f63a34bff`. Its page at `c6a76c4c76` (on `claude/client-roundtrips`,
+  `k261-k331-land3b-speed-design-20261228.md`): static pass 152 of 152; `test` 940 and `test-slow` 21 without a failure
+  (2 NOTRUN in `test`); `test-long`, asan and tsan NOTRUN; no speed cell.
+- C3: `claude/c3-land-prep-2` `12c363aeb097`.
+- K424: `claude/k424-check` `5bca58344ec9`; the series was cut at round 3, no verdict (by the tech lead).
+- K585: a Claude branch; its state follows.
+
 ## D233 (Dec 28, 2026): the fourteen repairs go into 1.0.3, K506 into 1.1, and K527 leaves 1.0.2
 
 The user, typed in the tech lead's session: "1: yes, the 14 repairs go into 1.0.3. 2: K506 goes to 1.1. 3: yes, drop K527 from

@@ -112,6 +112,12 @@ Dec 28: `EFS_ERR_NOT_RESIDENT` (D184 step 2, Astra's branch) gets -40; -38 is `E
 Dec 28, MANIFEST reader bits: 16u is `EFS_KV_READER_LEVELS` (levels 2 and deeper; defined only in the commit that writes them)
 and 32u is kept for [K506](../k/K506.md).
 
+Release notes, owed (Dec 28, figures from the tech lead):
+
+- [K598](../k/K598.md): 7,692 instead of 8,171 PUTs of 64 KiB fit into the 512 MiB assembly budget.
+- [K595](../k/K595.md): with two or three TCP members full at the first look a write can take up to 300 ms at the send step;
+  1.0.1 takes about 100.
+
 ## The gate's source trees (fable, Dec 24)
 
 On Dec 24 the shared ORCD scratch refused new files (`EDQUOT`) while two gate trials of 1.0.1 ran; many unpacked source trees lay there.

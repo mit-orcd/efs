@@ -747,8 +747,9 @@ Historical October 22 legend (retained):
 | K621 | a proposal waits for the whole shared log tail to be durable, also records appended after its own for another group | performance, server Raft; read in source, no cost measured | OPEN | no | [K621](k/K621.md) |
 | K622 | a follower that imports a snapshot gets one chunk per round trip, and the last chunk again about every heartbeat while it imports | performance, server Raft; read in source, no cost measured | OPEN | no | [K622](k/K622.md) |
 | K623 | a pending read's index is moved forward by every later commit, so the read waits for writes that arrived after it | performance, server Raft; read in source, no cost measured | OPEN | no | [K623](k/K623.md) |
+| K624 | a pread() of 4 KiB at a random place fetches the whole 128 KiB chunk: about 31 bytes from the members for each byte returned | client read path, performance; counted on a mount, one run per build | OPEN | no | [K624](k/K624.md) |
 
-Current counts: 73 FIXED / 254 VERIFIED / 18 VERIFY / 20 CLOSED / 9 DECIDED / 249 OPEN (623 rows).
+Current counts: 73 FIXED / 254 VERIFIED / 18 VERIFY / 20 CLOSED / 9 DECIDED / 250 OPEN (624 rows).
 <!-- K-REGISTER:END -->
 
 
