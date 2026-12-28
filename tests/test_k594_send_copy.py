@@ -75,7 +75,7 @@ static uint8_t *slab;                     /* a registered source region, heap so
 static struct { uint64_t id; struct ibv_sge sge[2]; int n; } wr[64];
 static struct ibv_wc wc[64];
 static unsigned posted, done;             /* post -> NIC (release/acquire); NIC -> poll (release/acquire) */
-static int nic_go, qp_dead, nic_fails;
+static int nic_go, qp_dead, nic_fails, changed;
 static uint8_t wire[200000]; static size_t wire_n;
 static uint64_t referenced;               /* payload bytes a posted scatter entry reads straight from the source */
 
@@ -98,6 +98,7 @@ static void *nic(void *arg)
         if (!__atomic_load_n(&nic_go, __ATOMIC_RELAXED) || __atomic_load_n(&posted, __ATOMIC_ACQUIRE) == done) {
             usleep(50); continue; }
         unsigned k = done;
+        (void)__atomic_load_n(&changed, __ATOMIC_ACQUIRE); /* orders the "changed" arm's deliberate write */
         int dead = nic_fails || __atomic_load_n(&qp_dead, __ATOMIC_ACQUIRE); /* a dead QP reads nothing */
         for (int i = 0; !dead && i < wr[k].n; i++) {
             memcpy(wire + wire_n, (void *)(uintptr_t)wr[k].sge[i].addr, wr[k].sge[i].length);
@@ -225,6 +226,7 @@ int main(int argc, char **argv)
         efs_sum(orig, SRC_BYTES, ticket.checksums[0]);
         assert(!put_send(slab) && referenced == SRC_BYTES);
         memset(slab, 0xee, SRC_BYTES);
+        __atomic_store_n(&changed, 1, __ATOMIC_RELEASE);
         nic_drain();
         assert(member_check(orig, ticket, 0) == EFS_OK);
         assert(member_check(wire + wire_n - SRC_BYTES, ticket, 0) == EFS_ERR_PROTO);
