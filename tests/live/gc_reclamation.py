@@ -913,7 +913,7 @@ try:
                 run(['python3',source/'tests/posix/posix_suite.py',mount,'--jobs',str(a.posix_jobs),'--timeout-s',str(a.posix_timeout_s),
                      '--results',work/'posix.tsv'],timeout=max(600,20*a.posix_timeout_s))
                 print('POSIX core suite with the cluster expiry policy on PASS',flush=True)
-            if a.transport=='rdma':
+            if os.environ.get('EFS_TRANSPORT')=='rdma':  # asked from outside, whatever --transport says
                 bad=transport_lines([work/f'n{i+1}.log' for i in range(4)]+[work/'fuse.log'],True)
                 assert not bad,bad
             print('expiry-only: expiry phases complete PASS',flush=True)

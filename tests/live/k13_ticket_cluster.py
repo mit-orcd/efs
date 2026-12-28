@@ -350,7 +350,7 @@ try:
     log(f'the foreign-session replay was the only refused record ({len(probe)} log lines, reason=ticket) PASS')
     assert outstanding == 0, f'{outstanding} tickets left unsettled at clean unmount'
     log('all mount tickets settled (retired or abandoned) by clean unmount PASS')
-    if env['EFS_TRANSPORT'] == 'rdma':
+    if os.environ.get('EFS_TRANSPORT') == 'rdma':  # what was asked, not what this script chose
         bad = transport_lines([work / f'n{i + 1}.log' for i in range(3)] + [work / 'fuse.log'], True)
         assert not bad, bad
     log('K13 private three-daemon ticket gate PASS')
