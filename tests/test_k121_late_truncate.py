@@ -39,7 +39,8 @@ import k33_daemons as k  # noqa: E402
 root = Path(__file__).resolve().parents[1]
 HOLD_NODE, STOP_NODE, MOUNT_NODE = 3, 2, 1
 MODE = sys.argv[1] if len(sys.argv) > 1 else 'slow'
-assert MODE in ('slow', 'stopped', 'fenced', 'session', 'overwrite', 'unflushed'), MODE
+assert MODE in ('slow', 'stopped', 'fenced', 'session', 'overwrite', 'unflushed',
+                'overwrite-receipt', 'overwrite-receipt-miss'), MODE
 FENCED = MODE in ('fenced', 'session')
 
 
@@ -71,6 +72,10 @@ def main():
     env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
     env['EFS_TRANSPORT'] = 'tcp'
     env['EFS_RAFT_DBG'] = '1'   # the apply lines `applied truncate-lazy`
+    if MODE.startswith('overwrite-receipt'):
+        env['EFS_FAULT_TRUNC_KEEP_CALLER'] = '1'   # the held copy goes on past its gone caller, to the receipt
+    if MODE == 'overwrite-receipt-miss':
+        env['EFS_FAULT_TRUNC_RECEIPT_MISS'] = '1'  # deliberate break: the probe finds no receipt
     c = k.Cluster(work, 'c', (1, 2, 3), env)
     res = None
     try:
@@ -139,7 +144,7 @@ def main():
             m = k.Mount(c, MOUNT_NODE, 'mnt1b')   # the first mount's session is gone; a new one reads the file
             f = m.path / 'd' / 'f'
         ufd = None
-        if MODE == 'overwrite':
+        if MODE.startswith('overwrite'):
             o0, n0 = (10000, 20000) if order == 'a' else (60000, 100000)
             with open(f, 'r+b') as h:
                 h.seek(o0)
@@ -200,6 +205,22 @@ def main():
             # index alone is not a proposal of the held copy: D needs the index moved AND no handler refusal.
             proposed = len(set(commits)) != 1 and not refused
             res = ('B' if not proposed else 'E') if got == want else 'D'
+        elif MODE.startswith('overwrite-receipt'):
+            # R: the late copy was answered from the receipt of its committed identity (the replay line on a member),
+            # nothing cut, the bytes the caller wrote after the call are unchanged. miss: no receipt, so the state
+            # check must refuse it (B); a cut is D.
+            lines = ''.join(c.last_run(i) for i in (1, 2, 3))
+            replay = 'truncate replayed from receipt' in lines
+            moved = re.search(r'truncate refused: state moved', lines)
+            if got != want:
+                res = 'D'
+            elif MODE == 'overwrite-receipt' and replay and not moved:
+                res = 'R'
+            elif MODE == 'overwrite-receipt-miss' and moved:
+                res = 'B'
+            else:
+                res = 'E'
+            print(f'receipt replay line seen: {bool(replay)}; state-moved refusal seen: {bool(moved)}', flush=True)
         else:
             # Outcomes: B the state check refused the late copy; A safe, the check was not reached (the copy was
             # dropped as abandoned, nothing proposed: NOTRUN for the mode, never a pass); D bytes cut; E intact but an
@@ -223,7 +244,7 @@ def main():
             else:
                 res = 'D'
         print(f'step 6: after the late copy: size {sz} (was {len(want)}), bytes equal: {got == want}', flush=True)
-        print(f'K121 late truncate: RESULT {res} ' + {'B': '(late copy refused by the state check)', 'A': '(safe: the late copy was dropped as abandoned, the state check was not reached: NOTRUN for this mode)', 'D': '(bytes CUT: acknowledged data lost)', 'E': '(data intact, but an entry was proposed for the held copy and no handler refusal was logged)', 'C': '(late copy APPLIED after its error: it cut bytes 50000-200000; the unflushed write survived)'}.get(res, '(unclassified)'), flush=True)
+        print(f'K121 late truncate: RESULT {res} ' + {'R': '(answered from the receipt of the committed identity: nothing cut, the caller bytes stand)', 'B': '(late copy refused by the state check)', 'A': '(safe: the late copy was dropped as abandoned, the state check was not reached: NOTRUN for this mode)', 'D': '(bytes CUT: acknowledged data lost)', 'E': '(data intact, but an entry was proposed for the held copy and no handler refusal was logged)', 'C': '(late copy APPLIED after its error: it cut bytes 50000-200000; the unflushed write survived)'}.get(res, '(unclassified)'), flush=True)
     finally:
         for p in c.procs.values():
             if p.poll() is None:
@@ -238,7 +259,7 @@ def main():
             subprocess.run(['rm', '-rf', str(work)])
         else:
             print(f'kept {work}', flush=True)
-    return {'B': 0, 'A': 77}.get(res, 1)   # A is NOTRUN (exit 77), never a pass
+    return {'B': 0, 'R': 0, 'A': 77}.get(res, 1)   # A is NOTRUN (exit 77), never a pass
 
 
 if __name__ == '__main__':
