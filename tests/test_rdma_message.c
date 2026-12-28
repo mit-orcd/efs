@@ -256,8 +256,19 @@ static void puts_aligned(void)
         assert(v && v->len==total && !memcmp(v->frame,body,total));
         if(!other) assert((uintptr_t)(v->frame+data)%4096==0);
         else assert((uintptr_t)v->frame%16==0);
-        assert(b.used==total+(other?0:4095) && r.used==b.used);
+        assert(b.used==total+(other?0:EFS_RMSG_PUT_SLACK) && r.used==b.used);
         efs_rmsg_rx_release(&r);assert(!b.used && !r.used);
+        /* taken by the caller: the payload, in a pointer free() accepts */
+        assert(!efs_rmsg_rx_init(&r,&b,1u<<20,86016,1u<<20,2));
+        r.alloc=tracked_alloc;r.dealloc=tracked_free;
+        for(unsigned off=0;off<total;) {
+            unsigned n=total-off;if(n>30000)n=30000;
+            assert(efs_rmsg_rx_feed(&r,wirep,segment(wirep,1,total,off,n,body))==(off+n==total));
+            off+=n;
+        }
+        unsigned char *t=efs_rmsg_rx_take(&r);
+        assert(t && !memcmp(t,body+5,total-5) && !b.used && !r.used && !efs_rmsg_rx_peek(&r));
+        tracked_free(t);efs_rmsg_rx_destroy(&r);
         /* a partial message, then destroy; and then a poisoned stream */
         for(unsigned poison=0;poison<2;poison++) {
             assert(!efs_rmsg_rx_init(&r,&b,1u<<20,86016,1u<<20,2));
