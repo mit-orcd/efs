@@ -825,6 +825,10 @@ struct efs_raft_peer_status {
     uint64_t image;     /* K475: 1 needs an image, 2 receiving one, 3 importing it, 0 none of these */
 };
 
+/* The way back from a failed KV store, in the halt line: the first while the store is not marked bad. */
+#define EFS_HALT_STORE_WHY "KV store stopped taking writes (WAL, flush or merge): check the data drive and its free space, then restart efsd on this node"
+#define EFS_HALT_REBUILD_WHY "KV store failed (WAL, flush or merge): stop this member and rebuild from a sound member: efsd --rebuild-kv STORAGE"
+
 struct efs_raft_group_status {
     uint8_t group;
     uint8_t role;    /* EFS_RAFT_FOLLOWER/CANDIDATE/LEADER */

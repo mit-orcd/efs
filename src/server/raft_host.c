@@ -4220,6 +4220,8 @@ static void host_set_halt(struct host_group *g, int why);
 
 /* W127/B4: stop serving the group. No campaign, step down, refuse its
  * proposals and reads; keep the diagnostic. KV cursor and applied stay put. */
+static const char *host_store_why(const struct efs_raft_host *h);
+
 static void host_mark_incompatible(struct host_group *g, uint64_t index, uint64_t term,
                                    const uint8_t *cmd, uint32_t clen)
 {
@@ -4239,8 +4241,8 @@ static void host_mark_incompatible(struct host_group *g, uint64_t index, uint64_
                 g->group, (unsigned long long)index, (unsigned long long)term,
                 (unsigned)g->incompat_tag, (unsigned)g->incompat_sub);
     } else if (g->halt_txn == EFS_ERR_IO) {
-        efs_telemetry_log(0, "raft-host: group=%u INCOMPATIBLE at applied=%llu term=%llu: this member's KV store failed (WAL, flush or merge); "
-                "apply halted, group not served\n", g->group, (unsigned long long)index, (unsigned long long)term);
+        efs_telemetry_log(0, "raft-host: group=%u INCOMPATIBLE at applied=%llu term=%llu: apply halted, group not served. "
+                "%s\n", g->group, (unsigned long long)index, (unsigned long long)term, host_store_why(g->host));
     } else if (!cmd) {
         efs_telemetry_log(0,
                 "raft-host: group=%u INCOMPATIBLE stored row shard=%u kind=%u key_len=%u at applied=%llu term=%llu: "
@@ -6843,6 +6845,26 @@ static void read_prof_tick(void)
             (unsigned long long)__atomic_load_n(&phase[i]->max,__ATOMIC_RELAXED));
     }
     efs_telemetry_log(0, "%s\n", line);
+}
+
+/* What raft-status says of a failed store: 4, its writes stopped and it is not marked bad (a restart ends it), else 3. */
+static uint8_t host_store_halt(const struct efs_raft_host *h)
+{
+    /* 4 only when the engine itself stopped taking writes: a failed apply on a working engine is broken rows */
+    uint64_t act[8];
+    int covered, stopped = efs_kv_lsm_transaction_activity(h->kv, act) == EFS_ERR_IO ||
+                           efs_kv_lsm_sync_covered(h->kv, 0, &covered) == EFS_ERR_IO;
+    /* read after the stopped probes: a drive error landing between them must not leave a "restart" */
+    int bad = efs_kv_lsm_store_bad(h->kv);
+    for (unsigned o = 0; o < HOST_NGROUPS; o++)
+        bad |= h->g[o].halt_txn == EFS_ERR_STORE; /* K507: an unreadable block in either group */
+    return !bad && stopped ? 4 : 3;
+}
+
+/* The same choice in words, for the halt line. */
+static const char *host_store_why(const struct efs_raft_host *h)
+{
+    return host_store_halt(h) == 4 ? EFS_HALT_STORE_WHY : EFS_HALT_REBUILD_WHY;
 }
 
 /* K545: the groups share one KV store, so one failed apply or damaged row makes every read and verdict here suspect. */
@@ -19772,15 +19794,7 @@ void server_raft_host_status(struct efs_msg_raft_status_reply *out)
             gs->halted = h->g[i].halt_txn == EFS_ERR_STORE ? 1 : 2;
         if (h->g[i].hosted && gs->halted != 1 && host_store_failed(h))
             { /* every group of the member, for as long as it lasts */
-            /* 4 only when the engine itself stopped taking writes: a failed apply on a working engine is broken rows */
-            uint64_t act[8];
-            int covered, stopped = efs_kv_lsm_transaction_activity(h->kv, act) == EFS_ERR_IO ||
-                                   efs_kv_lsm_sync_covered(h->kv, 0, &covered) == EFS_ERR_IO;
-            /* read after the stopped probes: a drive error landing between them must not leave a "restart" */
-            int bad = efs_kv_lsm_store_bad(h->kv);
-            for (unsigned o = 0; o < HOST_NGROUPS; o++)
-                bad |= h->g[o].halt_txn == EFS_ERR_STORE; /* K507: an unreadable block in either group */
-            gs->halted = !bad && stopped ? 4 : 3;
+            gs->halted = host_store_halt(h);
         }
         gs->leader = -1;
         gs->joint = 0;
