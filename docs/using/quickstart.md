@@ -27,11 +27,11 @@ automatic quotas overlap; this is not a production capacity layout.
 Run from the built checkout, in the same shell throughout:
 
 ```bash
-export EFS_TRANSPORT=tcp
-EFS_DEMO_ROOT=$(mktemp -d "${EFS_DEMO_DIR:-$HOME}/efs-demo.XXXXXX")
-./scripts/server.sh init 127.0.0.1:17432 "$EFS_DEMO_ROOT/s1"
-./scripts/server.sh 127.0.0.1:17432 "$EFS_DEMO_ROOT/s1"
-./scripts/server.sh 127.0.0.1:17433 "$EFS_DEMO_ROOT/s2" 127.0.0.1:17432
+export EFS_TRANSPORT=tcp &&
+EFS_DEMO_ROOT=$(mktemp -d "${EFS_DEMO_DIR:-$HOME}/efs-demo.XXXXXX") &&
+./scripts/server.sh init 127.0.0.1:17432 "$EFS_DEMO_ROOT/s1" &&
+./scripts/server.sh 127.0.0.1:17432 "$EFS_DEMO_ROOT/s1" &&
+./scripts/server.sh 127.0.0.1:17433 "$EFS_DEMO_ROOT/s2" 127.0.0.1:17432 &&
 ./scripts/server.sh 127.0.0.1:17434 "$EFS_DEMO_ROOT/s3" 127.0.0.1:17432
 ```
 
@@ -52,13 +52,18 @@ If they do not appear, check the server logs before continuing.
 ## 2. Mount and write a file
 
 ```bash
-mkdir -p "$EFS_DEMO_ROOT/mnt"
-./scripts/client.sh 127.0.0.1:17432 "$EFS_DEMO_ROOT/mnt"
-echo hello > "$EFS_DEMO_ROOT/mnt/world.txt"
-cat "$EFS_DEMO_ROOT/mnt/world.txt"
+mnt="${EFS_DEMO_ROOT:?complete step 1 first}/mnt" &&
+mkdir -p "$mnt" &&
+./scripts/client.sh 127.0.0.1:17432 "$mnt" &&
+mountpoint -q "$mnt" &&
+echo hello > "$mnt/world.txt" &&
+cat "$mnt/world.txt"
 ```
 
-The last command prints `hello`. The client needs only one server address;
+The last command prints `hello`. Keep the `&&`: without it a failed mount
+leaves `echo` writing into the empty local directory, and `cat` still prints
+`hello`. `mountpoint -q` is the check `client.sh` itself makes after a mount.
+The client needs only one server address;
 it discovers the other members. Each directory also has the hidden `.efs`
 command directory. Try `"$EFS_DEMO_ROOT/mnt/.efs/help"` to see its commands.
 
@@ -69,10 +74,10 @@ error; if client stop fails, keep the servers available and resolve it before
 continuing:
 
 ```bash
-./scripts/client.sh stop "$EFS_DEMO_ROOT/mnt" &&
-./scripts/server.sh stop 127.0.0.1:17432 &&
-./scripts/server.sh stop 127.0.0.1:17433 &&
-./scripts/server.sh stop 127.0.0.1:17434
+./scripts/client.sh stop "${EFS_DEMO_ROOT:?}/mnt" &&
+./scripts/server.sh stop "$EFS_DEMO_ROOT/s1" &&
+./scripts/server.sh stop "$EFS_DEMO_ROOT/s2" &&
+./scripts/server.sh stop "$EFS_DEMO_ROOT/s3"
 ```
 
 The data stays in `$EFS_DEMO_ROOT`. Restart a server on the same endpoint

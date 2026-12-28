@@ -6,14 +6,20 @@ Local `--bench data`, `--bench meta`, `--bench io`, `--bench io-blake3`,
 
 ## Published cluster data
 
+**Limit in 1.0.1 (K578):** `efs-bench` does not wait for buffer room as a mount
+does. A write that reaches about 256 MiB of unsaved data fails with an I/O error
+on a healthy cluster (`--size 1G --workers 8` did, at about 264 MB, and one run of
+the release build with `--size 256M` did, at 248 MiB). Keep `--size` well below
+256M, as here; see the [measurements](../status/2026-12/k578-efs-bench-limit-20261226.md).
+
 ```sh
-efs-bench NODE:PORT --size 1G --io-size 4M --workers 8 --id 170
-efs-bench NODE:PORT --read --size 1G --io-size 4M --workers 8 --id 170
+efs-bench NODE:PORT --size 128M --io-size 4M --workers 1 --id 170
+efs-bench NODE:PORT --read --size 128M --io-size 4M --workers 1 --id 170
 ```
 
 One seed discovers the committed membership. Both commands initialize a normal
 client session and use the normal ticketed client API. A write creates
-`/bench-data-170-w0/payload` through `/bench-data-170-w7/payload`, writes sequentially and checks
+`/bench-data-170-w0/payload` (one such directory per worker), writes sequentially and checks
 synchronous per-file REPORT, final flush/REPORT and session shutdown. An existing
 fixture is an error; choose a fresh ID rather than overwriting it. Without `--id`,
 a write uses its PID. Data is deliberately retained for independent readback;
