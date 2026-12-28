@@ -24,7 +24,15 @@ static int allocation_after=-1;
 static void efs_buf_fault_alloc_after(int count){allocation_after=count;}
 static int refuse_allocation(void){if(allocation_after<0)return 0;if(!allocation_after)return 1;allocation_after--;return 0;}
 static void *test_calloc(size_t n,size_t size){return refuse_allocation()?NULL:calloc(n,size);}
-static void *test_body(uint32_t n){return refuse_allocation()?NULL:efs_buf_alloc(n);}
+static uint8_t *bodies[64];static unsigned nbodies;static uint64_t cleared;
+static void *test_body(uint32_t n){
+ if(refuse_allocation())return NULL;
+ uint8_t *b=efs_buf_alloc(n);if(b){memset(b,0xA5,n);bodies[nbodies++%64]=b;}return b;
+}
+static void *counted_memset(void *d,int v,size_t n){
+ for(unsigned i=0;i<64;i++)if(bodies[i]&&(uint8_t*)d>=bodies[i]&&(uint8_t*)d<bodies[i]+EFS_CHUNK_SIZE){cleared+=n;break;}
+ return memset(d,v,n);
+}
 static void *test_meta(size_t n){return refuse_allocation()?NULL:efs_buf_metadata_alloc(n);}
 #define calloc test_calloc
 #define efs_buf_alloc test_body
@@ -63,7 +71,7 @@ static uint64_t export_chunk_gen_of(efs_ino_t ino,uint32_t ci){(void)ino;(void)c
 """
 c += '\n'+fn(w,'efs_dcache_drop_if_clean')+'\n'+fn(w,'dcache_unpublished')+'\n'+fn(w,'dcache_image_current')+'\n'+fn(w,'efs_dcache_overlay')
 a=w.index('/* Append admission has no fallible');b=w.index('/* The host committed OUR object',a)
-c+='\n'+w[a:b]
+c+='\n#undef memset\n#define memset counted_memset\n'+w[a:b]+'\n#undef memset\n'
 c += r'''
 #define efs_export_set_size_norollup efs_export_set_size
 void efs_client_mark_ino_dirty(efs_ino_t ino){assert(ino==1);}
@@ -181,6 +189,54 @@ static void stage_queues_in_order(void){
  assert(norder==2&&order[0]==2&&order[1]==3&&!pub_queue);
  efs_client_append_stage_free(p);
 }
+/* K603: one append at `at` of `len` bytes into stale pool bodies: every byte of every body it wrote is the
+ * append's own or zero. Returns the body bytes cleared. */
+static uint8_t big[1<<20];
+static uint64_t append_at(uint64_t at,size_t len,int failed_first){
+ struct efs_append_stage *p=NULL;
+ clean();owner_end=at;memset(bodies,0,sizeof(bodies));
+ if(failed_first){
+  assert(!efs_client_append_stage_alloc(1,len,&p));assert(!efs_client_append_stage_enter(p));
+  efs_client_append_stage_free(p);
+ }
+ cleared=0;
+ assert(!efs_client_append_stage_alloc(1,len,&p));assert(!efs_client_append_stage_enter(p));
+ efs_client_append_stage_commit(p,at,big);efs_client_append_stage_free(p);
+ uint64_t did=cleared;
+ for(uint32_t ci=at/EFS_CHUNK_SIZE;ci<=(at+len-1)/EFS_CHUNK_SIZE;ci++){
+  struct dcache_ent *e=entry(ci);assert(e&&e->data&&!e->have_base);
+  uint64_t base=(uint64_t)ci*EFS_CHUNK_SIZE;
+  static uint8_t seen[EFS_CHUNK_SIZE];memset(seen,'P',sizeof(seen));efs_dcache_overlay(1,ci,seen,sizeof(seen));
+  for(uint32_t j=0;j<EFS_CHUNK_SIZE;j++){
+   int mine=base+j>=at&&base+j<at+len;
+   assert(e->data[j]==(mine?big[base+j-at]:0));
+   assert(seen[j]==(mine?big[base+j-at]:'P'));
+  }
+ }
+ return did;
+}
+static void appends_clear_only_the_rest(void){
+ const uint64_t cs=EFS_CHUNK_SIZE;
+ for(size_t i=0;i<sizeof(big);i++)big[i]=(uint8_t)(i%251+1);
+ uint64_t start=append_at(0,4096,0),middle=append_at(100,4096,0),end=append_at(cs-4096,4096,0),
+  across=append_at(cs-4,4096,0),grown=append_at(5*cs+7,4096,0),again=append_at(100,4096,1),
+  mib=append_at(0,sizeof(big),0),mib_off=append_at(100,sizeof(big),0);
+ /* The chunk has a body already (append_at left it): the staged one is not used. */
+ append_at(100,4096,0);
+ struct efs_append_stage *p=NULL;cleared=0;
+ assert(!efs_client_append_stage_alloc(1,8,&p));
+ struct unit_ino *u=p->unit;u->n=0;
+ assert(!efs_client_append_stage_enter(p));efs_client_append_stage_commit(p,4196,big);efs_client_append_stage_free(p);
+ uint64_t held=cleared;
+ printf("cleared per append: 4KiB start=%llu middle=%llu end=%llu across=%llu grown=%llu after-failed=%llu "
+  "held-body=%llu; 1MiB aligned=%llu unaligned=%llu\n",(unsigned long long)start,(unsigned long long)middle,
+  (unsigned long long)end,(unsigned long long)across,(unsigned long long)grown,(unsigned long long)again,
+  (unsigned long long)held,(unsigned long long)mib,(unsigned long long)mib_off);
+ fflush(stdout);
+ assert(start==cs-4096&&middle==cs-4096&&end==cs-4096&&across==2*cs-4096&&grown==cs-4096&&again==cs-4096);
+ assert(!held&&!mib&&mib_off==cs);
+ clean();
+}
 int main(void){
  pthread_mutex_init(&g_client.dirty_mu,NULL);
  pthread_mutex_init(&g_client.idx_mu,NULL);
@@ -243,6 +299,7 @@ int main(void){
  assert(!efs_client_append_stage_enter(p));
  efs_client_append_stage_free(p);clean();
  stage_queues_in_order();clean();
+ appends_clear_only_the_rest();
  /* K272: bytes a pwrite() added past the end are unknown to the member until a REPORT applies them, so no
   * reservation is sent before: it would be granted at the old end. Appends alone never ask for that. */
  efs_buf_fault_alloc_after(-1);assert(efs_fuse_write_admitted_run_inner(NULL,data,8,0,&fi)==8&&reflected==108);
