@@ -1993,6 +1993,13 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D222 (Dec 27, 2026): the K584 repair joins 1.0.1; K583 and K585 are known limits; the whole final run starts over
+
+The user, asked whether the 1.0.1 tag waits for the K584 repair: "Yes, repair first". On the finished repair: "Yes, merge
+e94194048dd9 into local devel for 1.0.1 and start the whole final run. K543 entry: yes." Before that they were shown the
+release-notes entries of K584 (fixed), K583 and K585 (known limits, no repair in 1.0.1). Which release repairs K583 and
+K585 is open. The run at `f5568dc35f30` is withdrawn; the K543 repair is named in the notes' fixed list.
+
 ### D221 (Dec 26, 2026): the K580 repair joins 1.0.1; the whole final run starts over
 
 The user: "yes, add f5568dc35f30 to local devel for 1.0.1 and start the whole final run over." K580: a server that is refused memory at one

@@ -1,6 +1,6 @@
 # The final 1.0.1 gate run (Dec 25, 2026)
 
-**Verdict: @@VERDICT@@ at `f5568dc35f30`, the [third head](#h3-the-release-head-f5568dc35f304c6ac9d0cce43da371ea7a0c8655), which 1.0.1 is tagged from.**
+**Verdict: @@VERDICT@@ at `e94194048dd9`, the [fourth head](#h4-the-release-head-e94194048dd9b801da88041f593f4d60bb63ca5a), which 1.0.1 is tagged from.**
 Everything below that section's link is history of earlier heads.
 
 **The second head:** Every part of the plan passed at `83754554ee21` (10b and 10c are out by D210). Part 1 ran
@@ -293,12 +293,18 @@ run and the mount directory different names, which `run_fault_gate.py` refuses. 
 `99b14b1145ca` (blob `1f7ce974f0`). The run was not continued: the K580 repair joined 1.0.1 ([D221](../decisions.md)).
 **Nothing of it counts for the release.**
 
-## H3: the release head, `f5568dc35f304c6ac9d0cce43da371ea7a0c8655`
+## H3: `f5568dc35f304c6ac9d0cce43da371ea7a0c8655`, withdrawn (Dec 27, history)
 
-`24adeffd6e5c` with the K580 repair: one source line, its test and the test's build and budget lines. The whole run, no part carried over. Before it, 278 old source and build
-folders were deleted from the scratch (278 of 278, the user's yes) and a create-and-remove probe was ok from all ten hosts at 22:57 on Dec 26.
-Part 1b runs with the script of `99b14b1145ca`, for the reason above. Placement as at `24adeffd6e5c`: parts 2 and 3 on fcstor004, 7d
-and 10a on fcstor003 (at H2 all four ran on fcstor005).
+`24adeffd6e5c` with the K580 repair. Before its run, 278 old source and build folders were deleted from the scratch (the
+user's yes) and a create-and-remove probe was ok from all ten hosts at 22:57 on Dec 26. The run was withdrawn: the K584
+repair joined 1.0.1 ([D222](../decisions.md)). **Nothing of it counts for the release.**
+
+## H4: the release head, `e94194048dd9b801da88041f593f4d60bb63ca5a`
+
+`f5568dc35f30` with the K584 repair (`kv_wal.c`, `raft_log.c`), its tests and two pages; what ran before the merge is on the
+[K584 page](k584-raft-log-20261227.md). Static checks at this head: 152 of 152, `docs-check` rc 0 (fcstor007, Dec 27, 21:51).
+The whole run, no part carried over, ordered at 21:48 on Dec 27 after the user's yes. Part 1b runs with the script of
+`99b14b1145ca`, for the reason above.
 
 | Part | Host | Start | End | Run id | Result | Note |
 |---|---|---|---|---|---|---|

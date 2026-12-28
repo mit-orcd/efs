@@ -1,8 +1,8 @@
 # EFS alpha 1.0.1: release notes
 
 **Alpha 1.0.1, tag `v1.0.1-alpha`.** Use disposable data on a trusted network, as with
-[alpha 1.0](alpha-1.0.md). The release tests ran on commit `f5568dc35f30`; the tagged commit differs from it in documents
-only (`git diff --name-only f5568dc35f30 v1.0.1-alpha` lists files under `docs/`). A build from the tag reports the tagged
+[alpha 1.0](alpha-1.0.md). The release tests ran on commit `e94194048dd9`; the tagged commit differs from it in documents
+only (`git diff --name-only e94194048dd9 v1.0.1-alpha` lists files under `docs/`). A build from the tag reports the tagged
 commit. Printed lines quoted below come from development builds before the final one
 ([page](../status/2026-12/compat-1.0-to-1.0.1-20261223.md)).
 
@@ -384,7 +384,7 @@ returns `EIO` instead of `EFBIG`), and the second part of [K520](../status/k/K52
 
 ## What was tested
 
-The release gate ran on commit `f5568dc35f30` on @@DATE@@, and every part passed
+The release gate ran on commit `e94194048dd9` on @@DATE@@, and every part passed
 ([results, run by run](../status/2026-12/gate101-final-run-20261225.md)):
 
 - the unit and mounted tests on two hosts, the fault tests, and the sanitizer runs;
