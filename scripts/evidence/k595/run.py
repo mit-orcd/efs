@@ -61,7 +61,7 @@ def small(mount):
 
 
 def report(m, load):
-    print(f'REC {load}: mount says:', [x[25:120] for x in m.text().splitlines() if 'rdma' in x.lower()][:2])
+    print(f'REC {load}: mount says:', [x for x in m.text().splitlines() if ': transport ' in x][:1])
     lines = [x for x in m.text().splitlines() if 'K595' in x]
     waits = [x for x in lines if 'K595 wait' in x]
     print(f'REC {load}: {lines[-1][lines[-1].index("K595"):] if lines else "no K595 lines"}; wait lines={len(waits)}')
