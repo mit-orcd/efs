@@ -318,7 +318,7 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
   seen once, on a test build with a further change, not on 1.0.1 itself; 1.0 has the same code). *When:* a server is stopped for a restart while another one is at its connection limit. *You
   see:* one `fsync()` can return `EIO` after 0.1 s instead of waiting. *Do:* write the data again and call `fsync()` (not tested).
 - **`EIO` for one of several writers of the same place** ([K386](../status/k/K386.md); L102 of [alpha 1.0](alpha-1.0.md) says that no
-  call fails; on 1.0.1 one did, and 1.0 has the same 30 s end by its code). *When:* programs on two mounts write the same part of a file again
+  call fails; on 1.0.1 one did, and by reading, 1.0's code can end such a wait with `EIO` too). *When:* programs on two mounts write the same part of a file again
   and again, each write followed by `fsync()`. *You see:* one of them waits much longer than the others, and after 30 s without getting its turn its
   `write()` returns `EIO`. Seen once in three runs of one release test at this version, with two writers on each of two mounts for 60 s (the
   failed run was over RDMA); no other call failed, and that write's bytes were not saved. *Do:* write again (not tested). Let only one mount at a
