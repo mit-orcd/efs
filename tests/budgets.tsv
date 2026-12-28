@@ -677,6 +677,7 @@ python3 tests/test_connect_deadline.py	30	1	fast suite, 30 s ceiling	test	common
 python3 tests/test_resolver_deadline.py	30	1	fast suite, 30 s ceiling	test	common/network,client/node_cache	Actual resolver ownership under hung NSS, bounded admission and late completion
 python3 tests/test_rdma_reply_budget.py	30	1	fast suite, 30 s ceiling	test	common/protocol,common/rdma,wire	Production RDMA reply wrapper respects TCP-shared budget and pool ownership
 python3 tests/test_rdma_progress_ready.py	30	1	fast suite, 30 s ceiling	test	common/rdma	Progress that satisfies a wait must not poll again
+python3 tests/test_k588_pend_wakeup.py	30	1	fast suite, 30 s ceiling	test	common/rdma	K588 pend_push keeps the idle waiter's wakeup
 python3 tests/test_rdma_arena.py	30	1	fast suite, 30 s ceiling	test	common/rdma	Registered transport buffers must release mappings on connection teardown
 python3 tests/test_rdma_gid.py	30	1	fast suite, 30 s ceiling	test	common/rdma	Default RoCE address selection avoids the observed RXE link-local trap
 python3 tests/test_rdma_setup_reentry.py	30	1	fast suite, 30 s ceiling	test	server/handler	Compile the production setup dispatch: no raw TCP after an upgrade

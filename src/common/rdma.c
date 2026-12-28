@@ -824,18 +824,17 @@ static void pend_push(struct efs_rdma_conn *rc, int buf, uint32_t len)
         rc->pr_len[head] = len;
         __atomic_store_n(&rc->pr_head, next, __ATOMIC_RELEASE);
     }
-    int empty_before = (head == __atomic_load_n(&rc->pr_tail,
-                                                __ATOMIC_ACQUIRE));
     /* W47: write the eventfd only when a waiter is (about to be) blocked
      * in poll() on it. The ring is the source of truth; the fd is a wake.
-     * Dekker pairing with efd_arm(): the head store above and this
-     * efd_armed load are both seq_cst, as are the waiter's armed store
-     * and its ring re-check, so at least one side sees the other — the
-     * waiter self-signals if it finds the ring non-empty after arming. A
-     * still-checking waiter (message progress) is unarmed and costs the
-     * poller nothing. An error
+     * Dekker pairing with efd_arm(): the fence keeps the head store above
+     * before BOTH loads below (K588: x86 may run a later load first), as
+     * efd_arm() keeps its pr_tail and armed stores before its head load,
+     * so at least one side sees the other. A still-checking waiter (message
+     * progress) is unarmed and costs the poller nothing. An error
      * (buf < 0) always writes: the broken flag has no ring entry. */
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    int empty_before = (head == __atomic_load_n(&rc->pr_tail,
+                                                __ATOMIC_ACQUIRE));
     if ((empty_before && __atomic_load_n(&rc->efd_armed, __ATOMIC_SEQ_CST)) ||
         buf < 0) {
         uint64_t one = 1;

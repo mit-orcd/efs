@@ -406,6 +406,7 @@ test-report-pressure:
 	python3 tests/test_resolver_deadline.py
 	python3 tests/test_rdma_reply_budget.py
 	python3 tests/test_rdma_progress_ready.py
+	python3 tests/test_k588_pend_wakeup.py
 	python3 tests/test_rdma_arena.py
 	python3 tests/test_rdma_gid.py
 	python3 tests/test_rdma_setup_reentry.py
