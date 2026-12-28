@@ -7,9 +7,12 @@ current epoch and judges and packs again itself when the stamp refuses it. Lines
 **Read the amendment first.** Verdict: **point 1 does not hold as ruled**: the apply reads the epoch in one compare, and a set needs a rule of its own.
 **Point 2 holds by source for pinned lanes**; the units cover part of the table (gaps listed under it).
 
-## Amendment: replayed truncate, newer-epoch images, the invariant (`e4e7440946`)
+## Amendment: replayed truncate, newer-epoch images, the invariant (`5280541f88`)
 
 Where this differs from the sections below, this holds. **No product code; a fresh go is needed.**
+
+Base for the code and the units: `claude/102-decided` `72a451bd8f` (has `512c946f8be4`), merged into the unit branch.
+Source line numbers on this page are of `f6cfa91a19`.
 
 What is red. Replayed truncate: only the last case of `test_truncate_read_reuse.py`. Newer-epoch rule: **no red unit**;
 today's code refuses every such record, so its cases pass today and can only fail once a pack relabels. `stat()`:
@@ -27,9 +30,13 @@ other-group lanes unchanged; a write takes the size past T; B reads SHRINK; `efs
 A's receipt; B's stamped pins match; the entry replays OK and decides COMMIT: lane e+1, row e. Unit
 `design_replay_probe_early`. Rule: the precondition says through an out parameter whether it passed **by receipt** or by
 the tuple. By receipt (`rep.ino` 0 included): answer from the receipt (ino 0: STALE), nothing pinned or proposed. Unit
-`design_replay_ruled`; on the real handler, the last case of `tests/test_truncate_read_reuse.py` (red today; it takes the
-parameter's name to be `int *by_receipt`). `f6cfa91a19` has no early receipt read (K510's is only on
-`claude/102-decided`); the rule reads the receipt after `getattr_rev` either way.
+`design_replay_ruled`; on the real handler, the K121 case of `tests/test_truncate_read_reuse.py` (red today; it takes the
+parameter's name to be `int *by_receipt`).
+
+With K510's early receipt answer: the early read stays and answers a copy that finds the receipt at the start of an
+attempt; `by_receipt` covers a receipt that appears between that read and the precondition, and only decides the pins:
+the handler then pins and proposes nothing and takes **another attempt**, whose early read answers (session gate
+included). No second answering path.
 
 ### The invariant
 **After any RESOLVE no lane's fence is above its inode row's `content_epoch`** (a retired lane, `UINT64_MAX`, excepted;
@@ -55,34 +62,62 @@ transaction, ABORT unless already COMMIT. This rests on the one line: **pins go 
   capture, from the same member's store: by tuple means no receipt and an unmoved revision.
 - Reclaimed receipt (`design_reclaimed_receipt`): the precondition still says by receipt, the apply answers STALE; with
   nothing left of a receipt the old tuple is STALE. Never OK without effect.
-- Product diagnostic (code): at the host's repack, a lane that refuses while a fresh row shows no newer epoch prints one
-  rate-limited line with inode, lane and both epochs.
+- Product diagnostic (code): at the host's repack, a lane that refuses while a row read **after a ReadIndex** of the
+  inode group shows no newer epoch prints one rate-limited line with inode, lane and both epochs. Without the ReadIndex a
+  member that only lags would raise a false alarm.
 
 ### Newer-epoch rule (full images)
 A relabelled image carries `expected_gen` of the host's reading, so without a rule it replaces write 2 (published after
 the shrink): the apply answers OK (`design_newer_image`, image arm). Rule: relabel only if neither the standing image nor
 any live span has a `content_epoch` newer than the record's captured one; else STALE to the client. Both are stored
 (`publish.c:543`-`:550`; the sweep keeps the image's, `tsweep.c:178`-`:181`): no new field. The spans must be read: a
-write 2 that is a span leaves the image at e. The span list stays the **writer's own** `delta_base_n`/`seq`, never the
-host's: with it a span write 2 is refused by the apply too.
+write 2 that is a span leaves the image at e. **Rule:** of a relabelled record only `expected_gen` comes from the host's reading; the span list stays
+the **writer's own** `delta_base_n`/`seq` (the existing substitution when no live span remains is unchanged): with it a
+span write 2 is refused by the apply too.
 
-### stat() and the revision
-A stamp can be above the row a member reads (its lane group applied RESOLVE, its inode group not yet the entry):
-`efs_meta_apply_getattr_rev` then drops the lane and answers a size that is neither old nor new (unit
-`stat_lagging_row`, red: 25296896 against 58982400). Rule: a lane stamp above the row's epoch means read again, bounded.
-No apply path calls it (grep of `meta_apply`: only `attr.c`). The same `==` is in `efs_meta_apply_size_floor` (reached
-from `host_pub_cut_from`, the member's publish path) and in `efs_meta_pack_candidate`: to be judged with the code.
-`utimens` and append capture answer BUSY on a lane ahead (`mtime.c:49`, `append.c:812`). Stat cache: by reading, a
-transient answer is kept only under the inode's old revision; a refusal is not cached; not tested. The revision now moves
-at RESOLVE, so a caller that looked between entry and RESOLVE gets STALE once: who looks again is **not checked**; it
-goes into the truncate counts.
+### A lane above the row: an existing defect, widened by the repair
+**Today's sweep already makes the state.** `efs_meta_apply_trunc_sweep` raises the lane to e+1 and zeroes `max_end` from
+a history carried in the command; nothing waits for the member's inode replica. A publication at the new epoch does the
+same. A call ReadIndexes the inode group, then the lanes' group (`host_read_inode_lanes_reuse`): if the shrink commits and
+the sweep applies between the two and the replica still lags at the second row read, the lane is dropped and the size is
+**smaller than both old and new**. It takes a call overlapping the `truncate()` or its sweep. POSIX: `stat()` sees old or
+new; `read()` is not short on bytes present under both. Unit `sweep_lagging_row` (real sweep apply), red: 25296896
+against 58982400. Own row (number from the lead). The repair adds every shrink's RESOLVE (`stat_lagging_row`, red).
+
+**Cure.** Every raise of a lane epoch (sweep, publication, RESOLVE) is proposed only after the inode entry committed. So
+on a lane above the row, one fresh ReadIndex of the inode group must show the row at least there: read again after it,
+once per epoch rise; if it still does not, refuse with a code the mount retries and print a line, never a size. It
+belongs **inside the shared stat read** (under every caller below), so a reply after a committed operation does not turn
+into an error. Not a bare re-read.
+
+| consumer | with the lane at e+1, row e | wrong result? |
+|---|---|---|
+| `stat()`; the size in LOOKUP, path lookup, hold, SETATTR/`truncate`, `utimens`, `link`, `rename`, `unlink` replies (all `efs_meta_apply_getattr*`) | lane dropped | **yes**: the mount caches it |
+| `read()` end of file, `lseek(SEEK_END)` | the mount's cached size from those replies | **yes** while cached (by reading; how long it is cached was not read) |
+| `O_APPEND` offset (`efs_meta_capture_append`) | BUSY | no (unit `sweep_lagging_row`: -13) |
+| second `truncate()`, EXTEND or SHRINK | may pick EXTEND from the small size; the entry carries `expect_epoch` e and the committed row is e+1: STALE | no (by reading) |
+| `fallocate()` | extends to an end the small size does not cover: the `truncate` is STALE as above; `KEEP_SIZE` with an end inside both sizes but past the small one answers EOPNOTSUPP | **yes**, the errno (by reading, `ll_fallocate_run`) |
+| `efs_meta_apply_size_floor` via `host_pub_cut_from` | a lower floor | no stored data cut: it only trims this REPORT's commands, more of them are sent again; nothing committed is removed (by reading) |
+| `efs_meta_pack_candidate` | cannot reach the state | no: it reads lane 0 only, on the row's shard, same log as the row; the packer takes files with no other lane |
+
+So the two others need no rule of their own. No apply path reads a computed size (grep of `meta_apply`). Stat cache: by
+reading, a transient answer is kept only under the inode's old revision, a refusal is not cached; not tested.
+
+**The moved revision** (RESOLVE now moves it at every shrink): the per-operation table (who looks again, bound, what a
+program sees) is the second reader's by source and is **not on this page yet**.
 
 ### One transaction id, another epoch
 Never. A set's id is its mint time plus a hash of session, publication id, inode and every packed record except the
 host-time bytes (`host_pub_unit_txn`); `content_epoch` and `expected_gen` are in the hashed bytes. So a relabelled set is
-a **new** transaction and the stage compare never sees two epochs under one id. Consequence, by reading: a resend across
-a shrink no longer aborts a dead coordinator's parked PREPAREs by repeating the id (K43); it is BUSY until recovery
-resolves them. PUT tickets still allow one publication.
+a **new** transaction and the stage compare never sees two epochs under one id. PUT tickets still allow one publication.
+
+**A dead coordinator's parked PREPAREs**, when the resend crosses a shrink, are no longer aborted by the repeated id
+(K43). The K148 early path does not apply (a publication id names no issuing node). The recovery thread does:
+`host_txn_recover_pass`, every 1 s on each group's leader, takes a shard whose PREPARE mark is 5 s old
+(`HOST_REC_AGE_NS`) and records whose id time is 5 s old, decides ABORT and resolves every part. So about **6 s**, plus an
+election if the leader changes; the resend is BUSY meanwhile and the client's budget is 30 s (`write.c:1581`). By source:
+no new EIO unless recovery itself fails for over 20 s. **Not measured**; the mounted cell with a coordinator killed after
+PREPARE, across a shrink, times `fsync()`.
 
 ### The member's pack (`tests/test_k121_repack.py`, Mac and fcstor004, real pack and apply)
 Red today: relabel of an uncut record; the relabelled image being conditional with another writer's span in place; repack
@@ -105,17 +140,18 @@ epoch keeps every byte past the cut masked. No row from it.
 - **h** Mounted: append with `fsync()` on an other-group lane beside shrinks, bytes and size on a second and a fresh mount,
   write 2's bytes read on the fresh mount, no EIO; `stat()` in a loop sees only old or new sizes. May be a storm arm.
 - **i** Storm cells: replays and re-uploaded bytes per shrink, base against repair, beside the refusal counts.
+- **Mutation (newer-epoch rule):** one build with the relabel and without the rule, where the pack unit **and** the mounted
+  cell (write 1, truncate, write 2, write 1's late record) are red, output kept on this page, then green with the rule; the
+  same for the set over both groups with one cut record.
 - **j** Head: the reds green by product code, not by design cells; pack units red first; raft and server sanitizer
   entries; K106/K109; K208's three tests; `tests_for` meta, raft, server by name; cells 1, 3, 4 at their red counts or
   more.
 - One transaction prepared by 1.0.1 and resolved after the upgrade keeps the old window.
 
-Units on fcstor004: `test_meta_apply` red are the four named below and `stat_lagging_row`. The invariant holds at the
-end of every shrink order cell, old and design (`order_unconditional_span` has no shrink and writes a later epoch by
-hand, so it is excepted). The two Python harnesses, run at `e831554f15` (unchanged since), show the reds above.
-
-**One question:** ruling (1) says the span list comes from the host's reading; this page and pack case 2 keep the writer's
-own `delta_base` (with the existing substitution when no live span remains). Is that what was meant?
+Units at `5280541f88` on the new base, fcstor004: `test_meta_apply` red are the four named below, `stat_lagging_row` and
+`sweep_lagging_row`; the K121 case of `test_truncate_read_reuse.py` is red and K510's cases pass; the pack has its three
+reds. The invariant holds at the end of every shrink order cell (`order_unconditional_span` has no shrink and writes a
+later epoch by hand, so it is excepted).
 
 ## Point 1: what needs the captured epoch of an uncut record
 | place | needs it? | line |
