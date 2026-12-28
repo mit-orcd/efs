@@ -306,6 +306,26 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
   seen, but this test cannot prove it. 1.0 has the same limit; whether it waits the same way was not tested. At
   the default limit of 4,096 it was not seen in 20 runs with 12 mounts. A mount holds up to 64 connections to a server, so
   about 64 busy mounts could reach that limit (calculated, not run). *Do:* write the data again and call `fsync()` (not tested).
+- **Emptying a file when every server is at its limit** ([K510](../status/k/K510.md), the same mount test; 1.0 has it too). *When:* a
+  server restarts and the others are at their connection limit. *You see:* `open()` with `O_TRUNC` or `truncate()` can return
+  `EBUSY` after 8 s: five `open()` calls in the final test run, two in 20 earlier runs. The call failed, but the file can be empty all the same
+  (POSIX says that a failed `open()` changes nothing): in a test where the server's answer came late it was emptied in 30 of 30
+  runs, after the five errors of the final run in none. It is whole or empty, never mixed; data written after the error was kept in 30 of
+  30 runs. *Do:* do not rely on the old content after this error; repeat the call (not tested). A repair is prepared.
+- **`fsync()` `EIO` at once in the same state** (K589, seen once in about 50 runs of that test; 1.0 has the same code). *When:* as
+  above. *You see:* one `fsync()` returned `EIO` after 0.1 s instead of waiting. *Do:* write the data again and call `fsync()`
+  (not tested).
+- **A new file that cannot be saved** (K587, forced in a mount test on 1.0 and 1.0.1; without forcing it, seen once in 17 runs of one gate
+  test and in none of 177,000 files). *When:* one mount creates a file, and in the same moment (a window of about 16 millionths of a second, at
+  most about a thousandth) another mount looks the name up, for example with `stat()` or `ls -l`. *You see:* `write()` succeeds, `fsync()` or `close()` returns
+  `EIO`, and the other mount shows the file empty. Opening it again or `O_TRUNC` does not help. An unmount did not end within
+  30 s. *Do:* check `close()`. Remove the file, on any mount, and write it again, or write it under another name and
+  `rename()` it over; both worked in the test. A repair is prepared.
+- **Reading while a save is undecided** (seen only in a test that holds the save back; 1.0 has it too). *When:* the servers have not decided a
+  save for longer than 16 s, `fsync()` has failed or still waits, and a program on another mount opens the file. *You see:*
+  until the save is decided, `read()` (after about 16 s) and `fstat()` (after about 30 s) return `EIO` in the writing program
+  too. No wrong bytes were seen in any order tried. *Do:* read again later. While no other mount asks for the file, the
+  writer reads its own bytes at once.
 - **A full server is called `DOWN`** ([K519](../status/k/K519.md)). *When:* it has no free connection. *You see:* `efs-mgmt status` shows it `DOWN`,
   A new mount says it is at its connection limit or restarting. *Do:* check the server is running before you replace it.
 - **A slow drive fills connections** ([K516](../status/k/K516.md)). *When:* one server's drive is slow and many mounts write (12 in the test).
@@ -384,8 +404,19 @@ returns `EIO` instead of `EFBIG`), and the second part of [K520](../status/k/K52
 
 ## What was tested
 
-The release gate ran on commit `e94194048dd9` on @@DATE@@, and every part passed
-([results, run by run](../status/2026-12/gate101-final-run-20261225.md)):
+The release gate ran on commit `e94194048dd9` on December 27 and 28, 2026. Every part ran; two ended with failed calls that this
+release keeps as known limits, one with a failed check of its own, and the others passed ([results, run by run](../status/2026-12/gate101-final-run-20261225.md)):
+
+- part 4: one `close()` returned `EIO` (K587, above);
+- part 7c, a server restarted while all are at their connection limit: five `open()` calls with `O_TRUNC` returned `EBUSY`, where
+  the test allows four failed calls ([K510](../status/k/K510.md), above);
+- part 5: all 29 groups passed, but the part's network card check failed: one group had run on the host's other RDMA card. That
+  group ran again on the named card and passed.
+
+Three phases of one test, reads while a file is being overwritten, ran outside the parts, on a build with test hooks, over TCP and RDMA, and
+passed. The [results page](../status/2026-12/gate101-final-run-20261225.md) names every cell that was not run.
+
+What ran:
 
 - the unit and mounted tests on two hosts, the fault tests, and the sanitizer runs;
 - the POSIX suites over TCP and over RDMA (3 servers on one host each time);
@@ -393,7 +424,7 @@ The release gate ran on commit `e94194048dd9` on @@DATE@@, and every part passed
 - the upgrade from 1.0 over TCP on separate hosts, also after killing all servers and the mount at once;
 - a server whose drive hangs, on separate hosts.
 
-@@RUN@@ Part 1b ran with the script of commit `99b14b1145ca`; the tagged tree's copy differs in the
+Part 1b ran with the script of commit `99b14b1145ca`; the tagged tree's copy differs in the
 name of a test directory only.
 Inside the parts one test is a known failure ([K388](../status/k/K388.md)); one timing check read 1.04 s against its 1.00 s
 bound on one of the two hosts and is not judged ([K122](../status/k/K122.md)); one sanitizer case cannot run with our
