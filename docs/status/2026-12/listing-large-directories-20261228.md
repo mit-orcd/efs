@@ -153,6 +153,16 @@ So a listing that has started can now fail part way, where before it could not. 
 saw the same `EBUSY` after 22 s and 16.3 s. That is under the 30 s of D64; the bound is the READDIR request's
 existing one and was not changed here.
 
+**Two other changes a program can see.**
+
+- `rewinddir()` on a half-read directory (by the code, not measured): the handle keeps the names it holds, so
+  those are the old ones and the rest is read now. The base gave one old listing. Neither refreshes on
+  `rewinddir()`; that is [K522](../k/K522.md), still open and not repaired here.
+- The other mount empties and removes a directory in the middle of a listing (`listing_cells.py removed`, TCP,
+  10,000 names, at `8897658009`): the base serves all 10,000 held names. Repaired, the next page gets `ENOENT`:
+  `getdents64()` returns it after 256 names, and `readdir()` reports the end of the directory with `errno` 0, as
+  on a local Linux file system.
+
 ## Memory
 
 An entry is `struct readdir_ent`, 400 bytes on x86_64 (256 of name, 144 of `struct stat`). A listing read to the
@@ -171,6 +181,7 @@ EFS_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_2 ... --bind <the card's address>
 ... --base          # an unrepaired build: counts and times only
 EFS_STORE_ROOT=... python3 scripts/evidence/k602/listing_cells.py spread --work <new dir>
 EFS_STORE_ROOT=... python3 scripts/evidence/k602/listing_cells.py outage --work <new dir> [--base]
+EFS_STORE_ROOT=... python3 scripts/evidence/k602/listing_cells.py removed --work <new dir> [--base]
 ```
 
 Run directories, kept: `fcstor004:/data1/01/k602-4fab` and `/data1/01/k602-6422`.
