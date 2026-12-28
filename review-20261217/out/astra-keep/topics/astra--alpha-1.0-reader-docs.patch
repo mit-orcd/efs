@@ -1,0 +1,543 @@
+diff --git a/README.md b/README.md
+index 41d6aeaee48da77124f13e3b4004353a55af3b24..1fb25e3ada0d7cc76395ffc0bd323fbf56f2624d 100644
+--- a/README.md
++++ b/README.md
+@@ -1,57 +1,37 @@
+-# efs
++# EFS
+
+-EFS is a distributed filesystem for Linux. It combines storage from several
+-servers into one filesystem that applications access through a FUSE mount.
+-Data is spread across the servers, with two data fragments and one parity
+-fragment per chunk (2+1 erasure coding).
++EFS is a distributed filesystem for Linux. A FUSE mount gives applications
++one filesystem across 3 to 16 servers over TCP or RDMA. EFS replicates
++metadata with Raft and protects file data with 2+1 erasure coding.
+
+-**Alpha 1.0: use disposable data on a trusted network.** It supports
+-3 to 16 servers over TCP or RDMA. Larger clusters add capacity, not protection
+-against two simultaneous node losses. Power-loss durability is not yet
+-qualified, and daemon ports have no authentication.
++## Alpha 1.0
+
+-You can add servers online. Small files are packed automatically in the
+-background, and directory-local `.efs` commands provide listings, search and
+-statistics. Removing servers and redistributing existing data are not
+-supported in this alpha. See the [limitations](docs/release-notes/alpha-1.0.md)
+-before choosing a workload.
++Released December 21, 2026 · [Source][source] · [Release notes and limits][notes] · [Test results and exceptions][report]
++
++**Use disposable data on a trusted network.** Daemon ports have no
++authentication. Two server failures can make files unreadable. Durability
++after sudden power loss remains unverified.
+
+ ## Build and start
+
+-Requires Linux, a C compiler, `make`, `pkg-config`, Python ≥3.9,
+-**libibverbs** development libraries; uses one exact private **libfuse 3.18.3**, built once per host with `scripts/deploy-libfuse.sh` (git and internet access to github.com; see [the one libfuse](docs/how-it-works/libfuse.md)), never the system fuse3. Build on the
+-machine class that runs the binaries (`-march=native`).
++Check the [build requirements][guide]. For Alpha 1.0, clone the release tag.
+
+ ```bash
++git clone --branch v1.0.0-alpha https://github.com/mit-orcd/efs.git
++cd efs
++scripts/deploy-libfuse.sh
+ make
+-make test        # fast test group
+ ```
+
+-For development, [choose tests by component and behavior](docs/how-it-works/testing.md#choose-tests-for-a-change).
+-For distributed runs, see [Testing across hosts](docs/how-it-works/testing.md#testing-across-hosts).
+-
+-Follow the **[three-node quick start](docs/using/quickstart.md)** to create a
+-local demo, mount it, write a file and stop it safely.
+-
+-## Documentation
+-
+-- [User guide](docs/using/alpha-1.0-guide.md) — configuration, adding nodes and everyday operation.
+-- [Illustrated tour](docs/illustrated/index.html) — see placement, reads, writes and failures; open locally in a browser.
+-- [Documentation index](docs/README.md) — command references, architecture and developer guides.
+-- [Current status](docs/status/README.md) — unresolved defects and release qualification.
+-
+-## Portal preview
+-
+-![External AMD cluster portal showing four servers and two FUSE mounts](docs/images/cluster-portal-amd.png)
+-
+-The portal is maintained separately and is not included in this repository.
+-This is an illustrative screenshot, not a live health report or benchmark.
+-
+-## Tested checkpoint
++Follow the [three-server quick start][quickstart] to mount EFS and write
++your first file.
+
+-[Historical checkpoint results](docs/status/v020-amd-release.md) record what
+-passed on that build; they do not qualify current devel. Development continues
+-on `devel`. Contributor checks and measurement methods are in
+-[Testing](docs/how-it-works/testing.md).
++[Operations guide][guide] · [Supported features][features] · [POSIX behavior][posix] · [Documentation](docs/README.md) · [Testing](docs/how-it-works/testing.md) · [MIT license](LICENSE)
+
+-MIT. See [LICENSE](LICENSE).
++[source]: https://github.com/mit-orcd/efs/tree/v1.0.0-alpha
++[notes]: docs/release-notes/alpha-1.0.md
++[quickstart]: docs/using/quickstart.md
++[guide]: docs/using/alpha-1.0-guide.md
++[features]: docs/using/alpha-1.0-surface.md
++[posix]: docs/using/alpha-1.0-posix.md
++[report]: docs/status/2026-12/release-gate-d6c2a095ec2a-20261221.md
+diff --git a/docs/how-it-works/libfuse.md b/docs/how-it-works/libfuse.md
+index 180d5d6283be156237281b4564cec405c95b94e7..156ce48c1ea634e2d0ff87c77883728dfe44f47f 100644
+--- a/docs/how-it-works/libfuse.md
++++ b/docs/how-it-works/libfuse.md
+@@ -7,20 +7,10 @@ the system fuse3. The system library is refused whatever its version
+
+ ## Where it is
+
+-Built once per host, outside every source tree:
+-
+-| Hosts | Directory |
+-|---|---|
+-| every host except fcstor | `/data1/efs/libfuse/<version>/` |
+-| fcstor003 to 015 (NFS home, shared with the hosts that build there) | `~/efs/libfuse/<version>/` |
+-
+-The fcstor servers run `efsd`, which does not link libfuse, so they need none
+-at run time. Client hosts (including node9900, node9901 and fstor007, which share
+-the fcstor NFS home) always get a local deploy under `/data1/efs/libfuse`; the NFS
+-copy exists only for building on fcstor. An `efs-fuse` links its RUNPATH with
+-`/data1/efs/libfuse/<version>/lib` first, so a binary built over NFS loads the
+-local copy where it runs. `make` finds the directory by itself (the first of the
+-two that holds `<version>`); no tree builds or fetches its own copy.
++Install the library once per client host in `/data1/efs/libfuse/<version>/`.
++For builds on systems with a shared NFS home, the build-only copy can live
++in `~/efs/libfuse/<version>/`. Both `make` and the client prefer the local
++installation. The server daemon `efsd` does not load libfuse.
+
+ ## Getting it on a host (once)
+
+diff --git a/docs/operations/operations.md b/docs/operations/operations.md
+index 1fec660312b712292867579c9a43fa3be1e38958..f47ca9c07482769778f1592e96329266f9178980 100644
+--- a/docs/operations/operations.md
++++ b/docs/operations/operations.md
+@@ -87,12 +87,10 @@ TCP and native-IB/RoCE RDMA are the two transports; fragment I/O is always
+ See [transport selection](../using/power-user.md#mounting-and-transport) for
+ verbs device/GID settings. Use the same intended transport on servers and
+ clients when validating a configuration, including clients remounted during
+-cold verification. AMD's release evidence uses RXE software RoCE on one host.
++cold verification.
+
+-The portal shown in the [README preview](../../README.md#portal-preview)
+-is an external tool; its code is not shipped in this repository. For bundled
+-status inspection use `efs-mgmt status`, process/log inspection and the GC
+-counters. “Heal idle” is not proof of an implemented fragment repair owner.
++Use `efs-mgmt status`, the daemon logs and the garbage collection counters
++to inspect a deployment. The external portal is maintained separately.
+
+ ## Upgrades
+
+@@ -270,7 +268,7 @@ blocked work retain the normal backoff; partially blocked work can still
+ accelerate if other deletions succeed. Per-group scan/fragment/ACK budgets,
+ deletion authority and durability ordering remain unchanged.
+ `EFS_GC_BACKLOG_IDLE_MS` was removed (A8) and stops efsd when set.
+-[AMD gates and limits](../status/2026-10/amd-sustained-20261011.md#opt-in-gc-scheduling-candidate).
++[GC scheduling tests and limits](../status/2026-10/amd-sustained-20261011.md#opt-in-gc-scheduling-candidate).
+
+ Metadata plane (Raft + KV):
+
+@@ -334,22 +332,11 @@ writes `STORAGE/log/perf.data` (first root; `EFS_PERF_PATH` overrides);
+ (that is what writes the perf footer), then the daemon. Never start a
+ daemon under an external `strace` and quote its throughput.
+
+-## The fcstor test cluster
++## Test clusters
+
+-Everything above describes the product. The following is the recorded fcstor
+-test deployment (fcstor003–006 servers on port 19810, fcstor003–015 clients),
+-not a live inventory or the NUC/xorinox controller. Verify current topology and
+-use its operator runbook before running these historical entry points:
+-
+-```bash
+-bash tests/cluster.sh stop|start|restart [--clients] [--perf] [--strace]
+-bash tests/cluster.sh start --fresh        # after tests/wipe_cluster.sh: seed + --join + raft-mkfs
+-bash tests/preflight.sh                    # read-only health check, run first
+-```
+-
+-Rules for that cluster (build on the node, never in the NFS home; `pgrep
+--x`, never `-f`; every long command in a screen) are in
+-`docs/operations/cluster-testing.md`.
++For deployment-specific checks and maintenance, follow the
++[test cluster runbook](cluster-testing.md). Verify the current topology
++before running any cluster scripts.
+
+ ## FUSE surface
+
+diff --git a/docs/release-notes/alpha-1.0.md b/docs/release-notes/alpha-1.0.md
+index bdcb333d29bf5cf08e784c4f8a4eaf2d7ec1226a..9130af82eb76b066424f93983a95a2724122505d 100644
+--- a/docs/release-notes/alpha-1.0.md
++++ b/docs/release-notes/alpha-1.0.md
+@@ -1,10 +1,10 @@
+ # EFS alpha 1.0 — release notes
+
+-**Released Dec 21, 2026 at commit `d6c2a095ec2a` (tag `v1.0.0-alpha`), on the user's yes.** Use disposable data
+-on a trusted network. The [gate report](../status/2026-12/release-gate-d6c2a095ec2a-20261221.md) gives the results, and its section 5 lists the exceptions the release
+-accepts: two test groups are FAIL as groups with every red line placed, and some cases did not run.
+-Limitations re-audited Nov 24 at devel `f6704c81d` against the decided K rows
+-and decisions D40 to D57 ([page](../status/2026-11/stage2-documents-20261124.md)).
++**Released December 21, 2026** · [`v1.0.0-alpha`](https://github.com/mit-orcd/efs/tree/v1.0.0-alpha) · `d6c2a095ec2a`
++
++Use disposable data on a trusted network. The [release test report](../status/2026-12/release-gate-d6c2a095ec2a-20261221.md)
++records the failures in the unit and AddressSanitizer groups, tests that
++did not run and the exceptions accepted for this release.
+
+ [Alpha guide](../using/alpha-1.0-guide.md) ·
+ [Supported surface](../using/alpha-1.0-surface.md) ·
+@@ -13,24 +13,16 @@ and decisions D40 to D57 ([page](../status/2026-11/stage2-documents-20261124.md)
+
+ ## What alpha 1.0 is
+
+-A distributed file system with 2+1 erasure-coded data on 3 to 16 storage
+-nodes, two three-voter Raft metadata groups, a Linux FUSE client over TCP or
+-RDMA, background packing of small files, the `.efs` directory commands and
+-scratch expiry under a cluster expiry policy (off until an operator turns it
+-on with `efs-mgmt expiry-policy NODE:PORT cluster set on VERSION`, D43).
+-A cluster starts with `efsd ADDR:PORT STORAGE` on the first node and
+-`efsd --join [SEED] STORAGE` on the others, forms by itself at three
+-members and takes further nodes online. A stripe or packed segment
+-acknowledged with only two fragments is rebuilt when the missing node
+-returns (W154, K37); a member back from an unclean stop verifies its store
+-before it proves data durable again (K36); `fsync` with a member down
+-succeeds once two fragments of every stripe are proven durable and the
+-third is marked for rebuild (K35); a member that stops in order
+-acknowledges no fragment it still receives (K34). Fragment I/O is
+-`O_DIRECT` only and `.efs` follows the cluster commands-policy (D42).
+-Scratch expiry ships too (D43): files under an `efs-mgmt expiry-policy`
+-get a deadline, can be renewed and are removed when it passes; the
+-cluster expiry policy is off until an operator turns it on (L20).
++EFS supports 3 to 16 storage servers, two three-voter Raft metadata groups
++and a Linux FUSE client over TCP or RDMA. Servers can join online. EFS
++uses direct fragment I/O and packs small files in the background. The
++cluster enables `.efs` commands by default. Scratch expiry is opt-in.
++
++Each stripe has two data fragments and one parity fragment. With one
++member down, `fsync()` can succeed after two fragments per stripe are
++durable and the missing fragments are marked for rebuild. A second loss
++can make files unreadable until repair completes. After an unclean stop,
++a returning member must verify its store before confirming durability.
+
+ ## Limitations
+
+@@ -67,9 +59,9 @@ cluster expiry policy is off until an operator turns it on (L20).
+ | L18 | `df` and `du` are logical | Any | `df` uses cached member capacity and usage, retaining an unreachable member's last figures; it can lag cleanup and is not an availability guarantee. `du` counts server-side chunks | D17, POSIX P8–P9 |
+ | L19 | Concurrent `O_APPEND` record loss: reopened Dec 13 ([K388](../status/k/K388.md); a 1.0 limit, fixed in 1.2: D155, D156, D157) | Concurrent buffered appends under load; and pwrite() beside another mount's O_APPEND write() | Reproduced Dec 13: read() returns wrong bytes after fsync() returned 0 on both mounts | D41 (K9/W87), K388 |
+ | L35 | `fsync()` or `close()` can report `EIO` for data that was stored (known case, accepted by the user Dec 13) | The metadata service takes longer than 30 s to apply the client's report of the file's written data (seen with seven mounts on one host and a saturated disk) | After about 30 s the call returns -1 with errno `EIO`. The data may still be stored and readable: the report can be applied seconds later, and a later `fsync()` of the same file can return 0 (the data was shown stored in 7 of 18 cases seen; the others likely stored or unknown). Frequency: 30 such errors in 72 seven-mount test runs on two 8-CPU hosts with one disk each (Dec 13). `close()` ends the same way, and a `SIGKILL` sent during the `close()` wait acts only when it ends, within about 30 s. This covers only a call whose 30 s went into the report: an `fsync()` `EIO` for any other reason is a defect, not this limit ([K347](../status/k/K347.md) is a known one). Only the errno is accepted: the 30-60 s such a call takes is still open ([K342](../status/k/K342.md), [K369](../status/k/K369.md)). A program should treat the outcome as unknown, not as data loss: read back or checksum the data, or repeat the write and `fsync()`. POSIX lets `fsync()` fail with `EIO` after an I/O error; here none occurred | [K370](../status/k/K370.md) (fix planned for alpha 1.3); [K342](../status/k/K342.md) |
+-| L36 | Slower `close()` tail for small files beside large writers (known limitation, the user Dec 13) | A storm of small-file creates and `close()` calls while four other processes each write 8 GiB (fcstor010) | `close()` returns 0 as before, but its p99 is 101-122 ms instead of 37 ms and its maximum 217-277 ms instead of 53 ms; the large writes finish about 14 % sooner. No error and no wrong result. POSIX sets no time bound on `close()` | [D120](../status/decisions.md), W53 (cause owed, alpha 1.3) |
++| L36 | Slower `close()` tail for small files beside large writers (known limitation, the user Dec 13) | A storm of small-file creates and `close()` calls while four other processes each write 8 GiB | `close()` returns 0 as before, but its p99 is 101-122 ms instead of 37 ms and its maximum 217-277 ms instead of 53 ms; the large writes finish about 14 % sooner. No error and no wrong result. POSIX sets no time bound on `close()` | [D120](../status/decisions.md), W53 (cause owed, alpha 1.3) |
+ | L37 | `read()` can fail at about 16 s while it waits behind a held-up `write()` (known limit, accepted by the user, [D125](../status/decisions.md)) | A `write()` to a file is held up behind a slow flush of that file, and a `read()` of two or more chunks of the range being written (the whole file with `O_APPEND`) waits for it | The `read()` returns -1 with errno `EIO` after about 16 s. POSIX allows `EIO` only for an I/O error; here none occurred, and nothing stored is changed or lost. The waiting `read()` cannot be interrupted, so a `SIGKILL` acts only when the wait ends. The K347 append-lock change (landed in wave 606, `59701eea1`) lets the `write()` it waited for go on and succeed after the `read()` has failed; K347 stays open for the other shapes. Not reproduced on a mount | [K347](../status/k/K347.md) |
+-| L40 | Asynchronous direct I/O completes one request at a time per thread (accepted by the user, [D129](../status/decisions.md)); the mount no longer asks the kernel for its async direct-I/O capability (K388) | libaio on an O_DIRECT descriptor | io_submit() returns when the request is done, so a thread's queue depth is in effect 1. Measured as put to the user ([D129](../status/decisions.md): fcstor006, one mount, fio libaio queue depth 16, 10 s cells, two runs, before to after): 4 KiB random reads about 8,000 to 1,050 IOPS with 1 job and 7,500 to 2,700 with 4; 4 KiB random writes about 2,480 to 1,260 with 1 job, unchanged with 4; 1 MiB about equal with 1 job, faster with 4. Buffered I/O and synchronous O_DIRECT read() and write() are unchanged. Planned to be restored in alpha 1.2 ([K400](../status/k/K400.md)) | [K388](../status/k/K388.md) |
++| L40 | Asynchronous direct I/O completes one request at a time per thread (accepted by the user, [D129](../status/decisions.md)); the mount no longer asks the kernel for its async direct-I/O capability (K388) | libaio on an O_DIRECT descriptor | io_submit() returns when the request is done, so a thread's queue depth is in effect 1. Measured as put to the user ([D129](../status/decisions.md): one mount, fio libaio queue depth 16, 10 s cells, two runs, before to after): 4 KiB random reads about 8,000 to 1,050 IOPS with 1 job and 7,500 to 2,700 with 4; 4 KiB random writes about 2,480 to 1,260 with 1 job, unchanged with 4; 1 MiB about equal with 1 job, faster with 4. Buffered I/O and synchronous O_DIRECT read() and write() are unchanged. Planned to be restored in alpha 1.2 ([K400](../status/k/K400.md)) | [K388](../status/k/K388.md) |
+ | L41 | Bytes kept after an `EIO` from `fsync()` or `close()` are stored later (accepted by the user, [D131](../status/decisions.md)) | `fsync()` or `close()` returns `EIO` because the servers cannot be reached | The bytes are not discarded (except bytes the servers refuse for good, L42). The mount keeps them and stores them once the servers are back, with no further call from the program. A program that repeats an `O_APPEND` write after such an error finds the record twice. If the mount is unmounted before the servers are back, the kept bytes are lost (L16's class): umount returns 0 at once, efs-fuse keeps trying for a bounded time (its unmount drain gives up after 30 s without progress; that is the drain loop's own limit, not a bound on how long efs-fuse runs after umount returns: about 111 s was seen in K397's wave 810 run), then exits with status 1 and logs `UNMOUNT DATA LOSS` | [K397](../status/k/K397.md) |
+ | L42 | Bytes the servers refuse for good are discarded by the call that failed (the user's decision, [D86](../status/decisions.md)) | `fsync()` or `close()` fails because the servers refuse the mount's bytes for good (the file's state moved on without them, for example another mount's change), not because they cannot be reached | The call returns `EIO` and those bytes are gone: a retried `fsync()` returns 0 without storing them, and a later `read()` on this mount returns the stored bytes, not the refused ones. Another mount's `stat()` and `read()` see the stored size and bytes. Linux makes the same choice for a local file system after a failed `fsync()` | [K190](../status/k/K190.md), [K236](../status/k/K236.md) |
+ | L43 | Space returns late after `unlink()` on a full file system (accepted by the user, [D141](../status/decisions.md)) | `unlink()` on a file system that is full, then writes that need the deleted file's space | The space of the deleted file returns with a delay that grows with the amount deleted. Until it has returned, `write()`, `fsync()` and `close()` may return `ENOSPC` although the deleted file's space would be enough. Data already confirmed is not affected, and the same write succeeds on retry once the space is back. Linux file systems such as XFS free the space at once | [K356](../status/k/K356.md) |
+@@ -118,12 +110,12 @@ Unless a row says otherwise, the fix is planned for alpha 1.2.
+ | L58 | With more than about 60 mounts per server, `fsync()` and `open()` can return `EIO` within seconds on a healthy cluster. The data is not damaged; retry. | [K387](../status/k/K387.md) |
+ | L59 | After `EIO` from a create, stat the name before retrying: it may exist. | [K372](../status/k/K372.md) (L44, drafted earlier) |
+ | L60 | With one member silent but not stopped (it accepts requests and does not answer), `open()` with `O_CREAT` and other namespace calls may return -1 with `EBUSY` after the call's deadline (up to about 30 s), and each repeated call may wait again for as long as that member stays silent. No wrong data. Whether a call can still succeed through another member within its deadline, and whether a leader change ends it, is not established. Fixed in 1.2. | [K372](../status/k/K372.md) (silent member) |
+-| L61 | A file of 16,385 to 65,536 bytes takes 208,896 bytes of store space (three 69,632-byte fragment files): 12.7 times its size at 16 KiB + 1 B, 3.19 times at 64 KiB. Files of 16 KiB or less are packed and don't take this. Measured at 64 KiB on fcstor, three members, one repetition; the other sizes from source. | [K422](../status/k/K422.md) |
+-| L62 | While many small files are being written, used space can be far above their settled size: 4 KiB files peaked at 26 times (3.9 GB for 256 MiB of files), a mixed population at 15 times, settling in about 10 minutes. A burst that fits a quota once settled can meet `ENOSPC` or `EDQUOT` while it is written. fcstor, three members, one repetition. | [K423](../status/k/K423.md) |
+-| L63 | Eight readers reading 64 KiB blocks over RDMA are slower on eight files than on one shared file: 0.764 GiB/s (one directory) and 1.155 GiB/s (eight directories), against 1.404 GiB/s (medians of 3 runs; client fcstor004, three members fcstor007-009, 64 KiB `O_DIRECT` reads). | [K424](../status/k/K424.md) |
+-| L64 | After unmounting, wait for the efs-fuse process to exit before mounting the same file system on the same mount point again: a mount started while it is still exiting can fail with "cannot establish safe-stop control channel". Seen once (client fstor007), not reproduced. | [K425](../status/k/K425.md) |
+-| L65 | Two mounts that reserve space at the same time, together more than the store has, can both get success instead of one getting `ENOSPC`. Seen once under test load (node9900). | [K426](../status/k/K426.md) |
+-| L66 | `unlink()`, `rmdir()`, `rename()`, `mkdir()`, the first `stat()` of a file, and `read()` while another file is written can take about 50 ms instead of about 1 ms: over RDMA with one thread up to 7% of metadata calls (unlink rate 195/s instead of 946/s), over TCP at most 0.13%. Results are correct. Client fstor007, three members fcstor011-013, 3 repetitions. | [K427](../status/k/K427.md) |
++| L61 | A file of 16,385 to 65,536 bytes takes 208,896 bytes of store space (three 69,632-byte fragment files): 12.7 times its size at 16 KiB + 1 B, 3.19 times at 64 KiB. Files of 16 KiB or less are packed and don't take this. Measured at 64 KiB on three members, one repetition; the other sizes from source. | [K422](../status/k/K422.md) |
++| L62 | While many small files are being written, used space can be far above their settled size: 4 KiB files peaked at 26 times (3.9 GB for 256 MiB of files), a mixed population at 15 times, settling in about 10 minutes. A burst that fits a quota once settled can meet `ENOSPC` or `EDQUOT` while it is written. Three members, one repetition. | [K423](../status/k/K423.md) |
++| L63 | Eight readers reading 64 KiB blocks over RDMA are slower on eight files than on one shared file: 0.764 GiB/s (one directory) and 1.155 GiB/s (eight directories), against 1.404 GiB/s (medians of 3 runs; one client, three separate storage hosts, 64 KiB `O_DIRECT` reads). | [K424](../status/k/K424.md) |
++| L64 | After unmounting, wait for the efs-fuse process to exit before mounting the same file system on the same mount point again: a mount started while it is still exiting can fail with "cannot establish safe-stop control channel". Seen once, not reproduced. | [K425](../status/k/K425.md) |
++| L65 | Two mounts that reserve space at the same time, together more than the store has, can both get success instead of one getting `ENOSPC`. Seen once under test load. | [K426](../status/k/K426.md) |
++| L66 | `unlink()`, `rmdir()`, `rename()`, `mkdir()`, the first `stat()` of a file, and `read()` while another file is written can take about 50 ms instead of about 1 ms: over RDMA with one thread up to 7% of metadata calls (unlink rate 195/s instead of 946/s), over TCP at most 0.13%. Results are correct. One client, three separate storage hosts, 3 repetitions. | [K427](../status/k/K427.md) |
+ | L67 | If the servers refuse every write admission, the program gets a short `write()` and then `EIO` from `write()`, `fsync()` and `close()`, as it should, but the mount keeps retrying in a tight loop while the refusals last: one busy client thread, about 1,260 admission attempts a second (Grok's run on a VM, with a fault hook). Reads of that file wait and may return `EIO` after about 30 s. Once the servers accept again, the retry stops by itself, the bytes `write()` accepted are stored, reads return the data and a plain unmount succeeds, so first restore the servers. Only if they will not recover, unmount with `--force-discard`: the writes still held are dropped, it prints how many ("UNMOUNT DATA LOSS: n chunks never put"), and the programs that made them were already given `EIO`. Fixed in 1.2. | [K429](../status/k/K429.md) |
+ | L68 | After an operator fences a mount's session (`efs-mgmt raft-session fence`), the programs get -1 `EIO` from `fsync()` and `close()` as they should and nothing acknowledged is lost, but `client.sh stop` and `client.sh stop --force-discard` fail ("client stop stalled ... phase draining step 1") and efs-fuse keeps running after the mount is gone. As the second stop says, "SIGTERM to the reported PID abandons its unflushed state": send SIGTERM to that efs-fuse process; it exits. Fixed in 1.2. | [K431](../status/k/K431.md) |
+ | L69 | `efs-fuse` (and `client.sh` mounts) fail at start with "efs-fuse: cannot establish safe-stop control channel" when the path under `$TMPDIR` is too long for its control socket. No mount appears and nothing is written. Use a shorter `TMPDIR`. Fixed in 1.2. | [K432](../status/k/K432.md) |
+@@ -134,7 +126,7 @@ Unless a row says otherwise, the fix is planned for alpha 1.2.
+ | L74 | Removing a large directory leaves a small amount of metadata behind on the servers (64 records and one inode number per removed directory of the hashed kind), and renaming over such a directory does the same. It is never collected in 1.0. No file data is affected. Fixed in 1.2. | [K136](../status/k/K136.md) |
+ | L75 | With one of three servers stopped, `write()` can return -1 `EIO`, or a short count, after about 30 s instead of waiting until the other two servers take the data. No wrong bytes have been seen. Repeat the write; fixed in 1.2. | [K205](../status/k/K205.md) |
+ | L76 | On a loaded cluster, `stat()` of a file that another mount has open for writing can return -1 `EIO` or `EBUSY` after tens of seconds, although all servers are healthy. Repeat the call. Fixed in 1.2. | [K329](../status/k/K329.md) |
+-| L77 | Sequential `dd` with 1 MiB blocks, 8 GiB, three members on fcstor: write 480 to 680 MiB/s and read about 1,750 MiB/s over TCP or 2,400 to 2,480 MiB/s over RDMA, against 3,238 MiB/s write and 3,014 MiB/s read for one drive behind a member. Closing this gap is the 1.1 performance target. | [K339](../status/k/K339.md), [K263](../status/k/K263.md) (D161) |
++| L77 | Sequential `dd` with 1 MiB blocks, 8 GiB, three members. Writes reached 480 to 680 MiB/s and reads reached about 1,750 MiB/s over TCP or 2,400 to 2,480 MiB/s over RDMA, against 3,238 MiB/s write and 3,014 MiB/s read for one drive behind a member. Closing this gap is the 1.1 performance target. | [K339](../status/k/K339.md), [K263](../status/k/K263.md) (D161) |
+
+ ## Fixed, with the stated case still to be verified in 1.2
+
+diff --git a/docs/using/alpha-1.0-guide.md b/docs/using/alpha-1.0-guide.md
+index 1d26f298ad088fce536e76bf43983bf456cd8c95..26b80cfc1593291edec80835f5214f342f9c6731 100644
+--- a/docs/using/alpha-1.0-guide.md
++++ b/docs/using/alpha-1.0-guide.md
+@@ -33,78 +33,29 @@ on a trusted network and read the [limitations](../release-notes/alpha-1.0.md).
+
+ ## Install
+
+-There is no package and no `make install`. Build on each host, or on a host
+-of the same machine class, because the build uses `-march=native`.
++Build on Linux with Git, a C compiler, `make`, `pkg-config`, Python 3.9 or
++newer and the libibverbs development library, even for TCP. Mounting requires
++`/dev/fuse`, the system `fusermount3` and Linux pidfd support.
+
+-Requirements: Linux; a C compiler, `make`, `pkg-config`; the system
+-`fusermount3` and a usable `/dev/fuse`; the libibverbs
+-development library (needed even for TCP); Python 3.9 or newer (the
+-wrapper scripts and the `.efs` commands); Linux pidfd support.
++Build on each machine class because EFS uses `-march=native`. All clients
++and servers in a cluster must run the same build. Stop the cluster before
++replacing binaries. A store format change requires a fresh format.
+
+ ```bash
+-git clone <efs repository> efs && cd efs
+-make            # efsd, efs-fuse, efs-mgmt, efs-bench and the tests
+-make test       # fast group; use make test-all before a merge/release gate
++git clone --branch v1.0.0-alpha https://github.com/mit-orcd/efs.git
++cd efs
++scripts/deploy-libfuse.sh
++make
++./efs-fuse --version
+ ```
+
+-Contributor test gates and measurement requirements are in
+-[Testing](../how-it-works/testing.md).
+-
+-The wrapper scripts run the binaries from the checkout (`./efsd`,
+-`./efs-fuse`); start them from any directory, they change to the checkout.
+-Servers and clients of a cluster must run the same build: a peer or client
+-with another build identity is refused at connection. Upgrades therefore
+-stop everything, replace all binaries and start again. A change of the store
+-format needs a fresh format; there is no migration.
+-
+ ### The private libfuse (the default)
+
+-Every build, test and measurement uses one exact libfuse, **3.18.3** (the
+-version in `scripts/deps/libfuse.version`), a private build made once per host,
+-never the system fuse3. Run `scripts/deploy-libfuse.sh` once on the host; it
+-builds into `/data1/efs/libfuse/3.18.3` and does nothing when that is there.
+-`make` finds it by itself. `./efs-fuse --version` prints, on its second line, the
+-libfuse it loaded; the test gate and `scripts/candidate_run.py` record it and
+-refuse any other. The build needs git, internet access to github.com, and no
+-root (run on Rocky Linux 10; RHEL 9 with its Python 3.9 not yet). Where it is,
+-how to check it and how to change the version:
+-[the one libfuse](../how-it-works/libfuse.md).
+-
+-```bash
+-scripts/deploy-libfuse.sh   # once per host: libfuse into /data1/efs/libfuse/3.18.3
+-make                        # then everything, against it
+-```
+-
+-The source is tag `fuse-3.18.3` of github.com/libfuse/libfuse. Another release
+-(3.18.0 or newer) is built and used only when it is named on both commands,
+-`make libfuse LIBFUSE_VERSION=3.X.Y LIBFUSE_PREFIX=<dir>` and `make LIBFUSE_VERSION=3.X.Y EFS_FUSE_PREFIX=<dir>`; the gate
+-and `candidate_run.py` still refuse it. A second `make libfuse` does nothing
+-while the installed one is that version; to put the pinned version over another
+-install, add `LIBFUSE_FORCE=1`, which replaces only a prefix that
+-`make libfuse` itself installed. If Meson or Ninja
+-is missing, it installs both with pip into a private Python environment under
+-`deps/`. A host without internet uses a copied release tarball instead:
+-`LIBFUSE_TARBALL=/path/fuse-3.18.3.tar.gz scripts/deploy-libfuse.sh` (only a version
+-whose sha256 the script pins; 3.18.3 is);
+-that route still needs Meson and Ninja on the host, or
+-network access for pip. `efs-fuse` records the prefix path as its library
+-search path (rpath), so the prefix must exist at the same path on every host
+-where that binary runs; `ldd ./efs-fuse` shows which library it loads: the
+-private 3.18.3 build is `libfuse3.so.4`, the system 3.16.2 is
+-`libfuse3.so.3`. The private build has no `fusermount3`: the system one still
+-performs the mount and keeps its own version, so fixes to the setuid helper in
+-newer libfuse releases do not reach a host this way. `make` uses
+-the fixed directory by itself, also on a host whose system libfuse is newer or has
+-the io_uring transport; `EFS_FUSE_PREFIX=<dir>` takes another prefix, whose
+-`fuse3.pc` must name exactly the pinned version. An empty `EFS_FUSE_PREFIX=` is
+-refused. The private build has the
+-io_uring transport of libfuse 3.18 only if both the liburing and the libnuma
+-development files are on the host when `make libfuse` runs (Debian and Ubuntu:
+-`liburing-dev` and `libnuma-dev`; RHEL and Rocky: `liburing-devel` and
+-`numactl-devel`); on nuc they were not, so it was built without. Its last
+-lines say which. A libfuse built without them still accepts `-o io_uring` and
+-only logs "fuse: failed to start io-uring" at mount, so that option and string
+-do not show that a library has the transport.
++EFS requires a private build of libfuse 3.18.3. Run the deployment script
++once per host. It needs GitHub access or a local release tarball. Check
++the second line of `./efs-fuse --version` for the loaded version and
++`io_uring` support. See [libfuse setup](../how-it-works/libfuse.md)
++for install paths, offline builds and optional dependencies.
+
+ ## Configuration
+
+@@ -135,11 +86,9 @@ headroom; refusing startup`), for example a small tmpfs.
+   start without a usable device and never falls back. Native InfiniBand needs an
+   active port; RoCE needs an active Ethernet verbs device and a nonzero GID
+   (`EFS_RDMA_GID_INDEX` pins one). Set the same transport variables on every
+-  daemon and client. Task K records a scoped cross-host RDMA client run
+-  (node9900 client to four node9901 daemons); Task M records single-host
+-  native RDMA. Full RDMA qualification with 3/4/>4 independent storage
+-  hosts remains NOTRUN; see the source-specific results in the
+-  [POSIX page](alpha-1.0-posix.md).
++  daemon and client. [Recorded RDMA tests](alpha-1.0-posix.md) include
++  a remote client with four daemons on one storage host. They do not
++  establish behavior across independent storage hosts.
+ - **Direct fragment I/O.** efsd reads and writes fragments only with
+   `O_DIRECT` (D42), independent of the transport and of the client, which
+   always bypasses the kernel page cache. `O_DIRECT` alone does not make a
+@@ -399,11 +348,10 @@ change needs a quorum of both the old and the new voters, so it waits while
+ one of nodes 1–4 is down); members five and up add storage only. New writes
+ use the new node at once; existing data stays where it is (no rebalancing).
+ Mounted clients learn the new member without a remount. Online removal is
+-not available in alpha. Loopback addition tests and the scoped four-member
+-orcd-mini RDMA run in [Task K](../status/2026-10/k44-retired-replica-routing-20261026.md)
+-pass. Task K has a cross-host client and management sweep, but all four
+-daemons share node9901. Addition across distinct storage hosts, including
+-under client load, remains NOTRUN.
++not available in alpha. Online addition passed on loopback and in a
++[four-member RDMA test](../status/2026-10/k44-retired-replica-routing-20261026.md)
++with a remote client. All four daemons shared one host. Addition across
++independent storage hosts, with or without load, remains untested.
+
+ **Management after addition (K44/W167):** the first member retires its local
+ group-2 replica. `raft-status` can still show `retired=1` and frozen historical
+@@ -550,7 +498,7 @@ to PASS. See the [open defects](../release-notes/alpha-1.0.md#open-defects-and-k
+ | The node returns | Rebuild on return (W154): each group leader rebuilds the missing fragment of every degraded stripe, at most 256 per pass, and clears its mark; degraded packed segments are rebuilt and verified the same way (K37), and the leader audits the returned member's segment fragments once its stores are settled | `Degraded chunks` and `Degraded segments` fall to 0, `rebuilt=` rises, `Protection: full`, `Cluster state: OK` (run: 33 chunks in 12 s, 1,515 chunks in 84 s on one host). No other repair exists |
+ | A node lost for good | Degraded stripes stay degraded; there is no rebuild to another node and no removal | Data stays readable while every other node is up; a second loss then makes those stripes unreadable. `fsync` goes on, marking the stripes on that node degraded |
+ | A metadata decoder refuses a stored row | The affected replica/group halts; healthy voters serve; operator `raft-resync` can heal an eligible follower as above | Halt diagnostic and frozen local apply cursor; resync is asynchronous. K48's intermittent incomplete healthy-quorum listing remains OPEN, not an accepted limitation |
+-| A client is stopped while a node is down | K54 now seals a strict majority of configured storage members, with unchanged membership, before durable revocation; the earlier all-member failure is retained as baseline evidence | Clean unmount with one member down passed focused TCP/RDMA gates on intel1 and node9901. The real-host orcd-mini stage remains NOTRUN. Insufficient sealing still fails closed at `phase=storage-fence`; a failed revoke is never a clean stop. See [K54 evidence and remaining gate](../status/2026-10/k54-member-down-unmount-20261030.md) |
++| A client is stopped while a node is down | K54 now seals a strict majority of configured storage members, with unchanged membership, before durable revocation; the earlier all-member failure is retained as baseline evidence | Clean unmount with one member down passed focused TCP/RDMA gates on two test systems. The separate cluster test did not run. Insufficient sealing still fails closed at `phase=storage-fence`; a failed revoke is never a clean stop. See [K54 evidence and remaining gate](../status/2026-10/k54-member-down-unmount-20261030.md) |
+ | Two nodes down at once | Stripes with fragments on both are unreadable; a metadata group with two of its three voters down has no quorum | `EIO` or timeouts for the affected files; `fsync`/`fdatasync` of a file with such a stripe return `EIO` and the client log names the stripe (`1 of 3 durable; need 2`) until a node returns; with two of nodes 1–4 down in one group, metadata operations on that group stop until a node returns |
+ | Client process dies | Writes it had not yet published are lost (D28); its abandoned uploads are collected | `Abandoned uploads` counters in `status` |
+ | A client dies with a file open for append (K129) | Its OPEN append rows stay until an operator fences its session; no session expires by itself in alpha | Another client's append to that file gets `EIO` after about 26 s and logs `append-foreign-open`; see the section above |
+@@ -563,7 +511,7 @@ degraded state on the mount itself (only in `status` and the client log), no
+ two-loss protection on any cluster size, and a stripe that `fsync` left on two
+ fragments survives no further loss until it is rebuilt.
+ Stop daemons only with `server.sh stop` (or `SIGTERM`) and check that it
+-exits 0. The [release notes draft](../release-notes/alpha-1.0.md) lists
++exits 0. The [release notes](../release-notes/alpha-1.0.md) lists
+ every alpha limitation.
+
+ ## Qualification and history
+diff --git a/docs/using/alpha-1.0-posix.md b/docs/using/alpha-1.0-posix.md
+index 81d9f59ce1d7f3ca28c46080956f0087b204fbed..1b2ec77d4ce7f809625fdbb4834c6b98e62568d1 100644
+--- a/docs/using/alpha-1.0-posix.md
++++ b/docs/using/alpha-1.0-posix.md
+@@ -10,10 +10,9 @@ Alpha 1.0 was released on Dec 21, 2026. Read the
+ [Alpha guide](alpha-1.0-guide.md) · [Supported surface](alpha-1.0-surface.md) ·
+ [Testing](../how-it-works/testing.md)
+
+-**Re-audited Nov 24 at devel `f6704c81d`** ([Stage 2 documents page](../status/2026-11/stage2-documents-20261124.md)):
+-the case counts in the next table are counted from the test registrations in
+-the suites (not from a run), the dated results below are the last executions,
+-and the gaps that the open and decided K rows add are P16 to P20 below.
++See the [release test report](../status/2026-12/release-gate-d6c2a095ec2a-20261221.md)
++for final results and exceptions. The suite counts below come from
++[test registrations](../status/2026-11/stage2-documents-20261124.md).
+
+ ## Suites and recorded results
+
+@@ -25,25 +24,18 @@ and the gaps that the open and decided K rows add are P16 to P20 below.
+ | Durability | `tests/posix/posix_persist.py` | 27 | Prepare, orderly unmount and remount, then verify bytes and metadata |
+ | Expiry | `tests/posix/posix_expiry.py` | `d5-expiry` | Expiry lifecycle on a private four-node fixture: the cluster expiry policy off by default, on/off at runtime, folder coverage, restarts and member loss, physical reclamation, then the core suite with expiry on (D43) |
+
+-Selected recorded results are below. Each row applies to its named source,
+-not the audit base. Complete C1 candidate qualification remains open. Its
+-shape depends on user question 1 of the [run map](../status/2026-11/stage2-run-map-20261122.md#questions-for-the-user):
+-if D48 and the Nov 21 rule stand (3, 6 and 9 members on one host, private
+-ports), the cells are `loopback-3`, `loopback-6` and `loopback-9`, TCP and RDMA;
+-if distinct hosts stay required (checklist A4 as written), no single-host cell
+-can pass and the 3, 4 and more than 4 distinct-host cells are needed. Later outcomes are in the
+-[acceptance matrix](../status/stage1-acceptance-matrix-20261030.md); a cross-host client does not make
+-co-located storage daemons independent failure domains.
++These historical runs apply only to the builds listed. Daemons on one
++host share a failure domain even when the client runs elsewhere.
+
+ | Run | Build | Core | Extras | Two-client | Durability |
+ | --- | --- | --- | --- | --- | --- |
+-| [Task M, fstor007, Oct 27](../status/2026-10/gate-fstor007-20261027.md): three daemons on one host, RDMA, O_DIRECT | `7ca545e2b` (wave-19 product unchanged) | 218/218 (combined all-suite run) | 3/5, 2 SKIP | 68/68 | NOTRUN |
+-| [Task K, orcd-mini, Oct 27](../status/2026-10/k44-retired-replica-routing-20261026.md): four daemons on one host, RDMA, cross-host client | `00e85a299` | 218/218 | cold-query coverage INCOMPLETE | 68/68 | NOTRUN |
+-| [Task O, intel2](../status/2026-10/dir-ops-busy-under-load-20261027.md): four loopback daemons, TCP | `503e17f2d` | 218/218 | NOTRUN | NOTRUN | NOTRUN |
+-| [orcd-mini, Oct 24](../status/2026-10/orcd-mini-deploy-cb970ca7c-20261024.md): three daemons on one host, RDMA, direct I/O | `cb970ca7c` | 216/216 | 4/5, 1 SKIP | 68/68 | 27/27 |
+-| [X6 dry runs, node9900, Nov 21](../status/2026-11/candidate-run-plan-20261121.md#dry-runs-3-6-and-9-members-tcp-node9900): 3, 6 and 9 members on one host, TCP, direct I/O | `6e120d58f` | 218/218 at each size | not run | not run | not run |
+-| [Stage 2 dry run, node9900, Nov 22](../status/2026-11/stage2-run-map-20261122.md#dry-run): three members, TCP | `add6c334a` | not run | 4 pass, 1 SKIP (60 s) | not run | not run |
+-| [Intel, Oct 23](../status/2026-10/intel-devel-testing-posix-20261023.md): four daemons on two hosts, TCP, direct I/O | `163241584` | 216/216 | 4/5, 1 SKIP | 68/68 | 27/27 |
++| [Task M, Oct 27](../status/2026-10/gate-fstor007-20261027.md): three daemons on one host, RDMA, O_DIRECT | `7ca545e2b` (wave-19 product unchanged) | 218/218 (combined all-suite run) | 3/5, 2 SKIP | 68/68 | NOTRUN |
++| [Task K, Oct 27](../status/2026-10/k44-retired-replica-routing-20261026.md): four daemons on one host, RDMA, cross-host client | `00e85a299` | 218/218 | cold-query coverage INCOMPLETE | 68/68 | NOTRUN |
++| [Task O](../status/2026-10/dir-ops-busy-under-load-20261027.md): four loopback daemons, TCP | `503e17f2d` | 218/218 | NOTRUN | NOTRUN | NOTRUN |
++| [RDMA, Oct 24](../status/2026-10/orcd-mini-deploy-cb970ca7c-20261024.md): three daemons on one host, RDMA, direct I/O | `cb970ca7c` | 216/216 | 4/5, 1 SKIP | 68/68 | 27/27 |
++| [X6 dry runs, Nov 21](../status/2026-11/candidate-run-plan-20261121.md#dry-runs-3-6-and-9-members-tcp-node9900): 3, 6 and 9 members on one host, TCP, direct I/O | `6e120d58f` | 218/218 at each size | not run | not run | not run |
++| [Stage 2 dry run, Nov 22](../status/2026-11/stage2-run-map-20261122.md#dry-run): three members, TCP | `add6c334a` | not run | 4 pass, 1 SKIP (60 s) | not run | not run |
++| [TCP, Oct 23](../status/2026-10/intel-devel-testing-posix-20261023.md): four daemons on two hosts, TCP, direct I/O | `163241584` | 216/216 | 4/5, 1 SKIP | 68/68 | 27/27 |
+
+ The one SKIP in the October 23–24 runs is `mmap_write_read` (writable shared
+ mmap, W104). Task M's 221/223 combined result additionally skips a cold-query
+@@ -139,7 +131,7 @@ known gaps below; a coverage claim is not fresh execution on this audit base.
+ | P10 | Unpublished buffered writes, however old (D28) | `write()` returned, no `fsync()` or `close()` yet, and the client process or host dies: the bytes are lost. A whole 128 KiB chunk is sent within about 12 ms (still not guaranteed without `fsync()`), but a partial chunk of a new file (measured: 64 KiB, and the last chunk of a 1 MiB write) stays only in the client's memory until `fsync()`, `close()` or another mount's look, so it can be lost long after `write()` (60 s measured); Linux local filesystems write back within about 30 s. This is durability, not visibility: another mount's first `stat()` or `read()` shows the size and bytes (it makes the writer publish, 23-28 ms; 95 ms for a 1 MiB `read()`). An orderly stop drains such writes or refuses | [Two-mount probe](../status/2026-12/partial-chunk-visibility-20261213.md) (one VM, TCP, one run per case); `posix_persist.py` covers orderly remounts only | Limitation (D28) |
+ | P11 | Large namespace operations | An operation touching more than 144 metadata participants is refused at once and atomically (D32) | Not in the POSIX suites | Limitation (D32) |
+ | P12 | Reserved `.efs` name | With `.efs` on, every directory resolves `.efs` to the command directory unless a real `.efs` entry exists, which wins; the command directory is not listed and not writable | `virt_find_not_a_real_dir` (not listed, not writable); the precedence of a real `.efs` has no POSIX case | Documented behavior |
+-| P13 | W159: namespace latency under load | Fixed-progress apply waits merged in wave 9. K50's separate sixteen-attempt exhaustion is fixed in wave 22: transient admission retries use the inherited callback deadline; RMDIR now has the same 30 s bound as MKDIR. Real deadline exhaustion still fails. The original loaded-core timeouts, including mtime and directory cases on xorinox, are not causally closed by these fixes | `dir_times_mkdir_rmdir`, `dir_many_files`, `concurrent_creates_same_dir`; `tests/test_dir_ops_busy.py` | Broader W159 remains OPEN; [Task O evidence](../status/2026-10/dir-ops-busy-under-load-20261027.md) |
++| P13 | W159: namespace latency under load | Fixed-progress apply waits merged in wave 9. K50's separate sixteen-attempt exhaustion is fixed in wave 22: transient admission retries use the inherited callback deadline; RMDIR now has the same 30 s bound as MKDIR. Real deadline exhaustion still fails. The original loaded-core timeouts, including mtime and directory cases, are not causally closed by these fixes | `dir_times_mkdir_rmdir`, `dir_many_files`, `concurrent_creates_same_dir`; `tests/test_dir_ops_busy.py` | Broader W159 remains OPEN; [Task O evidence](../status/2026-10/dir-ops-busy-under-load-20261027.md) |
+ | P14 | Concurrent `O_APPEND` record loss (K9/W87) was never reproduced and has no root cause | Reopened Dec 13 under [K388](../status/k/K388.md): `read()` returned wrong bytes after `fsync()` returned 0 beside another mount's `O_APPEND` `write()`; whether that is K9's loss is not known | `concurrent_appends`, `peer_concurrent_append` PASS; `test_k211_turn_content` red (K388) | D41 closed it without resolution and was not a passing gate; reopened under K388, which blocks alpha |
+ | P15 | `fsync` with a member down is degraded | `fsync`/`fdatasync` succeed when two fragments of every stripe the file's writes touched are proven durable and a third that is not is marked degraded; `EIO` with two of a stripe's nodes down or unproven. A member back from an unclean stop proves nothing until its verified recovery (K36) is done, which reads every fragment the member stores: measured 15 s at 1.06 GiB stored per member, 69 s at 4.66 GiB, 278 s at 18.7 GiB and about 870 s at 58.4 GiB (68 KiB fragment files, three members on one host with SATA disks, `448c7ee80`); with two of a stripe's members back from such a stop, `fsync` of new data returns `EIO` until the first of them is done (with all three back from such a stop, until two are done: 81 s at about 5 GiB per member); a member stopped in the ordinary way (`SIGTERM`) needs no recovery and causes no such window | `tests/test_data_commit.c`, `tests/test_k35_fsync_degraded.py` (K35), `tests/test_k36_recovery.py` (K36); not in the POSIX suites | Decided D42 (findings F22, F23); implementation qualified only in the cited scopes |
+ | P16 | K165 (open): a rename over a file that another writer truncates in a loop is retried | The rename succeeds, after about six guard attempts instead of one (6.3 against 1.3 in `tests/test_k131_rename_open.py`, O_TRUNC mode); no wrong result | `tests/test_k131_rename_open.py` (test-long) | Open; the user decided Nov 23 to rework the rename and keep the victim pin (D57); a correctness requirement is kept (K121, K126) |
+@@ -150,14 +142,14 @@ known gaps below; a coverage claim is not fresh execution on this audit base.
+ | P21 | K236 (blocks alpha; fix built, verification owed, D108): order and visibility of `write()` between two mounts | Before the fix (devel `a79d5ba04`, Dec 2): with a file open on two mounts, a `write()` was not seen by the other mount until `fsync()`, `close()` or memory pressure (100 s measured), and an unsynced `pwrite()` was stored over the other mount's later, `fsync()`ed write to the same chunk (20 of 20 runs); every call returned 0. Built since (D74): a mount caches writes only while no other mount has the file open; another mount's open recalls the rights after a flush | `tests/test_k236_cross_mount.py` (make test-all); `scripts/evidence/k225/older_range.py` (by hand) | Defect, fix built (D74); FIXED after the verification run (D108) |
+ | P22 | K204: no quorum (two of three members stopped) | `ftruncate()`, `stat()`, `open()`, `unlink()`, `rmdir()` and `rename()` fail with `EIO` (8 s for `ftruncate()`, 16 to 38 s for the others); `readlink()`, `readdir()` and xattr reads fail with `EBUSY`; nothing is changed by a failed call; service returns with quorum | `tests/test_k204_getattr_eio.py`, `tests/test_k204_lookup_eio.py`; forced runs on the page | Outside what alpha serves (one member down); the times and the three `EBUSY` reads are owed |
+ | P23 | K253: the mount checks permissions itself, and only UID 0 is privileged | A process that is not UID 0 but holds `CAP_FOWNER` gets `EPERM` from `utimensat()` with explicit times, and from `chmod()`, on a file it does not own (Linux allows both). Any user may `touch` the export root (both times now) without write permission on it (Linux: `EACCES`); explicit times on it need its owner, so `rsync -t` into a mount's top directory by another user reports that it cannot set the times of `.` | `tests/test_k167_setattr_estale.py` (root and export-root cases); the capability case by reading only | Limitation (proposed) |
+-| P24 | K236 (D109): a hung metadata leader holds another mount's call for 30 s | When the leader of one metadata group hangs (not stopped, not killed), a call that needs a file's cache rights and passes through that group waits up to 0.9 + 30 s: `fsync()` returns 0 after 30 to 35 s, and another mount's `stat()` returns the right size at about 30 s or -1 `EIO` at 30.0 s. A member that is stopped meanwhile takes about 30 s to exit. New with K236. A killed leader costs 0.4 to 1.4 s | `scripts/evidence/k236/tell_leader_lost.py` (amd, 18 runs) | Limitation (D109) |
++| P24 | K236 (D109): a hung metadata leader holds another mount's call for 30 s | When the leader of one metadata group hangs (not stopped, not killed), a call that needs a file's cache rights and passes through that group waits up to 0.9 + 30 s: `fsync()` returns 0 after 30 to 35 s, and another mount's `stat()` returns the right size at about 30 s or -1 `EIO` at 30.0 s. A member that is stopped meanwhile takes about 30 s to exit. New with K236. A killed leader costs 0.4 to 1.4 s | `scripts/evidence/k236/tell_leader_lost.py` (18 runs) | Limitation (D109) |
+ | P25 | K236 (D92, D78, D59): a mount killed or cut off while it holds a file's cache rights blocks that file until an operator fences it | After `kill -9` (or a network cut or SIGSTOP) of a mount that holds a file's cache rights, another mount's `stat()`, `open()` and `unlink()` of that file each return -1 `EIO` after 30 s, on every try (the first `stat()` by path after the kill takes 60 s: the kernel sends LOOKUP twice, revalidating its cached name and then looking it up afresh, each with D78's 30 s; `scripts/evidence/k236/dead_after_look.py`), for as long as the session is not fenced (measured 12 min, K294); POSIX expects them to succeed. This includes a file whose `close()` returned -1 `ENOSPC` before the kill: the bytes were never stored, and after the fence the file reads as stored (possibly size 0, D103). Nothing takes the rights over by itself (D78); only the operator fences a session (D59). To find that session without the dead mount's log: `efs-mgmt raft-lookup-path NODE:PORT /PATH` gives the file's inode number (`ino=`; the path is from the filesystem root; ask another member while it answers `status=7`; a directory listing on a mount can wait on the file too) and `efs-mgmt raft-rights-holder NODE:PORT INO` prints the `owner uuid=` to fence ([steps](../how-it-works/failure-routes.md#raft-rights-holder), K296). After `efs-mgmt raft-session fence` of that session completes its FINISH step, the other mount's calls succeed; a fence that then reports itself incomplete in its cleanup phase has already released the rights. The fence also ends that session's metadata barrier (a held `truncate()`). On the fenced mount, if it is alive: from its first refused call to a member, or at most 30 s after it last proved its session ACTIVE, `read()` and `write()` return -1 `EIO` (also on a descriptor opened before the fence) and unflushed bytes are lost (`fsync()`/`close()` EIO, D86); `stat()` and `readdir()` still work; before that it can return bytes older than another mount has since stored. Not bounded: pages of a `MAP_PRIVATE` or executable mapping already in the kernel, and a paused VM whose clock does not advance | [K236 test page, "D92"](../testing/k236-finish-20261204.md); `scripts/evidence/k05/partition_client.py` | Limitation (D92, D78, D59) |
+ | P26 | D90: `pwrite()` on a descriptor opened with `O_APPEND` appends | A file holds `aaaa`; a descriptor opened with `O_APPEND` calls `pwrite(fd, "ZZ", 2, 1)`: it returns 2 and the file is `aaaaZZ`, size 6, as on Linux on every file system. POSIX says the bytes go to the given offset (`aZZa`, size 4). The descriptor's offset is not moved in either case | `tests/posix/posix_suite.py` case `o_append_pwrite_absolute` | Deviation kept on purpose (D90, the user's decision): programs on Linux expect it |
+ | P27 | K262: `read()` and `write()` on one mount are atomic per FUSE request | A `read()` and a concurrent `write()` of the same range on one mount see each other whole, but only per FUSE write request: a `write()` larger than `max_write`, or a 1 MiB one from a buffer that is not page-aligned, reaches the mount as several requests, and a concurrent `read()` can return the bytes of the first requests only. A `read()` over more than one chunk (128 KiB) of a file being appended to waits for each append: a reader following the end of a file got about 17,000 reads per 10 s against 40,000 before | `scripts/evidence/k14/k14_atomic_cluster.sh` phase 9; `tests/test_k262_rw_span.py` | Limit of FUSE request size (architecture 7.3); the append wait is the cost of the fix |
+ | P28 | K171: only `close()`, `fsync()` and `O_SYNC` writes flush their own bytes | Beside another process that rewrites the same file without pause, `close()`, `fsync()` and an `O_SYNC` `write()` store their own bytes and return. `ftruncate()`/`truncate()`, `utimensat()`, `fallocate()`, an `O_APPEND` `write()` and a write on a file another mount has open still wait for every upload of the file and can return -1 `EIO` after the no-progress budget (D64) while the rewriter runs | `scripts/evidence/clientflush/close_beside_rewriter.py` | Those calls need every upload of the file marked before their next step |
+ | P29 | D93 (K252): after an `O_SYNC` or `O_DSYNC` `write()` fails, the range is unknown | After `write()`/`pwrite()` on an `O_SYNC` or `O_DSYNC` descriptor returns -1 `EIO` (or `ENOSPC`), `read()` on that mount shows the new bytes, and a later `fsync()` or `close()` may still store them; it returns 0 only once they are stored. Exceptions: bytes the members refuse for good are discarded and a later `fsync()` returns 0 without them (D86); a mount without cache rights on the file discards the call's bytes before it returns. Rewrite the range after the error, as on Linux | `tests/test_k252_mounted.py` | The bytes overlap earlier unsynced writes in the cache and cannot be taken back |
+ | P30 | K186 (D106, D66): a `read()` larger than 1 MiB is consistent per 1 MiB request, not per call | When it overlaps another mount's truncate or shrink it can return old bytes only, with a short count ending at a multiple of 1 MiB (a length the file never had); when the other mount truncates and rewrites, old bytes followed by new ones. A `read()` of at most 1 MiB into one page-aligned buffer is one request and returns the old file or the new one; unaligned buffers or `readv()` of small buffers make smaller requests. Nothing wrong is stored. Programs: treat a short count as short and read again, or read at most 1 MiB from a page-aligned buffer. Local XFS does not do this; ext4 buffered reads returned zeros inside in 75 cases | `scripts/evidence/k186/race.py` (characterisation: counts, does not fail) | Published limit (D106) |
+-| P31 | W53 (D120): `close()` of small files during a create storm beside large writers | `close()` returns 0; p99 101-122 ms instead of 37 ms, maximum 217-277 ms, on fcstor010 beside four 8 GiB writers; no error, no wrong result | Not in the POSIX suite (W41 storm measurement) | Known limitation of alpha 1.0 (user, Dec 13); cause in alpha 1.3 |
++| P31 | W53 (D120): `close()` of small files during a create storm beside large writers | `close()` returns 0; p99 101-122 ms instead of 37 ms, maximum 217-277 ms, beside four 8 GiB writers; no error, no wrong result | Not in the POSIX suite (W41 storm measurement) | Known limitation of alpha 1.0 (user, Dec 13); cause in alpha 1.3 |
+ | P32 | `.efs/find` and `.efs/ls` are a catalog view refreshed every `EFS_QUERY_REFRESH_MS` (60 s by default) | `readdir()` and `lookup` under `.efs/find` do not show a file created less than about 60 s ago; no error; the namespace itself (`stat()`, `open()`, `readdir()` of the real directory) is current | Not a POSIX path: a query view ([efs-commands](efs-commands.md)) | Property of the query view, not a defect (fable, Dec 13) |
+ | P33 | K370: `fsync()` or `close()` `EIO` after the report of the written data took the whole 30 s | The call returns -1 with `EIO` after about 30 s although the data may be stored; a later `fsync()` can return 0. Treat the outcome as unknown: read the data back, or write again and `fsync()` | Not in the POSIX suite (seven mounts on one host, saturated disk) | Known limitation of alpha 1.0 (user, Dec 13), release notes L35; alpha 1.3 |
+ | P34 | K347: `read()` waiting behind a held-up `write()` of the same file | `read()` of two or more chunks of the written range returns -1 with `EIO` after about 16 s, and the wait cannot be interrupted | Not in the POSIX suite; not reproduced on a mount | Accepted limit (D125), release notes L37 |
+@@ -185,7 +177,7 @@ These observations include probes and tests that never failed on a mount. The re
+ | K213 | Four intermittent test failures concerned tracing, an internal busy reply, a delayed daemon exit and missing statistics. Application calls succeeded with correct bytes. | Only these four are parked. The separate `test_k122_same_chunk` case blocks alpha. |
+ | K337 | During rolling restarts with quorum, `rename()` returned `EIO` once. | No repeat in 20 runs and 180 restarts. Stored data correct. |
+ | K346 | A `truncate()` from 300 MiB to 10 MiB reported `EIO` or `EBUSY` but the size changed. | One of nine runs on an unlanded K342 patch. No sighting on devel. |
+-| K350 | On node9900, a new fragment’s first write to XFS sometimes returned its full count with about 6 ms of system CPU instead of under 1 ms. | Regional and transient. Correct bytes. Warning and guide remain in VERIFY. |
++| K350 | On one test system, a new fragment’s first write to XFS sometimes returned its full count with about 6 ms of system CPU instead of under 1 ms. | Regional and transient. Correct bytes. Warning and guide remain in VERIFY. |
+ | K348 | With seven mounts on a saturated disk, `fsync()` failed with `EIO` despite stored data. | K348’s corrected account records four in about 60 runs, one waiting on the append lock and three at PUT. P33 concerns REPORT. |
+ | K375 | After a stale refusal, `unlink()` retried with the current identity returned `EIO` once. | One of six loaded test runs, none in the following 20. Stored data correct. |
+ | K390 | Beside another mount’s append, `fstat()` reported a size 1,728 bytes short after an unaligned 1 MiB `pwrite()` and successful `fsync()`. | One of 24, then zero in 4,792 traced runs. Stored bytes for that write remain unknown. |
+diff --git a/docs/using/alpha-1.0-surface.md b/docs/using/alpha-1.0-surface.md
+index c2e5835013a7b0f7f44f46d8d340cf1fe1ca63b1..52d15954e868142c87b580cdd82d944552862a14 100644
+--- a/docs/using/alpha-1.0-surface.md
++++ b/docs/using/alpha-1.0-surface.md
+@@ -1,28 +1,16 @@
+ # Alpha 1.0 — supported surface and effective settings
+
+-This reference lists the commands and settings of alpha 1.0.
+-**In** means part of the release scope, not that qualification is complete;
+-**out** means unsupported in alpha. An unsupported command may still exist in the binaries.
++**In** marks supported commands and settings. **Out** marks unsupported
++features, even if a binary still accepts the command. See the
++[scope decisions](#decision-of-the-proposed-rows-nov-24) for details.
+
+-For setup and everyday use, start with the [user guide](alpha-1.0-guide.md).
+-
+-**Re-audited Nov 24 at devel `f6704c81d`** ([Stage 2 documents page](../status/2026-11/stage2-documents-20261124.md)):
+-43 `efs-mgmt` commands, 11 `efsd` options and 9 `efs-fuse` options are in
+-`include/efs/cli_help.h` and all are named here or in another user page
+-(`python3 tests/test_cli_docs.py`, PASS). The seven rows that were *proposed* were decided on Nov 24 ([D61](../status/decisions.md#d61--alpha-10-surface-the-proposed-operator-commands-user-nov-24));
+-see the [record](#decision-of-the-proposed-rows-nov-24) at the end of this page.
++Alpha 1.0 uses Linux FUSE over TCP or RDMA and direct fragment I/O.
++Background packing runs automatically. The cluster enables `.efs` commands
++by default and leaves scratch expiry off until an operator enables it.
+
+ [Alpha guide](alpha-1.0-guide.md) · [POSIX subset](alpha-1.0-posix.md) ·
+-[Release notes draft](../release-notes/alpha-1.0.md) ·
+-[Findings](../status/2026-10/s-docs-alpha-1.0-20261024.md)
+-
+-The alpha profile (A2) is: Linux FUSE client, RDMA or TCP, direct fragment
+-I/O, `.efs` commands on, background packing on, expiry governed by the
+-cluster expiry policy (off until an operator turns it on), containers
+-absent. Since A7 (D42) these are the only behaviors: fragment I/O is always
+-`O_DIRECT`, `.efs` follows the cluster commands-policy (on by default), and
+-expiry is in every build and follows the cluster expiry policy (D43; no
+-build switch, no environment variable; findings F7 and F8 closed).
++[Release notes](../release-notes/alpha-1.0.md) ·
++[Command audit](../status/2026-11/stage2-documents-20261124.md)
+
+ ## Binaries and scripts
+

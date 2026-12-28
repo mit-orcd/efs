@@ -1,0 +1,92 @@
+diff --git a/README.md b/README.md
+index 85106f72c016105446658b41fc40d0d6eacc885d..0d0f5ca828a2dafb8c41960dd26c052fc9ef0005 100644
+--- a/README.md
++++ b/README.md
+@@ -1,60 +1,39 @@
+-# efs
++# EFS
+
+-**Accepted deployment contract (D36, Oct 9):** three nodes are the minimum;
+-four nodes provide the maximum two-node-loss safety target; additional nodes
+-scale volume and performance across all dimensions. Today's fixed 2+1 data and
+-three-voter metadata groups do not implement that four-node guarantee. See
+-[binding requirement and implementation gates](docs/status/node-count-protection-20261009.md); preserve the requirement
+-rather than deriving the design from current code.
++EFS is a distributed filesystem for Linux. A FUSE mount gives applications
++one filesystem across 3 to 16 servers over TCP or RDMA. EFS replicates
++metadata with Raft and protects file data with 2+1 erasure coding.
+
+-A distributed filesystem in C with a Linux FUSE client, Raft metadata and
+-2+1 erasure-coded storage. Supports TCP, InfiniBand/RoCE RDMA, multiple
+-storage roots, quotas, garbage collection, and buffered or direct fragment I/O.
+-The current runtime supports three or four servers and two metadata Raft groups.
++## Alpha 1.0
+
+-**Pre-alpha:** persistence, session fencing and automatic fragment repair
+-remain unfinished. Use disposable data; see [implementation limits](docs/status/spec-implementation.md).
++Released December 21, 2026 · [Source][source] · [Release notes and limits][notes] · [Test results and exceptions][report]
+
+-## Build and start
++**Use disposable data on a trusted network.** Daemon ports have no
++authentication. Two server failures can make files unreadable. Durability
++after sudden power loss remains unverified.
+
+-Requires Linux, a C compiler, `make`, `pkg-config`, Python ≥3.9,
+-**libfuse3 ≥3.12** and **libibverbs** development libraries. Build on the
+-machine class that runs the binaries (`-march=native`).
++## Get started
++
++The default branch contains older code. Check the [build requirements][guide]
++and clone the release tag.
+
+ ```bash
++git clone --branch v1.0.0-alpha https://github.com/mit-orcd/efs.git
++cd efs
++scripts/deploy-libfuse.sh
+ make
+-make test
+-make docs-check
+ ```
+
+-Start with the [three-node quick start](docs/using/quickstart.md).
+-[Configuration](docs/using/power-user.md) covers transport, storage and cache settings;
+-[operations](docs/operations/operations.md) covers management and safe shutdown.
+-
+-## Portal preview
+-
+-![External AMD cluster portal showing four servers and two FUSE mounts](docs/images/cluster-portal-amd.png)
+-
+-**The portal is maintained separately and is not yet included in this repository.**
+-The picture shows illustrative values on one AMD host using RXE software RoCE;
+-it is not a benchmark or a live health report.
+-
+-## Tested checkpoint
+-
+-**[v0.2.0-pre-alpha](https://github.com/mit-orcd/efs/tree/v0.2.0-pre-alpha)**
+-passed POSIX, two-client and cold-remount suites on AMD for all four combinations:
+-direct/buffered fragment I/O × TCP/RXE RDMA. Each passed 216 POSIX tests
+-(one unsupported mmap skip), 64 peer tests and 26 cold-verification tests.
+-These runs do not establish hardware power-loss durability or cross-host RDMA acceptance.
+-[Results and evidence](docs/status/v020-amd-release.md).
+-
+-## Documentation
+-
+-- [Docs index](docs/README.md) — tools and guides.
+-- [Architecture](docs/how-it-works/architecture.md) — accepted design.
+-- [Current status](docs/status/README.md) — remaining work and acceptance gates.
+-- [Testing](docs/how-it-works/testing.md) — suites, profiling and measurement.
++Follow the [three-server quick start][quickstart] to mount EFS and write
++your first file.
+
+-Development continues on `devel`; tags identify tested checkpoints.
++[Operations guide][guide] · [Supported features][features] · [POSIX behavior][posix] · [Development][devel] · [MIT license](LICENSE)
+
+-MIT. See [LICENSE](LICENSE).
++[source]: https://github.com/mit-orcd/efs/tree/v1.0.0-alpha
++[notes]: https://github.com/mit-orcd/efs/blob/devel/docs/release-notes/alpha-1.0.md
++[quickstart]: https://github.com/mit-orcd/efs/blob/v1.0.0-alpha/docs/using/quickstart.md
++[guide]: https://github.com/mit-orcd/efs/blob/devel/docs/using/alpha-1.0-guide.md
++[features]: https://github.com/mit-orcd/efs/blob/devel/docs/using/alpha-1.0-surface.md
++[posix]: https://github.com/mit-orcd/efs/blob/devel/docs/using/alpha-1.0-posix.md
++[report]: https://github.com/mit-orcd/efs/blob/4a98e82a5199177eafb15e42bcb4d62f9c3d17f8/docs/status/2026-12/release-gate-d6c2a095ec2a-20261221.md
++[devel]: https://github.com/mit-orcd/efs/tree/devel

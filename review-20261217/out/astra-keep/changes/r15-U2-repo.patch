@@ -1,0 +1,170 @@
+diff --git a/docs/status/2026-11/u2-k136-group-guards-20261118.md b/docs/status/2026-11/u2-k136-group-guards-20261118.md
+index 4a3ae4d03fad71fd9412a1b01406135333170f7f..9d5f10bb556e09128581b529733d52f317aa6b37 100644
+--- a/docs/status/2026-11/u2-k136-group-guards-20261118.md
++++ b/docs/status/2026-11/u2-k136-group-guards-20261118.md
+@@ -1,6 +1,6 @@
+ # U2 K136 own-group reads and directory lifetime — November 18, 2026
+ 
+-Verdict: **candidate; Linux build PASS, further qualification in progress**.
++Verdict: **candidate; native Linux/live/TSan PASS; fast suite FAIL; ASan runtime NOTRUN; original-product live control inconclusive**.
+ Branch `u2-group-local-20261118`, pinned base
+ `00d306feaf35400913ce9c24749470b11b858164`. No K-row closure, merge or push.
+ This page supersedes U2's initial partial-checkpoint scope; old checkpoint
+@@ -9,6 +9,75 @@ source/evidence is retained separately and is not relabeled as final testing.
+ The exact final source/graph objects and raw manifests are recorded in the
+ external handoff; final-source verification is appended after the frozen run.
+ 
++## November 19 final Linux qualification and closure
++
++Exact tested source: `bb00f990ae11b53e89ebb5fc9c8ffda9ad7b8978` on
++`u2-group-local-20261118`; archive SHA256
++`dbaf4853bde89471e199db8f7b1412f7e80d3a38ac61820514c31fac3fd5415b`.
++Product source is unchanged from `5f3e106c860ecc32bd154916283ff0e7ae996fdb`.
++Environment: fcstor009, Rocky EL9 x86_64, 24 CPUs, private libfuse 3.16.2,
++TCP replicas and FUSE mounts under the exact U2 scratch root. No protected
++17432–17435 ports, data1/data2 paths, foreign clusters or shared SSH master
++lifecycle operations were used. Earlier Linux NOTRUN statements below are
++historical and superseded by these receipts.
++
++| Gate | Final result |
++| --- | --- |
++| Native `make -j8 CC=/usr/bin/gcc test-bins` | PASS, product/fault daemons and units built |
++| Maintained fast driver, `EFS_TEST_TARGET=test`, jobs 8 | FAIL: total 571, one LSan attachment failure, five NOTRUN |
++| Held CREATE versus removed HASHED parent | PASS, 5.897/90 seconds |
++| Replica digest workload, four writers, eight mount generations | PASS, 244.990/300 seconds, acknowledgements 6188/6067/6205/6066 |
++| Late truncate slow/fenced/session/overwrite | PASS, each within original 20-second bound |
++| External cold restart persistence | PASS, 8.919/180 seconds |
++| K22 snapshot import, 838 byte-exact files and RSS bound | PASS, 97.942/185 seconds |
++| Retained-tail replay from captured valid KV/applied state | PASS, contiguous CRC-validated committed tails replayed on all three nodes |
++| Full standard `make CC="$CC" tsan-check` | PASS: 66 run, zero failed, 860 seconds |
++| Standard `make asan-check` | NOTRUN after probe's fatal LeakSanitizer attachment failure |
++| Full ASan+UBSan `test-bins` build | PASS build only; runtime NOTRUN |
++| Original-product live control | INCONCLUSIVE: build PASS, test exit 1 at readiness deadline after 33.693 seconds; no semantic kill |
++
++TSan used GCC and a private, signature-verified Rocky libtsan runtime; the
++initial missing-library failure and the first ineffective environment-only
++CC override are retained. ASan runtime checks were not disabled. Host
++`ptrace_scope=2` was read only. The original fast prefix test self-deleted
++its temporary binaries; original logs and exact source remain, but an
++original failing-binary hash is unavailable. A proposed retained-prefix
++reproduction was NOTRUN at closure and is not claimed as evidence.
++
++The original-product control used base
++`00d306feaf35400913ce9c24749470b11b858164`, only the identical read-only FIFO
++hold and its setting inventory/count, and the candidate black-box driver.
++No metadata/session/transaction guards were backported. Archive SHA256:
++`106fbe5c359f19e2f6a4984d8b84527d363b952e4586283c77e0f3d306a81d89`;
++hold patch SHA256:
++`e391aaff10dcbd5d7f0ed95e321c81613f898690ea06bb5f4d33ab5be5e41e4f`.
++Its command was `timeout --signal=INT --kill-after=20 90 python3
++ tests/test_k136_removed_parent.py`. It failed with
++`no held-CREATE readiness before deadline`, not the intended late-CREATE
++assertion. No compile, setup, deadline or readiness failure counts as a kill.
++The separate native real-close baseline did reach its intended foreign-KV
++assertion; candidate passed with 20 audited own-group accesses.
++
++Raw logs, scripts, source hashes, binary hashes and all failed attempts:
++`/Users/mike/Documents/Codex/2026-11-18/U2/evidence/orcd-20261119` and
++`fcstor009:/home/erbmi1/efs-artifacts/U2-20261119/run-5f3e106c8-xrul77y_`.
++Reproduction uses the pinned Git archives, private fuse prefix, normal Make
++commands above and the committed `tests/test_k136_removed_parent.py`,
++`tests/test_k136_replica_digest.py` and sanitizer drivers; raw fixtures are
++retained for the unresolved control investigation, not required source inputs.
++
++Cleanup is **BLOCKED by automatic approval review**, not completed. Review
++rejected deleting the 3.9 GiB owned scratch and releasing the reservation
++because unresolved replay stores could be erased after a completion gate
++was removed. No rejected cleanup was retried. The preservation-only path
++retains the complete scratch, failed fixtures and reservation:
++`/tmp/efs-U2-20261119-5f3e106c8-xdj3sh7f`, token
++`U2-20261119-5f3e106c860e`, lock
++`/tmp/efs-host-reservation-fcstor009.lock`. Any later deletion requires
++verified retained evidence, fresh exact process/mount/token checks and
++`/home/erbmi1/bin/edelete --force --delete` on that exact scratch path.
++No merge, push, foreign resource cleanup or K-row closure is claimed.
++
+ ## Invariants, capture and apply ownership
+ 
+ ### Missing parent and RMDIR victim
+diff --git a/graphify-out/GRAPH_REPORT.md b/graphify-out/GRAPH_REPORT.md
+index 83456118d8216653330c6f61c34dd52d8164339a..2334f45ea355950385ea5f6158137a4460b4e84e 100644
+GIT binary patch
+delta 51
+zcmZ3duufruu0~RlfkB$3r9on<p<$A#ajJ!7YEqJETC!!bMOs=)qGe)=d6I>txy8oN
+GoBRNxs}N@Z
+
+delta 51
+zcmZ3duufruu7+uvajKz#S+a$hL27ccu~AZrp{a?bp_!3|aax)|s(E6nrKMR~O47#A
+GoBRNZ9S@oS
+
+diff --git a/graphify-out/cache/last_query_stamp b/graphify-out/cache/last_query_stamp
+index 77eac1dd736466365bb8afc7070b5ebe81dfff7c..de32e0867742b054e8a06b4dc87584ed232665bc 100644
+GIT binary patch
+literal 18
+ZcmXpsw=^|0wluRa)iba(Ff}za1OOv41F8T3
+
+literal 17
+YcmXpsw=^-ZG%+_e)H5(QH#0H<03S;ObN~PV
+
+diff --git a/graphify-out/graph.json b/graphify-out/graph.json
+index 1bff796d3bc0b8acb9d616915e216738a8f57a80..8fd162e9c9dcb4327a676c0196766e4132b8486d 100644
+GIT binary patch
+delta 2880
+zcmW;M^?Md%97ger(H*0^8NFa^FCC-1JN7O>83rOK7)W<_j8?i0LQzl}1q4w*P!JH1
+zFbE4g#~;q;y1#$G^Q5j`6`D%h;?jl%gW=)Hfk1eCQba^BIw~nPkQ59?Cnp3FVv~~-
+z;{)-DF~QhCOzfDHv=dU&rlAmWr=#?gfihAi%1l`(D`lhXl!J0oF3L@LD3tP2KFUu8
+zs2~-h!c>HcQZXt{C8#8oqS91`%2GKhPZcPPDpDn?OjW2VRio+@P7xGIQB;GXsV2ox
+zECr|*)uuXBm+Db{YCsLC5jCbbYC=t^88xRC)RJ0JYidJnsU5Ya4%Cr4QD^ExU8x&&
+zrykUkdQorcLw%_q^{03WQUWDX5+&0B8c5I4^E8N3XfVA%FVai&G7X_uXehl(!)Q3Y
+zMz7Nd8cA=^oAegFO{3@?8ckzpERCb_G=V14B$`Z9Xev#k=`@38(kz-yb7(HjqxrOe
+z7SbYGOiO4fEu&OgPAh07t)kVmhSt)%^d7CF^|XOD(k9wWTWBk7qwTbVcG50-pFW@u
+z=_A@rduT81qmStm+E1U-XLNuL(&zLA9iqc@gpSfNI!-6(Bz;L=(J4AjXXtA>OXuht
+zI#1uycXWX+(k1$yF4GnIfqtZ`bd7$Z>vV%|($92@Zqpt5h3?Wlx=#=2SNe^9r$6W+
+zJ)+0-g#M(z=x_Rm{-vk%Yzl9G21$tgf2MP#mkg3oGD&91B3UJyWS1P0Q*ude$s?hX
+zSMo`IDIf)<kQA08QdEjbaVa4srIeJGGE!E`NqMOtVNy{lNoA=bRi&C#mvD)YNQsgf
+z5-l|)Mq(u(wWPMxk-Ab(>PrJ@D2=4C#7PrrD$S(1w2+q4N?J=BX)Eody>yU{(n&f?
+z7wIb9q`UNxp3+NtOCRYg{iMIdOHdLdQIaHC2FO5pPM()Rk|KlU1$j|kl9y$Oydp#8
+zRT(D3<u!R-M#xBcL*A6P<ZT%x@5pEwBV%QpjF$;AQ6|Y`nIcnVnoO4&GE-*BY?&i-
+zWuDBJ1+q{U$zoX|OJ$j)%5qsDD`l0emNl|g-j(-covfD)vQak4X4xWJWt(i59kNq)
+z$@}twd?+8uZrLMyWuJU3pU8gsR6dgfa!@{(FXWIMmLqahj>&O3At&Wa`ASa7X*nZb
+z%UL-m-^h9SR=$%9a#1eH_i|aT$Pe<PT$O9`lU$b@a#MbmTXI|O$S-nN?#X?5Aiv6Q
+z^1J*Y59N_OmM8M3{3U<OKk~0Um1k-A{z4dOBt-r{)49@12FWOyB(r3ZtddQ#OAg5?
+zxg@vbkx<Di`6Ry-kb+W33QG|wD#fI@l#r5AN=i!^DJ$iqyi|}dsVJ4CvQ&|(QcbE$
+zxI{>#L`e;amYNbHu@aD4Qd{asU8yJarGYe*M$%Z~q=__@X3|_*NK0uYt)-2$m3Goz
+wI!H(9B%P&;bd_$>U3y4Q=_S3TkMxy((qG~wC<&4%Ns=rBLiY3hg+xyO4-8X;XaE2J
+
+delta 2880
+zcmW;Mb$bwG97f@b(H*0^I~Htgbd2uqS|OnlB8_y2q|yzxw9?%QN=So6BOu-BIs9?%
+z>-l|v_g%DnS>PgC6P2)NSbS()a8P(mM0ikKOiXA<bZl@~*~sAVkciOu_@KCQUE?An
+z!{cM4NB2rNzE{Eo6hQ7ol$erGQc6b2DFvmZRFs<1P+Cey=_vyRQbx)|nJEiprEHX)
+za!^jnMY$;t<)wU-p9)YxDnx~;2o<GbRGdmsNh(F9sSE{CFojSkm8CEWr*afQkyM^4
+zP(`Xlm8l9<rD{~2YETr_q*_#)>QG&(NA;-zHKaz=n3_;iYDUee1+}DB)SB8*TWUw`
+zsRMPSPSlyYP*;kk7>cDhil=V$9(AW4)RTJA`}6^QNWG~K^`(CF5%s5!X#fqRK{S|#
+z&`=si!|4+mK_h7tjixa)md4R|nm`ljQ<_Ad(PWxJQ)wDary2A)eL*v67R{zPG?(Vl
+zd|E&YX%Q`^CA5^5(Q^8dzM`+`8~T>MqwnblT0tvm6|JT<w3gP<kMt9*rwz1`HqmC<
+zLR)DYZKoZylXlT=+CzJ3AMK|DbdY|gU+54WreEndIzmV37#*kI=>(mmQ*@fn&{;Z1
+z=jj6dL4VR;^f&!O7wHmRrYm%nuF-Y6LI2WCx<$9?Ke|JA=^ovu2lS90(PMf-Pw5#w
+zrx)~+UeRlMLvJVX_NS5r$h$L<E3qVzq>@aMOA1LTsU)?ek+hOd(n|&jl#G%|GD{Z8
+zD%m8v<dB?_OL9vd$t(FJzZ8&yQb-C*5h*Igq_~ujl2S@aOBo50U<r{>DJx+TF6AUb
+zBBi`kkcv`CDoYiqD%GUA)Q~8tDYc}w)RDSUPwGnpX()}Pu{4pU(oC953u!5>q_wn>
+zw$e`8O9$yFouspLk**RgF%m0r5-;84J?Snzq^I<f_vHimP<l%r=_~!@Bk3<6%K#ZD
+zgJiG_k)bk7hRY{1LPp9c87*UEtc;WKGC?NFr!q-ClgTngrph##E;HnF`9fyOESW8H
+zWUkDU`LaM3$|6}TOJu1mljZWId?jDYH}b7~C*R8tvO-qMDp@USWUZ`|ALS=mFB@c|
+zY?95gMYhT|*)BU|r|gp5vPbsHKG`n^<e>a4zsMmuEWgTcazu{GF*z>3%LzFtr{uJp
+zk+X76&dUY)L;jS%<Zt;$F3KgjELY^JT$Af^L;jVUa!YQ@e{x6e%00O+59FadlE?By
+zp2{<ME-&Pzypq@QM&2gi`wL(skN|miCUPZ~B$8B;NpeXcDJ7MpmNb%9(n)&BAc2xm
+zGD&91B3UJyWS1P0Q*ude$s>6spX8SUQcwy>VJRX-rI-|#5>ir1Nogq~K@uz>5-MdS
+zOv0s{L`bBRmkLr*DoJIjB2}fDRF@hOB{ij%)RsC@SL#W9X&?=yku;Vj(o~vBb7>(h
+prIoanHqutwNqgxa9i@|WmM+p&q9sORB~Id{Tfk1fzkrY_{{tP?gPQ;V
+
+diff --git a/graphify-out/source-manifest.json b/graphify-out/source-manifest.json
+index 9fffb705d38d28330d733cb3628e950f908ac670..7384d7e9956f47c3568b36708034a579d46baf05 100644
+GIT binary patch
+delta 62
+zcmexyPvFNrfrb{w7N!>FEi69zI!Q?e25FX-28pSLhDoNzsTP*0NlB(@$(G3$X=y2m
+RmWe6mNfwso7D`;TTmZRc6X*Z{
+
+delta 62
+zcmexyPvFNrfrb{w7N!>FEi69zI;LsHsfGq-$rfe?smaO4MoB4#rY4q#W=0mqX=w(j
+R=8376mS$-wNlIL`TmYcg6B_^k
+

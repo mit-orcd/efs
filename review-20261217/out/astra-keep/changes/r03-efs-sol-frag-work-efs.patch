@@ -1,0 +1,257 @@
+diff --git a/docs/status/a11-fragment-layout-spec.md b/docs/status/a11-fragment-layout-spec.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..c265be95e58921a4b7e7c32ec80112b22b5d5908
+--- /dev/null
++++ b/docs/status/a11-fragment-layout-spec.md
+@@ -0,0 +1,15 @@
++# A11-FRAG · D166 · Phase 0 proposal
++
++Source: devel `4ab2f368a47d3647e4000b764d59a866fbe4bcb9`. The implementation choices below are proposals.
++
++1. **Name.** Canonical lowercase hex `eeeeeeee.iiiiiiiiiiiiiiii.cccccccc.f.gggggggggggggggg.ssssssssssssssss` (export u32, inode u64, chunk u32, slot 0/1/2, nonzero generation u64, eight checksum bytes in wire order). 70 bytes against NAME_MAX 255. Keep the inode hierarchy and 1024-chunk directories in `src/server/store.c:402–445`. Each actual directory holds up to 3,072 live names (1,024 chunks × 3 slots), independent of the billion-file population per member. Retained old or unpublished generations can add entries until reclaimed. Keep the existing depth; revisit only if physical measurements justify a leaf. XFS indexed directories give hash-tree lookup plus collision comparisons; create is that lookup plus inode/entry allocation and journal work, unlink plus entry removal and journal work. Cost is path traversal plus indexed operations, with possible tree splits/joins and final block release. Latency and collision tails need measurement.
++2. **Authority and geometry.** Persist logical chunk image length per immutable base/span, slot-presence mask, generation and sums in the committed row. Carry the same tuple through the admitted ticket before publication. GET uses the metadata-derived tuple to address and verify; the name identifies the candidate and detects disagreement, and size on disk verifies length. Never infer the expected tuple from the directory. For logical length L through 64 KiB use slots 0 and 2 with common length round4K(L); above it split at ceil(L/2), zero-pad each half at its tail to round4K(ceil(L/2)), and XOR the padded halves. Persist image length separately from writer end and current inode size. Existing records distinguish image identity and delta coverage but GET omits lengths/sums (`include/efs/protocol.h:913–935,1777–1811`).
++3. **Write and recovery.** With a durable admission and retirement guard, create/sync any new ancestors, open final name with O_DIRECT (D42), O_CREAT|O_EXCL|O_NOFOLLOW, pwrite the exact padded payload (handle partial writes), fdatasync, then fsync the containing directory and any outstanding ancestors. Batching is allowed when both barriers cover each ACK. Reuse the 1.0 name barrier: the synchronous path fsyncs the file then calls sync_fragment_parents, which groups containing-directory fsyncs and skips only pinned proven ancestors, with full-walk fallback (store.c:1543–1660,2740–2759). The 1.0 async path ACKs before its root syncfs and durable sequence record (store.c:1803–2310,2746–2755). Keep root bookkeeping for COMMIT and recovery; require both barriers before the new durable PUT ACK. REPORT commits the row before acknowledging visibility. On EEXIST validate exact name, length and bytes and repeat barriers before ACK. Before open there is only admission/possibly directories; between open/write and fdatasync a file can be absent, empty, short or corrupt; between fdatasync and directory sync the complete file may lack a durable name; after directory sync it is a durable candidate. A crash before REPORT leaves an admitted candidate. After proving Raft state and fencing in-flight admissions, recovery verifies referenced/admitted files using authoritative metadata and walks canonical names only to find orphan candidates. Delete only proven orphan/retired names with directory sync. Unknown authority stops reclamation. Rebuild missing live files from surviving verified slots. See `store.c:1576,2562–2759` and `src/server/recovery.c:354,416,551,706–757`.
++4. **Versions and growth.** Read/verify and decode prior live bytes when necessary, overlay changes, re-encode, admit a fresh generation, write each present slot as in §3, then CAS publish. At 64 KiB → 64 KiB+1, 65 KiB or 68 KiB write three 36-KiB payloads (108 KiB), versus two 64-KiB payloads before growth; within the upper tier rewrite up to three 64-KiB payloads (192 KiB at 128 KiB). These are payload totals before zero omission; both versions can coexist. Reclaim retires exact old names after committed supersession and existing read-view/retirement checks; open descriptors finish on the old inode, stale unopened references refresh metadata on ENOENT. See `src/client/write.c:7141–7181`, `src/server/store.c:1397,3499`.
++5. **Scrub/rebuild.** Check live fragments by authoritative tuple and cross-check names, validate canonical encoding and shard, exact fstat length and checksum of all padded bytes. Report an absent expected name as missing and a conflicting filename as an anomaly. Reject malformed, short, oversized or corrupt data. Recompute the expected slot from verified peers, verify its expected sum, and durably restore the same generation/name under the repair guard; remove a proven corrupt incumbent under that guard before creating its replacement. See `store.c:2562,2636,2666,3037`, `src/server/raft_host.c:14549`, `src/server/put_upload.c:214`.
++6. **Packing.** Keep the ≤16 KiB policy, packed refs, packed on-disk format and segment rebuild. Update the packer's source-read adapter to pass the unpacked candidate tuple (`include/efs/pack_mapping.h:169`, `src/server/packer.c`, `src/server/segment_store.c:630`).
++7. **Zero.** Derive slot existence from geometry and persist an explicit presence mask at admission and publication. An omitted logical slot synthesizes verified zeros; slot 1 in copy mode is structurally absent. Only a present slot can be missing, degraded, or rebuilt to disk. Check zero/mask consistency before publication. See `src/client/write.c:6417–6455`, `src/client/read.c:554`, `src/server/recovery.c:534–551`.
++8. **Space.** Charge padded payload bytes including live candidates until exact-name unlink; report filesystem allocation separately from payload charge. Unlink drops the directory entry; data blocks remain while an fd holds the inode and filesystem free-space counters reflect release after final close and filesystem processing. Directory/metadata overhead and packer overlap can affect statfs; directory fsync establishes persistence, not immediate space equality. See `src/server/store.c:1028,1308,3260`, `src/server/reclaim.c:934`, K356/K423.
++9. **Refusal.** Check a durable layout marker on each root before startup writes, replay or serving. Initialize only positively empty roots; reject missing marker on occupied roots, mixed markers or unsupported values with path and expected format. Bump peer/client protocol; reject old or unknown peers before membership changes, including bootstrap/discovery and rejoin. See `src/server/efsd.c:758,854,1233–1263`, `src/server/handler.c:334`, `src/server/cluster.c:16,192`, `include/efs/protocol.h:493,855`.
++10. **Change map.** Client: `src/client/write.c` (hash_write_fragments, put_fragments_parallel_body, full-image encode and rewrite callers), `read.c` (fetch_published_once, candidate reads, efs_client_get_fragment and reconstruction), `client_internal.h`, `put_ticket_owner.c` (ticket admission), `inode_rpc.c` (GETCHUNKS cache feed), `ops.c` (chunk cache population). Metadata/wire: `include/efs/{protocol,metadata,meta_apply,meta_cmd,put_upload}.h`, `src/common/{publication,protocol}.c`, `src/meta/put_ticket.c`, `src/meta/meta_apply/pub_stage.c` and `src/meta/metadata.c` (efs_export_set_chunk/get_chunk and span cache). Carry L/mask/sums through PUT_ADMIT, PUT ticket/upload, REPORT and GETCHUNKS (including spans), GET_CHUNK request and checksum/frame-length reply, DATA_PROVE, recovery inventory, REBUILD_PUT and conditional GC. Server: `src/server/{store.c,server_internal.h}` (path/root cache, shard_io_thread, server_write_fragment_to_path, fragment_read_root, server_store_prove, recovery_walk_dir, gc_dead_directory, server_gc_superseded_delete, compute_dir_usage); `put_upload.c` (put_upload, server_data_prove, rebuild and degraded codec), `put_orphan.c` (put_orphan_delete_one), `reclaim.c` (recover_walk), `recovery.c` (rv_chunk_ref/rv_ticket), `packer.c` (unpacked source reads), `writer.c` (write dispatch), `store_nvme.c` (NVMe adapter tuple propagation), `cluster.c` (join/rejoin), `storage_roots.c` (startup check). #692 file overlaps: `efsd.c` (startup/join), `handler.c` (HELLO/GET/PUT/rebuild dispatch), `raft_host.c` (pack_publish_cmd, host_pub_pack_inner, host_rebuild_pass, recovery_chunk_cb, member HELLO), and `store.c` (fragment functions and rejoin; no node-list edits planned). Inspect `put_fence.c` guard integration with #692; reuse its existing admission/seal API. Record-page code `include/efs/frag_record.h` and `src/common/frag_record.c` remains for other record consumers. Update direct store callers/fixtures identified by the API change, including `src/bench/bench_local.c` and `tests/test_{store_gc,store_overwrite,store_durability,reclaim,put_orphan_server,verification_matrix,sum_sizes,b_geometry,ba_upload_retire}.c`; add boundary/crash assertions there.
++11. **Decisions.** Length and mask are approved. Preserve spans with per-object geometry; use the approved full-image CAS for growth. Measure the approved two-barrier ACK against devel. Fable ruled in #693/3854: #692 precedes server integration and A11-T1 precedes client integration (write.c, put_ticket_owner.c, client_internal.h). Branch from fresh devel after both land. Before then, only the isolated codec, geometry and red-first vectors may be added. Physical measurements await host handoff and owner approval.
+diff --git a/include/efs/fragment_layout.h b/include/efs/fragment_layout.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..05d997a789843553a3cb6bd07d60cef5741119e8
+--- /dev/null
++++ b/include/efs/fragment_layout.h
+@@ -0,0 +1,33 @@
++#ifndef EFS_FRAGMENT_LAYOUT_H
++#define EFS_FRAGMENT_LAYOUT_H
++
++#include <stdbool.h>
++#include <stdint.h>
++
++#define EFS_FRAGMENT_NAME_BYTES 70u
++#define EFS_FRAGMENT_NAME_CAPACITY (EFS_FRAGMENT_NAME_BYTES + 1u)
++#define EFS_FRAGMENT_CHECKSUM_BYTES 8u
++
++struct efs_fragment_name {
++    uint32_t export_id;
++    uint64_t inode;
++    uint32_t chunk;
++    uint8_t slot;
++    uint64_t generation;
++    uint8_t checksum[EFS_FRAGMENT_CHECKSUM_BYTES];
++};
++
++/* Logical ranges within the chunk image, before zero padding. A zero
++ * length in slot 1 means structural absence. Content omission is external. */
++struct efs_fragment_split {
++    uint32_t data_offset[2];
++    uint32_t data_length[2];
++    uint32_t stored_length;
++};
++
++bool efs_fragment_name_encode(const struct efs_fragment_name *name,
++                              char out[static EFS_FRAGMENT_NAME_CAPACITY]);
++bool efs_fragment_name_decode(const char *text, struct efs_fragment_name *out);
++bool efs_fragment_split(uint32_t logical_length, struct efs_fragment_split *out);
++
++#endif
+diff --git a/src/common/fragment_layout.c b/src/common/fragment_layout.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..aa74b7f03954f76d3c2f047a9b8880f4f45e7298
+--- /dev/null
++++ b/src/common/fragment_layout.c
+@@ -0,0 +1,96 @@
++#include "efs/fragment_layout.h"
++
++#include <stddef.h>
++#include <string.h>
++
++static const char hex[] = "0123456789abcdef";
++
++static void write_hex(char *text, unsigned digits, uint64_t value)
++{
++    while (digits != 0) {
++        text[--digits] = hex[value & 15u];
++        value >>= 4;
++    }
++}
++
++static bool read_hex(const char *text, unsigned digits, uint64_t *value)
++{
++    uint64_t parsed = 0;
++    for (unsigned i = 0; i < digits; ++i) {
++        const char *digit = strchr(hex, text[i]);
++        if (!digit || *digit == '\0')
++            return false;
++        parsed = (parsed << 4) | (uint64_t)(digit - hex);
++    }
++    *value = parsed;
++    return true;
++}
++
++bool efs_fragment_name_encode(const struct efs_fragment_name *name,
++                              char out[static EFS_FRAGMENT_NAME_CAPACITY])
++{
++    if (name->slot > 2 || name->generation == 0)
++        return false;
++
++    write_hex(out, 8, name->export_id);
++    out[8] = '.';
++    write_hex(out + 9, 16, name->inode);
++    out[25] = '.';
++    write_hex(out + 26, 8, name->chunk);
++    out[34] = '.';
++    out[35] = (char)('0' + name->slot);
++    out[36] = '.';
++    write_hex(out + 37, 16, name->generation);
++    out[53] = '.';
++    for (unsigned i = 0; i < EFS_FRAGMENT_CHECKSUM_BYTES; ++i)
++        write_hex(out + 54 + 2 * i, 2, name->checksum[i]);
++    out[EFS_FRAGMENT_NAME_BYTES] = '\0';
++    return true;
++}
++
++bool efs_fragment_name_decode(const char *text, struct efs_fragment_name *out)
++{
++    struct efs_fragment_name name;
++    uint64_t export_id, chunk, byte;
++
++    if (strlen(text) != EFS_FRAGMENT_NAME_BYTES ||
++        text[8] != '.' || text[25] != '.' || text[34] != '.' ||
++        text[36] != '.' || text[53] != '.' ||
++        text[35] < '0' || text[35] > '2' ||
++        !read_hex(text, 8, &export_id) ||
++        !read_hex(text + 9, 16, &name.inode) ||
++        !read_hex(text + 26, 8, &chunk) ||
++        !read_hex(text + 37, 16, &name.generation) || name.generation == 0)
++        return false;
++
++    name.export_id = (uint32_t)export_id;
++    name.chunk = (uint32_t)chunk;
++    name.slot = (uint8_t)(text[35] - '0');
++    for (unsigned i = 0; i < EFS_FRAGMENT_CHECKSUM_BYTES; ++i) {
++        if (!read_hex(text + 54 + 2 * i, 2, &byte))
++            return false;
++        name.checksum[i] = (uint8_t)byte;
++    }
++    *out = name;
++    return true;
++}
++
++bool efs_fragment_split(uint32_t logical_length, struct efs_fragment_split *out)
++{
++    const uint32_t block_size = 4096u;
++    const uint32_t max_fragment = 64u * 1024u;
++    if (logical_length == 0 || logical_length > 2 * max_fragment)
++        return false;
++
++    uint32_t first = logical_length;
++    if (logical_length > max_fragment)
++        first = (logical_length + 1) / 2;
++    uint32_t second = logical_length - first;
++
++    *out = (struct efs_fragment_split) {
++        .data_offset = {0, second ? first : 0},
++        .data_length = {first, second},
++        .stored_length = (first + block_size - 1) & ~(block_size - 1)
++    };
++    return true;
++}
+diff --git a/tests/test_fragment_layout.c b/tests/test_fragment_layout.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..82f4e9838143272bf7fd1119a910d915a15ab53b
+--- /dev/null
++++ b/tests/test_fragment_layout.c
+@@ -0,0 +1,89 @@
++#include "efs/fragment_layout.h"
++
++#include <assert.h>
++#include <string.h>
++
++static void test_name(void)
++{
++    const struct efs_fragment_name original = {
++        .export_id = 0x01234567, .inode = UINT64_MAX, .chunk = UINT32_MAX,
++        .slot = 2, .generation = UINT64_MAX,
++        .checksum = {0, 1, 0x23, 0x45, 0x67, 0x89, 0xab, 0xff}
++    };
++    const char expected[] =
++        "01234567.ffffffffffffffff.ffffffff.2.ffffffffffffffff.000123456789abff";
++    struct efs_fragment_name decoded;
++    char name[EFS_FRAGMENT_NAME_CAPACITY];
++
++    assert(strlen(expected) == EFS_FRAGMENT_NAME_BYTES);
++    assert(efs_fragment_name_encode(&original, name));
++    assert(strcmp(name, expected) == 0);
++    assert(efs_fragment_name_decode(name, &decoded));
++    assert(decoded.export_id == original.export_id);
++    assert(decoded.inode == original.inode);
++    assert(decoded.chunk == original.chunk);
++    assert(decoded.slot == original.slot);
++    assert(decoded.generation == original.generation);
++    assert(memcmp(decoded.checksum, original.checksum, sizeof(decoded.checksum)) == 0);
++
++    name[9] = 'F';
++    assert(!efs_fragment_name_decode(name, &decoded));
++    name[9] = 'f';
++    name[8] = '/';
++    assert(!efs_fragment_name_decode(name, &decoded));
++    name[8] = '.';
++    name[35] = '3';
++    assert(!efs_fragment_name_decode(name, &decoded));
++    name[35] = '0';
++    memset(name + 37, '0', 16);
++    assert(!efs_fragment_name_decode(name, &decoded));
++    assert(!efs_fragment_name_decode("01234567", &decoded));
++    assert(!efs_fragment_name_decode(
++        "01234567.ffffffffffffffff.ffffffff.2.ffffffffffffffff.000123456789abff0",
++        &decoded));
++    decoded = original;
++    decoded.generation = 0;
++    assert(!efs_fragment_name_encode(&decoded, name));
++    decoded = original;
++    decoded.slot = 3;
++    assert(!efs_fragment_name_encode(&decoded, name));
++}
++
++static void test_split(void)
++{
++    const struct {
++        uint32_t logical, first, second, stored, total;
++    } vectors[] = {
++        {1, 1, 0, 4096, 8192},
++        {4096, 4096, 0, 4096, 8192},
++        {4097, 4097, 0, 8192, 16384},
++        {65536, 65536, 0, 65536, 131072},
++        {65537, 32769, 32768, 36864, 110592},
++        {66560, 33280, 33280, 36864, 110592},
++        {69632, 34816, 34816, 36864, 110592},
++        {73728, 36864, 36864, 36864, 110592},
++        {73729, 36865, 36864, 40960, 122880},
++        {131072, 65536, 65536, 65536, 196608},
++    };
++    struct efs_fragment_split split;
++
++    assert(!efs_fragment_split(0, &split));
++    assert(!efs_fragment_split(131073, &split));
++    assert(!efs_fragment_split(UINT32_MAX, &split));
++    for (unsigned i = 0; i < sizeof(vectors) / sizeof(vectors[0]); ++i) {
++        assert(efs_fragment_split(vectors[i].logical, &split));
++        assert(split.data_offset[0] == 0);
++        assert(split.data_offset[1] == (vectors[i].second ? vectors[i].first : 0));
++        assert(split.data_length[0] == vectors[i].first);
++        assert(split.data_length[1] == vectors[i].second);
++        assert(split.stored_length == vectors[i].stored);
++        assert(split.stored_length * (split.data_length[1] ? 3 : 2) == vectors[i].total);
++    }
++}
++
++int main(void)
++{
++    test_name();
++    test_split();
++    return 0;
++}

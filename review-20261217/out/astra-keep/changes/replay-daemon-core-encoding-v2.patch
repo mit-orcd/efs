@@ -1,0 +1,1116 @@
+diff --git a/include/efs/recovery_journal.h b/include/efs/recovery_journal.h
+index 2af5358f6..65edd0670 100644
+--- a/include/efs/recovery_journal.h
++++ b/include/efs/recovery_journal.h
+@@ -154,4 +154,15 @@ int efs_recovery_journal_reclaim(struct efs_recovery_journal **journal,int direc
+     size_t max_scan,uint64_t max_bytes,
+     int (*forget)(void *,const struct efs_recovery_reference *),void *,
+     int *replacement_fd);
++/* Strong retirement: caller verified the exact dead reference against the
++ * current committed paired checkpoint, including every reader/pending/rebuild
++ * dependency. Unlike a hint, it supersedes old recovery-seal membership. */
++int efs_recovery_journal_retire_checkpoint(struct efs_recovery_journal *,const struct efs_recovery_reference *);
++/* Header V3 reserves 176..191 for the native snapshot anchor. Caller computes
++ * its own prefix CRC outside this reserved range and holds record ownership. */
++int efs_recovery_journal_prefix(struct efs_recovery_journal *,unsigned char prefix[192]);
++int efs_recovery_journal_reclaim_due(struct efs_recovery_journal *,uint64_t collected);
++/* Serialized diagnostic counters, never proof or deletion authority. */
++struct efs_recovery_journal_resources {uint64_t bindings,boots,journal_bytes,index_bytes;};
++int efs_recovery_journal_resources(struct efs_recovery_journal *,struct efs_recovery_journal_resources *);
+ #endif
+diff --git a/src/recovery/journal.c b/src/recovery/journal.c
+index 5b9d25a22..fb7c47793 100644
+--- a/src/recovery/journal.c
++++ b/src/recovery/journal.c
+@@ -84,7 +84,7 @@ static int reserve_boot(struct efs_recovery_journal *j)
+  * layout and CRC include reserved bytes. Epoch 0 belongs only to START. */
+ static int apply(struct efs_recovery_journal *j,const unsigned char p[128])
+ {
+-    if(memcmp(p,"EFSW123J",8) || get(p+120)!=efs_crc32(p,120))return -EBADMSG;
++    if(memcmp(p,"EFSW12J2",8) || get(p+120)!=efs_crc32(p,120))return -EBADMSG;
+     uint64_t kind=get(p+8),r0=get(p+16),r1=get(p+24),seq=get(p+32);
+     uint32_t boot=(uint32_t)(seq>>32),epoch=(uint32_t)seq;
+     if(!(r0|r1) || !boot || (kind!=4 && (get(p+104) || get(p+112))))return -EBADMSG;
+@@ -142,7 +142,7 @@ static int append(struct efs_recovery_journal *j,unsigned kind,uint64_t seq,
+                   const unsigned char *key,const unsigned char *sum,uint64_t generation,uint32_t incarnation)
+ {
+     if(j->failed)return -EIO;
+-    unsigned char p[128]={0};memcpy(p,"EFSW123J",8);
++    unsigned char p[128]={0};memcpy(p,"EFSW12J2",8);
+     put(p+8,kind);put(p+16,j->root[0]);put(p+24,j->root[1]);put(p+32,seq);
+     if(key)memcpy(p+40,key,32);
+     if(sum)memcpy(p+72,sum,32);
+@@ -174,7 +174,7 @@ int efs_recovery_journal_open(int fd,struct efs_recovery_journal **out)
+     do {anchor_read=pread(fd,anchor,sizeof(anchor),EFS_RECOVERY_JOURNAL_OFFSET-16);}while(anchor_read<0&&errno==EINTR);
+     if(anchor_read!=sizeof(anchor)){rc=anchor_read<0?-errno:-EIO;goto fail;}
+     if(!memcmp(anchor,"EFSW123S",8)) {
+-        if(get(anchor+8)!=1){rc=-EBADMSG;goto fail;}
++        if(get(anchor+8)!=2){rc=-EBADMSG;goto fail;}
+         if((rc=snapshot_open(j,st.st_size)))goto fail;
+     } else if(st.st_size-j->end>=EFS_RECOVERY_JOURNAL_RECORD) {
+         unsigned char magic[8];ssize_t n;
+@@ -536,7 +536,7 @@ static int snapshot_open(struct efs_recovery_journal *j,off_t size)
+ {
+     unsigned char p[128],digest[32]={0};int rc=image_read(j->fd,p,j->end);if(rc)return rc;
+     uint64_t nb=get(p+40),nk=get(p+48),nc=get(p+56),bytes=get(p+72);
+-    if(memcmp(p,"EFSW123S",8)||get(p+8)!=1||!(get(p+16)|get(p+24))||!get(p+32)||
++    if(memcmp(p,"EFSW123S",8)||get(p+8)!=2||!(get(p+16)|get(p+24))||!get(p+32)||
+        !nb||nb>SIZE_MAX/sizeof(*j->boots)||nk>SIZE_MAX/sizeof(*j->map)||nc!=1||
+        get(p+64)>UINT32_MAX||get(p+80)>1||!image_zero(p+88,32)||
+        size<j->end||bytes<4*128||bytes>(uint64_t)(size-j->end)||bytes%128||
+@@ -556,7 +556,7 @@ static int snapshot_open(struct efs_recovery_journal *j,off_t size)
+     for(uint64_t i=0;i<nk;i++,j->end+=128) {
+         if((rc=image_read(j->fd,p,j->end)))return rc;
+         uint64_t seq=get(p+72),retired=get(p+80),post=get(p+88);
+-        if(memcmp(p,"EFSW123K",8)||!(uint32_t)seq||retired>1||post>1||
++        if(memcmp(p,"EFSW123K",8)||!(uint32_t)seq||retired>2||post>1||
+            !image_zero(p+96,24)||boot_slot(j,(uint32_t)(seq>>32))==SIZE_MAX)return -EBADMSG;
+         struct binding *b=lookup(j,p+8);if(b&&b->seq)return -EBADMSG;
+         if((rc=grow(j)))return rc;b=lookup(j,p+8);
+@@ -610,7 +610,7 @@ int efs_recovery_journal_reclaim(struct efs_recovery_journal **owner,int dir,
+     for(size_t i=0;i<j->capacity;i++) {
+         const struct binding *b=j->map+i;if(!b->seq)continue;
+         int drop=0;
+-        if(b->retired&&!retained_contains(j,b->key)) {
++        if(b->retired&&(b->retired==2||!retained_contains(j,b->key))) {
+             struct efs_recovery_reference ref={.tag={{j->root[0],j->root[1]},b->seq}};
+             memcpy(ref.object,b->key,32);memcpy(ref.checksum,b->sum,32);
+             drop=forget(arg,&ref);if(drop<0){rc=drop;break;}
+@@ -645,14 +645,14 @@ int efs_recovery_journal_reclaim(struct efs_recovery_journal **owner,int dir,
+         ssize_t n=pread(j->fd,prefix+done_bytes,sizeof(prefix)-done_bytes,(off_t)done_bytes);
+         if(n<0&&errno==EINTR)continue;if(n<=0){rc=n<0?-errno:-EIO;goto io_fail;}done_bytes+=(size_t)n;
+     }
+-    memcpy(prefix+sizeof(prefix)-16,"EFSW123S",8);put(prefix+sizeof(prefix)-8,1);
++    memcpy(prefix+sizeof(prefix)-16,"EFSW123S",8);put(prefix+sizeof(prefix)-8,2);
+     done_bytes=0;
+     while(done_bytes<sizeof(prefix)) {
+         ssize_t n=pwrite(fd,prefix+done_bytes,sizeof(prefix)-done_bytes,(off_t)done_bytes);
+         if(n<0&&errno==EINTR)continue;if(n<=0){rc=n<0?-errno:-EIO;goto io_fail;}done_bytes+=(size_t)n;
+     }
+     unsigned char p[128]={0},digest[32]={0};off_t at=EFS_RECOVERY_JOURNAL_OFFSET;
+-    memcpy(p,"EFSW123S",8);put(p+8,1);put(p+16,j->root[0]);put(p+24,j->root[1]);
++    memcpy(p,"EFSW123S",8);put(p+8,2);put(p+16,j->root[0]);put(p+24,j->root[1]);
+     put(p+32,next->admission_generation);put(p+40,next->nboot);put(p+48,next->count);put(p+56,1);
+     put(p+64,next->committed_epoch);put(p+72,bytes);put(p+80,next->post_seal_binding);
+     if((rc=image_write(fd,p,&at,digest)))goto io_fail;
+@@ -694,3 +694,43 @@ done:
+     if(fd>=0&&close(fd)&&!rc){rc=-errno;efs_recovery_journal_fail(j);}
+     efs_recovery_journal_close(next);return rc;
+ }
++
++int efs_recovery_journal_retire_checkpoint(struct efs_recovery_journal *j,const struct efs_recovery_reference *ref)
++{
++    if(!j||!ref)return -EINVAL;if(j->failed)return -EIO;
++    if(memcmp(ref->tag.root,j->root,sizeof(j->root))||!ref->tag.seq)return -ESTALE;
++    struct binding *existing=lookup(j,ref->object);
++    /* A retried verified checkpoint can name an already-reclaimed identity.
++     * This is negative idempotence only: it confers no proof or GC grant. */
++    if(j->admission_generation&&(!existing||!existing->seq))return 0;
++    int rc=efs_recovery_journal_retire(j,ref);if(rc)return rc;
++    /* Only the runtime's verified paired checkpoint may supersede the older
++     * recovery-seal membership. The exact tag/sum checks above still apply. */
++    lookup(j,ref->object)->retired=2;return 0;
++}
++int efs_recovery_journal_prefix(struct efs_recovery_journal *j,unsigned char prefix[192])
++{
++    if(!j||!prefix)return -EINVAL;if(j->failed)return -EIO;
++    memset(prefix+176,0,16);
++    if(j->admission_generation){memcpy(prefix+176,"EFSW123S",8);put(prefix+184,2);}
++    return 0;
++}
++int efs_recovery_journal_reclaim_due(struct efs_recovery_journal *j,uint64_t collected)
++{
++    if(!j)return -EINVAL;if(j->failed)return -EIO;
++    /* Resource batching, never request expiry. Repeated proofs/STARTs are
++     * bounded even with no retired keys; collected identities amortize scans. */
++    if(!j->sealed||!j->released||!j->certificate_committed||!j->retained_loaded)return 0;
++    uint64_t count=j->count;
++    if(count>(UINT64_MAX/128-1024)/4)return -EOVERFLOW;
++    return (uint64_t)j->end>192+(4*count+1024)*128 ||
++        j->nboot>j->count+16 || (collected>=1024&&efs_recovery_journal_has_retired(j));
++}
++
++int efs_recovery_journal_resources(struct efs_recovery_journal *j,struct efs_recovery_journal_resources *out)
++{
++    if(!j||!out)return -EINVAL;if(j->failed)return -EIO;
++    *out=(struct efs_recovery_journal_resources){.bindings=j->count,.boots=j->nboot,
++        .journal_bytes=(uint64_t)j->end,.index_bytes=j->capacity*sizeof(*j->map)+
++            j->boot_capacity*sizeof(*j->boots)+j->retained_count*32};return 0;
++}
+diff --git a/src/recovery/objects.c b/src/recovery/objects.c
+index 94cd46405..c12f76d2f 100644
+--- a/src/recovery/objects.c
++++ b/src/recovery/objects.c
+@@ -1,4 +1,5 @@
+ #include "efs/recovery_objects.h"
++#include "efs/recovery_object_id.h"
+ #include "efs/checksum.h"
+ #include "efs/pack_mapping.h"
+ #include "efs/raft.h"
+@@ -67,34 +68,18 @@ static int chunk_shape(const uint8_t *p,uint32_t n,unsigned *spans)
+     return *spans && *spans<=EFS_CHUNK_DELTA_MAX && !p[base+2] && !p[base+3] &&
+         n==base+4+140u*(*spans)?0:EFS_ERR_PROTO;
+ }
+-/* A VERSION's ordinary fragments differ only in one decimal digit in the
+- * canonical name. Reuse formatting within this single validated decode;
+- * every fragment is still hashed and checked independently. */
+-struct object_name {char path[256];size_t length,fragment_at;};
+-static int make_object_named(const uint8_t *k,uint64_t gen,unsigned fi,uint32_t ex,
+-    const uint8_t *sum,struct efs_recovery_tag tag,struct efs_recovery_object *o,
+-    struct object_name *name)
++/* The native object key preserves canonical path identity without a
++ * reverse hash dictionary. Every retirement can reconstruct and check its
++ * exact physical name even after the metadata VERSION has been pruned. */
++static int make_object(const uint8_t *k,uint64_t gen,unsigned fi,uint32_t ex,
++    const uint8_t *sum,struct efs_recovery_tag tag,struct efs_recovery_object *o)
+ {
+     memset(o,0,sizeof(*o));o->ino=num(k+3,8);o->generation=gen;
+     o->chunk=(uint32_t)num(k+20,4);o->fragment=fi;o->export_id=ex;
+     o->ref.tag=tag;memcpy(o->ref.checksum,sum,32);
+-    if(fi>=3)return EFS_ERR_PROTO;
+-    if(!name->length) {
+-        char seg[5][5];efs_ino_path_segments(o->ino,seg);
+-        int n=snprintf(name->path,sizeof(name->path),"data/exports/%u/%s/%s/%s/%s/%s/%u/%u.0.%llu",
+-            ex,seg[4],seg[3],seg[2],seg[1],seg[0],o->chunk>>10,o->chunk,(unsigned long long)gen);
+-        if(n<0||(size_t)n>=sizeof(name->path))return EFS_ERR_PROTO;
+-        char *dot=strrchr(name->path,'.');
+-        if(!dot||dot==name->path||dot[-1]!='0')return EFS_ERR_PROTO;
+-        name->fragment_at=(size_t)(dot-name->path)-1;name->length=(size_t)n;
+-    }
+-    name->path[name->fragment_at]=(char)('0'+fi);
+-    efs_hash(name->path,name->length,o->ref.object);return 0;
+-}
+-static int make_object(const uint8_t *k,uint64_t gen,unsigned fi,uint32_t ex,
+-    const uint8_t *sum,struct efs_recovery_tag tag,struct efs_recovery_object *o)
+-{
+-    struct object_name name={0};return make_object_named(k,gen,fi,ex,sum,tag,o,&name);
++    struct efs_recovery_object_id id={.kind=1,.space=ex,.object=o->ino,
++        .generation=gen,.chunk=o->chunk,.fragment=fi};
++    return efs_recovery_id_encode(&id,o->ref.object);
+ }
+ static int make_segment(uint32_t group,uint64_t id,uint64_t gen,uint32_t geometry,unsigned fi,
+     const uint8_t *sum,struct efs_recovery_tag tag,struct efs_recovery_object *o)
+@@ -104,10 +89,9 @@ static int make_segment(uint32_t group,uint64_t id,uint64_t gen,uint32_t geometr
+        !tag.seq||!(tag.root[0]|tag.root[1]))return EFS_ERR_IO;
+     memset(o,0,sizeof(*o));o->ino=id;o->generation=gen;o->chunk=geometry;o->fragment=fi;
+     o->export_id=0x80000000u|group;o->ref.tag=tag;memcpy(o->ref.checksum,sum,32);
+-    char path[256];int n=snprintf(path,sizeof(path),"data/segments/g%u/%03llx/%016llx.%llx.%u",
+-        group,(unsigned long long)(id&0xfff),(unsigned long long)id,(unsigned long long)gen,fi);
+-    if(n<0||(size_t)n>=sizeof(path))return EFS_ERR_PROTO;
+-    efs_hash(path,(size_t)n,o->ref.object);return 0;
++    struct efs_recovery_object_id identity={.kind=2,.space=group,.object=id,
++        .generation=gen,.fragment=fi};
++    return efs_recovery_id_encode(&identity,o->ref.object);
+ }
+ int efs_recovery_version_resolved(const uint8_t *k,uint32_t kn,const uint8_t *v,uint32_t vn,
+     uint32_t ex,uint32_t frag,struct efs_recovery_object out[3],unsigned *count,int *complete,
+@@ -147,7 +131,6 @@ int efs_recovery_version_resolved(const uint8_t *k,uint32_t kn,const uint8_t *v,
+             if(sums)return EFS_ERR_PROTO;sums=ch+136+(num(ch+8,4)==EFS_META_PROFILE_PACK?EFS_PACK_REF_BYTES:0)+140*i+44;}
+         if(!sums)return EFS_ERR_PROTO;
+     } else return EFS_ERR_PROTO;
+-    struct object_name name={0};
+     uint8_t zero[32];efs_hash_zero_fragment_len(frag,zero);
+     for(unsigned i=0;i<3;i++){
+         struct efs_recovery_tag tag={{num(v+64+24*i,8),num(v+72+24*i,8)},num(v+80+24*i,8)};
+@@ -164,7 +147,7 @@ int efs_recovery_version_resolved(const uint8_t *k,uint32_t kn,const uint8_t *v,
+             if(memcmp(sums+32*i,zero,32)){
+                 if(!resolve){*complete=0;continue;}
+                 struct efs_recovery_object probe,before;
+-                int rc=make_object_named(k,gen,i,ex,sums+32*i,tag,&probe,&name);if(rc)return rc;
++                int rc=make_object(k,gen,i,ex,sums+32*i,tag,&probe);if(rc)return rc;
+                 before=probe;rc=resolve(ctx,&probe);if(rc<0)return rc;
+                 if(rc>1)return EFS_ERR_PROTO;
+                 struct efs_recovery_tag recovered=probe.ref.tag;probe.ref.tag=before.ref.tag;
+@@ -176,7 +159,7 @@ int efs_recovery_version_resolved(const uint8_t *k,uint32_t kn,const uint8_t *v,
+             continue;
+         }
+         if(!(tag.root[0]|tag.root[1]))return EFS_ERR_IO;
+-        int rc=make_object_named(k,gen,i,ex,sums+32*i,tag,out+*count,&name);if(rc)return rc;(*count)++;
++        int rc=make_object(k,gen,i,ex,sums+32*i,tag,out+*count);if(rc)return rc;(*count)++;
+     }
+     return 0;
+ }
+diff --git a/src/server/put_upload.c b/src/server/put_upload.c
+index 497953d49..78caf11b6 100644
+--- a/src/server/put_upload.c
++++ b/src/server/put_upload.c
+@@ -116,6 +116,8 @@ static int put_upload(struct efsd_server *s,const uint8_t *body,uint32_t bytes,
+     if(put_test_busy())return EFS_ERR_BUSY;
+     if((rc=server_test_dest_fault("put"))!=EFS_OK)return rc;
+ 
++    uint64_t admission=server_storage_admission_capture();
++    if(!admission)return EFS_ERR_IO;
+     uint64_t retire_mark=server_fragment_retire_mark(1,ticket.ino,ticket.ci,fi);
+     uint8_t query[2+EFS_PUT_TICKET_WIRE_LEN];
+     query[0]=efs_raft_shard_group(efs_kv_lane_shard(ticket.ino,ticket.ci%EFS_META_LANES));
+@@ -160,9 +162,12 @@ static int put_upload(struct efsd_server *s,const uint8_t *body,uint32_t bytes,
+             .inode_generation=ticket.inode_gen,.coding_profile_id=ticket.coding_profile};
+         efs_store_nvme_bind(&store,&context,s,ex);
+         efs_tls_path_used=-1;efs_tls_path_hint=-1;
++        uint64_t saved_admission=efs_tls_storage_admission;
++        efs_tls_storage_admission=admission;
+         efs_tls_retire_mark=retire_mark;
+         rc=efs_store_put(&store,&fid,data,ticket.fragment_len,ticket.checksums[fi]);
+         efs_tls_retire_mark=EFS_RETIRE_MARK_NONE;
++        efs_tls_storage_admission=saved_admission;
+         efs_tls_path_hint=-1;
+         if(rc==EFS_OK && efs_tls_path_used>=0 && efs_tls_path_used<256)
+             *path_used=(uint8_t)efs_tls_path_used;
+@@ -218,6 +223,8 @@ int server_rebuild_put_parts(struct efsd_server *s,const uint8_t *body,
+     uint8_t checksum[EFS_HASH_SIZE];
+     efs_hash(data,len,checksum);
+     if(memcmp(checksum,d.checksums[fi],EFS_HASH_SIZE))return EFS_ERR_PROTO;
++    uint64_t admission=server_storage_admission_capture();
++    if(!admission)return EFS_ERR_IO;
+     uint64_t retire_mark=server_fragment_retire_mark(export_id,d.ino,d.chunk_index,fi);
+     int rc=server_raft_host_degraded_check(body+4);
+     if(rc!=EFS_OK)return rc==EFS_ERR_NOT_FOUND?EFS_ERR_STALE:rc;
+@@ -232,9 +239,12 @@ int server_rebuild_put_parts(struct efsd_server *s,const uint8_t *body,
+             .fragment_index=fi,.chunk_generation=d.object_gen};
+         efs_store_nvme_bind(&store,&context,s,ex);
+         efs_tls_path_used=-1;efs_tls_path_hint=-1;
++        uint64_t saved_admission=efs_tls_storage_admission;
++        efs_tls_storage_admission=admission;
+         efs_tls_retire_mark=retire_mark;
+         rc=efs_store_put(&store,&fid,data,len,d.checksums[fi]);
+         efs_tls_retire_mark=EFS_RETIRE_MARK_NONE;
++        efs_tls_storage_admission=saved_admission;
+         efs_tls_path_hint=-1;
+         if(rc==EFS_OK && efs_tls_path_used>=0 && efs_tls_path_used<256)
+             *path_used=(uint8_t)efs_tls_path_used;
+diff --git a/src/server/segment_store.c b/src/server/segment_store.c
+index d529f7f35..cbda639c0 100644
+--- a/src/server/segment_store.c
++++ b/src/server/segment_store.c
+@@ -182,7 +182,7 @@ static int sg_read_tail(int fd, uint32_t group, uint64_t id, uint64_t gen, uint3
+  * refused; the caller judges it in full first (server_segment_check). */
+ static int sg_write(struct efsd_server *s, const char *path, uint32_t group, uint64_t id,
+                     uint64_t gen, uint32_t fi, const uint8_t *data, uint32_t len,
+-                    const uint8_t sum[EFS_HASH_SIZE], int *created)
++                    const uint8_t sum[EFS_HASH_SIZE], int *created,const struct efs_recovery_admission_token *admission)
+ {
+     char dir[EFS_MAX_PATH + 64];
+     *created = 0;
+@@ -223,7 +223,7 @@ static int sg_write(struct efsd_server *s, const char *path, uint32_t group, uin
+     close(fd);
+     free(buf);
+     if (rc == EFS_OK) rc = server_segment_recovery_enabled()?
+-        server_segment_durable(s,path,len,sum):sg_sync_path(dir);
++        server_segment_durable(s,path,len,sum,admission):sg_sync_path(dir);
+     if (rc != EFS_OK) unlink(path);
+     return rc;
+ }
+@@ -300,6 +300,8 @@ int server_segment_put(struct efsd_server *s, const uint8_t *body, uint32_t byte
+      * with records left to switch, and place this exact fragment here.
+      * K37 rebuild: published (live records), and the degraded mark at the
+      * same read names exactly this fragment. */
++    uint64_t admission=server_storage_admission_capture();
++    if(!admission)return EFS_ERR_IO;
+     struct efs_pack_object *o = malloc(sizeof(*o));
+     if (!o) return EFS_ERR_NOMEM;
+     /* Bind the fresh authority read to the write's lifetime. Exclusive: a
+@@ -331,8 +333,11 @@ int server_segment_put(struct efsd_server *s, const uint8_t *body, uint32_t byte
+     }
+     char path[EFS_MAX_PATH + 128];
+     server_segment_path(s, group, id, gen, fi, path, sizeof(path));
++    struct server_storage_write_guard write_guard={0};
++    rc=server_storage_write_begin(s,path,admission,&write_guard);
++    if(rc){server_storage_write_end(&write_guard);pthread_rwlock_unlock(g);return rc;}
+     if (server_reclaim_fenced(EFS_RECLAIM_SEGMENT_EID(group), id)) {
+-        pthread_rwlock_unlock(g);
++        server_storage_write_end(&write_guard);pthread_rwlock_unlock(g);
+         return EFS_ERR_STALE;
+     }
+     {
+@@ -347,12 +352,12 @@ int server_segment_put(struct efsd_server *s, const uint8_t *body, uint32_t byte
+              * Enroll even an unchanged retry before ACK, while the exclusive
+              * lifetime/authority guard still protects this segment. */
+             rc = server_segment_recovery_enabled() ?
+-                server_segment_durable(s, path, len, sum) : EFS_OK;
+-            pthread_rwlock_unlock(g);
++                server_segment_durable(s, path, len, sum,&write_guard.token) : EFS_OK;
++            server_storage_write_end(&write_guard);pthread_rwlock_unlock(g);
+             return rc;
+         }
+         if (v == EFS_SEGMENT_AUDIT_ERROR) {
+-            pthread_rwlock_unlock(g);
++            server_storage_write_end(&write_guard);pthread_rwlock_unlock(g);
+             return EFS_ERR_IO;
+         }
+         if (v == EFS_SEGMENT_AUDIT_BAD) {
+@@ -364,7 +369,7 @@ int server_segment_put(struct efsd_server *s, const uint8_t *body, uint32_t byte
+             char dir[EFS_MAX_PATH + 64];
+             sg_dir(s, group, id, dir, sizeof(dir));
+             if ((unlink(path) && errno != ENOENT) || sg_sync_path(dir) != EFS_OK) {
+-                pthread_rwlock_unlock(g);
++                server_storage_write_end(&write_guard);pthread_rwlock_unlock(g);
+                 return EFS_ERR_IO;
+             }
+             efs_telemetry_log(0, "segment: rebuild g%u id=%016llx gen=%llx fi=%u: removed a bad "
+@@ -389,13 +394,13 @@ int server_segment_put(struct efsd_server *s, const uint8_t *body, uint32_t byte
+         (limit && (ln->used > limit || len > limit - ln->used)) ||
+         server_phys_admit_locked(s, path, len)) {
+         pthread_mutex_unlock(&s->lock);
+-        pthread_rwlock_unlock(g);
++        server_storage_write_end(&write_guard);pthread_rwlock_unlock(g);
+         return EFS_ERR_QUOTA;
+     }
+     ln->used += len;
+     pthread_mutex_unlock(&s->lock);
+     int created = 0;
+-    rc = sg_write(s, path, group, id, gen, fi, data, len, sum, &created);
++    rc = sg_write(s, path, group, id, gen, fi, data, len, sum, &created,&write_guard.token);
+     if (rc != EFS_OK || !created) {
+         pthread_mutex_lock(&s->lock);
+         ln = server_local_node(s);
+@@ -403,7 +408,7 @@ int server_segment_put(struct efsd_server *s, const uint8_t *body, uint32_t byte
+         pthread_mutex_unlock(&s->lock);
+     }
+     server_usage_mark_dirty(s);
+-    pthread_rwlock_unlock(g);
++    server_storage_write_end(&write_guard);pthread_rwlock_unlock(g);
+     return rc;
+ }
+ 
+@@ -565,7 +570,10 @@ int server_segment_delete(struct efsd_server *s, uint32_t group, uint64_t id, ui
+         struct stat st;
+         server_segment_path(s, group, id, gen, fi, path, sizeof(path));
+         if (stat(path, &st)) { if (errno != ENOENT) rc = EFS_ERR_IO; continue; }
++        struct server_storage_write_guard guard={0};
++        int gr=server_storage_gc_begin(s,path,&guard);if(gr){rc=gr;continue;}
+         int removed_here = !unlink(path);
++        server_storage_write_end(&guard);
+         if (!removed_here && errno != ENOENT) { rc = EFS_ERR_IO; continue; }
+         any = 1;
+         /* Recovery may have won the unlink after our stat and debited its
+diff --git a/src/server/server_internal.h b/src/server/server_internal.h
+index d41cfcd99..e6a4157d6 100644
+--- a/src/server/server_internal.h
++++ b/src/server/server_internal.h
+@@ -278,6 +278,20 @@ extern __thread int efs_tls_write_root;
+ extern __thread int efs_tls_path_hint;
+ #include "efs/recovery.h"
+ extern __thread struct efs_recovery_tag efs_tls_put_tag;
++#include "efs/recovery_journal.h"
++/* Captured before the exact fresh metadata authority read, copied through
++ * every writer job. It is local fencing, never wire or metadata authority. */
++extern __thread uint64_t efs_tls_storage_admission;
++uint64_t server_storage_admission_capture(void);
++struct server_storage_write_guard {
++    void *root;
++    struct efs_recovery_admission_token token;
++};
++int server_storage_write_begin(struct efsd_server *,const char *,uint64_t,
++    struct server_storage_write_guard *);
++int server_storage_gc_begin(struct efsd_server *,const char *,struct server_storage_write_guard *);
++void server_storage_write_end(struct server_storage_write_guard *);
++
+ extern __thread int efs_tls_path_used;
+ 
+ /* Candidate generation for the in-flight fragment PUT/GET (0 = legacy
+@@ -843,6 +857,6 @@ void server_pack_crash_point(const char *point);
+ /* Packed bodies enroll in the same root durability owner as ordinary PUTs.
+  * The segment path substitutes this barrier for its previous file/dir syncs. */
+ int server_segment_recovery_enabled(void);
+-int server_segment_durable(struct efsd_server *,const char *,uint32_t,const uint8_t *);
++int server_segment_durable(struct efsd_server *,const char *,uint32_t,const uint8_t *,const struct efs_recovery_admission_token *);
+ int server_recovery_reclaim_object(struct efsd_server *,const struct efs_reclaim_item *);
+ #endif
+diff --git a/src/server/store.c b/src/server/store.c
+index d0481163d..ee93310a1 100644
+--- a/src/server/store.c
++++ b/src/server/store.c
+@@ -8,6 +8,7 @@
+ #endif
+ #include "efs/checksum.h"
+ #include "efs/recovery_journal.h"
++#include "efs/recovery_object_id.h"
+ #include "recovery_store.h"
+ #include "efs/frag_record.h"
+ #include "efs/store.h"
+@@ -410,6 +411,58 @@ static int format_ino_chunk_dir(char *path, size_t path_len, const char *root,
+ /* Append "/{ci}.{fi}.{gen}" onto a dir built by format_ino_chunk_dir.
+  * The wire and store entry points refuse generation 0. */
+ __thread uint64_t efs_tls_chunk_gen;
++__thread uint64_t efs_tls_storage_admission;
++static uint64_t storage_admission_generation=1;
++uint64_t server_storage_admission_capture(void)
++{return __atomic_load_n(&storage_admission_generation,__ATOMIC_ACQUIRE);}
++
++/* Native path identity is reversible, so safe reclamation never needs a
++ * lifetime-sized reverse-hash map. Re-encode the canonical path: aliases,
++ * signs, overflow, traversal and malformed directory segments refuse. */
++static int recovery_relative_path(const struct efs_recovery_object_id *id,char out[1024])
++{
++    uint8_t key[32];if(efs_recovery_id_encode(id,key))return EFS_ERR_PROTO;
++    int n;
++    if(id->kind==2) {
++        if(!efs_pack_group_anchor(id->space))return EFS_ERR_PROTO;
++        n=snprintf(out,1024,"data/segments/g%u/%03llx/%016llx.%llx.%u",id->space,
++            (unsigned long long)(id->object&0xfff),(unsigned long long)id->object,
++            (unsigned long long)id->generation,id->fragment);
++    } else {
++        if(efs_ino_is_meta_table(id->object))return EFS_ERR_PROTO;
++        char seg[5][5];efs_ino_path_segments(id->object,seg);
++        n=snprintf(out,1024,"data/exports/%u/%s/%s/%s/%s/%s/%u/%u.%u.%llu",id->space,
++            seg[4],seg[3],seg[2],seg[1],seg[0],id->chunk>>10,id->chunk,id->fragment,
++            (unsigned long long)id->generation);
++    }
++    return n<0||n>=1024?EFS_ERR_PROTO:0;
++}
++static int recovery_key_for_path(const char *root,const char *path,uint8_t key[32])
++{
++    size_t prefix=strlen(root);if(strncmp(path,root,prefix)||path[prefix]!='/')return EFS_ERR_PROTO;
++    const char *p=path+prefix+1;struct efs_recovery_object_id id={0};int used=0;
++    unsigned space,chunk,fi,bucket;unsigned long long object,gen,part;
++    if(!strncmp(p,"data/segments/",14)) {
++        if(sscanf(p,"data/segments/g%u/%llx/%llx.%llx.%u%n",&space,&part,&object,&gen,&fi,&used)!=5||
++           !used||p[used]||part!=(object&0xfff))return EFS_ERR_PROTO;
++        id=(struct efs_recovery_object_id){.kind=2,.space=space,.object=object,.generation=gen,.fragment=fi};
++    } else {
++        char seg[5][5]={0};
++        if(sscanf(p,"data/exports/%u/%4[0-9]/%4[0-9]/%4[0-9]/%4[0-9]/%4[0-9]/%u/%u.%u.%llu%n",
++            &space,seg[4],seg[3],seg[2],seg[1],seg[0],&bucket,&chunk,&fi,&gen,&used)!=10||
++            !used||p[used]||bucket!=chunk>>10)return EFS_ERR_PROTO;
++        uint64_t ino=0;
++        for(int i=4;i>=0;i--) {
++            if(strlen(seg[i])!=4)return EFS_ERR_PROTO;
++            unsigned v=0;for(unsigned d=0;d<4;d++)v=v*10+(unsigned)(seg[i][d]-'0');
++            if(ino>(UINT64_MAX-v)/10000)return EFS_ERR_PROTO;ino=ino*10000+v;
++        }
++        id=(struct efs_recovery_object_id){.kind=1,.space=space,.object=ino,.generation=gen,.chunk=chunk,.fragment=fi};
++    }
++    char canonical[1024];int rc=recovery_relative_path(&id,canonical);
++    if(rc||strcmp(canonical,p))return EFS_ERR_PROTO;return efs_recovery_id_encode(&id,key);
++}
++
+ /* Until metadata retention authorizes individual collection, tagged stores
+  * conservatively retain physical objects. Never interpret old tags after GC. */
+ static int recovery_retention_active;
+@@ -630,7 +683,10 @@ static int gc_sync_directory(struct efsd_server *s, int fd)
+ static int gc_unlink_file(struct efsd_server *s, const char *path)
+ {
+     uint64_t start = gc_clock_us();
++    struct server_storage_write_guard guard={0};
++    int gr=recovery_retention_active?server_storage_gc_begin(s,path,&guard):0;if(gr){errno=EIO;return -1;}
+     int rc = unlink(path), saved_errno = errno;
++    server_storage_write_end(&guard);
+     /* An already absent object is an idempotent success, not an I/O error. */
+     gc_io_add(s, 1, start, 0, rc < 0 && saved_errno != ENOENT);
+     errno = saved_errno;
+@@ -1467,6 +1523,8 @@ struct shard_io_arg {
+     /* Data fragments are acknowledged after their write and made durable
+      * by the root's background barrier (put_sync_root). */
+     struct put_sync_root *sync_root;
++    uint8_t object_key[32];
++    struct efs_recovery_admission_token admission;
+ };
+ 
+ /* Preserve extents for same-size rewrites, while retaining the exact payload
+@@ -1623,6 +1681,11 @@ struct put_sync_root {
+     int fd, record_fd;
+     struct efs_recovery_journal *journal;
+     pthread_mutex_t journal_mu;
++    pthread_rwlock_t write_guard;
++    struct efsd_server *server;
++    uint64_t reclaim_collected;
++    int record_busy;
++
+     pthread_mutex_t mu;
+     pthread_cond_t cv;
+     pthread_t thread;
+@@ -1654,6 +1717,21 @@ static int put_sync_serving, put_sync_stopped; /* under put_sync_mu */
+ static pthread_mutex_t put_sync_mu = PTHREAD_MUTEX_INITIALIZER;
+ static uint64_t put_sync_window_ms = 200, put_sync_window_bytes = 256ull << 20;
+ 
++/* One read lifetime covers physical creation/enrollment or GC mutation. Nested
++ * GC helpers reuse their thread's read hold instead of recursively waiting
++ * behind a queued writer. No fragment/segment lock is taken by replacement. */
++static __thread unsigned storage_read_depth[EFS_MAX_STORAGE_PATHS];
++static void storage_read_enter(struct put_sync_root *r)
++{
++    size_t slot=(size_t)(r-put_sync_roots);if(slot>=EFS_MAX_STORAGE_PATHS)abort();
++    if(!storage_read_depth[slot]++)pthread_rwlock_rdlock(&r->write_guard);
++}
++static void storage_read_leave(struct put_sync_root *r)
++{
++    size_t slot=(size_t)(r-put_sync_roots);if(slot>=EFS_MAX_STORAGE_PATHS||!storage_read_depth[slot])abort();
++    if(!--storage_read_depth[slot])pthread_rwlock_unlock(&r->write_guard);
++}
++
+ static int recovery_gc_guard(struct efsd_server *s,uint32_t slot,const char *path,
+     const uint8_t *sum,void **guard)
+ {
+@@ -1662,15 +1740,16 @@ static int recovery_gc_guard(struct efsd_server *s,uint32_t slot,const char *pat
+     pthread_mutex_unlock(&put_sync_mu);if(!active)return EFS_ERR_BUSY;
+     struct put_sync_root *r=&put_sync_roots[slot];size_t n=strlen(r->root);
+     if(!s||strncmp(path,r->root,n)||path[n]!='/')return EFS_ERR_INVAL;
+-    uint8_t key[32];efs_hash(path+n+1,strlen(path+n+1),key);
++    uint8_t key[32];if(recovery_key_for_path(r->root,path,key))return EFS_ERR_PROTO;
++    storage_read_enter(r);
+     pthread_mutex_lock(&r->journal_mu);
+     int rc=r->recovery_draining?-EAGAIN:r->journal?efs_recovery_journal_gc(r->journal,key,sum):-EAGAIN;
+     if(rc==1){*guard=r;return EFS_OK;}
+-    pthread_mutex_unlock(&r->journal_mu);
++    pthread_mutex_unlock(&r->journal_mu);storage_read_leave(r);
+     return rc==-EIO?EFS_ERR_IO:EFS_ERR_BUSY;
+ }
+ static void recovery_gc_unguard(void *guard)
+-{if(guard)pthread_mutex_unlock(&((struct put_sync_root *)guard)->journal_mu);}
++{if(guard){struct put_sync_root *r=guard;pthread_mutex_unlock(&r->journal_mu);storage_read_leave(r);}}
+ 
+ static uint64_t put_sync_now_ns(void)
+ {
+@@ -1714,43 +1793,37 @@ static int put_sync_record_read(int fd, struct put_sync_record *out)
+     do { n=pread(fd,rec,PUT_SYNC_RECORD_LEN,0); } while(n<0 && errno==EINTR);
+     if(n!=PUT_SYNC_RECORD_LEN)return EFS_ERR_IO;
+     memset(out,0,sizeof(*out));
+-    if(!memcmp(rec,"EFSDUR02",8)) {
+-        if(efs_put_epoch_read(rec+184)!=efs_crc32(rec,184))return EFS_ERR_IO;
+-        uint64_t boot=efs_put_epoch_read(rec+8),clean=efs_put_epoch_read(rec+16);
+-        uint64_t roots=efs_put_epoch_read(rec+48);
+-        if(!boot || boot>=UINT32_MAX || clean>1 || !roots || roots>EFS_MAX_STORAGE_PATHS ||
+-           !efs_put_epoch_read(rec+40))return EFS_ERR_IO;
+-        out->boot=(uint32_t)boot;out->clean=(uint32_t)clean;out->roots=(uint32_t)roots;
+-        out->seq=efs_put_epoch_read(rec+24);out->time_ns=efs_put_epoch_read(rec+32);
+-        out->verifier=efs_put_epoch_read(rec+40);
+-        return EFS_OK;
++    if(memcmp(rec,"EFSDUR03",8)||efs_put_epoch_read(rec+168)!=efs_crc32(rec,168))return EFS_ERR_IO;
++    uint64_t boot=efs_put_epoch_read(rec+8),clean=efs_put_epoch_read(rec+16);
++    uint64_t roots=efs_put_epoch_read(rec+48);
++    if(!boot||boot>=UINT32_MAX||clean>1||!roots||roots>EFS_MAX_STORAGE_PATHS||
++       !efs_put_epoch_read(rec+40))return EFS_ERR_IO;
++    for(unsigned i=56;i<168;i++)if(rec[i])return EFS_ERR_IO;
++    if(efs_put_epoch_read(rec+176)||efs_put_epoch_read(rec+184)) {
++        if(memcmp(rec+176,"EFSW123S",8)||efs_put_epoch_read(rec+184)!=2)return EFS_ERR_IO;
+     }
+-    unsigned boot=0,clean=0;unsigned long long seq=0,ns=0;int used=0;
+-    if(sscanf((char *)rec,"efs-durable-epoch v1 boot=%u seq=%llu time_ns=%llu clean=%u%n",
+-              &boot,&seq,&ns,&clean,&used)!=4 || !boot || boot>=UINT32_MAX || clean>1)
+-        return EFS_ERR_IO;
+-    for(int i=used;i<PUT_SYNC_RECORD_LEN;i++)
+-        if(rec[i]!=' ' && rec[i]!='\n')return EFS_ERR_IO;
+-    out->boot=boot;out->clean=clean;out->seq=seq;out->time_ns=ns;
+-    return EFS_OK;
++    out->boot=(uint32_t)boot;out->clean=(uint32_t)clean;out->roots=(uint32_t)roots;
++    out->seq=efs_put_epoch_read(rec+24);out->time_ns=efs_put_epoch_read(rec+32);
++    out->verifier=efs_put_epoch_read(rec+40);return EFS_OK;
+ }
+ 
+-static int put_sync_record_write(struct put_sync_root *r, uint64_t seq, int clean)
++static int put_sync_record_write_owned(struct put_sync_root *r, uint64_t seq, int clean,int journal_held)
+ {
+     uint8_t rec[PUT_SYNC_RECORD_LEN]={0};
+     struct efs_recovery_barrier_token journal_barrier={0};
+     if(!r->verifier || !r->root_count)return EFS_ERR_IO;
+-    memcpy(rec,"EFSDUR02",8);
++    memcpy(rec,"EFSDUR03",8);
+     efs_put_epoch_write(rec+8,r->boot);efs_put_epoch_write(rec+16,clean);
+     efs_put_epoch_write(rec+24,seq);efs_put_epoch_write(rec+32,put_sync_wall_ns());
+     efs_put_epoch_write(rec+40,r->verifier);efs_put_epoch_write(rec+48,r->root_count);
+-    efs_put_epoch_write(rec+184,efs_crc32(rec,184));
++    efs_put_epoch_write(rec+168,efs_crc32(rec,168));
+     if (r->journal) {
+-        pthread_mutex_lock(&r->journal_mu);
+-        int jrc = seq > UINT32_MAX ? -EOVERFLOW :
++        if(!journal_held)pthread_mutex_lock(&r->journal_mu);
++        int jrc=efs_recovery_journal_prefix(r->journal,rec);
++        if(!jrc)jrc = seq > UINT32_MAX ? -EOVERFLOW :
+             efs_recovery_journal_proof(r->journal, (uint32_t)seq);
+         if (!jrc) jrc = efs_recovery_journal_barrier(r->journal, &journal_barrier);
+-        pthread_mutex_unlock(&r->journal_mu);
++        if(!journal_held)pthread_mutex_unlock(&r->journal_mu);
+         if (jrc) return EFS_ERR_IO;
+     }
+     ssize_t w;
+@@ -1759,14 +1832,17 @@ static int put_sync_record_write(struct put_sync_root *r, uint64_t seq, int clea
+     int rc;
+     do { rc = fdatasync(r->record_fd); } while (rc < 0 && errno == EINTR);
+     if (r->journal) {
+-        pthread_mutex_lock(&r->journal_mu);
++        if(!journal_held)pthread_mutex_lock(&r->journal_mu);
+         if (rc) efs_recovery_journal_fail(r->journal);
+         else if (efs_recovery_journal_commit_through(r->journal, &journal_barrier)) rc = -1;
+-        pthread_mutex_unlock(&r->journal_mu);
++        if(!journal_held)pthread_mutex_unlock(&r->journal_mu);
+     }
+     return rc ? EFS_ERR_IO : EFS_OK;
+ }
+ 
++static int put_sync_record_write(struct put_sync_root *r,uint64_t seq,int clean)
++{return put_sync_record_write_owned(r,seq,clean,0);}
++
+ /* Inspect ALL roots before marking any of them running. Reuse is safe only
+  * when every previous root was clean, agrees on the verifier, and the root
+  * count is unchanged. Missing/replaced/removed/legacy/unclean roots rotate it.
+@@ -1791,10 +1867,56 @@ static int put_sync_reuse_epoch(struct efsd_server *s,uint64_t *epoch)
+     return EFS_OK;
+ }
+ 
++static int recovery_open(struct put_sync_root *,const char *,int);
++static int put_sync_forget(void *arg,const struct efs_recovery_reference *ref)
++{
++    struct put_sync_root *r=arg;struct efs_recovery_object_id id;char relative[1024];
++    if(efs_recovery_id_decode(ref->object,&id)||recovery_relative_path(&id,relative))return -EPROTO;
++    /* The normal syncfs completed with ALL physical writers/deleters excluded.
++     * ENOENT is therefore durable absence, not the sole death authority:
++     * the journal also requires exact paired-checkpoint retirement. */
++    int fd=recovery_open(r,relative,0);
++    if(fd>=0){int rc=close(fd);return rc?-errno:0;}
++    return errno==ENOENT?1:-errno;
++}
++static int put_sync_freeze_reclaim(struct put_sync_root *r)
++{
++    if(!r->journal||!r->server||!r->recovery_admitted||r->recovery_draining||r->error||r->stop)return 0;
++    /* Never wait for a writer while holding mu: a writer may need mu to
++     * enroll. A busy read lifetime simply uses the unchanged normal barrier. */
++    if(pthread_rwlock_trywrlock(&r->write_guard))return 0;
++    pthread_mutex_lock(&r->journal_mu);
++    uint64_t collected=__atomic_load_n(&r->server->gc_removed_fragments,__ATOMIC_RELAXED);
++    int due=efs_recovery_journal_reclaim_due(r->journal,collected-r->reclaim_collected);
++    if(due==1)return 1; /* journal + exclusive write lifetime through the swap */
++    pthread_mutex_unlock(&r->journal_mu);pthread_rwlock_unlock(&r->write_guard);return 0;
++}
++static int put_sync_replace_owned(struct put_sync_root *r)
++{
++    uint64_t generation=__atomic_load_n(&storage_admission_generation,__ATOMIC_ACQUIRE);
++    for(;;) {
++        if(generation==UINT64_MAX)return EFS_ERR_IO;
++        uint64_t next=generation+1;
++        if(__atomic_compare_exchange_n(&storage_admission_generation,&generation,next,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))break;
++    }
++    char temporary[96];snprintf(temporary,sizeof(temporary),".efs-durable-snapshot-%u-%llu",r->boot,
++        (unsigned long long)(generation+1));
++    int replacement=-1,old=r->record_fd;
++    int rc=efs_recovery_journal_reclaim(&r->journal,r->fd,PUT_SYNC_RECORD,temporary,r->recovery_admitted,
++        32u*131072u+131072u,64ull*1024*1024,put_sync_forget,r,&replacement);
++    if(rc)return EFS_ERR_IO;
++    r->record_fd=replacement;
++    r->reclaim_collected=__atomic_load_n(&r->server->gc_removed_fragments,__ATOMIC_RELAXED);
++    if(close(old)){efs_recovery_journal_fail(r->journal);return EFS_ERR_IO;}
++    return EFS_OK;
++}
++
+ /* One barrier for everything acknowledged before it started. Called by the
+  * syncer only, with mu held; drops mu during I/O. */
+ static void put_sync_barrier_locked(struct put_sync_root *r)
+ {
++    int frozen=put_sync_freeze_reclaim(r);
++    r->record_busy=1;
+     uint64_t target = r->seq;
+     r->inflight_bytes = r->cur_bytes;
+     r->inflight_frags = r->cur_frags;
+@@ -1807,9 +1929,12 @@ static void put_sync_barrier_locked(struct put_sync_root *r)
+     uint64_t t0 = put_sync_now_ns();
+     int rc = syncfs(r->fd) == 0 ? EFS_OK : EFS_ERR_IO;
+     if (rc == EFS_OK)
+-        rc = put_sync_record_write(r, target, 0);
++        rc = put_sync_record_write_owned(r,target,0,frozen);
++    if(rc==EFS_OK&&frozen)rc=put_sync_replace_owned(r);
++    if(frozen){pthread_mutex_unlock(&r->journal_mu);pthread_rwlock_unlock(&r->write_guard);}
+     uint64_t t1 = put_sync_now_ns();
+     pthread_mutex_lock(&r->mu);
++    r->record_busy=0;
+     r->barriers++;
+     r->last_barrier_ns = t1;
+     r->last_barrier_us = (t1 - t0) / 1000;
+@@ -1912,10 +2037,14 @@ static int put_sync_note(struct put_sync_root *r, uint64_t bytes,
+             a->path[prefix]!='/' || r->seq>UINT32_MAX) {
+             pthread_mutex_unlock(&r->mu);return EFS_ERR_INVAL;
+         }
+-        efs_hash(a->path+prefix+1,strlen(a->path+prefix+1),key);
++        memcpy(key,a->object_key,32);
++        if(memcmp(key,"EFSO",4)&&recovery_key_for_path(r->root,a->path,key)) {
++            pthread_mutex_unlock(&r->mu);return EFS_ERR_PROTO;
++        }
+         pthread_mutex_lock(&r->journal_mu);
+-        int rc=efs_recovery_journal_bind(r->journal,(uint32_t)r->seq,
+-                                         key,a->sum,&efs_tls_put_tag);
++        int rc=a->admission.owner?
++            efs_recovery_journal_bind_authorized(r->journal,(uint32_t)r->seq,key,a->sum,&a->admission,&efs_tls_put_tag):
++            efs_recovery_journal_bind(r->journal,(uint32_t)r->seq,key,a->sum,&efs_tls_put_tag);
+         if (!rc && efs_recovery_journal_classify(r->journal,efs_tls_put_tag)<0)
+             rc=-ESTALE;
+         pthread_mutex_unlock(&r->journal_mu);
+@@ -1996,6 +2125,7 @@ static void put_sync_attach(struct put_sync_root *r, const char *root,
+                             uint64_t verifier, uint32_t roots)
+ {
+     snprintf(r->root, sizeof(r->root), "%s", root);
++    pthread_rwlock_init(&r->write_guard,NULL);
+     pthread_mutex_init(&r->mu, NULL);
+     pthread_cond_init(&r->cv, NULL);
+     r->fd = open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+@@ -2108,6 +2238,7 @@ static struct put_sync_root *put_sync_root_for(struct efsd_server *s, const char
+     pthread_mutex_lock(&put_sync_mu);
+     if (!put_sync_state[idx]) {
+         put_sync_attach(&put_sync_roots[idx], root, s->put_boot_epoch, s->storage_path_count);
++        put_sync_roots[idx].server=s;
+         put_sync_state[idx] = put_sync_roots[idx].fd >= 0 ? 1 : -1;
+         if (put_sync_state[idx] < 0)
+             /* sync: startup, before the reporter exists */
+@@ -2119,6 +2250,35 @@ static struct put_sync_root *put_sync_root_for(struct efsd_server *s, const char
+     return r;
+ }
+ 
++int server_storage_gc_begin(struct efsd_server *s,const char *path,struct server_storage_write_guard *guard)
++{
++    if(!guard)return EFS_ERR_INVAL;memset(guard,0,sizeof(*guard));
++    struct put_sync_root *r=put_sync_root_for(s,path);if(!r)return EFS_ERR_BUSY;
++    storage_read_enter(r);guard->root=r;return 0;
++}
++void server_storage_write_end(struct server_storage_write_guard *guard)
++{if(guard&&guard->root){storage_read_leave(guard->root);guard->root=NULL;}}
++int server_storage_write_begin(struct efsd_server *s,const char *path,uint64_t admission,
++    struct server_storage_write_guard *guard)
++{
++    int rc=server_storage_gc_begin(s,path,guard);if(rc)return rc;
++    struct put_sync_root *r=guard->root;
++    if(r->journal) {
++        pthread_mutex_lock(&r->mu);pthread_mutex_lock(&r->journal_mu);
++        if(r->error||r->stop)rc=-EIO;
++        else if(!admission||admission!=server_storage_admission_capture())rc=-ESTALE;
++        else if(r->recovery_draining)rc=-EBUSY;
++        else rc=efs_recovery_journal_admission(r->journal,&guard->token);
++        if(!rc&&!strncmp(path+strlen(r->root)+1,"data/segments/",14)) {
++            uint8_t key[32];rc=recovery_key_for_path(r->root,path,key);
++            if(!rc){int retired=efs_recovery_journal_retired(r->journal,key);if(retired)rc=retired<0?retired:-ESTALE;}
++        }
++        pthread_mutex_unlock(&r->journal_mu);pthread_mutex_unlock(&r->mu);
++    }
++    if(rc){server_storage_write_end(guard);return rc==-ESTALE?EFS_ERR_STALE:rc==-EBUSY?EFS_ERR_BUSY:EFS_ERR_IO;}
++    return 0;
++}
++
+ /* Attach every root at startup so an unclean previous stop is detected and
+  * reported before the first PUT. A root that cannot attach stops startup:
+  * there is no other data PUT mode to fall back to. */
+@@ -2412,7 +2572,10 @@ void server_put_sync_recovered(void)
+ int server_recovery_drop(struct efsd_server *s, const char *path, uint64_t bytes, int charged,
+                          struct server_recovery_files *c)
+ {
+-    int removed_here = !unlink(path);
++    struct server_storage_write_guard guard={0};
++    int gr=recovery_retention_active?server_storage_gc_begin(s,path,&guard):0;if(gr)return gr;
++    int removed_here = !unlink(path);int saved_errno=errno;
++    server_storage_write_end(&guard);errno=saved_errno;
+     if (!removed_here && errno != ENOENT)
+         return EFS_ERR_IO;
+     /* Account the physical effect even when the following namespace
+@@ -2656,6 +2819,12 @@ int server_recovery_scan_local(struct efsd_server *s, struct server_recovery_fil
+ }
+ #else
+ /* Benchmark and storage unit builds attach no durability record. */
++int server_storage_gc_begin(struct efsd_server *s,const char *path,struct server_storage_write_guard *g)
++{(void)s;(void)path;if(!g)return EFS_ERR_INVAL;memset(g,0,sizeof(*g));return 0;}
++int server_storage_write_begin(struct efsd_server *s,const char *path,uint64_t a,struct server_storage_write_guard *g)
++{(void)a;return server_storage_gc_begin(s,path,g);}
++void server_storage_write_end(struct server_storage_write_guard *g){(void)g;}
++
+ int server_put_sync_settled(void)
+ {
+     return 1;
+@@ -2706,14 +2875,16 @@ int server_segment_recovery_enabled(void)
+     return recovery_retention_active;
+ #endif
+ }
+-int server_segment_durable(struct efsd_server *s,const char *path,uint32_t bytes,const uint8_t *sum)
++int server_segment_durable(struct efsd_server *s,const char *path,uint32_t bytes,const uint8_t *sum,const struct efs_recovery_admission_token *admission)
+ {
+ #ifdef EFS_BENCH_BUILD
+-    (void)s;(void)path;(void)bytes;(void)sum;return EFS_ERR_INVAL;
++    (void)s;(void)path;(void)bytes;(void)sum;(void)admission;return EFS_ERR_INVAL;
+ #else
+     struct put_sync_root *r=put_sync_root_for(s,path);
+     if(!r||!r->journal)return EFS_ERR_BUSY;
+     struct shard_io_arg a={.s=s,.sum=sum,.immutable=1,.sync_root=r};
++    if(!admission||!admission->owner)return EFS_ERR_STALE;a.admission=*admission;
++    if(recovery_key_for_path(r->root,path,a.object_key))return EFS_ERR_PROTO;
+     if(strlen(path)>=sizeof(a.path))return EFS_ERR_INVAL;
+     strcpy(a.path,path);
+     int rc=put_sync_note(r,bytes,&a);
+@@ -2831,13 +3002,15 @@ static void *shard_io_thread(void *arg)
+         /* The caller holds the fragment mutex. Healthy retirement takes the
+          * same chunk's fragment locks before marking an object, so an old PUT
+          * cannot recreate an already-collected object after its GC ACK. */
+-        if(a->immutable && a->sync_root && a->sync_root->journal &&
+-           efs_recovery_journal_has_retired(a->sync_root->journal)) {
+-            struct put_sync_root *r=a->sync_root;size_t n=strlen(r->root);uint8_t key[32];
+-            if(strncmp(a->path,r->root,n)||a->path[n]!='/'){a->result=EFS_ERR_INVAL;return NULL;}
+-            efs_hash(a->path+n+1,strlen(a->path+n+1),key);pthread_mutex_lock(&r->journal_mu);
+-            int retired=efs_recovery_journal_retired(r->journal,key);pthread_mutex_unlock(&r->journal_mu);
+-            if(retired){a->result=retired<0?EFS_ERR_IO:EFS_ERR_STALE;return NULL;}
++        if(a->immutable && a->sync_root && a->sync_root->journal) {
++            struct put_sync_root *r=a->sync_root;uint8_t key[32];
++            memcpy(key,a->object_key,32);
++            if(memcmp(key,"EFSO",4)&&recovery_key_for_path(r->root,a->path,key)){a->result=EFS_ERR_PROTO;return NULL;}
++            pthread_mutex_lock(&r->journal_mu);
++            int admitted=efs_recovery_journal_admit(r->journal,&a->admission);
++            int retired=admitted?admitted:efs_recovery_journal_retired(r->journal,key);
++            pthread_mutex_unlock(&r->journal_mu);
++            if(retired){a->result=retired==-ESTALE||retired==1?EFS_ERR_STALE:retired==-EBUSY?EFS_ERR_BUSY:EFS_ERR_IO;return NULL;}
+         }
+ #endif
+         if(a->immutable && a->no_create) {
+@@ -3447,7 +3620,8 @@ static int server_write_fragment_to_path(struct efsd_server *s, struct efs_expor
+                                          uint32_t fragment_index,
+                                          const uint8_t *data, uint32_t data_len,
+                                          const char *path,
+-                                         const uint8_t *checksum)
++                                         const uint8_t *checksum,
++                                         const struct efs_recovery_admission_token *admission)
+ {
+     /* Quota charges logical fragment size once per fragment. A first
+      * write (EFS_PATH_HINT_SKIP: the name cannot exist) creates in one
+@@ -3493,6 +3667,10 @@ static int server_write_fragment_to_path(struct efsd_server *s, struct efs_expor
+         return EFS_ERR_INVAL; /* incomplete identity: never an unbound file */
+     arg.rec = rec;
+     arg.sum = checksum;
++    struct efs_recovery_object_id object_id={.kind=1,.space=ex->id,.object=ino,
++        .generation=efs_tls_chunk_gen,.chunk=chunk_index,.fragment=fragment_index};
++    if(may_charge&&efs_tls_chunk_gen&&efs_recovery_id_encode(&object_id,arg.object_key))return EFS_ERR_INVAL;
++    if(admission)arg.admission=*admission;
+     arg.immutable=may_charge && efs_tls_chunk_gen!=0;
+     arg.result = EFS_ERR_IO;
+     size_t plen = strlen(path);
+@@ -3653,9 +3831,12 @@ int server_write_fragment_sync(struct efsd_server *s, struct efs_export *ex,
+         pthread_rwlock_unlock(im);
+         return retire_rc;
+     }
+-    int rc = server_write_fragment_to_path(s, ex, ino, chunk_index,
++    struct server_storage_write_guard guard={0};
++    int rc=efs_ino_is_meta_table(ino)?0:server_storage_write_begin(s,path,efs_tls_storage_admission,&guard);
++    if(!rc)rc = server_write_fragment_to_path(s, ex, ino, chunk_index,
+                                          fragment_index, data, data_len, path,
+-                                         NULL);
++                                         NULL,&guard.token);
++    server_storage_write_end(&guard);
+     pthread_mutex_unlock(mu);
+     pthread_rwlock_unlock(im);
+     return rc;
+@@ -3686,9 +3867,12 @@ int server_write_fragment_with_sum_sync(struct efsd_server *s, struct efs_export
+         pthread_rwlock_unlock(im);
+         return retire_rc;
+     }
+-    int rc = server_write_fragment_to_path(s, ex, ino, chunk_index,
++    struct server_storage_write_guard guard={0};
++    int rc=efs_ino_is_meta_table(ino)?0:server_storage_write_begin(s,path,efs_tls_storage_admission,&guard);
++    if(!rc)rc = server_write_fragment_to_path(s, ex, ino, chunk_index,
+                                          fragment_index, data, data_len, path,
+-                                         checksum);
++                                         checksum,&guard.token);
++    server_storage_write_end(&guard);
+     pthread_mutex_unlock(mu);
+     pthread_rwlock_unlock(im);
+     return rc;
+@@ -3885,8 +4069,10 @@ static int recovery_object_path(struct efsd_server *s,unsigned slot,
+         efs_tls_chunk_gen=o->generation;fragment_path_at(s,slot,&ex,o->ino,o->chunk,o->fragment,path,8192);
+         efs_tls_chunk_gen=saved;
+     }
+-    size_t n=strlen(s->storage_paths[slot]);uint8_t key[32];
+-    efs_hash(path+n+1,strlen(path+n+1),key);
++    uint8_t key[32];struct efs_recovery_object_id id={.kind=(o->export_id&0x80000000u)?2:1,
++        .space=o->export_id&0x7fffffffu,.object=o->ino,.generation=o->generation,
++        .chunk=(o->export_id&0x80000000u)?0:o->chunk,.fragment=o->fragment};
++    if(efs_recovery_id_encode(&id,key))return EFS_ERR_PROTO;
+     return memcmp(key,o->ref.object,32)?EFS_ERR_PROTO:EFS_OK;
+ }
+ static int recovery_root_ready(struct efsd_server *s,unsigned slot,struct put_sync_root **out)
+@@ -3984,7 +4170,7 @@ static int recovery_open(struct put_sync_root *r,const char *relative,int direct
+         char *next=strtok_r(NULL,"/",&save);
+         if(!strcmp(part,".")||!strcmp(part,"..")){close(dir);return -1;}
+         int fd=openat(dir,part,O_RDONLY|O_NOFOLLOW|O_CLOEXEC|(next||directory?O_DIRECTORY:O_DIRECT));
+-        close(dir);if(fd<0)return -1;if(!next)return fd;dir=fd;part=next;
++        int saved=errno;close(dir);if(fd<0){errno=saved;return -1;}if(!next)return fd;dir=fd;part=next;
+     }
+     close(dir);return -1;
+ }
+@@ -4187,12 +4373,19 @@ int server_recovery_store_retire(struct efsd_server *s,const struct efs_recovery
+                 if(at<count&&locks[at]==lock)continue;
+                 memmove(locks+at+1,locks+at,(count-at)*sizeof(*locks));locks[at]=lock;count++;
+             }
++            struct efs_recovery_object_id identity;
++            if(efs_recovery_id_decode(dead.ref.object,&identity))return EFS_ERR_PROTO;
++            pthread_rwlock_t *segment=NULL;
++            if(identity.kind==2) {
++                segment=server_segment_guard(identity.space,identity.object);pthread_rwlock_wrlock(segment);count=0;
++            }
+             for(unsigned j=0;j<count;j++)pthread_mutex_lock(locks[j]);
+             pthread_mutex_lock(&r->mu);pthread_mutex_lock(&r->journal_mu);
+             rc=r->recovery_draining||r->recovery_admitted!=cp->generation||r->error||r->stop?EFS_ERR_BUSY:0;
+-            if(!rc&&efs_recovery_journal_retire(r->journal,&dead.ref))rc=EFS_ERR_IO;
++            if(!rc&&efs_recovery_journal_retire_checkpoint(r->journal,&dead.ref))rc=EFS_ERR_IO;
+             pthread_mutex_unlock(&r->journal_mu);pthread_mutex_unlock(&r->mu);
+-            while(count)pthread_mutex_unlock(locks[--count]);if(rc)return rc;
++            while(count)pthread_mutex_unlock(locks[--count]);
++            if(segment)pthread_rwlock_unlock(segment);if(rc)return rc;
+         }
+     }
+     return 0;
+diff --git a/src/server/writer.c b/src/server/writer.c
+index f532410c9..e6150f0cf 100644
+--- a/src/server/writer.c
++++ b/src/server/writer.c
+@@ -23,6 +23,7 @@ struct writer_job {
+     uint32_t path_index; /* local --storage root chosen for this job */
+     uint64_t chunk_generation; /* object name `{ci}.{fi}.{gen}`, nonzero */
+     struct efs_recovery_tag tag;
++    uint64_t storage_admission;
+     uint64_t retire_mark; /* K61: the handler's efs_tls_retire_mark */
+     const uint8_t *data;
+     uint32_t data_len;
+@@ -198,6 +199,7 @@ static int run_job(struct writer_job *job)
+     int saved_root = efs_tls_write_root;
+     uint64_t saved_gen = efs_tls_chunk_gen;
+     uint64_t saved_mark = efs_tls_retire_mark;
++    uint64_t saved_admission = efs_tls_storage_admission;
+     if (job->op == WRITER_OP_FRAGMENT_WITH_SUM && job->checksum &&
+         job->data_len > 0) {
+         uint8_t zero_ck[EFS_HASH_SIZE];
+@@ -214,6 +216,7 @@ static int run_job(struct writer_job *job)
+                                            job->fragment_index));
+     efs_tls_chunk_gen = job->chunk_generation;
+     efs_tls_retire_mark = job->retire_mark;
++    efs_tls_storage_admission = job->storage_admission;
+ 
+     {
+         uint64_t io_t0 = efs_iostats_now_us();
+@@ -244,6 +247,7 @@ static int run_job(struct writer_job *job)
+     efs_tls_write_root = saved_root;
+     efs_tls_chunk_gen = saved_gen;
+     efs_tls_retire_mark = saved_mark;
++    efs_tls_storage_admission = saved_admission;
+     return rc;
+ }
+ /* Read on the writer threads under their slot mutex, written under the
+@@ -590,6 +594,7 @@ int server_write_fragment_with_sum(struct efsd_server *s, struct efs_export *ex,
+     job.fragment_index = fragment_index;
+     job.chunk_generation = efs_tls_chunk_gen;
+     job.retire_mark = efs_tls_retire_mark;
++    job.storage_admission = efs_tls_storage_admission;
+     job.data = data;
+     job.data_len = data_len;
+     job.checksum = checksum;
+diff --git a/tests/test_put_upload_server.c b/tests/test_put_upload_server.c
+index ea4198ffa..c4ec0c433 100644
+--- a/tests/test_put_upload_server.c
++++ b/tests/test_put_upload_server.c
+@@ -12,6 +12,8 @@ static uint32_t authority_state=EFS_PUT_TICKET_ADMITTED;
+ static int rebuild_mode,mark_rc;static unsigned mark_checks;
+ __thread int efs_tls_path_hint,efs_tls_path_used;
+ __thread uint64_t efs_tls_retire_mark=EFS_RETIRE_MARK_NONE;
++__thread uint64_t efs_tls_storage_admission;
++uint64_t server_storage_admission_capture(void){return 1;}
+ uint64_t server_fragment_retire_mark(efs_export_id_t e,efs_ino_t i,uint32_t c,uint32_t f){(void)e;(void)i;(void)c;(void)f;return 17;}
+ /* K34: 1 = stopping before the PUT, 2 = the stop begins during the store. */
+ static int stopping;
+diff --git a/tests/test_recovery_reclaim.c b/tests/test_recovery_reclaim.c
+index e5eb6b7d1..e6c9beec6 100644
+--- a/tests/test_recovery_reclaim.c
++++ b/tests/test_recovery_reclaim.c
+@@ -196,7 +196,7 @@ static void corruption(void)
+         assert(efs_recovery_journal_open(fd,&j)==-EBADMSG&&!j);assert(!close(fd));
+     }
+     /* Existing append-tail rules must still work AFTER a complete image. */
+-    unsigned char start[128]={0};memcpy(start,"EFSW123J",8);put(start+8,1);
++    unsigned char start[128]={0};memcpy(start,"EFSW12J2",8);put(start+8,1);
+     put(start+16,root[0]);put(start+24,root[1]);put(start+32,3ull<<32);put(start+120,efs_crc32(start,120));
+     for(size_t cut=1;cut<=128;cut++) {
+         char path[80];snprintf(path,sizeof(path),"append-tail-%zu",cut);
+diff --git a/tests/test_segment_retry_durability.py b/tests/test_segment_retry_durability.py
+index 2222f3668..acf388d97 100644
+--- a/tests/test_segment_retry_durability.py
++++ b/tests/test_segment_retry_durability.py
+@@ -19,6 +19,7 @@ code=r'''
+ #include "efs/checksum.h"
+ #include "efs/pack_mapping.h"
+ #include "efs/frag_record.h"
++#include "efs/recovery_journal.h"
+ #include <assert.h>
+ #include <errno.h>
+ #include <fcntl.h>
+@@ -48,9 +49,14 @@ static int server_raft_host_pack_object(uint32_t g,uint64_t id,uint64_t gen,stru
+  held();assert(g==0&&id==1&&gen==1);memset(o,0,sizeof(*o));o->ledger.phase=EFS_PACK_ACTIVE;
+  o->ledger.geometry=8192;o->nodes[0]=1;memset(o->checksums[0],7,EFS_HASH_SIZE);return authority_rc;}
+ static int server_raft_host_pack_state(uint32_t g,uint64_t id,uint64_t gen,struct efs_pack_object *o,uint32_t *mask){*mask=1;return server_raft_host_pack_object(g,id,gen,o);}
++struct server_storage_write_guard {void *root;struct efs_recovery_admission_token token;};
++static uint64_t server_storage_admission_capture(void){return 1;}
++static int server_storage_write_begin(struct efsd_server *s,const char *p,uint64_t a,struct server_storage_write_guard *g)
++{(void)s;(void)p;held();assert(a==1);g->root=g;g->token.owner=1;return 0;}
++static void server_storage_write_end(struct server_storage_write_guard *g){held();g->root=NULL;}
+ static int __attribute__((unused)) server_segment_recovery_enabled(void){return recovery;}
+-static int __attribute__((unused)) server_segment_durable(struct efsd_server *v,const char *p,uint32_t n,const uint8_t *sum){
+- (void)v;held();assert(audits==1&&!opens&&n==4096&&sum[0]==7&&!strcmp(p,"/memory/segment"));durable_calls++;return durable_rc;}
++static int __attribute__((unused)) server_segment_durable(struct efsd_server *v,const char *p,uint32_t n,const uint8_t *sum,const struct efs_recovery_admission_token *a){
++ (void)v;held();assert(a&&a->owner==1);assert(audits==1&&!opens&&n==4096&&sum[0]==7&&!strcmp(p,"/memory/segment"));durable_calls++;return durable_rc;}
+ static void server_segment_path(struct efsd_server *v,uint32_t g,uint64_t id,uint64_t gen,uint32_t fi,char *p,size_t n){(void)v;(void)g;(void)id;(void)gen;(void)fi;snprintf(p,n,"/memory/segment");}
+ static int server_reclaim_fenced(uint32_t g,uint64_t id){(void)g;(void)id;held();return 0;}
+ static uint32_t server_segment_check(struct efsd_server *v,uint32_t g,uint64_t id,uint64_t gen,uint32_t fi,uint32_t geometry,const uint8_t *sum){(void)v;(void)g;(void)id;(void)gen;(void)fi;(void)geometry;(void)sum;held();audits++;return audit;}
+@@ -63,6 +69,7 @@ static int server_frag_open(const char *p,int flags,int mode){(void)p;(void)mode
+ static struct efs_node *server_local_node(struct efsd_server *v){(void)v;return &local;}
+ static int server_phys_admit_locked(struct efsd_server *v,const char *p,uint32_t n){(void)v;(void)p;(void)n;return 0;}
+ static void server_usage_mark_dirty(struct efsd_server *v){(void)v;}
++static void efs_telemetry_log(int level,const char *format,...){(void)level;(void)format;}
+ '''
+ code+='\n'.join(function(p) for p in ('static uint32_t sg_get32(', 'static uint64_t sg_get64(', 'static int sg_write(', 'static uint64_t sg_quota_reserve(', 'int server_segment_put('))
+ code+=r'''
+diff --git a/tests/test_store_durability.c b/tests/test_store_durability.c
+index 52b6b7878..fe10457e6 100644
+--- a/tests/test_store_durability.c
++++ b/tests/test_store_durability.c
+@@ -120,7 +120,7 @@ static void test_clean_verifier_selection(void)
+     int n=snprintf(legacy,sizeof(legacy),"efs-durable-epoch v1 boot=1 seq=3 time_ns=4 clean=1");
+     legacy[n]=' ';legacy[sizeof(legacy)-1]='\n';
+     assert(pwrite(roots[1].record_fd,legacy,sizeof(legacy),0)==sizeof(legacy));
+-    assert(!put_sync_reuse_epoch(server,&epoch) && !epoch);
++    assert(put_sync_reuse_epoch(server,&epoch)==EFS_ERR_IO && !epoch);
+     for(unsigned i=0;i<2;i++){close(roots[i].record_fd);assert(!unlink(paths[i]));}
+     assert(!put_sync_reuse_epoch(server,&epoch) && !epoch);
+     for(unsigned i=0;i<2;i++)assert(!rmdir(server->storage_paths[i]));
+@@ -381,7 +381,9 @@ static void tagged_put(struct put_sync_root *r,const char *path,uint8_t *data,
+                        int expected,struct efs_recovery_tag *tag)
+ {
+     uint8_t sum[32],rec[EFS_FRAG_RECORD_BYTES];efs_hash(data,4096,sum);
+-    struct efs_frag_ident ident={.kind=EFS_FRAG_KIND_CHUNK,.space=1,.object=1,.generation=1,
++    uint8_t path_sum[32];efs_hash(path,strlen(path),path_sum);
++    struct efs_frag_ident ident={.kind=EFS_FRAG_KIND_CHUNK,.space=1,
++        .object=efs_recovery_id_get(path_sum,8)|1,.generation=1,
+         .payload_len=4096,.coding_profile=EFS_FRAG_PROFILE_K2F1};
+     const char *tail=strrchr(path,'/');unsigned ci,fi;unsigned long long gen;
+     if(tail && sscanf(tail+1,"%u.%u.%llu",&ci,&fi,&gen)==3){
+@@ -396,6 +398,10 @@ static void tagged_put(struct put_sync_root *r,const char *path,uint8_t *data,
+     assert(!efs_frag_record_encode(&ident,sum,rec));
+     struct shard_io_arg a={.buf=data,.len=4096,.is_write=1,.sum=sum,.rec=rec,
+                           .sync_root=r,.immutable=1};
++    struct efs_recovery_object_id object_id={.kind=1,.space=1,.object=ident.object,
++        .generation=ident.generation,.chunk=ident.chunk_index,.fragment=ident.fragment_index};
++    assert(!efs_recovery_id_encode(&object_id,a.object_key));
++    assert(!efs_recovery_journal_admission(r->journal,&a.admission));
+     strcpy(a.path,path);shard_io_thread(&a);
+     if(a.result!=expected)fprintf(stderr,"tagged PUT %s result=%d expected=%d\n",path,a.result,expected);
+     assert(a.result==expected);
+@@ -519,7 +525,7 @@ static void runtime_object(struct efsd_server *s,struct put_sync_root *r,
+     memset(o,0,sizeof(*o));o->ino=ino;o->generation=gen;o->export_id=1;
+     struct efs_export ex={.id=1};efs_tls_chunk_gen=gen;
+     fragment_path_at(s,0,&ex,ino,0,0,path,8192);efs_tls_chunk_gen=0;
+-    efs_hash(path+strlen(r->root)+1,strlen(path+strlen(r->root)+1),o->ref.object);
++    assert(!recovery_key_for_path(r->root,path,o->ref.object));
+     efs_hash(body,4096,o->ref.checksum);
+     tagged_put(r,path,body,EFS_OK,&o->ref.tag);
+ }
+@@ -709,7 +715,7 @@ static void test_recovery_local(uint8_t *data)
+         uint8_t seg[8192],ssum[EFS_HASH_SIZE];char sp[EFS_MAX_PATH+128];int created=0;
+         memset(seg,0x5a,sizeof(seg));efs_hash(seg,sizeof(seg),ssum);
+         server_segment_path(s,0,0x1234,1,0,sp,sizeof(sp));
+-        assert(sg_write(s,sp,0,0x1234,1,0,seg,sizeof(seg),ssum,&created)==EFS_OK && created);
++        assert(sg_write(s,sp,0,0x1234,1,0,seg,sizeof(seg),ssum,&created,NULL)==EFS_OK && created);
+         uint64_t used=s->nodes[0].used;
+         for(unsigned i=0;i<sizeof(errs)/sizeof(errs[0]);i++){
+             fail_open_errno=errs[i];
+@@ -812,6 +818,7 @@ static void test_root_set(void)
+ }
+ int main(void)
+ {
++    efs_tls_storage_admission=server_storage_admission_capture();
+     test_clean_verifier_selection();
+     test_runtime_storage();
+     /* Files permit nested roots: pinned proof ownership follows longest root. */

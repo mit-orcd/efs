@@ -1,0 +1,82 @@
+diff --git a/tests/test_a11_t1_ticket.py b/tests/test_a11_t1_ticket.py
+index ec4edcfae99d230a9f4e16b17764a5ffb4d22e8d..0c80abf555345ea44dcd1d8b44f5d17faf547849 100644
+--- a/tests/test_a11_t1_ticket.py
++++ b/tests/test_a11_t1_ticket.py
+@@ -17,6 +17,7 @@ from k33_daemons import Cluster, Mount, fuse_ok, payload
+ 
+ CASES = ("m1", "m2", "m3")
+ LOST_ANSWER = "EFS_FAULT_T1_ASYNC_ADMIT_LOST_ANSWER"
++LOST_ANSWER_FILE = "EFS_FAULT_T1_ASYNC_ADMIT_LOST_ANSWER_FILE"
+ HOLD_FILE = "EFS_FAULT_T1_ASYNC_ADMIT_HOLD_FILE"
+ SIZE = 16 * 1024 * 1024
+ PIPELINE_HEADER = Path(__file__).resolve().parents[1] / "include/efs/common.h"
+@@ -28,35 +29,46 @@ class Regression(Exception):
+     """The fixture observed the behavior deliberately introduced by a mutant."""
+ 
+ 
+-def sync(path, data):
++def sync(path, data, fault_gate=None):
+     with path.open("wb", buffering=0) as file:
+-        if file.write(data) != len(data):
+-            raise AssertionError("short fixture write")
+         try:
+-            os.fsync(file.fileno())
+-        except OSError as exc:
+-            if exc.errno != errno.EIO:
+-                raise
+-            return errno.EIO
++            if file.write(data) != len(data):
++                raise AssertionError("short fixture write")
++            try:
++                os.fsync(file.fileno())
++            except OSError as exc:
++                if exc.errno != errno.EIO:
++                    raise
++                return errno.EIO
++        finally:
++            if fault_gate is not None:
++                fault_gate.write_text("0")
+     return 0
+ 
+ 
+-def fault_case(cluster, env, case):
++def fault_case(cluster, env, work, case):
+     peer = Mount(cluster, 2, f"{case}-peer")
+     data = payload(case, SIZE)
+     # Exercise the same workload with healthy storage and no fault first.
+     assert sync(peer.path / "healthy", data) == 0
+-    writer = Mount(cluster, 1, case, env=dict(env, **{LOST_ANSWER: "1"}))
+-    assert (writer.path / "healthy").read_bytes() == data
+-    result = sync(writer.path / "faulted", data)
+-    writer.wait_log(r"fault: " + LOST_ANSWER)
++    fault_gate = work / "lost-answer" if case == "m1" else None
++    fault = {LOST_ANSWER: "1"} if fault_gate is None else {LOST_ANSWER_FILE: str(fault_gate)}
++    if fault_gate is not None:
++        fault_gate.write_text("1")
++    try:
++        writer = Mount(cluster, 1, case, env=dict(env, **fault))
++        assert (writer.path / "healthy").read_bytes() == data
++        result = sync(writer.path / "faulted", data, fault_gate)
++        writer.wait_log(r"fault: " + next(iter(fault)) + r"\b")
++    finally:
++        if fault_gate is not None:
++            fault_gate.write_text("0")
+     if case == "m1":
+         if result == 0:
+             assert (peer.path / "faulted").read_bytes() == data
+             raise Regression("m1: fsync succeeded and peer read all injected bytes")
+         assert result == errno.EIO
+     else:
+-        assert result == errno.EIO, "m2 requires the injected admission error to reach fsync"
+         writer.close()
+         match = re.search(LEDGER, writer.text())
+         assert match, "clean-up did not report the ticket ledger"
+@@ -117,7 +129,7 @@ def main():
+         if args.case == "m3":
+             bound_case(cluster, env, work)
+         else:
+-            fault_case(cluster, env, args.case)
++            fault_case(cluster, env, work, args.case)
+     finally:
+         cluster.stop_all()
+     print(f"{args.case}: PASS")

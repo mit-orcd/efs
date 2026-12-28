@@ -1,0 +1,13 @@
+diff --git a/src/server/store.c b/src/server/store.c
+index a9dc68e1dd3871d67b55c8fb73f371922253e2b6..03b7c1322c902e590422f1a4f4ea8183738eafb9 100644
+--- a/src/server/store.c
++++ b/src/server/store.c
+@@ -1648,7 +1648,7 @@ static struct put_sync_root put_sync_roots[EFS_MAX_STORAGE_PATHS];
+ static int put_sync_state[EFS_MAX_STORAGE_PATHS]; /* 0 unset, 1 async, -1 not async */
+ static int put_sync_serving, put_sync_stopped; /* under put_sync_mu */
+ static pthread_mutex_t put_sync_mu = PTHREAD_MUTEX_INITIALIZER;
+-static uint64_t put_sync_window_ms = 200, put_sync_window_bytes = 256ull << 20;
++static uint64_t put_sync_window_ms = 1000, put_sync_window_bytes = 256ull << 20;
+ 
+ static uint64_t put_sync_now_ns(void)
+ {

@@ -1,0 +1,241 @@
+diff --git a/src/client/efs_fuse/ll_run.c b/src/client/efs_fuse/ll_run.c
+index b6fcbc3e8e11385efe926dea73a829b69528ef00..059d169f553b0e9d58a1748f8482825cf07512be 100644
+--- a/src/client/efs_fuse/ll_run.c
++++ b/src/client/efs_fuse/ll_run.c
+@@ -1,3 +1,4 @@
++#include "../read_probe_temp.h"
+ #include "delegation.h"
+ #include "attr_wait.h"
+ #include "efs/metrics.h"
+@@ -310,6 +311,7 @@ static void ll_read_body(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
+                     struct fuse_file_info *fi)
+ {
+     EFS_METRIC_SCOPE(EM_FUSE_READ);
++    RD_PROBE("read_body", size);
+     char *buf;
+     int n, owned = 0;
+     t_req = req;
+@@ -323,8 +325,11 @@ static void ll_read_body(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
+         !fuse_odirect_unaligned(fi, off, size)) {
+         efs_ino_t file = efs_file_ino(fi, (efs_ino_t)ino);
+         struct efs_read_ref refs[LL_READ_REFS_MAX];
+-        int nr = efs_client_read_refs(file, (uint64_t)off, size, refs,
+-                                      LL_READ_REFS_MAX);
++        int nr;
++        {
++            RD_PROBE("cache_refs", size);
++            nr = efs_client_read_refs(file, (uint64_t)off, size, refs, LL_READ_REFS_MAX);
++        }
+         if (nr < 0 || efs_client_rpc_past_deadline()) {
+             for (int i = 0; i < nr; ++i)
+                 efs_rdcache_unpin(refs[i].pin);
+@@ -339,7 +344,10 @@ static void ll_read_body(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
+                 iov[i].iov_len = refs[i].len;
+             }
+             t_req = NULL;
+-            fuse_reply_iov(req, iov, nr);
++            {
++                RD_PROBE("reply_iov", size);
++                fuse_reply_iov(req, iov, nr);
++            }
+             for (int i = 0; i < nr; i++)
+                 efs_rdcache_unpin(refs[i].pin);
+             {
+@@ -366,14 +374,19 @@ static void ll_read_body(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
+         fuse_reply_err(req, ENOMEM);
+         return;
+     }
+-    n = efs_fuse_read_ino(ino, buf, size, off, fi);
++    {
++        RD_PROBE("copy_read", size);
++        n = efs_fuse_read_ino(ino, buf, size, off, fi);
++    }
+     t_req = NULL;
+     if (efs_client_rpc_past_deadline())
+         fuse_reply_err(req, EIO);
+     else if (n < 0)
+         fuse_reply_err(req, -n);
+-    else
++    else {
++        RD_PROBE("reply_buf", size);
+         fuse_reply_buf(req, buf, (size_t)n);
++    }
+     if (owned)
+         free(buf);
+ }
+@@ -381,6 +394,9 @@ static void ll_read_body(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
+ void ll_read(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
+              struct fuse_file_info *fi)
+ {
++    rd_probe_active = off >= 0 && ((((uint64_t)off >> 19) * UINT64_C(0x9e3779b97f4a7c15)) >> 60) == 0;
++    rd_probe_offset = (uint64_t)off;
++    RD_PROBE("fuse_read", size);
+     uint64_t previous __attribute__((cleanup(ll_data_deadline_restore))) = ll_data_deadline_begin();
+     struct efs_delegation_use use = {0};
+     int rc = efs_delegation_enter(fi, &use);
+@@ -392,6 +408,7 @@ void ll_read(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
+         fuse_reply_err(req, -efs_rc_to_errno(rc));
+     efs_client_strict_ino = 0;
+     efs_delegation_leave(&use);
++    rd_probe_active = 0;
+ }
+ 
+ void ll_write_run(fuse_req_t req, fuse_ino_t ino, const char *buf,
+diff --git a/src/client/inode_rpc.c b/src/client/inode_rpc.c
+index fe1ddb01b45b92b92ecfd5bd083850f371381808..fbd7949081a94c4c5972424bf89fb10f150739c8 100644
+--- a/src/client/inode_rpc.c
++++ b/src/client/inode_rpc.c
+@@ -1,3 +1,4 @@
++#include "read_probe_temp.h"
+ #include "efs/busy_pace.h"
+ #include "efs/metrics.h"
+ #include "efs/settings.h"
+@@ -172,6 +173,10 @@ static void rpc_prof_add(uint8_t type, unsigned long long checkout_us,
+ {
+     if (!rpc_prof_enabled())
+         return;
++    if (rd_probe_active && (type == EFS_MSG_INODE_GETATTR || type == EFS_MSG_INODE_GETCHUNKS))
++        fprintf(stderr, "K263-RPC op=%s off=%llu checkout_us=%llu send_us=%llu recv_us=%llu busy_us=%llu\n",
++                type == EFS_MSG_INODE_GETATTR ? "getattr" : "getchunks",
++                (unsigned long long)rd_probe_offset, checkout_us, send_us, recv_us, busy_us);
+     __atomic_add_fetch(&efs_rpc_calls, 1, __ATOMIC_RELAXED);
+     __atomic_add_fetch(&efs_rpc_checkout_us, checkout_us, __ATOMIC_RELAXED);
+     __atomic_add_fetch(&efs_rpc_send_us, send_us, __ATOMIC_RELAXED);
+@@ -1396,6 +1401,11 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
+             }
+         }
+         last_status = r->status;
++        if (rd_probe_active && type == EFS_MSG_INODE_GETATTR)
++            fprintf(stderr, "K263-INODE off=%llu node=%u attempt=%u status=%u read_node=%u ino=%llu\n",
++                    (unsigned long long)rd_probe_offset, (unsigned)nid, (unsigned)attempt,
++                    (unsigned)r->status, (unsigned)r->read_node_id,
++                    (unsigned long long)r->inode.ino);
+         if (read_route && r->status == EFS_INODE_RPC_OK && r->read_node_id &&
+             r->read_node_id <= __atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE)) {
+             rpc_learn_leader(r);
+@@ -3545,6 +3555,11 @@ int efs_client_rpc_getchunks_fileid(efs_export_id_t export_id, efs_ino_t ino,
+             return EFS_ERR_PROTO;
+         }
+         r = payload;
++        if (rd_probe_active)
++            fprintf(stderr, "K263-LAYOUT off=%llu ino=%llu start=%u asked=%u rows=%u status=%u node=%u attempt=%u\n",
++                    (unsigned long long)rd_probe_offset, (unsigned long long)req.ino,
++                    req.start, req.max, r->count, r->status, (unsigned)nid, attempt);
++
+         if (r->status == EFS_INODE_RPC_NOT_PRIMARY) {
+             efs_node_id_t hint = r->primary_id;
+             target = hint && hint != nid ? hint : 0;
+diff --git a/src/client/ops.c b/src/client/ops.c
+index 53cbc46413378c822337b10d370d4491f1d5afe1..1512397a19176a4988e1c91099cb89a0e3b00a6c 100644
+--- a/src/client/ops.c
++++ b/src/client/ops.c
+@@ -1,3 +1,4 @@
++#include "read_probe_temp.h"
+ #include "efs/settings.h"
+ #include "client_internal.h"
+ #include "efs/protocol.h"
+@@ -793,7 +794,10 @@ static int pull_chunks_range(efs_ino_t ino, uint32_t start_ci, uint32_t end_ci,
+                                                recs, &n);
+             if (grc != EFS_OK)
+                 return grc;
+-            map_drop_absent(ino, cur, group_end, recs, n, asked, before);
++            {
++                RD_PROBE("map_drop_absent", n);
++                map_drop_absent(ino, cur, group_end, recs, n, asked, before);
++            }
+             if (n == 0) {
+                 pull_absent_mark(ab, cur, group_end);
+                 break;
+@@ -807,10 +811,13 @@ static int pull_chunks_range(efs_ino_t ino, uint32_t start_ci, uint32_t end_ci,
+                     at = recs[i].chunk_index + 1;
+                 }
+             }
+-            for (uint32_t i = 0; i < n; ++i)
+-                if (chunk_rec_valid(&recs[i]) != EFS_OK)
+-                    return EFS_ERR_PROTO;
+-            apply_chunk_recs(ino, recs, n);
++            {
++                RD_PROBE("map_validate_apply", n);
++                for (uint32_t i = 0; i < n; ++i)
++                    if (chunk_rec_valid(&recs[i]) != EFS_OK)
++                        return EFS_ERR_PROTO;
++                apply_chunk_recs(ino, recs, n);
++            }
+             uint32_t next = recs[n - 1].chunk_index + 1;
+             if (next <= cur)
+                 break;
+diff --git a/src/client/read.c b/src/client/read.c
+index d52414aec32a9a7807e360171fdc340c71657646..b8618c9a9868cc4045de56b38145026273124a62 100644
+--- a/src/client/read.c
++++ b/src/client/read.c
+@@ -2084,8 +2084,12 @@ static int get_pool_run_budgeted(struct chunk_get_job *jobs, uint32_t batch)
+     return 0;
+ }
+ 
++#include "read_probe_temp.h"
++__thread int rd_probe_active;
++__thread uint64_t rd_probe_offset;
+ static int get_pool_run(struct chunk_get_job *jobs, uint32_t batch)
+ {
++    RD_PROBE("get_pool", batch);
+     if (!batch) return 0;
+     uint64_t previous = efs_client_rpc_deadline_ms();
+     uint64_t deadline = get_budget_deadline();
+@@ -2424,8 +2428,13 @@ static int read_round_check(efs_ino_t ino, uint64_t size_epoch, uint32_t ci0,
+ static int read_open_view(efs_ino_t ino, uint64_t off, size_t size,
+                           struct efs_inode *row, int *leased)
+ {
++    RD_PROBE("open_view", size);
+     *leased = 0;
+-    int rc = efs_client_data_view(ino, row);
++    int rc;
++    {
++        RD_PROBE("inode_view", size);
++        rc = efs_client_data_view(ino, row);
++    }
+     if (rc == EFS_ERR_NOT_FOUND && efs_client_stage_is_open(ino) &&
+         efs_client_stat_local(ino, row) == EFS_OK && row->nlink == 0) {
+         *leased = 1;
+@@ -2437,8 +2446,11 @@ static int read_open_view(efs_ino_t ino, uint64_t off, size_t size,
+         return EFS_OK;
+     uint64_t end = row->size < off + size ? row->size : off + size;
+     uint32_t cs = data_chunk_size();
+-    return efs_client_pull_chunks_range(ino, (uint32_t)(off / cs),
+-                                        (uint32_t)((end - 1) / cs) + 1);
++    {
++        RD_PROBE("layout_refresh", size);
++        return efs_client_pull_chunks_range(ino, (uint32_t)(off / cs),
++                                            (uint32_t)((end - 1) / cs) + 1);
++    }
+ }
+ 
+ int efs_client_read_refs(efs_ino_t ino, uint64_t offset, size_t size,
+diff --git a/src/client/read_probe_temp.h b/src/client/read_probe_temp.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..ab342415c04945568a710dfbdd9d945b73798977
+--- /dev/null
++++ b/src/client/read_probe_temp.h
+@@ -0,0 +1,23 @@
++#pragma once
++#include <stdint.h>
++#include <stdio.h>
++#include <time.h>
++extern __thread int rd_probe_active;
++extern __thread uint64_t rd_probe_offset;
++static inline uint64_t rd_probe_now(void)
++{
++    struct timespec t;
++    if (clock_gettime(CLOCK_MONOTONIC, &t)) return 0;
++    return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
++}
++struct rd_probe { const char *name; uint64_t start, off, size; };
++static inline void rd_probe_finish(struct rd_probe *p)
++{
++    if (!p->start) return;
++    uint64_t end=rd_probe_now();
++    if (end >= p->start)
++        fprintf(stderr,"RDPROBE phase=%s off=%llu arg=%llu ns=%llu start_ns=%llu end_ns=%llu\n",p->name,
++                (unsigned long long)p->off,(unsigned long long)p->size,
++                (unsigned long long)(end-p->start), (unsigned long long)p->start, (unsigned long long)end);
++}
++#define RD_PROBE(label, arg) struct rd_probe rd_probe_scope __attribute__((cleanup(rd_probe_finish))) = {label, rd_probe_active ? rd_probe_now() : 0, rd_probe_offset, arg}

@@ -1,0 +1,2102 @@
+diff --git a/Makefile b/Makefile
+index 2ffc06d84ed3a3b59de005fa039fe408ca63d1ad..5832b2830673cebcd8bec025adf2a39f2b98936c 100644
+--- a/Makefile
++++ b/Makefile
+@@ -168,6 +168,16 @@ TEST_SRCS += tests/test_shared_primitives.c
+ TEST_BINS += tests/test_shared_primitives
+ TEST_SRCS += tests/test_membership.c
+ TEST_BINS += tests/test_membership
++TEST_SRCS += tests/test_d173_data_gate.c
++TEST_BINS += tests/test_d173_data_gate
++TEST_SRCS += tests/test_d173_discovery_mode.c
++TEST_BINS += tests/test_d173_discovery_mode
++TEST_SRCS += tests/test_d173_tool_refusal.c
++TEST_BINS += tests/test_d173_tool_refusal
++TEST_SRCS += tests/test_d173_hello.c
++TEST_BINS += tests/test_d173_hello
++TEST_SRCS += tests/test_d173_identity.c
++TEST_BINS += tests/test_d173_identity
+ TEST_SRCS += tests/test_member_view.c
+ TEST_BINS += tests/test_member_view
+ TEST_SRCS += tests/test_directory_sync_group.c
+@@ -1260,6 +1270,12 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
+ 	./tests/test_placement
+ 	./tests/test_b_geometry
+ 	./tests/test_membership
++	./tests/test_d173_data_gate
++	python3 tests/test_d173_lifecycle.py
++	./tests/test_d173_discovery_mode
++	./tests/test_d173_tool_refusal
++	./tests/test_d173_hello
++	./tests/test_d173_identity
+ 	./tests/test_member_view
+ 	./tests/test_lock
+ 	./tests/test_stage_evict
+@@ -1477,6 +1493,21 @@ tests/test_k88_chunk_hints: tests/test_k88_chunk_hints.c $(LIB)
+ tests/test_telemetry: tests/test_telemetry.c $(LIB)
+ 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
+
++tests/test_d173_identity: tests/test_d173_identity.c src/server/member_store.c src/server/member_store.h $(LIB)
++	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/server/member_store.c $(LIB) $(LDFLAGS)
++
++tests/test_d173_hello: tests/test_d173_hello.c include/efs/protocol.h include/efs/common.h
++	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LDFLAGS)
++
++tests/test_d173_tool_refusal: tests/test_d173_tool_refusal.c include/efs/protocol.h include/efs/common.h
++	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LDFLAGS)
++
++tests/test_d173_discovery_mode: tests/test_d173_discovery_mode.c include/efs/protocol.h include/efs/common.h
++	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LDFLAGS)
++
++tests/test_d173_data_gate: tests/test_d173_data_gate.c include/efs/protocol.h include/efs/common.h src/server/metadata_only.h include/efs/txn.h include/efs/meta_cmd.h
++	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LDFLAGS)
++
+ tests/test_membership: tests/test_membership.c src/server/member_store.c src/server/member_store.h src/server/discovery.c src/server/discovery.h $(LIB)
+ 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_membership.c src/server/member_store.c src/server/discovery.c $(LIB) $(LDFLAGS)
+
+diff --git a/include/efs/common.h b/include/efs/common.h
+index f8bba7f61ceee63de9f5e719b1ba3895fa221a2a..0db552ac73f625d89e09a4f40374a920ca2f72ce 100644
+--- a/include/efs/common.h
++++ b/include/efs/common.h
+@@ -168,6 +168,7 @@ _Static_assert(EFS_MAX_NODES >= EFS_NUM_FRAGMENTS && EFS_MAX_NODES < 32,
+ #define EFS_ERR_NOTDIR    -34 /* ENOTDIR: the name is not a directory and the call needs one */
+ /* K211: a REPORT was refused and its publication id is decided ABORT: the same records go again under a new one. */
+ #define EFS_ERR_DELEGATION -36 /* file publication was admitted under a surrendered cache grant */
++#define EFS_ERR_METADATA_ONLY -37 /* terminal refusal of a storage operation */
+ #define EFS_ERR_REPORT_ABORTED -35 /* the REPORT's publication id is aborted: send the records under a new id */
+
+ typedef uint64_t efs_ino_t;
+diff --git a/include/efs/protocol.h b/include/efs/protocol.h
+index ce632f2a1c25f9c2d6b327063d9bf1b6ee25844a..766f4457370ebdaa25fa8590ca67b43efe19bffb 100644
+--- a/include/efs/protocol.h
++++ b/include/efs/protocol.h
+@@ -321,7 +321,23 @@ enum efs_msg_type {
+      * Replicas of a group that applied the same index hold equal digests. */
+     EFS_MSG_KV_DIGEST = 249,
+     EFS_MSG_KV_DIGEST_REPLY = 250,
++    EFS_MSG_MODE_REFUSED = 251,
+ };
++/* MODE_REFUSED payload is exactly [code:u8][request kind:u8]. */
++#define EFS_MODE_REFUSED_CODE 1u
++#define EFS_MODE_REFUSED_LEN 2u
++static inline int efs_mode_refusal_decode(uint8_t kind, const void *payload,
++                                          uint32_t len, uint8_t request)
++{
++    if (kind != EFS_MSG_MODE_REFUSED)
++        return EFS_OK;
++    const uint8_t *data = payload;
++    if (!data || len != EFS_MODE_REFUSED_LEN ||
++        data[0] != EFS_MODE_REFUSED_CODE || data[1] != request)
++        return EFS_ERR_PROTO;
++    return EFS_ERR_METADATA_ONLY;
++}
++
+ #define EFS_KV_DIGEST_KINDS 64u
+ #define EFS_KV_DIGEST_KEYS 48u
+ #define EFS_KV_DIGEST_KEY_MAX 320u
+@@ -864,6 +880,7 @@ struct efs_msg_hello {
+     uint64_t token;   /* K33: the sender's member-store token (never 0) */
+     uint64_t cluster; /* K33: its cluster identity (seed, promised or formed); 0 while joining */
+     uint32_t flags;   /* EFS_HELLO_F_* */
++    uint32_t mode;    /* format-time member mode */
+ };
+
+ /* K33: the sender's store holds a committed membership record (formed);
+@@ -887,10 +904,17 @@ struct efs_msg_hello_ack {
+      * the committed revision naming it (accepted: assigned_id is its id). */
+     uint64_t cluster;
+     uint32_t formed; /* 1: the cluster is formed (an addition is queued when pending) */
++    uint32_t mode;
+     uint32_t record_len;
+     uint8_t record[EFS_MEMBERSHIP_MAX_LEN];
+ };
+
++static inline int efs_hello_mode_matches(uint32_t local, uint32_t remote)
++{
++    return local <= 1 && local == remote;
++}
++
++#define EFS_HELLO_REJECT_MODE    6
+ #define EFS_HELLO_REJECT_NONE    0
+ /* F14: a formed cluster of EFS_MAX_NODES members refuses a joining store;
+  * the joiner exits. */
+@@ -963,8 +987,20 @@ struct efs_msg_bench_put {
+ struct efs_msg_list_nodes_reply {
+     uint32_t node_count;
+     struct efs_node nodes[EFS_MAX_NODES];
++    uint32_t mode;
+ };
+
++#define EFS_LIST_NODES_MODE_FULL 0u
++#define EFS_LIST_NODES_MODE_METADATA 1u
++static inline int efs_list_nodes_mode_check(const struct efs_msg_list_nodes_reply *reply)
++{
++    switch (reply->mode) {
++    case EFS_LIST_NODES_MODE_FULL: return EFS_OK;
++    case EFS_LIST_NODES_MODE_METADATA: return EFS_ERR_METADATA_ONLY;
++    default: return EFS_ERR_PROTO;
++    }
++}
++
+ struct efs_msg_status_reply {
+     uint64_t quota;
+     uint64_t used;
+diff --git a/src/client/efs_bench.c b/src/client/efs_bench.c
+index 8ba9be9a2c4f2c37c237468e127f6b05cee2f41b..d8cde9d7ba528c26c9351cacc142d53947abb21b 100644
+--- a/src/client/efs_bench.c
++++ b/src/client/efs_bench.c
+@@ -99,6 +99,25 @@ static int bench_node_index(efs_node_id_t nid)
+     return -1;
+ }
+
++static int bench_put_refused;
++
++static int bench_receive_put(struct efs_conn *conn, uint8_t *kind, uint8_t *status)
++{
++    void *payload = NULL;
++    uint32_t len = 0;
++    int rc = efs_conn_recv_msg(conn, kind, &payload, &len);
++    if (rc == EFS_OK)
++        rc = efs_mode_refusal_decode(*kind, payload, len, EFS_MSG_BENCH_PUT);
++    if (rc == EFS_OK) {
++        if (len != 1 || !payload)
++            rc = EFS_ERR_PROTO;
++        else
++            *status = *(const uint8_t *)payload;
++    }
++    free(payload);
++    return rc;
++}
++
+ /* sticky_conns[membership_index] holds a checked-out pool conn for the
+  * worker lifetime. Pass NULL to use short-lived borrows.
+  * Success = ≥2 acks (same 2+1 quorum as the FUSE client PUT path). */
+@@ -220,7 +239,8 @@ static int put_chunk_fanout(efs_ino_t ino, uint32_t chunk_index,
+     int64_t deadline_ms = (int64_t)ts0.tv_sec * 1000 +
+                           (int64_t)ts0.tv_nsec / 1000000 + EFS_IO_TIMEOUT_MS;
+
+-    while (acks < 2) {
++    int refused = 0;
++    while (acks < 2 && !refused) {
+         struct pollfd pfds[EFS_NUM_FRAGMENTS];
+         int map[EFS_NUM_FRAGMENTS];
+         int npoll = 0;
+@@ -245,8 +265,12 @@ static int put_chunk_fanout(efs_ino_t ino, uint32_t chunk_index,
+             efs_node_id_t nid = nodes[i];
+             int idx = idxs[i];
+             uint8_t reply_type = 0, status = 0;
+-            if (efs_conn_recv_u8_reply(conns[i], &reply_type, &status) != 0 ||
+-                reply_type != reply_type_want || status != ok_status) {
++            int rc = bench_receive_put(conns[i], &reply_type, &status);
++            if (rc == EFS_ERR_METADATA_ONLY) {
++                refused = 1;
++                break;
++            }
++            if (rc != EFS_OK || reply_type != reply_type_want || status != ok_status) {
+                 efs_client_conn_drop(nid, conns[i]);
+                 efs_client_node_note_fail(nid);
+                 if (sticky_conns && idx >= 0)
+@@ -265,7 +289,7 @@ static int put_chunk_fanout(efs_ino_t ino, uint32_t chunk_index,
+             conns[i] = NULL;
+             pending[i] = 0;
+         }
+-        if (acks >= 2)
++        if (acks >= 2 || refused)
+             break;
+         if (npoll == 0)
+             break;
+@@ -290,8 +314,12 @@ static int put_chunk_fanout(efs_ino_t ino, uint32_t chunk_index,
+             efs_node_id_t nid = nodes[i];
+             int idx = idxs[i];
+             uint8_t reply_type = 0, status = 0;
+-            if (efs_conn_recv_u8_reply(conns[i], &reply_type, &status) != 0 ||
+-                reply_type != reply_type_want || status != ok_status) {
++            int rc = bench_receive_put(conns[i], &reply_type, &status);
++            if (rc == EFS_ERR_METADATA_ONLY) {
++                refused = 1;
++                break;
++            }
++            if (rc != EFS_OK || reply_type != reply_type_want || status != ok_status) {
+                 efs_client_conn_drop(nid, conns[i]);
+                 efs_client_node_note_fail(nid);
+                 if (sticky_conns && idx >= 0)
+@@ -319,11 +347,13 @@ static int put_chunk_fanout(efs_ino_t ino, uint32_t chunk_index,
+             continue;
+         efs_node_id_t nid = nodes[i];
+         int idx = idxs[i];
+-        if (acks >= 2) {
++        if (!refused && acks >= 2) {
+             if (efs_conn_reply_watch(conns[i]) == EFS_CONN_REPLY_READY) {
+                 uint8_t reply_type = 0, status = 0;
+-                if (efs_conn_recv_u8_reply(conns[i], &reply_type, &status) == 0 &&
+-                    reply_type == reply_type_want) {
++                int rc = bench_receive_put(conns[i], &reply_type, &status);
++                if (rc == EFS_ERR_METADATA_ONLY)
++                    refused = 1;
++                if (rc == EFS_OK && reply_type == reply_type_want) {
+                     if (status == ok_status && idx >= 0 &&
+                         (uint32_t)idx < EFS_MAX_NODES)
+                         per_node_bytes[idx] += bench_frag_len;
+@@ -339,7 +369,8 @@ static int put_chunk_fanout(efs_ino_t ino, uint32_t chunk_index,
+                 sticky_conns[idx] = NULL;
+         } else {
+             efs_client_conn_drop(nid, conns[i]);
+-            efs_client_node_note_fail(nid);
++            if (!refused)
++                efs_client_node_note_fail(nid);
+             if (sticky_conns && idx >= 0)
+                 sticky_conns[idx] = NULL;
+         }
+@@ -347,6 +378,11 @@ static int put_chunk_fanout(efs_ino_t ino, uint32_t chunk_index,
+         pending[i] = 0;
+     }
+
++    if (refused) {
++        if (!__atomic_exchange_n(&bench_put_refused, 1, __ATOMIC_RELAXED))
++            fprintf(stderr, "metadata-only cluster: BENCH_PUT is not available\n");
++        return EFS_ERR_METADATA_ONLY;
++    }
+     return (acks >= 2) ? EFS_OK : EFS_ERR_NO_QUORUM;
+ }
+
+@@ -379,7 +415,7 @@ static void *worker_main(void *arg)
+     for (int i = 0; i < EFS_MAX_NODES; i++)
+         sticky[i] = NULL;
+
+-    while (now_sec() < a->deadline) {
++    while (!__atomic_load_n(&bench_put_refused, __ATOMIC_RELAXED) && now_sec() < a->deadline) {
+         uint64_t seq = next_chunk();
+         uint32_t chunk_index = (uint32_t)(seq & 0xffffffffu);
+         efs_ino_t net_ino = ino + (seq >> 20);
+@@ -1438,6 +1474,14 @@ int main(int argc, char **argv)
+         if (tids[i])
+             pthread_join(tids[i], NULL);
+     }
++    if (__atomic_load_n(&bench_put_refused, __ATOMIC_RELAXED)) {
++        stop_perf_recorder();
++        free(zero_frag);
++        free(args);
++        free(tids);
++        efs_client_shutdown();
++        return 1;
++    }
+     double wall = now_sec() - t0;
+     if (wall < 1e-6)
+         wall = 1e-6;
+diff --git a/src/client/efs_fuse/main.c b/src/client/efs_fuse/main.c
+index f762e964820242b642683d0290b16ff1721633bd..bf7b4108cb96084d75157783dd1d75a83063c405 100644
+--- a/src/client/efs_fuse/main.c
++++ b/src/client/efs_fuse/main.c
+@@ -791,6 +791,9 @@ ready:
+ /* Only the serving process may open transport devices or make bootstrap
+  * connections. In particular, rxe rejects a verbs descriptor opened before
+  * fork/setsid even when no completion poller has started yet (K197). */
++/* Mount-only discovery rejects a positively identified metadata-only member. */
++int efs_client_discover_mount_nodes(struct efs_client *c, const char *host, uint16_t port);
++
+ static int efs_fuse_bootstrap_body(const char **nodes, uint32_t node_count);
+
+ /* K414: discovery, the protocol check and the metadata loop all end at g_boot_deadline_ms. Discovery's LIST_NODES
+@@ -820,7 +823,16 @@ static int efs_fuse_bootstrap_body(const char **nodes, uint32_t node_count)
+                 break;   /* the boot bound has passed: no further address */
+             if (parse_addr(nodes[i], host, sizeof(host), &port) != 0)
+                 continue;
+-            if (efs_client_discover_nodes(&g_client, host, port) == 0) {
++            int rc = efs_client_discover_mount_nodes(&g_client, host, port);
++            if (rc == EFS_ERR_METADATA_ONLY) {
++                fprintf(stderr, "efs-fuse: metadata-only cluster cannot be mounted\n");
++                return 1;
++            }
++            if (rc == EFS_ERR_PROTO) {
++                fprintf(stderr, "efs-fuse: cluster reported an unknown member mode\n");
++                return 1;
++            }
++            if (rc == EFS_OK) {
+                 printf("Discovered %u cluster nodes from %s\n",
+                        g_client.node_count, nodes[i]);
+                 for (uint32_t n = 0; n < g_client.node_count; n++)
+diff --git a/src/client/node_cache.c b/src/client/node_cache.c
+index a6d7143ea3de2f06abb8b75f74005fd4078b795e..266c492f290c61922e7766eeb9c9b3643cb63b42 100644
+--- a/src/client/node_cache.c
++++ b/src/client/node_cache.c
+@@ -1433,7 +1433,7 @@ void efs_client_init_nodes(struct efs_client *c, const char *node_list[EFS_MAX_N
+     efs_client_conn_init();
+ }
+
+-int efs_client_discover_nodes(struct efs_client *c, const char *host, uint16_t port)
++static int discover_nodes(struct efs_client *c, const char *host, uint16_t port, int mounting)
+ {
+     int fd = efs_connect_tcp(host, port);
+     if (fd < 0)
+@@ -1464,6 +1464,12 @@ int efs_client_discover_nodes(struct efs_client *c, const char *host, uint16_t p
+     }
+
+     struct efs_msg_list_nodes_reply *reply = payload;
++    int mode = efs_list_nodes_mode_check(reply);
++    if (mode == EFS_ERR_PROTO || (mounting && mode == EFS_ERR_METADATA_ONLY)) {
++        free(payload);
++        close(fd);
++        return mode;
++    }
+     uint32_t count = reply->node_count;
+     if (count == 0 || count > EFS_MAX_NODES) {
+         free(payload);
+@@ -1485,3 +1491,14 @@ int efs_client_discover_nodes(struct efs_client *c, const char *host, uint16_t p
+     efs_client_conn_init();
+     return 0;
+ }
++
++
++int efs_client_discover_nodes(struct efs_client *c, const char *host, uint16_t port)
++{
++    return discover_nodes(c, host, port, 0);
++}
++
++int efs_client_discover_mount_nodes(struct efs_client *c, const char *host, uint16_t port)
++{
++    return discover_nodes(c, host, port, 1);
++}
+diff --git a/src/mgmt/efs_mgmt.c b/src/mgmt/efs_mgmt.c
+index 9bcdcbd5e3b698b0dbc8b4d8e9450e92a200ec4b..f490dc0ec7e1ea0a431d1019e014a467327bddb8 100644
+--- a/src/mgmt/efs_mgmt.c
++++ b/src/mgmt/efs_mgmt.c
+@@ -33,12 +33,40 @@ static int parse_host_port(const char *str, char *host, size_t host_len, uint16_
+     return efs_parse_host_port(str, host, host_len, port);
+ }
+
++static const char *storage_request_name(uint8_t type)
++{
++    switch (type) {
++    case EFS_MSG_SYNC_STATS: return "SYNC_STATS";
++    case EFS_MSG_SHRINK_QUOTA: return "SHRINK_QUOTA";
++    case EFS_MSG_GC_STATUS: return "GC_STATUS";
++    case EFS_MSG_PACK_COMPACT: return "PACK_COMPACT";
++    case EFS_MSG_INODE_APPEND: return "INODE_APPEND";
++    case EFS_MSG_REPORT_CHUNKS: return "REPORT_CHUNKS";
++    case EFS_MSG_DATA_COMMIT: return "DATA_COMMIT";
++    case EFS_MSG_INODE_GETCHUNKS: return "INODE_GETCHUNKS";
++    default: return "request";
++    }
++}
++
+ static int send_recv(int fd, uint8_t type, const void *send_payload, uint32_t send_len,
+                      uint8_t *reply_type, void **reply_payload, uint32_t *reply_len)
+ {
+     if (efs_send_msg(fd, type, send_payload, send_len) != 0)
+         return -1;
+-    return efs_recv_msg(fd, reply_type, reply_payload, reply_len);
++    int rc = efs_recv_msg(fd, reply_type, reply_payload, reply_len);
++    if (rc != EFS_OK)
++        return rc;
++    rc = efs_mode_refusal_decode(*reply_type, *reply_payload, *reply_len, type);
++    if (rc != EFS_OK) {
++        free(*reply_payload);
++        *reply_payload = NULL;
++        *reply_len = 0;
++    }
++    if (rc == EFS_ERR_METADATA_ONLY) {
++        fprintf(stderr, "metadata-only cluster: %s is not available\n", storage_request_name(type));
++        exit(EXIT_FAILURE);
++    }
++    return rc;
+ }
+
+ static void format_bytes(uint64_t bytes, char *buf, size_t len)
+diff --git a/src/server/cluster.c b/src/server/cluster.c
+index c22143d857bf69a12a8bfd2755ee3c75f42495ee..185c53223fa64b572f2b928b662676bd0c01989b 100644
+--- a/src/server/cluster.c
++++ b/src/server/cluster.c
+@@ -21,13 +21,14 @@ static void hello_build(struct efsd_server *s, struct efs_msg_hello *hp)
+     struct efs_msg_hello h;
+     memset(&h, 0, sizeof(h));
+     h.version = EFS_VERSION_PACK;
++    h.mode = s->member_mode;
+     strncpy(h.build_id, EFS_BUILD_ID, sizeof(h.build_id) - 1);
+     h.node_id = s->id;
+     strncpy(h.addr, s->addr, sizeof(h.addr) - 1);
+     h.port = s->port;
+     server_format_storage_paths(s, h.storage_path, sizeof(h.storage_path));
+     h.quota = s->quota;
+-    {
++    if (s->member_mode != EFS_MEMBER_MODE_METADATA) {
+         /* s->lock: the K36 recovery scan debits ->used under it. */
+         pthread_mutex_lock(&s->lock);
+         struct efs_node *local = server_local_node(s);
+@@ -86,6 +87,13 @@ int server_join_cluster(struct efsd_server *s, const char *peer_host, uint16_t p
+     }
+
+     struct efs_msg_hello_ack *ack = payload;
++    if (ack->reject_reason == EFS_HELLO_REJECT_MODE ||
++        !efs_hello_mode_matches(s->member_mode, ack->mode)) {
++        efs_telemetry_log(0, "HELLO refused by %s:%u: member mode mismatch\n", peer_host, peer_port);
++        free(payload);
++        server_peer_conn_drop(peer_host, peer_port, pc);
++        return EFS_JOIN_REFUSED_FORMED;
++    }
+     if (ack->assigned_id == 0 || ack->assigned_id != s->id) {
+         if (ack->reject_reason == EFS_HELLO_REJECT_PENDING) {
+             static uint64_t last_note;
+@@ -213,6 +221,7 @@ int server_join_as_new(struct efsd_server *s, const char *peer_host, uint16_t pe
+     struct efs_msg_hello h;
+     memset(&h, 0, sizeof(h));
+     h.version = EFS_VERSION_PACK;
++    h.mode = s->member_mode;
+     strncpy(h.build_id, EFS_BUILD_ID, sizeof(h.build_id) - 1);
+     h.node_id = 0;
+     strncpy(h.addr, s->addr, sizeof(h.addr) - 1);
+@@ -232,6 +241,12 @@ int server_join_as_new(struct efsd_server *s, const char *peer_host, uint16_t pe
+     }
+     efs_conn_destroy(pc);
+     struct efs_msg_hello_ack *ack = payload;
++    if (ack->reject_reason == EFS_HELLO_REJECT_MODE ||
++        !efs_hello_mode_matches(s->member_mode, ack->mode)) {
++        efs_telemetry_log(0, "Join refused by %s:%u: member mode mismatch\n", peer_host, peer_port);
++        free(payload);
++        return EFS_JOIN_REFUSED_FORMED;
++    }
+     note->cluster = ack->cluster;
+     note->count = ack->node_count;
+     note->formed = ack->formed;
+@@ -399,7 +414,6 @@ void server_nodes_keep_members(struct efsd_server *s, const struct efs_membershi
+ static void gossip_hello_to(struct efsd_server *s, const struct efs_msg_hello *h,
+                             const char *host, uint16_t port)
+ {
+-    (void)s;
+     struct in_addr a;
+     if (!host || inet_pton(AF_INET, host, &a) != 1)
+         return;
+@@ -411,8 +425,13 @@ static void gossip_hello_to(struct efsd_server *s, const struct efs_msg_hello *h
+         void *payload = NULL;
+         uint32_t payload_len = 0;
+         int rc = efs_conn_recv_msg(pc, &type, &payload, &payload_len);
++        const struct efs_msg_hello_ack *ack = payload;
++        int accepted = rc == EFS_OK && type == EFS_MSG_HELLO_ACK &&
++                       payload_len == sizeof(*ack) &&
++                       ack->reject_reason == EFS_HELLO_REJECT_NONE &&
++                       efs_hello_mode_matches(s->member_mode, ack->mode);
+         free(payload);
+-        if (rc == 0) {
++        if (accepted) {
+             server_peer_conn_release(host, port, pc);
+             return;
+         }
+diff --git a/src/server/efsd.c b/src/server/efsd.c
+index 1508a8abd0e9e27741c96a7042f4d29c93aea4a4..b8677498e777ca02a80b38e377208084b85a45a8 100644
+--- a/src/server/efsd.c
++++ b/src/server/efsd.c
+@@ -380,12 +380,12 @@ static int shutdown_drain(uint64_t t0, uint64_t deadline)
+ }
+
+ /* Durability barriers the exit record reports. */
+-enum { SD_PUT_SYNC, SD_RECLAIM, SD_USAGE, SD_NBARRIERS };
+-enum { SD_NOT_REACHED, SD_DONE, SD_FAILED, SD_STUCK };
++enum { SD_PUT_SYNC, SD_RECLAIM, SD_USAGE, SD_METADATA, SD_NBARRIERS };
++enum { SD_NOT_REACHED, SD_DONE, SD_FAILED, SD_STUCK, SD_NOT_APPLICABLE };
+ static const char *const sd_barrier_names[SD_NBARRIERS] = {
+-    "put_sync", "reclaim_journal", "usage_flush"
++    "put_sync", "reclaim_journal", "usage_flush", "metadata_persist"
+ };
+-static const char *const sd_state_names[] = { "not_reached", "done", "failed", "stuck" };
++static const char *const sd_state_names[] = { "not_reached", "done", "failed", "stuck", "not_applicable" };
+
+ static int sd_recorders(struct efsd_server *s) { (void)s; stop_perf_recorder(); return 0; }
+ static int sd_rejoin(struct efsd_server *s) { server_stop_rejoin(s); return 0; }
+@@ -406,8 +406,7 @@ static int sd_raft(struct efsd_server *s)
+ {
+     server_peer_pool_stop(); /* K223: the threads joined below may be waiting on a member that answers nothing */
+     server_stop_heartbeat(s);
+-    server_raft_host_stop();
+-    return 0;
++    return server_raft_host_stop_checked();
+ }
+ static int sd_peers(struct efsd_server *s) { (void)s; server_peer_pool_shutdown(); return 0; }
+ static int sd_roots(struct efsd_server *s) { server_storage_roots_close(s); return 0; }
+@@ -417,18 +416,19 @@ static const struct shutdown_phase {
+     const char *worker;   /* what a stuck phase is waiting for */
+     int (*run)(struct efsd_server *s);
+     int barrier;          /* SD_* index, or -1 */
++    int storage_only;
+ } g_sd_phases[] = {
+-    { "recorders", "perf/strace recorder processes", sd_recorders, -1 },
+-    { "rejoin", "rejoin thread", sd_rejoin, -1 },
+-    { "recovery", "K36 verified recovery thread", sd_recovery, -1 },
+-    { "packer", "packer thread", sd_packer, -1 },
+-    { "writer-pool", "writer threads", sd_writers, -1 },
+-    { "put-sync", "PUT sync committer threads", sd_put_sync, SD_PUT_SYNC },
+-    { "reclaim", "reclaim journal, deleter and recovery threads", sd_reclaim, SD_RECLAIM },
+-    { "usage-flush", "usage record write", sd_usage, SD_USAGE },
+-    { "raft-host", "Raft host threads", sd_raft, -1 },
+-    { "peer-pool", "peer pool connections", sd_peers, -1 },
+-    { "storage-roots", "storage root close", sd_roots, -1 },
++    { "recorders", "perf/strace recorder processes", sd_recorders, -1, 0 },
++    { "rejoin", "rejoin thread", sd_rejoin, -1, 0 },
++    { "recovery", "K36 verified recovery thread", sd_recovery, -1, 1 },
++    { "packer", "packer thread", sd_packer, -1, 1 },
++    { "writer-pool", "writer threads", sd_writers, -1, 1 },
++    { "put-sync", "PUT sync committer threads", sd_put_sync, SD_PUT_SYNC, 1 },
++    { "reclaim", "reclaim journal, deleter and recovery threads", sd_reclaim, SD_RECLAIM, 1 },
++    { "usage-flush", "usage record write", sd_usage, SD_USAGE, 1 },
++    { "raft-host", "Raft host threads", sd_raft, SD_METADATA, 0 },
++    { "peer-pool", "peer pool connections", sd_peers, -1, 0 },
++    { "storage-roots", "storage root close", sd_roots, -1, 1 },
+ };
+ #define SD_NPHASES (sizeof(g_sd_phases) / sizeof(g_sd_phases[0]))
+
+@@ -445,6 +445,12 @@ static void *shutdown_teardown_thread(void *arg)
+     (void)arg;
+     for (unsigned i = 0; i < SD_NPHASES; i++) {
+         pthread_mutex_lock(&g_sd.mu);
++        if (g_sd.s->member_mode == EFS_MEMBER_MODE_METADATA && g_sd_phases[i].storage_only) {
++            if (g_sd_phases[i].barrier >= 0)
++                g_sd.barrier[g_sd_phases[i].barrier] = SD_NOT_APPLICABLE;
++            pthread_mutex_unlock(&g_sd.mu);
++            continue;
++        }
+         g_sd.phase = i;
+         pthread_mutex_unlock(&g_sd.mu);
+         int rc = g_sd_phases[i].run(g_sd.s);
+@@ -552,13 +558,13 @@ static int shutdown_report(const struct efsd_server *s, const char *preface,
+     g_report.record_len = (size_t)n;
+     snprintf(g_report.line, sizeof(g_report.line),
+              "%sshutdown: outcome=%s rc=%d phase=%s worker=\"%s\" elapsed_ms=%llu "
+-             "deadline_ms=%u put_sync=%s reclaim_journal=%s usage_flush=%s\n",
++             "deadline_ms=%u put_sync=%s reclaim_journal=%s usage_flush=%s metadata_persist=%s\n",
+              preface ? preface : "", outcome, rc, phase, worker,
+              (unsigned long long)elapsed_ms, total_ms,
+              sd_state_names[barrier[SD_PUT_SYNC]], sd_state_names[barrier[SD_RECLAIM]],
+-             sd_state_names[barrier[SD_USAGE]]);
++             sd_state_names[barrier[SD_USAGE]], sd_state_names[barrier[SD_METADATA]]);
+     snprintf(g_report.path, sizeof(g_report.path), "%s/" EFS_SHUTDOWN_EXIT_RECORD,
+-             s->storage_path);
++             s->member_mode == EFS_MEMBER_MODE_METADATA ? s->mstore.dir : s->storage_path);
+     snprintf(g_report.tmp, sizeof(g_report.tmp), "%s.tmp.%ld", g_report.path, (long)getpid());
+
+     int started = 0;
+@@ -661,7 +667,8 @@ static int shutdown_bounded(struct efsd_server *s, uint64_t t0)
+
+     int rc = 0;
+     for (int b = 0; b < SD_NBARRIERS; b++)
+-        if (barrier[b] != SD_DONE) rc = EFS_SHUTDOWN_BARRIER_RC;
++        if (barrier[b] != SD_DONE && barrier[b] != SD_NOT_APPLICABLE)
++            rc = EFS_SHUTDOWN_BARRIER_RC;
+     /* A report still blocked would hold exit()'s stdio flush: leave
+      * without it, like the forced path. */
+     if (shutdown_report(s, NULL, rc ? "barrier-failed" : "orderly", rc, "done", "none",
+@@ -1027,10 +1034,6 @@ int main(int argc, char **argv)
+     efs_faults_env_ignored("efsd");
+ #endif
+     efs_settings_init(EFS_SETTINGS_DAEMON);
+-    if (efs_metrics_start()) {
+-        fprintf(stderr, "metrics: invalid mode or unavailable new snapshot path\n");
+-        return 1;
+-    }
+     if (efs_transport_startup("efsd") != EFS_OK)
+         return 1;
+
+@@ -1059,6 +1062,7 @@ int main(int argc, char **argv)
+
+     const char *pos[2], *listen_ep = NULL;
+     int join = 0, npos = 0;
++    int metadata_only = 0, storage_options = 0;
+     char seed_host[64] = "";
+     uint16_t seed_port = 0;
+     server.discovery_port = EFS_DISCOVERY_PORT;
+@@ -1066,6 +1070,8 @@ int main(int argc, char **argv)
+     for (int i = 1; i < argc; i++) {
+         if (strcmp(argv[i], "--join") == 0) {
+             join = 1;
++        } else if (strcmp(argv[i], "--metadata-only") == 0) {
++            metadata_only = 1;
+         } else if (strcmp(argv[i], "--listen") == 0 && i + 1 < argc) {
+             listen_ep = argv[++i];
+         } else if (strcmp(argv[i], "--discovery-port") == 0 && i + 1 < argc) {
+@@ -1081,10 +1087,12 @@ int main(int argc, char **argv)
+         } else if (strcmp(argv[i], "--discover-on") == 0 && i + 1 < argc) {
+             snprintf(server.discover_on, sizeof(server.discover_on), "%s", argv[++i]);
+         } else if (strcmp(argv[i], "--meta-storage") == 0 && i + 1 < argc) {
++            storage_options = 1;
+             strncpy(server.meta_storage, argv[++i],
+                     sizeof(server.meta_storage) - 1);
+             server.meta_storage[sizeof(server.meta_storage) - 1] = '\0';
+         } else if (strcmp(argv[i], "--quota") == 0 && i + 1 < argc) {
++            storage_options = 1;
+             server.quota = efs_parse_quota(argv[++i]);
+             if (server.quota == 0) {
+                 /* sync: startup, before the reporter exists */
+@@ -1093,6 +1101,7 @@ int main(int argc, char **argv)
+                 return 1;
+             }
+         } else if (strcmp(argv[i], "--writers") == 0 && i + 1 < argc) {
++            storage_options = 1;
+             int n = atoi(argv[++i]);
+             if (n < 0 || n > EFS_MAX_WRITERS) {
+                 /* sync: startup, before the reporter exists */
+@@ -1104,8 +1113,10 @@ int main(int argc, char **argv)
+             server.nwriters = n;
+             efs_setting_cmdline("--writers", (unsigned)n);
+         } else if (strcmp(argv[i], "--perf") == 0) {
++            storage_options = 1;
+             server.perf = 1;
+         } else if (strcmp(argv[i], "--strace") == 0) {
++            storage_options = 1;
+             server.strace = 1;
+         } else if (strcmp(argv[i], "--help") == 0) {
+             usage(argv[0]);
+@@ -1185,14 +1196,25 @@ int main(int argc, char **argv)
+             return 1;
+         }
+     }
+-    if (parse_storage_arg(&server, storage) != 0 || server.storage_path_count == 0) {
+-        /* sync: startup, before the reporter exists */
+-        fprintf(stderr, "Invalid STORAGE: %s\n", storage);
+-        usage(argv[0]);
+-        return 1;
++    if (metadata_only) {
++        if (storage_options || strchr(storage, ',') || strlen(storage) >= sizeof(server.meta_storage)) {
++            fprintf(stderr, "metadata-only mode requires one control root and no storage options\n");
++            return 1;
++        }
++        int rc = member_store_metadata_root_check(storage);
++        if (rc != EFS_OK && rc != EFS_ERR_NOT_FOUND) {
++            fprintf(stderr, "metadata-only control root refused: %s\n", storage);
++            return 1;
++        }
++        snprintf(server.meta_storage, sizeof(server.meta_storage), "%s", storage);
++    } else {
++        if (parse_storage_arg(&server, storage) != 0 || server.storage_path_count == 0) {
++            fprintf(stderr, "Invalid STORAGE: %s\n", storage);
++            usage(argv[0]);
++            return 1;
++        }
++        snprintf(server.storage_path, sizeof(server.storage_path), "%s", server.storage_paths[0]);
+     }
+-    strncpy(server.storage_path, server.storage_paths[0], sizeof(server.storage_path) - 1);
+-    server.storage_path[sizeof(server.storage_path) - 1] = '\0';
+
+     /* Line-buffer early so join/listen banners show up in harness logs promptly. */
+     setlinebuf(stdout);
+@@ -1217,37 +1239,6 @@ int main(int argc, char **argv)
+             snprintf(strace_path, sizeof(strace_path), "%s/log/strace.txt", server.storage_path);
+     }
+
+-    for (uint32_t pi = 0; pi < server.storage_path_count; pi++) {
+-        if (mkdir_p(server.storage_paths[pi]) != 0 && errno != EEXIST) {
+-            /* sync: startup, before the reporter exists */
+-            fprintf(stderr, "mkdir storage %s: %s\n", server.storage_paths[pi],
+-                    strerror(errno));
+-            return 1;
+-        }
+-        char subdir[8192];
+-        snprintf(subdir, sizeof(subdir), "%s/data", server.storage_paths[pi]);
+-        mkdir_p(subdir);
+-        /* D42: fragments are O_DIRECT only. Refuse a root whose filesystem
+-         * cannot do it; never fall back to buffered I/O. */
+-        char why[EFS_MAX_PATH + 160];
+-        if (server_storage_direct_io_check(subdir, why, sizeof(why)) != EFS_OK) {
+-            /* sync: startup, before the reporter exists */
+-            fprintf(stderr, "storage root %s refused: fragment I/O requires O_DIRECT (%s)\n",
+-                    server.storage_paths[pi], why);
+-            return 1;
+-        }
+-        snprintf(subdir, sizeof(subdir), "%s/meta", server.storage_paths[pi]);
+-        mkdir_p(subdir);
+-        snprintf(subdir, sizeof(subdir), "%s/log", server.storage_paths[pi]);
+-        mkdir_p(subdir);
+-    }
+-    {
+-        /* A previous incarnation's exit record must not describe this one. */
+-        char exit_record[8192];
+-        snprintf(exit_record, sizeof(exit_record), "%s/" EFS_SHUTDOWN_EXIT_RECORD,
+-                 server.storage_path);
+-        (void)unlink(exit_record);
+-    }
+     /* Install both dispositions before changing any PUT durability
+      * records, and keep them through join and the serving transition. */
+     struct sigaction stop_action = { .sa_handler = sigint_handler };
+@@ -1259,34 +1250,81 @@ int main(int argc, char **argv)
+     }
+     if (__atomic_load_n(&g_stop_signal_ms, __ATOMIC_ACQUIRE))
+         return 1;
+-    if (server_storage_roots_init(&server) != EFS_OK) return 1;
+-    if (server_put_sync_init(&server) != EFS_OK) return 1;
+-    if (atexit(server_put_sync_abandon)) {
+-        fprintf(stderr, "cannot register pre-serving PUT sync cleanup\n");
++    char mdraft[EFS_MAX_PATH + 16], err[1024];
++    const char *meta_root = server.meta_storage[0] ? server.meta_storage : server.storage_path;
++    if (mkdir_p(meta_root) != 0 && errno != EEXIST) {
++        fprintf(stderr, "mkdir member root %s: %s\n", meta_root, strerror(errno));
+         return 1;
+     }
+-    if (__atomic_load_n(&g_stop_signal_ms, __ATOMIC_ACQUIRE))
++    snprintf(mdraft, sizeof(mdraft), "%s/mdraft", meta_root);
++#if EFS_FAULTS
++    member_store_fault_exit = server_test_member_exit;
++#endif
++    uint32_t mode = metadata_only ? EFS_MEMBER_MODE_METADATA : EFS_MEMBER_MODE_FULL;
++    if (member_store_open_mode(&server.mstore, mdraft, mode, !join, server.addr,
++                               server.port, err, sizeof(err)) != EFS_OK) {
++        fprintf(stderr, "member store refused: %s\n", err);
+         return 1;
+-    if (server.meta_storage[0] &&
+-        mkdir_p(server.meta_storage) != 0 && errno != EEXIST) {
+-        /* sync: startup, before the reporter exists */
+-        fprintf(stderr, "mkdir meta-storage %s: %s\n", server.meta_storage,
+-                strerror(errno));
++    }
++    server.member_mode = server.mstore.mode;
++    if (efs_metrics_start()) {
++        fprintf(stderr, "metrics: invalid mode or unavailable new snapshot path\n");
+         return 1;
+     }
+
+-    {
+-        /* Roots carrying these retired markers may hold a target write in
+-         * flight that this build cannot finish or collect: refuse them. */
+-        const char *markers[]={"repair-active","repair-store","repair-job"};
+-        for(unsigned i=0;i<sizeof(markers)/sizeof(markers[0]);i++) {
+-            char marker_path[EFS_MAX_PATH+80];struct stat marker_stat;
+-            int nn=snprintf(marker_path,sizeof(marker_path),"%s/meta/%s",server.storage_paths[0],markers[i]);
+-            if(nn<0 || (size_t)nn>=sizeof(marker_path))return 1;
+-            if(!lstat(marker_path,&marker_stat) || errno!=ENOENT) {
++    if (!metadata_only) {
++        for (uint32_t pi = 0; pi < server.storage_path_count; pi++) {
++            if (mkdir_p(server.storage_paths[pi]) != 0 && errno != EEXIST) {
++                /* sync: startup, before the reporter exists */
++                fprintf(stderr, "mkdir storage %s: %s\n", server.storage_paths[pi],
++                        strerror(errno));
++                return 1;
++            }
++            char subdir[8192];
++            snprintf(subdir, sizeof(subdir), "%s/data", server.storage_paths[pi]);
++            mkdir_p(subdir);
++            /* D42: fragments are O_DIRECT only. Refuse a root whose filesystem
++             * cannot do it; never fall back to buffered I/O. */
++            char why[EFS_MAX_PATH + 160];
++            if (server_storage_direct_io_check(subdir, why, sizeof(why)) != EFS_OK) {
+                 /* sync: startup, before the reporter exists */
+-                fprintf(stderr,"storage: %s holds unsupported state %s; refusing\n",
+-                        server.storage_paths[0],markers[i]);return 1;
++                fprintf(stderr, "storage root %s refused: fragment I/O requires O_DIRECT (%s)\n",
++                        server.storage_paths[pi], why);
++                return 1;
++            }
++            snprintf(subdir, sizeof(subdir), "%s/meta", server.storage_paths[pi]);
++            mkdir_p(subdir);
++            snprintf(subdir, sizeof(subdir), "%s/log", server.storage_paths[pi]);
++            mkdir_p(subdir);
++        }
++        {
++            /* A previous incarnation's exit record must not describe this one. */
++            char exit_record[8192];
++            snprintf(exit_record, sizeof(exit_record), "%s/" EFS_SHUTDOWN_EXIT_RECORD,
++                     server.storage_path);
++            (void)unlink(exit_record);
++        }
++        if (server_storage_roots_init(&server) != EFS_OK) return 1;
++        if (server_put_sync_init(&server) != EFS_OK) return 1;
++        if (atexit(server_put_sync_abandon)) {
++            fprintf(stderr, "cannot register pre-serving PUT sync cleanup\n");
++            return 1;
++        }
++        if (__atomic_load_n(&g_stop_signal_ms, __ATOMIC_ACQUIRE))
++            return 1;
++        {
++            /* Roots carrying these retired markers may hold a target write in
++             * flight that this build cannot finish or collect: refuse them. */
++            const char *markers[]={"repair-active","repair-store","repair-job"};
++            for(unsigned i=0;i<sizeof(markers)/sizeof(markers[0]);i++) {
++                char marker_path[EFS_MAX_PATH+80];struct stat marker_stat;
++                int nn=snprintf(marker_path,sizeof(marker_path),"%s/meta/%s",server.storage_paths[0],markers[i]);
++                if(nn<0 || (size_t)nn>=sizeof(marker_path))return 1;
++                if(!lstat(marker_path,&marker_stat) || errno!=ENOENT) {
++                    /* sync: startup, before the reporter exists */
++                    fprintf(stderr,"storage: %s holds unsupported state %s; refusing\n",
++                            server.storage_paths[0],markers[i]);return 1;
++                }
+             }
+         }
+     }
+@@ -1297,18 +1335,6 @@ int main(int argc, char **argv)
+      * fresh store started with ADDR:PORT becomes a seed (node 1 of a new
+      * cluster); one started with --join a joining store (no node id). */
+     {
+-        char mdraft[EFS_MAX_PATH + 16], err[1024];
+-        const char *meta_root = server.meta_storage[0] ? server.meta_storage : server.storage_path;
+-        snprintf(mdraft, sizeof(mdraft), "%s/mdraft", meta_root);
+-#if EFS_FAULTS
+-        member_store_fault_exit = server_test_member_exit;
+-#endif
+-        if (member_store_open(&server.mstore, mdraft, !join, server.addr, server.port, err,
+-                              sizeof(err)) != EFS_OK) {
+-            /* sync: startup, before the reporter exists */
+-            fprintf(stderr, "member store refused: %s\n", err);
+-            return 1;
+-        }
+         struct timespec ts;
+         clock_gettime(CLOCK_REALTIME, &ts);
+         uint64_t fresh = ((uint64_t)getpid() << 32) ^ ((uint64_t)ts.tv_sec << 16) ^
+@@ -1392,101 +1418,103 @@ int main(int argc, char **argv)
+     /* Refresh this process's row by id — never smash nodes[0], which may be a peer
+      * after load (that bug duplicated one id and dropped another). */
+     server_sync_local_membership(&server);
+-    /* Fail closed before exposing an endpoint. Existing fragment usage is
+-     * inventoried once per root for both the local counter and safe quota.
+-     * usage.bin is advisory, so neither result may skip the full inventory. */
+-    struct timespec inventory_start, inventory_end;
+-    clock_gettime(CLOCK_MONOTONIC, &inventory_start);
+-    uint64_t root_usage[EFS_MAX_STORAGE_PATHS], safe_quota;
+-    if (server_compute_roots_usage(&server, root_usage) != EFS_OK) {
+-        /* sync: startup, before the reporter exists */
+-        fprintf(stderr, "%s\n", server_stop_requested() ? "startup cancelled before serving" :
+-                "Storage quota: cannot inventory storage roots; refusing startup");
+-        return 1;
+-    }
+-    uint64_t local_usage = 0;
+-    for (uint32_t i = 0; i < server.storage_path_count; i++) {
+-        if (root_usage[i] >= UINT64_MAX - local_usage) {
++    if (!metadata_only) {
++        /* Fail closed before exposing an endpoint. Existing fragment usage is
++         * inventoried once per root for both the local counter and safe quota.
++         * usage.bin is advisory, so neither result may skip the full inventory. */
++        struct timespec inventory_start, inventory_end;
++        clock_gettime(CLOCK_MONOTONIC, &inventory_start);
++        uint64_t root_usage[EFS_MAX_STORAGE_PATHS], safe_quota;
++        if (server_compute_roots_usage(&server, root_usage) != EFS_OK) {
+             /* sync: startup, before the reporter exists */
+-            fprintf(stderr, "Storage quota: inventory overflow; refusing startup\n");
++            fprintf(stderr, "%s\n", server_stop_requested() ? "startup cancelled before serving" :
++                    "Storage quota: cannot inventory storage roots; refusing startup");
+             return 1;
+         }
+-        local_usage += root_usage[i];
+-    }
+-    clock_gettime(CLOCK_MONOTONIC, &inventory_end);
+-    int64_t inventory_ms = (int64_t)(inventory_end.tv_sec - inventory_start.tv_sec) * 1000 +
+-                           (inventory_end.tv_nsec - inventory_start.tv_nsec) / 1000000;
+-    /* sync: startup, before the reporter exists */
+-    fprintf(stderr, "storage-inventory: roots=%u used=%llu elapsed_ms=%lld\n",
+-            server.storage_path_count, (unsigned long long)local_usage,
+-            (long long)inventory_ms);
+-    if (__atomic_load_n(&g_stop_signal_ms, __ATOMIC_ACQUIRE)) {
+-        fprintf(stderr, "startup cancelled before serving\n");
+-        return 1;
+-    }
+-    struct efs_storage_fs_budget fs_budget[EFS_MAX_STORAGE_PATHS];
+-    uint32_t fs_budgets = 0;
+-    if (efs_storage_safe_quota_detail(server.storage_paths, root_usage,
+-                                      server.storage_path_count, &safe_quota,
+-                                      fs_budget, &fs_budgets)) {
+-        /* sync: startup, before the reporter exists */
+-        fprintf(stderr, "Storage quota: cannot establish safe headroom; refusing startup\n");
+-        return 1;
+-    }
+-    /* The exact inputs of the estimate, one line per backing filesystem:
+-     * the automatic quota is a function of this sample, not of the free
+-     * space a later observer sees. */
+-    for (uint32_t i = 0; i < fs_budgets; i++)
++        uint64_t local_usage = 0;
++        for (uint32_t i = 0; i < server.storage_path_count; i++) {
++            if (root_usage[i] >= UINT64_MAX - local_usage) {
++                /* sync: startup, before the reporter exists */
++                fprintf(stderr, "Storage quota: inventory overflow; refusing startup\n");
++                return 1;
++            }
++            local_usage += root_usage[i];
++        }
++        clock_gettime(CLOCK_MONOTONIC, &inventory_end);
++        int64_t inventory_ms = (int64_t)(inventory_end.tv_sec - inventory_start.tv_sec) * 1000 +
++                               (inventory_end.tv_nsec - inventory_start.tv_nsec) / 1000000;
+         /* sync: startup, before the reporter exists */
+-        fprintf(stderr, "storage-budget: fs=%u total=%llu available=%llu used=%llu budget=%llu\n",
+-                i, (unsigned long long)fs_budget[i].total,
+-                (unsigned long long)fs_budget[i].available,
+-                (unsigned long long)fs_budget[i].used,
+-                (unsigned long long)fs_budget[i].budget);
+-    const double gib = (double)(UINT64_C(1) << 30);
+-    const double tib = (double)(UINT64_C(1) << 40);
+-    const char *maximum_unit = safe_quota >= (UINT64_C(1) << 40) ? "TiB" : "GiB";
+-    double maximum_scale = safe_quota >= (UINT64_C(1) << 40) ? tib : gib;
+-    const char *quota_unit = server.quota >= (UINT64_C(1) << 40) ? "TiB" : "GiB";
+-    double quota_scale = server.quota >= (UINT64_C(1) << 40) ? tib : gib;
+-    if (server.quota > safe_quota) {
++        fprintf(stderr, "storage-inventory: roots=%u used=%llu elapsed_ms=%lld\n",
++                server.storage_path_count, (unsigned long long)local_usage,
++                (long long)inventory_ms);
++        if (__atomic_load_n(&g_stop_signal_ms, __ATOMIC_ACQUIRE)) {
++            fprintf(stderr, "startup cancelled before serving\n");
++            return 1;
++        }
++        struct efs_storage_fs_budget fs_budget[EFS_MAX_STORAGE_PATHS];
++        uint32_t fs_budgets = 0;
++        if (efs_storage_safe_quota_detail(server.storage_paths, root_usage,
++                                          server.storage_path_count, &safe_quota,
++                                          fs_budget, &fs_budgets)) {
++            /* sync: startup, before the reporter exists */
++            fprintf(stderr, "Storage quota: cannot establish safe headroom; refusing startup\n");
++            return 1;
++        }
++        /* The exact inputs of the estimate, one line per backing filesystem:
++         * the automatic quota is a function of this sample, not of the free
++         * space a later observer sees. */
++        for (uint32_t i = 0; i < fs_budgets; i++)
++            /* sync: startup, before the reporter exists */
++            fprintf(stderr, "storage-budget: fs=%u total=%llu available=%llu used=%llu budget=%llu\n",
++                    i, (unsigned long long)fs_budget[i].total,
++                    (unsigned long long)fs_budget[i].available,
++                    (unsigned long long)fs_budget[i].used,
++                    (unsigned long long)fs_budget[i].budget);
++        const double gib = (double)(UINT64_C(1) << 30);
++        const double tib = (double)(UINT64_C(1) << 40);
++        const char *maximum_unit = safe_quota >= (UINT64_C(1) << 40) ? "TiB" : "GiB";
++        double maximum_scale = safe_quota >= (UINT64_C(1) << 40) ? tib : gib;
++        const char *quota_unit = server.quota >= (UINT64_C(1) << 40) ? "TiB" : "GiB";
++        double quota_scale = server.quota >= (UINT64_C(1) << 40) ? tib : gib;
++        if (server.quota > safe_quota) {
++            /* sync: startup, before the reporter exists */
++            fprintf(stderr, "Storage quota %.2f %s exceeds safe maximum %.2f %s; refusing startup\n",
++                    (double)server.quota / quota_scale, quota_unit,
++                    (double)safe_quota / maximum_scale, maximum_unit);
++            return 1;
++        }
++        int automatic_quota = server.quota == 0;
++        if (automatic_quota) {
++            server.quota = safe_quota;
++            quota_unit = maximum_unit;
++            quota_scale = maximum_scale;
++        }
++        pthread_mutex_lock(&server.lock);
++        struct efs_node *local = server_local_node(&server);
++        if (!local) {
++            pthread_mutex_unlock(&server.lock);
++            /* sync: startup, before the reporter exists */
++            fprintf(stderr, "Storage quota: local member unavailable; refusing startup\n");
++            return 1;
++        }
++        local->used = local_usage;
++        pthread_mutex_unlock(&server.lock);
++        server_sync_local_membership(&server);
++        server_usage_save(&server);
+         /* sync: startup, before the reporter exists */
+-        fprintf(stderr, "Storage quota %.2f %s exceeds safe maximum %.2f %s; refusing startup\n",
++        fprintf(stderr, "Storage quota: %s %.2f %s (safe maximum %.2f %s; reserve 20%%, minimum 1 GiB per filesystem)\n",
++                automatic_quota ? "automatic" : "explicit",
+                 (double)server.quota / quota_scale, quota_unit,
+                 (double)safe_quota / maximum_scale, maximum_unit);
+-        return 1;
+-    }
+-    int automatic_quota = server.quota == 0;
+-    if (automatic_quota) {
+-        server.quota = safe_quota;
+-        quota_unit = maximum_unit;
+-        quota_scale = maximum_scale;
+-    }
+-    pthread_mutex_lock(&server.lock);
+-    struct efs_node *local = server_local_node(&server);
+-    if (!local) {
+-        pthread_mutex_unlock(&server.lock);
+-        /* sync: startup, before the reporter exists */
+-        fprintf(stderr, "Storage quota: local member unavailable; refusing startup\n");
+-        return 1;
+-    }
+-    local->used = local_usage;
+-    pthread_mutex_unlock(&server.lock);
+-    server_sync_local_membership(&server);
+-    server_usage_save(&server);
+-    /* sync: startup, before the reporter exists */
+-    fprintf(stderr, "Storage quota: %s %.2f %s (safe maximum %.2f %s; reserve 20%%, minimum 1 GiB per filesystem)\n",
+-            automatic_quota ? "automatic" : "explicit",
+-            (double)server.quota / quota_scale, quota_unit,
+-            (double)safe_quota / maximum_scale, maximum_unit);
+-
+-    /* W124: the reclaim journal is verified and replayed (fences installed,
+-     * pending bytes credited against the fresh inventory) before any fragment
+-     * write can arrive. A damaged journal fails closed, not startup. */
+-    if (server_reclaim_init(&server) != EFS_OK) {
+-        /* sync: startup, before the reporter exists */
+-        fprintf(stderr, "reclaim: cannot initialize reclaim journal; refusing startup\n");
+-        return 1;
++
++        /* W124: the reclaim journal is verified and replayed (fences installed,
++         * pending bytes credited against the fresh inventory) before any fragment
++         * write can arrive. A damaged journal fails closed, not startup. */
++        if (server_reclaim_init(&server) != EFS_OK) {
++            /* sync: startup, before the reporter exists */
++            fprintf(stderr, "reclaim: cannot initialize reclaim journal; refusing startup\n");
++            return 1;
++        }
+     }
+
+     /* Start listening first. If the configured address/port cannot be bound,
+@@ -1570,8 +1598,8 @@ int main(int argc, char **argv)
+     }
+     /* Past this point use the serving shutdown path. A concurrent stop
+      * leaves running false and cannot enter the accept loop. */
+-    server_put_sync_serving();
+-    if (server_writer_pool_start(&server) != 0) {
++    if (!metadata_only) server_put_sync_serving();
++    if (!metadata_only && server_writer_pool_start(&server) != 0) {
+         /* sync: startup, before the reporter exists */
+         fprintf(stderr, "Failed to start writer pool (%d threads, %u paths)\n",
+                 server.nwriters, server.storage_path_count);
+@@ -1582,21 +1610,21 @@ int main(int argc, char **argv)
+         /* sync: startup, before the reporter exists */
+         fprintf(stderr, "raft-host: start failed\n");
+         server_stop_heartbeat(&server);
+-        server_writer_pool_stop(&server);
++        if (!metadata_only) server_writer_pool_stop(&server);
+         return 1;
+     }
+-    if (server_packer_start(&server) != 0) {
++    if (!metadata_only && server_packer_start(&server) != 0) {
+         /* sync: startup, before the reporter exists */
+         fprintf(stderr, "packer: start failed\n");
+         server_stop_heartbeat(&server);
+         server_raft_host_stop();
+-        server_writer_pool_stop(&server);
++        if (!metadata_only) server_writer_pool_stop(&server);
+         return 1;
+     }
+     /* K36: after an unclean stop the roots stay fenced until verified
+      * recovery proves the store; it needs the metadata groups, so it starts
+      * once they run and serves in the background. */
+-    if (server_recovery_start(&server) != EFS_OK)
++    if (!metadata_only && server_recovery_start(&server) != EFS_OK)
+         /* sync: startup, before the reporter exists */
+         fprintf(stderr, "recovery: cannot start; the store stays fenced\n");
+     /* The rejoin thread owns shared state until bounded shutdown joins it:
+@@ -1611,7 +1639,12 @@ int main(int argc, char **argv)
+             efs_telemetry_log(0, "discovery: answering on UDP port %u\n", server.discovery_port);
+     }
+
+-    {
++    if (metadata_only) {
++        char ver[256];
++        printf("%s, build=%s: node %u listening on %s:%u, metadata-only control=%s\n",
++               efs_version_string("efsd", ver, sizeof(ver)), EFS_BUILD_ID,
++               server.id, server.addr, server.port, server.meta_storage);
++    } else {
+         const char *stripe = (server.storage_path_count > 1) ? "leastq" : "none";
+         char storage_disp[EFS_MAX_PATH];
+         uint64_t used_disp = 0;
+diff --git a/src/server/handler.c b/src/server/handler.c
+index ac6aa5674fa641ca0c2fc97067bdf0c95d87578b..4b1a308ee1c1cbc1fbaeca78815c5e9bdd5a324b 100644
+--- a/src/server/handler.c
++++ b/src/server/handler.c
+@@ -16,6 +16,7 @@
+ #include "efs/storage_capacity.h"
+ #include "server_internal.h"
+ #include "not_running_reply.h"
++#include "metadata_only.h"
+ #include "dest_fault.h"
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -322,7 +323,15 @@ void server_handle_conn(struct efs_conn *conn)
+ #endif
+         /* A member whose host is not running answers every host-backed request
+          * NOT_PRIMARY without a hint, here and nowhere else. */
+-        int not_running = server_answer_not_running(conn, type, payload, payload_len);
++        int not_running;
++        if (g_server->member_mode == EFS_MEMBER_MODE_METADATA &&
++            metadata_only_rpc_refused(type, payload, payload_len)) {
++            const uint8_t reply[EFS_MODE_REFUSED_LEN] = { EFS_MODE_REFUSED_CODE, type };
++            not_running = efs_conn_send_msg(conn, EFS_MSG_MODE_REFUSED, reply, sizeof(reply))
++                          == 0 ? 1 : -1;
++        } else {
++            not_running = server_answer_not_running(conn, type, payload, payload_len);
++        }
+         if (not_running < 0)
+             close_conn = 1;
+         if (!not_running) {
+@@ -354,6 +363,7 @@ void server_handle_conn(struct efs_conn *conn)
+                     rej->epoch = g_server->epoch;
+                     pthread_mutex_unlock(&g_server->lock);
+                     rej->assigned_id = 0;
++                    rej->mode = g_server->member_mode;
+                     rej->reject_reason = EFS_HELLO_REJECT_VERSION;
+                     strncpy(rej->build_id, EFS_BUILD_ID, sizeof(rej->build_id) - 1);
+                     efs_telemetry_log(0,
+@@ -374,6 +384,17 @@ void server_handle_conn(struct efs_conn *conn)
+                     free(rej);
+                     break;
+                 }
++                if (!efs_hello_mode_matches(g_server->member_mode, h->mode)) {
++                    struct efs_msg_hello_ack *rej = calloc(1, sizeof(*rej));
++                    if (!rej)
++                        break;
++                    rej->mode = g_server->member_mode;
++                    rej->reject_reason = EFS_HELLO_REJECT_MODE;
++                    strncpy(rej->build_id, EFS_BUILD_ID, sizeof(rej->build_id) - 1);
++                    efs_conn_send_msg(conn, EFS_MSG_HELLO_ACK, rej, sizeof(*rej));
++                    free(rej);
++                    break;
++                }
+                 /* K33 (M4', M5): a joining store (no node id) never enters
+                  * the node table: it is told to wait, to promise the seed's
+                  * formation proposal, or given the committed revision that
+@@ -387,6 +408,7 @@ void server_handle_conn(struct efs_conn *conn)
+                         break;
+                     strncpy(ja->build_id, EFS_BUILD_ID, sizeof(ja->build_id) - 1);
+                     server_member_hello_join(haddr, h->port, h->token, ja);
++                    ja->mode = g_server->member_mode;
+                     efs_conn_send_msg(conn, EFS_MSG_HELLO_ACK, ja, sizeof(*ja));
+                     free(ja);
+                     break;
+@@ -406,6 +428,7 @@ void server_handle_conn(struct efs_conn *conn)
+                         struct efs_msg_hello_ack *rej = calloc(1, sizeof(*rej));
+                         if (!rej)
+                             break;
++                        rej->mode = g_server->member_mode;
+                         rej->reject_reason = why;
+                         rej->node_count = committed;
+                         strncpy(rej->build_id, EFS_BUILD_ID, sizeof(rej->build_id) - 1);
+@@ -485,6 +508,7 @@ void server_handle_conn(struct efs_conn *conn)
+                     pthread_mutex_unlock(&g_server->lock);
+                     break;
+                 }
++                ack->mode = g_server->member_mode;
+                 ack->epoch = g_server->epoch;
+                 /* assigned_id == 0 means reject (e.g. cluster at capacity). */
+                 ack->assigned_id = accepted ? h->node_id : 0;
+@@ -885,6 +909,7 @@ void server_handle_conn(struct efs_conn *conn)
+             pthread_mutex_unlock(&g_server->lock);
+             /* W153: clients place data over the committed members only. */
+             reply->node_count = server_member_filter(reply->nodes, node_count);
++            reply->mode = g_server->member_mode;
+             efs_conn_send_msg(conn, EFS_MSG_LIST_NODES_REPLY, reply, sizeof(*reply));
+             free(reply);
+             break;
+@@ -919,7 +944,7 @@ void server_handle_conn(struct efs_conn *conn)
+             /* No drain/leave state machine; always ACTIVE. */
+             reply.state = 0;
+             pthread_mutex_unlock(&g_server->lock);
+-            reply.capacity_valid = efs_storage_capacity(
++            reply.capacity_valid = g_server->member_mode != EFS_MEMBER_MODE_METADATA && efs_storage_capacity(
+                 g_server->storage_paths, g_server->storage_path_count,
+                 reply.quota, reply.used, &reply.capacity_bytes,
+                 &reply.available_bytes) == 0;
+@@ -929,7 +954,7 @@ void server_handle_conn(struct efs_conn *conn)
+                 __atomic_load_n(&g_server->rebuild_failures, __ATOMIC_RELAXED);
+             reply.rebuild_retired =
+                 __atomic_load_n(&g_server->rebuild_retired, __ATOMIC_RELAXED);
+-            for (int g = 0; g < 2; g++) {
++            for (int g = 0; g_server->member_mode != EFS_MEMBER_MODE_METADATA && g < 2; g++) {
+                 int64_t live = server_raft_host_ledger_count((unsigned)g, 1);
+                 reply.put_orphan_pending[g] = live >= 0 ? (uint64_t)live :
+                     __atomic_load_n(&g_server->put_orphan_pending[g], __ATOMIC_RELAXED);
+@@ -951,7 +976,7 @@ void server_handle_conn(struct efs_conn *conn)
+              * healthy cluster (DJ, test_put_quota_reclaim.py under load).
+              * The chunk count is the apply-kept one (W154; it may
+              * overshoot, never undershoot); segments are counted now. */
+-            for (int g = 0; g < 2; g++) {
++            for (int g = 0; g_server->member_mode != EFS_MEMBER_MODE_METADATA && g < 2; g++) {
+                 uint8_t group = g ? EFS_RAFT_GROUP_SHARD2 : EFS_RAFT_GROUP_SHARD;
+                 uint64_t chunks = 0, total = 0, lost = 0;
+                 if (server_raft_host_degraded_now(group, &chunks) != EFS_OK)
+@@ -1042,7 +1067,8 @@ void server_handle_conn(struct efs_conn *conn)
+                 rep->rows = (uint32_t)rows;
+                 rep->truncated = (uint32_t)cut;
+                 /* The durability window is a recorded policy of this node. */
+-                struct efs_msg_sync_stats_reply *ss = calloc(1, sizeof(*ss));
++                struct efs_msg_sync_stats_reply *ss = g_server->member_mode == EFS_MEMBER_MODE_METADATA
++                    ? NULL : calloc(1, sizeof(*ss));
+                 if (ss) {
+                     server_put_sync_stats(g_server, ss);
+                     int n = snprintf(rep->text + rep->len, sizeof(rep->text) - rep->len,
+diff --git a/src/server/member_store.c b/src/server/member_store.c
+index 894659a9a1da298a0125c412048d3b7a18634de7..d9062408e4541658773a5cbbcbdb934815d7045d 100644
+--- a/src/server/member_store.c
++++ b/src/server/member_store.c
+@@ -3,6 +3,7 @@
+ #include "member_store.h"
+ #include "efs/checksum.h"
+ #include "efs/common.h"
++#include <dirent.h>
+ #include <errno.h>
+ #include <fcntl.h>
+ #include <stdarg.h>
+@@ -21,7 +22,8 @@ static const uint8_t ident_magic[8] = {'E', 'F', 'S', 'I', 'D', 'N', 'T', 0};
+  * one-byte lock values. */
+ /* 15: the fence history carries complete_from (format 3) and a publication pin the staged reach (K208). */
+ /* 16: fragment checksums are 8 bytes in rows, raft log, tickets and fragment records (K363). */
+-#define IDENT_VERSION 16u
++#define IDENT_VERSION 17u
++#define IDENT_MODE_AT 108u
+ #define IDENT_SUM_AT (EFS_IDENTITY_FILE_LEN - 32u)
+
+ static void ms_err(char *err, size_t errlen, const char *fmt, ...)
+@@ -81,12 +83,15 @@ const char *member_store_state_name(uint32_t state)
+ }
+
+ /* [magic:8][version:4][member:4][state:4][reclen:4][token:8]
+- * [cluster:8][port:2][alen:1][addr:63][pad:6][record:MAX][sum:32]. */
++ * [cluster:8][port:2][alen:1][addr:63][pad:2][mode:4][record:MAX][sum:32]. */
+ #define IDENT_REC_AT EFS_IDENTITY_REC_AT
+ int member_store_identity_encode(const struct member_store *ms, uint8_t out[EFS_IDENTITY_FILE_LEN])
+ {
+     size_t rlen = 0, alen = strlen(ms->addr);
++    if (ms->mode > EFS_MEMBER_MODE_METADATA)
++        return EFS_ERR_INVAL;
+     memset(out, 0, EFS_IDENTITY_FILE_LEN);
++    efs_store_be32(out + IDENT_MODE_AT, ms->mode);
+     memcpy(out, ident_magic, 8);
+     efs_store_be32(out + 8, IDENT_VERSION);
+     efs_store_be32(out + 12, ms->member_id);
+@@ -124,7 +129,7 @@ int member_store_identity_decode(const uint8_t *buf, size_t got,
+     if (!buf || !ms || got != EFS_IDENTITY_FILE_LEN || memcmp(buf, ident_magic, 8) ||
+         efs_load_be32(buf + 8) != IDENT_VERSION || memcmp(sum, buf + IDENT_SUM_AT, EFS_HASH_SIZE) ||
+         efs_load_be32(buf + 16) > EFS_MEMBER_PROMISED || efs_load_be32(buf + 20) > EFS_MEMBERSHIP_MAX_LEN ||
+-        buf[42] > EFS_MEMBER_ADDR_MAX) {
++        efs_load_be32(buf + IDENT_MODE_AT) > EFS_MEMBER_MODE_METADATA || buf[42] > EFS_MEMBER_ADDR_MAX) {
+         ms_err(err, errlen, "store %s: identity.bin is unreadable, short, corrupt or of "
+                "another version", "record");
+         return EFS_ERR_UNSUPPORTED;
+@@ -134,6 +139,7 @@ int member_store_identity_decode(const uint8_t *buf, size_t got,
+     ms = &decoded;
+     ms->member_id = efs_load_be32(buf + 12);
+     ms->state = efs_load_be32(buf + 16);
++    ms->mode = efs_load_be32(buf + IDENT_MODE_AT);
+     ms->token = get64(buf + 24);
+     ms->cluster = get64(buf + 32);
+     ms->port = (uint16_t)(buf[40] << 8 | buf[41]);
+@@ -284,8 +290,67 @@ void member_store_close(struct member_store *ms)
+     }
+ }
+
+-int member_store_open(struct member_store *ms, const char *dir, int seed, const char *addr,
+-                      uint16_t port, char *err, size_t errlen)
++int member_store_metadata_root_check(const char *root)
++{
++    int fd = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
++    if (fd < 0)
++        return errno == ENOENT ? EFS_ERR_NOT_FOUND : EFS_ERR_UNSUPPORTED;
++    DIR *entries = fdopendir(fd);
++    if (!entries) {
++        close(fd);
++        return EFS_ERR_IO;
++    }
++    int rc = EFS_OK;
++    struct dirent *entry;
++    errno = 0;
++    while ((entry = readdir(entries)) != NULL) {
++        const char *name = entry->d_name;
++        if (!strcmp(name, ".") || !strcmp(name, ".."))
++            continue;
++        struct stat st;
++        if (strcmp(name, "mdraft") ||
++            fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISDIR(st.st_mode)) {
++            rc = EFS_ERR_UNSUPPORTED;
++            break;
++        }
++        errno = 0;
++    }
++    if (rc == EFS_OK && errno)
++        rc = EFS_ERR_IO;
++    closedir(entries);
++    return rc;
++}
++
++static int metadata_dir_check(const char *dir, int fresh)
++{
++    DIR *entries = opendir(dir);
++    if (!entries)
++        return EFS_ERR_IO;
++    int rc = EFS_OK;
++    struct dirent *entry;
++    errno = 0;
++    while ((entry = readdir(entries)) != NULL) {
++        const char *name = entry->d_name;
++        if (!strcmp(name, ".") || !strcmp(name, ".."))
++            continue;
++        struct stat st;
++        if (fstatat(dirfd(entries), name, &st, AT_SYMLINK_NOFOLLOW) != 0 ||
++            S_ISLNK(st.st_mode) || !strcmp(name, "data") || !strcmp(name, "meta") ||
++            (fresh && strcmp(name, "owner.lock") && strcmp(name, "boot.bin"))) {
++            rc = EFS_ERR_UNSUPPORTED;
++            break;
++        }
++        errno = 0;
++    }
++    if (rc == EFS_OK && errno)
++        rc = EFS_ERR_IO;
++    closedir(entries);
++    return rc;
++}
++
++int member_store_open_mode(struct member_store *ms, const char *dir, uint32_t mode,
++                           int seed, const char *addr, uint16_t port,
++                           char *err, size_t errlen)
+ {
+     char p[4200];
+     uint8_t buf[EFS_IDENTITY_FILE_LEN + 1];
+@@ -303,6 +368,11 @@ int member_store_open(struct member_store *ms, const char *dir, int seed, const
+         ms_err(err, errlen, "mkdir %s: %s", dir, strerror(errno));
+         return EFS_ERR_IO;
+     }
++    struct stat st;
++    if (mode > EFS_MEMBER_MODE_METADATA || lstat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) {
++        ms_err(err, errlen, "store %s: invalid mode or control directory", dir);
++        return EFS_ERR_INVAL;
++    }
+     snprintf(p, sizeof(p), "%s/owner.lock", dir);
+     ms->lockfd = open(p, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+     if (ms->lockfd < 0) {
+@@ -340,6 +410,12 @@ int member_store_open(struct member_store *ms, const char *dir, int seed, const
+      *             another token refuses it (wiped or swapped store). */
+     snprintf(p, sizeof(p), "%s/identity.bin", dir);
+     rc = read_small(p, buf, EFS_IDENTITY_FILE_LEN, &got);
++    if (mode == EFS_MEMBER_MODE_METADATA && (rc == EFS_OK || rc == EFS_ERR_NOT_FOUND) &&
++        metadata_dir_check(dir, rc == EFS_ERR_NOT_FOUND) != EFS_OK) {
++        ms_err(err, errlen, "store %s: invalid metadata-only control layout", dir);
++        member_store_close(ms);
++        return EFS_ERR_UNSUPPORTED;
++    }
+     if (rc == EFS_ERR_NOT_FOUND) {
+         if (path_exists(dir, "boot.bin")) {
+             uint8_t b[EFS_BOOT_FILE_LEN + 1];
+@@ -368,6 +444,7 @@ int member_store_open(struct member_store *ms, const char *dir, int seed, const
+         }
+         uint8_t b[EFS_BOOT_FILE_LEN], id[EFS_IDENTITY_FILE_LEN];
+         member_store_boot_encode(0, b);
++        ms->mode = mode;
+         ms->state = seed ? EFS_MEMBER_SEED : EFS_MEMBER_JOINING;
+         if (mint_token(&ms->token) != EFS_OK || (seed && mint_token(&ms->cluster) != EFS_OK)) {
+             ms_err(err, errlen, "store %s: cannot read /dev/urandom for its token", dir);
+@@ -395,12 +472,26 @@ int member_store_open(struct member_store *ms, const char *dir, int seed, const
+         ms->created = 1;
+         return EFS_OK;
+     }
+-    rc = member_store_identity_decode(buf, got, ms, err, errlen);
++    if (rc == EFS_OK)
++        rc = member_store_identity_decode(buf, got, ms, err, errlen);
++    else
++        ms_err(err, errlen, "store %s: cannot read identity.bin", dir);
++    if (rc == EFS_OK && ms->mode != mode) {
++        ms_err(err, errlen, "store %s: member mode mismatch (stored %u, requested %u)",
++               dir, ms->mode, mode);
++        rc = EFS_ERR_UNSUPPORTED;
++    }
+     if (rc != EFS_OK)
+         member_store_close(ms);
+     return rc;
+ }
+
++int member_store_open(struct member_store *ms, const char *dir, int seed, const char *addr,
++                      uint16_t port, char *err, size_t errlen)
++{
++    return member_store_open_mode(ms, dir, EFS_MEMBER_MODE_FULL, seed, addr, port, err, errlen);
++}
++
+ int member_store_boot(struct member_store *ms, uint64_t fresh, uint64_t *incarnation,
+                       char *err, size_t errlen)
+ {
+diff --git a/src/server/member_store.h b/src/server/member_store.h
+index 5c0916f7cfecf086142c1140e92cfcaad9a0a507..9c1f288735dec504ede0210aee55cbdba1aed670 100644
+--- a/src/server/member_store.h
++++ b/src/server/member_store.h
+@@ -42,6 +42,9 @@
+ #define EFS_MEMBER_SEED     2u
+ #define EFS_MEMBER_PROMISED 3u
+
++#define EFS_MEMBER_MODE_FULL     0u
++#define EFS_MEMBER_MODE_METADATA 1u
++
+ #define EFS_BOOT_FILE_LEN 32u
+ #define EFS_IDENTITY_REC_AT 112u
+ #define EFS_IDENTITY_FILE_LEN (EFS_IDENTITY_REC_AT + EFS_MEMBERSHIP_MAX_LEN + 32u)
+@@ -54,6 +57,7 @@ struct member_store {
+     uint32_t member_id; /* 0 while joining */
+     uint64_t token;
+     uint32_t state;
++    uint32_t mode; /* immutable format-time value */
+     uint64_t cluster;   /* 0 while joining */
+     char addr[EFS_MEMBER_ADDR_MAX + 1]; /* this store's endpoint; empty while joining */
+     uint16_t port;
+@@ -67,6 +71,10 @@ struct member_store {
+  * EFS_OK, or an error with err set; on error ownership is released. */
+ int member_store_open(struct member_store *ms, const char *dir, int seed, const char *addr,
+                       uint16_t port, char *err, size_t errlen);
++int member_store_metadata_root_check(const char *root);
++int member_store_open_mode(struct member_store *ms, const char *dir, uint32_t mode,
++                           int seed, const char *addr, uint16_t port,
++                           char *err, size_t errlen);
+ /* M4': persist the formation proposal (revision 1) that names this
+  * store's token: joining -> promised at the proposed id; a seed only as
+  * node 1 at its endpoint in its own cluster. The same proposal again, or
+diff --git a/src/server/metadata_only.h b/src/server/metadata_only.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..854c1cb65600e17087a4497cfecd3058f1450a1d
+--- /dev/null
++++ b/src/server/metadata_only.h
+@@ -0,0 +1,167 @@
++#ifndef EFS_SERVER_METADATA_ONLY_H
++#define EFS_SERVER_METADATA_ONLY_H
++
++#include "efs/protocol.h"
++#include "efs/txn.h"
++
++/* PREPARE is generic; its command tag alone cannot distinguish a
++ * namespace transaction from a write to a fragment or publication row. */
++static inline int metadata_only_prepare_refused(const uint8_t *cmd, uint32_t len)
++{
++    struct efs_txn_prepare_cmd prep;
++    if (efs_txn_prepare_decode(cmd, len, &prep) != EFS_OK || prep.klen < 3)
++        return 1;
++    switch (prep.key[2]) {
++    case EFS_KV_KIND_CHUNK:
++    case EFS_KV_KIND_LANE:
++    case EFS_KV_KIND_LANE_AUTHORITY:
++    case EFS_KV_KIND_CONTENT_FENCE:
++    case EFS_KV_KIND_PUB_STAGE:
++    case EFS_KV_KIND_PUBLICATION:
++    case EFS_KV_KIND_PUBLICATION_FLOOR:
++    case EFS_KV_KIND_PUT_TICKET:
++    case EFS_KV_KIND_PUT_FLOOR:
++    case EFS_KV_KIND_PUT_ORPHAN:
++    case EFS_KV_KIND_PUT_COUNT:
++    case EFS_KV_KIND_PUT_STREAM:
++    case EFS_KV_KIND_APPEND_CUR:
++    case EFS_KV_KIND_APPEND_RSV:
++    case EFS_KV_KIND_APPEND_RECEIPT:
++    case EFS_KV_KIND_TRUNCATE_RECEIPT:
++    case EFS_KV_KIND_TRUNC_PENDING:
++    case EFS_KV_KIND_GC:
++    case EFS_KV_KIND_DEGRADED:
++    case EFS_KV_KIND_PACK_DEGRADED:
++    case EFS_KV_KIND_PACK_SEGMENT:
++    case EFS_KV_KIND_PACK_CANDIDATE:
++        return 1;
++    default:
++        return 0;
++    }
++}
++
++static inline int metadata_only_command_refused(const uint8_t *cmd, uint32_t len)
++{
++    if (!cmd || !len)
++        return 0;
++    switch (cmd[0]) {
++    case EFS_MD_CMD_PREPARE:
++        return metadata_only_prepare_refused(cmd, len);
++    case EFS_MD_CMD_TXN_BATCH:
++        if (len < 4)
++            return 1;
++        if (cmd[1] != EFS_MD_CMD_PREPARE)
++            return 0; /* normal batch parser still validates non-PREPARE batches */
++        {
++            uint32_t count = ((uint32_t)cmd[2] << 8) | cmd[3], at = 4;
++            for (uint32_t i = 0; i < count; i++) {
++                if (len - at < 2)
++                    return 1;
++                uint32_t size = ((uint32_t)cmd[at] << 8) | cmd[at + 1];
++                at += 2;
++                if (!size || size > len - at || cmd[at] != EFS_MD_CMD_PREPARE ||
++                    metadata_only_prepare_refused(cmd + at, size))
++                    return 1;
++                at += size;
++            }
++            return at != len;
++        }
++    case EFS_MD_CMD_SETATTR:
++        /* SETATTR log encoding (meta_setattr_command.h), mask at +25. */
++        return len < 29 || (efs_load_be32(cmd + 25) & EFS_SETATTR_SIZE) != 0;
++    case EFS_MD_CMD_APPEND_ATOMIC:
++    case EFS_MD_CMD_APPEND_COMPLETE_ATOMIC:
++    case EFS_MD_CMD_APPEND_PRUNE_ATOMIC:
++    case EFS_MD_CMD_APPEND_CATCHUP:
++    case EFS_MD_REQ_SESSION_APPEND_NEXT:
++    case EFS_MD_CMD_PUBLISH:
++    case EFS_MD_CMD_REPORT_PUBLISH:
++    case EFS_MD_CMD_REPORT_APPEND:
++    case EFS_MD_CMD_PUBLICATION:
++    case EFS_MD_CMD_PUBLICATION_ADMIT:
++    case EFS_MD_CMD_PUBLICATION_RETIRE:
++    case EFS_MD_CMD_PUT_TICKET_ADMIT:
++    case EFS_MD_CMD_PUT_TICKET_SETTLE:
++    case EFS_MD_CMD_PUT_TICKET_ADMIT_BATCH:
++    case EFS_MD_CMD_PUT_TICKET_SETTLE_BATCH:
++    case EFS_MD_CMD_PUT_TICKET_DRAIN:
++    case EFS_MD_CMD_PUT_ORPHAN_ACK:
++    case EFS_MD_REQ_PUT_TICKET_STATUS:
++    case EFS_MD_REQ_PUT_TICKET_STATUS_BATCH:
++    case EFS_MD_REQ_PUT_ORPHAN_PROOF:
++    case EFS_MD_CMD_TRUNCATE:
++    case EFS_MD_CMD_ACTIVATE_LANE:
++    case EFS_MD_CMD_BOOTSTRAP_LANE:
++    case EFS_MD_CMD_TRUNC_SWEEP:
++    case EFS_MD_CMD_SWEEP_DONE:
++    case EFS_MD_CMD_LANE_SWEEP_MULTI:
++    case EFS_MD_CMD_RETIRE:
++    case EFS_MD_REQ_SWEEP_NEXT:
++    case EFS_MD_REQ_TRUNC_STAMPS:
++    case EFS_MD_CMD_GC_ACK:
++    case EFS_MD_CMD_PACK_ADMIT:
++    case EFS_MD_CMD_PACK_SWITCH:
++    case EFS_MD_CMD_PACK_CANCEL:
++    case EFS_MD_CMD_PACK_RETIRE:
++    case EFS_MD_CMD_PACK_UNINDEX:
++    case EFS_MD_CMD_PACK_INDEX:
++    case EFS_MD_CMD_PACK_DEGRADED:
++    case EFS_MD_CMD_DEGRADED_MARK:
++    case EFS_MD_CMD_DEGRADED_CLEAR:
++    case EFS_MD_REQ_DEGRADED_CHECK:
++    case EFS_MD_CMD_RECOVERY_MARK:
++        return 1;
++    default:
++        return 0;
++    }
++}
++
++static inline int metadata_only_rpc_refused(uint8_t type, const void *payload, uint32_t len)
++{
++    switch (type) {
++    case EFS_MSG_GET_CHUNK:
++    case EFS_MSG_PUT_CHUNK:
++    case EFS_MSG_REBUILD_PUT:
++    case EFS_MSG_PUT_ORPHAN_DELETE:
++    case EFS_MSG_GC_INODE_BATCH:
++    case EFS_MSG_PUT_SEGMENT:
++    case EFS_MSG_SEGMENT_AUDIT:
++    case EFS_MSG_GET_SEGMENT:
++    case EFS_MSG_GC_SEGMENT_BATCH:
++    case EFS_MSG_GC_FRAG_BATCH:
++    case EFS_MSG_STORAGE_SESSION_FENCE:
++    case EFS_MSG_PACK_OBJECT_READ:
++    case EFS_MSG_RECOVERY_SCAN:
++    case EFS_MSG_PACK_COMPACT:
++    case EFS_MSG_GC_STATUS:
++    case EFS_MSG_BENCH_PUT:
++    case EFS_MSG_DATA_COMMIT:
++    case EFS_MSG_DATA_PROVE:
++    case EFS_MSG_SYNC_STATS:
++    case EFS_MSG_SHRINK_QUOTA:
++    case EFS_MSG_REPORT_CHUNKS:
++    case EFS_MSG_PUBLICATION:
++    case EFS_MSG_PUBLICATION_STATUS:
++    case EFS_MSG_PUBLICATION_RETIRE:
++    case EFS_MSG_LANE_BOOTSTRAP:
++    case EFS_MSG_LANE_WRITER_VIEW:
++    case EFS_MSG_INODE_WRITER_VIEW:
++    case EFS_MSG_INODE_GETCHUNKS:
++    case EFS_MSG_INODE_APPEND:
++        return 1;
++    case EFS_MSG_INODE_SETATTR:
++        if (payload && len >= sizeof(struct efs_msg_inode_setattr)) {
++            struct efs_msg_inode_setattr req;
++            memcpy(&req, payload, sizeof(req));
++            return (req.mask & EFS_SETATTR_SIZE) != 0;
++        }
++        return 0;
++    case EFS_MSG_RAFT_MKFS:
++        return payload && len > 1 &&
++               metadata_only_command_refused((const uint8_t *)payload + 1, len - 1);
++    default:
++        return 0;
++    }
++}
++
++#endif
+diff --git a/src/server/put_fence.c b/src/server/put_fence.c
+index 7b76aa28e8ccd4054e86ca3f965613a067d56b01..55321195451c696accd60ea84dadbfce5d1498f1 100644
+--- a/src/server/put_fence.c
++++ b/src/server/put_fence.c
+@@ -321,7 +321,11 @@ int server_put_session_begin(struct efsd_server *s,const uint8_t uuid[16],uint32
+                              struct efs_put_storage_guard *guard)
+ {return storage_fence_begin(s,uuid,epoch,guard);}
+ int server_put_session_fence(struct efsd_server *s,const uint8_t uuid[16],uint32_t floor)
+-{return storage_fence_seal(s,uuid,floor);}
++{
++    if (s && s->member_mode == EFS_MEMBER_MODE_METADATA)
++        return uuid && floor ? EFS_OK : EFS_ERR_INVAL;
++    return storage_fence_seal(s, uuid, floor);
++}
+ int server_put_session_floor(struct efsd_server *s,const uint8_t uuid[16],uint32_t *floor)
+ {
+     char path[EFS_MAX_PATH+80];pthread_mutex_t *mu;
+diff --git a/src/server/raft_host.c b/src/server/raft_host.c
+index 19386580980d37901359c841675ad4233ee16988..657e5347f9e9d781a6df55b4ada25f58245b75b5 100644
+--- a/src/server/raft_host.c
++++ b/src/server/raft_host.c
+@@ -6,6 +6,7 @@
+ #include "../common/query_stage_trace.h"
+ #include "efs/query_policy.h"
+ #include "server_internal.h"
++#include "metadata_only.h"
+ #include "group_view.h"
+ #include "read_proof.h"
+ #include "append_queue.h"
+@@ -465,6 +466,7 @@ struct efs_raft_host {
+     uint64_t wait_grants; /* queued blocking requests completed with a grant (test counter) */
+     pthread_t tid;
+     int running;
++    int shutdown_persist_failed; /* read after the pump joins */
+     int stopping; /* set first by server_raft_host_stop: new requests are refused from here, while running stays set for the joins that still need the pump */
+     int started;
+     pthread_rwlock_t query_lock;
+@@ -5263,6 +5265,8 @@ static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t
+      * (host_tag_refused). A tag outside it never reaches a handler; the
+      * fall-through at the end still halts on anything a handler cannot
+      * decode. */
++    if (h->s->member_mode == EFS_MEMBER_MODE_METADATA && metadata_only_command_refused(cmd, clen))
++        return EFS_ERR_UNSUPPORTED; /* persisted contradiction: halt apply */
+     if (!cmd || !clen)
+         return EFS_ERR_UNSUPPORTED;
+     if (!efs_md_cmd_applicable(cmd[0]) || efs_md_cmd_retired(cmd,clen))
+@@ -7073,6 +7077,8 @@ static int host_propose_impl(struct efs_raft_host *h, uint8_t group,
+
+     if (term)
+         *term = 0;
++    if (h->s->member_mode == EFS_MEMBER_MODE_METADATA && metadata_only_command_refused(cmd, clen))
++        return EFS_ERR_METADATA_ONLY;
+     /* W140: never append a tag the apply cannot handle. */
+     if (host_tag_refused(group, cmd, clen))
+         return EFS_ERR_PROTO;
+@@ -9385,6 +9391,15 @@ static void drain_inbox(struct efs_raft_host *h)
+                 rc = efs_wire_raft_decode(local[i].buf, local[i].len,
+                                            &msg, cmd, cmd_cap);
+             free(local[i].buf);
++            if (rc == EFS_OK && h->s->member_mode == EFS_MEMBER_MODE_METADATA &&
++                msg.type == EFS_RAFT_MSG_AE_REQ) {
++                for (uint32_t j = 0; j < msg.nentries; j++) {
++                    if (metadata_only_command_refused(msg.entries[j].cmd, msg.entries[j].clen)) {
++                        rc = EFS_ERR_METADATA_ONLY;
++                        break;
++                    }
++                }
++            }
+             if (rc == EFS_OK) r = group_raft(h, msg.group);
+         }
+         if (count && (r != pending || count == EFS_RAFT_RECV_MAX ||
+@@ -10679,17 +10694,23 @@ static void *host_pump(void *arg)
+
+         h->kv_worker_p = NULL;
+         h->ckpt_worker_p = NULL;
+-        if(host_kv_stop(&kv_worker)!=EFS_OK)
++        if(host_kv_stop(&kv_worker)!=EFS_OK) {
++            h->shutdown_persist_failed = 1;
+             efs_telemetry_log(0,"raft-host: KV worker persistence failed during drain\n");
+-        if(host_checkpoint_stop(&checkpoint)!=EFS_OK)
++        }
++        if(host_checkpoint_stop(&checkpoint)!=EFS_OK) {
++            h->shutdown_persist_failed = 1;
+             efs_telemetry_log(0,"raft-host: checkpoint worker persistence failed during drain\n");
++        }
+         pthread_mutex_lock(&h->mu);
+         for (i = 0; i < HOST_NGROUPS; i++)
+             idx[i] = h->g[i].hosted && h->g[i].r
+                          ? efs_raft_applied(h->g[i].r) : 0;
+         pthread_mutex_unlock(&h->mu);
+-        if (host_persist_durable_tail(h, idx, now_us_(), 1) != EFS_OK)
++        if (host_persist_durable_tail(h, idx, now_us_(), 1) != EFS_OK) {
++            h->shutdown_persist_failed = 1;
+             efs_telemetry_log(0, "raft-host: shutdown durability failed; checkpoint retained\n");
++        }
+     }
+     __atomic_store_n(&h->pump_progress_us, 0, __ATOMIC_RELEASE); /* K367: a gone pump is not covered */
+     return NULL;
+@@ -12833,16 +12854,21 @@ static void host_gc_reap_pass(struct efs_raft_host *h, uint8_t group,
+     }
+     if (!n) return;
+
++    const int metadata_only = h->s->member_mode == EFS_MEMBER_MODE_METADATA;
++
+     /* 1. Lane sweeps, in rounds: each round sweeps up to
+      * EFS_META_SWEEP_BATCH_MAX chunks of every unfinished hosted lane, then
+      * rereads which lane keys are gone. Unhosted lanes are requested once per
+      * pass from their leader. host_reap_swept[i] means every lane is gone. */
+     started = now_us_();
+     for (int i = 0; i < n; i++) {
+-        host_reap_left[i] = cp->lanes[i];
+-        host_reap_swept[i] = 1;
++        host_reap_left[i] = metadata_only ? 0 : cp->lanes[i];
++        host_reap_swept[i] = !metadata_only || !cp->lanes[i];
++        if (!host_reap_swept[i])
++            efs_telemetry_log(0, "metadata-only: REAP refused ino=%llu lane_mask=%llx\n",
++                    (unsigned long long)cp->ino[i], (unsigned long long)cp->lanes[i]);
+     }
+-    for (int round = 0; round < REAP_SWEEP_ROUNDS; round++) {
++    for (int round = 0; !metadata_only && round < REAP_SWEEP_ROUNDS; round++) {
+         int queued = 0;
+         if (round && now_us_() - started >= GC_FRAG_BUDGET_US && host_gc_metadata_waiting(h)) {
+             __atomic_store_n(&h->s->gc_reap_capped[gi], 1, __ATOMIC_RELAXED);
+@@ -12914,7 +12940,10 @@ static void host_gc_reap_pass(struct efs_raft_host *h, uint8_t group,
+         host_reap_gens[m] = cp->gen[i];
+         m++;
+     }
+-    host_gc_inode_nodes_batch(h, host_reap_inos, host_reap_gens, m, host_reap_ok);
++    if (metadata_only)
++        memset(host_reap_ok, 1, m * sizeof(host_reap_ok[0]));
++    else
++        host_gc_inode_nodes_batch(h, host_reap_inos, host_reap_gens, m, host_reap_ok);
+     times->fence += now_us_() - started;
+     if (env_on("EFS_GC_DBG")) {
+         uint32_t accepted = 0;
+@@ -14978,6 +15007,7 @@ static void host_put_drain_pass(struct efs_raft_host *h, uint8_t group, uint32_t
+ static void *host_gc_thread(void *arg)
+ {
+     struct efs_raft_host *h = arg;
++    const int metadata_only = h->s->member_mode == EFS_MEMBER_MODE_METADATA;
+     int g;
+     uint64_t maintenance_at = 0;
+
+@@ -15032,8 +15062,10 @@ static void *host_gc_thread(void *arg)
+                 __atomic_fetch_and(&h->s->put_orphan_sampled_mask, ~(1u << gc_gi(h->g[g].group)),
+                                    __ATOMIC_RELAXED);
+                 __atomic_fetch_and(&h->s->gc_sampled_mask, ~(1u << g), __ATOMIC_RELAXED);
+-                server_segment_rebuild_reset(h->g[g].group);
+-                dg_group_reset(gc_gi(h->g[g].group));
++                if (!metadata_only) {
++                    server_segment_rebuild_reset(h->g[g].group);
++                    dg_group_reset(gc_gi(h->g[g].group));
++                }
+                 continue;
+             }
+             /* Group 0 owns the odd shards (anchor 1), group 2 the even
+@@ -15046,18 +15078,23 @@ static void *host_gc_thread(void *arg)
+             if (maintenance) {
+                 host_gc_close_step_pass(h, h->g[g].group, anchor);
+                 host_gc_orphan_pass(h, h->g[g].group, anchor);
+-                host_put_drain_pass(h, h->g[g].group, anchor);
+-                orphan_full |= host_put_orphan_pass(h, h->g[g].group, anchor);
++                if (!metadata_only) {
++                    host_put_drain_pass(h, h->g[g].group, anchor);
++                    orphan_full |= host_put_orphan_pass(h, h->g[g].group, anchor);
++                }
+             }
+             t_orphan += now_us_() - ta;
+             ta = now_us_();
+             host_gc_reap_pass(h, h->g[g].group, anchor, &reap_times);
+-            struct trunc_pass_result trunc=host_gc_trunc_pass(h,h->g[g].group,anchor);
+-            trunc_progress+=trunc.progress;trunc_capped|=trunc.capped;
++            if (!metadata_only) {
++                struct trunc_pass_result trunc = host_gc_trunc_pass(h, h->g[g].group, anchor);
++                trunc_progress += trunc.progress;
++                trunc_capped |= trunc.capped;
++            }
+             backlog_capped |= __atomic_load_n(&h->s->gc_reap_capped[g], __ATOMIC_RELAXED);
+             t_reap += now_us_() - ta;
+             ta = now_us_();
+-            {
++            if (!metadata_only) {
+                 struct efs_kv_scan_stats b, a;
+
+                 efs_kv_lsm_scan_stats(&b, 0);
+@@ -16448,6 +16485,8 @@ int server_raft_host_start(struct efsd_server *s)
+         __atomic_store_n(&h->gc_running, 0, __ATOMIC_RELEASE);
+     } else {
+         h->gc_started = 1;
++    }
++    if (h->gc_started || s->member_mode == EFS_MEMBER_MODE_METADATA) {
+         if (efsd_pthread_create(&h->rec_tid, host_recover_thread, h) != 0)
+             efs_telemetry_log(0, "raft-host: txn recovery thread failed; "
+                     "stranded transactions stay pending\n");
+@@ -16510,14 +16549,14 @@ static void host_stop_senders(struct efs_raft_host *h)
+ static void host_fence_drain(void);
+ static void host_fence_resume(void);
+
+-void server_raft_host_stop(void)
++int server_raft_host_stop_checked(void)
+ {
+     struct efs_raft_host *h = g_host;
+     struct host_lock_wait *w;
+     int i;
+
+     if (!h)
+-        return;
++        return EFS_OK;
+     __atomic_store_n(&h->stopping, 1, __ATOMIC_RELEASE);
+     host_delegation_wake(1);
+ #if EFS_FAULTS
+@@ -16618,10 +16657,18 @@ void server_raft_host_stop(void)
+     if (h->pump_efd >= 0)
+         close(h->pump_efd);
+     __atomic_store_n(&g_host, NULL, __ATOMIC_RELEASE);
++    int rc = h->shutdown_persist_failed ? EFS_ERR_IO : EFS_OK;
+     free(h);
++    return rc;
+     host_fence_resume();
+ }
+
++void server_raft_host_stop(void)
++{
++    (void)server_raft_host_stop_checked();
++}
++
++
+ /* The pump's off-lock durability tail need not park a fresh quorum ACK.
+  * Try the existing mutex only. With pending inbox work, replies may note
+  * current-term read quorum but MUST still enter normal recv for ordered
+@@ -17993,6 +18040,8 @@ static void *host_fence_worker(void *arg)
+ static int host_storage_fence_members(struct efs_raft_host *h,const uint8_t uuid[16],
+                                       uint32_t floor,int check_only)
+ {
++    if (h->s->member_mode == EFS_MEMBER_MODE_METADATA)
++        return EFS_OK;
+     EFS_NODE_TABLE(members);uint32_t count;
+     if(!members)return EFS_ERR_BUSY;
+     pthread_mutex_lock(&h->s->lock);count=h->s->node_count;
+@@ -18370,6 +18419,10 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
+     (void)progress_outer;
+     cmd = payload + 1;
+     clen = plen - 1;
++    if (h->s->member_mode == EFS_MEMBER_MODE_METADATA && metadata_only_command_refused(cmd, clen)) {
++        out->rc = EFS_ERR_METADATA_ONLY;
++        return;
++    }
+     if(efs_md_cmd_retired(cmd,clen)) {out->rc=EFS_ERR_UNSUPPORTED;return;}
+     if (host_serving_forward && host_group_retired(h, group)) {
+         out->rc = EFS_ERR_NOT_PRIMARY;
+diff --git a/src/server/server_internal.h b/src/server/server_internal.h
+index 39cf31cdf3114abd30a83417507cea01b52410f3..22e9296340da8dc744bf47bfcb1ade37fa0e5372 100644
+--- a/src/server/server_internal.h
++++ b/src/server/server_internal.h
+@@ -56,6 +56,7 @@ void server_peer_conn_drop(const char *host, uint16_t port, struct efs_conn *c);
+ #define EFS_WRITERS_PER_PATH_DEFAULT EFS_DEFAULT_WRITERS
+
+ struct efsd_server {
++    uint32_t member_mode; /* initialized from the store before accepting calls */
+     uint64_t put_boot_epoch; /* durability verifier, stable across proven clean restarts */
+     efs_node_id_t id;
+     char addr[64];
+@@ -521,6 +522,7 @@ void server_heartbeat_apply_locked(struct efsd_server *s);
+  * safe if never started. */
+ int server_raft_host_start(struct efsd_server *s);
+ void server_raft_host_stop(void);
++int server_raft_host_stop_checked(void);
+ void server_raft_host_fence_wake(void);   /* stop: shut down the storage-fence workers waiting on a member */
+ /* K205: the heartbeat's verdict after a cycle, bit = node id - 1 (group_view.h host_peers_heard). Called
+  * with no lock held. */
+diff --git a/src/server/store.c b/src/server/store.c
+index 654e9c461aa4f9dc7dd96482fa10004a9df1eb0d..161e038421599db6a463d6fe5d90367e04ecb2a9 100644
+--- a/src/server/store.c
++++ b/src/server/store.c
+@@ -3745,7 +3745,10 @@ int server_write_fragment_with_sum_sync(struct efsd_server *s, struct efs_export
+ static void nodes_path_at(struct efsd_server *s, uint32_t root_idx,
+                           char *path, size_t path_len)
+ {
+-    snprintf(path, path_len, "%s/meta/cluster_nodes.bin", s->storage_paths[root_idx]);
++    if (s->member_mode == EFS_MEMBER_MODE_METADATA)
++        snprintf(path, path_len, "%s/mdraft/cluster_nodes.bin", s->meta_storage);
++    else
++        snprintf(path, path_len, "%s/meta/cluster_nodes.bin", s->storage_paths[root_idx]);
+ }
+ #endif
+
+@@ -3873,8 +3876,8 @@ void server_load_nodes(struct efsd_server *s)
+     server_heartbeat_apply_locked(s);
+     pthread_mutex_unlock(&s->lock);
+
+-    printf("Loaded %u persisted cluster node(s) from %s/meta/cluster_nodes.bin\n",
+-           unique_count, s->storage_path);
++    printf("Loaded %u persisted cluster node(s) from %s\n",
++           unique_count, path);
+     for (uint32_t i = 0; i < unique_count; i++) {
+         printf("  persisted node %u: %s:%u\n",
+                unique[i].id, unique[i].addr, unique[i].port);
+diff --git a/tests/budgets.tsv b/tests/budgets.tsv
+index 5fb39c06687132691e41fade330753cdc017ec7c..e4d73fdb775788e3a7fdd1d14170a43f28ae1fb8 100644
+--- a/tests/budgets.tsv
++++ b/tests/budgets.tsv
+@@ -1221,3 +1221,9 @@ python3 tests/test_k441_stop_close.py	20	1	eight copies at once (Dec 22): 11 rou
+ python3 tests/test_k005_fenced_mutations.py	110	2	fcstor005 (Dec 22), eight copies at once, 85 s; 1.25 x 85 = 106.3 s, rounded up to 110 s	test-long	client/efs_fuse.main,server/raft_host	K005/K446: every session-owned mutating syscall of a mount whose session an operator fenced is refused with EIO and leaves the tree unchanged for a new mount; refused calls latch the mount so read() returns EIO; a healthy mount recovers the file	store-scratch
+ ./tests/test_kv_seg_open_errno	5	1	fast suite, 5 s ceiling (new; to be re-fitted from gate timings)	test	kv	K353: kv_seg_open under EMFILE is not NOT_FOUND; ENOENT stays NOT_FOUND
+ ./tests/test_fragment_layout	5	1	fast suite, 5 s ceiling (new; to be re-fitted from gate timings)	test	common/fragment_layout	A11: fragment layout payload-only 64 KiB placement and offsets
++./tests/test_d173_identity	0.02	1	D173: provisional Darwin arm64, eight concurrent copies, max 0.016152 s	test	server/member_store	Identity mode codec, mismatched reopen in both directions and stable token
++./tests/test_d173_hello	0.015	1	D173: provisional Darwin arm64, eight concurrent copies, max 0.011775 s	test	server/cluster,server/handler	HELLO accepts matching known modes and refuses mismatch and unknown modes
++./tests/test_d173_tool_refusal	0.025	1	D173: provisional Darwin arm64, eight concurrent copies, max 0.017903 s	test	common/protocol,client/efs_bench	Terminal mode refusal validates its code, length and echoed request
++./tests/test_d173_discovery_mode	0.015	1	D173: provisional Darwin arm64, eight concurrent copies, max 0.011462 s	test	client/node_cache,client/efs_fuse	LIST_NODES mode decides mount refusal without changing membership
++python3 tests/test_d173_lifecycle.py	0.185	1	D173: provisional Darwin arm64, eight concurrent copies, max 0.147949 s	test	server/efsd,server/raft_host	Storage workers and fragment reclaim stay out of metadata-only lifecycle
++./tests/test_d173_data_gate	0.017	1	D173: provisional Darwin arm64, eight concurrent copies, max 0.013019 s	test	server/handler,server/raft_host	RPC and command guards separate ordinary namespace work from fragment mutations
+diff --git a/tests/test_d173_data_gate.c b/tests/test_d173_data_gate.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..db68505391f5733ca90329354226357341faab1e
+--- /dev/null
++++ b/tests/test_d173_data_gate.c
+@@ -0,0 +1,26 @@
++#include "../src/server/metadata_only.h"
++#include <assert.h>
++
++int main(void)
++{
++    assert(metadata_only_rpc_refused(EFS_MSG_REPORT_CHUNKS, NULL, 0));
++    assert(metadata_only_rpc_refused(EFS_MSG_REBUILD_PUT, NULL, 0));
++    assert(!metadata_only_rpc_refused(EFS_MSG_INODE_CREATE, NULL, 0));
++    struct efs_msg_inode_setattr setattr = { .mask = EFS_SETATTR_SIZE };
++    assert(metadata_only_rpc_refused(EFS_MSG_INODE_SETATTR, &setattr, sizeof(setattr)));
++    setattr.mask = EFS_SETATTR_MODE;
++    assert(!metadata_only_rpc_refused(EFS_MSG_INODE_SETATTR, &setattr, sizeof(setattr)));
++
++    uint8_t cmd[] = { EFS_MD_CMD_REPORT_PUBLISH };
++    assert(metadata_only_command_refused(cmd, sizeof(cmd)));
++    cmd[0] = EFS_MD_CMD_CREATE;
++    assert(!metadata_only_command_refused(cmd, sizeof(cmd)));
++    const uint8_t append[] = { EFS_MD_CMD_APPEND_ATOMIC };
++    assert(metadata_only_rpc_refused(EFS_MSG_RAFT_MKFS,
++                                    (const uint8_t[]){0, append[0]}, 2));
++    uint8_t prepare[29] = { [0] = EFS_MD_CMD_PREPARE, [1] = EFS_TXN_EXCL,
++                            [18] = 1, [24] = 3, [27] = EFS_KV_KIND_CHUNK };
++    assert(metadata_only_command_refused(prepare, sizeof(prepare)));
++    prepare[27] = EFS_KV_KIND_DENTRY;
++    assert(!metadata_only_command_refused(prepare, sizeof(prepare)));
++}
+diff --git a/tests/test_d173_discovery_mode.c b/tests/test_d173_discovery_mode.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..0dc1156b71078c45076d9f872eddcac413c642f4
+--- /dev/null
++++ b/tests/test_d173_discovery_mode.c
+@@ -0,0 +1,15 @@
++#include "efs/protocol.h"
++#include <assert.h>
++
++int main(void)
++{
++    struct efs_msg_list_nodes_reply reply = { .node_count = 3 };
++
++    reply.mode = EFS_LIST_NODES_MODE_FULL;
++    assert(efs_list_nodes_mode_check(&reply) == EFS_OK);
++    reply.mode = EFS_LIST_NODES_MODE_METADATA;
++    assert(efs_list_nodes_mode_check(&reply) == EFS_ERR_METADATA_ONLY);
++    reply.mode = UINT32_MAX;
++    assert(efs_list_nodes_mode_check(&reply) == EFS_ERR_PROTO);
++    assert(reply.node_count == 3);
++}
+diff --git a/tests/test_d173_hello.c b/tests/test_d173_hello.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..430c2a2f29003b7b7d8b7037e7a0d761e3c99333
+--- /dev/null
++++ b/tests/test_d173_hello.c
+@@ -0,0 +1,14 @@
++#include "efs/protocol.h"
++#include <assert.h>
++
++int main(void)
++{
++    struct efs_msg_hello hello = { .mode = 1 };
++    struct efs_msg_hello_ack ack = { .mode = 1 };
++
++    assert(efs_hello_mode_matches(1, hello.mode));
++    assert(efs_hello_mode_matches(1, ack.mode));
++    assert(!efs_hello_mode_matches(0, hello.mode));
++    assert(!efs_hello_mode_matches(1, 0));
++    assert(!efs_hello_mode_matches(2, 2));
++}
+diff --git a/tests/test_d173_identity.c b/tests/test_d173_identity.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..dfc6c11812129c212583da633a671a775d755950
+--- /dev/null
++++ b/tests/test_d173_identity.c
+@@ -0,0 +1,62 @@
++#include "../src/server/member_store.h"
++#include "efs/common.h"
++
++#include <assert.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++
++int main(void)
++{
++    uint8_t encoded[EFS_IDENTITY_FILE_LEN];
++    struct member_store seed = {
++        .mode = EFS_MEMBER_MODE_METADATA,
++        .state = EFS_MEMBER_SEED, .member_id = 1, .token = 8,
++        .cluster = 9, .addr = "127.0.0.1", .port = 18600
++    };
++    struct member_store decoded = {0};
++
++    assert(member_store_identity_encode(&seed, encoded) == EFS_OK);
++    assert(member_store_identity_decode(encoded, sizeof(encoded), &decoded, NULL, 0) == EFS_OK);
++    assert(decoded.mode == EFS_MEMBER_MODE_METADATA);
++    seed.mode = EFS_MEMBER_MODE_FULL;
++    assert(member_store_identity_encode(&seed, encoded) == EFS_OK);
++    assert(member_store_identity_decode(encoded, sizeof(encoded), &decoded, NULL, 0) == EFS_OK);
++    assert(decoded.mode == EFS_MEMBER_MODE_FULL);
++    seed.mode = 42;
++    assert(member_store_identity_encode(&seed, encoded) != EFS_OK);
++    char full[1024], metadata[1024], error[512];
++    const char *scratch = getenv("D173_UNIT_DIR");
++    char fixture[1024];
++    if (!scratch) {
++        const char *tmp = getenv("TMPDIR");
++        if (!tmp || !*tmp)
++            tmp = "/tmp";
++        int n = snprintf(fixture, sizeof(fixture), "%s/d173-identity.XXXXXX", tmp);
++        assert(n > 0 && (size_t)n < sizeof(fixture));
++        scratch = mkdtemp(fixture);
++        assert(scratch);
++    }
++    assert(*scratch && strlen(scratch) < sizeof(full) - 32);
++    snprintf(full, sizeof(full), "%s/full", scratch);
++    snprintf(metadata, sizeof(metadata), "%s/metadata", scratch);
++    struct member_store store;
++    assert(member_store_open_mode(&store, full, EFS_MEMBER_MODE_FULL, 0, NULL, 0,
++                                  error, sizeof(error)) == EFS_OK);
++    member_store_close(&store);
++    assert(member_store_open_mode(&store, full, EFS_MEMBER_MODE_METADATA, 0, NULL, 0,
++                                  error, sizeof(error)) == EFS_ERR_UNSUPPORTED);
++    assert(strstr(error, "mode mismatch"));
++    assert(member_store_open_mode(&store, metadata, EFS_MEMBER_MODE_METADATA, 0, NULL, 0,
++                                  error, sizeof(error)) == EFS_OK);
++    uint64_t token = store.token;
++    member_store_close(&store);
++    assert(member_store_open(&store, metadata, 0, NULL, 0, error, sizeof(error)) ==
++           EFS_ERR_UNSUPPORTED);
++    assert(strstr(error, "mode mismatch"));
++    assert(member_store_open_mode(&store, metadata, EFS_MEMBER_MODE_METADATA, 0, NULL, 0,
++                                  error, sizeof(error)) == EFS_OK && store.token == token);
++    member_store_close(&store);
++    puts("D173 identity codec and mode reopen passed");
++}
+diff --git a/tests/test_d173_lifecycle.py b/tests/test_d173_lifecycle.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..6fd07a75f4dad32956a61d4568b0822e41e95eec
+--- /dev/null
++++ b/tests/test_d173_lifecycle.py
+@@ -0,0 +1,23 @@
++"""Source boundaries for metadata-only lifecycle; live worker counts are separate."""
++from pathlib import Path
++import unittest
++
++ROOT = Path(__file__).resolve().parents[1]
++
++
++class MetadataLifecycle(unittest.TestCase):
++    def test_daemon_gates(self):
++        src = (ROOT / "src/server/efsd.c").read_text()
++        self.assertIn("!metadata_only && server_writer_pool_start", src)
++        self.assertIn("!metadata_only && server_packer_start", src)
++        self.assertIn("!metadata_only && server_recovery_start", src)
++        self.assertIn("SD_NOT_APPLICABLE", src)
++
++    def test_metadata_cleanup_keeps_reap(self):
++        src = (ROOT / "src/server/raft_host.c").read_text()
++        self.assertIn("host_reap_swept[i] = !metadata_only || !cp->lanes[i]", src)
++        self.assertIn("memset(host_reap_ok, 1, m * sizeof(host_reap_ok[0]))", src)
++        self.assertIn("host_gc_reap_pass(h, h->g[g].group, anchor, &reap_times)", src)
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/test_d173_tool_refusal.c b/tests/test_d173_tool_refusal.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..a3dc27e5a5e0c6bc9c02afb11173ae4c2262138e
+--- /dev/null
++++ b/tests/test_d173_tool_refusal.c
+@@ -0,0 +1,18 @@
++#include "efs/protocol.h"
++#include <assert.h>
++
++int main(void)
++{
++    uint8_t data[] = { EFS_MODE_REFUSED_CODE, EFS_MSG_BENCH_PUT };
++    assert(efs_mode_refusal_decode(EFS_MSG_MODE_REFUSED, data, sizeof(data),
++                                   EFS_MSG_BENCH_PUT) == EFS_ERR_METADATA_ONLY);
++    assert(efs_mode_refusal_decode(EFS_MSG_BENCH_PUT_REPLY, data, sizeof(data),
++                                   EFS_MSG_BENCH_PUT) == EFS_OK);
++    assert(efs_mode_refusal_decode(EFS_MSG_MODE_REFUSED, data, sizeof(data),
++                                   EFS_MSG_PUT_CHUNK) == EFS_ERR_PROTO);
++    assert(efs_mode_refusal_decode(EFS_MSG_MODE_REFUSED, data, 1,
++                                   EFS_MSG_BENCH_PUT) == EFS_ERR_PROTO);
++    data[0] = 0;
++    assert(efs_mode_refusal_decode(EFS_MSG_MODE_REFUSED, data, sizeof(data),
++                                   EFS_MSG_BENCH_PUT) == EFS_ERR_PROTO);
++}

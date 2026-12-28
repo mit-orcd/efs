@@ -1,0 +1,94 @@
+diff --git a/src/client/efs_fuse/delegation.c b/src/client/efs_fuse/delegation.c
+index 905cbbfda068ccf13e49c64161dd874d43caeb5a..07559a9ec831a3f6ffd6a026d0b39804d81ea836 100644
+--- a/src/client/efs_fuse/delegation.c
++++ b/src/client/efs_fuse/delegation.c
+@@ -748,6 +748,9 @@ int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *u
+     if (rc == EFS_OK) {
+         f->flush_cookie = 0;
+         f->closed_unknown = 0;
++        /* A FUSE reply can admit RELEASE before this operation leaves.
++         * Keep its FileID alive independently of the open description. */
++        f->references++;
+         f->admitted++;
+         use->file = f;
+         use->shared = !f->exclusive;
+@@ -758,14 +761,17 @@ int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *u
+ 
+ void efs_delegation_leave(struct efs_delegation_use *use)
+ {
+-    if (!use->file)
++    struct efs_file_delegation *f = use->file;
++    if (!f)
+         return;
++    use->file = NULL;
+     pthread_mutex_lock(&mu);
+-    use->file->admitted--;
++    f->admitted--;
+     /* quiesce closes admission under mu before waiting on this count. */
+-    if (use->file->blocked)
+-        efs_cv_broadcast(&use->file->changed);
++    if (f->blocked)
++        efs_cv_broadcast(&f->changed);
+     pthread_mutex_unlock(&mu);
++    file_put(f);
+ }
+ 
+ static void stop_callbacks(void)
+@@ -1409,8 +1415,6 @@ int efs_metadata_end(struct efs_metadata_barrier *b)
+ {
+     if (b->local.file) {
+         efs_delegation_leave(&b->local);
+-        file_put(b->local.file);
+-        b->local.file = NULL;
+     }
+     struct barrier_cleanup *c = b->cleanup;
+     if (!c)
+diff --git a/src/client/efs_fuse/delegation.h b/src/client/efs_fuse/delegation.h
+index 35a3e5108d47e88e460777c513f988b6dfa1d8cb..a5a9c342125c33da3e7a933d8c9479a9408ef530 100644
+--- a/src/client/efs_fuse/delegation.h
++++ b/src/client/efs_fuse/delegation.h
+@@ -9,6 +9,8 @@ struct efs_wait_scope;
+ 
+ struct efs_file_delegation;
+ struct efs_delegation_use {
++    /* One reference from successful admission through leave, including
++     * the interval after a FUSE reply allows the description to close. */
+     struct efs_file_delegation *file;
+     int shared;
+ };
+diff --git a/tests/test_k171_progress.py b/tests/test_k171_progress.py
+index 0ffc12517233a32a20edbdfa7549d833e538db22..25fe6418e027cd3df23f757f6ab3d304408c7b57 100644
+--- a/tests/test_k171_progress.py
++++ b/tests/test_k171_progress.py
+@@ -3031,6 +3031,13 @@ struct fuse_file_info { int unused; };
+ static struct efs_file_handle *efs_file_handle(struct fuse_file_info *fi) { assert(fi); return &handle; }
+ static uint64_t sequence;
+ static __thread struct efs_unknown_report efs_last_unknown_report;
++/* This clock fixture uses a stack FileID. Each real admission must return
++ * its own reference without consuming the fixture's description reference. */
++static void file_put(struct efs_file_delegation *f)
++{
++    assert(f->references > 1);
++    --f->references;
++}
+ ''' + delegation[delegation.index('uint64_t efs_delegation_flush_begin('):
+                  delegation.index('int efs_delegation_detach(')] + r'''
+ ''' + structure((root / 'src/client/efs_fuse/delegation.h').read_text(), 'efs_delegation_use') + '\n' + delegation[delegation.index('int efs_delegation_enter('):
+@@ -3215,7 +3222,7 @@ static void close_controls(struct efs_file_delegation *f)
+ }
+ int main(void)
+ {
+-    struct efs_file_delegation f = {.ino=4097, .gen=3, .transition=PTHREAD_MUTEX_INITIALIZER};
++    struct efs_file_delegation f = {.ino=4097, .gen=3, .references=1, .transition=PTHREAD_MUTEX_INITIALIZER};
+     efs_cv_init(&f.changed);
+     shared_error_controls(&f);
+     close_controls(&f);
+@@ -3359,6 +3366,8 @@ int main(void)
+ with tempfile.TemporaryDirectory(prefix='efs-k171-progress-') as d:
+     d = Path(d)
+     if not sys.argv[1:]:
++        from delegation_lifetime import lifetime_source
++        passed(run(build(d, 'delegation-lifetime', lifetime_source(root), [])), 'delegation lifetime')
+         passed(run(build(d, 'barrier-end', BARRIER_END, ['-DEFS_WAIT_HOOKS'])), 'metadata barrier release')
+         passed(run(build(d, 'shared-access', ACCESS, ['-DEFS_WAIT_HOOKS'])), 'shared ACCESS budget')
+     exe = build(d, 'stepped', STEPPED, ['-DEFS_WAIT_HOOKS'])

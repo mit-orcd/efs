@@ -1,0 +1,131 @@
+diff --git a/src/server/raft_host.c b/src/server/raft_host.c
+index 411d0a273156af8ae0bde1cc0bb8dc6a493a6639..c6089bc0c769f9838a5285199363ad66249bc7a9 100644
+--- a/src/server/raft_host.c
++++ b/src/server/raft_host.c
+@@ -29218,8 +29218,11 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
+     /* One ReadIndex per touched group for the whole batch (§8 amortize).
+      * A per-rec ReadIndex is a quorum round each and times out a 2g
+      * end_fsync (16k chunks) as EFS_ERR_NET. */
+-    for (i = 0; i < (uint32_t)nn && rc == EFS_OK; i++)
+-        rc = host_read_index(h, need[i], &hint);
++    if (nn == 2 && rc == EFS_OK)
++        rc = host_read_index_pair(h, need[0], need[1], &hint);
++    else
++        for (i = 0; i < (uint32_t)nn && rc == EFS_OK; i++)
++            rc = host_read_index(h, need[i], &hint);
+     /* Register first-touch participants before lane activation or publication.
+      * Existing floors are checked under the group ReadIndex above; no quorum
+      * round per chunk. Missing local state is never authority to resurrect. */
+diff --git a/tests/test_readindex_pair.py b/tests/test_readindex_pair.py
+index fe5448c3294cd0cf5952682de6d4a66d62dc1215..b4f68e2e3618f153d11225e2226a835360f91513 100644
+--- a/tests/test_readindex_pair.py
++++ b/tests/test_readindex_pair.py
+@@ -34,6 +34,7 @@ static __thread uint64_t deadline;
+ static pthread_mutex_t overlap_mu=PTHREAD_MUTEX_INITIALIZER;
+ static pthread_cond_t overlap_cv=PTHREAD_COND_INITIALIZER;
+ static int overlap,remote_entered;
++static int report_mode,report_overlap,report_errors[3],session_error,session_calls,proposed;
+ static void wait_for_remote(void){
+  struct timespec end;clock_gettime(CLOCK_REALTIME,&end);end.tv_sec+=2;
+  pthread_mutex_lock(&overlap_mu);
+@@ -59,22 +60,23 @@ static void host_view_get(struct group_views *gv,uint8_t g,struct host_view *v){
+  if(g==2 && regressed){h->core[2].commit--;regressed=0;}
+ }
+ static void read_proof_host_kick(struct efs_raft_host*h){(void)h;kicks++;}
+-int read_proof_read(struct read_proof*rp,uint8_t g,int*hint){(void)hint;
++int read_proof_read(struct read_proof*rp,uint8_t g,int*hint){
++ if(report_overlap && g==0)wait_for_remote();
+  if(overlap){
+   assert(g==2 && deadline==777 && rp->rp_slot[0].ri_request==8 && kicks==1);
+   pthread_mutex_lock(&overlap_mu);remote_entered=1;pthread_cond_broadcast(&overlap_cv);pthread_mutex_unlock(&overlap_mu);
+  }
+- __atomic_add_fetch(&scalar,1,__ATOMIC_RELAXED);return wait_error;
++ __atomic_add_fetch(&scalar,1,__ATOMIC_RELAXED);if(report_mode){*hint=100+g;return report_errors[g];}return wait_error;
+ }
+ static int host_read_index_admitted(struct read_proof*rp,uint8_t g,int*hint,const struct host_read_admission*a,uint64_t *proof,int proof_only){assert(!proof && !proof_only);struct efs_raft_host *h=(struct efs_raft_host*)rp->rp_gv;
+- (void)hint;assert(a->round==expected[g]+1 && a->term==h->core[g].term && a->want==expected_want[g]);
++ assert(a->round==expected[g]+1 && a->term==h->core[g].term && a->want==expected_want[g]);
+  /* Both rounds must already be requested from
+   * the pump before the first wait. */
+  assert(read_proof_slot_of(&h->rp,g)->ri_request>=a->round);
+  if(h->core[0].role==2 && h->core[2].role==2)
+   assert(h->rp.rp_slot[0].ri_request && h->rp.rp_slot[1].ri_request);
+  if(overlap)wait_for_remote();
+- waits++;return wait_error;
++ waits++;if(report_mode){*hint=100+g;return report_errors[g];}return wait_error;
+ }
+ ''' + s[s.index('/* h->mu held. Raise ri_begun'):s.index('/* h->mu held, cores[i] the core')] + (root/'src/server/read_index_pair_remote.h').read_text() + s[a:b]+r'''
+ static int host_read_index_pair(struct efs_raft_host*h,uint8_t a,uint8_t b,int*hint){return read_proof_read_pair(&h->rp,a,b,hint);}
+@@ -83,7 +85,18 @@ static int host_hosts(struct efs_raft_host*h,uint8_t g){return h->absent!=g+1;}
+ static int host_pick_peer(struct efs_raft_host*h,const uint8_t*g,unsigned n,int avoid){(void)h;assert(g[0]==0 && g[1]==2 && n==2 && avoid==-1);return 7;}
+ static int host_hint_peer(struct efs_raft_host*h,const uint8_t*g,int n){return host_pick_peer(h,g,(unsigned)n,-1);}
+ ''' + hs[hs.index('static int host_append_authority('):hs.index('\n}',hs.index('static int host_append_authority('))+2]+r'''
++static uint64_t now_us_(void){return 0;}
++static int host_read_index(struct efs_raft_host*h,uint8_t g,int*hint){return read_proof_read(&h->rp,g,hint);}
++static int host_report_session_admit(struct efs_raft_host*h,void*recs,unsigned count,int session,int*hint){(void)h;(void)recs;assert(count==1 && session);session_calls++;*hint=199;return session_error;}
++static struct {int proposed;const char *phase;} host_report_note;
++static int report_prefix(struct efs_raft_host*h,int nn,int session,int initial,int*out_hint){
++ uint32_t i;uint8_t need[3]={0,2,1};int rc=initial,hint=-1;void*recs=NULL;unsigned count=1;
++ host_report_note.proposed=0;host_report_note.phase=NULL;
++''' + hs[hs.index('    /* One ReadIndex per touched group'):hs.index('    {\n        uint32_t k;',hs.index('    /* One ReadIndex per touched group'))] + r'''
++ (void)report_admitted_us;*out_hint=hint;proposed=host_report_note.proposed;return rc;
++}
+ static void reset(struct efs_raft_host*h){
++ report_mode=report_overlap=session_error=session_calls=proposed=0;memset(report_errors,0,sizeof(report_errors));
+  h->absent=0;h->core[0]=(struct efs_raft){.role=2,.round=7,.term=11,.commit=40,.read_index=40};
+  h->core[2]=(struct efs_raft){.role=2,.round=17,.term=21,.commit=90,.read_index=90};
+  expected[0]=7;expected[2]=17;expected_want[0]=40;expected_want[2]=90;late_commit=regressed=view_mode=0;begun=waits=scalar=kicks=wait_error=0;
+@@ -153,6 +166,32 @@ int main(void){struct efs_raft_host h={.mu=PTHREAD_MUTEX_INITIALIZER};int hint=-
+  reset(&h);h.core[0].role=h.core[2].role=0;
+  assert(!host_read_index_pair(&h,0,2,&hint) && scalar==2 && !begun && !waits);
+  reset(&h);view_mode=2;assert(!host_read_index_pair(&h,0,2,&hint) && scalar==2 && !waits);
++
++ /* Actual REPORT admission prefix: the first leader is admitted/kicked before
++  * the second follower dispatch, which must progress before the first wait. */
++ reset(&h);report_mode=report_overlap=overlap=1;remote_entered=0;deadline=777;h.core[2].role=0;
++ assert(!report_prefix(&h,2,1,EFS_OK,&hint) && waits==1 && scalar==1 && session_calls==1 && proposed);
++ overlap=0;
++ /* First/second proof errors retain first error/hint and forbid session/publication. */
++ reset(&h);report_mode=1;h.core[2].role=0;report_errors[0]=EFS_ERR_BUSY;
++ assert(report_prefix(&h,2,1,EFS_OK,&hint)==EFS_ERR_BUSY && hint==100 && scalar==1 && !session_calls && !proposed);
++ reset(&h);report_mode=1;h.core[2].role=0;report_errors[2]=EFS_ERR_NOT_PRIMARY;
++ assert(report_prefix(&h,2,1,EFS_OK,&hint)==EFS_ERR_NOT_PRIMARY && hint==102 && !session_calls && !proposed);
++ reset(&h);report_mode=1;h.core[2].role=0;report_errors[0]=EFS_ERR_BUSY;report_errors[2]=EFS_ERR_NOT_PRIMARY;
++ assert(report_prefix(&h,2,1,EFS_OK,&hint)==EFS_ERR_BUSY && hint==100 && !session_calls && !proposed);
++ reset(&h);report_mode=1;session_error=EFS_ERR_BUSY;
++ assert(report_prefix(&h,2,1,EFS_OK,&hint)==EFS_ERR_BUSY && hint==199 && session_calls==1 && !proposed);
++ /* Existing failed rc never admits proofs/session/publication, including nn2. */
++ reset(&h);report_mode=1;
++ assert(report_prefix(&h,2,1,EFS_ERR_BUSY,&hint)==EFS_ERR_BUSY && !scalar && !waits && !session_calls && !proposed);
++ /* Other group counts keep scalar order/short circuit; absent session stays absent. */
++ reset(&h);report_mode=1;
++ assert(!report_prefix(&h,1,0,EFS_OK,&hint) && scalar==1 && !waits && !session_calls && proposed);
++ reset(&h);report_mode=1;report_errors[2]=EFS_ERR_BUSY;
++ assert(report_prefix(&h,3,1,EFS_OK,&hint)==EFS_ERR_BUSY && scalar==2 && !waits && !session_calls && !proposed);
++ reset(&h);report_mode=1;
++ assert(!report_prefix(&h,0,1,EFS_OK,&hint) && !scalar && !waits && session_calls==1 && proposed);
++ puts("Actual REPORT prefix paired overlap, errors/hints/session/publication and scalar fallback PASS");
+  assert(!pthread_mutex_trylock(&h.mu));pthread_mutex_unlock(&h.mu);pthread_mutex_destroy(&h.mu);
+  puts("ReadIndex pair: view-based admissions, pending rounds, independent requests, routing, overflow and failures PASS");
+ }
+@@ -184,6 +223,20 @@ with tempfile.TemporaryDirectory(prefix='efs-read-pair-') as d:
+  old_result=subprocess.run([str(old_pair.with_suffix(''))],capture_output=True,timeout=5)
+  assert old_result.returncode!=0 and b'ETIMEDOUT' in old_result.stderr, 'serialized mixed path did not fail the concurrency oracle'
+  print('Original serialized mixed path: bounded follower-progress assertion FAIL as expected')
++ report_old=Path(d)/'serialized-report.c'
++ current='''    if (nn == 2 && rc == EFS_OK)
++        rc = host_read_index_pair(h, need[0], need[1], &hint);
++    else
++        for (i = 0; i < (uint32_t)nn && rc == EFS_OK; i++)
++            rc = host_read_index(h, need[i], &hint);'''
++ original='''    for (i = 0; i < (uint32_t)nn && rc == EFS_OK; i++)
++        rc = host_read_index(h, need[i], &hint);'''
++ assert code.count(current)==1
++ report_old.write_text(code.replace(current,original))
++ subprocess.run(['cc','-std=gnu11','-pthread','-I'+str(root/'include'),str(report_old),'-o',str(report_old.with_suffix(''))],check=True)
++ old_report_result=subprocess.run([str(report_old.with_suffix(''))],capture_output=True,timeout=6)
++ assert old_report_result.returncode!=0 and b'ETIMEDOUT' in old_report_result.stderr,'original REPORT prefix did not fail bounded overlap oracle'
++ print('Original serial REPORT prefix: bounded follower-progress assertion FAIL as expected')
+  negative=Path(d)/'late-round.c'
+  old='uint64_t begun=__atomic_load_n(&g->ri_begun,__ATOMIC_SEQ_CST);'
+  assert old in code

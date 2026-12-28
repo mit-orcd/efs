@@ -1,0 +1,113 @@
+diff --git a/src/raft/raft.c b/src/raft/raft.c
+index 7f1a6e867eb9ef9abeb1364f2b66b4de877a260a..0cce6a6695a9bebbb9b20f72f5949c60316bd60e 100644
+--- a/src/raft/raft.c
++++ b/src/raft/raft.c
+@@ -1,3 +1,6 @@
++#include <stdint.h>
++extern void pj_core_commit(int, uint64_t, int, uint64_t, uint64_t, const uint8_t *, uint32_t);
++extern void pj_core_lifecycle(const char *,int,uint64_t,int,uint64_t,uint64_t,uint64_t);
+ #include "efs/raft.h"
+ #include "efs/batch_obs.h"
+ #include "efs/wire.h"
+@@ -625,6 +628,7 @@ static int apply_committed(struct efs_raft *r)
+             free(cmd);
+             return rc;
+         }
++        pj_core_commit(r->id,r->boot_id,r->group,idx,term,cmd,clen);
+         if (is_cfg_cmd(cmd, clen)) {
+             if (cmd[0] == EFS_RAFT_CMD_JOINT) {
+                 __atomic_store_n(&r->app_old, efs_load_be32(cmd + 1), __ATOMIC_RELEASE);
+@@ -2519,6 +2523,7 @@ struct efs_raft *efs_raft_new(const struct efs_raft_cfg *cfg)
+         free(r);
+         return NULL;
+     }
++    pj_core_lifecycle("core_open",r->id,r->boot_id,r->group,r->commit_index,r->last_applied,r->snap_idx);
+     return r;
+ }
+ 
+@@ -2526,6 +2531,7 @@ void efs_raft_free(struct efs_raft *r)
+ {
+     if (!r)
+         return;
++    pj_core_lifecycle("core_close",r->id,r->boot_id,r->group,r->commit_index,r->last_applied,r->snap_idx);
+     if (r->snap_handle && r->snap_close)
+         r->snap_close(r->snap_handle);
+     free(r);
+diff --git a/src/server/raft_host.c b/src/server/raft_host.c
+index 9e956dd7e6fe1e58ce368c4c85b63b3299149caa..8edc8ad04a961d69b0027598059ac1c3542612d8 100644
+--- a/src/server/raft_host.c
++++ b/src/server/raft_host.c
+@@ -1,3 +1,6 @@
++#ifndef EFS_PRIVATE_P3J_OUTPUT
++#error "private build requires compile-time capture path"
++#endif
+ #include "efs/metrics.h"
+ #include "efs/settings.h"
+ #include "efs/meta_setattr_command.h"
+@@ -3815,6 +3818,8 @@ static int host_fault_group_held(uint8_t group)
+ }
+ #endif
+ 
++#include "p3j_private/host_adapter.h"
++
+ static int host_apply(void *app, uint64_t index, uint64_t term,
+                       const uint8_t *cmd, uint32_t clen)
+ {
+@@ -5621,6 +5626,7 @@ static int host_wait_applied_mode(struct efs_raft_host *h, uint8_t group,
+                          (uint64_t)HOST_READ_TRIES * HOST_TICK_US,
+                          own ? HOST_APPLY_WAIT_CAP_US
+                              : (uint64_t)HOST_READ_TRIES * HOST_TICK_US);
++    pj_wait_note("start",group,idx,&w);
+     for (;;) {
+         host_view_get(&h->gv, group, &v);
+         /* A local proposal racing retirement has no local verdict proof.
+@@ -5642,11 +5648,13 @@ static int host_wait_applied_mode(struct efs_raft_host *h, uint8_t group,
+             uint64_t progress = v.applied +
+                 __atomic_load_n(&h->apply_progress, __ATOMIC_RELAXED);
+             if (efs_apply_wait_expired(&w, now_us_(), progress)) {
++                pj_wait_note("timeout",group,idx,&w);
+                 __atomic_fetch_add(&h->obs_wait_timeouts, 1, __ATOMIC_RELAXED);
+                 if (own)
+                     __atomic_fetch_add(&h->obs_wait_timeouts_own, 1, __ATOMIC_RELAXED);
+                 return EFS_ERR_BUSY;
+             }
++            if (w.extensions != before)pj_wait_note("extend",group,idx,&w);
+             if (w.extensions != before)
+                 __atomic_fetch_add(&h->obs_wait_extends, 1, __ATOMIC_RELAXED);
+         }
+@@ -5941,6 +5949,7 @@ static int host_propose_impl(struct efs_raft_host *h, uint8_t group,
+         quiet=nested?2:1;
+         if (wp0) wprof_add(WP_HOLD, wprof_now() - wp0);
+     }
++    if(clen && (cmd[0]==EFS_MD_CMD_PUT_TICKET_ADMIT || cmd[0]==EFS_MD_CMD_PUT_TICKET_ADMIT_BATCH))pj_ready(pj_current);
+     propose_q_add();
+     if (wp0) wpt = wprof_now();
+     pthread_mutex_lock(&h->mu);
+@@ -5994,7 +6003,9 @@ static int host_propose_impl(struct efs_raft_host *h, uint8_t group,
+          * out that round trip — the flat ~150 files/s ceiling. */
+         if (efs_raft_role(r) == EFS_RAFT_LEADER && !solo &&
+             (quiet || (h->disk && efs_raft_disk_sync_depth(h->disk) > 0))) {
++            uint64_t pj_proposal=pj_boundary(pj_current,group,h->raft_id,efs_raft_term(r),clen?cmd[0]:0);
+             rc = efs_raft_propose_local(r, cmd, clen, idx);
++            pj_proposed(pj_proposal,rc,rc==EFS_OK && idx?*idx:0);
+             if (rc == EFS_OK && term)
+                 *term = efs_raft_term(r);
+             if (rc == EFS_OK && idx)
+@@ -6069,7 +6080,9 @@ static int host_propose_impl(struct efs_raft_host *h, uint8_t group,
+             return rc;
+         }
+         if (efs_raft_role(r) == EFS_RAFT_LEADER) {
++            uint64_t pj_proposal=pj_boundary(pj_current,group,h->raft_id,efs_raft_term(r),clen?cmd[0]:0);
+             rc = efs_raft_propose(r, cmd, clen, idx);
++            pj_proposed(pj_proposal,rc,rc==EFS_OK && idx?*idx:0);
+             if (rc == EFS_OK && term)
+                 *term = efs_raft_term(r);
+             /* No hold: append fsynced before propose returned. */
+@@ -16041,6 +16054,7 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
+     host_serving_forward = host_submit_serves_forward(payload, plen, &group);
+     cmd = payload + 1;
+     clen = plen - 1;
++    __attribute__((cleanup(pj_scope_end))) struct pj_scope pj_request = pj_scope_start(h,group,cmd,clen,out);
+     if(efs_md_cmd_retired(cmd,clen)) {out->rc=EFS_ERR_UNSUPPORTED;return;}
+     if (host_serving_forward && host_group_retired(h, group)) {
+         out->rc = EFS_ERR_NOT_PRIMARY;

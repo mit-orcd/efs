@@ -1,0 +1,281 @@
+diff --git a/Makefile b/Makefile
+index 2f0df5517c4f843856c29180ae9fd393b839e50b..121ea598906c316394f3966957dfc565b871c733 100644
+--- a/Makefile
++++ b/Makefile
+@@ -138,7 +138,7 @@ COMMON_SRCS = src/meta/append_plan.c $(COMMON_DIR)/publication.c $(COMMON_DIR)/p
+               src/client/read.c \
+               src/client/write.c \
+               src/client/bufpool.c src/client/writer_state.c src/client/publication_ack_owner.c src/client/publication_writeback.c src/client/put_ticket_owner.c src/client/stop_phase.c src/client/data_commit.c src/client/put_window.c src/client/put_phase.c \
+-              src/client/inode_rpc.c \
++              src/client/inode_rpc.c src/client/flock_diag.c \
+               src/client/stage_evict.c \
+               src/client/node_cache.c
+ 
+@@ -1111,7 +1111,7 @@ test-client-memory: tests/test_reply_buffers tests/test_bufpool tests/test_buf_m
+ 	python3 tests/test_publication_writeback.py
+ 	python3 tests/test_lane_bootstrap_export.py
+ 
+-$(filter src/client/%.o,$(COMMON_OBJS)) $(CLIENT_OBJS) $(BENCH_CLIENT_OBJ): src/client/client_internal.h include/efs/wb_recovery.h
++$(filter src/client/%.o,$(COMMON_OBJS)) $(CLIENT_OBJS) $(BENCH_CLIENT_OBJ): src/client/client_internal.h src/client/flock_diag.h include/efs/wb_recovery.h
+ src/client/write.o src/client/read.o src/client/put_window.o: src/client/put_window.h
+ $(CLIENT_OBJS): $(wildcard src/client/efs_fuse/*.h) src/client/reply_buffers.h src/client/stop_control.h
+ $(META_APPLY_SRCS:.c=.o): $(wildcard src/meta/meta_apply/*.h)
+diff --git a/graphify-out/cache/last_query_stamp b/graphify-out/cache/last_query_stamp
+index 77eac1dd736466365bb8afc7070b5ebe81dfff7c..ffbf0ab8e0ed92241e8e18697a7f9e1786db4c66 100644
+GIT binary patch
+literal 17
+YcmXpsw=^{|G&Hv~(K9fzG&3{-03S&MbpQYW
+
+literal 17
+YcmXpsw=^-ZG%+_e)H5(QH#0H<03S;ObN~PV
+
+diff --git a/src/client/client_internal.h b/src/client/client_internal.h
+index e2df492e33bf4db096425ce0e2d505867098c7e2..7d4769f9e36d76f866d1840ad28b2d673116217b 100644
+--- a/src/client/client_internal.h
++++ b/src/client/client_internal.h
+@@ -2,6 +2,7 @@
+ #define EFS_CLIENT_INTERNAL_H
+ 
+ #include "efs/common.h"
++#include "flock_diag.h"
+ #include "efs/erasure.h"
+ #include "efs/wb_recovery.h"
+ #include "efs/metadata.h"
+diff --git a/src/client/efs_fuse/open.c b/src/client/efs_fuse/open.c
+index 121f79bc0ffd97356edee4846cbf36c2dd9f570b..1282dcd5a88b525be8eec62650d63753da55cc6e 100644
+--- a/src/client/efs_fuse/open.c
++++ b/src/client/efs_fuse/open.c
+@@ -222,10 +222,18 @@ static int open_wait_start(struct efs_open_ref *r,struct efs_open_wait **owned,
+         unsigned count=0;
+         for(struct efs_open_wait *p=r->waits;p;p=p->next)
+             if(!(p->request.op&EFS_FLOCK_FCNTL))count++;
+-        if(count>=EFS_LOCK_CAP)return EFS_ERR_NOLCK;
++        if(count>=EFS_LOCK_CAP){
++#if EFS_FLOCK_DIAG
++            efs_fd_note(EFD_OWNER_LIMIT,EFS_ERR_NOLCK,count,0,0);
++#endif
++            return EFS_ERR_NOLCK;}
+     }
+     pthread_mutex_lock(&g_open_mu);
+     if(g_open_wait_nodes>=EFS_OPID_REPLY_CACHE) {
++#if EFS_FLOCK_DIAG
++        efs_fd_note(EFD_ROW_LIMIT,EFS_ERR_BUSY,g_open_wait_nodes,0,0);
++#endif
++
+         pthread_mutex_unlock(&g_open_mu);return EFS_ERR_BUSY;
+     }
+     g_open_wait_nodes++;pthread_mutex_unlock(&g_open_mu);
+@@ -274,6 +282,10 @@ static int open_wait_barrier(struct efs_open_ref *r,uint64_t owner,uint32_t op,
+             w->release_after=1;open_wait_schedule(r,w,1);
+         }
+         if(__atomic_load_n(&w->busy,__ATOMIC_ACQUIRE)) {
++#if EFS_FLOCK_DIAG
++            efs_fd_note(EFD_LEDGER_BUSY,EFS_ERR_BUSY,q->q.id.seq,q->owner,q->op);
++#endif
++
+             busy=1;pp=&w->next;continue;
+         }
+         for(;;) {
+@@ -282,7 +294,11 @@ static int open_wait_barrier(struct efs_open_ref *r,uint64_t owner,uint32_t op,
+                 int rc=q->op&EFS_FLOCK_WAIT?
+                     efs_client_wait_cancel(q,efs_client_wait_submit_rpc,NULL):
+                     efs_client_wait_resume(q,efs_client_wait_submit_rpc,NULL);
+-                if(!q->complete)return rc==EFS_OK?EFS_ERR_BUSY:rc;
++                if(!q->complete){
++#if EFS_FLOCK_DIAG
++                    efs_fd_note(EFD_BARRIER_RESULT,rc,q->q.id.seq,q->owner,q->op);
++#endif
++                    return rc==EFS_OK?EFS_ERR_BUSY:rc;}
+             }
+             if(w->pending) {
+                 if(q->op&EFS_FLOCK_UN) {
+@@ -336,6 +352,10 @@ static int open_lock_call_locked(efs_export_id_t export_id,efs_ino_t ino,uint32_
+     pthread_mutex_lock(&g_open_mu);struct efs_open_ref *r=open_ref_find(ino);
+     pthread_mutex_unlock(&g_open_mu);
+     if(!r || !r->n || !r->leased || r->close_pending) {
++#if EFS_FLOCK_DIAG
++        efs_fd_note(EFD_ROW_STALE,EFS_ERR_STALE,r?r->n:0,r?r->leased:0,r?r->close_pending:0);
++#endif
++
+         pthread_mutex_unlock(edge);return EFS_ERR_STALE;
+     }
+     if(!(op&EFS_FLOCK_FCNTL) && (op&EFS_FLOCK_UN)) {
+@@ -382,8 +402,16 @@ int efs_open_flock_call(efs_ino_t ino,uint32_t op,uint64_t owner,struct efs_file
+ {
+     if(!h || h->ino!=ino)return EFS_ERR_INVAL;
+     pthread_mutex_t *edge=open_edge_mu(ino);int rc=wb_lock_budget(edge);
+-    if(rc!=EFS_OK)return rc;
++    if(rc!=EFS_OK){
++#if EFS_FLOCK_DIAG
++        efs_fd_note(EFD_EDGE_RESULT,rc,0,0,0);
++#endif
++        return rc;}
+     if(h->flock_owner_known && h->flock_owner!=owner) {
++#if EFS_FLOCK_DIAG
++        efs_fd_note(EFD_OWNER_STALE,EFS_ERR_STALE,h->flock_owner,owner,0);
++#endif
++
+         pthread_mutex_unlock(edge);return EFS_ERR_STALE;
+     }
+     h->flock_owner=owner;h->flock_owner_known=1;
+diff --git a/src/client/efs_fuse/plock_init.c b/src/client/efs_fuse/plock_init.c
+index 08cb804af6f99801d3791a1a35389b808f91083a..30587f4e60f6b9e6c510a84f19cdd09930bdbb6e 100644
+--- a/src/client/efs_fuse/plock_init.c
++++ b/src/client/efs_fuse/plock_init.c
+@@ -245,6 +245,9 @@ int efs_fuse_flock_ino(fuse_ino_t ino, struct fuse_file_info *fi, int op)
+     uint32_t rpc_op = (uint32_t)op;
+     if (!(op & (LOCK_UN | LOCK_NB))) rpc_op |= EFS_FLOCK_WAIT;
+     int rc;
++#if EFS_FLOCK_DIAG
++    int diag=efs_fd_begin((op&LOCK_UN)?2:1,fh,owner,rpc_op);
++#endif
+     if (getenv("EFS_FLOCK_DBG"))
+         fprintf(stderr, "flock: ino=%llu op=%u owner=%llu\n",
+                 (unsigned long long)fh, op, (unsigned long long)owner);
+@@ -263,6 +266,10 @@ int efs_fuse_flock_ino(fuse_ino_t ino, struct fuse_file_info *fi, int op)
+         if(!dl || now>=dl)break;
+         efs_client_opid_wait_changed(sig,(unsigned)(dl-now));
+     }
++
++#if EFS_FLOCK_DIAG
++    efs_fd_end(diag,rc);
++#endif
+     if (rc == EFS_ERR_BUSY || rc == EFS_ERR_AGAIN)
+         return -EAGAIN;
+     return efs_rc_to_errno(rc);
+diff --git a/src/client/efs_fuse/release.c b/src/client/efs_fuse/release.c
+index 542216e2de49e46d53182fc0394a3c4f6a59f990..9f681e86b7be254ac3fccf32f727e8a17ff86b62 100644
+--- a/src/client/efs_fuse/release.c
++++ b/src/client/efs_fuse/release.c
+@@ -13,6 +13,12 @@ int efs_fuse_release_ino(fuse_ino_t ino, struct fuse_file_info *fi)
+     int lock_rc = EFS_OK;
+     efs_client_note_meta_change(0);
+     if (!fh) { efs_file_close(fi); return 0; }
++
++#if EFS_FLOCK_DIAG
++    struct efs_file_handle *diag_h=efs_file_handle(fi);
++    uint64_t diag_owner=diag_h && diag_h->flock_owner_known?diag_h->flock_owner:(fi?g_client.flock_token^fi->lock_owner:0);
++    int diag=efs_fd_begin(3,fh,diag_owner,0);
++#endif
+     pthread_mutex_t *edge = open_edge_mu(fh);
+     pthread_mutex_lock(edge);
+     /* Keep the recorded owner even when a failed FLOCK left the kernel's
+@@ -48,6 +54,10 @@ int efs_fuse_release_ino(fuse_ino_t ino, struct fuse_file_info *fi)
+         efs_client_stage_evict_ino(fh);
+     }
+     pthread_mutex_unlock(edge);
++
++#if EFS_FLOCK_DIAG
++    efs_fd_end(diag,lock_rc);
++#endif
+     return efs_rc_to_errno(lock_rc);
+ }
+ 
+diff --git a/src/client/inode_rpc.c b/src/client/inode_rpc.c
+index 4ef061bb26039d5d5e81bafc0e1352240dfc1930..0ea1a530fe674ee58a07f8f832b2b453bbd38db7 100644
+--- a/src/client/inode_rpc.c
++++ b/src/client/inode_rpc.c
+@@ -367,8 +367,21 @@ static int opid_take_locked(struct efs_opid_req *q, const void *who)
+         if(!seq){if(slot<0)slot=(int)i;}
+         else if(!low || seq<low){low=seq;low_slot=(int)i;}
+     }
+-    if(g_client.opid_next==UINT64_MAX)return -2;
++
++#if EFS_FLOCK_DIAG
++    unsigned diag_used=0;for(unsigned j=0;j<EFS_OPID_INFLIGHT;j++)if(g_client.opid_inflight[j])diag_used++;
++    efs_fd_note(EFD_WINDOW,0,diag_used,low,g_client.opid_next);
++#endif
++    if(g_client.opid_next==UINT64_MAX){
++#if EFS_FLOCK_DIAG
++        efs_fd_note(EFD_SEQUENCE_EXHAUSTED,-2,diag_used,low,g_client.opid_next);
++#endif
++        return -2;}
+     if(slot<0 || (low && g_client.opid_next-low>=EFS_OPID_REPLY_CACHE)) {
++#if EFS_FLOCK_DIAG
++        efs_fd_note(slot<0?EFD_SLOT_REFUSED:EFD_SPAN_REFUSED,-1,diag_used,low,g_client.opid_next);
++#endif
++
+         if (st_on) {
+             uint64_t age = low_slot >= 0 ? now_ms - st.start_ms[low_slot] : 0;
+             if (slot >= 0) st.refused_window++; else st.refused_slot++;
+@@ -1157,6 +1170,10 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
+         unsigned long long t2 = prof ? rpc_prof_now_us() : 0;
+         if (nid && nid <= 64)
+             rpc_tl_sent |= 1ull << (nid - 1);
++#if EFS_FLOCK_DIAG
++        efs_fd_note(type==EFS_MSG_INODE_FLOCK?EFD_FLOCK_SENT:EFD_SENT,0,nid,type,0);
++#endif
++
+         uint8_t rtype = 0;
+         void *payload = NULL;
+         uint32_t plen = 0;
+@@ -2510,7 +2527,11 @@ static int opid_try_begin(struct efs_opid_req *q)
+         __atomic_store_n(&env_opid_verbose_s, env_opid_verbose, __ATOMIC_RELEASE);
+     }
+     memset(q,0,sizeof(*q));
+-    if(efs_client_rpc_past_deadline())return -1;
++    if(efs_client_rpc_past_deadline()){
++#if EFS_FLOCK_DIAG
++        efs_fd_note(EFD_DEADLINE,-1,0,0,0);
++#endif
++        return -1;}
+     pthread_mutex_lock(&opid_mu);
+     int slot=opid_take_locked(q, __builtin_return_address(0));
+     pthread_mutex_unlock(&opid_mu);
+@@ -2534,7 +2555,11 @@ int efs_client_wait_begin(struct efs_client_wait_request *r,efs_export_id_t expo
+         !!(op&EFS_FLOCK_SH)==!!(op&EFS_FLOCK_EX)) ||
+        ((op&EFS_FLOCK_WAIT) && (op&EFS_FLOCK_NB)) || start>=end ||
+        (!(op&EFS_FLOCK_FCNTL) && (start || end!=UINT64_MAX)))return EFS_ERR_INVAL;
+-    if(r->active)return EFS_ERR_BUSY;
++    if(r->active){
++#if EFS_FLOCK_DIAG
++        efs_fd_note(EFD_REQUEST_ACTIVE,EFS_ERR_BUSY,r->q.id.seq,0,0);
++#endif
++        return EFS_ERR_BUSY;}
+     struct efs_opid_req q;int slot;
+     if(op&EFS_FLOCK_WAIT) {
+         /* Blocking WAIT: own sequence space and window (see client_internal.h).
+@@ -2558,12 +2583,21 @@ int efs_client_wait_begin(struct efs_client_wait_request *r,efs_export_id_t expo
+             q.id.session_epoch=g_client.opid_epoch;q.id.seq=seq;q.ack=(low?low:seq)-1;
+             slot+=EFS_OPID_INFLIGHT;
+         } else slot=-1;
++
++#if EFS_FLOCK_DIAG
++        unsigned used=0;for(unsigned j=0;j<EFS_OPID_INFLIGHT;j++)if(g_client.wait_inflight[j])used++;
++        efs_fd_note(EFD_WAIT_WINDOW,slot,used,low,g_client.wait_next);
++#endif
+         pthread_mutex_unlock(&opid_mu);
+     } else slot=opid_try_begin(&q);
+     if(slot<0)return EFS_ERR_BUSY;
+     *r=(struct efs_client_wait_request){.q=q,.export_id=export_id,.ino=ino,
+         .generation=generation,.op=op,.owner=owner,.start=start,.end=end,
+         .slot=slot,.active=1};
++
++#if EFS_FLOCK_DIAG
++    efs_fd_note(EFD_IDENTITY,0,q.id.seq,q.id.session_epoch,q.ack);
++#endif
+     return EFS_OK;
+ }
+ 
+@@ -3675,6 +3709,10 @@ int efs_client_wait_submit_rpc(void *ctx,const struct efs_client_wait_request *r
+     int rc=rpc_send_recv_admitted(efs_kv_inode_shard(r->ino),&r->q.id,
+           EFS_MSG_INODE_FLOCK,buf,sizeof(buf),EFS_MSG_INODE_FLOCK_REPLY,
+           &reply,sizeof(reply),0,NULL);
++
++#if EFS_FLOCK_DIAG
++    efs_fd_note(EFD_RPC_RESULT,rc,r->q.id.seq,reply.status,reply.inode.nlink);
++#endif
+     if(rc==EFS_OK) {
+         rc=rpc_status_to_efs(reply.status);
+         if(reply.inode.nlink>EFS_FLOCK_WAIT_KNOWN)return EFS_ERR_PROTO;
+@@ -3908,6 +3946,10 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
+         unsigned long long t2 = prof ? rpc_prof_now_us() : 0;
+         if (nid && nid <= 64)
+             rpc_tl_sent |= 1ull << (nid - 1);
++#if EFS_FLOCK_DIAG
++        efs_fd_note(type==EFS_MSG_INODE_FLOCK?EFD_FLOCK_SENT:EFD_SENT,0,nid,type,0);
++#endif
++
+         uint8_t rtype = 0;
+         void *payload = NULL;
+         uint32_t plen = 0;
