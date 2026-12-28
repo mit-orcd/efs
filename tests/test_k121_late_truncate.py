@@ -272,7 +272,11 @@ def main():
         except OSError:
             pass
         c.stop_all()
-        print(f'kept {work}', flush=True)   # nothing is removed (no rm in scripts)
+        if res == 'B' and not os.environ.get('K121_KEEP'):
+            import shutil   # the test's own mkdtemp directory: a standing test must not fill the drive
+            shutil.rmtree(work)
+        else:
+            print(f'kept {work}', flush=True)
     return {'B': 0, 'R': 0, 'A': 77}.get(res, 1)   # A is NOTRUN (exit 77), never a pass
 
 

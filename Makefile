@@ -1155,6 +1155,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k167_setattr_estale.py
 	python3 tests/test_k510_setattr_resend.py
 	python3 tests/test_k510_truncate_attr.py
+	python3 tests/test_k121_late_truncate.py --judge-selftest
 	python3 tests/test_k134_mtime_rerun.py
 	python3 tests/test_k165_report_wait.py
 	python3 tests/test_host_batch_handoff.py
