@@ -732,8 +732,13 @@ Historical October 22 legend (retained):
 | K606 | write() of an aligned 1 MiB: by the review the payload is copied twice before parity and send, three times over cached data | client, work done for nothing; nothing measured for this row | OPEN | unstated | [K606](k/K606.md) |
 | K607 | read() of a sparse 256 KiB file asks metadata for the same two chunk mappings three times (by the review) | client, work done for nothing; nothing measured for this row | OPEN | unstated | [K607](k/K607.md) |
 | K608 | rename() in one directory makes several requests one after another and asks the server for the parent directory twice | client, work done for nothing; nothing measured for this row | OPEN | unstated | [K608](k/K608.md) |
+| K609 | create() waits for seconds while the metadata store's first level is at its cap and one merge runs | metadata database, waiting for room; measured on the store alone, at 134 million files and more | OPEN | unstated | [K609](k/K609.md) |
+| K610 | the find and statistics catalogue has a 16 GiB limit per generation by default, by the review about 30 million files; above it the refresh fails | metadata database, the .efs query catalogue; limit read in source, coverage figure by the review | OPEN | unstated | [K610](k/K610.md) |
+| K611 | after a start the metadata store reads every segment again to build its filters, and the queued segments stay pinned | metadata database, start-up cost growing with the store; read in source | OPEN | unstated | [K611](k/K611.md) |
+| K612 | readdir() on a server: after the range scan each name of a page is read again from the store, 512 reads for 256 names | metadata database, work per listing; read in source | OPEN | unstated | [K612](k/K612.md) |
+| K613 | one deep project tree may load one metadata group: a nested directory goes to its parent's group (to be measured) | metadata database, a measurement row; placement read in source, load not measured | OPEN | unstated | [K613](k/K613.md) |
 
-Current counts: 73 FIXED / 254 VERIFIED / 18 VERIFY / 20 CLOSED / 9 DECIDED / 234 OPEN (608 rows).
+Current counts: 73 FIXED / 254 VERIFIED / 18 VERIFY / 20 CLOSED / 9 DECIDED / 239 OPEN (613 rows).
 <!-- K-REGISTER:END -->
 
 
