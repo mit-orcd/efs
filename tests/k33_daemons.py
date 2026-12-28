@@ -465,10 +465,10 @@ class Cluster:
     def _transport_proof(self):
         """run_cmds.sh sets MEMBER_PROOF: the test deletes the work directory, so every member's and mount's own
         transport lines go to its output first (the proof an rdma batch repetition is judged by). A run that asks for
-        rdma prints them too, and outside such a batch fails on a line that is not rdma, or on none: a test that set TCP
-        itself, or lost the setting, cannot pass as an rdma run. (In a batch candidate_run judges the printed lines.)"""
-        asked, batch = os.environ.get('EFS_TRANSPORT') == 'rdma', os.environ.get('MEMBER_PROOF')
-        if not (asked or batch):
+        rdma prints them too, and fails on a line that is not rdma, or on none: a test that set TCP itself, or lost the
+        setting, cannot pass as an rdma run."""
+        asked = os.environ.get('EFS_TRANSPORT') == 'rdma'
+        if not (asked or os.environ.get('MEMBER_PROOF')):
             return
         for f in [self.dir / f'n{i}.log' for i in self.ports] + self.mount_logs:
             # a member this cluster declares that never made a log is named as one without a transport line
@@ -476,7 +476,7 @@ class Cluster:
             said = sorted(set(re.findall(r'(?:efsd|efs-fuse): transport .*', text)))
             lines = [f'MEMBER-TRANSPORT {f.name} {x}' for x in said] or [f'MEMBER-TRANSPORT-NONE {f.name}']
             print('\n'.join(lines), file=sys.stderr, flush=True)
-            if asked and not batch:
+            if asked:
                 self.unmount_failures += [f'rdma asked, not shown: {x}' for x in lines if ': transport rdma: rdma on ' not in x]
 
     def _report(self):

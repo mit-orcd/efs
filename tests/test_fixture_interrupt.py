@@ -46,7 +46,10 @@ import candidate_run as cr  # noqa: E402
 import k33_daemons as k  # noqa: E402
 
 assert [k.run_transport(e) for e in ({}, {'EFS_TRANSPORT': ''}, {'EFS_TRANSPORT': 'rdma'})] == ['tcp', 'tcp', 'rdma']
-for name in ('ao_readdir_live', 'dir_ops_busy', 'k22_leader_admission', 'k22_snapshot_import', 'w130_dir_fault'):
+for name in ('ao_readdir_live', 'dir_ops_busy', 'k22_leader_admission', 'k22_snapshot_import', 'w130_dir_fault',
+             'k114_false_cut', 'k120_flock_resend', 'k142_ordered_wait', 'k146_flock_release_retry',
+             'k146_unlock_refused_window', 'k21_flock_admission', 'k226_lock_release_mounted', 'k226_waiter_owed_mounted',
+             'k227_partial_unlock_mounted', 'k228_setlkw_open', 'k235_ofd_release_mounted'):
     text = (root / 'tests' / f'test_{name}.py').read_text()
     assert 'run_transport(' in text and not re.search(r'''(EFS_TRANSPORT['"\]]*|transport)\s*=\s*['"](tcp|rdma)''', text), name
 
@@ -129,7 +132,11 @@ assert 'transport tcp' in asked_rdma(rdma, tcp)  # asked rdma, given tcp
 assert 'transport auto' in asked_rdma(rdma, auto)
 assert 'MEMBER-TRANSPORT-NONE' in asked_rdma(rdma, '')
 os.environ['EFS_TRANSPORT'] = 'rdma'
-assert 'transport tcp' in proof(rdma, tcp)  # a batch: printed for its judge, not failed here
+try:
+    proof(rdma, tcp)  # a batch runner (MEMBER_PROOF) does not switch the failure off
+    raise SystemExit('a TCP member passed an rdma batch repetition')
+except AssertionError:
+    pass
 del os.environ['EFS_TRANSPORT']
 print('test transport: rdma asked and not given fails the test itself PASS')
 
