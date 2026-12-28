@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k21-', dir=os.environ.get('TMPDIR')
         sys.exit(3)
     gate = work / 'admit-busy'
     env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
-    env['EFS_TRANSPORT'] = 'tcp'
+    env['EFS_TRANSPORT'] = k.run_transport(env)
     k.EFSD = k.root / 'tests/faults/efsd'
     k.FUSE = k.root / 'tests/faults/flock-client'  # the client with the flock hooks; efs-fuse has none
     if not k.FUSE.exists():

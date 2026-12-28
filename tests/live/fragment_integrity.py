@@ -27,6 +27,7 @@ import time
 source = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(source/'tests/live'))
 import ticket_put
+from k33_daemons import transport_lines  # noqa: E402
 class Get(c.Structure):
     _fields_ = [('eid', c.c_uint32), ('ino', c.c_uint64), ('ci', c.c_uint32),
                 ('fi', c.c_uint32), ('gen', c.c_uint64)]
@@ -199,7 +200,11 @@ def main():
                     path.write_bytes(original);good()
                 finally:
                     cluster.close()
+                transport_lines([Path(work)/f'n{i+1}.log' for i in range(3)], False)  # before the logs go with the directory
     print('Fragment corruption: O_DIRECT, one/two roots PASS',flush=True)
 
 if __name__ == '__main__':
+    if os.environ.get('EFS_TRANSPORT') == 'rdma':
+        print('fragment_integrity: NOTRUN (rdma asked; its probes send their PUTs over its own TCP sockets)')
+        raise SystemExit(0)
     main()

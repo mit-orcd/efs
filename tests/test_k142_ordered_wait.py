@@ -30,7 +30,7 @@ def main():
         return 0
     work = Path(tempfile.mkdtemp(prefix='efs-k142-', dir=os.environ.get('TMPDIR')))
     env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
-    env['EFS_TRANSPORT'] = 'tcp'
+    env['EFS_TRANSPORT'] = k33_daemons.run_transport(env)
     pause = work / 'pause'; pause.write_text('x')
     env['EFS_FAULT_APPEND_QUEUE_PAUSE_FILE'] = str(pause)
     menv = dict(env, EFS_OPID_TRACE_VERBOSE='1')

@@ -14,9 +14,11 @@ run = subprocess.run(
 )
 print(run.stdout, end="")
 assert run.returncode == 1, run.returncode
-assert run.stdout.rstrip().endswith(
-    "AssertionError: controlled failure while the final close REPORT is held"
-)
+# store_root.py names each kept store after the traceback (atexit): the traceback's last line is the one before those.
+lines = run.stdout.rstrip().splitlines()
+while lines and lines[-1].startswith("kept store "):
+    lines.pop()
+assert lines and lines[-1] == "AssertionError: controlled failure while the final close REPORT is held", lines[-1:]
 assert any(
     line.startswith("retained fixture ")
     and line.endswith("live worker False members [] cleanup errors []")

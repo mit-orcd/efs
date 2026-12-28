@@ -19,6 +19,9 @@ import tempfile
 import threading
 import time
 
+if os.environ.get('EFS_TRANSPORT') == 'rdma':
+    print('raft_read_freshness: NOTRUN (rdma asked; it cuts the leader off with TCP relays)')
+    raise SystemExit(0)
 source = Path(__file__).resolve().parents[2]
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--transactions',action='store_true',help='test cross-parent namespace decisions across an old-leader partition')

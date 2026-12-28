@@ -4081,6 +4081,74 @@ static void mkop(struct efs_opid *op, uint8_t id, uint64_t seq)
     op->seq = seq;
 }
 
+/* K510 (lead, Dec 28): a shrink that applied, and the same operation id again while a publication is staged on the file.
+ * The apply keeps 1.0.1's order (pinned check first, BUSY); the handler answers the receipt before any entry. */
+static void pin_publication(struct efs_kv *kv, efs_ino_t ino, uint64_t gen)
+{
+    /* the pin key of efs_meta_pub_pinned's prefix, then the publication's txid (pub_stage.c pub_pin_prefix) */
+    uint8_t pk[24 + EFS_TXN_ID_LEN];
+    uint32_t shard = efs_kv_inode_shard(ino);
+    uint8_t val = 1;
+    memset(pk, 0, sizeof(pk));
+    pk[0] = (uint8_t)(shard >> 8);
+    pk[1] = (uint8_t)shard;
+    pk[2] = EFS_KV_KIND_PUB_STAGE;
+    efs_store_be64(pk + 3, ino);
+    efs_store_be64(pk + 11, gen);
+    pk[19] = EFS_PUB_STAGE_PIN_LANE;
+    pk[20] = pk[21] = pk[22] = pk[23] = 0xff;
+    memset(pk + 24, 0x33, EFS_TXN_ID_LEN);
+    CHECK(efs_kv_put(kv, pk, sizeof(pk), &val, 1) == EFS_OK, "pin fixture");
+}
+
+static void test_truncate_pinned_replay_busy(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct efs_meta_row r, before;
+    struct efs_meta_truncate_lazy t;
+    uint64_t e1 = 0, e2 = 0;
+    efs_ino_t ino = 0;
+    CHECK(efs_meta_apply_init(kv, T0) == EFS_OK &&
+          efs_meta_apply_create_file(kv, &g_at, 1, S_IFREG | 0644, "receipt-before-pin", &ino) == EFS_OK,
+          "receipt fixture");
+    CHECK(trunc_to(kv, ino, 4096) == EFS_OK, "extend to 4 KiB");
+    CHECK(efs_meta_apply_get_inode(kv, ino, &r) == EFS_OK, "row before shrink");
+    memset(&t, 0, sizeof(t));
+    t.ino = ino;
+    t.inode_gen = r.generation;
+    t.expect_epoch = r.content_epoch;
+    t.expect_base_size = r.base_size;
+    t.size = 0;
+    t.mtime_ns = (T0 + 60) * 1000000000ull;
+    t.kind = EFS_META_TRUNCATE_SHRINK;
+    t.q.id.client_uuid[15] = 0x7f;
+    t.q.id.session_epoch = 1;
+    t.q.id.seq = 900;
+    t.q.ack = 899;
+    CHECK(efs_meta_apply_truncate_lazy(kv, &t, &e1) == EFS_OK, "the shrink applies");
+    CHECK(efs_meta_apply_get_inode(kv, ino, &before) == EFS_OK, "row after the shrink");
+
+    /* a publication is staged on the file: the shrink's pin check now says BUSY for a new operation */
+    pin_publication(kv, ino, r.generation);
+    CHECK(efs_meta_pub_pinned(kv, ino, r.generation) == EFS_ERR_BUSY, "the staged publication pins the file");
+    /* 1.0.1 order at the apply: the pinned check runs before the receipt, so the replay is BUSY and writes nothing.
+     * The handler answers the receipt before any entry (host_truncate_lazy); the apply does not. */
+    CHECK(efs_meta_apply_truncate_lazy(kv, &t, &e2) == EFS_ERR_BUSY,
+          "the same operation id again is BUSY at the apply while the publication is pinned (1.0.1 order)");
+    CHECK(efs_meta_apply_get_inode(kv, ino, &r) == EFS_OK && r.content_epoch == before.content_epoch &&
+          r.base_size == before.base_size && r.generation == before.generation,
+          "a refused replay writes nothing: the row is the same");
+
+    /* a generation miss stays STALE ahead of the receipt; a new operation under the pin is still BUSY */
+    t.inode_gen = before.generation + 1;
+    CHECK(efs_meta_apply_truncate_lazy(kv, &t, &e2) == EFS_ERR_STALE, "a generation miss stays STALE");
+    t.inode_gen = before.generation;
+    t.q.id.seq = 901;
+    t.q.ack = 900;
+    CHECK(efs_meta_apply_truncate_lazy(kv, &t, &e2) == EFS_ERR_BUSY, "a new shrink under the pin is still BUSY");
+    efs_kv_mem_free(kv);
+}
+
 static void test_truncate_append_cursor(void)
 {
     struct efs_kv *kv=efs_kv_mem_create();
@@ -8647,6 +8715,100 @@ static void test_k204_req_guard(void)
     efs_kv_mem_free(f.kv);
 }
 
+/* K510: a guarded entry with a transaction whose identity has a receipt (an earlier copy applied without the transaction),
+ * and a publication is staged on the file, with no decision yet. The 1.0.1 order: the pinned check is BUSY before the
+ * receipt, so the entry decides ABORT and writes no rows. A receipt-first apply (878ffedcc0) answers OK and decides
+ * COMMIT: this is red with that change put back. */
+static void test_k510_guarded_receipt_pinned(void)
+{
+    struct gfix f;
+    struct efs_meta_pin_guard g0;
+    struct efs_meta_row before, after;
+    uint64_t e = 0;
+    int d = -1;
+    const uint64_t cs = EFS_MIN_CHUNK_SIZE;
+
+    gfix_make(&f, "k510rc", 1);
+    gfix_capture(&f, EFS_META_TRUNCATE_SHRINK, 64 * cs + 100, 1);
+    CHECK(f.plan.npins == 1 && f.g.has_txn, "one pin: the entry carries a transaction");
+    memset(&g0, 0, sizeof(g0));
+    g0.cmp = f.plan.cmp;
+    CHECK(efs_meta_apply_truncate_guarded(f.kv, &f.t, &g0, &e) == EFS_OK, "an earlier copy without the transaction applies");
+    CHECK(efs_meta_apply_get_inode(f.kv, f.ino, &before) == EFS_OK, "row after the applied copy");
+    pin_publication(f.kv, f.ino, f.t.inode_gen);
+    CHECK(efs_meta_pub_pinned(f.kv, f.ino, f.t.inode_gen) == EFS_ERR_BUSY, "the staged publication pins the file");
+    CHECK(efs_meta_apply_truncate_guarded(f.kv, &f.t, &f.g, &e) == EFS_ERR_BUSY,
+          "the transaction entry is BUSY at the apply (1.0.1 order: pinned before the receipt)");
+    CHECK(efs_txn_decision_get(f.kv, f.shard, &f.txid, &d) == EFS_OK && d == EFS_TXN_ABORT,
+          "its decision is ABORT (red with the receipt-first apply: COMMIT)");
+    CHECK(efs_meta_apply_get_inode(f.kv, f.ino, &after) == EFS_OK && !memcmp(&after, &before, sizeof(after)),
+          "no row is written by the refused entry");
+    efs_kv_mem_free(f.kv);
+}
+
+/* K510: the same operation identity applied again: one effect, the recorded answer to every later copy. Variants: a guard
+ * with or without a transaction, a staged publication pinning the file at the first copy or not. */
+static void unpin_publication(struct efs_kv *kv, efs_ino_t ino, uint64_t gen)
+{
+    uint8_t pk[24 + EFS_TXN_ID_LEN];
+    uint32_t shard = efs_kv_inode_shard(ino);
+    memset(pk, 0, sizeof(pk));
+    pk[0] = (uint8_t)(shard >> 8);
+    pk[1] = (uint8_t)shard;
+    pk[2] = EFS_KV_KIND_PUB_STAGE;
+    efs_store_be64(pk + 3, ino);
+    efs_store_be64(pk + 11, gen);
+    pk[19] = EFS_PUB_STAGE_PIN_LANE;
+    pk[20] = pk[21] = pk[22] = pk[23] = 0xff;
+    memset(pk + 24, 0x33, EFS_TXN_ID_LEN);
+    CHECK(efs_kv_del(kv, pk, sizeof(pk)) == EFS_OK, "unpin fixture");
+}
+
+static void test_k510_second_copy_once(void)
+{
+    const uint64_t cs = EFS_MIN_CHUNK_SIZE;
+    for (int txn = 0; txn < 2; txn++) {
+        for (int pinned = 0; pinned < 2; pinned++) {
+            struct gfix f;
+            struct efs_meta_pin_guard g0;
+            const struct efs_meta_pin_guard *g;
+            struct efs_meta_row row2, row3;
+            uint64_t e1 = 0, e2 = 0, e3 = 0;
+            int rc1, rc2, rc3;
+
+            gfix_make(&f, txn ? "k510dupt" : "k510dupn", 1);
+            gfix_capture(&f, EFS_META_TRUNCATE_SHRINK, 64 * cs + 100, 1);
+            memset(&g0, 0, sizeof(g0));
+            g0.cmp = f.plan.cmp;
+            g = txn ? &f.g : &g0;
+            if (pinned)
+                pin_publication(f.kv, f.ino, f.t.inode_gen);
+            /* the first copy: refused by the pin (BUSY) or applied */
+            rc1 = efs_meta_apply_truncate_guarded(f.kv, &f.t, g, &e1);
+            CHECK(pinned ? rc1 == EFS_ERR_BUSY : rc1 == EFS_OK,
+                  "first copy: BUSY while pinned, applied otherwise");
+            if (pinned) {
+                unpin_publication(f.kv, f.ino, f.t.inode_gen);
+                /* the first copy's transaction is decided ABORT (STALE to a repeat of it): the next attempt re-plans with a
+                 * fresh transaction id, as the handler's retry does */
+                if (txn)
+                    gfix_capture(&f, EFS_META_TRUNCATE_SHRINK, 64 * cs + 100, 2);
+            }
+            /* the second copy, same identity: applied once (or answered from the first copy's receipt) */
+            rc2 = efs_meta_apply_truncate_guarded(f.kv, &f.t, g, &e2);
+            CHECK(rc2 == EFS_OK, "second copy: OK once the pin is gone");
+            CHECK(efs_meta_apply_get_inode(f.kv, f.ino, &row2) == EFS_OK, "row after the second copy");
+            CHECK(e2 == 1, "second copy: one epoch step for the identity (the first copy wrote none)");
+            /* the third copy, same identity: the recorded answer, no second effect */
+            rc3 = efs_meta_apply_truncate_guarded(f.kv, &f.t, g, &e3);
+            CHECK(rc3 == EFS_OK && e3 == e2, "third copy: the recorded answer, the same epoch");
+            CHECK(efs_meta_apply_get_inode(f.kv, f.ino, &row3) == EFS_OK && !memcmp(&row2, &row3, sizeof(row2)),
+                  "third copy writes no row (one effect)");
+            efs_kv_mem_free(f.kv);
+        }
+    }
+}
+
 static void test_k121_guard(void)
 {
     struct gfix f;
@@ -12013,6 +12175,9 @@ int main(int argc, char **argv)
     RUN(test_lane_epoch_never_lags);
     RUN(test_append_reserve);
     RUN(test_truncate_append_cursor);
+    RUN(test_truncate_pinned_replay_busy);
+    RUN(test_k510_guarded_receipt_pinned);
+    RUN(test_k510_second_copy_once);
     RUN(test_link_nlink);
     RUN(test_rmdir_rename);
     RUN(test_export_salt);

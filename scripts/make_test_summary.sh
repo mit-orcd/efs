@@ -36,7 +36,9 @@
 # and the pool slots it occupies (W160): the pool runs the largest budgets
 # first and never oversubscribes its slots; a command past its budget is
 # listed `OVERBUDGET index seconds budget command` after the NOTRUN lines
-# and counted `OVERBUDGET n` on line 1 (the status does not change). EFS_BUILD_JOBS (default nproc) bounds the build; EFS_FUSE_PREFIX names
+# and counted `OVERBUDGET n` on line 1 (the status does not change). A passing
+# command over 3 times its budget and more than 60 s above it is instead a
+# failure line, `FAIL overtime SECONDS budget SECONDS`, and the list is red. EFS_BUILD_JOBS (default nproc) bounds the build; EFS_FUSE_PREFIX names
 # another libfuse prefix (default: the host's fixed directory, scripts/deploy-libfuse.sh). The
 # libfuse efs-fuse loads must be the version in scripts/deps/libfuse.version, or the run
 # fails; libfuse.log records it.
@@ -128,7 +130,9 @@ os.makedirs("tmp",exist_ok=True)
 # while its slots fit, skipping to the next that fits; a command without a
 # row takes 1 slot. A command that runs past
 # its budget is listed OVERBUDGET in summary.txt (the status is unchanged);
-# tests/test_make_test_recipe.py bounds the declared budgets.
+# tests/test_make_test_recipe.py bounds the declared budgets. A passing command
+# past both limits of overtime() fails instead; the list goes on.
+def overtime(sec,b): return b is not None and sec>3*b and sec>b+60
 BUDGETS={}
 store_commands=set()
 if os.path.exists("tests/budgets.tsv"):
@@ -223,7 +227,12 @@ def one(i,c,tmp=None):
         os.makedirs(tmp,exist_ok=True); env=dict(os.environ,TMPDIR=os.path.abspath(tmp))
     rc,out=run(c,env); head=c.split("\n")[0][:150]
     with lock:
-        times.append((i,time.time()-started,rc,head))
+        sec=time.time()-started; b=budget(c)[0]
+        times.append((i,sec,rc,head))
+        if rc==0 and overtime(sec,b):
+            log="tmp/fail-%d.log"%i
+            with open(log,"w") as f: f.write("$ %s\n# exit 0\n%s"%(c,out))
+            fails.append((i,0,head,"FAIL overtime %.1f budget %g"%(sec,b),log))
         if rc==77:    # the command says it could not run: neither a pass nor a failure
             last=(out.strip().splitlines() or ["exit 77"])[-1].strip()[:200]
             notrun.append((i,head,last))
@@ -277,7 +286,8 @@ else:
 for i in sorted(set(range(len(cmds)))-completed):
     fails.append((i,1,cmds[i].split("\n")[0][:150],"runner did not complete or capture this command; see the runner's stderr","<runner stderr>"))
 fails.sort(); notrun.sort()
-over=sorted((i,sec,budget(cmds[i])[0],head) for i,sec,rc,head in times if budget(cmds[i])[0] is not None and sec>budget(cmds[i])[0])
+over=sorted((i,sec,budget(cmds[i])[0],head) for i,sec,rc,head in times if budget(cmds[i])[0] is not None and sec>budget(cmds[i])[0]
+            and not (rc==0 and overtime(sec,budget(cmds[i])[0])))
 with open("timings.tsv","w") as f:
     f.write("index\tseconds\trc\tcommand\tbudget\n")
     for i,sec,rc,head in sorted(times,key=lambda t:-t[1]):

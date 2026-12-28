@@ -30,7 +30,7 @@ def main():
             print('NOTRUN: FUSE device or fusermount3 unavailable: not a pass'); return 3
         gate = work / 'un-fail'
         env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
-        env['EFS_TRANSPORT'] = 'tcp'
+        env['EFS_TRANSPORT'] = k.run_transport(env)
         k.EFSD = k.root / 'tests/faults/efsd'
         k.FUSE = k.root / 'tests/faults/flock-client'
         if not k.FUSE.exists():

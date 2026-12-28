@@ -333,7 +333,10 @@ that writes a moderate set, 1 for one that mostly waits on daemon timers
 or is CPU-bound. The pool starts the commands with the most slots first,
 then the largest budgets, and admits a command only while its slots are
 free, skipping to the next that fits. A command that runs past its budget
-is listed `OVERBUDGET` in `summary.txt` (the verdict does not change). `tests/test_make_test_recipe.py` requires a row for
+is listed `OVERBUDGET` in `summary.txt` (the verdict does not change). A passing
+command over 3 times its budget and more than 60 s above it is a failure line
+instead, `FAIL overtime SECONDS budget SECONDS`; the list goes on and ends red.
+`tests/test_make_test_recipe.py` requires a row for
 every `test-long` command, a reason for a budget above 300 s, and keeps
 the gate the budgets add up to (the pool's schedule plus the exclusive
 commands) under the gate bound (1,750 s since Oct 31, [budget re-measure](../status/2026-10/budget-remeasure-20261030.md)).

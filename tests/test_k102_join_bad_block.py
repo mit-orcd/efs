@@ -20,7 +20,8 @@ ROW = sys.argv[1:] == ['row']
 REBUILD = sys.argv[1:] == ['rebuild']
 LEADS = REBUILD or sys.argv[1:] == ['leads']   # member 3 applies the unreadable row of A while it leads B
 BOUND_S = 10.0
-env = {'EFS_FAULT_MEMTABLE_BYTES': str(1 << 20)}   # segments after a few thousand files
+# The halt's own step-down is an election line: without this it is dropped when another came 48 ms earlier.
+env = {'EFS_FAULT_MEMTABLE_BYTES': str(1 << 20), 'EFS_FAULT_RAFT_ELECT_LOG': '1'}   # segments after a few thousand files
 MAX_FILES = 20000
 
 

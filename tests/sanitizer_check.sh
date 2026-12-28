@@ -137,6 +137,7 @@ k546_hidden_store|tests/test_k546_hidden_store.py
 k546_segment_absent|tests/test_k546_segment_absent.py
 k546_undecided_waits|tests/test_k546_undecided_waits.py
 k545_halted_member|tests/test_k545_halted_member.py
+k545_attach_fail_reader|tests/test_k545_attach_fail_reader.py
 query_disk_io|tests/test_query_disk_io
 query_dirty_ascending|tests/test_query_disk_io dirty-ascending
 query_dirty_descending|tests/test_query_disk_io dirty-descending
@@ -156,6 +157,8 @@ find_res_interface|tests/test_find_res_interface
 # Task U1: the real PUT window (counts, bounded wait, many inodes, concurrent churn) through put_window.h.
 put_window_interface|tests/test_put_window_interface
 u1_owned_write|tests/test_u1_owned_write.py
+# K595: the send loop over real sockets.
+k595_send_poll|tests/test_k595_send_poll.py
 u1_refusal_error|tests/test_u1_refusal_error.py
 # Task V3: the real group view (publish, coherent reader race, predicates, wait bracket) through group_view.h.
 group_view_interface|tests/test_group_view
@@ -376,6 +379,7 @@ k546_hidden_store|tests/test_k546_hidden_store.py
 k546_segment_absent|tests/test_k546_segment_absent.py
 k546_undecided_waits|tests/test_k546_undecided_waits.py
 k545_halted_member|tests/test_k545_halted_member.py
+k545_attach_fail_reader|tests/test_k545_attach_fail_reader.py
 rdma_handler_alignment|tests/test_rdma_handler_alignment.py
 stage_evict_lru|tests/test_stage_evict_lru.py
 # Harnesses with an ASan switch (EFS_TEST_SANITIZE / EFS_SANITIZE / --sanitize).
@@ -431,6 +435,8 @@ find_res_interface|tests/test_find_res_interface
 # Task U1: the real PUT window (counts, bounded wait, many inodes, concurrent churn) through put_window.h.
 put_window_interface|tests/test_put_window_interface
 u1_owned_write|tests/test_u1_owned_write.py
+# K595: the send loop over real sockets.
+k595_send_poll|tests/test_k595_send_poll.py
 # K170: the real bufpool and write admission under drain-scratch exhaustion (16 writers).
 k170_drain_scratch|tests/test_k170_drain_scratch.py
 k170_open_flush|tests/test_k170_open_flush.py

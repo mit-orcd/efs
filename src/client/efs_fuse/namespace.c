@@ -889,10 +889,8 @@ int efs_fuse_truncate_ino(fuse_ino_t ino, off_t size,
     } else
         rc = rc == EFS_ERR_NOT_FOUND && !(fi && fi->fh) ? -ESTALE : efs_rc_to_errno(rc);
     int end = efs_metadata_end(&barrier);
-    if (!rc && end != EFS_OK)
-        rc = efs_rc_to_errno(end);
-    /* K510: a spent bound (the caller's or the request's) answers EIO; a BUSY from the pool's checkout deadline is not a refusal. */
-    if (rc == -EBUSY && efs_client_rpc_past_deadline())
-        rc = -EIO;
+    if (!rc && end != EFS_OK) /* K510: the cut is applied; its barrier's end failing later does not undo it */
+        fprintf(stderr, "fuse: truncate ino=%llu: applied, barrier end failed (rc=%d); the call stands\n",
+                (unsigned long long)ino, end);
     return rc;
 }

@@ -113,12 +113,65 @@ int main(void){
     leaf_mode = 1;
     run("D open O_TRUNC, bound spent, checkout BUSY (today's EBUSY)", 0, 0, 0, 30000, 30000, EIO);
     leaf_mode = 2; refuse_at = 1100;
-    run("E open O_TRUNC, real refusal BUSY at 1 s, stays EBUSY", 0, 0, 0, 1000, 2000, EBUSY);
+    run("E open O_TRUNC, refused outright (BUSY at 1 s), answers EIO", 0, 0, 0, 1000, 2000, EIO);
     leaf_mode = 0;
     printf("K510 open(O_TRUNC) units %s\n", fail ? "RED" : "PASS");
     return fail;
 }
 '''
+
+
+# ftruncate()/truncate() answer at the request; utimensat() alone keeps 1.0.1's answer (its EBUSY is K541's, 1.0.3).
+LL = (root / 'src/client/efs_fuse/ll_run.c').read_text()
+_a = LL.index('void ll_setattr_run(')
+SETATTR_CODE = r'''
+#include <errno.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+typedef void *fuse_req_t; typedef uint64_t fuse_ino_t, efs_ino_t;
+struct fuse_file_info { int flags; };
+struct efs_inode { uint64_t size; };
+enum { FUSE_SET_ATTR_MODE=1, FUSE_SET_ATTR_SIZE=8, FUSE_SET_ATTR_ATIME=16, FUSE_SET_ATTR_MTIME=32,
+       FUSE_SET_ATTR_ATIME_NOW=128, FUSE_SET_ATTR_MTIME_NOW=256, EFS_OK=0 };
+#define LL_REPLACED(req, ino) (void)0
+#define LL_REQUEST(q) int q = 0; (void)q
+static fuse_req_t t_req; static uint64_t ll_t0; static int replied;
+static uint64_t stats_now_ms(void) { return 0; }
+static int efs_client_stat_ino(efs_ino_t i, struct efs_inode *r) { (void)i; r->size = 0; return EFS_OK; }
+static int efs_fuse_setattr_ino(fuse_ino_t i, struct stat *a, int s, struct fuse_file_info *f, struct stat *o)
+{ (void)i; (void)a; (void)s; (void)f; (void)o; return -EBUSY; }
+static void fuse_reply_err(fuse_req_t r, int e) { (void)r; replied = e; }
+static void fuse_reply_attr(fuse_req_t r, struct stat *s, double t) { (void)r; (void)s; (void)t; }
+static void ll_inval_inode(fuse_ino_t i, off_t a, off_t b) { (void)i; (void)a; (void)b; }
+''' + LL[_a:LL.index('\n}', _a) + 2] + r'''
+int main(void) {
+    struct stat attr; memset(&attr, 0, sizeof(attr));
+    int fail = 0;
+    struct { const char *name; int set, want; } c[] = {
+        { "ftruncate()", FUSE_SET_ATTR_SIZE, EIO },
+        { "truncate with mtime", FUSE_SET_ATTR_SIZE | FUSE_SET_ATTR_MTIME, EIO },
+        { "utimensat() alone, as 1.0.1", FUSE_SET_ATTR_ATIME_NOW | FUSE_SET_ATTR_MTIME, EBUSY } };
+    for (int i = 0; i < 3; i++) {
+        replied = 0;
+        ll_setattr_run((fuse_req_t)1, 42, &attr, c[i].set, NULL);
+        printf("setattr %s: reply %d (want %d): %s\n", c[i].name, replied, c[i].want, replied == c[i].want ? "PASS" : "RED");
+        fail |= replied != c[i].want;
+    }
+    return fail;
+}
+'''
+
+
+def setattr_replies():
+    with tempfile.TemporaryDirectory(prefix='efs-k510-setattr-') as d:
+        p = Path(d) / 'test.c'
+        p.write_text(SETATTR_CODE)
+        exe = p.with_suffix('')
+        subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wno-unused-function', str(p), '-o', str(exe)], check=True)
+        return subprocess.run([str(exe)], timeout=20).returncode
 
 
 def build_and_run():
@@ -133,4 +186,4 @@ def build_and_run():
 
 
 if __name__ == '__main__':
-    sys.exit(build_and_run())
+    sys.exit(build_and_run() | setattr_replies())

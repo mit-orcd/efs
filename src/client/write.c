@@ -5526,29 +5526,43 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *ticket,
 #endif
     }
 
-    /* Send on every live conn before waiting (overlap RTTs). */
-    for (int i = 0; i < EFS_NUM_FRAGMENTS; i++) {
-        if (!conns[i])
-            continue;
-        if ((int64_t)report_clock_ms() >= deadline_ms) {
-            /* No request sent on this connection: safely return it to pool. */
-            efs_client_conn_release(nodes[i], conns[i]);
-            if (failed_out) failed_out[i] = 2;
-            conns[i] = NULL;
-            continue;
+    /* Send on every live conn before waiting (overlap RTTs).
+     * Never enter a blocking writev: a slow peer fills the TCP window and SO_SNDTIMEO stalls the whole chunk. So wait
+     * for POLLOUT; a miss is backpressure (failed=2), not a dead peer. 8ms was too short under 8-job 1M.
+     * K595: one poll over every member not yet sent to, so a full socket delays no other send. The bound is fixed at the
+     * first look: 100 ms for each member not writable then, so a PUT under pressure ends no sooner than with one poll per
+     * member. RDMA sends post to the SQ without touching socket buffers, so the check is TCP-only. */
+    int64_t send_until = 0;
+    for (;;) {
+        struct pollfd pfds[EFS_NUM_FRAGMENTS];
+        for (int i = 0; i < EFS_NUM_FRAGMENTS; i++) {
+            pfds[i] = (struct pollfd){ .fd = conns[i] && !pending[i] && !conns[i]->rc ? conns[i]->fd : -1,
+                                       .events = POLLOUT };
         }
-        /* Never enter a blocking writev: a slow peer fills the TCP window
-         * and SO_SNDTIMEO stalls the whole chunk. Wait for POLLOUT; a miss
-         * is backpressure (failed=2), not a dead peer. 8ms was too short
-         * under 8-job 1M (many 64 KiB fragments in flight) and inverted
-         * that case vs 1-job / 128k. RDMA sends post to the SQ without
-         * touching socket buffers, so the check is TCP-only. */
-        if (!conns[i]->rc) {
-            struct pollfd p = { .fd = conns[i]->fd, .events = POLLOUT };
-            int64_t left = deadline_ms - (int64_t)report_clock_ms();
-            int wait_ms = left > 100 ? 100 : left > 0 ? (int)left : 0;
-            int pr = poll(&p, 1, wait_ms);
-            if (pr < 0 || (p.revents & (POLLERR | POLLHUP | POLLNVAL))) {
+        int64_t now = (int64_t)report_clock_ms();
+        /* an RDMA frame does not wait for a TCP socket: it goes in the first pass; with no TCP member, no poll */
+        int tcp = 0, rdma = 0;
+        for (int i = 0; i < EFS_NUM_FRAGMENTS; i++) {
+            tcp |= pfds[i].fd >= 0;
+            rdma |= conns[i] && !pending[i] && conns[i]->rc;
+        }
+        int pr = !tcp ? 0 : poll(pfds, EFS_NUM_FRAGMENTS, rdma || send_until <= now ? 0 : (int)(send_until - now));
+        now = (int64_t)report_clock_ms(); /* a failed poll (EINTR) shows nothing writable: look again */
+        if (!send_until) { /* the first look did not wait (send_until <= now) */
+            int waiting = 0;
+            for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
+                waiting += pfds[i].fd >= 0 && !(pr > 0 && (pfds[i].revents & (POLLOUT | POLLERR | POLLHUP | POLLNVAL)));
+            send_until = now + 100 * waiting < deadline_ms ? now + 100 * waiting : deadline_ms;
+        }
+        int left = 0;
+        for (int i = 0; i < EFS_NUM_FRAGMENTS; i++) {
+            if (!conns[i] || pending[i])
+                continue;
+            short ev = pr > 0 ? pfds[i].revents : 0;
+            /* A send before this one may have blocked past the deadline. send_until stays on the pass's clock, so a slow
+             * send gives no member up without another look. */
+            int64_t at = (int64_t)report_clock_ms();
+            if (at < deadline_ms && (ev & (POLLERR | POLLHUP | POLLNVAL))) {
                 efs_client_conn_drop(nodes[i], conns[i]);
                 efs_client_node_note_fail(nodes[i]);
                 if (failed_out)
@@ -5556,25 +5570,31 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *ticket,
                 conns[i] = NULL;
                 continue;
             }
-            if (pr == 0 || !(p.revents & POLLOUT)) {
+            if (at < deadline_ms && (conns[i]->rc || (ev & POLLOUT))) {
+                if (efs_conn_send_msg_held(conns[i], EFS_MSG_PUT_CHUNK, hdrs[i], (uint32_t)sizeof(hdrs[i]),
+                                           fragments[i], frag_len) != 0) {
+                    efs_client_conn_drop(nodes[i], conns[i]);
+                    efs_client_node_note_fail(nodes[i]);
+                    if (failed_out)
+                        failed_out[i] = 1;
+                    conns[i] = NULL;
+                    continue;
+                }
+                pending[i] = 1;
+                continue;
+            }
+            if (now >= send_until || at >= deadline_ms) {
+                /* No request sent on this connection: safely return it to pool. */
                 efs_client_conn_release(nodes[i], conns[i]);
                 if (failed_out)
                     failed_out[i] = 2;
                 conns[i] = NULL;
                 continue;
             }
+            left++;
         }
-        if (efs_conn_send_msg_parts(conns[i], EFS_MSG_PUT_CHUNK,
-                                    hdrs[i], (uint32_t)sizeof(hdrs[i]),
-                                    fragments[i], frag_len) != 0) {
-            efs_client_conn_drop(nodes[i], conns[i]);
-            efs_client_node_note_fail(nodes[i]);
-            if (failed_out)
-                failed_out[i] = 1;
-            conns[i] = NULL;
-            continue;
-        }
-        pending[i] = 1;
+        if (!left)
+            break;
     }
 
     /* Poll for replies; return as soon as we have ≥2 acks so one dead peer
@@ -12000,7 +12020,6 @@ int efs_client_append_stage_alloc(efs_ino_t ino, size_t size, struct efs_append_
         p->node[i] = efs_buf_metadata_alloc(sizeof(*p->node[i]));
         p->own[i] = dcache_own_new(cs);
         if (!p->body[i] || !p->node[i] || !p->own[i]) goto nomem;
-        memset(p->body[i], 0, cs);
         memset(p->node[i], 0, sizeof(*p->node[i]));
     }
     /* Allocate an empty unit slot before any reservation, without changing
@@ -12150,6 +12169,11 @@ void efs_client_append_stage_commit(struct efs_append_stage *p, uint64_t offset,
         }
         if (efs_writer_state_owned(e->writer) || (e->data && e->len != p->cs)) abort();
         if (!e->data) {
+            /* K603: the pool's body holds old bytes. Most appends find a body here and never touch the staged one;
+             * one that is used is made whole (zeros and the append's bytes) before the cache can see it. */
+            memset(p->body[i], 0, off);
+            memcpy(p->body[i] + off, src, n);
+            memset(p->body[i] + off + n, 0, p->cs - off - n);
             if (dcache_take(e, p->ino, ci, p->body[i], p->cs) != EFS_OK) abort();
             p->body[i] = NULL;
             /* Never claim zeros outside our range are a published base. */
@@ -12162,8 +12186,8 @@ void efs_client_append_stage_commit(struct efs_append_stage *p, uint64_t offset,
             }
             dcache_own_give(e, &p->own[i]);
             dcache_add_range(e, off, n);
+            memcpy(e->data + off, src, n);
         }
-        memcpy(e->data + off, src, n);
         pthread_mutex_unlock(mu);
         efs_rdcache_invalidate(p->ino, ci);
         dcache_account_extra(p->ino, ci);
