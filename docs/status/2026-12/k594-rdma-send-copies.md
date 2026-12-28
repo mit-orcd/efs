@@ -92,7 +92,7 @@ The exits above are those of this base (`drop_one` and the early end are K536/K5
 
 **The test's name.** `scripts/make_test_summary.sh` runs alone (exclusive phase) any command whose text matches its `EXCLUSIVE` list, `rdma` among them, because such a test uses the card; `test-slow` may hold none (`tests/test_make_test_recipe.py` asserts it). This unit uses a fake card and no RDMA device, so it needs no exclusive slot and is not named for one. A test that opens a device keeps `rdma` in its name.
 
-**Held sends in the mounted cells** are counted without a product counter: `efs-fuse` runs is to run under `gdb` (intended; not tried, `gdb` on the hosts not checked) with a breakpoint at the post in `efs_rdma_send_held` and a large ignore count; its hit count must be above 0, or the cell is NOTRUN.
+**Held sends in the mounted cells** are counted by the fault build (`EFS_FAULTS=1`; compiled out of the product): at unmount `efs-fuse` prints `RDMA fragment sends without copy=N copied=M`. A cell passes only with N above 0 for what it wrote; the same cell without the change must show 0. Without ASan or TSan on a host the unit prints `NOTRUN:` for the missing one.
 
 ## Edits next to K595 and K598
 `write.c:5575` is the send call only (K595 owns the TCP wait above it). `handler.c:643-708` is the GET reply only (K598 owns the PUT receive path and `rdma_message.c`, `store.c`).

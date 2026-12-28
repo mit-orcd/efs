@@ -265,11 +265,19 @@ int main(int argc, char **argv)
 }
 '''
 
-failed = []
+failed, missing = [], []
 with tempfile.TemporaryDirectory(prefix='efs-k594-') as d:
     p = Path(d) / 't.c'
     p.write_text(code)
+    probe = Path(d) / 'probe.c'
+    probe.write_text('int main(void){return 0;}\n')
     for san in ('address,undefined', 'thread'):
+        r = subprocess.run(['cc', '-fsanitize=' + san, str(probe), '-o', str(probe) + 'x'], capture_output=True, text=True)
+        if r.returncode == 0:
+            r = subprocess.run([str(probe) + 'x'], capture_output=True, text=True, timeout=30)
+        if r.returncode:
+            missing.append('-fsanitize=%s does not work here (%s)' % (san, (r.stderr.strip().splitlines() or ['rc %d' % r.returncode])[-1]))
+            continue
         exe = str(p.with_suffix('')) + '-' + san[0]
         subprocess.run(['cc', '-std=gnu11', '-g', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
                         '-fsanitize=' + san, '-I' + str(root / 'include'), str(p), str(root / 'src/wire/wire.c'),
@@ -282,5 +290,8 @@ with tempfile.TemporaryDirectory(prefix='efs-k594-') as d:
                    if subprocess.run([exe, m], timeout=20).returncode]
 if failed:
     sys.exit('K594 FAIL: ' + ', '.join(failed))
+if missing:
+    print('NOTRUN: ' + '; '.join(missing))
+    sys.exit(0)
 print('K594: a PUT fragment and a GET reply leave without a send-side copy; the source is reused only after the send '
       'ended (ASan, TSan) PASS')

@@ -1712,6 +1712,15 @@ int efs_rdma_send_frame(struct efs_rdma_conn *rc, uint8_t type,
 fail:
     rc->broken=1;send_fail_dump(rc,type,"segmented send failed");return EFS_ERR_NET;
 }
+#if EFS_FAULTS
+/* For the mounted cell: held-path sends that left without a copy, and that were copied; printed at unmount. */
+static uint64_t g_fault_held, g_fault_copied;
+void efs_rdma_fault_sends(uint64_t *held, uint64_t *copied)
+{
+    *held = __atomic_load_n(&g_fault_held, __ATOMIC_RELAXED);
+    *copied = __atomic_load_n(&g_fault_copied, __ATOMIC_RELAXED);
+}
+#endif
 /* efs_rdma_send_frame without copying p2 where that is possible: one segment, past the inline limit, p2 in a
  * registered region. The card then reads p2 until the send's completion, so the caller keeps p2 unchanged until a
  * reply is taken from this connection (conn_rdma_frame waits for the completion) or the connection is destroyed. */
@@ -1723,7 +1732,12 @@ int efs_rdma_send_held(struct efs_rdma_conn *rc, uint8_t type,
     if (!rc->broken && rc->zc_ok && p2 && (p1 || !l1) && rc->tx_id!=UINT64_MAX && wire<=rc->max_frame &&
         wire>rc->max_inline && total<=rc->messages.logical_cap)
         mr=zc_mr(rc->dev,p2,l2);
-    if (!mr) return efs_rdma_send_frame(rc,type,p1,l1,p2,l2);
+    if (!mr) {
+#if EFS_FAULTS
+        __atomic_add_fetch(&g_fault_copied, 1, __ATOMIC_RELAXED);
+#endif
+        return efs_rdma_send_frame(rc,type,p1,l1,p2,l2);
+    }
     int ms=efs_net_remaining_ms(EFS_RDMA_SEND_WAIT_US/1000);
     if (!ms) return EFS_ERR_NET; /* as send_frame: nothing posted, the QP stays healthy */
     int idx=send_slot_wait(rc,now_us()+(int64_t)ms*1000);
@@ -1736,6 +1750,9 @@ int efs_rdma_send_held(struct efs_rdma_conn *rc, uint8_t type,
     if (efs_rmsg_credit_take(&rc->credits)!=1 ||
         post_send(rc,SEND_WRID_POOL|idx,b,EFS_RMSG_ENVELOPE+5+l1,0,&src)) goto fail;
     rc->held_wr=rc->n_posted;
+#if EFS_FAULTS
+    __atomic_add_fetch(&g_fault_held, 1, __ATOMIC_RELAXED);
+#endif
     rc->send_busy[idx]=1;rc->send_posted_us[idx]=now_us();
     OWNER_ADD(rc->data_frames, 1);OWNER_ADD(rc->data_bytes, wire);
     rc->app_tx++;rc->logical_tx+=total;return EFS_OK;
