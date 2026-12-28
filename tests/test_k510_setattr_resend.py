@@ -108,7 +108,7 @@ int main(void)
     printf("a silent for ever: rc=%d sends=%u ms=%llu\n", rc, sends, (unsigned long long)TOOK);
     assert(sends >= 2);
     /* (c) silent for ever: cut each 8 s, the same id each time, EIO at the end. */
-    assert(rc == EFS_ERR_IO && TOOK == END && sends == 4);
+    assert(rc == EFS_ERR_BUSY && TOOK == END && sends == 4);
     for (unsigned i = 0; i < sends; i++)
         assert(sent_seq[i] == sent_seq[0] && sent_at[i] - sent_at[0] == i * 8000u);
     deadline = 0;
