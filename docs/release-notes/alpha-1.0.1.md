@@ -312,7 +312,7 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
   `EBUSY` or `EIO` after 8 s: five `open()` calls in the final test run, two in 20 earlier runs. The call failed, but the file can be empty all the same
   (POSIX says that a failed `open()` changes nothing): in a test where the server's answer came late it was emptied in 30 of 30
   runs, after the five errors of the final run in none. It is whole or empty, never mixed; data written after the error was kept in 30 of
-  30 runs. *Do:* do not rely on the old content after this error; repeat the call (not tested). A repair is prepared.
+  30 runs. *Do:* do not rely on the old content after this error; repeat the call (not tested). A repair is in preparation.
   The same holds for any `truncate()` or `open()` with `O_TRUNC` that ends with `EBUSY` or `EIO` after 8 s, whatever held the server up.
 - **`fsync()` `EIO` at once while a server is being stopped** ([K589](../status/2026-12/found-with-101-20261228.md#k589), seen once in about 50 runs
   of that test; 1.0 has the same code). *When:* a server is stopped for a restart while another one is at its connection limit. *You
