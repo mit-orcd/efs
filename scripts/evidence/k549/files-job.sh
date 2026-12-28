@@ -21,6 +21,7 @@ one() { name=$1 tr=$2 limit=$3; shift 3
     ${dev:+EFS_RDMA_DEV=$dev} PYTHONUNBUFFERED=1 timeout -s INT -k 60 $limit "$@" > $R/$name-$tr.log 2>&1
   echo "$name-$tr rc=$?"; }
 for tr in tcp rdma; do
+  if [ "${ONLY:-}" = two ]; then one two $tr 3000 python3 $R/new/scripts/evidence/k549/upgrade.py $R/old long two & port=$((port+100)); continue; fi
   one files $tr 1800 python3 $R/new/scripts/evidence/k549/files.py $R/old & port=$((port+100))
   one clean $tr 1800 python3 $R/new/scripts/evidence/k549/files.py $R/old clean & port=$((port+100))
   for arm in upgrade two; do one $arm $tr 3000 python3 $R/new/scripts/evidence/k549/upgrade.py $R/old long $arm & port=$((port+100)); done

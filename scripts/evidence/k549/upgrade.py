@@ -199,6 +199,7 @@ try:
         for i in (1, 2, 3):
             print(f'member {i} raft-status:', halted(i) or status(i)[-400:], flush=True)
             print(f'member {i} log:', [x[:220] for x in said(i)[:1] + said(i, 'INCOMPATIBLE')[:1]], flush=True)
+        print('member 1 before the mount:', [x.strip()[:200] for x in status(1).splitlines() if x.startswith('group')], flush=True)
         try:
             m = k.Mount(c, 1, 'm2')
         except AssertionError as e:
@@ -215,10 +216,12 @@ try:
                 p.wait(60)
         down()
         use('1.0.1')
-        up()
+        for i in (1, 2, 3):     # 1.0.2 has served these stores: a start may end at once, which is what is observed
+            c.start(i, init=False, quota='4G')
+            c.expect_exit(i)
         time.sleep(30)
         for i in (1, 2, 3):
-            print(f'1.0.1 member {i}: alive={c.alive(i)} line={len(said(i))} status={status(i)[-300:]!r}', flush=True)
+            print(f'1.0.1 member {i}: alive={c.procs[i].poll() is None} exit={c.procs[i].poll()} line={len(said(i))}', flush=True)
         print('DONE two (observed, no verdict)', flush=True)
     ok = True
 finally:
