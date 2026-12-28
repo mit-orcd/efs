@@ -85,8 +85,9 @@ def main():
                 os.close(fd)
                 print(f'OUTAGE {when}: had {had}, errno {errno.errorcode.get(failed_with)} after {during} names and '
                       f'{dt:.1f} s; same handle then ends at {len(seen)}', flush=True)
-                # Without the repair the first readdir() held every name, so a later one needs no member.
-                want_errno = None if a.base and when.startswith('after') else errno.EBUSY
+                # The first readdir() ends EIO at 30 s on either build. A later one needs no member without the
+                # repair (the first held every name); with it, it asks for a page and ends EBUSY.
+                want_errno = errno.EIO if when.startswith('before') else None if a.base else errno.EBUSY
                 check(f'members stopped {when}', failed_with == want_errno and sorted(seen) == sorted(want))
         else:
             def sources(d):
