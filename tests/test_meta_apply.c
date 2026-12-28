@@ -8979,6 +8979,8 @@ static void k121_late_copy_build(struct k121_late *l)
     l->f.t.barrier_seq = 500;
 }
 
+static int k121_inv(struct k121_late *l); /* declared early: every order cell ends with it */
+
 static void test_k121_late_copy_then_record(void)
 {
     struct k121_late l;
@@ -8995,6 +8997,7 @@ static void test_k121_late_copy_then_record(void)
     printf("K121 late copy then record: record rc=%d, size %llu, record ends at %llu\n", rc,
            (unsigned long long)a.size, (unsigned long long)l.end);
     CHECK(rc != EFS_OK || a.size >= l.end, "a record the server accepts is visible (else fsync() 0, bytes missing)");
+    CHECK(k121_inv(&l), "no lane fence above the row");
     efs_kv_mem_free(l.f.kv);
 }
 
@@ -9019,6 +9022,7 @@ static void test_k121_late_record_then_copy(void)
           "the handler refuses the caller's old tuple");
     k121_look(l.f.kv, &l.f.cc, l.f.ino, &a);
     CHECK(a.size >= l.end, "the record's bytes are visible");
+    CHECK(k121_inv(&l), "no lane fence above the row");
     efs_kv_mem_free(l.f.kv);
 }
 
@@ -9047,6 +9051,7 @@ static void test_k121_late_copy_after_end(void)
     CHECK(k121_late_record(&l, l.old_epoch) == EFS_OK, "the record is accepted");
     k121_look(l.f.kv, &l.f.cc, l.f.ino, &a);
     CHECK(a.size >= l.end, "the record's bytes are visible");
+    CHECK(k121_inv(&l), "no lane fence above the row");
     efs_kv_mem_free(l.f.kv);
 }
 
@@ -9064,6 +9069,7 @@ static void test_k121_late_record_under_pins(void)
     CHECK(rc != EFS_OK, "a pinned lane takes no record");
     CHECK(efs_meta_apply_truncate_guarded(l.f.kv, &l.f.t, &l.f.g, &e) == EFS_OK, "the entry applies");
     gfix_resolve(&l.f, EFS_TXN_COMMIT);
+    CHECK(k121_inv(&l), "no lane fence above the row");
     efs_kv_mem_free(l.f.kv);
 }
 
@@ -9130,6 +9136,7 @@ static void test_k121_order_old_before_pin(void)
     k121_shrink(&l, 1);
     k121_look(l.f.kv, &l.f.cc, l.f.ino, &a);
     CHECK(a.size == 64 * (uint64_t)EFS_MIN_CHUNK_SIZE + 100, "the shrink cuts it");
+    CHECK(k121_inv(&l), "no lane fence above the row");
     efs_kv_mem_free(l.f.kv);
 }
 
@@ -9146,6 +9153,7 @@ static void test_k121_order_relabelled(void)
     CHECK(k121_late_record(&l, l.old_epoch + 1) == EFS_OK, "after RESOLVE it applies");
     k121_look(l.f.kv, &l.f.cc, l.f.ino, &a);
     CHECK(a.size >= l.end, "and is visible");
+    CHECK(k121_inv(&l), "no lane fence above the row");
     efs_kv_mem_free(l.f.kv);
 }
 
@@ -9157,6 +9165,7 @@ static void test_k121_order_old_after_resolve(void)
     k121_order_setup(&l, "k121o3");
     k121_shrink(&l, 1);
     CHECK(k121_late_record(&l, l.old_epoch) == EFS_ERR_STALE, "old epoch after the shrink's RESOLVE is refused");
+    CHECK(k121_inv(&l), "no lane fence above the row");
     efs_kv_mem_free(l.f.kv);
 }
 
@@ -9169,6 +9178,7 @@ static void test_k121_order_two_shrinks(void)
     k121_shrink(&l, 1);
     k121_shrink(&l, 1);
     CHECK(k121_late_record(&l, l.old_epoch + 1) == EFS_ERR_STALE, "first epoch after the second RESOLVE is refused");
+    CHECK(k121_inv(&l), "no lane fence above the row");
     efs_kv_mem_free(l.f.kv);
 }
 
@@ -9193,6 +9203,7 @@ static void test_k121_order_absent_row(void)
     CHECK(efs_meta_apply_bootstrap_lane(l.f.kv, l.f.ino, r.generation, (uint8_t)lane, l.old_epoch) == EFS_OK,
           "the bootstrap applies late");
     CHECK(k121_late_record(&l, l.old_epoch) == EFS_ERR_STALE, "an old record on the late-bootstrapped lane is refused");
+    CHECK(k121_inv(&l), "no lane fence above the row");
     efs_kv_mem_free(l.f.kv);
 }
 
@@ -9229,6 +9240,7 @@ static void test_k121_order_unconditional_span(void)
     CHECK(efs_meta_apply_publish(l.f.kv, &p) == EFS_ERR_STALE, "at its own epoch the image is refused");
     p.content_epoch = l.old_epoch + 1;
     CHECK(efs_meta_apply_publish(l.f.kv, &p) == EFS_OK, "labelled later it replaces the span");
+    CHECK(k121_inv(&l), "no lane fence above the row");
     efs_kv_mem_free(l.f.kv);
 }
 
