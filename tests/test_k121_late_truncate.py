@@ -199,11 +199,20 @@ def main():
             # index (seen on nuc, wave 88: [71, 72, 72] with the handler's refusal line present), so a moved
             # index alone is not a proposal of the held copy: D needs the index moved AND no handler refusal.
             proposed = len(set(commits)) != 1 and not refused
-            res = ('B' if not proposed else 'D') if got == want else 'A'
+            res = ('B' if not proposed else 'E') if got == want else 'D'
         else:
-            res = 'B' if got == want and (refused or MODE == 'unflushed') else 'A'
-            if res == 'A' and got == want:
-                res = 'D'   # data intact: only the apply-side check refused; the handler-side refusal is missing
+            # Outcomes: B the state check refused the late copy; A safe, the check was not reached (the copy was
+            # dropped as abandoned, nothing proposed: NOTRUN for the mode, never a pass); D bytes cut; E intact but an
+            # entry was proposed and no handler refusal was logged.
+            abandoned = 'truncate abandoned, its caller is gone' in c.last_run(HOLD_NODE)
+            if got != want:
+                res = 'D'
+            elif refused:
+                res = 'B'
+            elif abandoned:
+                res = 'A'
+            else:
+                res = 'E'
         if MODE == 'unflushed':
             # a truncate that ran first and then the write is a valid order; so is an fsync error; a silent mix is not
             after = b'A' * 50000 + b'\0' * 150000 + b'Z' * 60000
@@ -212,9 +221,9 @@ def main():
             elif got == after:
                 res = 'C'   # the late copy ran: it cut the old bytes; the caller's unflushed write came after it
             else:
-                res = 'A'
+                res = 'D'
         print(f'step 6: after the late copy: size {sz} (was {len(want)}), bytes equal: {got == want}', flush=True)
-        print(f'K121 late truncate: RESULT {res} ' + {'B': '(late copy refused, or the fsync failed)', 'D': '(data intact, but an entry was proposed for the held copy (handler-side refusal missing; refused at apply)', 'C': '(late copy APPLIED after its error: it cut bytes 50000-200000; the unflushed write survived)'}.get(res, '(REPRODUCED: acknowledged data lost)'), flush=True)
+        print(f'K121 late truncate: RESULT {res} ' + {'B': '(late copy refused by the state check)', 'A': '(safe: the late copy was dropped as abandoned, the state check was not reached: NOTRUN for this mode)', 'D': '(bytes CUT: acknowledged data lost)', 'E': '(data intact, but an entry was proposed for the held copy and no handler refusal was logged)', 'C': '(late copy APPLIED after its error: it cut bytes 50000-200000; the unflushed write survived)'}.get(res, '(unclassified)'), flush=True)
     finally:
         for p in c.procs.values():
             if p.poll() is None:
@@ -229,7 +238,7 @@ def main():
             subprocess.run(['rm', '-rf', str(work)])
         else:
             print(f'kept {work}', flush=True)
-    return 0 if res == 'B' else 1   # C and A both fail
+    return {'B': 0, 'A': 77}.get(res, 1)   # A is NOTRUN (exit 77), never a pass
 
 
 if __name__ == '__main__':
