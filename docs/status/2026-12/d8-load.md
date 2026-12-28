@@ -1,5 +1,7 @@
 # D8 IOR load at three, six and nine members
 
+Measured December 23, 2026 on `89c55a73d17ebae23c13c6f7a76d553185191f9f`.
+
 The campaign stopped during the three-member repeat when the first arm’s archived timestamps showed a synchronization failure. The four write launch times spanned 22.960 s and the four read launch times spanned 21.728 s. The write launcher windows overlapped for 58.305 s. The first reader had already exited 7.279 s before the last reader started. A four-mount simultaneous read result and a scaling comparison are NOTRUN.
 
 ## Configuration

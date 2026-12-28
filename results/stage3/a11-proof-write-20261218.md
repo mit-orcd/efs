@@ -1,5 +1,7 @@
 # A11-PROOF-WRITE · K365 on real members
 
+Measured December 18, 2026 on `7255fc82bc37651d458c1828ab8c6a61180e27d8`.
+
 The live comparison uses plain devel, the exact historical K365 early
 writeback patch, Gate16 and a largest-piece scheduling variant. The
 two size rules were isolated measurement builds. No merge, push,
