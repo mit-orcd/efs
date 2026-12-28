@@ -1,0 +1,48 @@
+# 1.0.1 user pages: corrections and a run of the changed commands (Dec 28)
+
+**Purpose:** fix statements in pages users follow that the released build does not bear out, and run every changed command
+block once. **Verdict: PASS** for the blocks as committed at `1a05dc50cb95`, one run each, after two faults that the first run
+showed. Not a release gate.
+
+**Build:** `v1.0.1-alpha` (`156e831bb7bd`), `make efsd efs-fuse efs-mgmt efs-bench` with the private libfuse 3.18.3
+(`io_uring=no`). **Host:** fcstor003 (shared with other sessions' tests), three servers and two mounts on it, TCP loopback,
+stores under `/data1/01`, plain build, default quotas.
+
+**Reproduce:** [scripts/evidence/docs101/run_pages.py](../../../scripts/evidence/docs101/run_pages.py) builds the run script
+from the pages at a commit; its header gives the steps and every change from the page text (ports, mount directory,
+placeholders). Nothing is removed afterwards.
+
+## First run (`c9cb951ae612`)
+
+| Command | Result |
+|---|---|
+| quickstart steps 1-3 | as written on the page |
+| `efs-bench ... --size 256M --workers 1`, then `--read` | **both FAIL** (`rc=-1`, exit 1); the write stopped at 260,046,848 bytes (248 MiB) |
+| `grep -E '^efs-fuse daemon pid=\|^session uuid=' LOG` | **printed nothing**: each log line starts with a time |
+
+The pages were changed to 128M and to a `grep` without anchors, then everything ran again.
+
+The 256M failure is one run of the release build. The [K578 page](k578-efs-bench-limit-20261226.md) recorded exit 0 for
+`--size 256M` on another host and build, so 256M is at the edge of the limit, not below it.
+
+## Second run (`1a05dc50cb95`)
+
+| Step | Observed |
+|---|---|
+| quickstart steps 1-3 | exit 0; `status` `Cluster state: OK`, `Protection: full`; `cat` printed `hello`; each server `stopped, orderly` |
+| benchmarks, 128M | write and read `BENCH_OK` |
+| saved pair | one `daemon pid=` line and one `session uuid=` line |
+| **forced:** `kill -9` of that mount's process while a writer held a file open | `stat`: `Transport endpoint is not connected` |
+| mount again | the log then holds three sessions of this mount point (both runs' included) |
+| proof | `ps -p` of the old pid: nothing (exit 1); `raft-rights-holder`: `owner uuid=` the saved UUID, `phase=exclusive`; `raft-append-holders`: no holder |
+| fence | `status=0 rc=0`, exit 0; another mount then appended and `fsync`ed; size 1, so the 4096 unstored bytes were lost |
+| one server stopped | `Protection: DEGRADED: node 3 is not up, ... (0 chunks and 0 packed segments marked degraded)`, exit 1; `full` again after the start |
+| `efs-fuse ... -o io_uring` | refused with the `io_uring=no` message, exit 1 |
+
+## Not covered
+
+- The upgrade steps were not run as an upgrade from 1.0 (the release notes record that test).
+- Proof with a lost log or a lost host, a `-f` mount and a log shared by `EFS_FUSE_LOG`: read from source only.
+- That a mount with another build is accepted: read from the source (`include/efs/protocol.h`, the client hello has no build).
+- P10 and P52: changed to match the 1.0.1 release notes; their tests were not run again.
+- `Protection: LOST`, `server.sh stop` exits 1, 3 and 4: read from source.
