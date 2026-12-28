@@ -47,11 +47,11 @@ static int efs_client_rpc_past_deadline(void){return deadline && report_clock_ms
 
 /* What left, in order: 'S' a frame written, 'R' a connection returned, 'D' dropped; `held` is how many of the other
  * members' frames were in their peers' receive buffers at that moment. */
-static struct {char what; int member, held;} ev[16];
+static struct {char what; int member, held; uint64_t waited;} ev[16];
 static int nev, fails, outpolls, expired;
 static uint64_t blocked_ms;
 static int held(int but){int n=0;for(int i=0;i<3;i++){int b=0;if(i!=but&&peer[i]>=0){assert(!ioctl(peer[i],FIONREAD,&b));n+=b==EFS_PUT_UPLOAD_HEADER_LEN+1;}}return n;}
-static void note(char what,int m){assert(nev<16);ev[nev].what=what;ev[nev].member=m;ev[nev].held=held(m);nev++;}
+static void note(char what,int m){assert(nev<16);ev[nev].what=what;ev[nev].member=m;ev[nev].held=held(m);ev[nev].waited=blocked_ms;nev++;}
 static int member(const struct efs_conn *c){return (int)(c-conns);}
 static int (*real_poll)(struct pollfd *,nfds_t,int)=poll;
 static int test_poll(struct pollfd *f,nfds_t n,int t){
@@ -95,7 +95,8 @@ static void done(void){for(int i=0;i<3;i++){close(conns[i].fd);if(peer[i]>=0)clo
 static void fill(int i){char z[4096]={0};int fl=fcntl(conns[i].fd,F_GETFL);fcntl(conns[i].fd,F_SETFL,fl|O_NONBLOCK);
  while(write(conns[i].fd,z,sizeof z)>0){}while(write(conns[i].fd,z,1)>0){}assert(errno==EAGAIN||errno==EWOULDBLOCK);
  fcntl(conns[i].fd,F_SETFL,fl);struct pollfd p={.fd=conns[i].fd,.events=POLLOUT};assert(!real_poll(&p,1,0));}
-static void *drain_later(void *a){char z[4096];usleep(20000);int fd=*(int *)a;fcntl(fd,F_SETFL,O_NONBLOCK);while(read(fd,z,sizeof z)>0){}return NULL;}
+static int drain_ms=20;
+static void *drain_later(void *a){char z[4096];usleep(drain_ms*1000);int fd=*(int *)a;fcntl(fd,F_SETFL,O_NONBLOCK);while(read(fd,z,sizeof z)>0){}return NULL;}
 static int failed[3],acked[3],rc;
 static void run(uint64_t budget){
  struct efs_put_ticket ticket={.ino=1,.ci=0,.nodes={1,2,3},.fragment_len=1};
@@ -123,6 +124,12 @@ int main(void){
  /* a socket that becomes writable inside the bound is sent on, after the others */
  cell="drains";puts(cell);setup();fill(0);{pthread_t th;int fd=peer[0];assert(!pthread_create(&th,NULL,drain_later,&fd));run(5000);pthread_join(th,NULL);}
  CHECK(rc==EFS_OK&&at('S',1)==0&&at('S',2)==1&&at('S',0)==2&&!failed[0]&&!expired);done();
+ /* one of two full sockets drains late: the other is still given up 100 ms after the first pass, not after the drain */
+ cell="drains late";puts(cell);setup();fill(0);fill(1);drain_ms=60;{pthread_t th;int fd=peer[0];assert(!pthread_create(&th,NULL,drain_later,&fd));run(5000);pthread_join(th,NULL);}
+ CHECK(rc==EFS_OK&&at('S',0)>=0&&failed[1]==2&&blocked_ms<140);done();
+ /* an RDMA member's frame does not wait for TCP sockets */
+ cell="rdma beside full";puts(cell);setup();conns[2].rc=(void *)1;fill(0);fill(1);run(5000);
+ CHECK(at('S',2)==0&&ev[0].waited<50&&failed[0]==2&&failed[1]==2);done();conns[2].rc=NULL;
  /* a closed peer is a dead member, not back-pressure */
  cell="closed";puts(cell);setup();close(peer[0]);peer[0]=-1;run(5000);
  CHECK(rc==EFS_OK&&at('D',0)>=0&&at('S',0)<0&&failed[0]==1&&fails==1);done();

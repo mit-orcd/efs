@@ -56,9 +56,9 @@ def small(mount):
 
 
 def report(m, load):
-    lines = [x for x in m.text().splitlines() if x.startswith('K595')]
-    waits = [x for x in lines if x.startswith('K595 wait')]
-    print(f'REC {load}: {lines[-1] if lines else "K595 none (no test build)"}; wait lines={len(waits)}')
+    lines = [x for x in m.text().splitlines() if 'K595' in x]
+    waits = [x for x in lines if 'K595 wait' in x]
+    print(f'REC {load}: {lines[-1][lines[-1].index('K595'):] if lines else "K595 none (no test build)"}; wait lines={len(waits)}')
     for x in waits[:5] + waits[-5:]:
         print('   ', x)
     for x in m.text().splitlines():
