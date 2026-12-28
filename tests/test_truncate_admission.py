@@ -47,7 +47,7 @@ int main(void) {
  assert(!truncates&&seen==1200&&deadline==1200);
  flush_rc=EFS_OK;deadline=0;
  assert(!efs_fuse_truncate_ino(1,0,&fi));
- assert(truncates==1&&seen==9000&&!deadline);
+ assert(truncates==1&&seen==31000&&!deadline); /* 2c0830a9ea: the truncate's end is 30 s without progress */
  assert(busy_seen==31000&&!busy_end);
  /* Under a caller's bound (SETATTR's 8 s) this sets no end of its own, and a deadline a held BUSY moved is still
   * moved on return: the caller reads the reply under it. */
@@ -57,16 +57,16 @@ int main(void) {
  assert(busy_seen==31000&&!busy_end&&!deadline); /* its own bound is put back */
  /* open(O_CREAT|O_TRUNC) of an existing file runs under create's 30 s: the 8 s and its extension are set here, never
   * past the caller's, and the caller's is put back. */
+ held_to=0; /* the 31000 left by the case above must not move this one */
  busy_seen=0;deadline=20000;assert(!efs_fuse_truncate_ino(1,0,&fi));
- assert(busy_seen==20000&&!busy_end&&deadline==20000);
- held_to=0;
+ assert(!busy_seen&&!busy_end&&deadline==20000); /* the 30 s end is past the caller's 20 s: none set here (K510 2c0830a9ea) */
  truncates=1;deadline=0;
  int before=flushes;deadline=1000;
  assert(efs_fuse_truncate_ino(1,0,&fi)==-EAGAIN);
  assert(flushes==before&&deadline==1000);
  deadline=0;stat_rc=EFS_ERR_IO;
  assert(efs_fuse_truncate_ino(1,0,NULL)==-EIO);
- assert(flushes==before&&seen==9000&&!deadline);
+ assert(flushes==before&&seen==31000&&!deadline);
  assert(efs_fuse_truncate_ino(1,-1,&fi)==-EINVAL);
  /* Real errno adapter: BUSY is distinct from already-expired admission. */
  stat_rc=EFS_ERR_BUSY;before=flushes;
