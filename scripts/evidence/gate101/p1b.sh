@@ -7,6 +7,7 @@
 . "$(dirname "$0")/common.sh"
 
 body() {
+    export EFS_TRANSPORT=tcp   # 1.0.2: the part claims TCP only
     local src full rc=0 start secs
     src="$HOME/orcd/scratch/efs/efs-src.git"
     full=$(git -C "$src" rev-parse --verify "$C^{commit}") || return 1

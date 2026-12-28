@@ -31,6 +31,7 @@ vm "cat > $d/run.sh" <<EOF
 #!/bin/bash
 cd $src || exit 9
 C=$c D=$d
+export EFS_TRANSPORT=tcp
 echo "gate101 p7e tests commit \$C (\$(date +%H:%M)) host efs4 store \$D" | tee -a \$D/log.txt
 st=failed rc=1
 free() { df --output=avail -B1G \$1 | tail -1; }

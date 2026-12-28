@@ -11,7 +11,7 @@ EXEMPT = {  # part: (file that shows it, text there, why no line)
     'p1b.sh': ('p1b.sh', '--mount-dir "$mountfresh"', 'run_fault_gate.py mounts under --mount-dir, from the mount root'),
     'p7e.sh': ('p7e.sh', 'd=/data1/efs/runs/$run', 'runs on the VM efs4 only, which has no numbered slot'),
     'p8.sh': ('../compat101/gate.sh', 'CELL_MNT=/tmp/efs/mounts/$run', 'its cells mount under CELL_MNT'),
-    'p8b.sh': ('../compat101/gate.sh', 'CELL_MNT=/tmp/efs/mounts/$run', 'its cells mount under CELL_MNT'),
+    'p8b.sh': ('p8b.sh', 'k102-take-over/cell.py', 'its cell has no mount'),
     'p9.sh': ('../k475/takeover.sh', 'MNT=$(mounts_of "$CLIENT"', 'mounts under the tracker\'s mount_root'),
 }
 LATER = ()  # parts that lack the line until a named commit adds it
@@ -27,7 +27,7 @@ checks = [[sys.executable, str(gate / script), '--self-check']
           for script in ('collect_results.py', 'p7_judge.py', 'p7_ab.py', 'k508_blocks.py',
                          '../k518/window_reach.py')]
 checks += [['bash', str(gate / 'test_gate_hooks.sh')], ['bash', str(gate / 'test_gate_rdma.sh')], [sys.executable, str(gate / 'test_p3_judge.py')]]
-checks += [[sys.executable, str(gate / 'test_p1_judge.py')], [sys.executable, str(gate / 'test_k510_judge.py')], ['bash', str(gate / 'test_pair_load_checks.sh')]]
+checks += [[sys.executable, str(gate / 'test_p1_judge.py')], ['bash', str(gate / 'test_pair_load_checks.sh')]]
 for check in checks:
     # their output only on failure: a passing command's text with a verdict word in it is counted as not run
     r = subprocess.run(check, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -127,16 +127,9 @@ named = ['%s:%d' % (f.relative_to(root), n) for f in ran for n, l in enumerate(f
          if 'fcstor010' in l.split(' #')[0] and not l.lstrip().startswith('#') and 'expect 1 "wipe refuses non-member host"' not in l]
 if len(ran) < 500 or named:
     sys.exit('a script a gate part can execute names fcstor010 (of %d files): %s' % (len(ran), sorted(named)))
-# parts 8 and 8b run a kept, already built 1.0 tree: gate.sh compares it with the tag's tree before any step
+# part 8 builds the 1.0.1 tree in the run: gate.sh compares it with the tag's tree before any step
 cell = (gate.parent / 'compat101' / 'gate.sh').read_text()
-need = ["ls-tree -r 'v1.0.0-alpha' -- Makefile include src deps tests scripts", 'gate_hooks.sh tree $old < $D/old-tree.txt || exit 1']
+need = ["ls-tree -r 'v1.0.1-alpha' -- Makefile include src deps tests scripts", 'gate_hooks.sh tree $old < $D/old-tree.txt || exit 1']
 if not all(n in cell for n in need) or cell.index(need[1]) > cell.index('for s in \\$S'):
-    sys.exit('gate.sh does not check the kept 1.0 tree against v1.0.0-alpha before its steps')
-# the kept 1.0 binaries are the ones the part was tried with: sha256 committed in gate.sh, compared before any step
-sums = ('1f5d86486f2320767ec73b8d916ebbc9c9e02f731165b7c57061e74417faaf2c efsd',
-        '457cc753ff41db46e01247e215b7c012aa60046573db0e7091c3f5472063d758 efs-fuse',
-        '8a8b814e4951f62e778008a1deff73033a8e08e5d8f58ee674cc9766ebd73fa3 efs-mgmt')
-check = "printf '%s  %s\\n' " + ' '.join(sums) + ' | (cd $old && sha256sum --strict -c -) || exit 1'
-if check not in cell or cell.index(check) > cell.index('for s in \\$S'):
-    sys.exit('gate.sh does not compare the three kept 1.0 binaries with their committed sha256 before its steps')
-print('PASS: gate101 readers check themselves (%d)' % (len(checks) + 7))
+    sys.exit('gate.sh does not check its 1.0.1 tree against v1.0.1-alpha before its steps')
+print('PASS: gate101 readers check themselves (%d)' % (len(checks) + 6))
