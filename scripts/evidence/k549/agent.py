@@ -16,7 +16,7 @@ procs, seen = {}, set()   # id -> [Popen, local log, offset, shared log, cluster
 
 
 def mapped(argv, shared):
-    out = [a.replace(shared, str(local / Path(shared).name)) for a in argv]
+    out = [a.replace(shared, str(local / Path(shared).parent.name)) for a in argv]
     store = [a for a in out if a.startswith(str(local))]
     assert store and not any(shared in a for a in out), f'a store outside {local}: {argv}'
     Path(store[0]).mkdir(parents=True, exist_ok=True)
@@ -71,7 +71,7 @@ while True:
             if x and x[0].poll() is None:
                 x[0].send_signal(c['sig'])
         elif op == 'frags':     # fragment files of one inode under this member's drive
-            data = local / Path(c['shared']).name / c['node'] / 'data'
+            data = local / Path(c['shared']).parent.name / c['node'] / 'data'
             put(cmds / f'{ident}.rc', json.dumps(sum(c['part'] in str(p) for p in data.rglob('*') if p.is_file())))
     for ident, x in list(procs.items()):
         rc = x[0].poll()

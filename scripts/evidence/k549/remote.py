@@ -105,6 +105,8 @@ def attach(k):
     # slot and nothing else. So EFS_STORE_ROOT stays unset and the harness's own store check does not apply here.
     assert not os.environ.get('EFS_STORE_ROOT')
     k.store_root = lambda: None
+    mounts = os.environ['EFS_MOUNT_ROOT']   # the mount host's mount_root; never beside the logs on the shared home
+    k.mount_path = lambda work: Path(mounts) / Path(work).name
     guard = k.guard
     k.guard = lambda kind, value: None if value is None else guard(kind, value)
     k.subprocess = Shim(k)

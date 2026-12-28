@@ -17,7 +17,7 @@ wait_for() { # host, command, pattern, limit seconds
   while [ $t -lt "$4" ]; do out=$(sh1 "$1" "$2" 2>/dev/null); grep -q "$3" <<<"$out" && { echo "$out"; return 0; }; sleep 15; t=$((t+20)); done
   echo "$out"; return 1; }
 
-sh1 "$M" "test ! -e $B && mkdir -p $B/agent/1 $B/agent/2 $B/agent/3 $B/case" || { echo "STOP $B exists"; exit 1; }
+sh1 "$M" "test ! -e $B && mkdir -p $B/agent/1 $B/agent/2 $B/agent/3 $B/c" || { echo "STOP $B exists"; exit 1; }
 "$ORCD" "$M" "cat > $B/build.sh" <<EOF
 set -u
 G=\$HOME/orcd/scratch/efs/efs-src.git
@@ -49,9 +49,9 @@ ip() { getent ahostsv4 "\$1" >/dev/null; }
 port=23100
 for tr in tcp rdma; do
   for mode in killed clean; do
-    C=\$B/case/\$tr-\$mode; mkdir -p \$C/tmp
+    C=\$B/c/\$tr-\${mode:0:1}; mkdir -p \$C
     if [ \$tr = rdma ]; then ips=\$RDMA_IPS dev=mlx5_2; else ips=\$TCP_IPS dev=; fi
-    env -u EFS_STORE_ROOT TMPDIR=\$C/tmp EFS_EVIDENCE_PORTS=\$port-\$((port+99)) EFS_TRANSPORT=\$tr \${dev:+EFS_RDMA_DEV=\$dev} \\
+    env -u EFS_STORE_ROOT TMPDIR=\$C EFS_EVIDENCE_PORTS=\$port-\$((port+99)) EFS_TRANSPORT=\$tr \${dev:+EFS_RDMA_DEV=\$dev} \\
       K549_AGENTS=\$B/agent/1,\$B/agent/2,\$B/agent/3 K549_IPS=\$ips PYTHONUNBUFFERED=1 \\
       timeout -s INT -k 60 1800 python3 \$B/new/scripts/evidence/k549/files.py \$B/old \$([ \$mode = clean ] && echo clean) > \$C.log 2>&1
     echo \$tr-\$mode rc=\$?
