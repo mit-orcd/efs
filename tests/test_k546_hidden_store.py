@@ -113,6 +113,7 @@ static int accept_internal(const struct efs_reclaim_item *it, uint32_t n, int32_
 static int segment_acceptable(const struct efs_reclaim_item *it) { (void)it; return EFS_ERR_BUSY; }
 static int server_raft_host_store_failed(void) { return host_store_failed(&own); }
 static uint64_t ndecided;
+static int walk_cut;
 static unsigned listed;
 static void und_add(const struct efs_reclaim_item *it) { (void)it; listed++; }
 @SCAN@
