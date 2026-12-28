@@ -55,8 +55,8 @@ The wrapper scripts run the binaries from the checkout (`./efsd`,
 Servers and clients of a cluster must run the same build. A server with another
 build identity is refused at connection. A mount's connection is checked for the
 protocol number and the cluster identity, not the build, so a successful mount
-does not show that it runs the same build: compare `./efs-fuse --version` with
-`./efsd --version`. Upgrades stop everything, replace all binaries and start again
+does not show that it runs the same build: compare the version printed by
+`./efs-fuse --version` and `./efsd --version`. Upgrades stop everything, replace all binaries and start again
 ([steps](../operations/operations.md#upgrade-steps)). A change of the store
 format needs a fresh format; there is no migration.
 

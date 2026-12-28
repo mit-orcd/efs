@@ -50,8 +50,8 @@ rerun starts on the preserved stores. A daemon that is already gone
 (crash, `SIGKILL`) is simply started again; its store then runs verified
 recovery (K36) and `efs-mgmt sync-status` shows the phase and result. The
 first start on a fresh root prints a harmless
-`line 244: …/log/efsd.log: No such file or directory` from the log-mark
-`wc` before the daemon creates the log.
+`…/log/efsd.log: No such file or directory` from the log-mark `wc` before the
+daemon creates the log.
 There is no node id to give: the first node is 1 and the cluster assigns the
 others (K33). The member count and the metadata voters come from the committed
 membership; efsd refuses the removed `--node-id` and `EFS_MD_RAFT_N`. A third
@@ -120,8 +120,9 @@ is no rolling upgrade.
    must print `stopped, orderly`. Exit 0 without that line means no daemon was
    found there; investigate exit 1, 3 or 4.
 4. Install the same build on every server and client host. A mount with another
-   build is not refused, so compare the build in `./efsd --version` and
-   `./efs-fuse --version` yourself.
+   build is not refused, so compare the version printed by `./efsd --version` and
+   `./efs-fuse --version` yourself (the `Versions` line of `status` covers the
+   servers only).
 5. Start the servers with the same commands. Never run `server.sh init` or
    `--init-cluster` on an existing cluster.
 6. Run `./efs-mgmt status SERVER:PORT`. Require every member, `Cluster state: OK`
@@ -145,7 +146,7 @@ Save the pair while the mount is healthy, right after `client.sh` returns (here
 for a mount at `/mnt/efs`; use one log per mount):
 
 ```bash
-grep -E '^efs-fuse daemon pid=|^session uuid=' /mnt/efs-fuse-efs.log | tail -n 2
+grep -E 'efs-fuse daemon pid=|session uuid=' /mnt/efs-fuse-efs.log | tail -n 2
 ```
 
 After a crash, a UUID belongs to the dead mount only when all three hold:
