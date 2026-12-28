@@ -134,7 +134,9 @@ First line of `summary.txt`:
 | `INCOMPLETE` | a NOTRUN that is not a host limit |
 
 `OVERBUDGET n` on that line lists commands that exceeded their budget in
-`tests/budgets.tsv`; it does not change the status. Never widen a budget.
+`tests/budgets.tsv`; it does not change the status. A passing command over 3
+times its budget and more than 60 s above it is a failure line, `FAIL overtime
+SECONDS budget SECONDS`, and the status is `FAIL`. Never widen a budget.
 
 A failure of a known intermittent test: keep the artifacts, run that test
 alone three times on the same build, run the gate once more, and never widen
