@@ -141,6 +141,7 @@ __attribute__((unused)) static int server_raft_host_store_failed(void) { return 
 #define RJ_UND_RETRY_MS 1
 #define RJ_UND_SETTLE 1
 static uint32_t nund, ncand[2];
+static int walk_cut;
 static uint64_t ndecided;
 static int server_raft_host_inode_reaped(efs_ino_t i, int *d) { (void)i; *d = 0; return EFS_OK; }
 static void und_nap(uint32_t ms) { (void)ms; }

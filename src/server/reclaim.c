@@ -1250,6 +1250,10 @@ static int und_listed(const struct efs_reclaim_item *it)
     return 0;
 }
 
+/* K545 x K546: the walk left files unvisited or unlisted for a failed store. That store may work again before the
+ * checks after the walk, so the walk says it itself. Recovery thread only. */
+static int walk_cut;
+
 static void und_add(const struct efs_reclaim_item *it)
 {
     if (und_listed(it)) return;
@@ -1269,7 +1273,7 @@ static void und_add(const struct efs_reclaim_item *it)
             efs_telemetry_log(0, "reclaim: recovery cannot judge %u entries, the list is full: waiting\n", nund);
         und_nap(100);
     }
-    if (nund == RJ_UND_CAP) return; /* stopping or a failed store: the walk runs again */
+    if (nund == RJ_UND_CAP) { walk_cut = 1; return; } /* stopping or a failed store: the walk runs again */
     und[nund] = *it;
     und_count_set(nund + 1);
 }
@@ -1301,7 +1305,8 @@ static void recover_walk(const char *path, int level, uint64_t prefix, uint32_t 
     DIR *d = opendir(path);
     if (!d) return;
     struct dirent *de;
-    while ((de = readdir(d)) && !__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE) && !server_raft_host_store_failed()) {
+    while ((de = readdir(d)) && !__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE)) {
+        if (server_raft_host_store_failed()) { walk_cut = 1; break; }
         uint64_t v;
         if (decode_seg4(de->d_name, &v)) continue;
         uint64_t p = prefix * 10000ull + v;
@@ -1366,6 +1371,7 @@ again:
     }
     und_count_set(0); /* the walk finds them again */
     ncand[0] = ncand[1] = 0;
+    walk_cut = 0;
     for (uint32_t r = 0; r < (rj.s->storage_path_count ? rj.s->storage_path_count : 1); r++) {
         char base[4200];
         snprintf(base, sizeof(base), "%s/data/exports", rj.s->storage_paths[r]);
@@ -1388,7 +1394,7 @@ again:
     server_segment_scan(rj.s, recover_segment, &rs);
     recover_flush(batch, &nb);
     if (__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE)) { free(batch); return NULL; } /* still fail closed */
-    if (server_raft_host_store_failed()) { free(batch); goto again; }
+    if (walk_cut || server_raft_host_store_failed()) { free(batch); goto again; }
     /* Give the listed entries their time. With nothing decided at all, that is no majority, not a hidden row. */
     for (int round = 0; nund && !__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE) && !server_raft_host_store_failed();
          round++) {

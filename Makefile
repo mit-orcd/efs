@@ -1155,6 +1155,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k545_halted_member.py
 	python3 tests/test_k545_image_refused.py
 	python3 tests/test_k546_undecided_waits.py
+	python3 tests/test_k395_member_types.py
+	python3 tests/test_k546_walk_cut.py
 	python3 tests/test_k546_hidden_row.py
 	python3 tests/test_k546_hidden_store.py
 	python3 tests/test_k546_row_serve.py

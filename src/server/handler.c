@@ -136,6 +136,7 @@ static int member_request_type(uint8_t type)
     case EFS_MSG_PUBLICATION: case EFS_MSG_PUBLICATION_STATUS: case EFS_MSG_PUBLICATION_RETIRE:
     case EFS_MSG_QUERY_SNAPSHOT: case EFS_MSG_CREATE_RETAINED: case EFS_MSG_RETAINED_ABANDON:
     case EFS_MSG_INODE_READLINK: case EFS_MSG_INODE_APPEND_HOLDERS:
+    case EFS_MSG_INODE_ROWS_READ: case EFS_MSG_MEMBERSHIP_READ:
         return 1;
     default:
         return 0;
