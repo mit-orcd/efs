@@ -14,15 +14,12 @@ body() {
     git -C "$src" archive --format=tar "$full" > "$D/src.tar" || return 1
     start=$(date +%s)
     # fresh children only: the run directory under the store, the mount beside the mount root, the work dir on the store
-    # one name for both: run_fault_gate.py refuses a mount directory not named as the run directory; the run id keeps a
-    # leftover of an earlier run from refusing this one
-    local name="fgrun-${C:0:6}-$RUNID" runfresh mountfresh
-    runfresh="$STORE/$name" mountfresh="$(dirname "$MROOT")/$name"
+    local runfresh="$STORE/fgrun" mountfresh
+    mountfresh="$(dirname "$MROOT")/fgrun"
     python3 scripts/run_fault_gate.py --archive "$D/src.tar" --commit "$full" \
         --run-dir "$runfresh" --mount-dir "$mountfresh" --work-dir "$STORE/fgwork" --jobs 8 \
         > "$D/p1b-run.out" 2>&1 || rc=$?
     secs=$(( $(date +%s) - start ))
-    rmdir "$mountfresh" 2>/dev/null || true   # its own directory, only when empty
     # the runner built its own fault tree; what it started must have held the hooks (its plain tree starts nothing)
     gate_hooks faults $STORE/fgwork/fault/efs-fuse $STORE/fgwork/fault/efsd $STORE/fgwork/fault/tests/faults/efsd || return 1
     git -C "$src" -c core.quotepath=false ls-tree -r "$full" -- Makefile include src deps tests scripts | gate_tree_check $STORE/fgwork/fault || return 1

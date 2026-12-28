@@ -29,6 +29,12 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D225 (Dec 28, 2026): the K386 limit of D159 also stands for 1.0.1
+
+The user was asked whether the limit of Dec 18 (D159: a slow tail of many writers on one range, "no call fails") stands for 1.0.1, although a
+`write()` can fail there with `EIO` after 30 seconds. Answer: "yes, the Dec 18 K386 limit stands for 1.0.1." The release notes of
+1.0.1 name the error. D159's order stands: the repair is 1.1 work ([K386](k/K386.md)).
+
 ## D224 (Dec 28, 2026): 1.0.1 is released with the known problems in its notes; repairs go on in 1.0.2
 
 The user was asked whether to release 1.0.1 now with the known problems in the notes, or to repair first and do a whole new final run.
