@@ -8743,6 +8743,69 @@ static void test_k510_guarded_receipt_pinned(void)
     efs_kv_mem_free(f.kv);
 }
 
+/* K510: the same operation identity applied again: one effect, the recorded answer to every later copy. Variants: a guard
+ * with or without a transaction, a staged publication pinning the file at the first copy or not. */
+static void unpin_publication(struct efs_kv *kv, efs_ino_t ino, uint64_t gen)
+{
+    uint8_t pk[24 + EFS_TXN_ID_LEN];
+    uint32_t shard = efs_kv_inode_shard(ino);
+    memset(pk, 0, sizeof(pk));
+    pk[0] = (uint8_t)(shard >> 8);
+    pk[1] = (uint8_t)shard;
+    pk[2] = EFS_KV_KIND_PUB_STAGE;
+    efs_store_be64(pk + 3, ino);
+    efs_store_be64(pk + 11, gen);
+    pk[19] = EFS_PUB_STAGE_PIN_LANE;
+    pk[20] = pk[21] = pk[22] = pk[23] = 0xff;
+    memset(pk + 24, 0x33, EFS_TXN_ID_LEN);
+    CHECK(efs_kv_del(kv, pk, sizeof(pk)) == EFS_OK, "unpin fixture");
+}
+
+static void test_k510_second_copy_once(void)
+{
+    const uint64_t cs = EFS_MIN_CHUNK_SIZE;
+    for (int txn = 0; txn < 2; txn++) {
+        for (int pinned = 0; pinned < 2; pinned++) {
+            struct gfix f;
+            struct efs_meta_pin_guard g0;
+            const struct efs_meta_pin_guard *g;
+            struct efs_meta_row row2, row3;
+            uint64_t e1 = 0, e2 = 0, e3 = 0;
+            int rc1, rc2, rc3;
+
+            gfix_make(&f, txn ? "k510dupt" : "k510dupn", 1);
+            gfix_capture(&f, EFS_META_TRUNCATE_SHRINK, 64 * cs + 100, 1);
+            memset(&g0, 0, sizeof(g0));
+            g0.cmp = f.plan.cmp;
+            g = txn ? &f.g : &g0;
+            if (pinned)
+                pin_publication(f.kv, f.ino, f.t.inode_gen);
+            /* the first copy: refused by the pin (BUSY) or applied */
+            rc1 = efs_meta_apply_truncate_guarded(f.kv, &f.t, g, &e1);
+            CHECK(pinned ? rc1 == EFS_ERR_BUSY : rc1 == EFS_OK,
+                  "first copy: BUSY while pinned, applied otherwise");
+            if (pinned) {
+                unpin_publication(f.kv, f.ino, f.t.inode_gen);
+                /* the first copy's transaction is decided ABORT (STALE to a repeat of it): the next attempt re-plans with a
+                 * fresh transaction id, as the handler's retry does */
+                if (txn)
+                    gfix_capture(&f, EFS_META_TRUNCATE_SHRINK, 64 * cs + 100, 2);
+            }
+            /* the second copy, same identity: applied once (or answered from the first copy's receipt) */
+            rc2 = efs_meta_apply_truncate_guarded(f.kv, &f.t, g, &e2);
+            CHECK(rc2 == EFS_OK, "second copy: OK once the pin is gone");
+            CHECK(efs_meta_apply_get_inode(f.kv, f.ino, &row2) == EFS_OK, "row after the second copy");
+            CHECK(e2 == 1, "second copy: one epoch step for the identity (the first copy wrote none)");
+            /* the third copy, same identity: the recorded answer, no second effect */
+            rc3 = efs_meta_apply_truncate_guarded(f.kv, &f.t, g, &e3);
+            CHECK(rc3 == EFS_OK && e3 == e2, "third copy: the recorded answer, the same epoch");
+            CHECK(efs_meta_apply_get_inode(f.kv, f.ino, &row3) == EFS_OK && !memcmp(&row2, &row3, sizeof(row2)),
+                  "third copy writes no row (one effect)");
+            efs_kv_mem_free(f.kv);
+        }
+    }
+}
+
 static void test_k121_guard(void)
 {
     struct gfix f;
@@ -11026,6 +11089,7 @@ int main(int argc, char **argv)
     RUN(test_truncate_append_cursor);
     RUN(test_truncate_pinned_replay_busy);
     RUN(test_k510_guarded_receipt_pinned);
+    RUN(test_k510_second_copy_once);
     RUN(test_link_nlink);
     RUN(test_rmdir_rename);
     RUN(test_export_salt);
