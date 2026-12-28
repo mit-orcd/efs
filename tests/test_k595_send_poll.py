@@ -63,7 +63,8 @@ static int test_poll(struct pollfd *f,nfds_t n,int t){
 
 static int efs_client_node_is_down(efs_node_id_t n){(void)n;return 0;}
 static int efs_client_op_silent(efs_node_id_t n){(void)n;return 0;}
-static struct efs_conn *efs_client_conn_get(efs_node_id_t n){return &conns[n-1];}
+static int get_ms; /* the checkout of member 3, the last, takes this long */
+static struct efs_conn *efs_client_conn_get(efs_node_id_t n){if(n==3&&get_ms)usleep(get_ms*1000);return &conns[n-1];}
 static void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;note('D',member(c));}
 static void efs_client_conn_drop_one(efs_node_id_t n,struct efs_conn *c){(void)n;note('D',member(c));}
 static void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){(void)n;note('R',member(c));}
@@ -136,6 +137,9 @@ int main(void){
  /* the caller's deadline is inside the bound: the others leave first and the miss comes at the deadline */
  cell="deadline";puts(cell);setup();fill(0);run(30);
  CHECK(at('S',1)>=0&&at('S',2)>=0&&failed[0]==2&&blocked_ms<80);done();
+ /* the deadline passes between the checkouts and the first send: nothing is written, all three go back */
+ cell="deadline before the first send";puts(cell);setup();get_ms=60;run(30);get_ms=0;
+ CHECK(nev==3&&at('R',0)>=0&&at('R',1)>=0&&at('R',2)>=0&&failed[0]==2&&failed[1]==2&&failed[2]==2&&!fails);done();
  printf("%s\n",bad?"FAIL":"PASS K595: a full socket delays no other send; one bound for all misses");
  return bad?1:0;
 }
