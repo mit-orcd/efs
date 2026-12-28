@@ -272,7 +272,11 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
   *You see:* `write()` can return -1 with `EIO` after about 0.8 s, although enough servers are up to store the data. In the
   test, which wrote only such parts, one `write()` of 64 KiB failed in 15 of 56 runs with five servers and in 16 of 16 with
   four. A `write()` of 128 KiB and the `fsync()` after it returned 0 in all 28 runs. *Do:* write the same data again. In the
-  test the second `write()` succeeded at once all 24 times it was tried, and the data read back was right.
+  test the second `write()` succeeded at once all 24 times it was tried, and the data read back was right. A program that
+  goes on without writing again does not get the failed data into the file, and a later `fsync()` and `close()` can both
+  return 0, since `write()` has already reported the error (16 of 16 runs). If an earlier `write()` to the same 128 KiB part
+  had succeeded, `fsync()` returned `EIO`, and that data could be read, unchanged, once the servers were back (24 of 24
+  runs).
 - **A server with a full or failed metadata drive is sent the metadata again and again** ([K576](../status/2026-12/k576-image-resend-20261226.md), by reading, not run on 1.0.1).
   *When:* a server's metadata drive is full, fails or is damaged while the server takes a full copy of the metadata from another
   one. *You see:* no call fails for this; the copy is sent again without pause, which uses network and processor on both servers.
