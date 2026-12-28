@@ -9,7 +9,8 @@
   (0.15 s before); with two writes per record it was 0.38 s and 5.6 to 6.1 s. Not measured on a server host.
 
 - Join 1e1c9a734fc9, ORCD: this unit ran under TSan and ASan and passed. The join's lists and gate cells are on the
-  [Raft-log page](k584-raft-log-20261227.md); the verdict line above is the metadata half's own, before the join.
+  [Raft-log page](k584-raft-log-20261227.md); the verdict line above is the metadata half's own, before the join. The join's
+  `tests_for.py kv` runs had 51 commands; why the efs4 run below counted 53 was not looked into.
 
 ## Disk model in the test
 
