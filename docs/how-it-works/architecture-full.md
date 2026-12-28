@@ -1995,8 +1995,10 @@ remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). E
 
 ### D227 (Dec 28, 2026): what of 1.0.2 has not started moves to 1.0.3
 
-The user, typed in the "fable questions" session: "i want items of 1.0.2 that have not started yet, be moved to 1.0.3", and to
-the list that followed: "do as Proposed for 1.0.3 (no repair code yet)". The five:
+The user, typed in the tech lead's session: "Yes, move K567, K550, K547's rule, K584's two small parts and K593's two parts to
+1.0.3, after 1.0.2 and beside 1.1." Before it, in the "fable questions" session: "i want items of 1.0.2 that have not started
+yet, be moved to 1.0.3", and to the list that followed: "do as Proposed for 1.0.3 (no repair code yet)". So 1.0.3 comes after
+1.0.2 and beside 1.1. The five:
 
 - [K567](../status/k/K567.md) (changes the release named in D218, not its rest);
 - [K550](../status/k/K550.md) (changes D211);
@@ -2006,7 +2008,7 @@ the list that followed: "do as Proposed for 1.0.3 (no repair code yet)". The fiv
 - [K584](../status/k/K584.md)'s two small parts: errno and offset in the message of a read error at the Raft log's open, and a failed
   `fstat()` there taken for a new log.
 
-Not decided: the release of [K506](../status/k/K506.md), [K527](../status/k/K527.md), and the place of 1.0.3 beside 1.1.
+Not decided: the release of [K506](../status/k/K506.md) and [K527](../status/k/K527.md).
 
 ### D225 (Dec 28, 2026): the K386 limit of D159 also stands for 1.0.1
 
