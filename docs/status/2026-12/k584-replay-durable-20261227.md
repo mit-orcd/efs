@@ -1,8 +1,15 @@
 # K584: the replay writes what it read again
 
-- Verdict: unit PASS on the Mac; Linux kv list and ASan: PENDING; power-cut run and mounted cell: NOTRUN.
-- Source: claude/k584-replay-durable, on f5568dc35f30 (release/1.0.2). Red 79f58622ab, repair 2736301a67.
-- Reproduce: `python3 tests/test_kv_wal_faults.py` (also with `WAL_TEST_CFLAGS='-fsanitize=address,undefined'`: PASS on the Mac).
+- Verdict: PASS for the unit and lists below; TSan, a power-cut run and a mounted cell: NOTRUN.
+- Source: claude/k584-replay-durable on f5568dc35f30 (release/1.0.2). Red 79f58622ab; final code d04489047c, tests to 53772dd338.
+- efs4 (aarch64 VM, Fedora 42, XFS), `scripts/tests_for.py kv` list: 53 of 53 rc 0 and ASan 7 run, 0 failed, at
+  d04489047c (code equal to the head's). The unit at 53772dd338: PASS plain and ASan.
+- Reproduce: `python3 tests/test_kv_wal_faults.py` (also with `WAL_TEST_CFLAGS='-fsanitize=address,undefined'`).
+- Start cost, Mac, one part of 100-byte records, three starts: 8 MiB 0.015 s (0.010 s before), 128 MiB 0.16 to 0.20 s
+  (0.15 s before); with two writes per record it was 0.38 s and 5.6 to 6.1 s. Not measured on a server host.
+
+- Join 1e1c9a734fc9, ORCD: this unit ran under TSan and ASan and passed. The join's lists and gate cells are on the
+  [Raft-log page](k584-raft-log-20261227.md); the verdict line above is the metadata half's own, before the join.
 
 ## Disk model in the test
 
@@ -18,13 +25,6 @@ since. A power cut puts back the last synced bytes and length. It is a model of 
 
 Removing the rewrite turns every row red. A rewrite that starts after the header stays green: the first record shares
 page 0 with the header.
-
-## Cost at a start
-
-Each replayed part's kept bytes are written once more before the sync the open already did. By source: a memtable is
-flushed at 4 MiB, and applies stop while unflushed rows reach the budget, max(16 MiB, min(128 MiB, RAM/16)); the log
-holds about what those rows hold, plus record headers. A rewrite of a key already in the memtable adds log bytes and
-no memtable bytes, so this is no hard limit. Time: NOTRUN (no physical host).
 
 ## At the member
 
