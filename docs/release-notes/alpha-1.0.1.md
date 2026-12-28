@@ -307,7 +307,10 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
   seconds fails with `EIO`; the file may still appear later.
 - **Connection limit: 4,096 per server; it cannot be changed** ([K480](../status/k/K480.md), [K502](../status/k/K502.md)). *When:*
   about 64 busy mounts could reach it (calculated, not run). *You see:* a new mount waits, then fails while busy mounts hold all
-  connections. In a test before the last connection change, new mounts got in less often with this release's change (2 of 9)
+  connections. With all three servers at the limit (filled by a script with plain connections, 10 rounds), calls of a mount that was already
+  there suffered too: in 4 rounds one `fsync()` returned `EIO` after 30.8 s and one `rename()` `EBUSY` after 8.0 s, in the other 6 `fsync()` took
+  12 to 13 s. In the 3 failed rounds that were looked at, neither change had been made
+  ([K586](../status/2026-12/found-with-101-20261228.md#k586)). In a test before the last connection change, new mounts got in less often with this release's change (2 of 9)
   than without it (9 of 9); not measured since. After a server at its limit restarted, the longest wait of a mount to reconnect
   was 4.7, 16.1 and 3.6 s in three runs (limit 128), with no failed call. *Do:* keep the number of busy mounts well below 64.
 - **A restarted server filled by the mounts** ([K395](../status/k/K395.md), mount test with the limit lowered to 128, 12 mounts).
