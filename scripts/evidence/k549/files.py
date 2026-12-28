@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """The upgrade from the released 1.0.1 on files: three members, one mount, 1.0.1's binaries, then this tree's.
 
-  files.py OLD_TREE      OLD_TREE: 1.0.1 built with `make all tests/faults/efsd`; this tree built with `make all`.
+  files.py OLD_TREE [clean]   OLD_TREE: 1.0.1 built with `make all tests/faults/efsd`; this tree with `make all`.
+
+clean: the stop as the notes give it (unmount, then each member in turn, each orderly), no hold, no unlinked file;
+no member may then say it stopped uncleanly. Before 1.0.1 stops, the rows of the late truncate's sweep are waited for
+(no TRUNC_PENDING, no GC row), and what changed meanwhile and across the upgrade is listed key by key with its inode.
 
 1.0.1 writes whole chunks, small appends, a shrunk and extended file, hard links and holds an unlinked file open.
 Members 3 and 2 then stop applying one Raft group each (K136 hook) while namespace operations go on, so their logs hold
@@ -17,7 +21,8 @@ sys.path.insert(0, str(root / 'tests'))
 import k33_daemons as k
 
 old = Path(sys.argv[1]).resolve()
-BINS = {'1.0.1': (old / 'tests/faults/efsd', old / 'efs-mgmt', old / 'efs-fuse'),
+CLEAN = 'clean' in sys.argv[2:]
+BINS = {'1.0.1': (old / ('efsd' if CLEAN else 'tests/faults/efsd'), old / 'efs-mgmt', old / 'efs-fuse'),
         '1.0.2': (root / 'efsd', root / 'efs-mgmt', root / 'efs-fuse')}
 FAILED = []
 
@@ -88,6 +93,38 @@ def differing(a, b):
             for g in (0, 2)}
 
 
+SWEEP_KINDS = (4, 5, 21, 24, 48)  # chunk, lane, GC, content fence, truncate pending
+
+
+def keys(i):
+    """{(group, kind, keyhex): value hash} of the sweep's kinds on member i."""
+    out = {}
+    for g in (0, 2):
+        for kind in SWEEP_KINDS:
+            after = ''
+            while True:
+                d = k.kv_digest(c, i, g, kind, after)
+                out.update({(g, kind, key): v for key, v in d['listed']})
+                if not d['more']:
+                    break
+                after = d['listed'][-1][0]
+    return out
+
+
+def changed(label, a, b, names):
+    """Say every key that differs and whose inode it names; a cell that fails on a key of any other file."""
+    other = []
+    for x in sorted(set(a) | set(b)):
+        if a.get(x) == b.get(x):
+            continue
+        who = sorted(n for n, ino in names.items() if f'{ino:016x}' in x[2])
+        what = 'new' if x not in a else 'gone' if x not in b else 'other value'
+        print(f'  {label}: group {x[0]} kind {x[1]} {what} key {x[2]} of {who}', flush=True)
+        if who != ['w512k']:
+            other.append((x, who))
+    cell(f'{label}-only-the-truncated-file', not other, str(other[:3]) if other else '')
+
+
 def check_files(label, want):
     m = k.Mount(c, 2, f'm{label}')
     got = snapshot(m.path)
@@ -110,7 +147,7 @@ c = k.Cluster(work, 'u', [1, 2, 3], env)
 holder, ok = None, False
 try:
     use('1.0.1')
-    up(lambda i: {'EFS_FAULT_GROUP_APPLY_FILE': str(work / f'hold{i}')})
+    up(lambda i: None if CLEAN else {'EFS_FAULT_GROUP_APPLY_FILE': str(work / f'hold{i}')})
     k.place_leaders(c, 1)
     m = k.Mount(c, 1, 'm')
     top = m.path
@@ -126,42 +163,62 @@ try:
     os.link(top / 'h', top / 'h2')
     os.mkdir(top / 'd')
     os.link(top / 'h', top / 'd' / 'h3')
-    holder = subprocess.Popen([sys.executable, '-c', HOLD, str(top / 'unlinked')], stdout=subprocess.PIPE, text=True)
-    uino = int(holder.stdout.readline())
-    assert holder.stdout.readline().strip() == 'unlinked'
+    uino = 0
+    if not CLEAN:
+        holder = subprocess.Popen([sys.executable, '-c', HOLD, str(top / 'unlinked')], stdout=subprocess.PIPE, text=True)
+        uino = int(holder.stdout.readline())
+        assert holder.stdout.readline().strip() == 'unlinked'
     time.sleep(3)
-    (work / 'hold3').write_text('0')
-    (work / 'hold2').write_text('2')
+    if not CLEAN:
+        (work / 'hold3').write_text('0')
+        (work / 'hold2').write_text('2')
     time.sleep(1)
     for n in range(200):
         (top / 'd' / f'late{n}').touch()
     os.rename(top / 'odd', top / 'd' / 'odd-moved')
     os.chmod(top / 'w128k', 0o600)
     os.truncate(top / 'w512k', 200000)
-    time.sleep(2)
+    early = keys(1)
     want = snapshot(top)
-    rows = digests(1)
-    behind = {(i, g): (k.kv_position(c, i, g)[0], rows[g]['applied']) for i, g in ((3, 0), (2, 2))}
-    print('applied on the held member and on member 1:', behind, flush=True)
-    cell('unapplied-before-stop', all(a < b for a, b in behind.values()), str(behind))
+    names = {n: v[0] for n, v in want.items()}
+    end = time.monotonic() + 120
+    while any(d['kinds'].get(x, (0,))[0] for d in digests(1).values() for x in (21, 48)) and time.monotonic() < end:
+        time.sleep(2)
+    time.sleep(5)
+    rows, late = digests(1), keys(1)
+    pending = {(g, x): rows[g]['kinds'].get(x, (0,))[0] for g in (0, 2) for x in (21, 48)}
+    cell('sweep-done-before-stop', not any(pending.values()), f'GC and truncate-pending rows (group, kind): {pending}')
+    changed('sweep-under-1.0.1', early, late, names)
+    if not CLEAN:
+        behind = {(i, g): (k.kv_position(c, i, g)[0], rows[g]['applied']) for i, g in ((3, 0), (2, 2))}
+        print('applied on the held member and on member 1:', behind, flush=True)
+        cell('unapplied-before-stop', all(a < b for a, b in behind.values()), str(behind))
     print('transport:', sorted(set(re.findall(r'(?:efsd|efs-fuse): transport .*', c.log(1) + m.text()))), flush=True)
-    print('unlinked inode', uino, 'fragment files', fragments(uino), flush=True)
-    dead = m
-    c.mounts.remove(m)
-    m.p.kill()
-    m.p.wait(60)
-    holder.kill()
-    holder.wait(60)
-    subprocess.run([k.tool('fusermount3'), '-u', str(top)], check=True)
-    for i in (2, 3):
-        c.expect_exit(i)
-        c.procs[i].kill()
-        c.procs.pop(i).wait(60)
-    c.stop(1)
+    if CLEAN:
+        m.close()
+        for i in (3, 2, 1):
+            c.stop(i)
+            outcome = sorted((c.dir / f'n{i}').rglob('efsd.exit'))
+            text = outcome[0].read_text() if outcome else 'no log/efsd.exit'
+            cell(f'stop-orderly-n{i}', 'outcome=orderly rc=0' in text, text.strip()[:160])
+    else:
+        print('unlinked inode', uino, 'fragment files', fragments(uino), flush=True)
+        dead = m
+        c.mounts.remove(m)
+        m.p.kill()
+        m.p.wait(60)
+        holder.kill()
+        holder.wait(60)
+        subprocess.run([k.tool('fusermount3'), '-u', str(top)], check=True)
+        for i in (2, 3):
+            c.expect_exit(i)
+            c.procs[i].kill()
+            c.procs.pop(i).wait(60)
+        c.stop(1)
 
     use('1.0.2')
-    (work / 'hold2').unlink()
-    (work / 'hold3').unlink()
+    for i in (2, 3):
+        (work / f'hold{i}').unlink(missing_ok=True)
     t0 = time.monotonic()
     up()
     print(f'1.0.2 up after {time.monotonic() - t0:.1f} s', flush=True)
@@ -176,8 +233,13 @@ try:
         print(f'group {g} keys {rows[g]["keys"]} under 1.0.1, {now[g]["keys"]} under 1.0.2; kinds (count, before, after):',
               {x: (rows[g]['kinds'].get(x, (0,))[0], now[g]['kinds'].get(x, (0,))[0])
                for x in differing(rows, now)[g]}, flush=True)
+    changed('across-the-upgrade', late, keys(1), names)
+    if CLEAN:
+        said = [f'n{i}: {x[:200]}' for i in (1, 2, 3) for x in c.last_run(i).splitlines()
+                if re.search(r'unclean stop|recovery uncertain|missing or damaged', x)]
+        cell('no-unclean-stop-line', not said, str(said[:3]))
     check_files('start1', want)
-    print('unlinked inode fragment files after the start', fragments(uino), flush=True)
+    print('unlinked inode fragment files after the start', fragments(uino) if uino else 'n/a', flush=True)
 
     m = k.Mount(c, 1, 'w')
     new = body('post', 4 << 20)
@@ -190,13 +252,15 @@ try:
     cell('writes-after-upgrade', (r.path / 'post').read_bytes() == new and (r.path / 'app').read_bytes() == before + b'after'
          and (r.path / 'd' / 'post2').stat().st_nlink == 2 and (r.path / 'se').stat().st_size == 50,
          'new 4 MiB file, append, hard link, shrink, read through member 2')
-    k.fence_exited_mount(c, dead)
+    if uino:
+        k.fence_exited_mount(c, dead)
     end, t0 = time.monotonic() + 240, time.monotonic()
-    while fragments(uino) and time.monotonic() < end:
+    while uino and fragments(uino) and time.monotonic() < end:
         time.sleep(5)
-    print(f'unlinked inode fragment files {fragments(uino)} after {time.monotonic() - t0:.0f} s more', flush=True)
-    cell('unlinked-name-absent', not (r.path / 'unlinked').exists())
-    cell('unlinked-space-freed-after-fence', not fragments(uino), f'fragment files of inode {uino}: {fragments(uino)}')
+    if uino:
+        print(f'unlinked inode fragment files {fragments(uino)} after {time.monotonic() - t0:.0f} s more', flush=True)
+        cell('unlinked-name-absent', not (r.path / 'unlinked').exists())
+        cell('unlinked-space-freed-after-fence', not fragments(uino), f'of inode {uino}: {fragments(uino)}')
     r.close()
     m.close()
     m = k.Mount(c, 1, 's')

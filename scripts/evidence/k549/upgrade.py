@@ -10,7 +10,7 @@ upgrade: member 3 gets a hand-made pair; 1.0.1 prints its line at both of two st
 two:     members 2 and 3 get the pair; what stat, create, read, write+fsync and raft-status answer under the trial,
          then whether 1.0.1 still starts on the three stores.
 pair (next to this script's tree) is built by the caller as OLD_TREE/k549-pair. Needs EFS_STORE_ROOT, EFS_MOUNT_ROOT."""
-import os, re, shutil, subprocess, sys, tempfile, time
+import os, re, subprocess, sys, tempfile, time
 from multiprocessing import get_context
 from pathlib import Path
 
@@ -223,7 +223,4 @@ try:
     ok = True
 finally:
     c.stop_all()
-    if ok:
-        shutil.rmtree(work, ignore_errors=True)
-    else:
-        print(f'kept: {work}', file=sys.stderr)
+    print(f'{"done" if ok else "failed"}; directory kept: {c.dir.resolve()}', file=sys.stderr)
