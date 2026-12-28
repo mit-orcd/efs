@@ -342,6 +342,12 @@ Run directories are under `~/orcd/scratch/efs/gate101/e94194048dd9/` unless a pa
 `/data1/efs/runs/lists-a5dcbd9c/e94194048dd9`): one `write()` returned `EIO` after 30.0 s, 1,275 rounds of its REPORT, each refused because the
 other mount had published first ([K386](../k/K386.md)). The same run had `test_k211_turn_content.py` (K388) and `test_k432_k425_mounted.py race` (K535), both known.
 
+**Counted against 1.0 (same day, node9900 held alone, RDMA, the test's load in a driver, rounds in the order A B B A; measure named before the start: rounds
+with at least one failed call):** 1.0 (`d6c2a095ec2a`) 0 of 10, `e94194048dd9` 0 of 10. Not reproduced on either, so the count shows no difference and
+cannot rule out a small one. Calls over 8 s (only read off, not the measure): 1.0 30, longest 17.3 s; `e94194048dd9` 22, longest 23.7 s. Four more
+rounds over TCP with `e94194048dd9`: 0 failed, longest 15.9 s. The red run shared its host with the rest of the list; these rounds did not. The driver leaves out the test's
+counting of store files during the writes.
+
 ### Added cells at `e94194048dd9` (outside the parts)
 
 | Cell | Run directory | Verdict | What it leaves out |
