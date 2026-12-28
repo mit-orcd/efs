@@ -66,6 +66,16 @@ static ssize_t test_writev(int fd, const struct iovec *iov, int n)
 #define ftruncate test_ftruncate
 #define write test_write
 #define writev test_writev
+/* K598: whole copies of a fragment, counted in the assembly (rdma_message.c, built with these names), in the
+ * handler's dispatch lines and in the store. */
+#include "efs/common.h"
+static unsigned k598_copies;
+void *k598_memcpy(void *d, const void *s, size_t n)
+{ if (n >= EFS_FRAGMENT_SIZE) k598_copies++; return memcpy(d, s, n); }
+void *k598_memmove(void *d, const void *s, size_t n)
+{ if (n >= EFS_FRAGMENT_SIZE) k598_copies++; return memmove(d, s, n); }
+#define memcpy k598_memcpy
+#define memmove k598_memmove
 #include "../src/server/store.c"
 #include "../src/server/reclaim.c"
 int server_raft_host_store_failed(void){return 0;}
@@ -78,6 +88,46 @@ int server_raft_host_store_failed(void){return 0;}
 #undef ftruncate
 #undef write
 #undef writev
+#undef memcpy
+#undef memmove
+#include "efs/rdma_message.h"
+
+/* One RDMA PUT of a whole fragment: the card's receive buffer to the drive's write. */
+static void k598_put(const char *path, const uint8_t *rec)
+{
+    const unsigned head = 5 + EFS_PUT_HEADER_LEN, total = head + EFS_FRAGMENT_SIZE;
+    static uint8_t msg[5 + EFS_PUT_HEADER_LEN + EFS_FRAGMENT_SIZE];
+    static uint8_t wire[EFS_RMSG_ENVELOPE + sizeof(msg)];
+    for (unsigned i = 0; i < total; i++) msg[i] = (uint8_t)(i * 31u);
+    uint32_t be = htonl(total - 4); memcpy(msg, &be, 4); msg[4] = EFS_MSG_PUT_CHUNK;
+    struct efs_rmsg_header h = { .kind = EFS_RMSG_DATA, .flags = EFS_RMSG_FINAL, .id = 1,
+                                 .total = total, .length = total };
+    assert(!efs_rmsg_encode(wire, &h)); memcpy(wire + EFS_RMSG_ENVELOPE, msg, total);
+    struct efs_rmsg_budget budget = {1u << 20, 0}; struct efs_rmsg_rx rx;
+    assert(!efs_rmsg_rx_init(&rx, &budget, 1u << 20, sizeof(wire), 1u << 20, 2));
+    k598_copies = 0;
+    assert(efs_rmsg_rx_feed(&rx, wire, EFS_RMSG_ENVELOPE + total) == 1);
+    uint8_t *frame = efs_rmsg_rx_peek(&rx)->frame;
+    void *payload = NULL; uint32_t payload_len = 0, nlen = total - 4;
+    uint8_t type = 0; int rdma_frame = 0;
+#define memmove k598_memmove
+#include "k598_dispatch.inc"
+#undef memmove
+    assert(type == EFS_MSG_PUT_CHUNK && rdma_frame && payload_len == total - 5);
+    struct shard_io_arg a = {0}; strcpy(a.path, path); a.is_write = 1; a.rec = rec;
+    a.buf = (uint8_t *)payload + EFS_PUT_HEADER_LEN; a.len = EFS_FRAGMENT_SIZE;
+    shard_io_thread(&a); assert(a.result == EFS_OK);
+    unsigned copies = k598_copies;
+    int fd = open(path, O_RDONLY); assert(fd >= 0);
+    static uint8_t got[EFS_FRAGMENT_SIZE + 4096];
+    assert(read(fd, got, sizeof(got)) == (ssize_t)sizeof(got)); close(fd);
+    assert(!memcmp(got, msg + head, EFS_FRAGMENT_SIZE));
+    assert(!memcmp(got + EFS_FRAGMENT_SIZE, rec, EFS_FRAG_RECORD_BYTES));
+    efs_rmsg_rx_release(&rx); efs_rmsg_rx_destroy(&rx); assert(!budget.used);
+    printf("K598: whole copies of one fragment from the receive buffer to the drive write: %u\n", copies);
+    fflush(stdout);
+    assert(copies == 1);
+}
 
 static void image(const char *path, size_t bytes)
 {
@@ -122,6 +172,7 @@ int main(void)
     memset(aligned, 0x37, 65536); uint8_t sum[EFS_FRAG_RECORD_BYTES]; memset(sum, 0x42, sizeof(sum)); /* opaque record bytes */
     struct shard_io_arg a = {0}; strcpy(a.path, path); a.buf = aligned;
     a.is_write = 1; a.rec = sum; a.len = 65536;
+    k598_put(path, sum);
     open_hook = count_open;
     image(path, 90000); shard_io_thread(&a); assert(a.result == EFS_OK); check(path, aligned, a.len, sum);
     assert(direct_opens == 1 && plain_opens == 0); open_hook = NULL;
