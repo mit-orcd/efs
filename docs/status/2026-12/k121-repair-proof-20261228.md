@@ -7,9 +7,19 @@ current epoch and judges and packs again itself when the stamp refuses it. Lines
 **Read the amendment first.** Verdict: **point 1 does not hold as ruled**: the apply reads the epoch in one compare, and a set needs a rule of its own.
 **Point 2 holds by source for pinned lanes**; the units cover part of the table (gaps listed under it).
 
-## Amendment: replayed truncate, newer-epoch images, the invariant (`36565bde33`)
+## Amendment: replayed truncate, newer-epoch images, the invariant (`e4e7440946`)
 
 Where this differs from the sections below, this holds. **No product code; a fresh go is needed.**
+
+What is red. Replayed truncate: only the last case of `test_truncate_read_reuse.py`. Newer-epoch rule: **no red unit**;
+today's code refuses every such record, so its cases pass today and can only fail once a pack relabels. `stat()`:
+`stat_lagging_row`. Member's pack: three cases. `design_replay_probe_early` and `design_newer_image` pass by showing the
+bad outcome.
+
+A fault in earlier units, found now: the shrink helpers gave every shrink request number 1, so a cell's second shrink was
+answered from the first one's receipt and shrank nothing. `design_orders` (second shrink moves both on) and
+`order_two_shrinks` had not tested what they named. Each shrink now has its own number and must raise the row's epoch;
+rerun: same results, with the second shrink real.
 
 ### The counterexample and the rule
 Order: copy B captures at e; a receipt read placed there finds nothing; copy A (same request) applies as an EXTEND,
@@ -30,7 +40,7 @@ reached captured + 1. Returns of `efs_meta_apply_truncate_guarded` that are COMM
 |---|---|
 | fresh effect | yes: SHRINK raises `expect_epoch` by one in the batch that records COMMIT |
 | receipt replay (OK, not fresh) | **not by itself**; unreachable for a stamped pin only through the rule above (below) |
-| decision already COMMIT | that decision was written by one of the two above |
+| decision already COMMIT | that decision was written by one of the two above (only writers of a truncate's COMMIT: `append.c:557`, `:571`; the proposer, recovery and `host_trunc_own_marks` propose ABORT or follow a recorded one) |
 | no pins (`has_txn` 0) | nothing is stamped |
 
 Why the replay branch is then unreachable with stamped pins, by source: B pins only if it passed by tuple, so A's entry
@@ -74,10 +84,12 @@ a **new** transaction and the stage compare never sees two epochs under one id. 
 a shrink no longer aborts a dead coordinator's parked PREPAREs by repeating the id (K43); it is BUSY until recovery
 resolves them. PUT tickets still allow one publication.
 
-### The member's pack (`tests/test_k121_repack.py`, Mac, real pack and apply)
+### The member's pack (`tests/test_k121_repack.py`, Mac and fcstor004, real pack and apply)
 Red today: relabel of an uncut record; the relabelled image being conditional with another writer's span in place; repack
 after the stamp's STALE with a cached row (the code drops the cached row and reads again, else it relabels to the old
-epoch each time). Passing today, to be kept: a cut record; an uncut claim in a cut chunk (the relabel takes the stricter
+epoch each time). The third hands the stale cached row back in itself: it goes green only if the pack refreshes it; a
+repack loop in the REPORT handler needs that handler sliced. `host_publish_authority` already judges by claim **and** whole
+chunk. Passing today, to be kept: a cut record; an uncut claim in a cut chunk (the relabel takes the stricter
 test, claim and whole chunk); write 1, truncate, write 2, write 1's late record, as image and as fold. **Not written:** a
 set over both groups with one cut record (set relabel is new code; the pack judges one record).
 
@@ -96,7 +108,12 @@ epoch keeps every byte past the cut masked. No row from it.
   tests; `tests_for` meta, raft, server.
 - One transaction prepared by 1.0.1 and resolved after the upgrade keeps the old window.
 
-Units on fcstor004 (`36565bde33`): red are the four named below and `stat_lagging_row`; all design cells pass.
+Units on fcstor004: `test_meta_apply` at `e4e7440946`, red are the four named below and `stat_lagging_row`, the
+invariant holds after every order in the design cells; the two Python harnesses at `e831554f15` (unchanged since) show
+the reds above.
+
+**One question:** ruling (1) says the span list comes from the host's reading; this page and pack case 2 keep the writer's
+own `delta_base` (with the existing substitution when no live span remains). Is that what was meant?
 
 ## Point 1: what needs the captured epoch of an uncut record
 | place | needs it? | line |
