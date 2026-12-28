@@ -12,13 +12,20 @@ Members 3 and 2 then stop applying one Raft group each (K136 hook) while namespa
 entries that apply only after the start. The mount and members 2 and 3 are killed, member 1 stopped, all three started
 with this tree. Then: every member's rows, every file's stat and checksum, the unlinked file, new writes, a second
 start, and what 1.0.1 does on the stores afterwards (observed, no verdict). Transport and device from the environment.
-Needs EFS_STORE_ROOT, EFS_MOUNT_ROOT. A failed run keeps its directory."""
+Needs EFS_STORE_ROOT, EFS_MOUNT_ROOT. A failed run keeps its directory. With K549_AGENTS and K549_IPS the three members
+run on their own hosts (remote.py); EFS_STORE_ROOT and TMPDIR then name shared directories that hold logs only."""
 import hashlib, os, re, subprocess, sys, tempfile, time
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(root / 'tests'))
 import k33_daemons as k
+
+HOSTS = None
+if os.environ.get('K549_AGENTS'):
+    import remote
+    remote.attach(k)
+    HOSTS = remote.IPS
 
 old = Path(sys.argv[1]).resolve()
 CLEAN = 'clean' in sys.argv[2:]
@@ -83,6 +90,8 @@ def snapshot(top):
 
 def fragments(ino):
     """Fragment files of one inode on the three members' drives."""
+    if HOSTS:
+        return remote.fragments(c.dir, ino)
     s = f'{ino:020d}'
     part = '/' + '/'.join(s[i:i + 4] for i in range(0, 20, 4)) + '/'
     return sum(part in str(p) for i in (1, 2, 3) for p in (c.dir / f'n{i}' / 'data').rglob('*') if p.is_file())
@@ -143,7 +152,7 @@ HOLD = ('import os,sys,time\n'
 work = Path(tempfile.mkdtemp(prefix='efs-up-'))
 env = {a: b for a, b in os.environ.items() if not a.startswith('EFS_FAULT_')}
 env['EFS_TRANSPORT'] = k.run_transport(env)
-c = k.Cluster(work, 'u', [1, 2, 3], env)
+c = k.Cluster(work, 'u', [1, 2, 3], env, hosts=HOSTS)
 holder, ok = None, False
 try:
     use('1.0.1')
@@ -172,7 +181,7 @@ try:
     if not CLEAN:
         (work / 'hold3').write_text('0')
         (work / 'hold2').write_text('2')
-    time.sleep(1)
+    time.sleep(10 if HOSTS else 1)     # a shared file is seen on another host after its cache ages
     for n in range(200):
         (top / 'd' / f'late{n}').touch()
     os.rename(top / 'odd', top / 'd' / 'odd-moved')
