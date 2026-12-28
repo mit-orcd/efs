@@ -12133,6 +12133,11 @@ void efs_client_append_stage_commit(struct efs_append_stage *p, uint64_t offset,
     for (uint32_t i = 0; left; ++i) {
         uint32_t ci = (uint32_t)(pos / p->cs), off = (uint32_t)(pos % p->cs);
         uint32_t n = left < p->cs - off ? (uint32_t)left : p->cs - off;
+        /* K603: the pool's body holds old bytes. It is still this stage's own here, so it is made whole (zeros and
+         * the append's bytes) before anyone can see it, and outside the lock. */
+        memset(p->body[i], 0, off);
+        memcpy(p->body[i] + off, src, n);
+        memset(p->body[i] + off + n, 0, p->cs - off - n);
         /* A peer can change EOF up to the successful reserve. Discard clean
          * bytes at the granted offset before adopting the staged range.
          * Preserve unpublished data. Partial publication reads its merge
@@ -12149,9 +12154,6 @@ void efs_client_append_stage_commit(struct efs_append_stage *p, uint64_t offset,
         }
         if (efs_writer_state_owned(e->writer) || (e->data && e->len != p->cs)) abort();
         if (!e->data) {
-            /* K603: the pool's body holds old bytes; clear what this append does not write, now that it is known. */
-            memset(p->body[i], 0, off);
-            memset(p->body[i] + off + n, 0, p->cs - off - n);
             if (dcache_take(e, p->ino, ci, p->body[i], p->cs) != EFS_OK) abort();
             p->body[i] = NULL;
             /* Never claim zeros outside our range are a published base. */
@@ -12164,8 +12166,8 @@ void efs_client_append_stage_commit(struct efs_append_stage *p, uint64_t offset,
             }
             dcache_own_give(e, &p->own[i]);
             dcache_add_range(e, off, n);
+            memcpy(e->data + off, src, n);
         }
-        memcpy(e->data + off, src, n);
         pthread_mutex_unlock(mu);
         efs_rdcache_invalidate(p->ino, ci);
         dcache_account_extra(p->ino, ci);

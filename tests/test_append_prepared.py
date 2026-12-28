@@ -35,6 +35,8 @@ static void *test_body(uint32_t n){
  if(refuse_allocation())return NULL;
  uint8_t *b=efs_buf_alloc(n);if(b){memset(b,0xA5,n);(void)VALGRIND_MAKE_MEM_UNDEFINED(b,n);bodies[nbodies++%64]=b;}return b;
 }
+/* K603: from the moment the cache can see a body, all of it is the append's bytes or zero. */
+static uint64_t want_at;static size_t want_len;static const uint8_t *want_src;static unsigned checked_takes;
 static void *counted_memset(void *d,int v,size_t n){
  for(unsigned i=0;i<64;i++)if(bodies[i]&&(uint8_t*)d>=bodies[i]&&(uint8_t*)d<bodies[i]+EFS_CHUNK_SIZE){cleared+=n;break;}
  return memset(d,v,n);
@@ -77,7 +79,17 @@ static uint64_t export_chunk_gen_of(efs_ino_t ino,uint32_t ci){(void)ino;(void)c
 """
 c += '\n'+fn(w,'efs_dcache_drop_if_clean')+'\n'+fn(w,'dcache_unpublished')+'\n'+fn(w,'dcache_image_current')+'\n'+fn(w,'efs_dcache_overlay')
 a=w.index('/* Append admission has no fallible');b=w.index('/* The host committed OUR object',a)
-c+='\n#undef memset\n#define memset counted_memset\n'+w[a:b]+'\n#undef memset\n'
+c+=r"""
+static int checked_take(struct dcache_ent *e,efs_ino_t ino,uint32_t ci,uint8_t *chunk,uint32_t cs){
+ if(want_src){
+  uint64_t base=(uint64_t)ci*cs;
+  for(uint32_t j=0;j<cs;j++)assert(chunk[j]==(base+j>=want_at&&base+j<want_at+want_len?want_src[base+j-want_at]:0));
+  checked_takes++;
+ }
+ return dcache_take(e,ino,ci,chunk,cs);
+}
+"""
+c+='\n#undef memset\n#define memset counted_memset\n#define dcache_take checked_take\n'+w[a:b]+'\n#undef memset\n#undef dcache_take\n'
 c += r'''
 #define efs_export_set_size_norollup efs_export_set_size
 void efs_client_mark_ino_dirty(efs_ino_t ino){assert(ino==1);}
@@ -219,11 +231,11 @@ static uint64_t append_at(uint64_t at,size_t len,int failed_first){
   efs_client_append_stage_free(p);
   for(uint32_t ci=0;ci<=(at+len-1)/EFS_CHUNK_SIZE;ci++){struct dcache_ent *e=entry(ci);assert(!e||!e->data);}
  }
- cleared=0;
+ cleared=0;want_at=at;want_len=len;want_src=big;
  assert(!efs_client_append_stage_alloc(1,len,&p));assert(!efs_client_append_stage_enter(p));
  if(failed_first==2){efs_client_append_stage_leave(p);assert(!cleared);assert(!efs_client_append_stage_enter(p));}
  efs_client_append_stage_commit(p,at,big);efs_client_append_stage_free(p);
- uint64_t did=cleared;
+ uint64_t did=cleared;want_src=NULL;
  check_bodies(at,len,big);
  return did;
 }
@@ -246,7 +258,7 @@ static void appends_clear_only_the_rest(void){
   (unsigned long long)held,(unsigned long long)mib,(unsigned long long)mib_off);
  fflush(stdout);
  assert(start==cs-4096&&middle==cs-4096&&end==cs-4096&&across==2*cs-4096&&grown==cs-4096&&again==cs-4096);
- assert(!held&&!mib&&mib_off==cs&&retried==2*cs-4096);
+ assert(held==cs-8&&!mib&&mib_off==cs&&retried==2*cs-4096&&checked_takes>=9);
  clean();
 }
 int main(void){
