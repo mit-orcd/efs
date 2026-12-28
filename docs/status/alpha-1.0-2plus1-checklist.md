@@ -721,8 +721,11 @@ Historical October 22 legend (retained):
 | K595 | over TCP a chunk's fragments are sent one member after another, and a socket that is not writable delays the later ones by up to 100 ms | latency under a fault or back-pressure; by source, not run | OPEN | unstated | [K595](k/K595.md) |
 | K596 | the client looks up to seven times for a chunk's PUT replies before it blocks, and a TCP fragment reply is read in five recv() calls | CPU and syscall cost per operation; by source, not run | OPEN | unstated | [K596](k/K596.md) |
 | K597 | test tool: xprt_bench labels 251 bytes as the last inline payload (a mount's is at most 219) and runs with 64 receive buffers where a mount has 6 | test tool; figures from it are read as a mount's; by source | OPEN | unstated | [K597](k/K597.md) |
+| K598 | a member copies every 64 KiB PUT once more before writing it to the drive: the aligned receive layout is lost on the way | performance, CPU per PUT; by source, not run | OPEN | unstated | [K598](k/K598.md) |
+| K599 | fixed work per PUT and GET on a member that does not depend on the data: allocations, copies, locks and wakeups | performance, member CPU per operation; to be profiled | OPEN | unstated | [K599](k/K599.md) |
+| K600 | the zero-payload write path of a member can never be taken: delete it | dead code on the write path; by source, not run | OPEN | unstated | [K600](k/K600.md) |
 
-Current counts: 73 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 224 OPEN (597 rows).
+Current counts: 73 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 227 OPEN (600 rows).
 <!-- K-REGISTER:END -->
 
 
