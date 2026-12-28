@@ -91,9 +91,9 @@ static __thread efs_node_id_t rpc_tl_avoid __attribute__((unused));
 '''+busy_skip+r'''
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static int rpc_send_recv_dual_once(uint8_t,const void*,uint32_t,uint8_t,void*,uint32_t,int);
-'''+fn('static int rpc_writer_retry_pause(' ,True)+fn('static void rpc_forget_leader(')+fn('static void rpc_retry_peer(')+'static __thread uint64_t rpc_tl_busy_end;\nstatic __thread int rpc_tl_busy_to_caller;\n'+fn('static void rpc_busy_answered(')+fn('static int rpc_type_mutates(')+fn('static int rpc_identified(')+fn('static const char *rpc_req_ident(')+fn('static uint64_t rpc_resolve_ms(')+fn('static void rpc_unbind_request_end(')+fn('static int rpc_send_recv_shard_once(')+fn('static int rpc_resolve_identified(')+fn('static int rpc_send_recv_shard(')+fn('static int rpc_send_recv_dual_once(',True)+fn('static int rpc_send_recv_dual(',True)+r'''
+'''+fn('static int rpc_writer_retry_pause(' ,True)+fn('static void rpc_forget_leader(')+fn('static void rpc_retry_peer(')+'static __thread int rpc_tl_busy_to_caller;\n'+fn('static int rpc_type_mutates(')+fn('static int rpc_identified(')+fn('static const char *rpc_req_ident(')+fn('static uint64_t rpc_resolve_ms(')+fn('static void rpc_unbind_request_end(')+fn('static int rpc_send_recv_shard_once(')+fn('static int rpc_resolve_identified(')+fn('static int rpc_send_recv_shard(')+fn('static int rpc_send_recv_dual_once(',True)+fn('static int rpc_send_recv_dual(',True)+r'''
 '''+fn('static int getattr_exhausted(')+'\n'+ns+r'''
-static void reset(void){full_until=0;null_conns=0;ok_at=rpc_tl_busy_end=held=0;fake_scope=fake_stall=0;lookup_case=lookup_size_delta=0;calls=sleeps=freed=drops=releases=0;reply_status=EFS_INODE_RPC_OK;fail_recv=fail_send=bad_type=expire_recv=0;now=1000;deadline=0;failover=routing_sends=mkdir_ready=mkdir_packet_len=stale_hint=0;g_group_leader[0]=0;sequence=seq_sends=0;read_hint=read_stale_loop=read_sends=0;memset(g_read_routes.slot,0,sizeof(g_read_routes.slot));}
+static void reset(void){full_until=0;null_conns=0;ok_at=held=0;fake_scope=fake_stall=0;lookup_case=lookup_size_delta=0;calls=sleeps=freed=drops=releases=0;reply_status=EFS_INODE_RPC_OK;fail_recv=fail_send=bad_type=expire_recv=0;now=1000;deadline=0;failover=routing_sends=mkdir_ready=mkdir_packet_len=stale_hint=0;g_group_leader[0]=0;sequence=seq_sends=0;read_hint=read_stale_loop=read_sends=0;memset(g_read_routes.slot,0,sizeof(g_read_routes.slot));}
 static int run(int dual,struct efs_msg_inode_reply*r){return dual?rpc_send_recv_dual(EFS_MSG_INODE_GETATTR,NULL,0,EFS_MSG_INODE_GETATTR_REPLY,r,sizeof(*r),100):rpc_send_recv_shard(0,EFS_MSG_INODE_GETATTR,NULL,0,EFS_MSG_INODE_GETATTR_REPLY,r,sizeof(*r),0,NULL);}
 int main(void){
  struct efs_msg_inode_lookup lreq={.parent=7};strcpy(lreq.name,"child");
@@ -285,26 +285,6 @@ int main(void){
   assert(rpc_send_recv_dual(EFS_MSG_INODE_CREATE,packet,sizeof(packet),EFS_MSG_INODE_GETATTR_REPLY,&mkdir_reply,sizeof(mkdir_reply),100)==EFS_OK);
   assert(routing_sends==3 && calls==(mode==1?3u:2u) && now<deadline && mkdir_packet_len==sizeof(packet));
  }
- /* K335: ftruncate()'s 8 s (deadline 9000) and 30 s (busy end 31000). A member answering BUSY for a lock or pin on the
-  * file (file_held) past the 8 s and then OK gives OK, and for ever ends at the 30 s. A BUSY without it (overload),
-  * a redirect (not the leader), no reply, or another request keeps the 8 s. */
- struct efs_msg_inode_reply sr;
- #define SEND(type) rpc_send_recv_shard(0,type,NULL,0,EFS_MSG_INODE_GETATTR_REPLY,&sr,sizeof(sr),0,NULL)
- #define EIGHT() reset();deadline=9000;rpc_tl_busy_end=31000
- EIGHT();reply_status=EFS_INODE_RPC_BUSY;held=1;ok_at=20000;
- assert(SEND(EFS_MSG_INODE_SETATTR)==EFS_OK && sr.status==EFS_INODE_RPC_OK && now>=20000 && now<31000);
- EIGHT();reply_status=EFS_INODE_RPC_BUSY;held=1;
- assert(SEND(EFS_MSG_INODE_SETATTR)==EFS_ERR_BUSY && now==31000);
- EIGHT();reply_status=EFS_INODE_RPC_BUSY;ok_at=20000;
- assert(SEND(EFS_MSG_INODE_SETATTR)==EFS_ERR_BUSY && now==9000);
- EIGHT();reply_status=EFS_INODE_RPC_NOT_PRIMARY;held=1;
- assert(SEND(EFS_MSG_INODE_SETATTR)==EFS_ERR_BUSY && now==9000);
- EIGHT();expire_recv=1;
- assert(SEND(EFS_MSG_INODE_SETATTR)==EFS_ERR_BUSY && now==9000 && deadline==9000);
- EIGHT();reply_status=EFS_INODE_RPC_BUSY;held=1;
- assert(SEND(EFS_MSG_INODE_GETATTR)==EFS_ERR_BUSY && now==9000);
- reset();deadline=9000;reply_status=EFS_INODE_RPC_BUSY;held=1; /* not inside ftruncate() */
- assert(SEND(EFS_MSG_INODE_SETATTR)==EFS_ERR_BUSY && now==9000);
  efs_node_id_t target=2,skip=0;g_group_leader[0]=3;
  rpc_retry_peer(0,2,&target,&skip,1);
  assert(!target&&skip==2&&g_group_leader[0]==3);

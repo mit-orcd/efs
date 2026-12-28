@@ -1153,6 +1153,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k367_retract.py
 	python3 tests/test_k545_reads_refused.py
 	python3 tests/test_k545_halted_member.py
+	python3 tests/test_k545_attach_fail_reader.py
 	python3 tests/test_k545_image_refused.py
 	python3 tests/test_k546_undecided_waits.py
 	python3 tests/test_k395_member_types.py
@@ -1180,6 +1181,9 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k167_victim_lease_recheck.py
 	python3 tests/test_k167_truncate_estale.py
 	python3 tests/test_k167_setattr_estale.py
+	python3 tests/test_k510_setattr_resend.py
+	python3 tests/test_k510_truncate_attr.py
+	python3 tests/test_k121_late_truncate.py --judge-selftest
 	python3 tests/test_k134_mtime_rerun.py
 	python3 tests/test_k165_report_wait.py
 	python3 tests/test_host_batch_handoff.py
@@ -1989,6 +1993,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memo
 	python3 tests/test_k102_join_segment_guard.py
 	python3 tests/test_put_quota_reclaim.py
 	python3 tests/test_k176_full_store.py
+	python3 tests/test_k510_truncate_wire.py
 	python3 tests/test_k423_burst_space.py
 	python3 tests/test_k457_eio_mounted.py
 	python3 tests/test_k395_member_allowance.py
@@ -2133,15 +2138,9 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memo
 	python3 tests/test_k122_same_chunk.py multi8
 	python3 tests/test_k122_same_chunk.py multi8-1w
 	python3 tests/test_k122_same_chunk.py multi2
-	python3 tests/test_k121_late_truncate.py slow
-	python3 tests/test_k121_late_truncate.py fenced
-	python3 tests/test_k121_late_truncate.py session
-	python3 tests/test_k121_late_truncate.py overwrite
-	python3 tests/test_k121_fwd.py
 	python3 tests/test_k121_pin_recovery.py
 	python3 tests/test_k121_dup_entry.py
 	python3 tests/test_k121_unlink_link.py
-	python3 tests/test_k121_decision_rows.py
 	python3 tests/test_k121_client_refresh.py
 	python3 tests/test_k126_victim.py
 	python3 tests/test_smoke_symlink.py
@@ -2331,6 +2330,9 @@ test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k543_overlap_lin
 	./tests/test_k507_key_length
 	./tests/test_k549_pair_merge
 	python3 tests/test_k549_attach_halt.py
+	python3 tests/test_k545_wal_failed_image.py
+	python3 tests/test_k595_send_poll.py
+	python3 tests/test_k594_send_copy.py
 	python3 tests/test_k33_growth.py
 	python3 tests/test_k35_fsync_degraded.py
 	python3 tests/test_k121_late_entry.py
@@ -2341,6 +2343,7 @@ test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k543_overlap_lin
 	python3 tests/test_pump_logging.py
 	python3 tests/test_k510_open_trunc_behaviour.py
 	python3 tests/test_k510_truncate_caller.py
+	python3 tests/test_k510_truncate_mounted.py
 	python3 tests/test_k510_stale_resize_loop.py
 	python3 tests/test_d4_plateau.py
 	python3 tests/test_k136_replica_digest.py
@@ -2359,6 +2362,12 @@ test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k543_overlap_lin
 # a case behind EFS_FAULTS cannot be skipped silently. FAULT_UNITS_DIR and FAULT_UNITS_EXTRA (e.g. -fsanitize=thread,
 # with its own LDFLAGS and a separate dir) give the tsan run. The target needs EFS_STORE_ROOT (the run's store
 # directory, per the store rules): tests/test_fault_units.py refuses to run without it.
+	python3 tests/test_k121_late_truncate.py slow
+	python3 tests/test_k121_late_truncate.py fenced
+	python3 tests/test_k121_late_truncate.py session
+	python3 tests/test_k121_late_truncate.py overwrite
+	python3 tests/test_k121_fwd.py
+	python3 tests/test_k121_decision_rows.py
 FAULT_UNITS_DIR ?= tests/faults/units
 FAULT_UNITS_EXTRA ?=
 FAULT_UNITS_LIB = $(FAULT_UNITS_DIR)/libefs.a
@@ -2438,7 +2447,7 @@ tests/test_kv_seg_stdio: override LDFLAGS += -Wl,--wrap=malloc -Wl,--wrap=setvbu
 tests/test_kv_snap_import: override LDFLAGS += -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=free
 # Compiles the real raft_host.c in this TU, like tests/decoders/apply; --wrap lets the
 # test cancel an import from inside its open and see that the pass takes h->mu before its export.
-tests/test_snap_import_pump: override LDFLAGS += -Wl,--wrap=calloc -Wl,--wrap=efs_kv_import_step -Wl,--wrap=efs_kv_import_open -Wl,--wrap=efs_kv_lsm_flush -Wl,--wrap=pthread_mutex_lock -Wl,--wrap=efs_raft_snap_imported -Wl,--wrap=efs_raft_apply_failed -Wl,--wrap=efs_raft_request_resync -Wl,--wrap=efs_raft_resync_pending -Wl,--wrap=efs_raft_applied -Wl,--wrap=efs_raft_snap_index -Wl,--wrap=efs_raft_voters -Wl,--wrap=efs_raft_role -Wl,--wrap=efs_raft_snap_import_drop -Wl,--wrap=efs_kv_lsm_sync_now -Wl,--wrap=pthread_cond_wait -Wl,--wrap=efs_raft_term -Wl,--wrap=efs_raft_commit -Wl,--wrap=efs_raft_leader -Wl,--wrap=efs_raft_read_round -Wl,--wrap=efs_raft_read_pending -Wl,--wrap=efs_raft_read_index -Wl,--wrap=efs_raft_read_context -Wl,--wrap=efs_raft_read_quorum -Wl,--wrap=efs_raft_read_proven -Wl,--wrap=fsync
+tests/test_snap_import_pump: override LDFLAGS += -Wl,--wrap=fdatasync -Wl,--wrap=calloc -Wl,--wrap=efs_kv_import_step -Wl,--wrap=efs_kv_import_open -Wl,--wrap=efs_kv_lsm_flush -Wl,--wrap=pthread_mutex_lock -Wl,--wrap=efs_raft_snap_imported -Wl,--wrap=efs_raft_apply_failed -Wl,--wrap=efs_raft_request_resync -Wl,--wrap=efs_raft_resync_pending -Wl,--wrap=efs_raft_applied -Wl,--wrap=efs_raft_snap_index -Wl,--wrap=efs_raft_voters -Wl,--wrap=efs_raft_role -Wl,--wrap=efs_raft_snap_import_drop -Wl,--wrap=efs_kv_lsm_sync_now -Wl,--wrap=pthread_cond_wait -Wl,--wrap=efs_raft_term -Wl,--wrap=efs_raft_commit -Wl,--wrap=efs_raft_leader -Wl,--wrap=efs_raft_read_round -Wl,--wrap=efs_raft_read_pending -Wl,--wrap=efs_raft_read_index -Wl,--wrap=efs_raft_read_context -Wl,--wrap=efs_raft_read_quorum -Wl,--wrap=efs_raft_read_proven -Wl,--wrap=fsync
 tests/test_snap_import_pump: tests/test_snap_import_pump.c tests/test_snap_import_host.c src/server/raft_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_snap_import_pump.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB) $(LDFLAGS)
 tests/test_snap_cut_unsynced: override LDFLAGS += -Wl,--wrap=fsync -Wl,--wrap=fdatasync -Wl,--wrap=efs_raft_log_new_bytes
@@ -2478,7 +2487,7 @@ tests/test_k507_damaged_apply: tests/test_k507_damaged_apply.c src/server/raft_h
 tests/test_k507_damaged_apply: override LDFLAGS += -Wl,--wrap=pread
 tests/test_wal_failed_halt: tests/test_wal_failed_halt.c src/server/raft_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_wal_failed_halt.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB) $(LDFLAGS)
-tests/test_wal_failed_halt: override LDFLAGS += -Wl,--wrap=fsync -Wl,--wrap=fdatasync
+tests/test_wal_failed_halt: override LDFLAGS += -Wl,--wrap=fsync -Wl,--wrap=fdatasync -Wl,--wrap=efs_telemetry_log -Wl,--wrap=pread
 tests/test_wal_failed_three: tests/test_wal_failed_three.c src/server/raft_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_wal_failed_three.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB) $(LDFLAGS)
 tests/test_wal_failed_three: override LDFLAGS += -Wl,--wrap=fsync -Wl,--wrap=fdatasync

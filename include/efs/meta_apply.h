@@ -1383,6 +1383,10 @@ int efs_meta_apply_truncate_precond(struct efs_kv *kv, efs_ino_t ino,
                                     const struct efs_meta_trunc_expect *e,
                                     uint64_t revision, uint64_t epoch,
                                     uint64_t size);
+/* K510: the handler's receipt read before any pin or proposal: 1 when this identity has a receipt (*rep holds its
+ * recorded result), 0 when none, negative on error. The apply itself is unchanged (1.0.1 order). */
+int efs_meta_apply_truncate_receipt(struct efs_kv *kv, efs_ino_t ino, const struct efs_opid_req *q,
+                                    struct efs_opid_reply *rep);
 
 /* Same, but only while the row's content_epoch is still expected_epoch:
  * the epoch the publish that needs the lane was checked against. A lane

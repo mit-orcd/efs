@@ -1739,6 +1739,8 @@ static int efs_fuse_open_ino_run(fuse_ino_t ino, struct fuse_file_info *fi)
         if (efs_mode_is_dir(row.mode))
             return -EISDIR;
         int trc = efs_fuse_truncate_ino(row.ino, 0, fi);
+        if (trc == -EBUSY)
+            trc = -EIO; /* K510: POSIX open() has no EBUSY for this, and no program retries it */
         if (trc != 0)
             return trc == -ENOENT ? -ESTALE : trc; /* inode removed under the truncate: re-walk */
     }

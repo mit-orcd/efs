@@ -345,12 +345,36 @@ int efs_meta_apply_truncate_precond(struct efs_kv *kv, efs_ino_t ino,
     rc = efs_opid_probe(v_rc, vrc, &q->id, &rep);
     if (rc < 0)
         return rc;
+#if EFS_FAULTS
+    if (rc == 1 && getenv("EFS_FAULT_TRUNC_RECEIPT_MISS")) /* K121 receipt arm (test only): no receipt found */
+        rc = 0;
+#endif
     if (rc == 1)
         return EFS_OK;
     if (!e->revision || e->revision != revision || e->epoch != epoch ||
         e->size != size)
         return EFS_ERR_STALE;
     return EFS_OK;
+}
+
+int efs_meta_apply_truncate_receipt(struct efs_kv *kv, efs_ino_t ino, const struct efs_opid_req *q,
+                                    struct efs_opid_reply *rep)
+{
+    uint8_t k_rc[EFS_KV_KEY_MAX], v_rc[EFS_OPID_VAL_MAX];
+    uint32_t krc = 0, vrc = sizeof(v_rc);
+    int rc;
+
+    if (!kv || !ino || !q || !rep)
+        return EFS_ERR_INVAL;
+    rc = truncate_receipt_load(kv, ino, q, k_rc, &krc, v_rc, &vrc);
+    if (rc != EFS_OK)
+        return rc;
+    rc = efs_opid_probe(v_rc, vrc, &q->id, rep);
+#if EFS_FAULTS
+    if (rc == 1 && getenv("EFS_FAULT_TRUNC_RECEIPT_MISS")) /* K121 receipt arm (test only): as the precondition and the apply */
+        rc = 0;
+#endif
+    return rc;
 }
 
 /* `cmp`: K121 compare (inode row bytes, own-group lane seqs) after the receipt probe;
@@ -401,6 +425,12 @@ static int truncate_lazy_inner(struct efs_kv *kv,
     rc = efs_opid_probe(v_rc, vrc, &t->q.id, &rep);
     if (rc < 0)
         return rc;
+#if EFS_FAULTS
+    if (rc == 1 && getenv("EFS_FAULT_TRUNC_RECEIPT_MISS")) /* K121 receipt arm (test only): no receipt found */
+        rc = 0;
+    if (rc == 1)
+        fprintf(stderr, "raft-host: truncate replayed from receipt ino=%llu\n", (unsigned long long)t->ino);
+#endif
     if (rc == 1) {
         if (!rep.ino)
             return EFS_ERR_STALE; /* acknowledged and reclaimed: no result */

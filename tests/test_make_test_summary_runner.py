@@ -394,6 +394,28 @@ try:
     tsv = Path(d, 'timings.tsv').read_text().splitlines()
     assert tsv[0] == 'index\tseconds\trc\tcommand\tbudget' and len(tsv) == 5, tsv
     assert {l.split('\t')[4] for l in tsv[1:]} == {'100', '90', '0.1', ''}, tsv
+
+    # Overtime: over 3 times the budget AND more than 60 s above it, each side of both.
+    rule = {}
+    exec(next(l for l in runner.splitlines() if l.startswith('def overtime(')), rule)
+    over = rule['overtime']
+    assert over(90.1, 30) and not over(89.9, 30)      # 3 times (+60 is met)
+    assert over(70.1, 10) and not over(69.9, 10)      # +60 (3 times is met)
+    assert not over(500.0, None)
+    # A passing overtime command is a failure line, the list goes on and is red
+    # (the 60 s margin cut to 0.1 s for this run).
+    assert runner.count('sec>b+60') == 1
+    d = tempfile.mkdtemp(prefix='efs-summary-runner-'); dirs.append(d)
+    Path(d, 'tests').mkdir(); Path(d, 'tmp').mkdir()
+    Path(d, 'tests/budgets.tsv').write_text('command\tbudget_s\tslots\treason\nsleep 0.6\t0.1\t1\t\n')
+    Path(d, 'cmds.txt').write_text('sleep 0.6\necho after > after\n')
+    r = subprocess.run([sys.executable, '-c', runner.replace('sec>b+60', 'sec>b+0.1')], cwd=d,
+                       env=dict(os.environ, EFS_TEST_JOBS='1'), timeout=60)
+    s = Path(d, 'summary.txt').read_text().splitlines()
+    assert r.returncode == 1 and ' FAIL 1 ' in s[0] and 'STATUS FAIL' in s[0] and 'OVERBUDGET' not in s[0], s
+    assert len(s) == 2 and s[1].split('\t')[:3] == ['0', '0', 'sleep 0.6'], s
+    assert s[1].split('\t')[3].startswith('FAIL overtime 0.') and s[1].split('\t')[3].endswith(' budget 0.1'), s
+    assert Path(d, 'after').read_text() == 'after\n' and Path(d, 'tmp/fail-0.log').exists()
 finally:
     if sys.exc_info()[0] is None:
         for d in dirs: shutil.rmtree(d, ignore_errors=True)
