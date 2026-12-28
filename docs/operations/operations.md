@@ -117,10 +117,11 @@ is no rolling upgrade.
 2. Stop the applications, then every client: `./scripts/client.sh stop MOUNTPOINT`.
    If a stop is refused, keep the servers running and resolve it.
 3. Stop every server by its storage path: `./scripts/server.sh stop STORAGE`. It
-   must print `stopped, orderly`. Exit 0 without that line means no daemon was
-   found there; investigate exit 1, 3 or 4.
-4. Install the same build on every server and client host. A mount with another
-   build is not refused, so compare the version printed by `./efsd --version` and
+   must print `stopped, orderly`. Exit 0 without that line means nothing was
+   stopped (no daemon found there, or `process retained`): check that none runs.
+   Investigate exit 1, 3 or 4.
+4. Install the same build on every server and client host. A mount's build is
+   not checked, so compare the version printed by `./efsd --version` and
    `./efs-fuse --version` yourself (the `Versions` line of `status` covers the
    servers only).
 5. Start the servers with the same commands. Never run `server.sh init` or
@@ -149,7 +150,11 @@ for a mount at `/mnt/efs`; use one log per mount):
 grep -E 'efs-fuse daemon pid=|session uuid=' /mnt/efs-fuse-efs.log | tail -n 2
 ```
 
-After a crash, a UUID belongs to the dead mount only when all three hold:
+**Do this before you mount again.** After a new mount the last pair is the new,
+live session. If you already did, list every pair (the same command without
+`| tail -n 2`) and apply the two tests below to each.
+
+A UUID belongs to a dead mount when both hold:
 
 1. It is on a `session uuid=` line of that mount's own log. A log shared by several
    mounts proves nothing.
@@ -157,15 +162,16 @@ After a crash, a UUID belongs to the dead mount only when all three hold:
    (`ps -o args= -p P` prints nothing, or a command that is not `efs-fuse` on that
    mount point), or its host is powered off, rebooted since or cut off from the
    cluster. A mount started with `-f` logs no pid line; use the pair you saved.
-3. The cluster names the same UUID: `owner uuid=` from
-   `raft-rights-holder`, or `holder uuid=` from `raft-append-holders`
-   ([steps](../how-it-works/failure-routes.md#raft-rights-holder)).
 
-A UUID is never used by a second process, so a UUID that a dead process printed
-cannot belong to a live mount. If the log is lost, the UUID is the dead mount's
-only if you can list every mount of this cluster and each live one shows another
-UUID in its own log. If you cannot show this, do not fence: power off or isolate
-the host first.
+A UUID is never used by a second process, so one that a dead process printed cannot
+belong to a live mount. The cluster says which session holds the file: `owner uuid=`
+from `raft-rights-holder`, or `holder uuid=` from `raft-append-holders`
+([steps](../how-it-works/failure-routes.md#raft-rights-holder)). Fence that UUID
+only; if it is not one you proved dead, stop.
+
+If the log is lost, the UUID the cluster names is a dead mount's only if you can
+list every mount of this cluster and each live one shows another UUID in its own
+log. If you cannot show this, do not fence: power off or isolate the host first.
 
 ```bash
 ./efs-mgmt raft-session SERVER:PORT fence UUID

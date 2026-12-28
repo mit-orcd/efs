@@ -1,8 +1,8 @@
 # 1.0.1 user pages: corrections and a run of the changed commands (Dec 28)
 
 **Purpose:** fix statements in pages users follow that the released build does not bear out, and run every changed command
-block once. **Verdict: PASS** for the blocks as committed at `1a05dc50cb95`, one run each, after two faults that the first run
-showed. Not a release gate.
+block once. **Verdict: PASS** for the blocks as committed at `1a05dc50cb95` (unchanged since), one run each with the
+substitutions below, after two faults that the first run showed. Not a release gate.
 
 **Build:** `v1.0.1-alpha` (`156e831bb7bd`), `make efsd efs-fuse efs-mgmt efs-bench` with the private libfuse 3.18.3
 (`io_uring=no`). **Host:** fcstor003 (shared with other sessions' tests), three servers and two mounts on it, TCP loopback,
@@ -12,11 +12,15 @@ stores under `/data1/01`, plain build, default quotas.
 from the pages at a commit; its header gives the steps and every change from the page text (ports, mount directory,
 placeholders). Nothing is removed afterwards.
 
+**Not as written:** the tracker forbids ports 17000-17999 (P17K) and keeps mounts under `/tmp/efs/mounts/<run>`
+(CLIENT-OK), so ports 1743x ran as 4743x, and quickstart's `mnt="${EFS_DEMO_ROOT:?...}/mnt"` and step 3's client stop used a
+mount directory there. Those two literal forms did not run.
+
 ## First run (`c9cb951ae612`)
 
 | Command | Result |
 |---|---|
-| quickstart steps 1-3 | as written on the page |
+| quickstart steps 1-3 | exit 0, with the substitutions above |
 | `efs-bench ... --size 256M --workers 1`, then `--read` | **both FAIL** (`rc=-1`, exit 1); the write stopped at 260,046,848 bytes (248 MiB) |
 | `grep -E '^efs-fuse daemon pid=\|^session uuid=' LOG` | **printed nothing**: each log line starts with a time |
 
@@ -38,6 +42,7 @@ The 256M failure is one run of the release build. The [K578 page](k578-efs-bench
 | fence | `status=0 rc=0`, exit 0; another mount then appended and `fsync`ed; size 1, so the 4096 unstored bytes were lost |
 | one server stopped | `Protection: DEGRADED: node 3 is not up, ... (0 chunks and 0 packed segments marked degraded)`, exit 1; `full` again after the start |
 | `efs-fuse ... -o io_uring` | refused with the `io_uring=no` message, exit 1 |
+| step 2 again with no server running | `client.sh`: `ERROR: efs-fuse failed rc=1`, block exit 1; the mount directory stayed empty (no `world.txt`) |
 
 ## Not covered
 
@@ -45,4 +50,11 @@ The 256M failure is one run of the release build. The [K578 page](k578-efs-bench
 - Proof with a lost log or a lost host, a `-f` mount and a log shared by `EFS_FUSE_LOG`: read from source only.
 - That a mount with another build is accepted: read from the source (`include/efs/protocol.h`, the client hello has no build).
 - P10 and P52: changed to match the 1.0.1 release notes; their tests were not run again.
-- `Protection: LOST`, `server.sh stop` exits 1, 3 and 4: read from source.
+- `Protection: LOST`, `server.sh stop` exits 1, 3 and 4, and `io_uring=unknown`: read from source.
+- `raft-append-holders` naming a holder: the forced case held no open append, so it listed none.
+
+## Outputs and leftovers (fcstor003, all kept)
+
+- `~/orcd/scratch/efs/816bcbc2-docs101/`: source, build, `run.log` (first run), `run2.log` (second), `neg.log`.
+- Stores: `/data1/01/816bcbc2-docs101/efs-demo.qS17LS`, `/data1/01/816bcbc2-docs101/efs-demo.p9C2ZK`.
+- `/tmp/efs/mounts/816bcbc2-docs101/`: mount directories and mount logs. No daemon or mount left; hold released.

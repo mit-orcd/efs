@@ -107,7 +107,8 @@ development files are on the host when `make libfuse` runs (Debian and Ubuntu:
 `numactl-devel`); on nuc they were not, so it was built without. Its last
 lines say which. `./efs-fuse --version` then prints `io_uring=no`, and
 `efs-fuse` refuses `-o io_uring` with that library (exit 1, naming the missing
-packages).
+packages). A libfuse that `make libfuse` did not install shows `io_uring=unknown`:
+the option is then accepted and does not show that the library has the transport.
 
 ## Configuration
 
