@@ -9640,7 +9640,13 @@ static void test_k121_design_standing_stage(void)
     p.publication_id = p.put_id;
     p.put_fragment_len = EFS_MIN_CHUNK_SIZE / 2;
     p.put_member_mask = 7;
-    CHECK(efs_put_ticket_from_pub(&p, &tk) == EFS_OK && efs_put_ticket_admit(l.f.kv, &tk) == EFS_OK, "admitted");
+    CHECK(efs_session_create(l.f.kv, sender.client_uuid, 1) == EFS_OK &&
+              efs_session_register(l.f.kv, sender.client_uuid, 1, lsh) == EFS_OK &&
+              efs_session_establish(l.f.kv, 1, sender.client_uuid, 1) == EFS_OK, "session on the lane's shard");
+    int arc = efs_put_ticket_from_pub(&p, &tk);
+    arc = arc == EFS_OK ? efs_put_ticket_admit(l.f.kv, &tk) : arc;
+    printf("K121 stage ticket admit rc=%d\n", arc);
+    CHECK(arc == EFS_OK, "admitted");
     memcpy(t.bytes, &born, 8);
     memset(t.bytes + 8, 0x5E, 8);
     memset(&parts, 0, sizeof(parts));
