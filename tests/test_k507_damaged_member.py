@@ -83,7 +83,7 @@ try:
     for i in range(n_unlinked, min(n, n_unlinked + 200)):
         os.unlink(d / f'f{i:06d}')      # and calls still succeed with it halted
     rc, out = mgmt(env, 'raft-status', c.ep(3))
-    assert rc == 0 and re.search(r'halted: unreadable KV block', out), out
+    assert rc == 0 and re.search(r'halted: damaged KV store', out), out
     print('\n'.join(x for x in c.last_run(3).splitlines() if 'kv-store' in x or 'INCOMPATIBLE' in x)[:1500])
     rc, out = mgmt(env, 'status', c.ep(1))
     print('\n'.join(x for x in out.splitlines() if 'node 3' in x))

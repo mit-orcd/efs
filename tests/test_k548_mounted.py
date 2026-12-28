@@ -102,10 +102,10 @@ def unlink_until_halted():
             removed.append(old.pop())
             (d / removed[-1]).unlink()
             gone += 1
-        if 'unreadable KV block' in status(3):
+        if 'damaged KV store' in status(3):
             break
     end = time.monotonic() + 30 * k.SLOW
-    while time.monotonic() < end and 'unreadable KV block' not in status(3):
+    while time.monotonic() < end and 'damaged KV store' not in status(3):
         time.sleep(0.2)
     return gone
 
@@ -155,7 +155,7 @@ try:
             f.write(b'\xff' * (index_at - first_len))
             damaged += index_at - first_len
     gone = unlink_until_halted()
-    halted = 'unreadable KV block' in status(3)
+    halted = 'damaged KV store' in status(3)
     print(f'{damaged} bytes overwritten; {gone} files removed; member 3 halted={halted}')
     if not halted:
         sys.exit(2)
@@ -171,7 +171,7 @@ try:
         time.sleep(30)
         show(3)
         # the resync itself must fail: a restart alone can already leave this member refusing to start
-        assert 'unreadable KV block' in status(3) and 'import installed' not in c.last_run(3), 'resync healed it'
+        assert 'damaged KV store' in status(3) and 'import installed' not in c.last_run(3), 'resync healed it'
         print('RESYNC alone: member 3 still halted, no image installed', flush=True)
         phase('restart after resync')
         c.stop(3)
@@ -186,7 +186,7 @@ try:
                         if 'INCOMPATIBLE' in x or 'rebuild-kv' in x or 'import installed' in x or 'import failed' in x
                         or 'refus' in x
                         )[:2500])
-        still = not up or not c.alive(3) or 'unreadable KV block' in status(3)
+        still = not up or not c.alive(3) or 'damaged KV store' in status(3)
         print(f'RESYNC + restart: member 3 started={up}, {more} more files removed; still out={still}', flush=True)
         assert still, 'raft-resync and a restart brought member 3 back: no red-before'
         phase('rebuild from there: member 3 stopped')

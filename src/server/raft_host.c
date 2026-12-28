@@ -4234,7 +4234,7 @@ static void host_mark_incompatible(struct host_group *g, uint64_t index, uint64_
     if (g->halt_txn == EFS_ERR_STORE) {
         efs_telemetry_log(0,
                 "raft-host: group=%u INCOMPATIBLE entry index=%llu term=%llu tag=%u sub=%u: this member's KV store holds "
-                "an unreadable block (see the kv-store line); apply halted, group not served. To bring it back, stop this "
+                "an unreadable block (kv-store line) or one key range twice (kv-lsm line); apply halted, group not served. To bring it back, stop this "
                 "member and run efsd --rebuild-kv STORAGE\n",
                 g->group, (unsigned long long)index, (unsigned long long)term,
                 (unsigned)g->incompat_tag, (unsigned)g->incompat_sub);

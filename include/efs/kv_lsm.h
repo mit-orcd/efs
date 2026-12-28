@@ -96,7 +96,7 @@ int efs_kv_lsm_flush_nowait(struct efs_kv *kv);
 int efs_kv_lsm_compact(struct efs_kv *kv);
 
 /* K549: two level 1 segments (their numbers) that both hold keys in lo..hi, so reads there can miss rows. nth counts
- * the pairs from 0; EFS_ERR_NOT_FOUND past the last. The server halts the groups of the shards in that range. */
+ * the pairs from 0; EFS_ERR_NOT_FOUND past the last. The server does not use the range: any pair halts both groups. */
 struct efs_kv_lsm_overlap {
     uint64_t a, b;
     uint8_t lo[EFS_KV_KEY_MAX], hi[EFS_KV_KEY_MAX];

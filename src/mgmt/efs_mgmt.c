@@ -304,11 +304,11 @@ static const char *halted_text(const struct efs_raft_group_status *g)
     if (g->halted != 1 && g->halted != 3)
         return "unknown state";
     if (g->max_unapplied && g->unapplied + EFS_RAFT_AE_MAX > g->max_unapplied)
-        return g->halted == 1 ? "unreadable KV block; store failed, not leading, votes, no longer takes entries; "
+        return g->halted == 1 ? "damaged KV store; store failed, not leading, votes, no longer takes entries; "
                                 "rebuild from a sound member: efsd --rebuild-kv"
                               : "store failed, not leading, votes, no longer takes entries; "
                                 "rebuild from a sound member: efsd --rebuild-kv";
-    return g->halted == 1 ? "unreadable KV block; store failed, not leading, still voting; "
+    return g->halted == 1 ? "damaged KV store; store failed, not leading, still voting; "
                             "rebuild from a sound member: efsd --rebuild-kv"
                           : "store failed, not leading, still voting; rebuild from a sound member: efsd --rebuild-kv";
 }
