@@ -12020,7 +12020,6 @@ int efs_client_append_stage_alloc(efs_ino_t ino, size_t size, struct efs_append_
         p->node[i] = efs_buf_metadata_alloc(sizeof(*p->node[i]));
         p->own[i] = dcache_own_new(cs);
         if (!p->body[i] || !p->node[i] || !p->own[i]) goto nomem;
-        memset(p->body[i], 0, cs);
         memset(p->node[i], 0, sizeof(*p->node[i]));
     }
     /* Allocate an empty unit slot before any reservation, without changing
@@ -12170,6 +12169,11 @@ void efs_client_append_stage_commit(struct efs_append_stage *p, uint64_t offset,
         }
         if (efs_writer_state_owned(e->writer) || (e->data && e->len != p->cs)) abort();
         if (!e->data) {
+            /* K603: the pool's body holds old bytes. Most appends find a body here and never touch the staged one;
+             * one that is used is made whole (zeros and the append's bytes) before the cache can see it. */
+            memset(p->body[i], 0, off);
+            memcpy(p->body[i] + off, src, n);
+            memset(p->body[i] + off + n, 0, p->cs - off - n);
             if (dcache_take(e, p->ino, ci, p->body[i], p->cs) != EFS_OK) abort();
             p->body[i] = NULL;
             /* Never claim zeros outside our range are a published base. */
@@ -12182,8 +12186,8 @@ void efs_client_append_stage_commit(struct efs_append_stage *p, uint64_t offset,
             }
             dcache_own_give(e, &p->own[i]);
             dcache_add_range(e, off, n);
+            memcpy(e->data + off, src, n);
         }
-        memcpy(e->data + off, src, n);
         pthread_mutex_unlock(mu);
         efs_rdcache_invalidate(p->ino, ci);
         dcache_account_extra(p->ino, ci);

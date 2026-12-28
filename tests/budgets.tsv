@@ -691,6 +691,7 @@ python3 tests/test_append_oracle.py	30	1	fast suite, 30 s ceiling	test	harness	W
 python3 tests/test_append_failover_accounting.py	30	1	fast suite, 30 s ceiling	test	harness	K15/K29 accounting rule of tests/live/append_failover.py (no cluster)
 python3 tests/test_append_reserve_budget.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.append,client/efs_fuse.open	The actual reservation loop keeps one identity and bounds sleep/relock
 python3 tests/test_append_prepared.py	30	1	fast suite, 30 s ceiling	test	client/write,client/efs_fuse.write	Prepared append fault injection: no reserve before admission; exact prefix, sparse cache and publication exclusion
+python3 tests/test_append_prepared.py --mutations	20	1	fstor007 (Dec 28) solo 12.7 s; 1.25 x 12.7 = 15.9 s, rounded up to 20 s	test-slow	client/write,client/efs_fuse.write	K603: each of five deliberate breaks of the prepared append turns its unit red
 python3 tests/test_append_stage_order.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.append	Prepared reservation releases its acceptor before retries, unit drain and abandon
 python3 tests/test_append_taken_back.py	30	1	fast suite, 30 s ceiling	test	client/write,client/efs_fuse.append	An O_APPEND write() into a taken-back part keeps its bytes
 python3 tests/test_append_extent.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	Owner rejects unrepresentable append geometry before atomic or batched proposal
