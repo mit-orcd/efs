@@ -2,7 +2,8 @@
 """K595: over TCP a member whose socket takes nothing does not delay the sends to the other members.
 
 The real put_fragments_parallel_once of src/client/write.c over real sockets (socketpairs; a full one is filled to
-EAGAIN). The connection pool, the node marks and the reply side are stubs; a send is a real write."""
+EAGAIN), and the real retry loop put_fragments_parallel_run over it. The connection pool, the node marks and the reply
+side are stubs; a send is a real write."""
 from pathlib import Path
 import os, shlex, subprocess, sys, tempfile
 
@@ -47,7 +48,7 @@ static int efs_client_rpc_past_deadline(void){return deadline && report_clock_ms
 
 /* What left, in order: 'S' a frame written, 'R' a connection returned, 'D' dropped; `held` is how many of the other
  * members' frames were in their peers' receive buffers at that moment. */
-static struct {char what; int member, held; uint64_t waited;} ev[16];
+static struct {char what; int member, held; uint64_t waited;} ev[16]; /* four attempts of three */
 static int nev, fails, outpolls, expired;
 static uint64_t blocked_ms;
 static int held(int but){int n=0;for(int i=0;i<3;i++){int b=0;if(i!=but&&peer[i]>=0){assert(!ioctl(peer[i],FIONREAD,&b));n+=b==EFS_PUT_UPLOAD_HEADER_LEN+1;}}return n;}
@@ -95,6 +96,27 @@ static uint64_t noted;static uint64_t efs_client_commit_note(efs_node_id_t n){(v
 int efs_conn_recv_put_reply(struct efs_conn *c,uint8_t *t,uint8_t *status,uint8_t *path,uint64_t *epoch,uint64_t *ack,struct efs_put_full *full){(void)c;(void)full;*epoch=123;*ack=0;*t=EFS_MSG_PUT_CHUNK_REPLY;*status=EFS_PUT_CHUNK_OK;*path=0xff;return 0;}
 ''' + fn('static int put_recv_reply(') + fn('static void put_drain_verdict(') + fn('static int put_reply_pollfds(') \
     + early + fn('static int put_fragments_parallel_once(') + r'''
+/* what the retry loop uses beyond one attempt; none of it is reached when members are only slow */
+struct efs_wait;
+#include "put_phase.h"
+static const unsigned PUT_FULL_ASK_MS=50;
+static void *efs_wait_current(void){return NULL;}
+static void efs_wait_moved(struct efs_wait *w,uint64_t t){(void)w;(void)t;}
+static uint64_t efs_wait_now_ms(void){return report_clock_ms();}
+static int own_wait_expired(struct efs_wait *w){(void)w;return 0;}
+static void node_note_back(efs_node_id_t n){(void)n;}
+static int put_quota_has_spares(const efs_node_id_t *n,uint32_t m){(void)n;(void)m;return 0;}
+static void efs_client_conn_invalidate_node(efs_node_id_t n){(void)n;fails++;}
+static int put_full_member(efs_node_id_t n){(void)n;return 0;}
+static int put_full_slots_final(const efs_node_id_t *n,uint32_t m){(void)n;(void)m;return 0;}
+const char *efs_strerror(int e){(void)e;return "no quorum";}
+static int report_retry_pause(useconds_t us){usleep(us);return EFS_OK;}
+static int efs_client_node_reprobe(efs_node_id_t n){(void)n;return 0;}
+static int efs_client_node_full_unheld(efs_node_id_t n){(void)n;return 0;}
+static int efs_client_nodes_wait_answer(const efs_node_id_t *n,int c,struct efs_wait *w){(void)n;(void)c;(void)w;return 0;}
+static void efs_client_nodes_force_reprobe(void){}
+static int degraded_record(efs_ino_t i,uint32_t c,uint64_t o,const efs_node_id_t *n,uint32_t m,int f){(void)i;(void)c;(void)o;(void)n;(void)m;(void)f;return EFS_OK;}
+''' + fn('static int put_fragments_parallel_run(') + r'''
 static void setup(void){
  for(int i=0;i<3;i++){int sv[2];assert(!socketpair(AF_UNIX,SOCK_STREAM,0,sv));conns[i].fd=sv[0];peer[i]=sv[1];}
  nev=fails=outpolls=expired=0;blocked_ms=0;}
@@ -159,6 +181,14 @@ int main(void){
  cell="all full";puts(cell);{uint64_t four=0;for(int k=0;k<4;k++){setup();fill(0);fill(1);fill(2);run(5000);four+=blocked_ms;
  CHECK(rc==EFS_ERR_NO_QUORUM&&nev==3&&at('R',0)>=0&&at('R',1)>=0&&at('R',2)>=0&&failed[0]==2&&failed[1]==2&&failed[2]==2&&!fails);
  CHECK(expired==1&&blocked_ms>=290&&blocked_ms<360);done();}CHECK(four>=1190);}
+ /* the same through the retry loop: four attempts and its pauses, no sooner than with one poll per member */
+ cell="all full, retry loop";puts(cell);setup();fill(0);fill(1);fill(2);{
+  struct efs_put_ticket ticket={.ino=1,.ci=0,.nodes={1,2,3},.fragment_len=1};
+  static const uint8_t byte=9;const uint8_t *fr[3]={&byte,&byte,&byte};uint32_t quota=0,unreachable=0;uint64_t seq[3],epoch[3],pos[3];
+  deadline=report_clock_ms()+30000;uint64_t from=report_clock_ms();
+  rc=put_fragments_parallel_run(&ticket,fr,&quota,seq,epoch,pos,&unreachable,NULL);
+  uint64_t took=report_clock_ms()-from;printf("  rc=%d releases=%d blocked_ms=%llu took_ms=%llu\n",rc,nev,(unsigned long long)blocked_ms,(unsigned long long)took);
+  CHECK(rc==EFS_ERR_NO_QUORUM&&nev==12&&!fails&&!unreachable);CHECK(blocked_ms>=1190&&took>=1890&&took<2700);}done();
  /* all three full, one drains at 150 ms: it is sent to then */
  cell="full then one drains";puts(cell);setup();fill(0);fill(1);fill(2);drain_ms=150;{pthread_t th;int fd=peer[1];assert(!pthread_create(&th,NULL,drain_later,&fd));run(5000);pthread_join(th,NULL);}
  CHECK(at('S',1)==0&&ev[0].waited>=140&&!failed[1]&&failed[0]==2&&failed[2]==2&&blocked_ms>=290&&blocked_ms<360);done();
@@ -173,5 +203,5 @@ with tempfile.TemporaryDirectory(prefix='efs-k595-') as d:
     p = Path(d) / 't.c'
     p.write_text(code)
     subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-D_GNU_SOURCE'] + cflags() + ['-Wall', '-Wextra', '-Werror',
-                   '-Wno-unused-function', '-pthread', '-I' + str(root / 'include'), str(p), '-o', str(p.with_suffix(''))], check=True)
+                   '-Wno-unused-function', '-pthread', '-I' + str(root / 'include'), '-I' + str(root / 'src/client'), str(p), '-o', str(p.with_suffix(''))], check=True)
     sys.exit(subprocess.run(wrap() + [str(p.with_suffix(''))], timeout=90).returncode)
