@@ -271,7 +271,7 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
   running cluster; 1.0 has it too, by reading). *When:* the metadata has two groups, led by two different servers, and each of
   these servers stays behind in the other's group for about 30 s. *You see:* `stat()` and other lookups by name can fail with
   `EIO` after about 31 s, or take that long, on both mounts tested, one of them on the up-to-date server. In the test, with
-  files of 8 MiB, 5 of 8 `stat()` calls failed and 3 answered after 17 to 30 s. Creating files worked there. These calls change
+  files of 8 MiB, 5 of 8 `stat()` calls failed and 3 answered after 17 to 30 s. Creating files worked there; in a small test of the code `open(O_CREAT)` failed the same way after 30 s. These calls change
   nothing, so no data is lost (by reading). *Do:* call it again once the servers have caught up (not tested).
 - **Two servers stopped in a cluster of four or more** ([K585](../status/2026-12/found-with-101-20261228.md#k585), mount test on one host, over TCP and RDMA; 1.0 has it too, by
   reading). *When:* two servers stop at about the same time, and both are among the three chosen for a new part of a file.
@@ -346,8 +346,8 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
   older ones. By reading the code, 1.0 has it too, in more cases. *Do:* no tested way around it is known.
 - **A save ends in `EIO` when the servers accept no new connection** ([K538](../status/k/K538.md), mount test; 1.0 has it too).
   *When:* the servers answer on the connections a mount already holds but accept no new one (the test forces this).
-  *You see:* `fsync()` can return `EIO`, usually after 30 to 40 s and sometimes sooner (from 8 s in our
-  tests, [K541](../status/k/K541.md)), though the servers still answer. The same can happen
+  *You see:* `fsync()` can return `EIO`, usually after 30 to 40 s and sometimes sooner (from 3.8 s in our
+  tests, [K541](../status/k/K541.md): one server stopped for a restart, another at its connection limit), though the servers still answer. The same can happen
   between two servers: one that cannot reach a new leader because that one accepts no new connection answers "busy", and `open()` and `fsync()` return
   `EIO` after 30 to 38 s ([K586](../status/2026-12/found-with-101-20261228.md#k586), test hook). *Do:* check why the
   servers accept no new connection, then write the data again and call `fsync()` (not tested).
