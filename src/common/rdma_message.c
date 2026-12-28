@@ -1,3 +1,4 @@
+#include "efs/protocol.h"
 #include "efs/rdma_message.h"
 #include <stdlib.h>
 #include <string.h>
@@ -102,19 +103,31 @@ static void unreserve(struct efs_rmsg_rx *r, uint32_t n)
     r->used-=n;
     __atomic_fetch_sub(&r->global->used,n,__ATOMIC_RELAXED);
 }
+static void drop_active(struct efs_rmsg_rx *r)
+{
+    if (!r->active) return;
+    r->dealloc(r->active_mem); unreserve(r,r->active_held); r->active=r->active_mem=NULL;
+}
 void efs_rmsg_rx_release(struct efs_rmsg_rx *r)
 {
     if (!r->count) return;
     struct efs_rmsg_view *v=&r->queue[r->head];
-    if (!v->body) { r->dealloc(v->frame); unreserve(r,v->len); }
+    if (!v->body) { r->dealloc(v->mem); unreserve(r,v->held); }
     memset(v,0,sizeof(*v));
     r->head=(r->head+1)%r->capacity; r->count--;
 }
+void *efs_rmsg_rx_take(struct efs_rmsg_rx *r)
+{
+    if (!r->count || r->queue[r->head].body) return NULL; /* direct view: no buffer to hand over */
+    struct efs_rmsg_view *v=&r->queue[r->head];uint8_t *p=v->mem;
+    memmove(p,v->frame+5,v->len-5); /* to what alloc returned: the caller frees it */
+    unreserve(r,v->held);
+    memset(v,0,sizeof(*v));r->head=(r->head+1)%r->capacity;r->count--;
+    return p;
+}
 void efs_rmsg_rx_destroy(struct efs_rmsg_rx *r)
 {
-    if (r->active) {
-        r->dealloc(r->active); unreserve(r,r->active_total); r->active=NULL;
-    }
+    drop_active(r);
     while (r->count) efs_rmsg_rx_release(r);
     r->active_total=r->received=0; r->broken=1;
 }
@@ -123,9 +136,7 @@ static int fail(struct efs_rmsg_rx *r)
     /* A synchronous handler may borrow the FIFO head while send-side
      * progress encounters a corrupt later message. Preserve complete views
      * until explicit release/destruction; never free beneath that borrower. */
-    if (r->active) {
-        r->dealloc(r->active); unreserve(r,r->active_total); r->active=NULL;
-    }
+    drop_active(r);
     r->active_total=r->received=0; r->broken=1; return -1;
 }
 int efs_rmsg_rx_init(struct efs_rmsg_rx *r, struct efs_rmsg_budget *global,
@@ -181,9 +192,20 @@ int efs_rmsg_rx_feed(struct efs_rmsg_rx *r, const void *frame, size_t len)
             r->last_id=h.id; r->count++;
             return 1;
         }
-        if (reserve(r,h.total)) return fail(r);
-        r->active=r->alloc(h.total);
-        if (!r->active) { unreserve(r,h.total); return fail(r); }
+        /* K598: h.length>=5 was checked above, so p[4] is the message type. The server writes a PUT's data to
+         * the drive with O_DIRECT from where it lies here: after the 5-byte frame header and the PUT header.
+         * Other types keep alloc's base, which dispatch needs for its request structs. */
+        int put = p[4]==EFS_MSG_PUT_CHUNK;
+        uint32_t held = h.total + (put ? EFS_RMSG_PUT_SLACK : 0);
+        if (reserve(r,held)) return fail(r);
+        r->active_mem=r->alloc(held);
+        if (!r->active_mem) { unreserve(r,held); return fail(r); }
+        r->active=r->active_mem;
+        if (put) {
+            uintptr_t data=(uintptr_t)r->active_mem+5+EFS_PUT_HEADER_LEN;
+            r->active+=((data+4095u)&~(uintptr_t)4095u)-data;
+        }
+        r->active_held=held;
         r->active_total=h.total; r->received=0;
     } else if (h.id!=r->last_id+1 || h.total!=r->active_total) return fail(r);
     if (h.offset!=r->received) return fail(r);
@@ -191,7 +213,8 @@ int efs_rmsg_rx_feed(struct efs_rmsg_rx *r, const void *frame, size_t len)
     if (!(h.flags&EFS_RMSG_FINAL)) return 0;
     unsigned tail=(r->head+r->count)%r->capacity;
     r->queue[tail].frame=r->active; r->queue[tail].len=r->active_total;
-    r->active=NULL; r->active_total=r->received=0; r->last_id=h.id; r->count++;
+    r->queue[tail].mem=r->active_mem; r->queue[tail].held=r->active_held;
+    r->active=r->active_mem=NULL; r->active_total=r->received=0; r->last_id=h.id; r->count++;
     return 1;
 }
 const struct efs_rmsg_view *efs_rmsg_rx_peek(const struct efs_rmsg_rx *r)

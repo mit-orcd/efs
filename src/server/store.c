@@ -52,6 +52,15 @@ static int writev_all(int fd, struct iovec *iov, int n)
 /* Fragment files are opened only with O_DIRECT (D42): there is no buffered
  * fragment path and no fallback. A file is payload || 4 KiB tail page, so
  * every offset a reader asks for is 4 KiB aligned. */
+/* K598, test builds only: fragment data writes since start, and how many of them copied the payload into an
+ * aligned buffer first because the source was not 4 KiB aligned. Said once at the member's stop. */
+#if EFS_FAULTS
+static uint64_t g_frag_writes, g_frag_bounced;
+#define K598_COUNT(c) __atomic_add_fetch(&(c), 1, __ATOMIC_RELAXED)
+#else
+#define K598_COUNT(c) ((void)0)
+#endif
+
 int server_frag_open(const char *path, int flags, mode_t mode)
 {
     int fd;
@@ -2443,6 +2452,11 @@ int server_put_sync_stop(struct efsd_server *s)
         if (!clean)
             all_clean = 0;
     }
+#if EFS_FAULTS
+    efs_telemetry_log(0, "store: fragment writes=%llu bounce_copies=%llu (source not 4 KiB aligned)\n",
+            (unsigned long long)__atomic_load_n(&g_frag_writes, __ATOMIC_RELAXED),
+            (unsigned long long)__atomic_load_n(&g_frag_bounced, __ATOMIC_RELAXED));
+#endif
     return all_clean ? 0 : -1;
 }
 
@@ -2923,6 +2937,7 @@ static void *shard_io_thread(void *arg)
             a->result = EFS_ERR_IO;
             return NULL;
         }
+        K598_COUNT(g_frag_writes); /* before the paths part */
         size_t written = 0;
         /* Payload padded to 4 KiB, then the record on its own 4 KiB tail
          * page, so one O_DIRECT write carries both. No .sum inode. A short
@@ -2962,9 +2977,9 @@ static void *shard_io_thread(void *arg)
             pthread_mutex_unlock(&zero_dio_mu);
         } else if (((uintptr_t)a->buf & 4095u) == 0 && a->len > 0 &&
                    (a->len & 4095u) == 0 && src == a->len) {
-            /* Fast path: the RDMA recv layout places the frame payload
-             * on a 4096 boundary, so O_DIRECT can write straight out of
-             * the recv buffer — no 64 KiB bounce copy per fragment.
+            /* Fast path: an RDMA PUT's data lies on a 4096 boundary in its
+             * assembly buffer (rdma_message.c), so O_DIRECT writes straight
+             * out of it, with no 64 KiB bounce copy per fragment.
              * Only when no pad is needed: the bounce path zero-pads
              * short tails and the on-disk image must not change.
              * With a digest (D20) the 4 KiB tail page is a second
@@ -3002,6 +3017,7 @@ static void *shard_io_thread(void *arg)
             }
             wbuf = a->buf;
         } else {
+            K598_COUNT(g_frag_bounced);
             /* Per-thread O_DIRECT bounce buffer for unaligned sources
              * (TCP receive buffers, short payloads). posix_memalign+free per PUT was pure
              * churn, so the buffer is cached per thread. */

@@ -44,6 +44,8 @@ int efs_rmsg_decode(struct efs_rmsg_header *h, const void *frame, size_t len);
 struct efs_rmsg_budget { uint64_t limit, used; };
 /* Largest reply header (after the status byte) a direct view can hold. */
 #define EFS_RMSG_PLACE_HDR 32u
+/* K598: extra bytes allocated (and charged) for a PUT_CHUNK message, so its fragment data can start on 4096. */
+#define EFS_RMSG_PUT_SLACK 4095u
 /* body != NULL: a direct view. frame is head[] (wire header, status, reply
  * header), len is the whole message's length, and the body is already in the
  * caller's buffer: frame+len is NOT readable. */
@@ -51,6 +53,8 @@ struct efs_rmsg_view {
     uint8_t *frame; uint32_t len;
     uint32_t body_len; void *body;
     uint8_t head[6 + EFS_RMSG_PLACE_HDR];
+    uint8_t *mem;  /* what alloc returned; frame may lie inside it */
+    uint32_t held; /* bytes charged for it */
 };
 struct efs_rmsg_rx {
     struct efs_rmsg_budget *global;
@@ -58,7 +62,8 @@ struct efs_rmsg_rx {
     uint32_t physical_cap, logical_cap, active_total, received;
     unsigned capacity, count, head;
     int broken;
-    uint8_t *active;
+    uint8_t *active, *active_mem;
+    uint32_t active_held;
     void *place; /* set only by efs_rmsg_rx_place */
     uint32_t place_hdr, place_len;
     struct efs_rmsg_view queue[EFS_RMSG_QUEUE_MAX];
@@ -80,6 +85,8 @@ int efs_rmsg_rx_feed(struct efs_rmsg_rx *r, const void *frame, size_t len);
 const struct efs_rmsg_view *efs_rmsg_rx_peek(const struct efs_rmsg_rx *r);
 void efs_rmsg_rx_release(struct efs_rmsg_rx *r);
 void efs_rmsg_rx_destroy(struct efs_rmsg_rx *r);
+/* The head message's payload, at the start of its allocation, for the caller to free(); NULL for a direct view. */
+void *efs_rmsg_rx_take(struct efs_rmsg_rx *r);
 
 struct efs_rmsg_credits { uint64_t sent, returned; uint32_t capacity; };
 /* One receive is reserved for control. Local SEND completion never adds credit. */

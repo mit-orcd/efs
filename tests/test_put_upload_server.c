@@ -64,6 +64,12 @@ int main(void)
  assert(!efs_put_ticket_from_pub(&p,&expected));assert(!efs_put_ticket_encode(&expected,expected_wire));
  assert(!efs_put_upload_header(&expected,1,0,frame));uint8_t path=0;
  assert(server_put_upload(&server,frame,bytes-1,&path)==EFS_ERR_INVAL&&path==255&&!stores&&!authorities);
+ /* K598: shorter than the header, the header alone, one data byte: refused, each from a block of its own size. */
+ const uint32_t shorts[]={0,1,EFS_PUT_UPLOAD_HEADER_LEN-1,EFS_PUT_UPLOAD_HEADER_LEN,EFS_PUT_UPLOAD_HEADER_LEN+1};
+ for(unsigned i=0;i<sizeof(shorts)/sizeof(*shorts);i++) {
+  uint8_t *cut=malloc(shorts[i]?shorts[i]:1);assert(cut);memcpy(cut,frame,shorts[i]);
+  assert(server_put_upload(&server,cut,shorts[i],&path)==EFS_ERR_INVAL&&path==255&&!stores&&!authorities);free(cut);
+ }
  assert(server_put_upload(&server,frame,bytes+1,&path)==EFS_ERR_INVAL&&!stores);
  frame[3]=2;assert(server_put_upload(&server,frame,bytes,&path)==EFS_ERR_INVAL&&!stores);frame[3]=1;
  frame[7]=1;assert(server_put_upload(&server,frame,bytes,&path)==EFS_ERR_INVAL&&!stores);frame[7]=0;

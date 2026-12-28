@@ -66,12 +66,10 @@ static inline void cpu_relax(void)
 #define EFS_RDMA_SEND_WAIT_US  (5 * 1000 * 1000) /* a stuck send = dead QP */
 #define EFS_RDMA_CREDIT_SPIN_US 200 /* reap a busy control slot before deferring */
 
-/* Recv SGEs are posted this far into each recv buffer so the fragment data
- * of a PUT_CHUNK (5-byte frame header + EFS_PUT_HEADER_LEN) lands exactly on
- * a 4096 boundary. The server's O_DIRECT fragment write can then go
- * DMA->disk with no bounce-buffer copy (that copy was ~11% of efsd CPU
- * under a 9-client write load). Only PUT data needs the alignment; other
- * payloads simply sit at an unaligned offset, which they never notice. */
+/* Recv SGEs are posted this far into each recv buffer. It does NOT align
+ * any payload: every frame starts with the 32-byte segment envelope, and each
+ * message is copied into its own assembly buffer, where rdma_message.c puts a
+ * PUT_CHUNK's data on 4096 for the O_DIRECT write. */
 #define EFS_RDMA_RECV_ALIGN \
     ((4096 - ((5 + EFS_PUT_HEADER_LEN) % 4096)) % 4096)
 #define EFS_RDMA_RECV_STRIDE   4096 /* extra slack per recv buffer */
@@ -1920,12 +1918,7 @@ const void *efs_rdma_message_placed(struct efs_rdma_conn *rc,uint32_t *body_len)
 void *efs_rdma_message_take(struct efs_rdma_conn *rc)
 {
     struct efs_rmsg_rx *r=&rc->messages;
-    if (!r->count || r->queue[r->head].body) return NULL; /* direct view: no buffer to hand over */
-    struct efs_rmsg_view *v=&r->queue[r->head];uint8_t *p=v->frame;
-    memmove(p,p+5,v->len-5);
-    r->used-=v->len;__atomic_fetch_sub(&r->global->used,v->len,__ATOMIC_RELAXED);
-    memset(v,0,sizeof(*v));r->head=(r->head+1)%r->capacity;r->count--;
-    return p; /* normal free() ownership; no second full allocation */
+    return efs_rmsg_rx_take(r);
 }
 uint64_t efs_rdma_assembly_bytes(void)
 { return __atomic_load_n(&g_assembly_budget.used,__ATOMIC_RELAXED); }
