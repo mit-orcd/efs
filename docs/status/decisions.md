@@ -29,6 +29,17 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D224 (Dec 28, 2026): 1.0.1 is released with the known problems in its notes; repairs go on in 1.0.2
+
+The user was asked whether to release 1.0.1 now with the known problems in the notes, or to repair first and do a whole new final run.
+Answer: "1:yes, because we continue working on 1.0.2 and keep fixing known problems". That is the first of the two. The final run at `e94194048dd9` did not
+pass as a whole: every part ran, parts 4 and 7c are red ([gate run](2026-12/gate101-final-run-20261225.md)), and what they showed
+stands in the [release notes](../release-notes/alpha-1.0.1.md) as known limits. It is no pass of these parts and no rule for a later release.
+
+Not answered with it: whether D159, the [K386](k/K386.md) limit, stands now that one `write()` was seen to return `EIO` after 30 s. The notes of 1.0.1 say so.
+
+D223 (the fragment layout of 1.1) follows with its code.
+
 ## D222 (Dec 27, 2026): the K584 repair joins 1.0.1; K583 and K585 are known limits; the whole final run starts over
 
 The user, asked whether the 1.0.1 tag waits for the K584 repair: "Yes, repair first". On the finished repair: "Yes, merge

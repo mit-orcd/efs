@@ -306,8 +306,8 @@ repair joined 1.0.1 ([D222](../decisions.md)). **Nothing of it counts for the re
 The whole run, no part carried over, ordered at 21:48 on Dec 27 after the user's yes. Part 1b runs with the script of
 `99b14b1145ca`, for the reason above.
 
-**Overall: not passed as a whole. Parts 4 and 7c are RED.** Whether 1.0.1 is released with them as known limits is the user's
-decision. Judged part by part from the kept output by the session that judged the run.
+**Overall: not passed as a whole. Parts 4 and 7c are RED.** The user decided on Dec 28 to release 1.0.1 with them as known limits
+([D224](../decisions.md)). Judged part by part from the kept output by the session that judged the run.
 
 Run directories are under `~/orcd/scratch/efs/gate101/e94194048dd9/` unless a path is given. "None seen" means no left-out part came to my notice. Only part 5 was searched line by line for passes with a part left out.
 
