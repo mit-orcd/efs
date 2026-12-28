@@ -21,8 +21,8 @@ Where to start:
   [1.0.1](docs/release-notes/alpha-1.0.1.md#known-limits) and of
   [1.0](docs/release-notes/alpha-1.0.md#limitations) first.
 
-As in [1.0](docs/release-notes/alpha-1.0.md): 3 to 16 servers over TCP or RDMA;
-more servers do not protect against the loss of two; the daemon ports have no
+As in [1.0](docs/release-notes/alpha-1.0.md): 3 to 16 servers over TCP or RDMA
+(the 1.0.1 release suites ran with three, some single tests with more); more servers do not protect against the loss of two; the daemon ports have no
 authentication. Servers can be added online but not removed. Small files are
 packed in the background, and the `.efs` directory commands give listings,
 search and statistics.
@@ -65,10 +65,12 @@ the tag differs from it in documents only. Every part ran, but the run did not
 pass as a whole. In part 4 one `close()` returned `EIO`. In part 7c, a server
 restarted while all are at their connection limit, five `open()` calls with
 `O_TRUNC` returned `EBUSY` where four failed calls are allowed. Both are released
-as known limits. A third part failed a check of its own; that group passed when
-run again. Not tested: power loss, host failure and the upgrade over RDMA; the
+as known limits (D224). In part 5 all 29 groups passed, but its network card
+check failed because one group had run on the host's other RDMA card; that group
+passed again on the named card. Not tested: power loss, host failure and the upgrade over RDMA; the
 suites with six and nine servers were left out.
-[What was tested](docs/release-notes/alpha-1.0.1.md#what-was-tested).
+[What was tested](docs/release-notes/alpha-1.0.1.md#what-was-tested) ·
+[D224](docs/status/decisions.md).
 
 History: the [1.0 release notes](docs/release-notes/alpha-1.0.md) and the
 [v0.2.0 checkpoint](docs/status/v020-amd-release.md); neither is a result for
