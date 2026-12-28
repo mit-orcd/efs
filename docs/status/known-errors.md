@@ -28,6 +28,14 @@ Each entry says, as a storage engineer would: the system call, the condition, wh
 | [K393](k/K393.md) (slow-PUT part only) | `write()` and `fsync()` under a 7-mount x 8-writer load while a healthy member's third PUT reply arrives after 2 s | The full count and 0, late (no error seen) | The bytes; 0 | Not caught at the row's 2 s: intel2 7x8 for 240 s, devel PUT max 1.18-1.60 s (no stage lines on devel), instrumented 2ce8244f2 max 0.35-0.41 s, so no stage attribution; node9901 pinned run clean; 0 two-ack writes on 7 mounts. The instrumented build being faster than plain is itself unexplained (prints change timing), so the null is weak. No further run for 1.0 | Correct |
 | [K410](k/K410.md) | `utimensat()` on a file under write when the member's PREPARE refusal repeats (one recapture, then repeated STALE) for the whole retry loop; forced by a hook, not shown on a real cluster | -1 `EBUSY` after 76.6 s (8 x 16 attempts with fixed sleeps) | 0 after the inode lock; `EBUSY` is not specified for `utimensat()` | Only with a hold hook (K128's forced case) | Correct: the times are unchanged |
 
+## Seen, cause not named, no row
+
+Slow runs without an error, kept here so that the next sighting has something to be compared with.
+
+| What | Seen | Ruled out | Page |
+| --- | --- | --- | --- |
+| One large sequential write on a healthy cluster is about a fifth slower than its neighbours, with about 1,000 to 1,300 log entries a metadata group instead of about 600 | On clusters up for 60 s (Dec 25). With nothing moved: 0 of 20, and in later pairs 2 of 20 with the base build and 0 of 20 with the other; after a leader moved 2 of 20; after a member restarted 2 of 10. So no dependence on a move or restart is shown | the extra entries themselves (all admissions forced to go alone: 413 against 410 MiB/s); the stall in the first seconds of a new cluster | [commit-slow writes](2026-12/commit-slow-writes-20261225.md); for the stall `slow-first-write-20261225.md`, which lands with the fragment sizes |
+
 ## Candidates, not parked
 
 These are open and still block alpha. They are named here because their evidence is thin, so the next result decides between fixed, parked and blocking.

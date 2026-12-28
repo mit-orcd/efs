@@ -693,8 +693,10 @@ Historical October 22 legend (retained):
 | K567 | after a power loss a server can refuse to start, because its metadata store is ahead of its own log | a server does not start after a power loss or kernel crash; also in 1.0 | OPEN | no | [K567](k/K567.md) |
 | K568 | no test shows that the record of an overwritten object outlives a server that is down, and is retired after it returns | test, space reclamation with one server down | OPEN | no | [K568](k/K568.md) |
 | K569 | truncate() to a size can lose to a steady writer on another mount for as long as that writer runs | client and server, fairness of truncate() between mounts | OPEN | no | [K569](k/K569.md) |
+| K570 | a write() under memory pressure walks the whole dirty cache, up to 2 processor cores at 24 writers | client hot path (speed): a search whose cost grows with the data waiting in the client's cache | OPEN | no | [K570](k/K570.md) |
+| K571 | fsync() waits for data of other programs written to the same drive as a member's store | server, durability barrier (speed): the wait depends on data that is not EFS's | OPEN | no | [K571](k/K571.md) |
 
-Current counts: 74 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 195 OPEN (569 rows).
+Current counts: 74 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 197 OPEN (571 rows).
 <!-- K-REGISTER:END -->
 
 
