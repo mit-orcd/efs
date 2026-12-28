@@ -35,7 +35,7 @@ static void k595_sent(uint32_t node, uint64_t us)
 static void k595_total(void)
 {
     for (int n = 1; n <= 3; n++)
-        fprintf(stderr, "K595 member %d: sends=%llu after_loop_start_avg_us=%llu max_us=%llu over_20ms=%llu\\n", n,
+        fprintf(stderr, "K595 member %d: sends=%llu after_loop_start_avg_us=%llu max_us=%llu over_20ms=%llu\n", n,
                 (unsigned long long)k595_n[n], (unsigned long long)(k595_n[n] ? k595_sum_us[n] / k595_n[n] : 0),
                 (unsigned long long)k595_top_us[n], (unsigned long long)k595_late[n]);
     fprintf(stderr, "K595 total sends=%llu notready=%llu missed=%llu max_ms=%llu\n", (unsigned long long)k595_sends,
