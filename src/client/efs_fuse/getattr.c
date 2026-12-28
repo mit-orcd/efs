@@ -173,26 +173,29 @@ void dirh_free(struct efs_dirh *dh)
 {
     if (!dh)
         return;
-    free(dh->ents);
+    free(dh->col.ents);
+    free(dh->col.name_index);
     free(dh);
 }
 
-int dirh_fill(struct efs_dirh *dh, fuse_ino_t ino)
+static int dirh_pages(struct efs_dirh *dh, size_t want);
+
+/* Hold entry `want` (from 0), or the whole listing when it is shorter. The first
+ * call checks permission; pages are fetched only as far as the reader is. */
+int dirh_fill(struct efs_dirh *dh, fuse_ino_t ino, size_t want)
 {
-    struct readdir_collect_arg col;
     struct efs_inode row, prow;
     int rc;
 
-    memset(&col, 0, sizeof(col));
+    if (dh->listed)
+        return dirh_pages(dh, want);
     memset(&row, 0, sizeof(row));
-    rc = efs_fuse_readdir_ino(ino, &col, &row);
-    free(col.name_index);
-    if (rc != 0 && virt_kind(ino) != 2) {
-        free(col.ents);
+    rc = efs_fuse_readdir_ino(ino, &dh->col, &row);
+    if (rc != 0 && virt_kind(ino) != 2)
         return rc;
-    }
-    dh->ents = col.ents;
-    dh->count = col.count;
+    if (row.ino != 0)
+        dh->ino = row.ino;
+    dh->done = virt_kind(ino) != 0; /* virtual entries are all there */
     dh->self_mode = S_IFDIR | 0755;
     dh->parent_mode = S_IFDIR | 0755;
     dh->parent_ino = FUSE_ROOT_ID;
@@ -207,7 +210,7 @@ int dirh_fill(struct efs_dirh *dh, fuse_ino_t ino)
     if (efs_client_stat_ino((efs_ino_t)dh->parent_ino, &prow) == EFS_OK)
         dh->parent_mode = prow.mode;
     dh->listed = 1;
-    return 0;
+    return dirh_pages(dh, want);
 }
 
 /* Keep first-seen names while merging shard pages. Indices survive ents
@@ -342,20 +345,32 @@ static int efs_fuse_readdir_ino(fuse_ino_t ino, struct readdir_collect_arg *col,
     }
     if (self_out)
         *self_out = parent;
+    return 0;
+}
 
-    uint32_t src = 0, done = 0;
-    char name_cur[EFS_MAX_NAME] = "";
-    while (!done) {
+static int dirh_pages(struct efs_dirh *dh, size_t want)
+{
+    while (!dh->done && dh->col.count <= want) {
         struct efs_inode ents[EFS_READDIR_MAX];
-        uint32_t n = EFS_READDIR_MAX;
-        rc = efs_client_rpc_readdir_cur(g_client.export_id, parent.ino,
-                                        ents, &n, &src, name_cur, &done);
+        uint32_t n = EFS_READDIR_MAX, src = dh->next_src, done = 0;
+        char name[EFS_MAX_NAME];
+        memcpy(name, dh->next_name, sizeof(name));
+        int rc = efs_client_rpc_readdir_cur(g_client.export_id, dh->ino,
+                                            ents, &n, &src, name, &done);
         if (rc != 0)
             return fuse_stat_errno(rc);
-        if (readdir_collect_page(col, ents, n) != 0)
+        if (readdir_collect_page(&dh->col, ents, n) != 0)
             return -ENOMEM;
+        dh->next_src = src;
+        memcpy(dh->next_name, name, sizeof(name));
+        dh->done = done != 0;
         /* A bounded scan may consume only tombstones/shadowed names.
          * The RPC decoder requires a progressing cursor; only done is EOF. */
+    }
+    if (dh->done) { /* no more pages: the set of names seen is not needed */
+        free(dh->col.name_index);
+        dh->col.name_index = NULL;
+        dh->col.name_index_cap = 0;
     }
     return 0;
 }

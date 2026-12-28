@@ -5,12 +5,17 @@ import os,re,shlex,subprocess,tempfile
 import csrc
 root=Path(__file__).resolve().parents[1]
 s=csrc.module('efs_fuse')
+hdr=(root/'src/client/efs_fuse/getattr.h').read_text();structs=hdr[hdr.index('struct readdir_ent {'):hdr.index('uint64_t fuse_now_us(void);')]
 m=re.search(r'(?:static )?int efs_fuse_readdir_ino\([^;]+?\n\{',s)
 a=m.start();b=s.index('\n}',a)+2
+pa=s.index('static int dirh_pages(struct efs_dirh *dh, size_t want)\n{');pb=s.index('\n}',pa)+2
 ca_at=re.search(r'(?:static )?int check_access\([^;]+?\n\{',s).start();d=s.index('\n}',ca_at)+2
 c=re.search(r'^int check_mode\([^;]+?\)\n\{',s,re.M).start()
 ac_at=s.index('static int access_capable(')
 ac=s[ac_at:s.index('\n}\n',ac_at)+3]
+LIST=r"""static int list_all(fuse_ino_t ino,struct readdir_collect_arg*col,struct efs_inode*row){
+ struct efs_dirh dh={.ino=ino,.col=*col};int rc=efs_fuse_readdir_ino(ino,&dh.col,row);if(!rc)rc=dirh_pages(&dh,SIZE_MAX);*col=dh.col;return rc;}
+"""
 code=r'''
 #include "efs/metadata.h"
 #include "efs/protocol.h"
@@ -24,8 +29,7 @@ code=r'''
 #include <stdint.h>
 typedef uint64_t fuse_ino_t;
 struct fuse_ctx {uid_t uid;gid_t gid;};
-struct readdir_ent {char name[EFS_MAX_NAME];struct stat st;};
-struct readdir_collect_arg {struct readdir_ent *ents;size_t count,cap;};
+'''+structs+r'''
 static struct {efs_export_id_t export_id;} g_client;
 static struct fuse_ctx context={1001,1001};
 static struct efs_inode fresh,stale;
@@ -55,18 +59,18 @@ static int efs_client_rpc_readdir_cur(efs_export_id_t id,efs_ino_t ino,struct ef
 }
 static int vq_lookup(uint64_t ino,efs_ino_t *parent,char *term,size_t n){(void)ino;(void)parent;(void)term;(void)n;return -1;}
 static int readdir_collect_page(struct readdir_collect_arg*c,const struct efs_inode*p,uint32_t n){(void)c;(void)p;(void)n;return 0;}
-'''+s[a:b]+s[s.index('int efs_fuse_access_ino('):s.index('\n}',s.index('int efs_fuse_access_ino('))+2]+r'''
+'''+s[a:b]+s[pa:pb]+LIST+s[s.index('int efs_fuse_access_ino('):s.index('\n}',s.index('int efs_fuse_access_ino('))+2]+r'''
 static void reset(void){fresh_calls=local_calls=lists=result=empty_pages=0;context.uid=1001;fresh=(struct efs_inode){.ino=99,.uid=1001,.gid=1001,.mode=S_IFDIR|0300};stale=(struct efs_inode){.ino=99,.uid=1001,.gid=1001,.mode=S_IFDIR|0755};}
 int main(void){struct readdir_collect_arg col={0};struct efs_inode row;
- reset();assert(efs_fuse_readdir_ino(99,&col,&row)==-EACCES);assert(fresh_calls==1&&!local_calls&&!lists);
- reset();fresh.mode=S_IFDIR|0400;stale.mode=S_IFDIR|0300;assert(!efs_fuse_readdir_ino(99,&col,&row));assert(fresh_calls==1&&lists==1&&row.mode==fresh.mode);
- reset();fresh.mode=S_IFDIR|0400;empty_pages=3;assert(!efs_fuse_readdir_ino(99,&col,&row)&&lists==4);
- reset();context.uid=0;assert(!efs_fuse_readdir_ino(99,&col,&row)&&lists==1);
- reset();fresh.ino=EFS_ROOT_INO;assert(efs_fuse_readdir_ino(EFS_ROOT_INO,&col,&row)==-EACCES&&!lists); /* K455 */
- reset();fresh.ino=EFS_ROOT_INO;fresh.mode=S_IFDIR|0400;assert(!efs_fuse_readdir_ino(EFS_ROOT_INO,&col,&row)&&lists==1);
- reset();result=EFS_ERR_BUSY;assert(efs_fuse_readdir_ino(99,&col,&row)==-EBUSY&&!lists);
- reset();result=EFS_ERR_ACCES;assert(efs_fuse_readdir_ino(99,&col,&row)==-EACCES&&!lists);
- reset();fresh.mode=S_IFREG|0400;assert(efs_fuse_readdir_ino(99,&col,&row)==-ENOTDIR&&!lists);
+ reset();assert(list_all(99,&col,&row)==-EACCES);assert(fresh_calls==1&&!local_calls&&!lists);
+ reset();fresh.mode=S_IFDIR|0400;stale.mode=S_IFDIR|0300;assert(!list_all(99,&col,&row));assert(fresh_calls==1&&lists==1&&row.mode==fresh.mode);
+ reset();fresh.mode=S_IFDIR|0400;empty_pages=3;assert(!list_all(99,&col,&row)&&lists==4);
+ reset();context.uid=0;assert(!list_all(99,&col,&row)&&lists==1);
+ reset();fresh.ino=EFS_ROOT_INO;assert(list_all(EFS_ROOT_INO,&col,&row)==-EACCES&&!lists); /* K455 */
+ reset();fresh.ino=EFS_ROOT_INO;fresh.mode=S_IFDIR|0400;assert(!list_all(EFS_ROOT_INO,&col,&row)&&lists==1);
+ reset();result=EFS_ERR_BUSY;assert(list_all(99,&col,&row)==-EBUSY&&!lists);
+ reset();result=EFS_ERR_ACCES;assert(list_all(99,&col,&row)==-EACCES&&!lists);
+ reset();fresh.mode=S_IFREG|0400;assert(list_all(99,&col,&row)==-ENOTDIR&&!lists);
  reset();fresh.mode=S_IFREG|0400;stale.mode=S_IFREG|0600;
  assert(efs_fuse_access_ino(99,W_OK)==-EACCES && fresh_calls==1 && !local_calls);
  reset();result=EFS_ERR_BUSY;assert(efs_fuse_access_ino(99,F_OK)==-EBUSY && !local_calls);

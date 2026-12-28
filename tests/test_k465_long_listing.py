@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """K465: a directory listing that takes longer than one request's end (30 s) is not cut.
 
-The page loop of efs_fuse_readdir_ino (getattr.c) over the real efs_client_rpc_readdir_cur and
+dirh_pages() (getattr.c), the listing's page loop, over the real efs_client_rpc_readdir_cur and
 efs_client_rpc_past_deadline (inode_rpc.c), inside a request end, on a fake clock: six pages of 10 s each.
 """
 from pathlib import Path
@@ -18,8 +18,8 @@ def fn(src, prefix):
     return src[a:src.index('\n}', a) + 2] + '\n'
 
 
-a = get.index('    uint32_t src = 0, done = 0;', get.index('static int efs_fuse_readdir_ino(fuse_ino_t ino, struct readdir_collect_arg *col,\n'))
-loop = get[a:get.index('    return 0;\n}', a)]
+hdr = (root / 'src/client/efs_fuse/getattr.h').read_text()
+structs = hdr[hdr.index('struct readdir_ent {'):hdr.index('uint64_t fuse_now_us(void);')]
 
 code = r'''
 #include "efs/protocol.h"
@@ -30,6 +30,7 @@ code = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 struct efs_conn { int id; }; static struct efs_conn conn0 = {1};
 static uint64_t now = 1000, request_end; static int pages, listed;
 static int rpc_past_deadline(void) { return 0; } /* a listing has no thread deadline */
@@ -70,21 +71,16 @@ int efs_conn_recv_msg(struct efs_conn *c, uint8_t *t, void **p, uint32_t *n)
     return 0;
 }
 ''' + fn(rpc, 'int efs_client_rpc_past_deadline(void)') + fn(rpc, 'int efs_client_rpc_readdir_cur(') + r'''
-struct readdir_collect_arg { int n; };
-static int readdir_collect_page(struct readdir_collect_arg *c, struct efs_inode *e, uint32_t n) { (void)c; (void)e; listed += n; return 0; }
+typedef uint64_t fuse_ino_t;
+''' + structs + r'''
+static int readdir_collect_page(struct readdir_collect_arg *c, struct efs_inode *e, uint32_t n) { (void)e; c->count += n; listed += n; return 0; }
 static int fuse_stat_errno(int rc) { return -rc - 1000; }
-static int listing(struct readdir_collect_arg *col)
-{
-    struct efs_inode parent = {0};
-    parent.ino = 42;
-    int rc;
-''' + loop + r'''    return 0;
-}
+''' + fn(get, 'static int dirh_pages(struct efs_dirh *dh, size_t want)\n{') + r'''
 int main(void)
 {
-    struct readdir_collect_arg col = {0};
+    struct efs_dirh dh = {.ino = 42};
     request_end = now + 30000;
-    int rc = listing(&col);
+    int rc = dirh_pages(&dh, SIZE_MAX);
     assert(now > request_end + 20000);
     assert(rc == 0 && pages == 6 && listed == 6);
     return 0;
