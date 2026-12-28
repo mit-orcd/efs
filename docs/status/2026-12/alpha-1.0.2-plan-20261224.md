@@ -11,6 +11,10 @@ Written by fable from the rows and from the tech lead's lane message of the same
 [K547](../k/K547.md)'s rule for grant 0 (the refusal of a sessionless `ACTIVATE_LANE` stays), [K593](../k/K593.md)'s c1 and c5,
 and two small parts of [K584](../k/K584.md). The text below is as written on Dec 24.
 
+**Dec 28 ([D228](../decisions.md)):** [K594](../k/K594.md), [K595](../k/K595.md) and [K598](../k/K598.md) are added to 1.0.2:
+the copy of outgoing RDMA payloads, the client's wait for each socket in turn over TCP, and the member's copies of an incoming
+RDMA write.
+
 ## Rules for this work
 
 - 1.0.1 stays frozen and its gate has the hosts first. Investigation runs on the Mac until the gate leaves a host.

@@ -1993,6 +1993,16 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D228 (Dec 28, 2026): K594, K595 and K598 go into 1.0.2
+
+The user, typed in the tech lead's session: "i want these in 1.0.2 / Three whole copies per write over RDMA Yes K598, 1.1 /
+Outgoing RDMA payloads are always copied (direct send disabled) Yes K594 / TCP client waits for each server's socket in turn,
+up to 100 ms each Yes K595 / start working on them with new workers".
+
+So [K594](../status/k/K594.md), [K595](../status/k/K595.md) and [K598](../status/k/K598.md) are 1.0.2 work, and D211's list grows by these three. For them
+this replaces what the user had said earlier the same day through fable: K598 in 1.1, K595 in 1.1 or 1.2, and K594's copies to
+be asked again. K596, K597 and K599 are unchanged. No speed gain is claimed.
+
 ### D227 (Dec 28, 2026): what of 1.0.2 has not started moves to 1.0.3
 
 The user, typed in the tech lead's session: "Yes, move K567, K550, K547's rule, K584's two small parts and K593's two parts to
