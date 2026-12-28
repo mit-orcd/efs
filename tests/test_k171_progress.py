@@ -2911,6 +2911,7 @@ static int open_started, attr_started, stopping; /* no parked open() or stat() i
 static pthread_cond_t open_ready = PTHREAD_COND_INITIALIZER, attr_ready = PTHREAD_COND_INITIALIZER;
 #define DELEG_BUCKETS 257u
 __attribute__((unused)) static uint64_t attr_wakes[DELEG_BUCKETS];
+__attribute__((unused)) static uint64_t surrenders[DELEG_BUCKETS];
 static uint64_t now, revision, view_cost;
 static unsigned views, applies, scenario;
 static struct efs_delegation_view closing_view;
