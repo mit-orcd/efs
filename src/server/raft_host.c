@@ -23047,6 +23047,9 @@ void server_raft_host_create_retained(const struct efs_msg_create_retained *requ
         }
         rc=host_read_index(h,groups[0],&hint);
         if(rc==EFS_OK)covered|=(uint8_t)(1u<<groups[0]);
+        /* K583: a follower that cannot apply in time names the leader. Forwarding from here lets two such
+         * followers hand the request to each other until the client gives up; the client goes there itself. */
+        if(rc==EFS_ERR_NOT_PRIMARY && hint>=0 && hint!=h->raft_id){set_inode_rc(&out->rpc,rc,hint);return;}
         struct efs_meta_row parent;
         /* K161: the parent may be a directory this mount made a moment ago by a cross-group MKDIR whose
          * intent on this group is not resolved yet. A plain row read misses an intent and answered
@@ -23054,7 +23057,12 @@ void server_raft_host_create_retained(const struct efs_msg_create_retained *requ
         if(rc==EFS_OK)rc=host_get_dir_row(h,request->create.parent,&covered,&parent);
         if(rc==EFS_ERR_NOT_PRIMARY) {
             uint8_t need[2];host_need_both(need);
-            host_retained_create_forward(h,request,out,need,2);return;
+            /* K583: here the refusal may be the coordinator group's read, so hint (the parent's) is not the answer.
+             * Name a member only when it leads both groups; otherwise ask another member, once. */
+            int both=host_hosts(h,need[0])&&host_hosts(h,need[1])?host_namespace_leader_hint(h,groups[0]):-1;
+            if(both>=0)set_inode_rc(&out->rpc,rc,both);
+            else host_retained_create_forward(h,request,out,need,2);
+            return;
         }
         if(rc==EFS_OK && !S_ISDIR(parent.mode))rc=EFS_ERR_INVAL;
         if(rc!=EFS_OK){set_inode_rc(&out->rpc,rc,hint);return;}
