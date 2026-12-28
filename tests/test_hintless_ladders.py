@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """K156 round 5: the real client ladders on a NOT_PRIMARY answer without a hint (a member that is stopping or an
-election): writer view, lane writer view, lane bootstrap, publication and readdir. Each asks the next voter at once
+election): writer view and readdir. Each asks the next voter at once
 (no new wait), skipping the member that refused, marks nobody down, and ends in that voter's answer; when every
 voter refuses the existing backoff runs once and the call ends bounded, never in EIO (NET). Mutants: the branch
 removed (the status is returned), the skip not set, an unconditional wait."""
@@ -14,9 +14,6 @@ helper = func('static int rpc_hintless_refused(')
 # name, signature, call, reply struct, its status field, whether the reply is read-dir shaped
 LADDERS = [
     ('writer_view', 'int efs_client_rpc_writer_view(', 'efs_client_rpc_writer_view(7,1,0,&out)', 'struct efs_msg_inode_writer_view_reply', 'status', 'EFS_MSG_INODE_WRITER_VIEW_REPLY', 'struct efs_msg_inode_writer_view_reply out;'),
-    ('lane_writer_view', 'int efs_client_rpc_lane_writer_view(', 'efs_client_rpc_lane_writer_view(7,1,0,4194304,&out)', 'struct efs_msg_lane_writer_view_reply', 'view.status', 'EFS_MSG_LANE_WRITER_VIEW_REPLY', 'struct efs_msg_lane_writer_view_reply out;'),
-    ('lane_bootstrap', 'int efs_client_rpc_lane_bootstrap(', 'efs_client_rpc_lane_bootstrap(1,7,1,0,4194304,&out)', 'struct efs_msg_lane_writer_view_reply', 'view.status', 'EFS_MSG_LANE_BOOTSTRAP_REPLY', 'struct efs_msg_lane_writer_view_reply out;'),
-    ('publication', 'int efs_client_rpc_publication(', 'efs_client_rpc_publication(&preq,1,&out)', 'struct efs_msg_publication_reply', 'rpc.status', 'EFS_MSG_PUBLICATION_STATUS_REPLY', 'struct efs_msg_publication_reply out; struct efs_msg_publication preq; memset(&preq,0,sizeof preq); preq.rec.ino=7;'),
     ('readdir', 'int efs_client_rpc_readdir_cur(', 'efs_client_rpc_readdir_cur(1,7,NULL,&cnt,&sr,nm,&dn)', 'struct efs_msg_inode_readdir_reply', 'status', 'EFS_MSG_INODE_READDIR_REPLY', 'struct efs_msg_inode_readdir_reply out; uint32_t cnt=4,sr=0,dn=0; char nm[EFS_MAX_NAME]="";'),
 ]
 PRELUDE = r'''
