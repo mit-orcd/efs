@@ -87,6 +87,9 @@ void efs_rdma_totals(struct efs_rdma_totals *out);
  * returned address, then commit. NULL: build it elsewhere and use efs_conn_send_msg (too large, or broken). No other
  * send on rc between the two. */
 void *efs_rdma_send_buf(struct efs_rdma_conn *rc, uint32_t payload_len);
+int efs_rdma_send_held(struct efs_rdma_conn *rc, uint8_t type,
+                       const void *p1, uint32_t l1, const void *p2, uint32_t l2);
+int efs_rdma_send_open(const struct efs_rdma_conn *rc);
 int efs_rdma_send_commit(struct efs_rdma_conn *rc, void *buf, uint8_t type,
                          uint32_t payload_len);
 

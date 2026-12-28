@@ -27,7 +27,9 @@ def define(name):
 
 
 held = 'int efs_rdma_send_held(' in rdma
-aborts = 'efs_rdma_send_abort(' in rdma
+# The abandoned-send arm models destroy as "the card reads nothing afterwards"; that holds because the QP goes first.
+destroy = function(rdma, 'void efs_rdma_conn_destroy(')
+assert destroy.index('ibv_destroy_qp(rc->qp)') < destroy.index('pthread_mutex_lock'), 'destroy no longer ends the QP first'
 code = r'''
 #include "efs/protocol.h"
 #include "efs/network.h"
@@ -35,6 +37,7 @@ code = r'''
 #include "efs/rdma_message.h"
 #include "efs/wire.h"
 #include <assert.h>
+#include <errno.h>
 #include <limits.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -50,13 +53,14 @@ struct ibv_mr { uint32_t lkey; char *addr; size_t len; };
 struct ibv_sge { uint64_t addr; uint32_t length, lkey; };
 struct ibv_send_wr { uint64_t wr_id; struct ibv_send_wr *next; struct ibv_sge *sg_list; int num_sge, opcode, send_flags; };
 struct ibv_wc { uint64_t wr_id; int status; };
-struct ibv_qp_attr { int qp_state; };
-enum { IBV_QPS_ERR = 6, IBV_QP_STATE = 1 };
 struct efs_rdma_dev { char name[8]; struct ibv_pd *pd; };
 static struct efs_rdma_dev g_devs[4];
 
+static pthread_t sender;
+static int reg_in_sender;
 static struct ibv_mr *ibv_reg_mr(struct ibv_pd *pd, void *a, size_t n, int f)
-{ (void)pd; (void)f; struct ibv_mr *m = calloc(1, sizeof *m); m->lkey = 1; m->addr = a; m->len = n; return m; }
+{ if (pthread_equal(pthread_self(), sender)) reg_in_sender = 1;
+  (void)pd; (void)f; struct ibv_mr *m = calloc(1, sizeof *m); m->lkey = 1; m->addr = a; m->len = n; return m; }
 static const char *ibv_wc_status_str(int s) { (void)s; return "fake"; }
 
 #define SRC_BYTES 65536u
@@ -110,8 +114,7 @@ static void nic_drain(void)               /* let every posted WR finish */
     nic_start();
     while (__atomic_load_n(&done, __ATOMIC_ACQUIRE) != __atomic_load_n(&posted, __ATOMIC_ACQUIRE)) usleep(50);
 }
-__attribute__((unused)) static int ibv_modify_qp(struct ibv_qp *q, struct ibv_qp_attr *a, int mask)
-{ (void)q; (void)mask; if (a->qp_state == IBV_QPS_ERR) { __atomic_store_n(&qp_dead, 1, __ATOMIC_RELEASE); nic_start(); } return 0; }
+static void ibv_destroy_qp(struct ibv_qp *q) { (void)q; __atomic_store_n(&qp_dead, 1, __ATOMIC_RELEASE); }
 
 #define EFS_RDMA_NSEND EFS_WRITE_PIPELINE
 ''' + define('EFS_RDMA_SEND_WAIT_US') + '\n' + define('SEND_WRID_POOL') + '\n#define EFS_RDMA_PEND_RING 128\n' + \
@@ -146,9 +149,12 @@ static void setup(void)
     g_devs[0].pd = &pd; rc.dev = &g_devs[0]; rc.qp = &qp; rc.send_cq = &cq;
     for (int i = 0; i < EFS_RDMA_NSEND; i++) slot_ptr[i] = slots[i];
     rc.send_bufs = slot_ptr; rc.bufsz = rc.max_frame = sizeof slots[0]; rc.nrecv = 6;
-    rc.max_inline = 256; rc.messages.logical_cap = 1u << 20; rc.reserved = -1;
+    rc.max_inline = 256; rc.messages.logical_cap = 1u << 20; rc.reserved = -1; rc.zc_ok = 1;
     assert(!efs_rmsg_credit_init(&rc.credits, 6, 6));
-    assert(!efs_rdma_zc_region_add(slab, sizeof slab));
+    assert(!efs_rdma_zc_region_add(slab, 4 * SRC_BYTES));
+    sender = pthread_self(); /* registration pins 32 MiB: never on a thread that sends */
+    while (!zc_mr(rc.dev, slab, 1)) usleep(50);
+    if (reg_in_sender) { fprintf(stderr, "registration ran on the sending thread\n"); exit(1); }
 }
 static uint8_t hdr[168];
 static int put_send(const uint8_t *src)
@@ -194,14 +200,18 @@ int main(int argc, char **argv)
     } else if (!strcmp(argv[1], "abandon")) {
         /* No reply: the connection is given up (deadline, cut, broken), then the buffer is reused. */
         assert(!put_send(slab));
-''' + ('''        efs_rdma_send_abort(&rc);
-        assert(rc.n_reaped == rc.n_posted); /* every WR has its completion, success or flush */
-''' if aborts else '') + r'''        memset(slab, 0xee, SRC_BYTES); free(slab);
+        ibv_destroy_qp(&qp);
+        memset(slab, 0xee, SRC_BYTES); free(slab);
         nic_drain();
+    } else if (!strcmp(argv[1], "segmented")) { /* more than one segment: the copying send */
+        nic_start();
+        assert(!efs_rdma_send_held(&rc, 7, NULL, 0, slab, 2 * SRC_BYTES));
+        assert(!referenced && !efs_rdma_send_open(&rc));
     } else { /* A send that ends in error hands over no reply. */
         nic_fails = 1;
         assert(!put_send(slab));
         nic_drain();
+        assert(wc[done - 1].status == IBV_WC_ERR); /* the failed completion did arrive */
 ''' + (r'''        if (!conn_rdma_frame(&c, &type, &p, &n)) {
             fprintf(stderr, "failed-send: a reply was handed over although the send failed\n"); return 1; }
 ''' if held else '') + r'''    }
@@ -218,7 +228,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k594-') as d:
         subprocess.run(['cc', '-std=gnu11', '-g', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
                         '-fsanitize=' + san, '-I' + str(root / 'include'), str(p), str(root / 'src/wire/wire.c'),
                         str(root / 'src/common/rdma_message.c'), '-pthread', '-o', exe], check=True)
-        failed += [san + ':' + m for m in ('put-copies', 'get-copies', 'lifetime', 'abandon', 'failed-send')
+        failed += [san + ':' + m for m in ('put-copies', 'get-copies', 'lifetime', 'abandon', 'segmented', 'failed-send')
                    if subprocess.run([exe, m], timeout=20).returncode]
 if failed:
     sys.exit('K594 FAIL: ' + ', '.join(failed))

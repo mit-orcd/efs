@@ -2276,6 +2276,9 @@ struct efs_conn;
 
 int efs_conn_send_msg(struct efs_conn *c, uint8_t type, const void *payload,
                       uint32_t payload_len);
+int efs_conn_send_msg_held(struct efs_conn *c, uint8_t type,
+                           const void *part1, uint32_t part1_len,
+                           const void *part2, uint32_t part2_len);
 int efs_conn_send_msg_parts(struct efs_conn *c, uint8_t type,
                             const void *part1, uint32_t part1_len,
                             const void *part2, uint32_t part2_len);
