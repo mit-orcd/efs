@@ -137,6 +137,7 @@ k546_hidden_store|tests/test_k546_hidden_store.py
 k546_segment_absent|tests/test_k546_segment_absent.py
 k546_undecided_waits|tests/test_k546_undecided_waits.py
 k545_halted_member|tests/test_k545_halted_member.py
+k545_attach_fail_reader|tests/test_k545_attach_fail_reader.py
 query_disk_io|tests/test_query_disk_io
 query_dirty_ascending|tests/test_query_disk_io dirty-ascending
 query_dirty_descending|tests/test_query_disk_io dirty-descending
@@ -376,6 +377,7 @@ k546_hidden_store|tests/test_k546_hidden_store.py
 k546_segment_absent|tests/test_k546_segment_absent.py
 k546_undecided_waits|tests/test_k546_undecided_waits.py
 k545_halted_member|tests/test_k545_halted_member.py
+k545_attach_fail_reader|tests/test_k545_attach_fail_reader.py
 rdma_handler_alignment|tests/test_rdma_handler_alignment.py
 stage_evict_lru|tests/test_stage_evict_lru.py
 # Harnesses with an ASan switch (EFS_TEST_SANITIZE / EFS_SANITIZE / --sanitize).

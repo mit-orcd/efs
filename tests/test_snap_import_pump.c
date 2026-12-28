@@ -167,6 +167,17 @@ static void pump_captured(struct efs_raft_host *h, char *line, size_t cap)
  * goes back to its normal wait instead of polling with timeout 0. */
 static int step_busy_left, step_progress_left, step_calls, step_hard_error;
 static int resync_calls;
+static int wal_dead; /* every fdatasync fails: the KV WAL latches its failure */
+static int wal_dies_in_step; /* set wal_dead at the next import step: after the mark, before the final sync */
+int __real_fdatasync(int);
+int __wrap_fdatasync(int fd)
+{
+    if (wal_dead) {
+        errno = EIO;
+        return -1;
+    }
+    return __real_fdatasync(fd);
+}
 int __wrap_efs_raft_request_resync(struct efs_raft *r)
 {
     (void)r;
@@ -177,6 +188,10 @@ int __real_efs_kv_import_step(struct efs_kv_import *, int *);
 int __wrap_efs_kv_import_step(struct efs_kv_import *im, int *done)
 {
     step_calls++;
+    if (wal_dies_in_step) {
+        wal_dies_in_step = 0;
+        wal_dead = 1;
+    }
     if (obs_h && step_calls == 1)
         mark_at_step1 = mark_present_h(obs_h, 0);
     if (step_hard_error) {
@@ -457,6 +472,86 @@ static void test_retry_step_error_is_reported_by_pump(void)
     host_snap_import_pump(f.h);
     CHECK(resync_calls == 1, "not again");
     CHECK(host_apply(g, 1, 1, NULL, 0) == EFS_ERR_BUSY, "applies refused");
+    fixture_free(&f);
+}
+
+static int host_mark_set_for_test(struct fixture *f) { return snap_import_mark_set(f->h, &f->h->g[0]); }
+
+/* A failed KV WAL can take no image, and a resync-pending member rejects every entry: none is asked for. The WAL
+ * fails inside the step that reports the failure, so the pump has not marked the group halted yet. */
+static void test_wal_failure_asks_no_image(int at_settle)
+{
+    struct fixture f;
+    struct host_group *g;
+    char line[1024];
+    int covered;
+
+    fixture_make(&f);
+    g = &f.h->g[0];
+    g->r = (struct efs_raft *)&f;
+    f.h->pump_efd = -1;
+    if (at_settle != 2) {
+        CHECK(send_chunk(&f) == EFS_ERR_BUSY, "queued");
+        host_snap_import_pass(f.h);
+    }
+    resync_calls = 0;
+    if (at_settle == 2) { /* installed, then a late cursor cannot be lowered */
+        uint8_t key[7], v[16];
+
+        CHECK(drive(&f, 8) == EFS_OK, "the retry path completes the import");
+        host_kv_cursor(0, INCL + 5, key, v);
+        CHECK(efs_kv_put(f.h->kv, key, sizeof(key), v, sizeof(v)) == EFS_OK, "late cursor");
+        stub_snap_index = stub_applied = INCL;
+        resync_calls = 0;
+        wal_dead = 1;
+        pump_captured(f.h, line, sizeof(line));
+        stub_snap_index = stub_applied = 0;
+    } else if (at_settle) { /* installed, then the mark cannot be removed */
+        imported_calls = 0;
+        pump_until_installed(&f, 64);
+        __atomic_store_n(&g->import_dirty, 1, __ATOMIC_RELEASE);
+        g->import_settle = 1;
+        g->import_settle_incl = imported_incl;
+        CHECK(host_mark_set_for_test(&f) == EFS_OK, "a mark to clear");
+        wal_dead = 1;
+        stub_snap_index = stub_applied = INCL; /* installed, and no cursor to lower */
+        pump_captured(f.h, line, sizeof(line));
+        stub_snap_index = stub_applied = 0;
+    } else { /* the import's final sync meets the failed WAL */
+        wal_dies_in_step = 1;
+        pump_captured(f.h, line, sizeof(line));
+    }
+    CHECK(efs_kv_lsm_sync_covered(f.h->kv, 0, &covered) == EFS_ERR_IO, "the KV WAL has failed");
+    CHECK(g->import_dirty, "the store stays dirty: not served");
+    CHECK(g->halt_txn == 0, "not yet marked halted");
+    CHECK(resync_calls == 0, "no image is asked for");
+    CHECK(!strstr(line, "waiting for an image"), "the line does not say one is awaited");
+    CHECK(strstr(line, EFS_HALT_REBUILD_WHY), "the line names the way back: a WAL EIO marks the store bad, status 3");
+    CHECK(!strstr(line, "restart"), "one instruction");
+    wal_dead = 0;
+    fixture_free(&f);
+}
+
+/* Status 1, an unreadable block: the rebuild is the one instruction. */
+static void test_damaged_store_names_the_rebuild(void)
+{
+    struct fixture f;
+    struct host_group *g;
+    char line[1024];
+
+    fixture_make(&f);
+    g = &f.h->g[0];
+    g->r = (struct efs_raft *)&f;
+    f.h->pump_efd = -1;
+    CHECK(send_chunk(&f) == EFS_ERR_BUSY, "queued");
+    host_snap_import_pass(f.h);
+    g->halt_txn = EFS_ERR_STORE;
+    step_hard_error = 1;
+    pump_captured(f.h, line, sizeof(line));
+    CHECK(strstr(line, "efsd --rebuild-kv STORAGE"), "status 1 names the rebuild");
+    CHECK(!strstr(line, "then restart efsd"), "and not the restart");
+    CHECK(strstr(line, "store changed, this group is halted, no image is asked for\n") && !strstr(line, "waiting for an image"),
+          "the import line promises no image");
     fixture_free(&f);
 }
 
@@ -1391,6 +1486,10 @@ int main(void)
     test_kv_busy_does_not_spin_the_pump();
     test_hard_error_requests_resync();
     test_pre_write_failure_clears();
+    test_wal_failure_asks_no_image(0);
+    test_wal_failure_asks_no_image(1);
+    test_wal_failure_asks_no_image(2);
+    test_damaged_store_names_the_rebuild();
     test_final_sync_failure_is_dirty();
     test_retry_step_error_is_reported_by_pump();
     test_failed_install_stays_dirty();
