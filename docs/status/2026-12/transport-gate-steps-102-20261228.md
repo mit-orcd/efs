@@ -4,21 +4,31 @@
 in one `qualify.py` run; each script forced back to TCP fails when RDMA is asked for. For 1.0.2's release run. Branch
 `claude/102d-transport` on `claude/102-decided` `f6cfa91a19`, not merged. Tests and scripts only.
 
-- Run: commit `6e432fe86d33` (binaries carry it), fcstor003, `mlx5_2`, held shared, one three-member loopback cell with
-  `--rdma-dev`. sha256: `efsd` `44d2abdddc34`, `efs-fuse` `cb31437ead02`, `tests/faults/efsd` `ecd2731acf03`.
-- Reproduce: `scripts/evidence/tests_transport/gate_rdma_steps.sh RUN /data1/NN TREE_REF COMMIT12`.
+- Run: commit `01224d3e6c5d` (binaries carry it), fcstor003, `mlx5_2`, held shared, one three-member loopback cell with
+  `--rdma-dev`. sha256: `efsd` `cd986d27b358`, `efs-fuse` `60da35e9caf5`, `tests/faults/efsd` `59794a87ef59`.
+- Reproduce: `scripts/evidence/tests_transport/gate_rdma_steps.sh RUN /data1/NN TREE_REF COMMIT12`; the lock cells:
+  `scripts/evidence/tests_transport/locks.sh RUN /data1/NN TREE_REF`.
 
-| Step | Verdict, seconds | Transport lines | `candidate_run.cell_unshown` |
+| Step | Verdict, seconds | Transport lines in the step's log | `candidate_run.cell_unshown` |
 |---|---|---|---|
-| `k13-tickets` | PASS, 26 | kept logs: tcp | the gate runs on tcp |
-| `k13-tickets-rdma` | PASS, 26 | 4 printed and kept, all `rdma on mlx5_2` | shown |
-| `fragment-integrity` | PASS, 10 | no member log is kept | the gate runs on tcp |
-| `fragment-integrity-rdma` | PASS, 10 | 6 printed, all `rdma on mlx5_2` (members; no mount in this test) | shown |
-| `d5-expiry` | PASS, 131 | kept logs: tcp | the gate runs on tcp |
-| `d5-expiry-rdma` | PASS, 135 | 5 printed and kept, all `rdma on mlx5_2` | shown |
+| `k13-tickets` | PASS, 23 | 4 tcp | the gate runs on tcp |
+| `k13-tickets-rdma` | PASS, 26 | 4 `rdma on mlx5_2` | shown |
+| `fragment-integrity` | PASS, 11 | 6 tcp | the gate runs on tcp |
+| `fragment-integrity-rdma` | PASS, 10 | 6 `rdma on mlx5_2`, members only | shown |
+| `d5-expiry` | PASS, 133 | 5 tcp | the gate runs on tcp |
+| `d5-expiry-rdma` | PASS, 132 | 5 `rdma on mlx5_2` | shown |
 
-`identity` and `topology` passed in the same run. In `fragment-integrity-rdma` the hand-built probe PUTs still travel over
-TCP sockets, as they are written; the daemons and the client helper run with `EFS_TRANSPORT=rdma`.
+`identity` and `topology` passed in the same run.
+
+**What `fragment-integrity-rdma` shows:** members that started on RDMA, and the client helper run with
+`EFS_TRANSPORT=rdma`. The test's PUT probes go over its own TCP sockets, so it does not show the PUT path over RDMA.
+`cell_unshown` says shown from the shared cluster's logs; this step's own proof is the six printed lines.
+
+**Nothing set** (the three scripts run directly, `d5` with `--no-posix`): all exit 0, members and mounts tcp.
+`fragment`'s two cluster-founding commands print `auto`, as before this change (`ticket_put.py` gives them no environment).
+
+**The 13 lock cells on this tree** (`locks.sh`): all exit 0 unset and with `rdma`; 68 lines each, all tcp and all
+`rdma on mlx5_2`; `test_k21` forced to TCP exits 1.
 
 **Breaks** (`EFS_TRANSPORT=rdma`, one copy of each script forced to TCP): `k13`, `fragment` and `expiry` each exit 1 with
 `rdma asked, not shown:` naming their members (and mounts).
@@ -33,5 +43,10 @@ from a copy of the tree without `docs/`. With the whole tree it passes here, as 
 
 **Not run:** the whole gate; the matrix's 4, 5, 6 and 9 member topologies with the new steps.
 
-**Left on fcstor003:** `/data1/12/de42tp`, `/data1/12/de42tp2`, `/tmp/efs/runs/de42tp`, `/tmp/efs/runs/de42tp2`,
-`/tmp/efs/logs/de42tp`, `/tmp/efs/logs/de42tp2`, `/tmp/efs/mounts/de42tp`, `/tmp/efs/mounts/de42tp2`.
+**For the release run.** An RDMA cell gains three steps, about 170 s (the `Q3R` row's 5,700 s against a 5,284 s dry
+run). `gate_count_qualify` counts what is selected, so no number changes. `gate101/common.sh`'s "on tcp, no RDMA mode"
+text is now wrong for these three. `GATE_DEEPEST` guards `k269-getattr-reuse/run`; `k13-tickets-rdma/run/tmp` (a mount)
+is 2 bytes deeper and `fragment-integrity-rdma/tmp` 5.
+
+**Left on fcstor003:** under `/data1/12`: `de42tp`, `de42tp2`, `de42tp3`, `de42tl`; under `/tmp/efs/runs`, `/tmp/efs/logs`
+and `/tmp/efs/mounts`: the same four names. Nothing mounted or running.
