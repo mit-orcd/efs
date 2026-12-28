@@ -36,7 +36,7 @@ code = r'''
 #include <unistd.h>
 
 struct efs_conn {void *rc; int fd;};
-static __thread uint32_t put_answered_err;
+__attribute__((unused)) static __thread uint32_t put_answered_err;
 static struct efs_conn conns[3];
 static int peer[3];
 static struct {uint32_t export_id;} g_client;
