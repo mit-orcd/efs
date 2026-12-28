@@ -36,6 +36,23 @@ This covers every exit of the PUT: each sent connection either delivers its repl
 ### A, the server
 `efs_rdma_send_buf` takes a free slot and a credit (the wait loop of `send_frame`), marks the slot busy without a post time, returns the address behind envelope and header; `efs_rdma_send_commit` writes both and posts. NULL (today's path) for a reply over one segment or a broken connection.
 
+## An abandoned send: when may the memory be reused
+
+**Rule:** a buffer goes back to use only after the completion of its own WR, success or error. The connection counts them (`n_posted`, `n_reaped`).
+
+| Buffer | How the send is abandoned | What happens | Proof the card no longer reads it |
+|---|---|---|---|
+| Client chunk snapshot and parity (B) | reply taken (normal) | the gate reaps first | success CQE |
+| same | deadline, cut call, early end, failed `quiesce` | every such exit drops the connection (`put_recv_reply` releases only after a taken reply; the other releases are for unsent connections) → `efs_rdma_conn_destroy`, which first moves the QP to the error state and reaps until `n_reaped == n_posted` | a success or flush CQE for that WR |
+| same | error CQE, broken QP | same path; `reap_sends` must count error completions too (today it returns at the first one, uncounted) | flush CQE |
+| same | the card refuses the state change, or no CQE within the 5 s send bound | **not provable by a CQE**: the element the WR points into is never handed out again (bufpool quarantine, 128 KiB per event) | the memory is not reused at all |
+| same | `efs-fuse` killed | no user code runs; the MR pins the pages until the kernel tears the context down, so they go to nobody else | the pin |
+| Server GET reply slot (A) | any of these | the slot belongs to the connection, reused only after its CQE; freed with the arena after the QP is destroyed | as today |
+
+The quarantine covers reuse by the pool. One owner keeps the buffer instead: a failed flush can adopt the snapshot as the dirty body (`write.c:10505`), and `write()` then changes it. In that one case (dead card, no CQE) the card could still read changed bytes. What holds then: the QP refused to work, and **the server checks every PUT's payload against the ticket's checksum** (`put_upload.c`, `efs_sum` then `EFS_ERR_PROTO`), computed before the send, so changed bytes are refused, not stored under a matching checksum. If proof by CQE is required even there, the client PUT **stays copied**, and A alone is the result.
+
+Today's code already relies on `ibv_destroy_qp` for memory the card *writes*: `efs_rdma_conn_destroy` unmaps the arena with receives still posted. That is not used as the proof here.
+
 ## Hazards
 
 | Hazard | Answer |
@@ -44,7 +61,7 @@ This covers every exit of the PUT: each sent connection either delivers its repl
 | `efs-fuse` or `efsd` killed | pages stay pinned until the kernel tears the QP down; the receiver dispatches only a complete message |
 | Broken QP, error CQE | `quiesce` fails → drop → destroy; nothing is reused before that |
 | Same bytes to three members, resends | different fragments per member; several WRs may read one buffer, nobody writes it |
-| Chunk rewritten during the send (wrong bytes under a right checksum) | `write()` changes `e->data`, never the snapshot; the snapshot changes only after PUT returns, when every send is over |
+| Chunk rewritten during the send | `write()` changes `e->data`, never the snapshot; the snapshot changes only after PUT returns, when every send is over. Second net: the server refuses a PUT whose bytes do not match the ticket's checksum |
 | Peer replies before our CQE | the gate waits for the CQE. A retransmit after the reply would be dropped by PSN anyway |
 | Segmented message | copy |
 | Credits | unchanged: one per data segment, taken before the post |
@@ -54,7 +71,7 @@ This covers every exit of the PUT: each sent connection either delivers its repl
 ## Proof
 
 1. Red, real `rdma.c` functions over a fake verbs layer: payload bytes copied into send slots per PUT send (65,536 today, 0 after) and copies per GET reply (2 today, 1 after; the reply posted is the pointer `send_buf` gave).
-2. Lifetime unit: held completion (a hook in the fake CQ); the reply is offered before the CQE; the call that takes it must not return; the source is then changed and freed, and the receiver's bytes are the originals. Deliberate break: remove the gate, the unit goes red. ASan and TSan.
+2. Lifetime unit (`tests/test_k594_rdma_send.py`, ASan+UBSan and TSan in the same run): the fake NIC reads the scatter entries on its own thread only when the completion is due. Arms: reply offered before the CQE, source then changed and freed, receiver gets the originals; connection given up with no reply, then the source reused; a failed send hands over no reply. Checked red with an ungated reference send (ASan heap-use-after-free, TSan).
 3. Mounted over RDMA: write, read back, compare, with a member stopped and with a writer killed mid-write. TCP unchanged.
 
 ## Edits next to K595 and K598

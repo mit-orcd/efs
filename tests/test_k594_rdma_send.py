@@ -2,7 +2,8 @@
 """K594: an outgoing RDMA payload is not copied into the send slot, and its source is not touched before the send ends.
 
 The real send functions of rdma.c and the real reply intake of protocol.c run over a fake NIC. The fake reads each
-scatter entry only when the completion is delivered, as DMA may."""
+scatter entry on its own thread, only when the completion is due, as DMA may; the only order it has with the caller
+is post -> read -> completion. Built and run under ASan+UBSan and under TSan."""
 from pathlib import Path
 import re, subprocess, sys, tempfile
 
@@ -26,6 +27,7 @@ def define(name):
 
 
 held = 'int efs_rdma_send_held(' in rdma
+aborts = 'efs_rdma_send_abort(' in rdma
 code = r'''
 #include "efs/protocol.h"
 #include "efs/network.h"
@@ -38,6 +40,7 @@ code = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 /* ---- fake verbs ---- */
 enum { IBV_WC_SUCCESS, IBV_WC_ERR };
@@ -47,6 +50,8 @@ struct ibv_mr { uint32_t lkey; char *addr; size_t len; };
 struct ibv_sge { uint64_t addr; uint32_t length, lkey; };
 struct ibv_send_wr { uint64_t wr_id; struct ibv_send_wr *next; struct ibv_sge *sg_list; int num_sge, opcode, send_flags; };
 struct ibv_wc { uint64_t wr_id; int status; };
+struct ibv_qp_attr { int qp_state; };
+enum { IBV_QPS_ERR = 6, IBV_QP_STATE = 1 };
 struct efs_rdma_dev { char name[8]; struct ibv_pd *pd; };
 static struct efs_rdma_dev g_devs[4];
 
@@ -55,38 +60,58 @@ static struct ibv_mr *ibv_reg_mr(struct ibv_pd *pd, void *a, size_t n, int f)
 static const char *ibv_wc_status_str(int s) { (void)s; return "fake"; }
 
 #define SRC_BYTES 65536u
-static uint8_t slab[4 * SRC_BYTES];
+static uint8_t *slab;                     /* a registered source region, heap so that a late read of it is caught */
 static struct { uint64_t id; struct ibv_sge sge[2]; int n; } wr[64];
 static struct ibv_wc wc[64];
-static int nwr, ncq, nic_fails, completions;
+static unsigned posted, done;             /* post -> NIC (release/acquire); NIC -> poll (release/acquire) */
+static int nic_go, qp_dead, nic_fails;
 static uint8_t wire[200000]; static size_t wire_n;
-static uint64_t referenced;              /* payload bytes a posted scatter entry reads straight from the source */
+static uint64_t referenced;               /* payload bytes a posted scatter entry reads straight from the source */
 
 static int ibv_post_send(struct ibv_qp *q, struct ibv_send_wr *w, struct ibv_send_wr **bad)
 {
-    (void)q; (void)bad; assert(nwr < 64 && w->num_sge <= 2);
-    wr[nwr].id = w->wr_id; wr[nwr].n = w->num_sge;
+    (void)q; (void)bad; unsigned k = posted; assert(k < 64 && w->num_sge <= 2);
+    wr[k].id = w->wr_id; wr[k].n = w->num_sge;
     for (int i = 0; i < w->num_sge; i++) {
-        wr[nwr].sge[i] = w->sg_list[i];
+        wr[k].sge[i] = w->sg_list[i];
         uint8_t *a = (uint8_t *)(uintptr_t)w->sg_list[i].addr;
-        if (a >= slab && a < slab + sizeof slab) referenced += w->sg_list[i].length;
+        if (a >= slab && a < slab + 4 * SRC_BYTES) referenced += w->sg_list[i].length;
     }
-    nwr++; return 0;
+    __atomic_store_n(&posted, k + 1, __ATOMIC_RELEASE); return 0;
 }
-static void nic_complete(void)
+static void *nic(void *arg)
 {
-    for (int k = 0; k < nwr; k++) {
-        if (!nic_fails)
-            for (int i = 0; i < wr[k].n; i++) {
-                memcpy(wire + wire_n, (void *)(uintptr_t)wr[k].sge[i].addr, wr[k].sge[i].length);
-                wire_n += wr[k].sge[i].length;
-            }
-        wc[ncq].wr_id = wr[k].id; wc[ncq].status = nic_fails ? IBV_WC_ERR : IBV_WC_SUCCESS; ncq++; completions++;
+    (void)arg;
+    for (;;) {
+        /* relaxed: the go signal must not order the caller's later writes before the read */
+        if (!__atomic_load_n(&nic_go, __ATOMIC_RELAXED) || __atomic_load_n(&posted, __ATOMIC_ACQUIRE) == done) {
+            usleep(50); continue; }
+        unsigned k = done;
+        int dead = nic_fails || __atomic_load_n(&qp_dead, __ATOMIC_ACQUIRE); /* a dead QP reads nothing */
+        for (int i = 0; !dead && i < wr[k].n; i++) {
+            memcpy(wire + wire_n, (void *)(uintptr_t)wr[k].sge[i].addr, wr[k].sge[i].length);
+            wire_n += wr[k].sge[i].length;
+        }
+        wc[k].wr_id = wr[k].id; wc[k].status = dead ? IBV_WC_ERR : IBV_WC_SUCCESS;
+        __atomic_store_n(&done, k + 1, __ATOMIC_RELEASE);
     }
-    nwr = 0;
+    return NULL;
 }
+static void nic_start(void) { __atomic_store_n(&nic_go, 1, __ATOMIC_RELAXED); }
 static int ibv_poll_cq(struct ibv_cq *q, int n, struct ibv_wc *out)
-{ (void)q; int k = ncq < n ? ncq : n; memcpy(out, wc, (size_t)k * sizeof *out); ncq -= k; memmove(wc, wc + k, (size_t)ncq * sizeof *wc); return k; }
+{
+    static unsigned polled;
+    (void)q; unsigned d = __atomic_load_n(&done, __ATOMIC_ACQUIRE); int k = 0;
+    while (k < n && polled < d) out[k++] = wc[polled++];
+    return k;
+}
+static void nic_drain(void)               /* let every posted WR finish */
+{
+    nic_start();
+    while (__atomic_load_n(&done, __ATOMIC_ACQUIRE) != __atomic_load_n(&posted, __ATOMIC_ACQUIRE)) usleep(50);
+}
+__attribute__((unused)) static int ibv_modify_qp(struct ibv_qp *q, struct ibv_qp_attr *a, int mask)
+{ (void)q; (void)mask; if (a->qp_state == IBV_QPS_ERR) { __atomic_store_n(&qp_dead, 1, __ATOMIC_RELEASE); nic_start(); } return 0; }
 
 #define EFS_RDMA_NSEND EFS_WRITE_PIPELINE
 ''' + define('EFS_RDMA_SEND_WAIT_US') + '\n' + define('SEND_WRID_POOL') + '\n#define EFS_RDMA_PEND_RING 128\n' + \
@@ -102,7 +127,7 @@ static void send_fail_dump(struct efs_rdma_conn *rc, uint8_t t, const char *why)
     function(rdma, 'static int post_send(') + r'''
 static int message_progress(struct efs_rdma_conn *rc, unsigned frames) { (void)frames; return rc->broken ? -1 : reap_sends(rc); }
 /* The completion arrives only while the sender waits. */
-static int message_pause(struct efs_rdma_conn *rc, int64_t end) { (void)rc; (void)end; nic_complete(); return 0; }
+static int message_pause(struct efs_rdma_conn *rc, int64_t end) { (void)rc; (void)end; nic_start(); usleep(100); return 0; }
 ''' + span('int efs_rdma_send_quiesce(', '/* ---------------- recv path') + r'''
 /* ---- reply intake ---- */
 static uint8_t reply_frame[6];
@@ -134,9 +159,14 @@ static int put_send(const uint8_t *src)
 }
 int main(int argc, char **argv)
 {
-    (void)argc; setup();
+    (void)argc;
+    slab = malloc(4 * SRC_BYTES); assert(slab); setup();
     static uint8_t orig[SRC_BYTES];
     for (unsigned i = 0; i < SRC_BYTES; i++) orig[i] = slab[i] = (uint8_t)(i * 131u + 3);
+    pthread_t t; assert(!pthread_create(&t, NULL, nic, NULL));
+    struct efs_conn c = {0}; c.rc = &rc; c.recv_timeout_ms = 100;
+    uint8_t type = 0; const uint8_t *p = NULL; uint32_t n = 0;
+    assert(!efs_wire_frame_header(8, 1, reply_frame));
 
     if (!strcmp(argv[1], "put-copies")) {
         assert(!put_send(slab));
@@ -148,39 +178,48 @@ int main(int argc, char **argv)
         if (!b) { fprintf(stderr, "GET reply: no send slot to fill, so the reply is assembled elsewhere and copied\n"); return 1; }
         memset(b, 0, 33); memcpy(b + 33, orig, SRC_BYTES);
         assert(!efs_rdma_send_commit(&rc, b, 9, need));
-        assert(nwr == 1 && (uint8_t *)(uintptr_t)wr[0].sge[0].addr + EFS_RMSG_ENVELOPE + 5 == b);
-        nic_complete();
+        assert(posted == 1 && (uint8_t *)(uintptr_t)wr[0].sge[0].addr + EFS_RMSG_ENVELOPE + 5 == b);
+        nic_drain();
         assert(wire_n == EFS_RMSG_ENVELOPE + 5 + need && !memcmp(wire + wire_n - SRC_BYTES, orig, SRC_BYTES));
         assert(!efs_rdma_send_quiesce(&rc) && !rc.broken);
-    } else { /* lifetime: the reply is offered before our completion; the caller reuses its buffer once it has it */
-        struct efs_conn c = {0}; c.rc = &rc; c.recv_timeout_ms = 100;
-        uint8_t type = 0; const uint8_t *p = NULL; uint32_t n = 0;
-        assert(!efs_wire_frame_header(8, 1, reply_frame));
+    } else if (!strcmp(argv[1], "lifetime")) {
+        /* The reply is offered before our completion; the caller changes and frees its buffer once it has it. */
         assert(!put_send(slab));
         assert(!conn_rdma_frame(&c, &type, &p, &n));
-        memset(slab, 0xee, SRC_BYTES);
-        nic_complete();
+        memset(slab, 0xee, SRC_BYTES); free(slab);
+        nic_drain();
         if (wire_n < SRC_BYTES || memcmp(wire + wire_n - SRC_BYTES, orig, SRC_BYTES)) {
             fprintf(stderr, "lifetime: the receiver got bytes written after the reply was handed over\n"); return 1; }
-        /* A send that ends in error hands over no reply. */
-        setup(); nic_fails = 1;
-        assert(!put_send(slab + SRC_BYTES));
-        if (completions && ''' + ('1' if held else '0') + r''' && !conn_rdma_frame(&c, &type, &p, &n)) {
-            fprintf(stderr, "lifetime: a reply was handed over although the send failed\n"); return 1; }
-    }
+    } else if (!strcmp(argv[1], "abandon")) {
+        /* No reply: the connection is given up (deadline, cut, broken), then the buffer is reused. */
+        assert(!put_send(slab));
+''' + ('''        efs_rdma_send_abort(&rc);
+        assert(rc.n_reaped == rc.n_posted); /* every WR has its completion, success or flush */
+''' if aborts else '') + r'''        memset(slab, 0xee, SRC_BYTES); free(slab);
+        nic_drain();
+    } else { /* A send that ends in error hands over no reply. */
+        nic_fails = 1;
+        assert(!put_send(slab));
+        nic_drain();
+''' + (r'''        if (!conn_rdma_frame(&c, &type, &p, &n)) {
+            fprintf(stderr, "failed-send: a reply was handed over although the send failed\n"); return 1; }
+''' if held else '') + r'''    }
     return 0;
 }
 '''
 
+failed = []
 with tempfile.TemporaryDirectory(prefix='efs-k594-') as d:
     p = Path(d) / 't.c'
     p.write_text(code)
-    subprocess.run(['cc', '-std=gnu11', '-g', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
-                    '-fsanitize=address,undefined', '-I' + str(root / 'include'), str(p),
-                    str(root / 'src/wire/wire.c'), str(root / 'src/common/rdma_message.c'), '-pthread',
-                    '-o', str(p.with_suffix(''))], check=True)
-    failed = [m for m in ('put-copies', 'get-copies', 'lifetime')
-              if subprocess.run([str(p.with_suffix('')), m], timeout=20).returncode]
+    for san in ('address,undefined', 'thread'):
+        exe = str(p.with_suffix('')) + '-' + san[0]
+        subprocess.run(['cc', '-std=gnu11', '-g', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
+                        '-fsanitize=' + san, '-I' + str(root / 'include'), str(p), str(root / 'src/wire/wire.c'),
+                        str(root / 'src/common/rdma_message.c'), '-pthread', '-o', exe], check=True)
+        failed += [san + ':' + m for m in ('put-copies', 'get-copies', 'lifetime', 'abandon', 'failed-send')
+                   if subprocess.run([exe, m], timeout=20).returncode]
 if failed:
     sys.exit('K594 FAIL: ' + ', '.join(failed))
-print('K594: a PUT fragment and a GET reply leave without a send-side copy; no reply is taken before its send ended PASS')
+print('K594: a PUT fragment and a GET reply leave without a send-side copy; the source is reused only after the send '
+      'ended (ASan, TSan) PASS')
