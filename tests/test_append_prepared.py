@@ -258,7 +258,7 @@ static void appends_clear_only_the_rest(void){
   (unsigned long long)held,(unsigned long long)mib,(unsigned long long)mib_off);
  fflush(stdout);
  assert(start==cs-4096&&middle==cs-4096&&end==cs-4096&&across==2*cs-4096&&grown==cs-4096&&again==cs-4096);
- assert(held==cs-8&&!mib&&mib_off==cs&&retried==2*cs-4096&&checked_takes>=9);
+ assert(!held&&!mib&&mib_off==cs&&retried==2*cs-4096&&checked_takes>=9);
  clean();
 }
 int main(void){
