@@ -2012,6 +2012,11 @@ land it", and minutes later "ok, so we dont land it....... astra takes over the 
 `b268fe138a74` onto devel as its first piece through the usual check. K261 and K331 (D226) go in without it, as
 `claude/landing-3b` on devel. [K601](../status/k/K601.md) and the 1.0.2 store repairs are not handed over.
 
+**Addendum (Dec 28).** The user, relayed by fable: "Yes, that track", to "Put the six new metadata rows on the metadata database
+track, repaired once the store is filled?" Five became rows ([K609](../status/k/K609.md) to [K613](../status/k/K613.md)); the sixth, the image
+export, is a line on [K354](../status/k/K354.md). D173 stays in C3 and lands with it, by us; the user was told this and did not ask for it
+to be pulled out.
+
 ### D230 (Dec 28, 2026): K601's repair goes into 1.0.3
 
 The user, typed in the tech lead's session: "Yes, put the K601 repair into 1.0.3". So [K601](../status/k/K601.md) is 1.0.3 work, the
