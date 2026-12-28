@@ -67,6 +67,7 @@ static struct ledger_entry *saved;
 static void drop_ledger(void){
  free(g_ledger.e);g_ledger.e=NULL;g_ledger.n=g_ledger.cap=g_ledger.head=g_ledger.end=0;
  memset(g_by_object,0,sizeof(g_by_object));
+ memset(g_stream_live,0,sizeof(g_stream_live));
 }
 static void seed(uint32_t n){
  drop_ledger();g_ledger.e=calloc(LEDGER_MAX,sizeof(*g_ledger.e));assert(g_ledger.e);
@@ -78,6 +79,7 @@ static void seed(uint32_t n){
   memset(e->ticket.checksums,(unsigned char)i,sizeof(e->ticket.checksums));
   e->putting=i%3==0;e->done=i%3==1;e->sent=i%2;
   uint64_t *bucket=object_bucket(e->ticket.object);e->same_next=*bucket;*bucket=e->ticket.id.seq;
+  g_stream_live[ticket_shard(&e->ticket)]++; /* seeded past ledger_add */
  }
  memcpy(saved,g_ledger.e,n*sizeof(*saved));
 }
@@ -121,6 +123,7 @@ static void compaction(uint32_t every,uint32_t oldest){
  }
  assert(!ledger_after(last) && live==efs_client_put_outstanding());
  indexed();
+ {uint32_t miscounted=efs_put_stream_count_diff();assert(!miscounted);} /* K531 */
  /* A completion finds its ticket by object, and only that one. */
  efs_client_put_release(all[n-1].id.seq,1);
  efs_client_put_done(all[n-1].ino,all[n-1].ci,all[n-1].object);
@@ -259,7 +262,7 @@ sources = ['src/meta/put_ticket.c', 'src/kv/kv_key.c', 'src/common/publication.c
            'deps/blake3/blake3.c', 'deps/blake3/blake3_dispatch.c', 'deps/blake3/blake3_portable.c']
 flags = ['-O2','-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),
          '-I'+str(root/'src/client'),'-I'+str(root/'deps/blake3'),
-         '-DEFS_PUT_ADMIT_LINGER_US=20000000u','-DBLAKE3_NO_SSE2','-DBLAKE3_NO_SSE41',
+         '-DEFS_PUT_ADMIT_LINGER_US=20000000u','-DEFS_PUT_STREAM_CHECK','-DBLAKE3_NO_SSE2','-DBLAKE3_NO_SSE41',
          '-DBLAKE3_NO_AVX2','-DBLAKE3_NO_AVX512','-DBLAKE3_USE_NEON=0',
          '-ffunction-sections','-fdata-sections']
 gc = '-Wl,--gc-sections' if sys.platform.startswith('linux') else '-Wl,-dead_strip'

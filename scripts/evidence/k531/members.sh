@@ -1,8 +1,9 @@
-# Three efsd on one host, two numbered slots each (correctness only). IP=addr PORT=base TAG=-run T=built-tree members.sh start|stop
+# Three efsd on one host, two numbered slots each (correctness only). IP=addr PORT=base TAG=-run T=built-tree
+# K531_TREE=log-tree members.sh start|stop. Stores: /data1/NN/k531<TAG> in slots 02-07.
 # start ends with an error, its own members stopped, unless every member logs that it listens; it prints MEMBERS_UP only then.
 # The caller starts no client without that line.
 set -uo pipefail
-R=$HOME/orcd/scratch/efs/k473g-1223; D=k473g-1223${TAG:?}
+R=${K531_TREE:?}; D=k531${TAG:?}
 export EFS_TRANSPORT=rdma EFS_RDMA_DEV=${EFS_RDMA_DEV:-mlx5_2}
 P=$R/members${TAG}.pids
 own() { grep -qa "$D/store" /proc/$1/cmdline 2>/dev/null; }

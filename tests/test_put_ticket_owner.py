@@ -150,6 +150,13 @@ int efs_client_rpc_put_ticket_batch(const struct efs_put_ticket *t,uint32_t n,in
 void efs_client_stripe_closed(const struct efs_put_ticket *t){assert(t && t->object);}
 int efs_client_put_referenced(efs_ino_t ino,uint32_t ci,uint64_t object){(void)ino;(void)ci;return object==referenced_object;}
 int efs_client_put_held(efs_ino_t ino,uint32_t ci,uint64_t object){(void)ino;(void)ci;return object==held_object;}
+/* K531: the live count per stream against a walk of the ledger, after each way a ticket enters or leaves. */
+#ifdef EFS_PUT_STREAM_CHECK
+uint32_t efs_put_stream_count_diff(void);
+#define COUNTS() do{uint32_t d=efs_put_stream_count_diff();if(d){fprintf(stderr,"K531: %u streams miscounted at line %d\n",d,__LINE__);abort();}}while(0)
+#else /* the tests that reuse this source */
+#define COUNTS() ((void)0)
+#endif
 static const efs_node_id_t nodes[3]={1,2,3};
 static uint8_t cks[3][EFS_SUM_SIZE];
 static int admit(uint32_t ci,struct efs_put_ticket *t){return efs_client_put_admit(4097,ci,nodes,(const uint8_t (*)[EFS_SUM_SIZE])cks,32,0,0,t);}
@@ -244,19 +251,19 @@ int main(void){
  /* A deleted or unresolvable file admits nothing and records nothing. */
  assert(efs_client_put_admit(4098,0,nodes,(const uint8_t (*)[EFS_SUM_SIZE])cks,32,0,0,&a)==EFS_ERR_PROTO);
  assert(!efs_client_put_outstanding());
- gen_rc=EFS_ERR_NOT_FOUND;assert(admit(0,&a)==EFS_ERR_NOT_FOUND && !efs_client_put_outstanding());gen_rc=0;
+ gen_rc=EFS_ERR_NOT_FOUND;assert(admit(0,&a)==EFS_ERR_NOT_FOUND && !efs_client_put_outstanding());gen_rc=0; COUNTS();
  /* Admission: one FileID lookup per inode; the lane shard admits the
   * session before ADMIT, and again after an UNREGISTERED refusal. */
  unregistered=1;assert(!admit(0,&a) && admits==2 && sessions==2);
  /* A ticket never offered to a server (session refused) needs no settle. */
- session_rc=EFS_ERR_FENCED;assert(admit(5,&e)==EFS_ERR_FENCED && admits==2 && efs_client_put_outstanding()==1);session_rc=0;
+ session_rc=EFS_ERR_FENCED;assert(admit(5,&e)==EFS_ERR_FENCED && admits==2 && efs_client_put_outstanding()==1);session_rc=0; COUNTS();
  assert(!admit(1,&b));assert(gen_rpcs==3);
  struct efs_meta_pub p={.ino=4097,.inode_gen=7,.chunk_index=0,.coding_profile_id=EFS_META_PROFILE_K2F1,.fresh_object=1,.ticketed=1,.put_fragment_len=32,.put_member_mask=15};
  p.put_id=a.id;p.publication_id=a.id;p.candidate_gen=a.object;memcpy(p.ch.nodes,nodes,sizeof(nodes));memcpy(p.ch.checksums,cks,sizeof(cks));
  struct efs_put_ticket want;assert(!efs_put_ticket_from_pub(&p,&want) && !memcmp(&want,&a,sizeof(a)));
  /* A lost admission reply is retained and settled later, never forgotten. */
  admit_lost=1;assert(admit(0,&c)==EFS_ERR_NET);admit_lost=0;
- assert(efs_client_put_outstanding()==3);
+ assert(efs_client_put_outstanding()==3); COUNTS();
  /* Nothing is settled while PUTs are in flight ("putting"). */
  assert(!efs_client_put_settle());assert(!settles);
  /* a landed and is still named by a table; b landed, then was superseded. */
@@ -267,26 +274,26 @@ int main(void){
   * heads its stream, so c waits; b settles alone. */
  assert(efs_kv_lane_shard(4097,0)!=efs_kv_lane_shard(4097,1));
  assert(!efs_client_put_settle());
- assert(nsettled==1 && settled[0]==b.id.seq && efs_client_put_outstanding()==2);
+ assert(nsettled==1 && settled[0]==b.id.seq && efs_client_put_outstanding()==2); COUNTS();
  /* The table drops a (REPORT confirmed): sweep marks it done, then a and c
   * settle in one ordered batch. */
  referenced_object=0;
  assert(!efs_client_put_settle());
- assert(nsettled==3 && settled[1]==a.id.seq && settled[2]==c.id.seq && !efs_client_put_outstanding());
+ assert(nsettled==3 && settled[1]==a.id.seq && settled[2]==c.id.seq && !efs_client_put_outstanding()); COUNTS();
  /* A partial retirement keeps the remainder, in order, for the next pass. */
  assert(!admit(2,&d) && !admit(2,&e));
  efs_client_put_release(d.id.seq,0);efs_client_put_release(e.id.seq,0);
  settle_cap=1;unsigned before=settles;
  assert(!efs_client_put_settle());
- assert(nsettled==5 && settled[3]==d.id.seq && settled[4]==e.id.seq && settles==before+2);
+ assert(nsettled==5 && settled[3]==d.id.seq && settled[4]==e.id.seq && settles==before+2); COUNTS();
  settle_cap=EFS_PUT_TICKET_SETTLE_MAX;
  /* A refused settle (fenced mount) keeps the ticket for the collector. */
  assert(!admit(3,&a));efs_client_put_release(a.id.seq,0);
- settle_rc=EFS_ERR_FENCED;assert(efs_client_put_settle()==EFS_ERR_FENCED && efs_client_put_outstanding()==1);
+ settle_rc=EFS_ERR_FENCED;assert(efs_client_put_settle()==EFS_ERR_FENCED && efs_client_put_outstanding()==1); COUNTS();
  settle_rc=0;assert(!efs_client_put_settle() && !efs_client_put_outstanding());
  /* A stale admission is released as done, then settled (abandoned). */
  admit_rc=EFS_ERR_STALE;assert(admit(4,&a)==EFS_ERR_STALE && efs_client_put_outstanding()==1);admit_rc=0;
- assert(!efs_client_put_settle() && !efs_client_put_outstanding());
+ assert(!efs_client_put_settle() && !efs_client_put_outstanding()); COUNTS();
  /* K133: the member's stream floor refuses a PUT of seq <= the floor, so a ticket may
   * be retired (and an orphan record written for it) only when no PUT of its own, or of
   * an earlier ticket of its stream, is still running. A done ticket waits behind an
@@ -450,7 +457,7 @@ int main(void){
  puts("settle/PUT race: exact old ACK, unknown reply retention, newer landed owner survives PASS");
  batch_settle_races_new_puts(0);batch_settle_races_new_puts(1);
  puts("batch settle/PUT race: exact ACK and lost reply, newer active/landed PUTs survive PASS");
- efs_client_put_settle_stop();
+ efs_client_put_settle_stop(); COUNTS();
  /* K122 S-4: the snapshot order belongs to this admission only. An admission that returns before a ticket
   * exists (unresolvable file) must not leave it for the next job on the thread. */
  efs_put_snap_order=777;assert(efs_client_put_admit(4098,0,nodes,(const uint8_t (*)[EFS_SUM_SIZE])cks,32,0,0,&a)==EFS_ERR_PROTO && !efs_put_snap_order);
@@ -514,6 +521,7 @@ int main(void){
  /* K397: a grant that could not be confirmed admits nothing. */
  old_admits=admits;grant_rc=EFS_ERR_BUSY;assert(admit(61,&c)==EFS_ERR_BUSY && admits==old_admits);
  grant_rc=EFS_OK;g_client.delegation_grant=NULL;
+ COUNTS();
  puts("K13 ticket ledger: FileID binding, admission before PUT, lost/stale admission retention, putting protection, sweep, ordered per-stream batched settle, partial and fenced retirement; K32 cohort ADMIT_BATCH per group, single-ADMIT fallback, multi-stream SETTLE_BATCH PASS");
  return 0;
 }
@@ -528,7 +536,7 @@ sources = [os.environ.get('EFS_PUT_OWNER_SOURCE', 'src/client/put_ticket_owner.c
 flags = ['-std=gnu11', '-Wall', '-Wextra', '-Werror',
          '-I'+str(root/'include'), '-I'+str(root/'src/client'),
          '-I'+str(root/'deps/blake3'), '-DEFS_PUT_ADMIT_LINGER_US=20000000u',
-         '-DEFS_WAIT_HOOKS', '-Dusleep=test_usleep',
+         '-DEFS_WAIT_HOOKS', '-Dusleep=test_usleep', '-DEFS_PUT_STREAM_CHECK',
          '-DBLAKE3_NO_SSE2', '-DBLAKE3_NO_SSE41', '-DBLAKE3_NO_AVX2',
          '-DBLAKE3_NO_AVX512', '-DBLAKE3_USE_NEON=0',
          '-ffunction-sections', '-fdata-sections']

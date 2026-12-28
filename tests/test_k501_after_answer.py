@@ -38,6 +38,12 @@ j = code.index('\n', code.index('}', code.index('{', i)))
 STUB = code[i:j + 1]
 code = code.replace(STUB, 'static int replay_unheard(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t seq, uint64_t put_seq,\n'
                     '                          uint64_t taken, uint64_t before, int *stored, int *left);\n')
+# K531: above half a ticket stream there is no span; one arm below turns that on.
+small = 'int efs_client_put_stream_crowded(efs_ino_t i,uint32_t c){(void)i;(void)c;return 0;}'
+if small in code:
+    code = code.replace(small, 'static int crowded;\nint efs_client_put_stream_crowded(efs_ino_t i,uint32_t c){(void)i;(void)c;return crowded;}')
+else:
+    code = code.replace('static uint8_t sent[CS];', 'static uint8_t sent[CS];\nstatic int crowded;')
 fetch = "reads++; memset(b, 'B', n);"
 assert fetch in code
 code = code.replace(fetch, fetch + ' if (have_row) memcpy(b, row_img, n); if (row_x) memset(b + row_x_at, row_x, 4);')
@@ -464,6 +470,47 @@ static int second(int inflight) {
     return bad;
 }
 #endif
+#ifdef DCACHE_OWN_SINCE
+/* K531: a crowded stream records A although B's newer snapshot was taken, so A's REPORT can be refused while B is out
+ * (before K531 A was dropped unrecorded). b_first: B's object was recorded before A's answer, else B is still in its PUT
+ * and is dropped later, the replay's object being newer. over: B wrote over A's bytes. The other mount's byte at P_AT
+ * stays and each of this mount's bytes ends with its newest value. 1: not so. */
+#define P_AT 60000
+static int overtaken(int over, int b_first, int slot) {
+    struct dcache_ent *e = &g_dcache.e[0];
+    free(e->data);
+    zap(e);
+    memset(e, 0, sizeof(*e));
+    *e = (struct dcache_ent){ .ino = 7, .data = malloc(CS), .len = CS, .have_base = 1, .base_gen = 3 };
+    memset(e->data, 'a', CS);
+    memset(row_img, 'a', CS); have_row = 1;
+    crowded = 1;
+    uint32_t at = over ? W0 : 100000;
+    part_write(W0, 'w');
+    flush_part(0);                                   /* A */
+    int bad = put_len != 0;                          /* an image: a span cannot be recorded here */
+    uint64_t a_seq = e->snap_seq;
+    part_write(at, 'v');
+    flush_part(slot);                                /* B's snapshot, taken before A is recorded */
+    uint64_t b_seq = e->snap_seq;
+    bad |= put_len != 0 || b_seq <= a_seq;
+    e->object_gen = 101; e->object_seq = a_seq;      /* A recorded, newer take or not */
+    if (b_first) { e->object_gen = 102; e->object_seq = b_seq; }
+    e->snapshots = b_first ? 0 : 1;
+    memcpy(row_img + P_AT, "PPPP", 4);               /* why A is refused: the other mount's write */
+    reads = pulls = no_row = no_local = 0; pulls = 1; lost = UINT64_MAX; server_gen = 7; cas = 1;
+    memset(sent, 0, CS); put_off = put_len = 0;
+    int rc = e->data ? dcache_replay_stale_ex_budgeted(7, 0, 0) : EFS_OK;
+    cas = 0;
+    if (rc == EFS_OK && (put_len || sent[W0] || sent[at])) stored_on_row();
+    bad |= rc != EFS_OK || !(row_img[at] == 'v' && row_img[W0] == (over ? 'v' : 'w') && row_img[P_AT] == 'P');
+    printf("crowded, A refused, B %s, %s, B %s: replay rc=%d, row W0='%c' B's='%c' other='%c'\n",
+           b_first ? "recorded first" : "still out", over ? "over A's bytes" : "far", slot ? "slot flush" : "steal",
+           rc, row_img[W0], row_img[at], row_img[P_AT]);
+    crowded = 0; have_row = 0;
+    return bad;
+}
+#endif
 int main(void) {
     int hole = 0, ctl = 0, kept = 0;
     for (int slot = 0; slot < 2; slot++) {
@@ -483,6 +530,8 @@ int main(void) {
         for (int order = 0; order < 4; order++)
             twice |= carried(order, 100000, slot) | carried(order, W0 + 4, slot);
     twice |= pin() | failed() | second(0) | second(1);
+    for (int k = 0; k < 8; k++)
+        twice |= overtaken(k & 1, (k >> 1) & 1, k >> 2);
     for (int slot = 0; slot < 2; slot++)
         for (int b = 0; b < 4; b++)
             twice |= whole(b & 1, b >> 1, slot);

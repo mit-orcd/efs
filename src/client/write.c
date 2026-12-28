@@ -7500,8 +7500,12 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
                 obs_seq = 0;
             }
         }
-        /* K171 rule B: a close()'s own copy is not overtaken by a later take, or a rewriter keeps every one out. */
-        int owned = put_win_is_owned(ino, ci, snap_seq);
+        /* K171 rule B: a close()'s own copy is not overtaken by a later take, or a rewriter keeps every one out.
+         * K531: nor is a full image once its ticket stream is at the flush's places: with nothing recorded the stream
+         * stays behind the last recorded one and admits nothing again. A span keeps today's rule, and so does a chunk
+         * a failed shared write() took back (D128): its record would mark the chunk for a REPORT again. */
+        int owned = put_win_is_owned(ino, ci, snap_seq) || (!span && !efs_dcache_taken_back_pending(ino, ci, ci + 1) &&
+                                                            efs_client_put_stream_crowded(ino, ci));
         efs_client_lock_dir(ino);
         pthread_mutex_lock(&g_client.idx_mu);
         if (owned ? dcache_newest_stored(ino, ci) > snap_seq : dcache_snapshot_superseded(ino, ci, snap_seq)) {
@@ -9485,6 +9489,8 @@ static void span_of(efs_ino_t ino, uint32_t ci, uint64_t bg, const uint64_t *own
     uint32_t a = 0, n = 0;
     if (bg == EFS_CHUNK_BASE_UNCOND || !dcache_one_run(own, len, &a, &n) || n >= len)
         return;
+    if (efs_client_put_stream_crowded(ino, ci))
+        return; /* K531: a full image, which can be recorded; a span cannot */
     memset(&ce, 0, sizeof(ce));
     if (export_chunk_copy(ino, ci, &ce) == 0) {
         struct efs_chunk_rec mine = {0};
@@ -13309,6 +13315,10 @@ static struct {
     uint64_t full_kicks;
     /* Whole chunks claimed and not stored (K171). Under `mu`. */
     uint64_t owed;
+    /* K531: tickets retired, and whether a sweep parked with every upload refused at its stream's mark: only then
+     * is a retirement a kick. A refused-as-full PUT's own ticket retires too and must not end that park (K176). */
+    uint64_t retires;
+    int at_mark;
     /* Dirty bytes all sweepers claimed and their batches have not finished
      * (atomic): each sweeper's cap check counts the others' claims too. */
     uint64_t planned;
@@ -13407,12 +13417,16 @@ static void *dcache_reclaim_main(void *arg)
         if (g_reclaim.shutdown)
             break;
         kicks_seen = __atomic_load_n(&g_reclaim.kicks, __ATOMIC_SEQ_CST);
+        uint64_t retires_seen = __atomic_load_n(&g_reclaim.retires, __ATOMIC_SEQ_CST);
+        /* Before any PUT of this walk: if the store is full, their tickets' retirements must find no park to end. */
+        int was_at_mark = __atomic_exchange_n(&g_reclaim.at_mark, 0, __ATOMIC_SEQ_CST);
         g_reclaim.active++;
         pthread_mutex_unlock(&g_reclaim.mu);
 
         uint64_t low = g_reclaim.lim - g_reclaim.lim / 8;
         int refused = 0;
         uint32_t claimed = 0, whole = 0, stored = 0;
+        int crowded = 0;
         /* Up to one pipeline of chunks claimed here, then each stolen and
          * PUT in its own pool worker: a steal that waits (a merge-base fetch,
          * a buffer under pressure, a fault hold) holds up only its own chunk,
@@ -13533,6 +13547,7 @@ static void *dcache_reclaim_main(void *arg)
                 }
                 npopped++;
                 jrc = jobs[i].rc;
+                crowded += jrc == EFS_ERR_BUSY && efs_client_put_stream_crowded(jobs[i].ino, jobs[i].ci);
                 stored += jrc == EFS_OK;
                 claimed++;
                 whole += (uint32_t)whole_of[i];
@@ -13563,7 +13578,16 @@ static void *dcache_reclaim_main(void *arg)
                 __atomic_add_fetch(&g_reclaim.complete, back, __ATOMIC_SEQ_CST);
             }
         }
-        if (npopped == 0 || refused) {
+        /* K531: every upload refused at its stream's mark: no work was done. A retired ticket kicks
+         * (reclaim_retired), also one that came during the sweep. A walk that sent nothing leaves an earlier
+         * sweeper's park at the mark as it found it. No reclaim_kick() under `mu`. */
+        int parked_at_mark = !refused && (npopped ? crowded == npopped : was_at_mark);
+        if (parked_at_mark) {
+            __atomic_store_n(&g_reclaim.at_mark, 1, __ATOMIC_SEQ_CST);
+            if (__atomic_load_n(&g_reclaim.retires, __ATOMIC_SEQ_CST) != retires_seen)
+                __atomic_add_fetch(&g_reclaim.kicks, 1, __ATOMIC_SEQ_CST);
+        }
+        if (npopped == 0 || refused || parked_at_mark) {
             /* Kicks that arrived during the sweep stay unconsumed:
              * kicks_seen was read before the walk. */
             if ((int64_t)(g_reclaim.empty_kicks - kicks_seen) < 0)
@@ -13597,8 +13621,17 @@ static void reclaim_kick(void)
     pthread_mutex_unlock(&g_reclaim.mu);
 }
 
+/* A settle retired a ticket. retires before at_mark, the parker in the other order: one of the two sees the other. */
+static void reclaim_retired(void)
+{
+    __atomic_add_fetch(&g_reclaim.retires, 1, __ATOMIC_SEQ_CST);
+    if (__atomic_exchange_n(&g_reclaim.at_mark, 0, __ATOMIC_SEQ_CST))
+        reclaim_kick();
+}
+
 static void dcache_reclaim_start(void)
 {
+    __atomic_store_n(&efs_client_put_retired, reclaim_retired, __ATOMIC_RELEASE);
     g_reclaim.lim = dcache_reclaim_limit();
     for (int i = 0; i < DCACHE_RECLAIM_THREADS; i++) {
         pthread_t t;
@@ -13642,6 +13675,8 @@ void efs_dcache_maybe_reclaim(void)
      * Allocation admission is the hard bound; this only helps throughput.
      * A few slots inline is backpressure, not the old full-table stall. */
     if (dirty > lim * 2) {
+        const int was = efs_put_background;
+        efs_put_background = 1; /* K531: no call asked for these bytes to be stored */
         for (int i = 0; i < 8; i++) {
             uint32_t s = __atomic_fetch_add(&g_reclaim.cursor, 1,
                                             __ATOMIC_RELAXED) &
@@ -13651,6 +13686,7 @@ void efs_dcache_maybe_reclaim(void)
                 lim * 2)
                 break;
         }
+        efs_put_background = was;
     }
 }
 
@@ -13965,12 +14001,15 @@ static int steal_and_put(struct chunk_put_job *job)
                                &have_obs);
     if (st <= 0)
         return st;
+    const int was = efs_put_background;
+    efs_put_background = 1; /* K531: a writeback or reclaim upload */
     snapshot.rc = dcache_put_now(job->ino, job->ci, copy,
                                   snapshot.flush_len, snapshot.flush_base_gen,
                                   snapshot.flush_seq, snapshot.flush_end,
                                   snapshot.flush_delta_off,
                                   snapshot.flush_delta_len,
                                   have_obs ? &snapshot.flush_obs : NULL);
+    efs_put_background = was;
     job->rc = dcache_flush_complete(&snapshot, &copy, snapshot.flush_len);
     return st;
 }

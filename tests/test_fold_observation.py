@@ -165,6 +165,9 @@ static void putid_note(efs_ino_t ino,uint32_t ci,uint64_t obj,uint64_t seq,
     if (between_table_and_record) { void (*f)(void)=between_table_and_record;between_table_and_record=NULL;f(); }
 }
 void efs_client_mark_chunk_dirty(efs_ino_t ino,uint32_t ci) { (void)ino;(void)ci;++dirty_marks; }
+static int crowded; /* K531: more than half of the chunk's ticket stream is in use */
+int efs_client_put_stream_crowded(efs_ino_t i,uint32_t c){(void)i;(void)c;return crowded;}
+int efs_dcache_taken_back_pending(efs_ino_t i,uint32_t first,uint32_t end){(void)i;(void)first;(void)end;return 0;}
 void efs_client_put_release(uint64_t seq,int landed) { assert(seq && seq<=puts_sent);if(landed)++released_landed;else ++released_given_up; }
 void efs_client_put_done(efs_ino_t ino,uint32_t ci,uint64_t object) { (void)ino;(void)ci;(void)object; }
 void efs_client_mark_ino_dirty(efs_ino_t ino) { (void)ino; }
@@ -307,6 +310,14 @@ static void owned_tests(void) {
         assert(replacements==(unsigned)own && slot.object_seq==(own?10u:0u));
         free(slot.data);
     }
+    /* K531: above the bound a full image is recorded like an owned one; a span is dropped as before. */
+    for(unsigned span=0;span<=64;span+=64) {
+        reset();slot.snap_seq=20;owned_seq=0;crowded=1;
+        assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,10,CS,0,span,NULL)==EFS_OK);
+        assert(replacements==(span?0u:1u) && slot.object_seq==(span?0u:10u));
+        free(slot.data);
+    }
+    crowded=0;
     owned_seq=0;
 }
 int main(void) {

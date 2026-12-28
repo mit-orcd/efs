@@ -98,7 +98,7 @@ State: `g_reclaim` (`mu`, `cv`, `cursor`, `lim`, `kicks`, `empty_kicks`, `comple
 
 Entry points: `efs_dcache_maybe_reclaim`, `efs_dcache_reclaim_stop`.
 
-Functions: `dcache_reclaim_limit` `reclaim_now_ns` `dcache_reclaim_main` `reclaim_kick` `dcache_reclaim_start` `dcache_kick_complete` `efs_dcache_maybe_reclaim` `efs_dcache_reclaim_stop`
+Functions: `dcache_reclaim_limit` `reclaim_now_ns` `dcache_reclaim_main` `reclaim_kick` `reclaim_retired` `dcache_reclaim_start` `dcache_kick_complete` `efs_dcache_maybe_reclaim` `efs_dcache_reclaim_stop`
 
 Logs: none.
 
