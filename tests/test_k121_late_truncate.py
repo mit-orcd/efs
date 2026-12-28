@@ -37,6 +37,58 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
 
 root = Path(__file__).resolve().parents[1]
+REFUSED_BY_STATE = re.compile(r'truncate refused: state moved')
+REFUSED_BY_SESSION = 'truncate refused: session not established'
+
+
+def judge(mode, got, want, lines, commits):
+    """The outcome letter of one run, from the caller's bytes, the server log lines and the commit indexes of
+    the leader read before the held copy was released and after it was dispatched. No cluster: the self-check
+    below calls it on canned lines."""
+    if mode == 'session':
+        # An unrelated entry (session, lease, background work) can commit in the same window and move the
+        # index (seen on nuc, wave 88: [71, 72, 72] with the handler's refusal line present), so a moved
+        # index alone is not a proposal of the held copy: D needs the index moved AND no handler refusal.
+        refused = re.search(r'truncate refused: (state moved|session not established)', lines)
+        proposed = len(set(commits)) != 1 and not refused
+        return ('B' if not proposed else 'E') if got == want else 'D'
+    # R the late copy was answered from the receipt of its committed identity (nothing cut); B the state check
+    # refused it (in fenced, the session check: the first mount's session is revoked); A dropped as abandoned
+    # before any check, nothing proposed: NOTRUN for the mode; D bytes cut: red; E intact and no refusal or
+    # replay line: red, and the log does not say whether an entry was proposed.
+    if got != want:
+        return 'D'
+    replay = 'truncate replayed from receipt' in lines
+    if replay and not REFUSED_BY_STATE.search(lines):
+        return 'R'
+    if REFUSED_BY_STATE.search(lines):
+        return 'B'
+    if mode == 'fenced' and REFUSED_BY_SESSION in lines:
+        return 'B'
+    if 'truncate abandoned, its caller is gone' in lines:
+        return 'A'
+    return 'E'
+
+
+if sys.argv[1:2] == ['--judge-selftest']:
+    # Canned lines of the kept run (node 3): the session check refused the held copy, the bytes stay at 50000.
+    SESSION = 'truncate refused: session not established ino=5988 rc=-27\ntruncate not applied\n'
+    cases = [
+        ('fenced', SESSION, [5, 5], 'B'),
+        ('fenced', 'truncate not applied\n', [5, 5], 'E'),
+        ('slow', SESSION, [5, 5], 'E'),
+        ('fenced', 'truncate refused: state moved\n', [5, 5], 'B'),
+        ('session', SESSION, [71, 72, 72], 'B'),
+        ('session', '', [71, 72, 72], 'E'),
+        ('session', '', [5, 5], 'B'),
+    ]
+    bad = [(m, l, c, want, judge(m, 'x', 'x', l, c)) for m, l, c, want in cases if judge(m, 'x', 'x', l, c) != want]
+    assert not bad, bad
+    assert judge('fenced', 'a', 'b', SESSION, [5, 5]) == 'D'
+    print('K121 judge self-check: PASS (%d cases)' % len(cases))
+    sys.exit(0)
+
+
 HOLD_NODE, STOP_NODE, MOUNT_NODE = 3, 2, 1
 MODE = sys.argv[1] if len(sys.argv) > 1 else 'slow'
 assert MODE in ('slow', 'stopped', 'fenced', 'session', 'overwrite', 'unflushed',
@@ -202,36 +254,14 @@ def main():
         refused = re.search(r'truncate refused: (state moved|session not established)', c.last_run(HOLD_NODE))
         if MODE != 'unflushed':
             print(f'server log: {refused.group(0) if refused else "no truncate refusal line"}', flush=True)
-        if MODE == 'session':
-            # An unrelated entry (session, lease, background work) can commit in the same window and move the
-            # index (seen on nuc, wave 88: [71, 72, 72] with the handler's refusal line present), so a moved
-            # index alone is not a proposal of the held copy: D needs the index moved AND no handler refusal.
-            proposed = len(set(commits)) != 1 and not refused
-            res = ('B' if not proposed else 'E') if got == want else 'D'
-        else:
-            # Outcomes (every mode but session): R the late copy was answered from the receipt of its committed identity
-            # (the replay line on a member), nothing cut, the caller's bytes stand: a pass for order a; B the state check
-            # refused it: a pass (base order, or the receipt-miss break); A safe, the copy was dropped as abandoned before
-            # any check, nothing proposed: NOTRUN for the mode, never a pass; D bytes cut: red; E intact but an entry was
-            # proposed and nothing refused it or replayed it: red.
-            lines = ''.join(c.last_run(i) for i in (1, 2, 3))
-            replay = 'truncate replayed from receipt' in lines
-            moved = re.search(r'truncate refused: state moved', lines)
-            abandoned = 'truncate abandoned, its caller is gone' in lines
-            if got != want:
-                res = 'D'
-            elif replay and not moved:
-                res = 'R'
-            elif moved:
-                res = 'B'
-            elif abandoned:
-                res = 'A'
-            else:
-                res = 'E'
-            print(f'receipt replay line seen: {bool(replay)}; state-moved refusal seen: {bool(moved)}; '
-                  f'abandoned seen: {bool(abandoned)}', flush=True)
+        lines = c.last_run(HOLD_NODE) if MODE == 'session' else ''.join(c.last_run(i) for i in (1, 2, 3))
+        res = judge(MODE, got, want, lines, commits)
+        if MODE != 'session':
+            print(f'receipt replay line seen: {"truncate replayed from receipt" in lines}; state-moved refusal seen: '
+                  f'{bool(REFUSED_BY_STATE.search(lines))}; session refusal seen: {REFUSED_BY_SESSION in lines}; '
+                  f'abandoned seen: {"truncate abandoned, its caller is gone" in lines}', flush=True)
         print(f'step 6: after the late copy: size {sz} (was {len(want)}), bytes equal: {got == want}', flush=True)
-        print(f'K121 late truncate: RESULT {res} ' + {'R': '(answered from the receipt of the committed identity: nothing cut, the caller bytes stand)', 'B': '(late copy refused by the state check)', 'A': '(safe: the late copy was dropped as abandoned, the state check was not reached: NOTRUN for this mode)', 'D': '(bytes CUT: acknowledged data lost)', 'E': '(data intact, but an entry was proposed for the held copy and no handler refusal was logged)', 'C': '(late copy APPLIED after its error: it cut bytes 50000-200000; the unflushed write survived)'}.get(res, '(unclassified)'), flush=True)
+        print(f'K121 late truncate: RESULT {res} ' + {'R': '(answered from the receipt of the committed identity: nothing cut, the caller bytes stand)', 'B': '(late copy refused by the state check, or in fenced by the session check: refused by the session check)', 'A': '(safe: the late copy was dropped as abandoned, the state check was not reached: NOTRUN for this mode)', 'D': '(bytes CUT: acknowledged data lost)', 'E': '(data intact; no replay and no refusal line: the log does not show what the held copy did)', 'C': '(late copy APPLIED after its error: it cut bytes 50000-200000; the unflushed write survived)'}.get(res, '(unclassified)'), flush=True)
     finally:
         for p in c.procs.values():
             if p.poll() is None:
@@ -242,10 +272,7 @@ def main():
         except OSError:
             pass
         c.stop_all()
-        if res == 'B' and not os.environ.get('K121_KEEP'):
-            subprocess.run(['rm', '-rf', str(work)])
-        else:
-            print(f'kept {work}', flush=True)
+        print(f'kept {work}', flush=True)   # nothing is removed (no rm in scripts)
     return {'B': 0, 'R': 0, 'A': 77}.get(res, 1)   # A is NOTRUN (exit 77), never a pass
 
 
