@@ -29,6 +29,17 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D233 (Dec 28, 2026): the fourteen repairs go into 1.0.3, K506 into 1.1, and K527 leaves 1.0.2
+
+The user, typed in the tech lead's session: "1: yes, the 14 repairs go into 1.0.3. 2: K506 goes to 1.1. 3: yes, drop K527 from
+1.0.2."
+
+- The fourteen rows of D232 are 1.0.3 work: [K522](k/K522.md), [K535](k/K535.md), [K536](k/K536.md), [K541](k/K541.md),
+  [K578](k/K578.md), [K579](k/K579.md), [K580](k/K580.md), [K583](k/K583.md), [K585](k/K585.md), [K587](k/K587.md),
+  [K588](k/K588.md), [K589](k/K589.md), [K590](k/K590.md) and [K591](k/K591.md).
+- [K506](k/K506.md) goes to 1.1, a design first: it changes the stored format, which 1.1's new layout does anyway.
+- [K527](k/K527.md) leaves 1.0.2, where D211 had put it. Its row stays 1.2, with the owed run on two computers.
+
 ## D232 (Dec 28, 2026): fourteen errors are not repaired in 1.0.2
 
 The user, typed in the tech lead's session, asked "Should 1.0.2 fix these 14 errors too (the 13 from before, plus K522)?",
@@ -37,6 +48,8 @@ answered "No, later". The fourteen: [K522](k/K522.md), [K535](k/K535.md), [K536]
 [K588](k/K588.md), [K589](k/K589.md), [K590](k/K590.md) and [K591](k/K591.md). Which later release is not decided. The repairs
 exist on branches and are kept; each row names its branch. This answers questions A and B1 of the bucket page
 (`claude/bucket-k578-k591`); K506 (B2), K527 (B3), K129 and C stay open.
+
+Dec 28: its 14 rows went into 1.0.3 by D233.
 
 ## D231 (Dec 28, 2026): the metadata database isolation work is handed to Astra
 
@@ -180,6 +193,8 @@ fixed in 1.0.2; 1.0.1's notes keep no warning." So after 1.0.1 there is a 1.0.2 
 [K490](k/K490.md); [K506](k/K506.md) gets a design first. This replaces D209 for K507: the fix is 1.0.2 work and the 1.0.1 notes
 get no K507 line. 1.0.1 stays frozen (D198), its gate has the hosts first, and nothing of 1.0.2 lands on devel before the cut.
 Plan: [alpha-1.0.2-plan-20261224.md](2026-12/alpha-1.0.2-plan-20261224.md).
+
+Dec 28: K527 left 1.0.2 and K506 went to 1.1 by D233.
 
 ## D210 (Dec 24, 2026): the final gate run is without parts 10b and 10c
 

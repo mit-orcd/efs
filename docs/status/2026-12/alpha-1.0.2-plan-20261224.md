@@ -22,6 +22,9 @@ devel with landing 1.
 **Dec 28 ([D232](../decisions.md)):** fourteen errors, K522, K535, K536, K541, K578 to K580, K583, K585 and K587 to K591, are
 not repaired in 1.0.2. Where the text below counts K541 in, it no longer does; their repairs are kept on branches.
 
+**Dec 28 ([D233](../decisions.md)):** those fourteen go into 1.0.3. [K506](../k/K506.md) goes to 1.1, a design first, and
+[K527](../k/K527.md) leaves 1.0.2 (it stays 1.2); where the text below counts either in 1.0.2, it no longer does.
+
 ## Rules for this work
 
 - 1.0.1 stays frozen and its gate has the hosts first. Investigation runs on the Mac until the gate leaves a host.
