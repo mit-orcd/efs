@@ -1405,3 +1405,4 @@ K531_OTHER=1 K531_SPANPASS=1 python3 tests/test_k531_superseded_puts.py	60	1	tes
 ./tests/test_k549_pair_merge	5	1	fcstor012, one at a time: 0.04 s; 5 s is the floor	test-slow	kv	K549: two level 1 segments over one key range are named and never merged	store-scratch
 python3 tests/test_k549_attach_halt.py	5	2	fcstor012, in a serial list: 2 s; 5 s is the floor	test-slow	server/raft-host	K549: a member whose store holds an overlapping level 1 pair halts both groups at the start	store-scratch
 python3 tests/test_k545_attach_fail_reader.py	30	1	fast suite, 30 s ceiling	test	server/raft-host	A runtime attach whose check fails shows no reader a core that goes away
+python3 tests/test_k545_wal_failed_image.py	120	4	three efsd on loopback, one image after a failed WAL; ceiling, not yet measured	test-slow	server/raft-host	A member whose KV WAL fails under an image names the drive and recovers after a restart
