@@ -5529,17 +5529,17 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *ticket,
     /* Send on every live conn before waiting (overlap RTTs).
      * Never enter a blocking writev: a slow peer fills the TCP window and SO_SNDTIMEO stalls the whole chunk. So wait
      * for POLLOUT; a miss is backpressure (failed=2), not a dead peer. 8ms was too short under 8-job 1M.
-     * K595: one poll over every member not yet sent to, so a full socket delays no other send, and the misses share
-     * one bound of 100 ms. RDMA sends post to the SQ without touching socket buffers, so the check is TCP-only. */
+     * K595: one poll over every member not yet sent to, so a full socket delays no other send. The bound is fixed at the
+     * first look: 100 ms for each member not writable then, so a PUT under pressure ends no sooner than with one poll per
+     * member. RDMA sends post to the SQ without touching socket buffers, so the check is TCP-only. */
     int64_t send_until = 0;
     for (;;) {
         struct pollfd pfds[EFS_NUM_FRAGMENTS];
-        for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
+        for (int i = 0; i < EFS_NUM_FRAGMENTS; i++) {
             pfds[i] = (struct pollfd){ .fd = conns[i] && !pending[i] && !conns[i]->rc ? conns[i]->fd : -1,
                                        .events = POLLOUT };
+        }
         int64_t now = (int64_t)report_clock_ms();
-        if (!send_until)
-            send_until = now + 100 < deadline_ms ? now + 100 : deadline_ms;
         /* an RDMA frame does not wait for a TCP socket: it goes in the first pass; with no TCP member, no poll */
         int tcp = 0, rdma = 0;
         for (int i = 0; i < EFS_NUM_FRAGMENTS; i++) {
@@ -5548,6 +5548,12 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *ticket,
         }
         int pr = !tcp ? 0 : poll(pfds, EFS_NUM_FRAGMENTS, rdma || send_until <= now ? 0 : (int)(send_until - now));
         now = (int64_t)report_clock_ms(); /* a failed poll (EINTR) shows nothing writable: look again */
+        if (!send_until) { /* the first look did not wait (send_until <= now) */
+            int waiting = 0;
+            for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
+                waiting += pfds[i].fd >= 0 && !(pr > 0 && (pfds[i].revents & (POLLOUT | POLLERR | POLLHUP | POLLNVAL)));
+            send_until = now + 100 * waiting < deadline_ms ? now + 100 * waiting : deadline_ms;
+        }
         int left = 0;
         for (int i = 0; i < EFS_NUM_FRAGMENTS; i++) {
             if (!conns[i] || pending[i])

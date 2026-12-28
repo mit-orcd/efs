@@ -62,7 +62,7 @@ static int test_poll(struct pollfd *f,nfds_t n,int t){
  if(out&&eintr){eintr--;outpolls++;errno=EINTR;return -1;}
  int r=poll(f,n,t);
  for(nfds_t i=0;out&&pollerr>=0&&i<n;i++)if(f[i].fd==conns[pollerr].fd){r+=!f[i].revents;f[i].revents=POLLERR;}
- if(out){outpolls++;blocked_ms+=report_clock_ms()-a;expired+=r==0;}
+ if(out){outpolls++;blocked_ms+=report_clock_ms()-a;expired+=r==0&&t>0;} /* the zero-wait first look is not a wait that ran out */
  return r;}
 #define poll test_poll
 
@@ -123,17 +123,17 @@ int main(void){
  /* the first member's socket is full: the other two frames are with their members before it is given up */
  cell="first full";puts(cell);setup();fill(0);run(5000);
  CHECK(rc==EFS_OK&&at('S',0)<0&&at('R',0)>=0&&at('D',0)<0&&failed[0]==2&&!failed[1]&&!failed[2]&&!fails);
- CHECK(at('R',0)>=0&&ev[at('R',0)].held==2);CHECK(expired==1&&blocked_ms<150);done();
- /* two full: the third leaves first, and both misses share one member's bound */
+ CHECK(at('R',0)>=0&&ev[at('R',0)].held==2);CHECK(expired==1&&blocked_ms>=90&&blocked_ms<150);done();
+ /* two full: the third leaves first, and the two have 200 ms together */
  cell="two full";puts(cell);setup();fill(0);fill(1);run(5000);
  CHECK(rc==EFS_ERR_NO_QUORUM&&at('S',2)==0&&at('R',0)>0&&at('R',1)>0&&failed[0]==2&&failed[1]==2&&!failed[2]&&!fails);
- CHECK(expired==1&&blocked_ms>=90&&blocked_ms<150);done();
+ CHECK(expired==1&&blocked_ms>=190&&blocked_ms<260);done();
  /* a socket that becomes writable inside the bound is sent on, after the others */
  cell="drains";puts(cell);setup();fill(0);{pthread_t th;int fd=peer[0];assert(!pthread_create(&th,NULL,drain_later,&fd));run(5000);pthread_join(th,NULL);}
  CHECK(rc==EFS_OK&&at('S',1)==0&&at('S',2)==1&&at('S',0)==2&&!failed[0]&&!expired);done();
- /* one of two full sockets drains late: the other is still given up 100 ms after the first pass, not after the drain */
+ /* one of two full sockets drains: the other keeps both members' bound, which one poll per member could have given it */
  cell="drains late";puts(cell);setup();fill(0);fill(1);drain_ms=60;{pthread_t th;int fd=peer[0];assert(!pthread_create(&th,NULL,drain_later,&fd));run(5000);pthread_join(th,NULL);}
- CHECK(rc==EFS_OK&&at('S',0)>=0&&failed[1]==2&&blocked_ms<140);done();
+ CHECK(rc==EFS_OK&&at('S',0)>=0&&failed[1]==2&&blocked_ms>=190&&blocked_ms<260);done();
  /* an RDMA member's frame does not wait for TCP sockets */
  cell="rdma beside full";puts(cell);setup();conns[2].rc=(void *)1;fill(0);fill(1);run(5000);
  CHECK(at('S',2)==0&&ev[0].waited<50&&failed[0]==2&&failed[1]==2);done();conns[2].rc=NULL;
@@ -146,22 +146,26 @@ int main(void){
  /* the deadline passes between the checkouts and the first send: nothing is written, all three go back */
  cell="deadline before the first send";puts(cell);setup();get_ms=60;run(30);get_ms=0;
  CHECK(nev==3&&at('R',0)>=0&&at('R',1)>=0&&at('R',2)>=0&&failed[0]==2&&failed[1]==2&&failed[2]==2&&!fails);done();
- /* poll() interrupted: nothing is sent on, dropped or blamed for it; the next poll goes on, under the same bound */
+ /* poll() interrupted: nothing is sent on, dropped or blamed for it; the next poll goes on. An interrupted
+  * first look shows nothing writable, so it gives all three members time: 300 ms, still no more than one poll each */
  cell="eintr";puts(cell);setup();fill(0);eintr=3;run(5000);
  CHECK(rc==EFS_OK&&!eintr&&at('S',1)==0&&at('S',2)==1&&at('R',0)>=0&&at('D',0)<0&&ev[at('R',0)].held==2&&failed[0]==2&&!fails);
- CHECK(expired==1&&blocked_ms<150);done();
+ CHECK(expired==1&&blocked_ms<360);done();
  /* an error on one member while another waits: the one is dropped and blamed, the other is only late */
  cell="pollerr beside a waiting member";puts(cell);setup();fill(0);pollerr=1;run(5000);pollerr=-1;
  CHECK(at('D',1)==0&&at('S',2)==1&&at('R',0)>at('S',2)&&at('S',1)<0&&failed[1]==1&&failed[0]==2&&!failed[2]&&fails==1);
  CHECK(blocked_ms<150);done();
- /* all three full: one bound, three connections returned, no member failed hard; NO_QUORUM goes to the retry loop */
- cell="all full";puts(cell);setup();fill(0);fill(1);fill(2);run(5000);
+ /* all three full, never writable: three members' bound, so four attempts wait as long as one poll per member did */
+ cell="all full";puts(cell);{uint64_t four=0;for(int k=0;k<4;k++){setup();fill(0);fill(1);fill(2);run(5000);four+=blocked_ms;
  CHECK(rc==EFS_ERR_NO_QUORUM&&nev==3&&at('R',0)>=0&&at('R',1)>=0&&at('R',2)>=0&&failed[0]==2&&failed[1]==2&&failed[2]==2&&!fails);
- CHECK(expired==1&&blocked_ms>=90&&blocked_ms<150);done();
+ CHECK(expired==1&&blocked_ms>=290&&blocked_ms<360);done();}CHECK(four>=1190);}
+ /* all three full, one drains at 150 ms: it is sent to then */
+ cell="full then one drains";puts(cell);setup();fill(0);fill(1);fill(2);drain_ms=150;{pthread_t th;int fd=peer[1];assert(!pthread_create(&th,NULL,drain_later,&fd));run(5000);pthread_join(th,NULL);}
+ CHECK(at('S',1)==0&&ev[0].waited>=140&&!failed[1]&&failed[0]==2&&failed[2]==2&&blocked_ms>=290&&blocked_ms<360);done();
  /* a partly written frame: the connection is dropped, never returned, and the member is counted failed */
  cell="partly written";puts(cell);setup();part=0;run(5000);part=-1;
  CHECK(at('D',0)==0&&at('R',0)<0&&at('S',1)==1&&at('S',2)==2&&failed[0]==1&&fails==1&&rc==EFS_OK);done();
- printf("%s\n",bad?"FAIL":"PASS K595: a full socket delays no other send; one bound for all misses");
+ printf("%s\n",bad?"FAIL":"PASS K595: a full socket delays no other send; 100 ms for each member not writable");
  return bad?1:0;
 }
 '''
@@ -170,4 +174,4 @@ with tempfile.TemporaryDirectory(prefix='efs-k595-') as d:
     p.write_text(code)
     subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-D_GNU_SOURCE'] + cflags() + ['-Wall', '-Wextra', '-Werror',
                    '-Wno-unused-function', '-pthread', '-I' + str(root / 'include'), str(p), '-o', str(p.with_suffix(''))], check=True)
-    sys.exit(subprocess.run(wrap() + [str(p.with_suffix(''))], timeout=60).returncode)
+    sys.exit(subprocess.run(wrap() + [str(p.with_suffix(''))], timeout=90).returncode)
