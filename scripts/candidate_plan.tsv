@@ -351,3 +351,4 @@ K548	b	G	test_k548_rebuild_named,test_k548_three,test_k548_rebuild,test_k548_mou
 K549	b	G	test_k549_pair_merge,test_k549_attach_halt	-	-	tcp	3	30
 K401	b	G	test_k401_prefetch,test_k401_stale_image	-	-	tcp	3	30
 K265	b	G	test_rdcache_steal	-	-	tcp	3	30
+K628	b	G	test_meta_apply	-	-	tcp	3	30

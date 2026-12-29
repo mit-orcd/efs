@@ -29,6 +29,175 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D242 (Dec 29, 2026): 1.0.2 is released with K461 as a stated known problem
+
+The user, typed in the tech lead's session, answering "Release 1.0.2 with K461 listed as a known problem?": "Yes, list it".
+The release of K461's repair was not part of the answer.
+
+## D241 (Dec 28, 2026): K631's client repair goes into 1.0.2, its server repair into 1.0.3
+
+The user, typed in the tech lead's session, answering the tech lead's question: "do as you recommend".
+
+[K631](k/K631.md): the client repair (no stored zeros from a "no row" answer) is 1.0.2 work; the server repair (a member does
+not answer reads from an image it is importing) is 1.0.3 work.
+
+## D240 (Dec 28, 2026): K615 to K623 go to the metadata track, 1.2 at the earliest
+
+The user, typed in the tech lead's session: "K615 to K623 go to the metadata track, 1.2 at the earliest."
+
+[K615](k/K615.md), [K616](k/K616.md), [K617](k/K617.md), [K618](k/K618.md), [K619](k/K619.md), [K620](k/K620.md),
+[K621](k/K621.md), [K622](k/K622.md) and [K623](k/K623.md). No work starts on these rows by this decision; it can be changed
+later.
+
+## D239 (Dec 28, 2026): the standalone start of the metadata servers lands first and separately
+
+The user, typed in the tech lead's session: "Yes, the standalone start of the metadata servers (D173) lands first and
+separately, built by Astra. This changes D231."
+
+- [D173](#d173--the-metadata-cluster-is-to-be-startable-without-fuse-and-fragment-storage-with-the-code-organized-that-way-user-dec-21)
+  leaves C3 (the fragment redesign) and does not wait for it.
+- From fable's order to Astra, not the user's words: Astra builds it in the four pieces of its extraction page on
+  `astra/meta-base`; each piece goes to fable for the check and the tech lead merges; the seed code follows pieces 1 to 3.
+- Numbers as assigned: protocol 31, `IDENT_VERSION` 18, error -39, message 251 and refusal code 6, lane kind 70, query
+  cache format 8.
+- 1.0.2 is not touched.
+
+## D238 (Dec 28, 2026): four repairs go into 1.0.3
+
+The user, typed in the tech lead's session, asked "Should I put the repairs for K625, K626, the growing `fallocate()` and K629
+into 1.0.3?": "Yes, put K625, K626, the fallocate() repair and K629 into 1.0.3."
+
+- 1.0.3 work: [K625](k/K625.md), [K626](k/K626.md), [K629](k/K629.md), and the 8 s limit of a growing `fallocate()` while
+  the servers do not answer (left out of [K510](k/K510.md) on purpose, kept under [K541](k/K541.md), which D233 already has
+  in 1.0.3).
+- 1.0.2 has the four as known problems.
+- [K627](k/K627.md) and [K628](k/K628.md) are not part of it: K628's cure comes with [K121](k/K121.md) in 1.0.2; K627's
+  release is open.
+
+## D237 (Dec 28, 2026): K365 moves from 1.0.2 to 1.1
+
+The user, typed in the tech lead's session, asked "Move K365 (faster writes in small pieces) from 1.0.2 to 1.1?": "Move to
+1.1". It changes D229 for [K365](k/K365.md) only; [K401](k/K401.md), [K265](k/K265.md), [K602](k/K602.md) and
+[K603](k/K603.md) stay in 1.0.2.
+
+## D236 (Dec 28, 2026): K121's data loss is repaired in 1.0.2
+
+The user, typed in the tech lead's session, asked "Should the repair for this data loss (K121) go into 1.0.2?": "Yes, into
+1.0.2". It goes with [D53](#d53--k121-and-k126-do-not-break-posix-close-the-remaining-window-user-nov-12): the window is to
+be closed.
+
+- [K121](k/K121.md) is OPEN again and is 1.0.2 work: after a `truncate()` that returned an error, a later `pwrite()` and
+  `fsync()` can succeed and the bytes be gone.
+
+## D235 (Dec 28, 2026): K614's repair goes into 1.0.3
+
+The user, typed in the tech lead's session: "Yes, put the K614 repair into 1.0.3."
+
+- [K614](k/K614.md) is 1.0.3 work. It still owes a red with the second signal first, then the repair.
+
+## D234 (Dec 28, 2026): Claude work unrelated to 1.0.2 is wound down
+
+The user, typed in the tech lead's session: "wind down all work unrelated to 1.0.2". Typed to fable, by its report: "wind
+down is only for claude work that's unrelated to 1.0.2", so Astra's and Grok's work goes on.
+
+Paused states. Nothing is dropped and no release of these pieces changes:
+
+- Landing 3b: `claude/landing-3b` `f77f63a34bff`. Its page at `c6a76c4c76` (on `claude/client-roundtrips`,
+  `k261-k331-land3b-speed-design-20261228.md`): static pass 152 of 152; `test` 940 and `test-slow` 21 without a failure
+  (2 NOTRUN in `test`); `test-long`, asan and tsan NOTRUN; no speed cell.
+- C3: `claude/c3-land-prep-2` `12c363aeb097`.
+- K424: `claude/k424-check` `5bca58344ec9`; the series was cut at round 3, no verdict (by the tech lead).
+- K585: `claude/k585-join` `9cc91a9799db` (code `5be87a3a09`; page
+  `docs/status/2026-12/k585-silent-holders-20261228.md` there, not merged): stopped Dec 28, not finished, not to be landed as it
+  is. The mounted arm with silent holders fails (`fsync()` `EIO` after 30 s) 4 of 5 rounds plain and 3 of 6 on a tree with
+  trace lines, both at `7e69364533`; the second reader's finding (an answering member can be read as nobody there; by reading)
+  is not repaired.
+
+## D233 (Dec 28, 2026): the fourteen repairs go into 1.0.3, K506 into 1.1, and K527 leaves 1.0.2
+
+The user, typed in the tech lead's session: "1: yes, the 14 repairs go into 1.0.3. 2: K506 goes to 1.1. 3: yes, drop K527 from
+1.0.2."
+
+- The fourteen rows of D232 are 1.0.3 work: [K522](k/K522.md), [K535](k/K535.md), [K536](k/K536.md), [K541](k/K541.md),
+  [K578](k/K578.md), [K579](k/K579.md), [K580](k/K580.md), [K583](k/K583.md), [K585](k/K585.md), [K587](k/K587.md),
+  [K588](k/K588.md), [K589](k/K589.md), [K590](k/K590.md) and [K591](k/K591.md).
+- [K506](k/K506.md) goes to 1.1, a design first: it changes the stored format, which 1.1's new layout does anyway.
+- [K527](k/K527.md) leaves 1.0.2, where D211 had put it. Its row stays 1.2, with the owed run on two computers.
+
+## D232 (Dec 28, 2026): fourteen errors are not repaired in 1.0.2
+
+The user, typed in the tech lead's session, asked "Should 1.0.2 fix these 14 errors too (the 13 from before, plus K522)?",
+answered "No, later". The fourteen: [K522](k/K522.md), [K535](k/K535.md), [K536](k/K536.md), [K541](k/K541.md),
+[K578](k/K578.md), [K579](k/K579.md), [K580](k/K580.md), [K583](k/K583.md), [K585](k/K585.md), [K587](k/K587.md),
+[K588](k/K588.md), [K589](k/K589.md), [K590](k/K590.md) and [K591](k/K591.md). Which later release is not decided. The repairs
+exist on branches and are kept; each row names its branch. This answers questions A and B1 of the bucket page
+(`claude/bucket-k578-k591`); K506 (B2), K527 (B3), K129 and C stay open.
+
+Dec 28: its 14 rows went into 1.0.3 by D233.
+
+## D231 (Dec 28, 2026): the metadata database isolation work is handed to Astra
+
+The user, typed in fable's session and relayed by fable: "i want to handover the matadata database isolation work to astra.
+stop the ongoing work and produce a handover summary with instructons for astra to continue". It changes
+[D197](#d197-dec-23-2026-astra-does-discovery-and-measurement-for-future-features-no-verify-work) for this track only.
+Landing 2 (D184 P2 and P3, `b268fe138a74`) does not land with landing 3. The user, in fable's session, relayed: first "yes
+land it", and minutes later "ok, so we dont land it....... astra takes over the local branch"; the second counts. Astra brings
+`b268fe138a74` onto devel as its first piece through the usual check. K261 and K331 (D226) go in without it, as
+`claude/landing-3b` on devel. [K601](k/K601.md) and the 1.0.2 store repairs are not handed over.
+
+**Addendum (Dec 28).** The user, relayed by fable: "Yes, that track", to "Put the six new metadata rows on the metadata database
+track, repaired once the store is filled?" Five became rows ([K609](k/K609.md) to [K613](k/K613.md)); the sixth, the image
+export, is a line on [K354](k/K354.md). D173 stays in C3 and lands with it, by us; the user was told this and did not ask for it
+to be pulled out. (Changed by D239.)
+
+## D230 (Dec 28, 2026): K601's repair goes into 1.0.3
+
+The user, typed in the tech lead's session: "Yes, put the K601 repair into 1.0.3". So [K601](k/K601.md) is 1.0.3 work, the
+sixth item beside D227's. The tech lead had recommended 1.0.2; the user's decision stands.
+
+## D229 (Dec 28, 2026): seven client rows go into 1.2; the five most severe client findings go into 1.0.2
+
+The user, in the "fable questions" session: "Yes, 1.2" to "Put the seven new client rows into 1.2, with measurement first?",
+and then "i want all 5 fixed in 1.0.2" to the five most severe client findings: [K401](k/K401.md), [K365](k/K365.md),
+[K602](k/K602.md), [K265](k/K265.md) and [K603](k/K603.md). So those five are 1.0.2, and D211's list grows by them;
+[K604](k/K604.md) to [K608](k/K608.md) are 1.2 client, measurement first. K401's part A and K265's demand fix are already in
+local devel with landing 1 and are carried over to 1.0.2.
+
+Dec 28: K365 went to 1.1 by D237.
+
+## D228 (Dec 28, 2026): K594, K595 and K598 go into 1.0.2
+
+The user, typed in the tech lead's session: "i want these in 1.0.2 / Three whole copies per write over RDMA Yes K598, 1.1 /
+Outgoing RDMA payloads are always copied (direct send disabled) Yes K594 / TCP client waits for each server's socket in turn,
+up to 100 ms each Yes K595 / start working on them with new workers".
+
+So [K594](k/K594.md), [K595](k/K595.md) and [K598](k/K598.md) are 1.0.2 work, and D211's list grows by these three. For them
+this replaces what the user had said earlier the same day through fable: K598 in 1.1, K595 in 1.1 or 1.2, and K594's copies to
+be asked again. K596, K597 and K599 are unchanged. No speed gain is claimed.
+
+## D227 (Dec 28, 2026): what of 1.0.2 has not started moves to 1.0.3
+
+The user, typed in the tech lead's session: "Yes, move K567, K550, K547's rule, K584's two small parts and K593's two parts to
+1.0.3, after 1.0.2 and beside 1.1." Before it, in the "fable questions" session: "i want items of 1.0.2 that have not started
+yet, be moved to 1.0.3", and to the list that followed: "do as Proposed for 1.0.3 (no repair code yet)". So 1.0.3 comes after
+1.0.2 and beside 1.1. The five:
+
+- [K567](k/K567.md) (changes the release named in D218, not its rest);
+- [K550](k/K550.md) (changes D211);
+- [K547](k/K547.md)'s rule for grant 0 (changes D211); what stays in 1.0.2 of K547 is only the refusal of a sessionless
+  `ACTIVATE_LANE`;
+- [K593](k/K593.md)'s parts c1 and c5;
+- [K584](k/K584.md)'s two small parts: errno and offset in the message of a read error at the Raft log's open, and a failed
+  `fstat()` there taken for a new log.
+
+Not decided: the release of [K506](k/K506.md) and [K527](k/K527.md).
+
+## D225 (Dec 28, 2026): the K386 limit of D159 also stands for 1.0.1
+
+The user was asked whether the limit of Dec 18 (D159: a slow tail of many writers on one range, "no call fails") stands for 1.0.1, although a
+`write()` can fail there with `EIO` after 30 seconds. Answer: "yes, the Dec 18 K386 limit stands for 1.0.1." The release notes of
+1.0.1 name the error. D159's order stands: the repair is 1.1 work ([K386](k/K386.md)).
+
 ## D224 (Dec 28, 2026): 1.0.1 is released with the known problems in its notes; repairs go on in 1.0.2
 
 The user was asked whether to release 1.0.1 now with the known problems in the notes, or to repair first and do a whole new final run.
@@ -110,6 +279,8 @@ fixed in 1.0.2; 1.0.1's notes keep no warning." So after 1.0.1 there is a 1.0.2 
 [K490](k/K490.md); [K506](k/K506.md) gets a design first. This replaces D209 for K507: the fix is 1.0.2 work and the 1.0.1 notes
 get no K507 line. 1.0.1 stays frozen (D198), its gate has the hosts first, and nothing of 1.0.2 lands on devel before the cut.
 Plan: [alpha-1.0.2-plan-20261224.md](2026-12/alpha-1.0.2-plan-20261224.md).
+
+Dec 28: K527 left 1.0.2 and K506 went to 1.1 by D233.
 
 ## D210 (Dec 24, 2026): the final gate run is without parts 10b and 10c
 
@@ -250,6 +421,7 @@ The user, Dec 22, to fable, passed on to the coordinator, on whether the 2^32 pl
 
 fable's reading, marked as such:
 
+- Dec 28 ([D231](#d231-dec-28-2026-the-metadata-database-isolation-work-is-handed-to-astra)): the isolation work is held by Astra; its first piece is `b268fe138a74` (P2 and P3) onto devel.
 - Order of the metadata track: the standalone start (D173), then filling the store up to 2^32 items per node (D178), then profiling and optimizing the full store.
 - The figures in section 6 of the [metadata database design](2026-12/metadata-database-design-20261222.md) stay planning targets, not gates.
 - No metadata performance fix is chosen from runs on an empty store. [K360](k/K360.md), [K368](k/K368.md), [K362](k/K362.md) and [K463](k/K463.md) wait for the filled store. [K352](k/K352.md) does not wait: it is a correctness limit on the way to a full store.
@@ -351,6 +523,8 @@ Effect:
 Not decided: which release number either track's code lands under. Landings still need the user's yes, one at a time.
 
 ## D173 — The metadata cluster is to be startable without FUSE and fragment storage, with the code organized that way (user, Dec 21)
+
+Dec 28: D239, it lands first and separately, built by Astra.
 
 Relayed by fable. The user's words, typed in fable's session: "you know i like to be able to start the metadata database cluster without the fuse and fragment storage, i believe if we are able to run it isiolated and even organize the oe this way, its going to be much ewasier to improve" (fable reads "oe" as "code").
 
