@@ -3015,6 +3015,13 @@ static int session_owner_view(const struct efs_opid *id,uint32_t shard,uint64_t 
     return EFS_OK;
 }
 
+/* K668: the clock of the kept view and of the session proof (ms since boot); 0 when it cannot be read. */
+uint64_t efs_client_boot_ms(void)
+{
+    struct timespec ts;
+    return clock_gettime(CLOCK_BOOTTIME, &ts) ? 0 : (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
+
 /* D92 (c): a cache right is used only on a mount that is not known fenced and whose session the owner group showed
  * ACTIVE at this epoch less than one no-progress budget (D64) ago. Asked at use, no timer. The stamp is the send time,
  * on a clock that counts suspend. */
