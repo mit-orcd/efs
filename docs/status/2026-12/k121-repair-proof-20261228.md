@@ -349,7 +349,10 @@ The three paths first marked not read:
 - **Kept units.** A unit marked `keep` stays out of the batch (`host_pub_place`) and is published as a set: a STALE set
   counts in `lost`, as do the later records of a split set whose earlier one was lost and the file's later kept sets; any
   other failure is the REPORT's `rc`. In a wave, each set that finds an ABORT counts in `lost`; a failed RESOLVE answers
-  its error, not OK. Not read: inside `host_pub_set_settled`, which turns a failed DECIDE into a set's answer.
+  its error, not OK. Inside `host_pub_set_settled` (read since): it never turns a failure into OK. Anything but PROTO or STALE comes back
+unchanged, with no ABORT proposed; on PROTO or STALE it proposes the ABORT (result ignored) and answers STALE, or
+`REPORT_ABORTED` only after reading a recorded ABORT behind a ReadIndex. A set reaches COMMIT only when every PREPARE
+verdict was OK (`host_pub_unit_commit`). The body of `host_txn_commit_ex` was not read for this.
 
 ## A chunk below the cut on the other group's lane
 
@@ -403,6 +406,23 @@ fcstor006 (mounted, three-member loopback clusters, TCP, `EFS_FAULTS=1`, private
 
 The sanitizer entries were chosen by what each one compiles or runs; no whole list was run. `test_k122_same_chunk.py`
 mounts and was first run on fcstor012, a server-only host, by a fault in the selection; those results are not counted.
+
+## The query catalogue when its `stat()` answers BUSY (K628; by source, not run)
+
+The disk catalogue is the only served one. It calls `efs_meta_apply_getattr` over a pinned snapshot, in `nodes_build`
+(full build) and `incremental_nodes`. A lane above its row asks one read index, reads the same snapshot again and answers
+BUSY.
+
+- **The build fails as a whole; no file is skipped.** Either loop stops at the first error and returns it; the
+  incremental build does not fall back to a full one.
+- **Retried with a new capture** after one refresh interval (60 s by default, `HOST_QUERY_T_MS`, counted from the end of
+  the failed build). BUSY does not lengthen the delay, and neither faster retry applies: one needs a failed capture, the
+  other a pending row found by the preflight. The member logs `query-refresh: rc=-13 ... stage=build`.
+- **What the operator sees.** With a published catalogue, the previous listing, exit 0, and on stderr `refresh error -13;
+  showing the last available snapshot`. With none yet (first build), "not indexed yet: this directory was created,
+  renamed or moved after the published catalog snapshot", exit 75: the text names the wrong reason.
+- **Whether a captured snapshot can hold such a lane is not established.** The capture reads both groups' read index after
+  the pin and refuses if a transaction row changed; the apply wait of that pair read was not followed to its end.
 
 ## Named limits
 
@@ -720,7 +740,30 @@ conditional refusals apart, base against repair. A record past 30 s is a questio
   an absent active lane adds one 96-byte row. From source, not measured.
 
 ## Not done
-Also owed with the code: K208's three tests, the storm cells, K106/K109, and `truncate()`'s counts measured.
+
+The list first written here (`6d97c7a5e7`, before any mounted run of this product) read: K208's three tests, the storm
+cells, K106/K109, and `truncate()`'s counts. By name, on the source of `eafb1a0118` (runs on other source do not count):
+
+| owed | on this product |
+|---|---|
+| `test_k208_shrink_beside_fsync.py` | PASS, fcstor006: 0 stale rounds, 8 `report-repack` lines |
+| `test_k208_old_epoch_set` | exit 0, fcstor012 |
+| `test_k208_epoch_wait.py` | **not run** |
+| `cells.py storm` | **not run** (last on `dbaea22673`); it goes into the release run |
+| `test_k106_accept_starved.py handover` | PASS, fcstor006; PASS under TSan and ASan |
+| `test_k106_commit_cut.py`, `_poke_wait.py`, `_flock_guards.py`, `_halt_fsync_live.py` | **not run** |
+| `test_k106_inflight_live.py` `commit`, `report`, `reportrewrite` | **not run** |
+| `test_k109_stalled_member_unmount.py` | exit 0, fcstor012 (starts daemons, mounts nothing) |
+| `truncate()`'s counts (`scripts/evidence/k121/truncate_cost.py`: latency, Raft entries per call) | **not measured** |
+
+Also last run on `dbaea22673` and not on this product: `cells.py` `k628`, `sizes`, `append`, `late`, and
+`test_k121_log_counts.py`. So K628's cure has no mounted run on this product.
+
+Points 3 to 5 now. Point 3: no unit (`design_stat_sweep` is an apply-level design cell). Point 4: the repack loop's bound
+(once per rise of the epoch) has the K121 block of `test_k165_report_wait.py`, exit 0 on fcstor012; per-record refusal
+counts and times are not measured. Point 5, member side: `test_k121_repack.py`, exit 0 on fcstor012; the server path
+with a lagging lane still has no unit. The text below is the first one, kept for its note on point 3.
+
 Point 3 (both groups equal after sweep and fresh open), point 4 (host retry bound, count, K208's storm cells) and the
 member side of point 5 have no units. For point 3: the inode group judges a late record by its size claim only, the
 member's repack by claim **and** whole chunk, so a record with an uncut claim in a cut chunk is accepted there and STALE
