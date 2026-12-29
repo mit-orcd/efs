@@ -8637,6 +8637,18 @@ static void gfix_capture(struct gfix *f, uint8_t kind, uint64_t size, uint64_t s
     f->t.q.id.seq = seq;
     if (kind == EFS_META_TRUNCATE_SHRINK) /* as the handler */
         CHECK(efs_meta_pin_stamp(&f->plan, r.content_epoch + 1) == EFS_OK, "stamp");
+    /* The REPORT packer takes a row and a lane 0 of the inode's own shard from one log: no lane of the inode's group
+     * may be stamped ahead of the row's entry, so none is ever a pin. */
+    for (uint8_t lane = 0; lane < EFS_META_LANES; lane++) {
+        uint32_t sh = efs_kv_lane_shard(f->ino, lane), kl = 0;
+        uint8_t key[EFS_KV_KEY_MAX];
+
+        if (efs_raft_shard_group(sh) != efs_raft_shard_group(f->shard))
+            continue;
+        CHECK(efs_kv_key_lane(sh, f->ino, r.generation, lane, key, &kl) == EFS_OK, "lane key");
+        for (uint32_t i = 0; i < f->plan.npins; i++)
+            CHECK(f->plan.pins[i].klen != kl || memcmp(f->plan.pins[i].key, key, kl), "no pin of an own-group lane");
+    }
 }
 
 /* For a COMMIT with no shrink entry behind it: stamped pins never meet one (the handler pins on a tuple match only). */

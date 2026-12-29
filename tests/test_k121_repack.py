@@ -120,7 +120,10 @@ static int report_row(uint8_t who, const struct efs_chunk_rec *r, struct efs_met
     uint32_t len = 0;
     int hint = 0;
     memset(&packed, 0, sizeof packed);
-    int rc = host_pub_pack(&host, r, NULL, &hint, 0, cached, &s, 0, cmd, &len, &lg);
+    struct efs_ino_size_rec claim; /* a REPORT carries the size its writer saw: here the end of what the record wrote */
+    memset(&claim, 0, sizeof claim);
+    claim.ino = r->ino; claim.size = (uint64_t)(r->chunk_index + 1) * CSZ;
+    int rc = host_pub_pack(&host, r, &claim, &hint, 0, cached, &s, 0, cmd, &len, &lg);
     if (rc != EFS_OK || !len)
         return rc;
     struct efs_meta_pub p = packed;
@@ -207,8 +210,69 @@ static uint64_t row_epoch(void)
     return r.content_epoch;
 }
 
+/* Two writers, whole images, one epoch: A has chunks 0 (the inode's group) and 1 (the other), B has chunk 0; a third
+ * client cuts only past them; B's REPORT runs, then A's set. `early`: A's tickets admitted before B published.
+ * K121_NO_STAMP: a tree whose RESOLVE leaves lanes alone (1.0.1). Returns "who stands at chunk 0" and both verdicts. */
+static struct efs_chunk_rec whole(uint8_t who, uint64_t seq, uint32_t ci)
+{
+    struct efs_chunk_rec r = rec(who, seq, EFS_CHUNK_BASE_UNCOND, 0);
+    r.chunk_index = ci;
+    { uint8_t u[16] = {who}; r.chunk_generation = efs_meta_candidate_gen(u, 1, seq, ci, 0); }
+    return r;
+}
+static void own_order(int cut, int early, const char *name)
+{
+    setup();
+    struct efs_meta_row row;
+    CHECK(efs_meta_apply_get_inode(host.kv, ino, &row) == EFS_OK, "row");
+    CHECK(efs_meta_apply_activate_lanes_at(host.kv, ino, 1, row.content_epoch) == EFS_OK, "lane 0");
+    struct efs_chunk_rec a0 = whole(93, 2, 0), a1 = whole(93, 3, 1), b0 = whole(94, 4, 0);
+    if (early) {
+        admit(93, &a0);
+        admit(93, &a1);
+    }
+    admit(94, &b0);
+    if (cut) {
+        shrink(4 * CSZ);
+        if (!getenv("K121_NO_STAMP"))
+            stamp();
+    }
+    int rb = report(94, &b0);
+    if (!early) {
+        admit(93, &a0);
+        admit(93, &a1);
+    }
+    host_pub_unit_other = 1; /* A's set has a record of the other group */
+    int ra0 = report(93, &a0), ra1 = ra0 == EFS_OK ? report(93, &a1) : -1;
+    host_pub_unit_other = 0;
+    struct efs_meta_chunk c;
+    memset(&c, 0, sizeof c);
+    (void)efs_meta_apply_get_chunk(host.kv, ino, 0, &c);
+    printf("ARM %s: B rc=%d; A chunk0 rc=%d chunk1 rc=%d; chunk0 holds %s; chunk1 holds %s\n", name, rb, ra0, ra1,
+           c.generation == a0.chunk_generation ? "A" : c.generation == b0.chunk_generation ? "B" : "neither",
+           chunk().generation == a1.chunk_generation ? "A" : "not A");
+    /* chunk 0, the own group's: as on 1.0.1 (156e831bb7bd, this function with K121_ORDER and K121_NO_STAMP). A's image
+     * admitted after B published replaces B's; admitted before, K122's late_image refuses it. */
+    char what[120];
+    snprintf(what, sizeof what, "own-group order as on 1.0.1: %s", name);
+    WANT(rb == EFS_OK && ra0 == (early ? EFS_ERR_STALE : EFS_OK) &&
+         c.generation == (early ? b0.chunk_generation : a0.chunk_generation), what);
+    efs_kv_mem_free(host.kv);
+}
+
 int main(void)
 {
+    if (getenv("K121_ORDER")) {
+        own_order(1, 0, "cut, A admitted after B published");
+        own_order(0, 0, "no cut, A admitted after B published");
+        own_order(1, 1, "cut, A admitted before B published");
+        own_order(0, 1, "no cut, A admitted before B published");
+        return red != 0;
+    }
+    own_order(1, 0, "cut, A admitted after B published");
+    own_order(0, 0, "no cut, A admitted after B published");
+    own_order(1, 1, "cut, A admitted before B published");
+    own_order(0, 1, "no cut, A admitted before B published");
     /* 1: an uncut record whose lane is stamped is packed at the row's epoch and applies */
     uint64_t base = setup();
     struct efs_chunk_rec r = rec(93, 2, base, 0);
@@ -367,9 +431,8 @@ int main(void)
                (unsigned long long)packed.content_epoch, (unsigned long long)row_epoch());
         if (set)
             WANT(rc == EFS_OK && packed.content_epoch == row_epoch(), "a mixed set's own-group record is relabelled");
-        else /* as before the repair: its own group's apply refuses it */
-            WANT(rc == EFS_ERR_STALE && packed.content_epoch == r.publish_epoch,
-                 "a single own-group record keeps its epoch");
+        else /* as before the repair: its own group's apply takes it at its own epoch (K208) */
+            WANT(rc == EFS_OK && packed.content_epoch == r.publish_epoch, "a single own-group record keeps its epoch");
         efs_kv_mem_free(host.kv);
     }
     base = setup(); /* and a mixed set's cut record stays refused: the REPORT loses the whole set on it */
