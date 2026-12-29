@@ -6,7 +6,10 @@ Three members on loopback TCP and one mount. 8 GiB file written, mount replaced 
 32 threads reading 128 KiB at random offsets, 32 reading every 12th 128 KiB, each dropping what it read from the
 page cache, and 32 writers (own file, 4 MiB then fsync, wrapping at 256 MiB). Every 0.2 s the established TCP
 connections of the mount to each member's port are counted from /proc: an arm whose peak never reaches the pool's 64
-answers nothing (NOTRUN). Prints one JSON line."""
+answers nothing (NOTRUN). Prints one JSON line.
+It also lists every write() call over 1 s (wall-clock start, seconds), counts the mount's dcache-pressure lines, and
+measures the cores used by processes outside this run (their command line does not name the run directory): it waits
+up to 10 minutes for that to be at most 6 before it starts, and reports it at the start and half way."""
 import json, os, random, re, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
@@ -23,7 +26,33 @@ longest, ops, errors = {'read': 0.0, 'fsync': 0.0, 'write': 0.0}, {'read': 0, 'f
 lock = threading.Lock()
 
 
+slow = []
+
+
+def others():
+    """cores used over 5 s by processes that are not this run's"""
+    run = str(tree.parent).encode()
+
+    def ticks():
+        got = {}
+        for d in os.listdir('/proc'):
+            if d.isdigit():
+                try:
+                    if run not in Path('/proc/%s/cmdline' % d).read_bytes():
+                        f = Path('/proc/%s/stat' % d).read_text().rsplit(')', 1)[1].split()
+                        got[d] = int(f[11]) + int(f[12])
+                except OSError:
+                    pass
+        return got
+
+    a = ticks()
+    time.sleep(5)
+    b = ticks()
+    return round(sum(b[d] - a[d] for d in b if d in a) / os.sysconf('SC_CLK_TCK') / 5, 1)
+
+
 def timed(kind, call, *a):
+    begun = time.time()
     t = time.monotonic()
     try:
         r = call(*a)
@@ -35,6 +64,8 @@ def timed(kind, call, *a):
     with lock:
         ops[kind] += 1
         longest[kind] = max(longest[kind], t)
+        if kind == 'write' and t > 1:
+            slow.append((time.strftime('%H:%M:%S', time.gmtime(begun)), round(t, 3)))
     return r
 
 
@@ -89,6 +120,11 @@ def writer(path, stop):
     os.close(fd)
 
 
+waited = time.monotonic()
+other0 = others()
+while other0 > 6 and time.monotonic() - waited < 600:
+    time.sleep(20)
+    other0 = others()
 try:
     for i in (1, 2, 3):
         c.start(i, join=1 if i > 1 else None, quota='300G')
@@ -114,7 +150,9 @@ try:
     begun = time.monotonic()
     for t in ts:
         t.start()
-    time.sleep(SECS)
+    time.sleep(SECS / 2)
+    other1 = others()
+    time.sleep(max(0, SECS / 2 - 5))
     stop.set()
     for t in ts:
         t.join(timeout=600)
@@ -124,7 +162,8 @@ try:
     reached = [int(x) for x in re.findall(r'checkout deadline reached \(pool=\d+ per node; timeout #(\d+)\)', text)]
     more = sum(int(x) for x in re.findall(r'put_fragments: (\d+) more degraded acknowledgements', text))
     print(json.dumps(dict(
-        arm=arm, secs=round(ran), peak_conns=[peak.get(c.ports[i], 0) for i in (1, 2, 3)],
+        arm=arm, secs=round(ran), writes_over_1s=slow, pressure_lines=text.count('dcache-pressure '),
+        others_cores=[other0, other1], busy=max(other0, other1) > 6, peak_conns=[peak.get(c.ports[i], 0) for i in (1, 2, 3)],
         pool_filled=max(peak.values(), default=0) >= 64, hung_threads=hung, checkout_lines=len(reached),
         checkout_timeouts_at_least=max(reached, default=0),
         degraded_acks=len(re.findall(r': degraded acknowledgement', text)) + more,
