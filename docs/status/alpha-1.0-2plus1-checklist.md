@@ -777,7 +777,7 @@ Historical October 22 legend (retained):
 | K651 | every metadata read on a member waits for a round with a majority of the members, because leader leases based on clocks are not allowed | performance, a design choice on record; read in source, not measured | OPEN | no | [K651](k/K651.md) |
 | K652 | a rename(), link() or unlink() that was applied and is sent again returns ENOENT when another process removed the parent directory in between | error for a change that was made; in 1.0.1 by reading; by source, not run | OPEN | no | [K652](k/K652.md) |
 | K653 | the leader logs "voter node N answers again" for a member that is not running, when it begins to send that member a metadata image | server log, a wrong line; no call of a program is affected; also in 1.0.1 | OPEN | no | [K653](k/K653.md) |
-| K654 | ls -l of a directory makes one lookup request per entry, because the mount has no readdirplus | performance by reading, not measured | OPEN | no | [K654](k/K654.md) |
+| K654 | ls -l of a directory makes one lookup request per entry, because the mount has no readdirplus | performance; counted Dec 29 | OPEN | no | [K654](k/K654.md) |
 | K655 | a truncate() that returned EIO can still cut the file later | a failed call takes effect afterwards | OPEN | unstated | [K655](k/K655.md) |
 | K656 | a member-marked connection may send any request type: an unlisted type is logged, not refused | hardening; a declaration is not authenticated | OPEN | unstated | [K656](k/K656.md) |
 | K657 | a leader with an unreadable block under a file's row answers chmod() and open() with EIO and keeps leading | calls fail while two sound members could serve | OPEN | unstated | [K657](k/K657.md) |
@@ -797,8 +797,9 @@ Historical October 22 legend (retained):
 | K671 | eight readers are slower on eight files of one directory than on one shared file: 0.764 against 1.404 GiB/s (RDMA, 64 KiB reads) | client read path, many files | OPEN | no | [K671](k/K671.md) |
 | K672 | open() or stat() of a name that is already waiting when the mount learns it is shut out returns EIO only after its full 30 s | client, time to an error on a fenced mount | OPEN | no | [K672](k/K672.md) |
 | K673 | in a directory past 65,536 entries a server wrote about 360 to 400 KB of its find and statistics catalogue per file created or deleted, averaged over 2,000 calls (all writes per create were 2.9 KB below that size) | metadata database, the .efs query catalogue; drive bytes | OPEN | no | [K673](k/K673.md) |
+| K674 | in efs_export_unlink_name_ex() an `if (ptab != dtab)` has lost its body, so removing a name whose rows share one table runs on into the flat-table path | client metadata table, dead or misleading control flow | OPEN | no | [K674](k/K674.md) |
 
-Current counts: 79 FIXED / 273 VERIFIED / 19 VERIFY / 24 CLOSED / 9 DECIDED / 269 OPEN (673 rows).
+Current counts: 79 FIXED / 273 VERIFIED / 19 VERIFY / 24 CLOSED / 9 DECIDED / 270 OPEN (674 rows).
 <!-- K-REGISTER:END -->
 
 
