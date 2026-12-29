@@ -30,7 +30,19 @@ the first member as their seed. Formation starts automatically.
 
 Wait for `Fragments: metadata only` and `group 0 ready, group 2 ready`.
 Each group should have a leader, three voters (`0x7` here) and a root.
-Check a name after restart by looking up the same parent and name. Its
+**On the first start**, while all three members are up, complete formation
+before stopping any of them. Wait for this command to return `rc=0`.
+
+```sh
+./efs-mgmt mkfs "$A"
+```
+
+The two leader indicators can appear before group 2 has its membership
+record. On a stopped member the preflight will refuse a missing membership
+record. Keep all three stores and the previous exit records if this
+happens. Do not initialize the member again.
+
+**On restart**, check a name by looking up the same parent and name. Its
 inode number should match the one returned when it was created.
 
 ## Stop and rejoin

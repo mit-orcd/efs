@@ -278,3 +278,14 @@ rows before clearing the exit record or advancing the boot counter.
 The rule does not apply to an interrupted formation or an unclean stop.
 The identity can legitimately run ahead of a joining member's local KV.
 No new persistent marker distinguishes those states.
+
+### Formation is a separate check
+
+In a three-member test the first stopped store held only group 0's
+membership key, even though both groups had leaders and matching rows.
+The new preflight would refuse that copy. This is a real startup risk.
+In a fresh run the explicit `efs-mgmt mkfs` completed before the stop.
+Both anchors were present and the intact store restarted. The fixture
+in `tests/live/d173_missing_membership.py` checks the two keys directly.
+The result does not prove that automatic formation alone always completes
+or that a successful proposal has reached a particular follower.
