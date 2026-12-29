@@ -144,16 +144,12 @@ int efs_fuse_rename_at(fuse_ino_t parent, const char *name,
     rc = check_sticky(&src_parent, &src);
     if (rc != 0)
         return rc;
-    if (newparent == parent) {
-        dst_parent = src_parent; /* K608: one directory, read and checked above */
-    } else {
-        rc = efs_client_stat_refresh((efs_ino_t)newparent, &dst_parent);
-        if (rc != EFS_OK)
-            return fuse_stat_errno(rc);
-        wx = check_dir_wx(&dst_parent);
-        if (wx != 0)
-            return wx;
-    }
+    rc = efs_client_stat_refresh((efs_ino_t)newparent, &dst_parent);
+    if (rc != EFS_OK)
+        return fuse_stat_errno(rc);
+    wx = check_dir_wx(&dst_parent);
+    if (wx != 0)
+        return wx;
     rc = check_sticky_name(&dst_parent, newname, 1);
     if (rc != 0)
         return rc;

@@ -2416,27 +2416,16 @@ int efs_client_rename_at(efs_ino_t ino, efs_ino_t old_parent, const char *old_na
     efs_client_unlock_dirs2(ino, new_parent);
     if (victim)
         efs_client_stage_evict_ino(victim);
+    /* Both parent times changed on the server. Refresh their cached attrs
+     * before the directory LOOKUP shortcut can return the pre-rename row.
+     * Failure cannot undo the committed rename or turn it into a failure. */
+    struct efs_inode parent_view;
+    (void)efs_client_stat_refresh(old_parent, &parent_view);
+    if (new_parent != old_parent)
+        (void)efs_client_stat_refresh(new_parent, &parent_view);
     efs_client_stage_unpin(new_parent);
     efs_client_stage_unpin(old_parent);
     efs_client_stage_unpin(ino);
-    /* Both parent times changed on the server. K608: drop their cached rows, with this call's pins released, so
-     * that no reader returns the pre-rename row. A row that could not be dropped is refreshed under the pins as
-     * before. Failure cannot undo the committed rename or turn it into a failure. */
-    int old_kept = !efs_client_stage_drop_live(old_parent);
-    int new_kept = new_parent != old_parent && !efs_client_stage_drop_live(new_parent);
-    if (old_kept || new_kept) {
-        struct efs_inode parent_view;
-        efs_client_stage_pin(ino);
-        efs_client_stage_pin(old_parent);
-        efs_client_stage_pin(new_parent);
-        if (old_kept)
-            (void)efs_client_stat_refresh(old_parent, &parent_view);
-        if (new_kept)
-            (void)efs_client_stat_refresh(new_parent, &parent_view);
-        efs_client_stage_unpin(new_parent);
-        efs_client_stage_unpin(old_parent);
-        efs_client_stage_unpin(ino);
-    }
     return EFS_OK;
 }
 
