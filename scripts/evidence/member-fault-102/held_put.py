@@ -94,6 +94,8 @@ def main(how):
             return 2
         out['engaged'], out['held'], out['pending_at_fault'] = True, mname, t.is_alive()
         t0 = time.monotonic()
+        if how == 'kill':
+            c.expect_exit(VICTIM)
         c.procs[VICTIM].send_signal(signal.SIGSTOP if how == 'stop' else signal.SIGKILL)
         t.join(MAXWAIT)
         out['returned'], out['seconds'] = not t.is_alive(), round(time.monotonic() - t0, 2)
