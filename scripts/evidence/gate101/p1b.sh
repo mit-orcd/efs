@@ -10,9 +10,14 @@ body() {
     export EFS_TRANSPORT=tcp   # 1.0.2: the part claims TCP only
     local src full rc=0 start secs
     src="$HOME/orcd/scratch/efs/efs-src.git"
-    full=$REF
-    # the archive carries the commit id in its pax comment; run_fault_gate.py checks it against --commit
-    git -C "$src" archive --format=tar "$full" > "$D/src.tar" || return 1
+    # REF is a tree, so its archive has no pax comment: add the tested commit's, which run_fault_gate.py checks and
+    # stamps into the builds; the tree check below compares the built files with REF
+    full=$FULL
+    git -C "$src" archive --format=tar "$REF" > "$D/tree.tar" || return 1
+    python3 -c 'import sys,tarfile
+s=tarfile.open(sys.argv[1])
+with tarfile.open(sys.argv[2],"w",format=tarfile.PAX_FORMAT,pax_headers={"comment":sys.argv[3]}) as d:
+    for m in s: d.addfile(m, s.extractfile(m) if m.isfile() else None)' "$D/tree.tar" "$D/src.tar" "$full" || return 1
     start=$(date +%s)
     # fresh children only: the run directory under the store, the mount beside the mount root, the work dir on the store
     local runfresh="$STORE/fgrun" mountfresh
@@ -24,7 +29,7 @@ body() {
     rmdir "$mountfresh" 2>/dev/null || true   # its own directory, only when empty
     # the runner built its own fault tree; what it started must have held the hooks (its plain tree starts nothing)
     gate_hooks faults $STORE/fgwork/fault/efs-fuse $STORE/fgwork/fault/efsd $STORE/fgwork/fault/tests/faults/efsd || return 1
-    git -C "$src" -c core.quotepath=false ls-tree -r "$full" -- Makefile include src deps tests scripts | gate_tree_check $STORE/fgwork/fault || return 1
+    git -C "$src" -c core.quotepath=false ls-tree -r "$REF" -- Makefile include src deps tests scripts | gate_tree_check $STORE/fgwork/fault || return 1
     echo "p1b WALL ${secs}s (run_fault_gate.py rc $rc)"
     grep -E '^(PASS|FAIL|NOTRUN|TOTAL) ' "$D/p1b-run.out" > "$D/p1b-lines.txt" || true
     echo "p1b lines: $(grep -c -E '^(PASS|FAIL|NOTRUN) ' "$D/p1b-lines.txt") commands printed; $(tail -1 "$D/p1b-lines.txt")"

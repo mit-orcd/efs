@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """The 1.0.1 gate's readers check themselves on the lines the parts write, so that a changed line is caught by make test."""
+import tarfile
 import re, subprocess, sys, tempfile
 from pathlib import Path
 
@@ -175,4 +176,15 @@ want = {'pass': (0, good),
 got = {n: j.judge(rows)[0] for n, (_, rows) in want.items()}
 if got != {n: w for n, (w, _) in want.items()}:
     sys.exit('k122_judge.py: %s' % got)
-print('PASS: gate101 readers check themselves (%d)' % (len(checks) + 7))
+# p1b gets its source by tree, whose archive names no commit: its retag step must give run_fault_gate.py the tested one
+body = (gate / 'p1b.sh').read_text()
+step = body[body.index("python3 -c 'import sys,tarfile"):body.index('"$full" || return 1\n    start=')] + '"$full"'
+with tempfile.TemporaryDirectory() as tmp:
+    with tarfile.open(tmp + '/tree.tar', 'w') as t:
+        t.add(gate / 'p1b.sh', 'Makefile')
+    subprocess.run(['bash', '-c', 'D=$1 full=$2\n' + step, '-', tmp, 'a' * 40], check=True)
+    with tarfile.open(tmp + '/src.tar') as t:
+        assert t.pax_headers.get('comment') == 'a' * 40 and t.getnames() == ['Makefile'], 'p1b retag: %s' % t.pax_headers
+assert 'FULL=$full' in (gate / 'common.sh').read_text() and 'full=$FULL' in body, 'p1b: no commit id from the runner'
+
+print('PASS: gate101 readers check themselves (%d)' % (len(checks) + 8))
