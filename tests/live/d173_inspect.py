@@ -1,5 +1,6 @@
 """Check framing, membership refusal and unchanged files on stopped sources."""
 import argparse
+import os
 from pathlib import Path
 import re
 import shutil
@@ -13,7 +14,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--larger', action='store_true')
 parser.add_argument('--check-reader', action='store_true')
 args = parser.parse_args()
-work = Path(tempfile.mkdtemp(prefix='inspect-', dir=store_root()))
+# The offline reader test creates synthetic inputs. A live run always requires its store root.
+parent = store_root() if not args.check_reader or os.environ.get('EFS_STORE_ROOT') else None
+work = Path(tempfile.mkdtemp(prefix='inspect-', dir=parent))
 print('kept', work, flush=True)
 tool = work / 'input'
 inspector = ROOT / 'efs-meta-inspect'

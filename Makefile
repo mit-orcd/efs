@@ -1657,8 +1657,11 @@ tests/test_k88_chunk_hints: tests/test_k88_chunk_hints.c $(LIB)
 tests/test_telemetry: tests/test_telemetry.c $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
 
-tests/test_d173_identity: tests/test_d173_identity.c src/server/member_store.c src/server/member_store.h $(LIB)
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/server/member_store.c $(LIB) $(LDFLAGS)
+tests/test_d173_identity: tests/test_d173_identity.c src/server/member_store.c src/server/member_store.h $(META_LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/server/member_store.c $(META_LIB) $(LDFLAGS)
+
+tests/test_d173_wire tests/test_d173_delegation: %: %.c src/server/metadata_only.h $(META_LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< $(META_LIB) $(LDFLAGS)
 
 tests/test_d173_hello: tests/test_d173_hello.c include/efs/protocol.h include/efs/common.h
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LDFLAGS)
@@ -1980,11 +1983,27 @@ FAULT_META_SERVER_OBJS = $(filter-out $(patsubst src/server/%.o,tests/faults/ser
 tests/faults/efsd-meta: $(FAULT_META_SERVER_OBJS) $(FAULT_KV_OBJS) $(FAULT_RAFT_OBJS) $(FAULT_META_OBJS) $(FAULT_COMMON_OBJS) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(FAULT_META_SERVER_OBJS) $(FAULT_KV_OBJS) $(FAULT_RAFT_OBJS) $(FAULT_META_OBJS) $(FAULT_COMMON_OBJS) $(LIB) $(LDFLAGS)
 
+META_UNIT_BINS = tests/test_d173_identity tests/test_d173_wire tests/test_d173_data_gate \
+                 tests/test_d173_delegation tests/test_d173_discovery_mode \
+                 tests/test_d173_tool_refusal tests/test_d173_hello
 .PHONY: test-meta-only
+# Run only these offline units. No client, daemon, socket listener or mount.
+# Do not expand the live list, a wrapper or another suite from this target.
+# Stop on the first failure. A missing test must fail the target.
+test-meta-only: $(META_LIB) $(META_UNIT_BINS)
+	@set -e; for unit in $(META_UNIT_BINS); do echo "Running $$unit"; ./$$unit; done
+	python3 -B tests/test_d173_refusal_table.py
+	python3 -B tests/live/d173_salt_retry.py
+	python3 -B tests/live/d173_boundary.py --library $(META_LIB)
+	EFS_TEST_LIBEFS=$(META_LIB) python3 -B tests/live/d173_inspect.py --check-reader
+	@echo 'PASS 11 offline metadata units'
+
+# The cluster matrix also exercises the ordinary client. Keep it separate.
+.PHONY: test-meta-live
 # Select only the named mount-free cases in tests/live/d173_meta_list.py.
 # Never expand another suite or infer permission from wrapper text.
 # Run sequentially on the booked host and require proof of each state.
-test-meta-only: efsd efsd-meta tests/faults/efsd tests/faults/efsd-meta efs-mgmt efs-bench efs-meta-inspect
+test-meta-live: efsd efsd-meta tests/faults/efsd tests/faults/efsd-meta efs-mgmt efs-bench efs-meta-inspect
 	python3 tests/live/d173_meta_list.py $(META_ARGS)
 
 
