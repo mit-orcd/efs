@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The 1.0.1 gate's readers check themselves on the lines the parts write, so that a changed line is caught by make test."""
 import tarfile
-import re, subprocess, sys, tempfile
+import base64, re, subprocess, sys, tempfile
 from pathlib import Path
 
 gate = Path(__file__).resolve().parents[1] / 'scripts/evidence/gate101'
@@ -186,6 +186,24 @@ with tempfile.TemporaryDirectory() as tmp:
     with tarfile.open(tmp + '/src.tar') as t:
         assert t.pax_headers.get('comment') == 'a' * 40 and t.getnames() == ['Makefile'], 'p1b retag: %s' % t.pax_headers
 assert 'runfresh="$STORE/$name" mountfresh="$(dirname "$MROOT")/$name"' in body, 'p1b: run and mount directory names'
+# 6b prints each snapshot step beside 1.0.1's and flags one over 20 % slower
+p6b = (gate / 'p6b.sh').read_text()
+fn = p6b[p6b.index('p6b_steps() {'):p6b.index('\nPY\n}\n') + 6]
+with tempfile.NamedTemporaryFile('w') as f:
+    f.write('x four times; elapsed 9043 s\nINSTALLED a snapshot 122 s after resume\napplied every commit 4 s after\n')
+    f.flush()
+    out = subprocess.run(['bash', '-c', fn + 'p6b_steps "$1"', '-', f.name], check=True, capture_output=True, text=True).stdout
+assert out.count('FINDING') == 1 and '9043 s, 1.0.1 6266 s: FINDING' in out and 'caught up after resume: not reached' in out, out
+# 1b names a commit only from the object that hashes to it, and takes the tree from that object
+tfn = body[body.index('p1b_tree() {'):body.index('\n}\n', body.index('p1b_tree() {')) + 3]
+obj = subprocess.run(['git', 'cat-file', 'commit', 'HEAD'], cwd=gate, check=True, capture_output=True).stdout
+head, tree = (subprocess.run(['git', 'rev-parse', x], cwd=gate, check=True, capture_output=True, text=True).stdout.strip()
+              for x in ('HEAD', 'HEAD^{tree}'))
+for sha, want in ((head, tree + '\n'), ('a' * 40, '')):
+    with tempfile.TemporaryDirectory() as tmp:
+        got = subprocess.run(['bash', '-c', tfn + 'p1b_tree "$1" "$2" "$3"', '-', sha, base64.b64encode(obj).decode(),
+                              tmp + '/o'], capture_output=True, text=True)
+    assert got.stdout == want, ('p1b tree', sha, got)
 assert 'FULL=$full' in (gate / 'common.sh').read_text() and 'full=$FULL' in body, 'p1b: no commit id from the runner'
 
-print('PASS: gate101 readers check themselves (%d)' % (len(checks) + 8))
+print('PASS: gate101 readers check themselves (%d)' % (len(checks) + 10))

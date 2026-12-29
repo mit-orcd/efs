@@ -17,6 +17,24 @@ hb() {
         echo "$(date +%H:%M:%S) n1.log=${s:-none} bytes ${idx:-no applied line yet}" >> $D/progress.txt
     done
 }
+# p6b_steps LOG: each snapshot step's seconds beside 1.0.1's release run (e94194048dd9, p6b/215434, 6,520 s)
+p6b_steps() {
+    python3 - "$1" <<'PY'
+import re, sys
+text = open(sys.argv[1], errors='replace').read()
+for name, pat, old in (('four snapshots past the stopped member', r'four times; elapsed (\d+) s', 6266),
+                       ('install after resume', r'INSTALLED a snapshot (\d+) s after', 127),
+                       ('caught up after resume', r'caught up (\d+) s after', 185),
+                       ('drain after the load stopped', r'applied every commit (\d+) s after', 0)):
+    m = re.search(pat, text)
+    if not m:
+        print(f'STEP 6b {name}: not reached (1.0.1 {old} s)')
+        continue
+    new = int(m[1])
+    slow = new > old * 1.2 and new - old > 5   # 1.0.1 drained in 0 s: seconds of noise are no finding
+    print(f'STEP 6b {name}: {new} s, 1.0.1 {old} s' + (': FINDING, over 20 % slower' if slow else ''))
+PY
+}
 body() {
     export EFS_TRANSPORT=tcp   # 1.0.2: the part claims TCP only
     case $STORE in /data1/[0-9][0-9]/*) export EFS_MOUNT_ROOT=/tmp/efs/mounts/p$RUNID; mkdir -p $EFS_MOUNT_ROOT;; esac   # D117
@@ -32,6 +50,7 @@ body() {
     echo "$(date +%H:%M:%S) step: start k22-snapshot-import-1gib" | tee -a $D/progress.txt
     bash "$T/scripts/evidence/x6/run_cmds.sh" "$T" "$FAULTS" "$D/sit2" si tcp "$D/row2.cmds" || rc=$?
     kill $hbpid 2>/dev/null; wait $hbpid 2>/dev/null
+    p6b_steps "$D"/sit2/si/k22-snapshot-import-1gib-1.log 2>&1 | tee -a $D/progress.txt
     gate_count_sit "$D/sit2/si" || { rc=${rc:-0}; [ $rc -eq 0 ] && rc=3; }
     # the reached snapshot size, beside the result: the last snapshot index per group against the stopped member's match,
     # and the leader log size (the test records indexes, not bytes; the log size is the text the run wrote)
@@ -41,4 +60,4 @@ body() {
     return $rc
 }
 GATE_DEEPEST=/tmp/efs-x6-k22-snapshot-import-1gib-XXXXXX   # run_cmds.sh: TMPDIR of the cell
-gate_main p6b fcstor004 cluster 0 "1.0.1 gate part 6b: SIT row k22-snapshot-import-1gib (four snapshots past a stopped member; with EFS_RAFT_DBG)" body "$@"
+gate_main p6b fcstor004 performance 0 "1.0.1 gate part 6b: SIT row k22-snapshot-import-1gib (four snapshots past a stopped member; with EFS_RAFT_DBG)" body "$@"
