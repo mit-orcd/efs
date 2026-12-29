@@ -319,6 +319,7 @@ int efs_client_append_ahead(efs_ino_t ino, uint64_t end);
 /* Targeted drop of one ino (ghost reclaim at last close). Takes the table
  * locks itself; safe to call from any FUSE handler. */
 void efs_client_stage_evict_ino(efs_ino_t ino);
+int efs_client_stage_drop_live(efs_ino_t ino); /* K608: 1 if the unpinned live row was dropped */
 /* LRU touch — takes the leaf LRU lock internally (safe under the table
  * locks). Call when a row is staged or used. */
 void efs_client_stage_touch(efs_ino_t ino);

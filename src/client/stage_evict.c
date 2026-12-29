@@ -848,3 +848,34 @@ void efs_client_stage_evict_ino(efs_ino_t ino)
     if (deleted)
         efs_wb_error_forget(ino);
 }
+
+/* K608: drop one live row whose cached attributes are out of date, so that its next reader asks the server.
+ * Same locks and pin rules as evict_one. Returns 1 if the row was dropped, 0 if it was pinned, absent or is the
+ * root (lookup_walk("/") needs that row); the caller then refreshes it. Takes the table locks itself. */
+int efs_client_stage_drop_live(efs_ino_t ino)
+{
+    if (!ino || ino == EFS_ROOT_INO || stage_pinned(ino))
+        return 0;
+    int dropped = 0;
+    struct efs_inode cur;
+    efs_client_table_lock();
+    pthread_mutex_lock(&g_client.idx_mu);
+    pthread_mutex_lock(&g_client.dirty_mu);
+    if (efs_export_get_inode(&g_client.export, ino, &cur) == EFS_OK && cur.nlink > 0 &&
+        !efs_client_ino_is_dirty_locked(ino) && !efs_dcache_ino_pinned(ino) &&
+        !efs_client_stage_is_open(ino) && !stage_op_pinned(ino) &&
+        !stage_ino_has_plock(ino)) {
+        uint64_t left = efs_export_chunk_rows_left();
+        efs_export_forget_ino(&g_client.export, ino);
+        if (efs_export_chunk_rows_left() != left)
+            efs_client_row_floor_raise(ino); /* K485 */
+        pthread_mutex_lock(&g_lru_mu);
+        lru_remove_locked(ino);
+        pthread_mutex_unlock(&g_lru_mu);
+        dropped = 1;
+    }
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    pthread_mutex_unlock(&g_client.idx_mu);
+    efs_client_table_unlock();
+    return dropped;
+}
