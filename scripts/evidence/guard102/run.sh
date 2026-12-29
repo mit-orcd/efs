@@ -19,7 +19,7 @@ if [ $what = build ]; then
   done
   gcc --version | head -1; echo BUILD OK; exit
 fi
-guard=$T/script/scripts/evidence/guard102/guard.py
+guard=$(dirname "$(readlink -f "$0")")/guard.py   # the copy this runner is in
 echo "guard.py sha256 $(sha256sum $guard | cut -c1-16); $(uptime); drive: $(findmnt -no SOURCE,FSTYPE -T $R); idle 30 s:"
 python3 -c 'import os,time
 d=os.stat("'$R'").st_dev; f=f"/sys/dev/block/{os.major(d)}:{os.minor(d)}/stat"
