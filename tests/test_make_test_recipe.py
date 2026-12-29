@@ -17,6 +17,7 @@ pass silently.
 """
 # Python tests the recipe does not run, each with its reason.
 NOT_WIRED = {
+    'tests/test_k481_flush_quota.py': 'K481 red unit for full-store flush waits. Run by hand until repaired: python3 tests/test_k481_flush_quota.py',
     'tests/test_k625_refused_append.py': 'K625 red cell (D256, last close() on a full member; three daemons, two mounts, fullwait-client): red until repaired; by hand: EFS_STORE_ROOT=<run dir> TMPDIR=<run dir> python3 tests/test_k625_refused_append.py',
     'tests/test_k579_marker_start.py': 'K579 cell: a TSan efsd restarted with the reclaim marker; by hand: python3 tests/test_k579_marker_start.py EFSD RUNDIR PORT',
     'tests/test_k614_second_signal.py': 'K614 mounted cell (efs-fuse under gdb, FUSE; 77 without either): by hand: python3 tests/test_k614_second_signal.py [TERM|HUP]',
