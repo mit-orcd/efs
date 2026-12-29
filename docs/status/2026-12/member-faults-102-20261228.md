@@ -131,8 +131,10 @@ bash scripts/evidence/member-fault-102/killed.sh LOGDIR STOREDIR
 python3 scripts/evidence/member-fault-102/flock_intr.py live
 ```
 
-`gates.sh` and `cells.sh` use `$HOME/orcd/scratch/efs` and `/data1/14`, and
-`gates.sh` has fcstor003's RDMA address. In the run, `cells.sh` also started
+`gates.sh` builds under `$HOME/orcd/scratch/efs`, with stores under `/data1/14`, and
+has fcstor003's RDMA address. `cells.sh` writes its tree, logs, stores and
+temporary files under `/data1/14/RUN` (changed after the run: the scratch quota
+filled; it still reads `REF` from the repository on the scratch). In the run, `cells.sh` also started
 `test_k109_stalled_member_unmount` with the RDMA settings: its cluster stayed on
 TCP while its `efs-bench` load asked for RDMA, nothing was created, and the
 900 s limit ended it. That is the script's setup, not a result; `efs-bench` over

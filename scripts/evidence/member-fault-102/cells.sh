@@ -1,12 +1,13 @@
 # Named member-fault tests on one mount host. usage: cells.sh REF RUN ADDR
 REF=$1; RUN=$2; ADDR=$3
-D=$HOME/orcd/scratch/efs/$RUN; S=/data1/14/$RUN
-mkdir "$D" "$D/src" "$D/log" "$S" "$S/store" "$S/tmp" || { echo "RESULT run directory exists or not writable"; exit 1; }
+# everything this run writes is on /data1: the scratch quota filled four times on Dec 28
+D=/data1/14/$RUN
+mkdir "$D" "$D/src" "$D/log" "$D/store" "$D/tmp" || { echo "RESULT run directory exists or not writable"; exit 1; }
 git -C $HOME/orcd/scratch/efs/efs-src.git archive $REF Makefile include src tests scripts deps | tar -x -C $D/src || exit 1
 cd $D/src
 { timeout 900 make libfuse && timeout 900 make -j8 && timeout 900 make tests/faults/efsd tests/faults/fullwait-client tests/faults/symlink-replay-client; } > $D/build.log 2>&1
 rc=$?; echo "RESULT build rc=$rc"; [ $rc = 0 ] || exit 1
-export EFS_STORE_ROOT=$S/store TMPDIR=$S/tmp EFS_MOUNT_ROOT=/tmp/efs/mounts/$RUN EFS_EVIDENCE_PORTS=23400-23700 MEMBER_PROOF=1
+export EFS_STORE_ROOT=$D/store TMPDIR=$D/tmp EFS_MOUNT_ROOT=/tmp/efs/mounts/$RUN EFS_EVIDENCE_PORTS=23400-23700 MEMBER_PROOF=1
 mkdir -p $EFS_MOUNT_ROOT
 one() { n=$1; shift; timeout 900 env "$@" > $D/log/$n.log 2>&1; echo "RESULT $n rc=$? $(date +%H:%M:%S)"; }
 H=scripts/evidence/member-fault-102/held_put.py
