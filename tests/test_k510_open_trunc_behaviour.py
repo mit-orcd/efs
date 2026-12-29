@@ -131,11 +131,14 @@ SETATTR_CODE = r'''
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <efs/write_extent.h>
+static uint32_t fuse_chunk_size(void) { return EFS_DEFAULT_CHUNK_SIZE; }
+int efs_chunk_size_valid(uint32_t cs) { return cs == EFS_DEFAULT_CHUNK_SIZE; }
 typedef void *fuse_req_t; typedef uint64_t fuse_ino_t, efs_ino_t;
 struct fuse_file_info { int flags; };
 struct efs_inode { uint64_t size; };
 enum { FUSE_SET_ATTR_MODE=1, FUSE_SET_ATTR_SIZE=8, FUSE_SET_ATTR_ATIME=16, FUSE_SET_ATTR_MTIME=32,
-       FUSE_SET_ATTR_ATIME_NOW=128, FUSE_SET_ATTR_MTIME_NOW=256, EFS_OK=0 };
+       FUSE_SET_ATTR_ATIME_NOW=128, FUSE_SET_ATTR_MTIME_NOW=256 };
 #define LL_REPLACED(req, ino) (void)0
 #define LL_REQUEST(q) int q = 0; (void)q
 static fuse_req_t t_req; static uint64_t ll_t0; static int replied;
@@ -170,7 +173,7 @@ def setattr_replies():
         p = Path(d) / 'test.c'
         p.write_text(SETATTR_CODE)
         exe = p.with_suffix('')
-        subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wno-unused-function', str(p), '-o', str(exe)], check=True)
+        subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wno-unused-function', '-I' + str(root / 'include'), str(p), '-o', str(exe)], check=True)
         return subprocess.run([str(exe)], timeout=20).returncode
 
 

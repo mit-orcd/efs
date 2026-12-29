@@ -137,6 +137,17 @@ void ll_setattr_run(fuse_req_t req, fuse_ino_t ino, struct stat *attr,
     ll_t0 = stats_now_ms();
     if (to_set & FUSE_SET_ATTR_SIZE) {
         struct efs_inode row;
+        /* K526: check before even the old-size lookup or a compound SETATTR.
+         * The write extent needs a 32-bit exclusive chunk end. A truncate
+         * record also bounds size / EFS_MIN_CHUNK_SIZE (apply_truncate_lazy_cmd).
+         * open(O_TRUNC) always supplies zero directly. */
+        if (attr->st_size > 0 &&
+            (efs_write_extent_valid(0, (uint64_t)attr->st_size, fuse_chunk_size()) != EFS_OK ||
+             (uint64_t)attr->st_size / EFS_MIN_CHUNK_SIZE > UINT32_MAX)) {
+            t_req = NULL;
+            fuse_reply_err(req, EFBIG);
+            return;
+        }
         /* Size only. st_blocks is not an input to truncate. */
         if (efs_client_stat_ino((efs_ino_t)ino, &row) == EFS_OK)
             old_size = (off_t)row.size;
