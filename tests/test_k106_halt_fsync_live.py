@@ -15,7 +15,8 @@ operation longer than K106_HOLD + the node-waiter verdict (EFS_NODE_PROBE_MS + E
 The test sets K106_QUOTA=16G itself (per-member quota; K106_QUOTA overrides it): at 1G a host fills the store within
 about 25 s and the fsync failures that follow (EIO or errno 28 after 30 s) are not K106.
 K481, by name only: python3 tests/test_k106_halt_fsync_live.py full_store
-No member stopped, 1 GiB each. Every failure must be ENOSPC in under one second.
+No member stopped, 1 GiB each. Write until fsync fails, statvfs shows no space, or 20 minutes elapse.
+Every failure must be ENOSPC in under one second.
 Variants for investigation only: K106_NOSTOP=1 (no member is stopped, any node-waiter-cut line fails: the false-cut check under
 load, with large K106_SIZE), K106_META=1 (adds mkdir, stat, readdir, rename, unlink, rmdir to every iteration; refused together with K106_TRUNC), K106_THREADS, K106_SIZE (bytes), K106_STOP (node 1..3), K106_QUOTA (per-member quota, default 16G; at 1G the store fills and fsync fails after 30 s), K106_KEEP=1 keeps the work dir.
 Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse. Usage: test_k106_halt_fsync_live.py (run by hand on a Linux host with FUSE, about 40 s)."""
@@ -41,7 +42,7 @@ STOP = int(os.environ.get('K106_STOP', 3))
 META = bool(os.environ.get('K106_META'))  # also run the metadata requests (mkdir, stat, readdir, rename, unlink, rmdir) per iteration
 TRUNC = bool(os.environ.get('K106_TRUNC'))  # also run truncate() and fallocate() per iteration (the 8 s limits K510 removed)
 FULL_STORE = sys.argv[1:] == ['full_store']
-NOSTOP = FULL_STORE or bool(os.environ.get('K106_NOSTOP'))
+NOSTOP = bool(os.environ.get('K106_NOSTOP'))
 MOUNT_NODE = 1 if STOP != 1 else 2
 # No operation may outlast the hold by more than the node-waiter verdict (EFS_NODE_PROBE_MS + EFS_NODE_ADMISSION_MS, read from
 # the source): a longer one waited on the halted member beyond the point where the client declares it down.
@@ -120,10 +121,95 @@ def load(root, end, ops, lock):
     [t.join() for t in ts]
 
 
+def full_store(root, ops, mount, cluster):
+    """K481 only. Stop issuing work at the first failure of fsync or a full statvfs."""
+    lock = threading.Lock()
+    stopped = threading.Event()
+    start = time.monotonic()
+    deadline = start + 20 * 60
+    written = 0
+    stop = []
+
+    def finish(reason):  # called under lock
+        if not stopped.is_set():
+            stop.append((reason, written, time.monotonic() - start))
+            stopped.set()
+
+    def run(t):
+        nonlocal written
+        d = root / f't{t}'
+        d.mkdir()
+        payload = os.urandom(SIZE)
+        n = 0
+        while not stopped.is_set():
+            with lock:
+                if time.monotonic() >= deadline:
+                    finish('deadline')
+            if stopped.is_set():
+                break
+            n += 1
+            fd = -1
+            for op, fn in (('create', lambda: os.open(d / f'f{n}', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)),
+                           ('write', lambda: os.write(fd, payload)), ('fsync', lambda: os.fsync(fd)),
+                           ('close', lambda: os.close(fd))):
+                if op == 'close':
+                    if fd < 0:
+                        break
+                elif stopped.is_set() or time.monotonic() >= deadline:
+                    continue
+                then = time.monotonic()
+                error = 0
+                try:
+                    result = fn()
+                    if op == 'create':
+                        fd = result
+                except OSError as exc:
+                    error = exc.errno
+                elapsed = time.monotonic() - then
+                with lock:
+                    if op == 'write' and not error:
+                        written += result  # an accepted short write counts only its returned bytes
+                    ops.append((t, op, then - start, elapsed, error, n))
+                    if error and op == 'fsync':
+                        finish('fsync')
+                if error and op == 'create':
+                    break
+            if not stopped.is_set() and os.statvfs(root).f_bavail == 0:
+                with lock:
+                    finish('statvfs')
+
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=THREADS) as pool:
+        list(pool.map(run, range(THREADS)))
+    reason, count, seconds = stop[0]
+    space = os.statvfs(root)
+    available = space.f_bavail * space.f_frsize
+    print(f'K481 stop={reason} bytes={count} elapsed={seconds:.6f} rate={count / seconds:.1f} B/s '
+          f'drained_bytes={written} available={available}', flush=True)
+    errors = [o for o in ops if o[4]]
+    for t, op, at, elapsed, e, n in errors:
+        print(f'K481 t{t}/f{n} {op} errno={e} seconds={elapsed:.6f} at={at:.6f}', flush=True)
+    log = mount.text()
+    print(f'K481 put-window failures {log.count("stage=put-window")}', flush=True)
+    if reason == 'deadline' or not any(o[1] == 'fsync' for o in errors):
+        print('K481 NOTRUN: deadline or no failed fsync before available space reached zero')
+        sys.exit(77)
+    refused = sum(len(re.findall(r'put-upload refused fi=\d+ seq=\d+ rc=-11\b', cluster.last_run(i)))
+                  for i in (1, 2, 3))
+    print(f'K481 quota refusals in member logs: {refused}', flush=True)
+    if available and not refused and not any(o[4] == errno.ENOSPC for o in errors) and 'quota exceeded' not in log.lower():
+        print('K481 NOTRUN: failed fsync without evidence of a full store')
+        sys.exit(77)
+    bad = [o for o in errors if o[4] != errno.ENOSPC or o[3] >= 1]
+    assert not bad, f'full store: {len(bad)} failed calls did not answer ENOSPC in under 1 s'
+
+
 def main():
     work = Path(tempfile.mkdtemp(prefix='efs-k106-', dir=os.environ.get('TMPDIR')))
     env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
     env['EFS_TRANSPORT'] = os.environ.get('K106_TRANSPORT', 'tcp')  # rdma: the dial-bound RDMA run (K106_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_0)
+    if FULL_STORE:
+        env['EFS_PUT_TICKET_DBG'] = '1'
     c = k.Cluster(work, 'c', (1, 2, 3), env)
     ok = False
     ops, lock = [], threading.Lock()
@@ -135,6 +221,10 @@ def main():
         m = k.Mount(c, MOUNT_NODE, 'mnt')
         root = m.path / 'k106'
         root.mkdir()
+        if FULL_STORE:
+            full_store(root, ops, m, c)
+            ok = True
+            return
         end = time.time() + BASE + HOLD + TAIL
         th = threading.Thread(target=load, args=(root, end, ops, lock))
         th.start()
@@ -162,18 +252,6 @@ def main():
         pw = log.count('stage=put-window')
         rep = log.count('report-slot-timeout') + log.count('report-sync-fail')
         print(f'  client log: put-window failures {pw}, report-slot-timeout/report-sync-fail lines {rep}', flush=True)
-        if FULL_STORE:
-            failed = [o for o in errs if o[1] == 'fsync']
-            space = os.statvfs(root)
-            print(f'K481 full_store: {len(failed)} failed fsync calls, {space.f_bavail * space.f_frsize} bytes available')
-            if not failed or (space.f_bavail and not any(o[4] == errno.ENOSPC for o in errs)
-                              and 'quota exceeded' not in log.lower()):
-                print('K481 NOTRUN: missing full-store evidence or failed fsync')
-                sys.exit(77)
-            bad = [o for o in errs if o[4] != errno.ENOSPC or o[3] >= 1]
-            assert not bad, f'full store: {len(bad)} failed calls did not answer ENOSPC in under 1 s (first: {bad[0]})'
-            ok = True
-            return
         if NOSTOP:
             cuts = [l for l in log.splitlines() if 'node-waiter-cut:' in l or 'node-dial-silent:' in l]
             ms = [int(x) for i in (1, 2, 3) for x in re.findall(r'report-receipt [^\n]* ms=(\d+)', c.last_run(i))]
