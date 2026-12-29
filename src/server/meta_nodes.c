@@ -133,3 +133,50 @@ void server_nodes_flush_dirty(struct efsd_server *s)
     if (dirty)
         server_save_nodes(s);
 }
+
+void server_save_nodes(struct efsd_server *s)
+{
+#ifdef EFS_BENCH_BUILD
+    (void)s;
+    return; /* the store benchmark has no cluster membership */
+#else
+
+    /* Snapshot membership under the lock, then do all disk I/O unlocked so a
+     * slow fsync never serializes every connection handler behind s->lock. */
+    EFS_NODE_TABLE(nodes_snap);
+    uint32_t node_count;
+    if (!nodes_snap)
+        return;
+    pthread_mutex_lock(&s->lock);
+    node_count = s->node_count;
+    if (node_count > EFS_MAX_NODES)
+        node_count = EFS_MAX_NODES;
+    memcpy(nodes_snap, s->nodes, sizeof(struct efs_node) * node_count);
+    pthread_mutex_unlock(&s->lock);
+
+    uint32_t nroots = s->storage_path_count ? s->storage_path_count : 1;
+    for (uint32_t ri = 0; ri < nroots; ri++) {
+        char path[8192];
+        nodes_path_at(s, ri, path, sizeof(path));
+        make_dir_for_file(path);
+
+        FILE *f = fopen(path, "wb");
+        if (!f) {
+            efs_telemetry_log(0, "Could not save cluster nodes to %s: %s\n",
+                    path, strerror(errno));
+            continue;
+        }
+
+        fwrite(EFS_NODES_MAGIC, 4, 1, f);
+        uint32_t version = EFS_NODES_VERSION;
+        fwrite(&version, sizeof(version), 1, f);
+        fwrite(&node_count, sizeof(node_count), 1, f);
+        if (node_count > 0)
+            fwrite(nodes_snap, sizeof(struct efs_node), node_count, f);
+
+        fflush(f);
+        fsync(fileno(f));
+        fclose(f);
+    }
+#endif
+}
