@@ -1,5 +1,5 @@
 #!/bin/bash
-# after rr.sh, same build: the TCP twins at 6 and 9 members (--skip replaces the matrix's skip list), then d5-expiry on 3 members three times.
+# usage: gate_rdma_twins_2.sh RUN /data1/NN COMMIT12, after gate_rdma_twins.sh with the same RUN and build: the TCP twins at 6 and 9 members (--skip replaces the matrix's skip list), then d5-expiry on 3 members three times.
 R=${1:?run}; V=${2:?store volume}; C=${3:?commit}
 S=/tmp/efs/runs/$R/src; D=$V/$R; O=/tmp/efs/logs/$R; cd $S || exit 1
 exec > $O/run2.log 2>&1
