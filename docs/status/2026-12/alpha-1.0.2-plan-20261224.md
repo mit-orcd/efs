@@ -119,8 +119,9 @@ Dec 28: `EFS_ERR_NOT_RESIDENT` (D184 step 2, Astra's branch) gets -40; -38 is `E
 Dec 28, MANIFEST reader bits: 16u is `EFS_KV_READER_LEVELS` (levels 2 and deeper; defined only in the commit that writes them)
 and 32u is kept for [K506](../k/K506.md).
 
-Dec 28: if D173 lands without C2 and C3, its `EFS_PROTOCOL_VERSION` is 31. Message 251, refusal 6, `QUERY_DISK_FORMAT` 8 and
-lane kind 70 are D173's.
+Dec 28 ([D239](../decisions.md)): D173 lands first and separately, not joined with C1b, C2 or C3 (the third column's head is
+older than this). Its numbers: `EFS_PROTOCOL_VERSION` 31, `IDENT_VERSION` 18, error -39, message 251 and refusal code 6,
+lane kind 70, `QUERY_DISK_FORMAT` 8.
 
 Release notes, owed (Dec 28, figures from the tech lead):
 
