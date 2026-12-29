@@ -32,7 +32,11 @@ state = read[read.index(marker):read.index('/* End of the mapping refresh')]
 body = ('#define calloc job_calloc\n' + read[read.index('static uint64_t g_map_asked'):read.index('static void map_asked_done(')] + fn('static void map_asked_done(') + fn('static void read_ahead_group(') + ahead + fn('static void maybe_prefetch(') + state + fn('static uint32_t refresh_end(') +
         fn('static int read_round_check(') + refs + fn('static int client_read_run(') +
         read[read.index('static int shared_maps('):read.index('#define READ_SNAPSHOT_ROUNDS')] + wrap +
-        fn('int efs_client_read_open('))
+        fn('int efs_client_read_open(') +
+        read[read.index('#define READ_KNOWN_SLOTS'):read.index('} read_known[READ_KNOWN_SLOTS];')] + '} read_known[READ_KNOWN_SLOTS];\n' +
+        'static pthread_mutex_t read_known_mu = PTHREAD_MUTEX_INITIALIZER;\n' + fn('static struct read_known *read_known_slot(') +
+        'static int read_held(efs_ino_t i,uint32_t a,uint32_t b,uint64_t e,const struct read_known*k){(void)i;(void)a;(void)b;(void)e;(void)k;return 0;}\n' +
+        fn('static void read_ahead_map('))
 
 code = r'''
 #include "efs/metrics.h"
@@ -303,6 +307,28 @@ static void stride_unanswered(void){
  char want[80];snprintf(want,sizeof(want),"%lu jobs, at most %u unanswered for one group",map_jobs,most_waiting);
  verdict("stride of 40, a leader that does not answer",256,most_waiting<=1,want);
 }
+/* Eight readers of one file, each asking the group after its own: one job for a group until that job ends. */
+static void ahead_asks(uint32_t apart){
+ struct read_known k={.ino=100,.size=(uint64_t)(8*apart+2)*EFS_CHUNK_GROUP_SIZE*CS};
+ memset(read_known,0,sizeof(read_known));memset(g_map_asked,0,sizeof(g_map_asked));read_known_slot(100)->ino=100;
+ late=1;map_jobs=0;
+ for(unsigned r=0;r<2;r++)for(uint32_t i=0;i<8;i++)read_ahead_map(100,i*apart*EFS_CHUNK_GROUP_SIZE,&k,CS);
+ late=0;
+ char name[48],want[64];snprintf(name,sizeof(name),"8 readers %u groups apart, jobs unanswered",apart);
+ snprintf(want,sizeof(want),"%lu jobs for 8 groups",map_jobs);
+ verdict(name,16,map_jobs==8,want);
+}
+/* A job that could not be made leaves the group free: the next ask of it gets one. */
+static void ahead_dropped(void){
+ struct read_known k={.ino=100,.size=(uint64_t)16*EFS_CHUNK_GROUP_SIZE*CS};
+ memset(read_known,0,sizeof(read_known));memset(g_map_asked,0,sizeof(g_map_asked));read_known_slot(100)->ino=100;
+ late=1;map_jobs=0;
+ no_job=1;read_ahead_map(100,0,&k,CS);no_job=0;
+ read_ahead_map(100,EFS_CHUNK_GROUP_SIZE,&k,CS);read_ahead_map(100,0,&k,CS);
+ late=0;
+ char want[64];snprintf(want,sizeof(want),"%lu jobs, the second group and the first again",map_jobs);
+ verdict("a dropped mapping job frees its group",3,map_jobs==2,want);
+}
 /* No memory for the mapping job: the group is asked for again once there is. */
 static void stride_no_job(void){
  fresh(1u<<20);unmapped=1;memset(known,0,sizeof(known));map_jobs=0;no_job=1;
@@ -425,7 +451,8 @@ int main(void){
   for(int i=0;i<4;i++)strided(k[i],t[i]);
   {static const unsigned long t20[2]={4352,256};strided(20,t20);}}
  two_strided();strided_unmapped();after_random();nine_uneven();
- stride_slow_leader();stride_unanswered();stride_no_job();stride_past_end();stride_then_other_file();
+ stride_slow_leader();stride_unanswered();stride_no_job();ahead_asks(1);ahead_asks(128);ahead_asks(256);ahead_dropped();
+ stride_past_end();stride_then_other_file();
  limit_row("256 KiB every 24 chunks",2*CS,24*CS,0,0,128,128);
  byte_stride("128 KiB every 12 chunks and a half",CS,12*CS+CS/2,256,8,448);
  byte_stride("64 KiB every 96 KiB, under one chunk",CS/2,3*CS/4,256,8,256);

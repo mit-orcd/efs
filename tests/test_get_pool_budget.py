@@ -30,7 +30,8 @@ static uint32_t data_chunk_size(void){return 131072;}
 void efs_buf_free(void*p,uint32_t n){(void)n;__sync_fetch_and_add(&frees,1);free(p);}
 '''+block('get_batch')+block('chunk_get_job')+r'''
 static unsigned held_ms; /* how long a mapping job's answer takes (K263, K401) */
-int efs_client_pull_chunks_range(efs_ino_t i,uint32_t a,uint32_t b){(void)i;(void)a;(void)b;assert(held_ms);usleep(held_ms*1000);return 0;}
+static int pull_rc; /* what that answer says */
+int efs_client_pull_chunks_range(efs_ino_t i,uint32_t a,uint32_t b){(void)i;(void)a;(void)b;assert(held_ms);usleep(held_ms*1000);return pull_rc;}
 static unsigned marks_done; /* K401: a mapping job ends its group's outstanding mark, however it ends */
 static void map_asked_done(efs_ino_t i,uint32_t c){(void)i;(void)c;__sync_fetch_and_add(&marks_done,1);}
 static void *chunk_get_worker(void*p){struct chunk_get_job*j=p;assert(deadline&&!efs_client_rpc_past_deadline());__sync_fetch_and_add(&reads,1);usleep(1000);j->rc=EFS_OK;return NULL;}
@@ -94,7 +95,8 @@ static void scenario(unsigned which){
   assert(!rdcache_acquire(42,3,dst,sizeof(dst),&published)&&!published);return;
  }
  if(which==9){ /* K401: a mapping job past its deadline asks nothing and still ends the mark */
-  struct chunk_get_job m={0};m.map_end=64;m.deadline=1;get_job_run(&m);assert(m.rc==EFS_ERR_BUSY&&marks_done==1);return;
+  struct chunk_get_job m={0};m.map_end=64;m.deadline=1;get_job_run(&m);assert(m.rc==EFS_ERR_BUSY&&marks_done==1);
+  struct chunk_get_job f={0};f.map_end=64;held_ms=1;pull_rc=EFS_ERR_NET;get_job_run(&f);assert(f.rc==EFS_ERR_NET&&marks_done==2);return; /* a failed pull too */
  }
  if(which==8){ /* K401: every worker that takes mapping jobs waits for an answer: fetches are still served */
   assert(!get_pool_ensure()&&g_get_pool.nworkers==2);held_ms=600;

@@ -1731,15 +1731,16 @@ struct chunk_get_job {
     uint64_t deadline;
 };
 
-/* K401: one mapping job outstanding per chunk group for the strided read-ahead. A slot holds the group asked for
- * until its job ends or is dropped; two groups sharing a slot only cost a second job. The key keeps the inode's low
+/* K401: one mapping job outstanding per chunk group, for the strided read-ahead and the ask one group ahead. A slot
+ * holds the group asked for until its job ends or is dropped; two groups sharing a slot only cost a second job. The
+ * hash keeps groups 128 and 256 apart (readers in their own lanes) in different slots. The key keeps the inode's low
  * 32 bits: of two files that differ only above them, the second waits out the first's job for that group. */
 static uint64_t g_map_asked[64];
 static uint64_t *map_asked_slot(efs_ino_t ino, uint32_t ci, uint64_t *key)
 {
     uint64_t group = ci / EFS_CHUNK_GROUP_SIZE;
     *key = ((uint64_t)ino << 32 | group) + 1;
-    return &g_map_asked[(ino * 31 + group) % 64];
+    return &g_map_asked[(ino * 31 + group + (group >> 6)) % 64];
 }
 static void map_asked_done(efs_ino_t ino, uint32_t ci)
 {
@@ -2849,7 +2850,11 @@ static void read_ahead_map(efs_ino_t ino, uint32_t ci, const struct read_known *
     if (mine)
         slot->ahead = group + 1;
     pthread_mutex_unlock(&read_known_mu);
-    if (mine)
+    if (!mine)
+        return;
+    /* `ahead` is one per file: readers in different groups overwrite it, so the group's own slot decides. */
+    uint64_t key, *asked = map_asked_slot(ino, (uint32_t)first, &key);
+    if (__atomic_exchange_n(asked, key, __ATOMIC_RELAXED) != key)
         read_ahead_group(ino, (uint32_t)first,
                          (uint32_t)(first + EFS_CHUNK_GROUP_SIZE < chunks ? first + EFS_CHUNK_GROUP_SIZE : chunks));
 }
