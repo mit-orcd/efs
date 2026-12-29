@@ -1,0 +1,71 @@
+"""Start three stopped copies with neither or just one membership anchor."""
+from pathlib import Path
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tests'))
+from test_d173_cycle import Cycle
+from store_root import store_root
+
+
+def hashes(root):
+    return {str(p.relative_to(root)): os.readlink(p) if p.is_symlink() else hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in root.rglob('*') if p.is_symlink() or p.is_file()}
+
+
+def main():
+    work = Path(tempfile.mkdtemp(prefix='anchors-', dir=store_root()))
+    print('kept', work, flush=True)
+    tool = work / 'anchor-copy'
+    subprocess.run(['cc', '-Iinclude', 'tests/live/d173_anchor_copy.c', 'libefs.a',
+                    '-pthread', '-lm', '-ldl', '-libverbs', '-o', tool], check=True)
+    c = Cycle(work, 24690)
+    try:
+        c.bring_up()
+        c.populate('held')
+        c.verify()
+    finally:
+        c.stop_members()
+    src = work / 'n1' / 'mdraft'
+    failures = []
+    for omit in (3, 1, 2):
+        run = work / f'omit-{omit}'
+        dest = run / 'mdraft'
+        shutil.copytree(src, dest, symlinks=True, ignore=lambda p, ns: {'kv'} if Path(p) == src else set())
+        copy = work / f'kv-copy-{omit}'
+        shutil.copytree(src / 'kv', copy, symlinks=True)
+        subprocess.run([tool, copy, dest / 'kv', str(omit)], check=True)
+        before = hashes(run)
+        log = work / f'refusal-{omit}.log'
+        with log.open('x') as output:
+            p = subprocess.Popen([ROOT / 'efsd', c.ep(1), run, '--metadata-only', '--discovery-port', '0'],
+                                 stdout=output, stderr=subprocess.STDOUT, env=c.env)
+            try:
+                p.wait(10)
+            except subprocess.TimeoutExpired:
+                p.terminate()
+                p.wait(90)
+        text = log.read_text(errors='replace')
+        after = hashes(run)
+        changed = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+        named = 'member 1' in text and 'missing membership' in text and all(
+            f'group {2*i}' in text for i in range(2) if omit & (1 << i))
+        print('omitted', omit, 'exit', p.returncode, 'named', named, 'changed', changed[:8], flush=True)
+        if p.returncode != 1 or not named or changed or 'listening on' in text:
+            failures.append(omit)
+    try:
+        c.bring_up()
+        c.verify()
+    finally:
+        c.stop_members()
+    assert not failures, failures
+    print('D173 missing membership PASS')
+
+
+if __name__ == '__main__':
+    main()
