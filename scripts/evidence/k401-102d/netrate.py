@@ -91,9 +91,10 @@ try:
     for i in range(3):
         a = step(i, 'start %s A %s' % (RUN, TRANSPORT))
         assert a.startswith('started'), a
+    for i in range(3):  # none answers until all three have joined
         answers(i + 1)
         r = step(i, 'report ' + RUN)
-        print('member %d %s: %s; %s' % (i + 1, EPS[i][0], a, r), flush=True)
+        print('member %d %s: %s' % (i + 1, EPS[i][0], r), flush=True)
         assert TRANSPORT in r.split('transport=', 1)[1].lower(), 'member %d: no %s transport line' % (i + 1, TRANSPORT)
     end = time.monotonic() + 180
     while not all(c.status(i) == {0: (1, 7), 2: (1, 7)} for i in (1, 2, 3)):

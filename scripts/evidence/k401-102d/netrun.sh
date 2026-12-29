@@ -11,4 +11,8 @@ for t in tcp rdma; do
   touch $S/ctl-$t/quit
   grep -q DONE-ok $R/rate-$t.out || break
 done
+for t in tcp rdma; do  # a transport that did not run: end its agents and watchers too
+  touch $S/ctl-$t/quit
+  for i in 0 1 2; do [ -e $S/ctl-$t/m$i/step-0001 ] || echo end > $S/ctl-$t/m$i/step-0001; done
+done
 say DONE
