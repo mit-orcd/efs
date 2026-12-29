@@ -53,7 +53,7 @@ static int efs_client_rpc_past_deadline(void) { return deadline && stepped >= de
 __thread uint64_t efs_put_snap_order;
 static __thread uint64_t g_put_refusals;
 /* The members: refused ones give no connection; with marks_arrive the client marks them down during attempt 1. */
-static unsigned refused, down, attempt_ms;
+static unsigned refused, silent, down, attempt_ms; /* silent: no acknowledgement and no hard failure */
 static int marks_arrive;
 static unsigned reprobes;
 static int efs_client_node_is_down(efs_node_id_t n) { return !!(down & (1u << n)); }
@@ -90,6 +90,7 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *t, const uin
   for (int i = 0; i < 3; i++) {
       failed[i] = 0;
       if (!acked[i] && (refused & (1u << t->nodes[i]))) { failed[i] = 1; continue; }
+      if (!acked[i] && (silent & (1u << t->nodes[i]))) { reachable++; continue; }
       if (!acked[i]) { reachable++; acked[i] = 1; seq[i] = calls * 3 + i + 1; epoch[i] = 9; }
       acks++;
   }
@@ -156,6 +157,18 @@ int main(int argc, char **argv)
             const int marks = !strcmp(arm, "three_marks");
             int rc = put(3, two, marks, 0, scoped);
             assert(GONE(rc) && admits == 1 && releases == 1 && !stripes && calls == (marks ? 2 : 4));
+        } else if (!strcmp(arm, "one_hard_three")) {
+            /* three members, one failed hard and one only missing: the same three again is no new placement */
+            silent = 1u << 3;
+            int rc = put(3, 1u << 2, 0, 0, scoped);
+            silent = 0;
+            assert(GONE(rc) && admits == 1 && releases == 1 && !stripes && "the same placement is not run again");
+        } else if (!strcmp(arm, "one_hard_five")) {
+            /* five members: the failed slot moves, the missing one then has no acknowledgement to lose */
+            silent = 1u << 3;
+            int rc = put(5, 1u << 2, 0, 0, scoped);
+            silent = 0;
+            assert(rc == EFS_OK && admits == 2 && held == 2 && !IN_STRIPE(2) && notes == 1 && "a changed placement still moves");
         } else if (!strcmp(arm, "spent") && scoped) {
             /* slow attempts (the first one's acknowledgement renews the wait once): no late second placement */
             int rc = put(5, two, 0, EFS_WAIT_B_MS, scoped);
@@ -172,7 +185,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k585-') as d:
                     '-Werror', '-Wno-unused-function', '-DEFS_WAIT_HOOKS', '-I' + str(root / 'include'),
                     '-I' + str(root / 'src/client'), str(p), str(root / 'src/client/progress.c'),
                     str(root / 'src/common/placement.c'), '-o', str(p.with_suffix(''))], check=True)
-    arms = sys.argv[1:] or ['four_tries', 'fail_fast', 'four_members', 'one_left', 'three', 'three_marks', 'spent']
+    arms = sys.argv[1:] or ['four_tries', 'fail_fast', 'four_members', 'one_left', 'three', 'three_marks', 'one_hard_three', 'one_hard_five', 'spent']
     for arm in arms:
         subprocess.run(sanitize_env.wrap() + [str(p.with_suffix('')), arm], check=True,
                        timeout=sanitize_env.timeout(5))

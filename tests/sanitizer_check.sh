@@ -157,6 +157,8 @@ find_res_interface|tests/test_find_res_interface
 # Task U1: the real PUT window (counts, bounded wait, many inodes, concurrent churn) through put_window.h.
 put_window_interface|tests/test_put_window_interface
 u1_owned_write|tests/test_u1_owned_write.py
+# K585: the PUT placed again when hard failures leave it under two acknowledgements.
+k585_replace_below|tests/test_k585_replace_below_quorum.py
 # K595: the send loop over real sockets.
 k595_send_poll|tests/test_k595_send_poll.py
 u1_refusal_error|tests/test_u1_refusal_error.py
@@ -439,6 +441,8 @@ find_res_interface|tests/test_find_res_interface
 # Task U1: the real PUT window (counts, bounded wait, many inodes, concurrent churn) through put_window.h.
 put_window_interface|tests/test_put_window_interface
 u1_owned_write|tests/test_u1_owned_write.py
+# K585: the PUT placed again when hard failures leave it under two acknowledgements.
+k585_replace_below|tests/test_k585_replace_below_quorum.py
 # K595: the send loop over real sockets.
 k595_send_poll|tests/test_k595_send_poll.py
 # K170: the real bufpool and write admission under drain-scratch exhaustion (16 writers).
