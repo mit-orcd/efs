@@ -28133,6 +28133,10 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
             rc = host_ug_pin(h, &ug, &hint);
         if (rc == EFS_OK)
             rc = host_still_local(h, parent, prow.layout);
+        if (rc == EFS_OK && last && !held && !expiry)
+            /* K626: the leases were read before the PREPAREs. An OPEN applied since then holds the file, and the
+             * row must stay: drop the parts and answer STALE, so the retry reads the lease and keeps the row. */
+            rc = host_victim_lease_moved(h, &row);
         if (rc != EFS_OK)
             (void)host_drop_parts(h, &t, &parts, &hint);
         else {
