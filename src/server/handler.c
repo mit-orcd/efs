@@ -200,6 +200,57 @@ static int handler_stop_gate(void)
     return 1;
 }
 
+#if EFS_FAULTS
+/* Test only (tests/test_k401_remote.py, any transport). EFS_FAULT_GET_LOG gets "PORT INO CHUNK" per fragment GET,
+ * PORT being the client's. While EFS_FAULT_GET_HOLD_FILE (line 1 ports, line 2 chunks, space on both sides of
+ * each) names both, the reply, already read from the drive, is not sent: LOG.hold gets "held CHUNK SECONDS 0"
+ * and, after the send, "back CHUNK SECONDS BYTES". */
+static void get_fault_line(const char *path, const char *line)
+{
+    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+    if (fd < 0 || write(fd, line, strlen(line)) != (ssize_t)strlen(line))
+        abort();
+    close(fd);
+}
+
+static void get_fault_mark(const char *what, uint32_t chunk, uint32_t bytes)
+{
+    char path[4096], line[96];
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    snprintf(path, sizeof(path), "%s.hold", getenv("EFS_FAULT_GET_LOG"));
+    snprintf(line, sizeof(line), "%s %u %lld.%09ld %u\n", what, chunk, (long long)ts.tv_sec, ts.tv_nsec, bytes);
+    get_fault_line(path, line);
+}
+
+/* 1 when this reply was held */
+static int get_fault_hold(int sock, const struct efs_msg_get_chunk *req)
+{
+    const char *log = getenv("EFS_FAULT_GET_LOG"), *hold = getenv("EFS_FAULT_GET_HOLD_FILE");
+    struct sockaddr_in peer;
+    socklen_t len = sizeof(peer);
+    char line[96], ports[2048], chunks[4096], port[16], chunk[16];
+    int held = 0;
+    if (!log || getpeername(sock, (struct sockaddr *)&peer, &len) != 0)
+        return 0;
+    snprintf(port, sizeof(port), " %u ", ntohs(peer.sin_port));
+    snprintf(chunk, sizeof(chunk), " %u ", req->chunk_index);
+    snprintf(line, sizeof(line), "%u %llu %u\n", ntohs(peer.sin_port), (unsigned long long)req->ino, req->chunk_index);
+    get_fault_line(log, line);
+    for (FILE *f; hold && (f = fopen(hold, "r")); usleep(2000)) { /* sync: test-only hold */
+        int named = fgets(ports, sizeof(ports), f) && fgets(chunks, sizeof(chunks), f) &&
+                    strstr(ports, port) && strstr(chunks, chunk);
+        fclose(f);
+        if (!named)
+            break;
+        if (!held)
+            get_fault_mark("held", req->chunk_index, 0);
+        held = 1;
+    }
+    return held;
+}
+#endif
+
 void (*server_member_declared_hook)(void);
 __thread int efs_tls_conn_member;
 
@@ -658,12 +709,19 @@ void server_handle_conn(struct efs_conn *conn)
                     }
                 }
 
+#if EFS_FAULTS
+                int get_held = get_fault_hold(conn->fd, req);
+#endif
                 if (rdma_buf)
                     efs_rdma_send_commit(conn->rc, reply,
                                          EFS_MSG_GET_CHUNK_REPLY, out_len);
                 else
                     efs_conn_send_msg(conn, EFS_MSG_GET_CHUNK_REPLY, reply,
                                       out_len);
+#if EFS_FAULTS
+                if (get_held)
+                    get_fault_mark("back", req->chunk_index, out_len);
+#endif
                 efs_iostats_add(EFS_IOSTAT_GET,
                                 reply[0] == EFS_GET_CHUNK_OK
                                     ? out_len - 1 - EFS_SUM_SIZE
