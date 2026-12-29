@@ -44,6 +44,7 @@ int __wrap_fdatasync(int fd) { return barrier(fd, __real_fdatasync); }
 
 struct member {
     struct efs_raft_host *h;
+    struct efsd_server server; /* Each import checks its receiving member's mode. */
     struct efs_raft_disk *disk;
     struct efs_raft_store st; /* a copy of the disk store, for log_floor */
     uint64_t boot;
@@ -130,6 +131,8 @@ static void start(int i)
     mkdir(logdir, 0700);
     struct efs_raft_host *h = calloc(1, sizeof(*h));
     MUST(h != NULL);
+    x->server.member_mode = EFS_MEMBER_MODE_FULL;
+    h->s = &x->server;
     x->h = h;
     x->id = i;
     x->boot++;

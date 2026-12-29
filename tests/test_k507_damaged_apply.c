@@ -101,12 +101,14 @@ static uint32_t unlink_cmd(uint8_t *cmd, const char *name)
 /* A sound store with files "a" and "b" under the root, everything in one level 0 segment. */
 static void member_make(struct member *m, const char *top, const char *name)
 {
+    static struct efsd_server server = {.member_mode = EFS_MEMBER_MODE_FULL};
     uint8_t cmd[HOST_CMD_MAX];
 
     memset(m, 0, sizeof(*m));
     snprintf(m->dir, sizeof(m->dir), "%s/%s", top, name);
     m->h = calloc(1, sizeof(*m->h));
     CHECK(m->h && pthread_mutex_init(&m->h->mu, NULL) == 0, "host");
+    m->h->s = &server; /* host_apply_dispatch checks the mode on each command. */
     member_open(m);
     CHECK(efs_meta_apply_mkfs(m->h->kv, 1, 7, 0, 0) == EFS_OK, "mkfs");
     CHECK(apply(m, cmd, create_cmd(cmd, "a")) == EFS_OK && verdict(m) == EFS_OK, "create a");
