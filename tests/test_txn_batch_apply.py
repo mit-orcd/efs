@@ -606,6 +606,121 @@ static void test_k205_prepare_replay(void)
     }
 }
 
+/* K121: the stamp of an existing lane row may be sent again. The values are the real stamp's (efs_meta_pin_stamp). */
+#define LANE_N 96
+static void lane_bytes(uint8_t *v, uint64_t end, uint64_t seq, uint64_t fence)
+{
+    memset(v, 0, LANE_N);
+    wr64be(v, end); wr64be(v + 8, 9); wr64be(v + 24, seq); wr64be(v + 32, fence);
+}
+static void pack_value(struct copy *c, struct unit *u, unsigned id, const uint8_t *expected, uint32_t en,
+                       const uint8_t *value, uint32_t vn)
+{
+    uint8_t key[EFS_KV_KEY_MAX], pay[9 + 2 * LANE_N + 8];
+    uint32_t kl = 0, pn = 0;
+    CHECK(efs_kv_key_lane(u->x, 4200 + id, 1, 0, key, &kl) == EFS_OK &&
+          efs_txn_encode_excl_value(pay, sizeof(pay), &pn, en == EFS_TXN_ABSENT ? NULL : expected, en, EFS_TXN_PUT,
+                                    value, vn) == EFS_OK, "lane value");
+    pack_copy(c, u, EFS_TXN_EXCL_VALUE, key, kl, pay, pn);
+}
+static int lane_is(struct unit *u, unsigned id, const uint8_t *want)
+{
+    uint8_t key[EFS_KV_KEY_MAX], v[LANE_N + 8];
+    uint32_t kl = 0, vl = sizeof(v);
+    return efs_kv_key_lane(u->x, 4200 + id, 1, 0, key, &kl) == EFS_OK &&
+           efs_kv_get(u->f.kv, key, kl, v, &vl) == EFS_OK && vl == LANE_N && !memcmp(v, want, LANE_N);
+}
+static void test_k121_stamp_resend(void)
+{
+    static struct efs_meta_pin_plan plan;
+    uint8_t was[LANE_N], to[LANE_N], bad[LANE_N], key[EFS_KV_KEY_MAX], cmd[2048];
+    uint32_t kl = 0;
+
+    memset(&plan, 0, sizeof(plan));
+    lane_bytes(was, 77, 5, 3);
+    plan.npins = 1;
+    memcpy(plan.pins[0].expected, was, LANE_N);
+    plan.pins[0].expected_len = LANE_N;
+    CHECK(efs_meta_pin_stamp(&plan, 4) == EFS_OK && plan.pins[0].new_len == LANE_N, "stamp");
+    memcpy(to, plan.pins[0].value, LANE_N);
+    CHECK(efs_meta_pin_stamped(was, to, LANE_N), "the stamp's own value");
+
+    /* Late first copy: after COMMIT, after ABORT, after ABORT and RETIRE. `second`: the second copy is the one that
+     * prepared (same bytes), another file's lane having moved in between. */
+    for (int end = 0; end < 3; end++) {
+        int dec = end == 0 ? EFS_TXN_COMMIT : EFS_TXN_ABORT;
+        struct unit u;
+        struct copy c, other;
+        unit_setup(&u, 31);
+        struct fixture *f = &u.f;
+        CHECK(efs_kv_key_lane(u.x, 4208, 1, 0, key, &kl) == EFS_OK && efs_kv_put(f->kv, key, kl, was, LANE_N) == EFS_OK,
+              "lane row");
+        pack_value(&c, &u, 8, was, LANE_N, to, LANE_N);
+        CHECK(host_cmd_resendable(c.cmd, c.len), "a stamp of an existing lane is resendable");
+        CHECK(apply_copy(&u, &c) == EFS_OK, "prepare");
+        lane_put(&u, 9, "another file's shrink");
+        SAME(f->kv, apply_copy(&u, &c), EFS_OK, "the second send, undecided");
+        CHECK(decide(&u, dec) == EFS_OK && resolve(&u, u.x, dec) == EFS_OK, "decide and resolve");
+        if (end != 1) CHECK(retire(&u) == EFS_OK, "retire");
+        CHECK(lane_is(&u, 8, end == 0 ? to : was), "the row after the verdict");
+        int rc = apply_copy(&u, &c);
+        CHECK(end == 0 ? rc == EFS_ERR_STALE : rc == EFS_OK || rc == EFS_ERR_STALE || rc == EFS_ERR_BUSY,
+              "the late copy's answer");
+        CHECK(lane_is(&u, 8, end == 0 ? to : was), "a late PREPARE writes no row");
+        if (end && rc == EFS_OK) { /* a stray intent: another transaction on the lane waits for it */
+            struct unit next = u;
+            unit_mint(&next, 32);
+            pack_value(&other, &next, 8, was, LANE_N, to, LANE_N);
+            CHECK(apply_copy(&next, &other) == EFS_ERR_BUSY, "the lane is BUSY behind the stray intent");
+            CHECK(decide(&u, EFS_TXN_ABORT) == EFS_OK, "recovery's DECIDE says ABORT");
+            CHECK(resolve(&u, u.x, EFS_TXN_ABORT) == EFS_OK && lane_is(&u, 8, was), "recovery drops it");
+            CHECK(apply_copy(&next, &other) == EFS_OK, "and the next shrink's pin goes in");
+        } else if (end == 0) {
+            CHECK(decide(&u, EFS_TXN_ABORT) == EFS_ERR_PROTO, "a committed decision never turns into ABORT");
+            CHECK(resolve(&u, u.x, dec) == EFS_OK && lane_is(&u, 8, to), "recovery leaves the stamp");
+        }
+        efs_kv_mem_free(f->kv);
+    }
+
+    /* What is not taken: any other value, and an absent row (the whole batch with it). */
+    struct unit u;
+    struct copy c, mark;
+    unit_setup(&u, 33);
+#define NOT_TAKEN(change, what)                                                                  \
+    do {                                                                                         \
+        memcpy(bad, to, LANE_N);                                                                 \
+        change;                                                                                  \
+        pack_value(&c, &u, 8, was, LANE_N, bad, LANE_N);                                         \
+        CHECK(!host_cmd_resendable(c.cmd, c.len), what);                                         \
+    } while (0)
+    NOT_TAKEN(wr64be(bad + 24, 7), "seq + 2 (a utimens image also moves it)");
+    NOT_TAKEN(wr64be(bad + 40, 1), "another mtime_gen");
+    NOT_TAKEN(wr64be(bad, 1), "an EOF claim kept");
+    NOT_TAKEN(wr64be(bad + 48, 1), "an append bar");
+    NOT_TAKEN(wr64be(bad + 32, 2), "a fence below the expected one");
+    NOT_TAKEN(wr64be(bad + 32, UINT64_MAX), "a retired directory lane");
+    NOT_TAKEN((wr64be(bad + 32, 3), wr64be(bad + 24, 6), wr64be(bad, 0)), "the same fence");
+    pack_value(&c, &u, 8, NULL, EFS_TXN_ABSENT, to, LANE_N);
+    CHECK(!host_cmd_resendable(c.cmd, c.len), "an absent lane keeps the wait");
+    /* A batch needs every member: one absent lane keeps the group's whole PREPARE batch on the long wait. */
+    pack_value(&mark, &u, 8, was, LANE_N, to, LANE_N);
+    for (int absent = 0; absent < 2; absent++) {
+        uint32_t at = 4;
+        if (!absent) pack_value(&c, &u, 9, was, LANE_N, to, LANE_N);
+        else pack_value(&c, &u, 9, NULL, EFS_TXN_ABSENT, to, LANE_N);
+        cmd[0] = EFS_MD_CMD_TXN_BATCH; cmd[1] = EFS_MD_CMD_PREPARE; cmd[2] = 0; cmd[3] = 2;
+        const struct copy *m[2] = {&mark, &c};
+        for (int i = 0; i < 2; i++) {
+            cmd[at] = (uint8_t)(m[i]->len >> 8); cmd[at + 1] = (uint8_t)m[i]->len;
+            memcpy(cmd + at + 2, m[i]->cmd, m[i]->len);
+            at += 2 + m[i]->len;
+        }
+        CHECK(host_cmd_resendable(cmd, at) == !absent, "a batch of stamps, and with one absent lane");
+    }
+#undef NOT_TAKEN
+    efs_kv_mem_free(u.f.kv);
+}
+
 /* Why no other exact value is sent again: after the row has returned to the expected bytes (an append's
  * completion clearing its bar), the late copy applies and recovery's RESOLVE of the committed transaction puts the
  * old value back. */
@@ -981,6 +1096,7 @@ int main(void)
     test_k205_report_rule();
     test_k205_prepare_replay();
     test_k205_prepare_not_resent();
+    test_k121_stamp_resend();
     test_k205_late_stage_then_shrink();
     test_k205_replay();
     int refused = test_k205_replay_refused();

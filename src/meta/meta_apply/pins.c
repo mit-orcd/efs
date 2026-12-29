@@ -117,6 +117,22 @@ int efs_meta_pin_stamp(struct efs_meta_pin_plan *plan, uint64_t epoch)
     return plan ? EFS_OK : EFS_ERR_INVAL;
 }
 
+int efs_meta_pin_stamped(const uint8_t *expected, const uint8_t *value, uint32_t len)
+{
+    struct lane_rec was, to;
+    uint8_t made[LANE_VAL];
+    uint64_t epoch;
+
+    if (len != LANE_VAL || unpack_lane(expected, len, &was) != EFS_OK || unpack_lane(value, len, &to) != EFS_OK)
+        return 0;
+    epoch = to.fenced_epoch;
+    /* UINT64_MAX is a directory lane's retirement, never a shrink's epoch. */
+    if (epoch == UINT64_MAX || !lane_adopt(&was, epoch))
+        return 0;
+    pack_lane(made, &was);
+    return !memcmp(made, value, LANE_VAL);
+}
+
 int efs_meta_pin_row(const struct efs_meta_pin_cmp *cmp, struct efs_meta_row *out)
 {
     return cmp && out ? unpack_inode(cmp->row, INO_VAL, out) : EFS_ERR_INVAL;

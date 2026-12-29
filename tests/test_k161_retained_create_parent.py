@@ -367,7 +367,7 @@ PLAIN_OK = {
     'host_file_held': (1, 'the generation and active lanes of the file being truncated; a directory has none'),
     'host_locks_finish': (1, 'the generation and active lanes of the file being truncated; a directory has none'),
     'host_pins_finish': (1, 'the generation under which a shrink looks up publication pins; a directory has none'),
-    'host_pub_pack_inner': (2, 'publication of a file that has a lane; directories are not published'),
+    'host_pub_pack_inner': (1, 'publication of a file that has a lane; directories are not published'),
     'host_report_repack_epoch': (1, 'the same publication, asked again after a STALE (K121): a file'),
     'host_pub_unit_stage': (1, 'publication of a file; directories are not published'),
     'host_pub_wave_joins': (1, 'the inode of a file that may join a wave; a miss is a deleted file, which does not join'),

@@ -597,8 +597,9 @@ int efs_meta_apply_truncate_guarded(struct efs_kv *kv,
         if (rc == EFS_OK && fresh)
             return EFS_OK;
         /* A receipt replay (OK, not fresh): the caller is answered OK, so the transaction is
-         * decided COMMIT, as the handler resolves every OK answer. The entry wrote nothing, and
-         * the pins hold their lanes' own values: committing them changes no row. */
+         * decided COMMIT, as the handler resolves every OK answer. The entry wrote nothing. A stamped
+         * pin's COMMIT would still raise its lane, so this rests on the host sending no pins for a copy
+         * that has a receipt (by_receipt in host_truncate_lazy). */
         if (rc == EFS_OK)
             return efs_txn_decide_parts(kv, coord, &g->txid, &g->parts, EFS_TXN_COMMIT);
     }

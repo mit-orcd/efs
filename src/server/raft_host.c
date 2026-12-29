@@ -6479,7 +6479,9 @@ static int host_remote_cmd_impl(struct efs_raft_host *h, uint8_t group,
  * (txn_batch_frame_check). Every other command keeps one copy and the full transport wait. */
 /* K205: one PREPARE that may be sent again, because neither a second nor a late first copy can change a row: a
  * publication image (chunk stage or inode pin), the truncate request guard (its key is never written), an
- * exact-value write of a lane row that writes what it expects (a truncate mark), or a "once" image or receipt
+ * exact-value write of a lane row that writes what it expects (a truncate mark) or K121's stamp of an existing row
+ * (efs_meta_pin_stamped: after COMMIT the fence is above the expected bytes and never falls; after ABORT a late copy
+ * parks an intent that only resolves ABORT), or a "once" image or receipt
  * (utimens, an append reservation), which apply refuses after the verdict or cannot match again (include/efs/txn.h).
  * Every other exact value (an append's retirement, completion or cleanup) and every other kind keeps the wait. */
 static int host_prepare_resendable(const uint8_t *cmd, uint32_t clen)
@@ -6508,7 +6510,7 @@ static int host_prepare_resendable(const uint8_t *cmd, uint32_t clen)
     if (en == EFS_TXN_ABSENT)
         return v[0] == EFS_TXN_DEL && !vn && n == 9;
     return v[0] == EFS_TXN_PUT && en == vn && en <= EFS_TXN_VALUE_MAX && n == 9 + 2 * en &&
-           !memcmp(v + 9, v + 9 + en, en);
+           (!memcmp(v + 9, v + 9 + en, en) || efs_meta_pin_stamped(v + 9, v + 9 + en, en));
 }
 
 /* The transaction id of a PREPARE command, or of the first member of a PREPARE batch; NULL for any other command. */
@@ -31584,7 +31586,8 @@ static int host_pub_pack_inner(struct efs_raft_host *h, const struct efs_chunk_r
     if (lg_out)
         *lg_out = lg;
     /* K121: a shrink stamps the other group's lanes when it commits, so a lane above this row means the row is older
-     * than the shrink (K628): never pack on it. Under the REPORT's log hold no read index: the rerun has one. */
+     * than the shrink (K628): never pack on it. No read index here (the REPORT holds its log):
+     * STALE, and host_report_repack_epoch takes the read index before the repack. */
     if (lg != ig && (rec->publish_flags & EFS_CHUNK_REC_F_CAPTURED_EPOCH)) {
         uint64_t lane_epoch = 0;
 
@@ -31592,17 +31595,8 @@ static int host_pub_pack_inner(struct efs_raft_host *h, const struct efs_chunk_r
         if (rc != EFS_OK && rc != EFS_ERR_NOT_FOUND)
             return rc;
         if (rc == EFS_OK && lane_epoch > row.content_epoch) {
-            if (skip_ri) {
-                host_pub_stale_note("row-behind-lane", rec, lane_epoch, row.content_epoch);
-                return EFS_ERR_STALE;
-            }
-            rc = host_read_index(h, ig, hint);
-            if (rc == EFS_OK)
-                rc = efs_meta_apply_get_inode(h->kv, rec->ino, &row);
-            if (rc != EFS_OK)
-                return rc;
-            if (cached)
-                *cached = row;
+            host_pub_stale_note("row-behind-lane", rec, lane_epoch, row.content_epoch);
+            return EFS_ERR_STALE;
         }
     }
     /* A fold names the authority epoch of the bytes it actually fetched: it is judged by that epoch, and relabelled
@@ -34612,8 +34606,9 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
     uint32_t recovered = UINT32_MAX; /* the shard last handed to the early recovery */
 
     host_report_once(recs, count, irecs, ino_count, flags, session, pubid, out);
-    /* K121: again only when the row's epoch rose since the last try; committed records are skipped, a cut or
-     * overtaken one stays STALE and goes to the client. */
+    /* K121: the first repack needs only a STALE and a non-zero row epoch (tried starts at 0); each further one a
+     * higher epoch than the last. Committed records are skipped, a cut or overtaken one stays STALE and goes to the
+     * client. */
     for (uint64_t tried = 0, epoch; h && recs && count && out->status == EFS_INODE_RPC_STALE && now_us_() < end &&
          (epoch = host_report_repack_epoch(h, recs, count)) > tried; tried = epoch) {
         efs_telemetry_log(0, "raft-host: report-repack ino=%llu nrec=%u epoch=%llu\n",

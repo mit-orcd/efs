@@ -457,7 +457,7 @@ int main(void)
          "conditional packing with the span in place");
     efs_kv_mem_free(host.kv);
 
-    /* 3: a pack from a cached row, refused by the stamp, packs again from a fresh row */
+    /* 3: a pack from a cached row older than the stamp is refused STALE; packed again without that row it applies */
     base = setup();
     r = rec(93, 2, base, 0);
     admit(93, &r);
@@ -466,9 +466,9 @@ int main(void)
     shrink(4 * CSZ);
     stamp();
     int first = report_row(93, &r, &cached);
-    int second = first == EFS_OK ? EFS_OK : report_row(93, &r, &cached);
+    int second = first == EFS_OK ? EFS_OK : report_row(93, &r, NULL); /* the server's repack reads the row anew */
     printf("  cached row: first rc=%d second rc=%d\n", first, second);
-    WANT(second == EFS_OK && chunk().generation == r.chunk_generation, "repack after the stamp's STALE");
+    WANT(first == EFS_ERR_STALE && second == EFS_OK && chunk().generation == r.chunk_generation, "repack after the stamp's STALE");
     efs_kv_mem_free(host.kv);
 
     /* guards: today's STALE must stay */
