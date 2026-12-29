@@ -444,7 +444,7 @@ Historical October 22 legend (retained):
 | K318 | speed, not measured: every metadata change updates one counter of waiting changes twice | Alpha 1.1 hot-path shared state (speed; no wrong result); back from 1.3 by the user, Dec 18 (D162) | OPEN | no | [K318](k/K318.md) |
 | K319 | speed, not measured: fsync() calls running at the same time write shared statistics next to a progress value that all metadata threads read | Alpha 1.1 hot-path shared state (speed; no wrong result); back from 1.3 by the user, Dec 18 (D162) | OPEN | no | [K319](k/K319.md) |
 | K320 | speed, not measured: every attribute request a server answers writes a shared counter of cache hits or misses | Alpha 1.1 hot-path shared state (speed; no wrong result); back from 1.3 by the user, Dec 18 (D162) | OPEN | no | [K320](k/K320.md) |
-| K321 | speed, not measured: all RDMA connections of a process count their receive memory in one shared counter | Alpha 1.1 hot-path shared state (speed; no wrong result); back from 1.3 by the user, Dec 18 (D162) | DECIDED | no | [K321](k/K321.md) |
+| K321 | speed, not measured: all RDMA connections of a process count their receive memory in one shared counter | Alpha 1.1 hot-path shared state (speed; no wrong result); back from 1.3 by the user, Dec 18 (D162) | CLOSED | no | [K321](k/K321.md) |
 | K322 | speed, not measured: most read() calls update one shared counter of running requests twice | Alpha 1.1 hot-path shared state (speed; no wrong result); back from 1.3 by the user, Dec 18 (D162) | OPEN | no | [K322](k/K322.md) |
 | K323 | speed, not measured: threads that send out data take their sequence numbers from counters shared by all of them | Alpha 1.1 hot-path shared state (speed; no wrong result); back from 1.3 by the user, Dec 18 (D162) | OPEN | no | [K323](k/K323.md) |
 | K324 | speed, not measured: read and write jobs choose their worker thread through shared position counters | Alpha 1.1 hot-path shared state (speed; no wrong result); back from 1.3 by the user, Dec 18 (D162) | OPEN | no | [K324](k/K324.md) |
@@ -796,7 +796,7 @@ Historical October 22 legend (retained):
 | K670 | efs-bench over RDMA sets up no connection, and its last line still says BENCH_OK | benchmark tool; no mount is affected | OPEN | no | [K670](k/K670.md) |
 | K671 | eight readers are slower on eight files of one directory than on one shared file: 0.764 against 1.404 GiB/s (RDMA, 64 KiB reads) | client read path, many files | OPEN | no | [K671](k/K671.md) |
 
-Current counts: 79 FIXED / 273 VERIFIED / 19 VERIFY / 22 CLOSED / 10 DECIDED / 268 OPEN (671 rows).
+Current counts: 79 FIXED / 273 VERIFIED / 19 VERIFY / 23 CLOSED / 9 DECIDED / 268 OPEN (671 rows).
 <!-- K-REGISTER:END -->
 
 
