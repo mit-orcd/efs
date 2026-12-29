@@ -194,7 +194,7 @@ def kinds(d, log, pid, offset='0'):
 
 def k310(d, probe):
     """Cached pread() throughput at 1, 8 and 32 reading threads, one file each. The files are made by an earlier mount
-    (`own`): a mount that just wrote them serves them from its write side and never reaches the read cache."""
+    (`own`), so this mount reads them and did not write them."""
     w = f'{d}/a'
     for threads in (1, 8, 32):
         lines = [subprocess.run([probe, 'read', w, str(threads), '2'], capture_output=True, text=True, timeout=90,
