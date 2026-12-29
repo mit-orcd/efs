@@ -11,8 +11,10 @@ With the argument "row" the damage is a stored row that does not decode, which i
 (member 3 does not serve it), B stays served and the deleter removes the file. "leads" is the K545 step-down arm.
 "rebuild" is "leads" followed by K548: the member is brought back with `efsd --rebuild-kv`.
 No mount. NOTRUN states exit 2.
+Before member 3 is stopped its compaction must be idle and L0 below the trigger, so that the restart begins no merge over
+the damaged block; a compaction that reads it first anyway is a named NOTRUN. K102_FORCE_COMPACT=1 makes that happen.
 """
-import datetime, hashlib, re, resource, signal, struct, subprocess, sys, time
+import datetime, hashlib, os, re, resource, signal, struct, subprocess, sys, time
 import k102_cluster as h
 from k102_cluster import ask, GCSEG
 
@@ -23,6 +25,8 @@ BOUND_S = 10.0
 # The halt's own step-down is an election line: without this it is dropped when another came 48 ms earlier.
 env = {'EFS_FAULT_MEMTABLE_BYTES': str(1 << 20), 'EFS_FAULT_RAFT_ELECT_LOG': '1'}   # segments after a few thousand files
 MAX_FILES = 20000
+L0_TRIGGER = 4                # KV_LSM_L0_DEFAULT: at this many L0 files the compactor merges
+FORCE = os.environ.get('K102_FORCE_COMPACT') == '1'
 
 
 BACK = 'efsd --rebuild-kv STORAGE'
@@ -129,6 +133,34 @@ def key_places(key):
             pos += 16 + klen
 
 
+def l0_seen():
+    """L0 files in member 3's last kv-obs line (printed at most every 5 s, when it changed), or None."""
+    obs = said(r' kv-obs: ')
+    return int(re.search(r' l0=(\d+)', obs[-1]).group(1)) if obs else None
+
+
+def compaction_first():
+    """NOTRUN when a merge read the damaged block before the step under test did."""
+    x = said(r'compaction failed \(rc')
+    if x:
+        notrun(f'compaction read the damaged block before the test did: {x[0][:250]}')
+
+
+def wait_compaction_idle():
+    """No merge running and L0 below the trigger for longer than the report period, or NOTRUN."""
+    end, since = time.monotonic() + 120 * h.k.SLOW, None
+    while True:
+        idle = len(said('kv-compact: start')) == len(said('kv-compact: end')) and \
+            (l0_seen() if l0_seen() is not None else L0_TRIGGER) < L0_TRIGGER
+        since = (since or time.monotonic()) if idle else None
+        if since and time.monotonic() - since >= 6:
+            print(f'member 3 before its stop: compaction idle, l0={l0_seen()}')
+            return
+        if time.monotonic() > end:
+            notrun(f'compaction of member 3 not idle below {L0_TRIGGER} L0 files: {said(" kv-obs: ")[-1:]}')
+        time.sleep(0.5)
+
+
 def stamp(line):
     return datetime.datetime.fromisoformat(line.split()[0].replace('Z', '+00:00')).timestamp()
 
@@ -224,6 +256,12 @@ try:
     assert t.group(f) == a and key[0] >= 2, key.hex()
     print(f'file ino={f} key={key.hex()}')
     h.k.place_leaders(t.c, 1, groups=(a,))
+    if FORCE:     # member 3 keeps its L0 files: its compactor is parked until the restart after the damage
+        t.c.stop(3)
+        stall = t.c.dir / 'compact.stall'      # the compactor stays parked while this file exists
+        stall.touch()
+        t.restart(3, extra_env=dict(env, EFS_FAULT_COMPACT_STALL='1', EFS_FAULT_COMPACT_FILE=str(stall)))
+        t.c.wait_voters([1, 2, 3], lambda i, v: v == {0: (1, 7), 2: (1, 7)})
     if not ROW:
         n = 0
         while not list(key_places(key)):
@@ -235,6 +273,17 @@ try:
         print(f'{n} files made before the row was in a segment')
     while t.applied(3)[a][1] < t.applied(1)[a][0]:
         time.sleep(0.2)
+    if FORCE:
+        end = time.monotonic() + 120 * h.k.SLOW
+        while (l0_seen() or 0) < L0_TRIGGER:
+            if time.monotonic() > end or n >= MAX_FILES:
+                notrun(f'forced: member 3 did not reach {L0_TRIGGER} L0 files with its compactor parked: l0={l0_seen()}')
+            for _ in range(200):
+                t.make(1, d, f'q{n}')
+                n += 1
+        print(f'forced: member 3 has l0={l0_seen()} with its compactor parked')
+    elif not ROW:
+        wait_compaction_idle()
     t.c.stop(3)
     if ROW:
         t.damage('garble', 3, f)
@@ -247,13 +296,22 @@ try:
         print(f'overwrote the row\'s data block in {len(places)} segment(s): {[(x.name, o, n) for x, o, n in places]}')
     t.restart(3, extra_env=env)
     t.c.wait_voters([1, 2, 3], lambda i, v: v == {0: (1, 7), 2: (1, 7)})
-    h.k.place_leaders(t.c, 3, groups=(b,))
-    h.k.place_leaders(t.c, 1, groups=(a,))
+    if FORCE:
+        t.c.wait_log(3, r'compaction failed \(rc', timeout=60)
+    compaction_first()
+    try:
+        h.k.place_leaders(t.c, 3, groups=(b,))
+        h.k.place_leaders(t.c, 1, groups=(a,))
+    except AssertionError:
+        compaction_first()
+        raise
     end = time.monotonic() + 30 * h.k.SLOW
     while t.call(3, 'create', dirb, f'w{time.monotonic_ns()}', 0o100644)[0] != 0:
+        compaction_first()
         if time.monotonic() > end:
             notrun('member 3 did not serve group B before the block was read')
         time.sleep(0.2)
+    compaction_first()
     if t.c.leader_placement(1)[b] != t.c.node_id(3):
         notrun('member 3 does not lead group B before the block is read')
     end = time.monotonic() + 30 * h.k.SLOW
@@ -267,6 +325,7 @@ try:
     try:
         t.c.wait_log(3, want if ROW else r'INCOMPATIBLE entry index=\d+ .*unreadable block', timeout=30)
     except AssertionError:
+        compaction_first()
         notrun('group A did not halt on member 3')
     for line in t.c.last_run(3).splitlines():
         if 'INCOMPATIBLE' in line or 'does not validate' in line:
