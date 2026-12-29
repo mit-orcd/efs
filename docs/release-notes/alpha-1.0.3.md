@@ -26,20 +26,20 @@ of another build, so all servers change together; there is no rolling upgrade. A
 
 ## Reading
 
-In a comparison with 1.0.2, reads of files that one mount has to itself were 1.4 to 7 times as fast. Measured: buffered
-`pread()`, each file read many times over; 3 servers and one mount on separate hosts, 2+1 copies, TCP (25 Gb/s) and RDMA.
+In a comparison with 1.0.2, repeated reads of files that one mount has to itself were 1.4 to 7 times as fast. Measured:
+buffered `pread()`, each file read many times over; 3 servers and one mount on separate hosts, 2+1 copies, TCP (25 Gb/s) and RDMA.
 The figures are rates (medians of six runs each); the factor is the median of the six paired runs, not the quotient of the
 two medians. Other hardware and other reading patterns will differ.
 
 | Reading | TCP, 1.0.2 to 1.0.3 | factor | RDMA, 1.0.2 to 1.0.3 | factor |
 |---|---|---|---|---|
-| 4 KiB, own file, 1 thread (calls/s) | 11,579 to 85,098 | 7.2 | 11,338 to 82,089 | 7.1 |
-| 4 KiB, own file each, 8 threads (calls/s) | 54,230 to 334,623 | 6.2 | 63,250 to 323,972 | 5.1 |
-| 4 KiB, own file each, 32 threads (calls/s) | 118,846 to 278,688 | 2.4 | 133,431 to 268,559 | 2.0 |
+| the same 4 KiB file again and again, 1 thread (calls/s) | 11,579 to 85,098 | 7.2 | 11,338 to 82,089 | 7.1 |
+| own 4 KiB file each, again and again, 8 threads (calls/s) | 54,230 to 334,623 | 6.2 | 63,250 to 323,972 | 5.1 |
+| own 4 KiB file each, again and again, 32 threads (calls/s) | 118,846 to 278,688 | 2.4 | 133,431 to 268,559 | 2.0 |
 | 64 KiB, 8 readers, 8 files of 64 MiB in one directory (MiB/s) | 915 to 2,210 | 2.4 | 1,042 to 6,629 | 6.4 |
 | 64 KiB, 8 readers, 8 files in 8 directories (MiB/s) | 1,575 to 2,247 | 1.4 | 2,229 to 6,920 | 3.1 |
-| 64 KiB, 8 readers, one shared file (MiB/s) | 2,106 to 12,984 | 6.2 | 2,660 to 13,157 | 4.9 |
-| 4 KiB at random, 8 readers, 1,000 open files (calls/s) | 21,345 to 41,332 | 1.9 | 24,643 to 46,453 | 1.9 |
+| 64 KiB, one file of 64 MiB read by all 8 readers (MiB/s) | 2,106 to 12,984 | 6.2 | 2,660 to 13,157 | 4.9 |
+| one of 1,000 open 4 KiB files picked at random, 8 readers (calls/s) | 21,345 to 41,332 | 1.9 | 24,643 to 46,453 | 1.9 |
 
 - **A file that another mount also has open is not read faster** (1 and 8 threads, TCP: factors 1.01 and 1.00).
 - A sequential read of a 1 GiB file came out higher too (factors 1.68 TCP, 1.40 RDMA). It was measured only to see that it
@@ -48,13 +48,13 @@ two medians. Other hardware and other reading patterns will differ.
 ### Slower in this comparison
 
 `rename()` by 16 processes over TCP went from 269 to 259 calls per second: median factor 0.958, the six paired runs 0.861
-to 1.100. The bar fixed beforehand was 0.97. `rename()` by one process was not slower. The 16-process case was not run over
+to 1.100. The bar fixed beforehand was 0.97. `rename()` by one process was not slower. The name calls were not run over
 RDMA.
 
-**PLACE: the result of the further placement, 1.0.2 against itself beside it.**
+**GAP: the result of the further placement, 1.0.2 against itself beside it.**
 
-The other calls that change names (`creat()`, `stat()`, `unlink()`, `truncate()`, over TCP), small files and
-`pwrite()`+`fsync()` were not slower by the same bar. Details: [comparison page](../status/2026-12/speed-103-vs-102-20261229.md).
+`creat()`, `stat()`, `unlink()` and `truncate()` (over TCP), small files, `pwrite()`+`fsync()` and a sequential
+write were not slower by the same bar. Details: [comparison page](../status/2026-12/speed-103-vs-102-20261229.md).
 
 
 - A file that only this mount has to itself asks the servers for its attributes at most about once per second while it
@@ -72,8 +72,7 @@ file it had to itself with older bytes. The check of the mount's right is at mos
 answered; the reply itself may come a little later. After that `read()` returns `EIO`. The longest time seen was 0.75 s
 from the return of another mount's `write()`, over four runs over TCP and one over RDMA on one host, on `77081af75f`,
 before the age limit below was added ([run page](../status/2026-12/k668-kept-view-20261229.md)). The same 1 s (`EFS_READ_KEPT_ATTR_MS`) limits how old the attributes a
-`read()` answers from may be. A program that reads an open file on such a mount learns of the shut-out from its next call that asks the servers, within
-1 s. A page of an `mmap()` mapping that is read from the servers in that
+`read()` answers from may be. A page of an `mmap()` mapping that is read from the servers in that
 time is such a `read()` (by reading the code, not run).
 
 `stat()` and `fstat()` on such a mount can answer from what it holds for up to 30 s, as in 1.0.2. No other mount sees wrong
@@ -102,13 +101,16 @@ comparable with L63's.
 
 ## What was tested
 
-The release run, on `fa53680e6c` (page `gate103-run-20261229.md`). The TCP part (part 4): 28 of 28 gates passed.
-**PLACE: the RDMA part (part 5) and the link to the page.**
+The release run, on `fa53680e6c` (page `gate103-run-20261229.md`).
 
-- `make test-all` on one host, and the RDMA lines.
-- Q3T and Q3R with the POSIX suites.
-- K109; k14 over TCP and RDMA; c5.
-- The read rows K473 and K485/K482.
+- `make test-all` on one host: 1,370 tests, 2 red. One is K388's known red (`test_k211_turn_content.py`). The other,
+  `test_k398_reformat.py`, was changed (tests only, the release head `b1e8ac72db`) and passed there in one run, with
+  `test_k398_reader_pass.py`. 16 tests did not run, 20 ran over their time budget, 2 met a limit of the host.
+- The RDMA lines and the other lines of that part (1c): 21 of 21.
+- Over TCP, the POSIX suites among its 28 gates (Q3T): 28 of 28.
+- **GAP: the same over RDMA (Q3R), and the link to the run page.**
+- K109 (four forms), k14 over TCP and RDMA, c5: passed.
+- The read rows K473 and K485/K482 and five two-mount items (K284, K236, Hb, Hi, K403-latch): passed, over TCP.
 
 The comparison with 1.0.2: 24 of 24 runs counted; results under [Reading](#reading).
 
