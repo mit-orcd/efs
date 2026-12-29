@@ -731,7 +731,7 @@ Historical October 22 legend (retained):
 | K605 | near its cache limit, the mount's background sender starts every search for data to send at the same place and takes 64 locks one after another | client, work done for nothing; nothing measured for this row | OPEN | unstated | [K605](k/K605.md) |
 | K606 | (from a code review, not checked) a write() of an aligned 1 MiB copies the data twice before sending, three times over cached data | client, work done for nothing; nothing measured for this row | OPEN | unstated | [K606](k/K606.md) |
 | K607 | (from a code review, not checked) read() of a 256 KiB file with holes asks the metadata servers three times for the same two answers | client, work done for nothing; nothing measured for this row | OPEN | unstated | [K607](k/K607.md) |
-| K608 | rename() in one directory makes several requests one after another and asks the server for the parent directory twice | client, work done for nothing; nothing measured for this row | OPEN | unstated | [K608](k/K608.md) |
+| K608 | rename() in one directory makes several requests one after another and asks the server for the parent directory twice | client, work done for nothing; requests counted on 1.0.1 and 1.0.2, no time saved measured | OPEN | unstated | [K608](k/K608.md) |
 | K609 | create() waits for seconds while the metadata store's first level is at its cap and one merge runs | metadata database, waiting for room; measured on the store alone, at 134 million files and more | OPEN | unstated | [K609](k/K609.md) |
 | K610 | above the find and statistics catalogue's limit (16 GiB a generation by default) its queries answer from an older snapshot | metadata database, the .efs query catalogue; limit read in source, coverage figure by the review | OPEN | unstated | [K610](k/K610.md) |
 | K611 | after a start a metadata server reads its whole store again in the background; until then lookups cannot skip files of the store that do not hold their key | metadata database, start-up cost growing with the store; read in source | OPEN | unstated | [K611](k/K611.md) |
@@ -796,7 +796,7 @@ Historical October 22 legend (retained):
 | K670 | efs-bench over RDMA sets up no connection, and its last line still says BENCH_OK | benchmark tool; no mount is affected | OPEN | no | [K670](k/K670.md) |
 | K671 | eight readers are slower on eight files of one directory than on one shared file: 0.764 against 1.404 GiB/s (RDMA, 64 KiB reads) | client read path, many files | OPEN | no | [K671](k/K671.md) |
 | K672 | open() or stat() of a name that is already waiting when the mount learns it is shut out returns EIO only after its full 30 s | client, time to an error on a fenced mount | OPEN | no | [K672](k/K672.md) |
-| K673 | in a directory past 65,536 entries a server wrote about 360 to 400 KB of its storage catalogue per file created or deleted, averaged over one traced run (all writes per create were 2.9 KB below that size) | metadata database, the .efs query catalogue; drive bytes | OPEN | no | [K673](k/K673.md) |
+| K673 | in a directory past 65,536 entries a server wrote about 360 to 400 KB of its find and statistics catalogue per file created or deleted, averaged over 2,000 calls (all writes per create were 2.9 KB below that size) | metadata database, the .efs query catalogue; drive bytes | OPEN | no | [K673](k/K673.md) |
 
 Current counts: 79 FIXED / 273 VERIFIED / 19 VERIFY / 23 CLOSED / 9 DECIDED / 270 OPEN (673 rows).
 <!-- K-REGISTER:END -->
