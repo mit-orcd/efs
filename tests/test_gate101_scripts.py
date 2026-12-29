@@ -212,6 +212,8 @@ code = K122[K122.index('# k122_run TREE LOG'):K122.index('TR=rdma\ncase')]
 STUB = """import os, sys
 from pathlib import Path
 case = os.environ['CASE']
+if not Path('efs-fuse').exists():   # as the real driver, in a tree nobody built
+    print('NOTRUN: needs FUSE'); sys.exit(0)
 kept = Path(os.environ['TMPDIR'], 'kept%d' % os.getpid()); kept.mkdir()
 tr = os.environ['EFS_TRANSPORT']
 line = 'efsd: transport tcp (EFS_TRANSPORT=tcp)' if tr == 'tcp' else 'efsd: transport rdma: rdma on mlx5_0 (x)'
@@ -239,6 +241,7 @@ for tr, case, want, built in (('rdma', 'good', 0, False), ('rdma', 'over', 3, Tr
         sh = ('timeout() { shift 3; "$@"; }\n'
               'sed() { if [ "$1" = -i ]; then /usr/bin/sed -i "" "$2" "$3"; else /usr/bin/sed "$@"; fi; }\n'
               'python3() { if [ "$1" = -c ]; then echo SPACE stub; else %s "$@"; fi; }\n' % sys.executable +
+              'make() { : > efs-fuse; }\ngate_build_check() { :; }\ngate_hooks() { :; }\n'
               'old101() { echo BUILT-101; mkdir -p $D/old/tests; cp $T/tests/k33_daemons.py $D/old/tests/; }\n' +
               code.replace('@TR@', tr).replace('@BASE@', 'b').replace('@BINS@', 'x') +
               'GATE_RELEASE=%s\n' % ('' if case == 'overtrial' else 'a' * 40) +

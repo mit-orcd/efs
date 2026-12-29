@@ -61,6 +61,8 @@ body() {
     python3 -c 'import shutil,sys; u = shutil.disk_usage(sys.argv[1]); need = 4e9 + u.total / 5 + 100e9
 print("SPACE free %.0f GB of %.0f GB, needs %.0f GB" % (u.free / 1e9, u.total / 1e9, need / 1e9)); sys.exit(u.free < need)' $STORE \
         || { echo "not enough free space under $STORE for the kept run directories" > $D/notrun.txt; return 3; }
+    (cd $T && make -j16 @BINS@ > $D/build.log 2>&1) || return 1
+    gate_build_check $T $C plain && gate_hooks plain $T/efsd $T/efs-fuse || return 1
     # the runs serve on the card's address; the tested tree stays as its commit, so the head runs from a copy
     cp -a $T $D/head && mkdir -p $D/logs || return 1
     if [ @TR@ = rdma ]; then
