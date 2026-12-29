@@ -321,7 +321,11 @@ int server_put_session_begin(struct efsd_server *s,const uint8_t uuid[16],uint32
                              struct efs_put_storage_guard *guard)
 {return storage_fence_begin(s,uuid,epoch,guard);}
 int server_put_session_fence(struct efsd_server *s,const uint8_t uuid[16],uint32_t floor)
-{return storage_fence_seal(s,uuid,floor);}
+{
+    if (s && s->member_mode == EFS_MEMBER_MODE_METADATA)
+        return uuid && floor ? EFS_OK : EFS_ERR_INVAL;
+    return storage_fence_seal(s, uuid, floor);
+}
 int server_put_session_floor(struct efsd_server *s,const uint8_t uuid[16],uint32_t *floor)
 {
     char path[EFS_MAX_PATH+80];pthread_mutex_t *mu;

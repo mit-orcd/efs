@@ -11,6 +11,7 @@ int main(int argc,char **argv)
     unsigned seconds=argc>1?(unsigned)strtoul(argv[1],NULL,10):0;
     struct efs_raft_host *h=calloc(1,sizeof(*h));assert(h);
     h->kv=efs_kv_mem_create();assert(h->kv);
+    h->s=calloc(1,sizeof(*h->s));assert(h->s); /* zeroed: a normal member */
     uint64_t rounds=0;
     /* Every registered command must reject a one-byte command without
      * reading a missing body or touching KV. No live host state is needed. */
@@ -56,7 +57,7 @@ int main(int argc,char **argv)
         rounds++;
         clock_gettime(CLOCK_MONOTONIC,&now);
     } while(seconds && (now.tv_sec-begin.tv_sec)+(now.tv_nsec-begin.tv_nsec)/1e9<seconds);
-    efs_kv_mem_free(h->kv);free(h);
+    efs_kv_mem_free(h->kv);free(h->s);free(h);
     printf("PASS apply dispatch registered short commands, unknown tags and K32/K35/K36/K37/D31 mutations: %llu cases\n",(unsigned long long)rounds);
     return 0;
 }

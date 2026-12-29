@@ -6,6 +6,7 @@
 #include "../common/query_stage_trace.h"
 #include "efs/query_policy.h"
 #include "server_internal.h"
+#include "metadata_only.h"
 #include "group_view.h"
 #include "read_proof.h"
 #include "append_queue.h"
@@ -310,6 +311,10 @@ struct host_group {
     int import_dirty;
     uint64_t import_marked_gen; /* import_gen whose first batch found the mark synced */
     int import_settle;       /* snap_mu: a finished import awaits its install check */
+    int mode_refused;        /* pump, h->mu: D173, this replica takes no more raft messages (host_mode_refuse) */
+    uint8_t mode_tag, mode_sub, mode_kind; /* h->mu: what it refused, for raft-status */
+    uint8_t refused_kind;    /* snap_mu: the row kind that made the import pass refuse an image */
+    uint64_t refused_term;   /* snap_mu: that image's term */
     uint64_t import_settle_incl;
     int import_failed;
     int import_fail_rc;
@@ -471,6 +476,7 @@ struct efs_raft_host {
     uint64_t wait_grants; /* queued blocking requests completed with a grant (test counter) */
     pthread_t tid;
     int running;
+    int shutdown_persist_failed; /* read after the pump joins */
     int stopping; /* set first by server_raft_host_stop: new requests are refused from here, while running stays set for the joins that still need the pump */
     int started;
     pthread_rwlock_t query_lock;
@@ -4954,7 +4960,7 @@ static int snap_import_poll(struct efs_raft_host *h, struct host_group *g,
          * state the apply refused, so the halt heals with it. The import
          * itself decodes every row it writes: an image this build cannot
          * serve fails the import instead, and the halt stands. */
-        if (__atomic_load_n(&g->incompatible, __ATOMIC_ACQUIRE) &&
+        if (__atomic_load_n(&g->incompatible, __ATOMIC_ACQUIRE) && !g->mode_refused &&
             g->import_incl >= g->incompat_index) {
             __atomic_store_n(&g->damaged_row, 0, __ATOMIC_RELEASE);
             __atomic_store_n(&g->incompatible, 0, __ATOMIC_RELEASE);
@@ -4981,6 +4987,9 @@ static int snap_import_poll(struct efs_raft_host *h, struct host_group *g,
  * that failed after batches: import_failed, store dirty) is reported once and
  * the leader asked for an image. FAIL goes to IDLE and applies resume; a dirty
  * store keeps them off. Returns 1 if it handled a failure. */
+static void host_mode_refuse(struct efs_raft_host *h, struct host_group *g, int from, uint64_t index, uint64_t term,
+                             uint8_t tag, uint8_t sub, uint8_t kind, int undecodable);
+
 static int snap_import_failed(struct efs_raft_host *h, struct host_group *g)
 {
     uint64_t incl;
@@ -5002,7 +5011,13 @@ static int snap_import_failed(struct efs_raft_host *h, struct host_group *g)
     }
     g->import_failed = 0;
     dirty = __atomic_load_n(&g->import_dirty, __ATOMIC_ACQUIRE);
+    uint8_t kind = g->refused_kind;
+    uint64_t term = g->refused_term;
     pthread_mutex_unlock(&h->snap_mu);
+    if (rc == EFS_ERR_METADATA_ONLY) { /* refused whole, before any write: no new image is asked for */
+        host_mode_refuse(h, g, efs_raft_leader(g->r), incl, term, 0, 0, kind, 0);
+        return 1;
+    }
     efs_telemetry_log(0, "raft-snap: import failed group=%u incl=%llu rc=%d: "
             "%s\n", g->group, (unsigned long long)incl, rc, dirty ?
             "store changed, waiting for an image" : "cleared");
@@ -5313,6 +5328,8 @@ static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t
      * (host_tag_refused). A tag outside it never reaches a handler; the
      * fall-through at the end still halts on anything a handler cannot
      * decode. */
+    if (h->s->member_mode == EFS_MEMBER_MODE_METADATA && metadata_only_command_refused(cmd, clen))
+        return EFS_ERR_UNSUPPORTED; /* persisted contradiction: halt apply */
     if (!cmd || !clen)
         return EFS_ERR_UNSUPPORTED;
     if (!efs_md_cmd_applicable(cmd[0]) || efs_md_cmd_retired(cmd,clen))
@@ -5539,6 +5556,60 @@ static void host_publish_group(struct efs_raft_host *h, uint8_t group)
     for (i = 0; i < HOST_NGROUPS; i++)
         if (h->g[i].group == group && h->g[i].hosted)
             host_publish_view(&h->gv, i, h->g[i].r);
+}
+
+/* D173: a metadata-only member met a row or command its mode never writes, in a log entry or an image. The same end
+ * for both: one line, the group is not served, and this replica takes no more raft messages, so nothing is stepped,
+ * applied or asked for again. The leader sees a peer that stopped answering. */
+static void host_mode_refuse(struct efs_raft_host *h, struct host_group *g, int from, uint64_t index, uint64_t term,
+                             uint8_t tag, uint8_t sub, uint8_t kind, int undecodable)
+{
+    g->mode_refused = 1;
+    g->mode_tag = tag;
+    g->mode_sub = sub;
+    g->mode_kind = kind;
+    g->incompat_index = index;
+    g->incompat_term = term;
+    __atomic_store_n(&g->incompatible, 1, __ATOMIC_RELEASE);
+    efs_telemetry_log(0, "raft-host: REFUSED group=%u from peer=%d index=%llu term=%llu tag=%u sub=%u kind=%u: %s; "
+            "replica halted, group not served\n", g->group, from, (unsigned long long)index, (unsigned long long)term,
+            (unsigned)tag, (unsigned)sub, (unsigned)kind, undecodable ? "the command could not be decoded" :
+            "a metadata-only member never holds it");
+    if (g->r) {
+        efs_raft_allow_campaign(g->r, 0);
+        efs_raft_step_down(g->r);
+    }
+    host_publish_group(h, g->group);
+}
+
+/* Pump, h->mu held: 1 if a delivered message must not reach the core. */
+static int host_mode_inbox(struct efs_raft_host *h, const struct efs_raft_msg *msg)
+{
+    struct host_group *g = group_slot(h, msg->group);
+
+    if (!g)
+        return 0;
+    if (g->mode_refused)
+        return 1;
+    if (msg->type != EFS_RAFT_MSG_AE_REQ)
+        return 0;
+    for (uint32_t j = 0; j < msg->nentries; j++) {
+        const uint8_t *cmd = msg->entries[j].cmd;
+        uint32_t clen = msg->entries[j].clen;
+        struct efs_txn_prepare_cmd prep;
+        uint8_t kind = 0;
+
+        int refused = metadata_only_command_refused(cmd, clen);
+        if (!refused)
+            continue;
+        if (cmd[0] == EFS_MD_CMD_PREPARE && efs_txn_prepare_decode(cmd, clen, &prep) == EFS_OK && prep.klen >= 3)
+            kind = prep.key[2];
+        host_mode_refuse(h, g, msg->from, msg->prev_index + 1 + j, msg->entries[j].term, cmd[0],
+                         clen > 1 ? cmd[1] : 0, kind,
+                         refused == METADATA_ONLY_UNDECODABLE);
+        return 1;
+    }
+    return 0;
 }
 
 /* h->mu held. THE publisher for a change that readers must see now: publish
@@ -7123,6 +7194,8 @@ static int host_propose_impl(struct efs_raft_host *h, uint8_t group,
 
     if (term)
         *term = 0;
+    if (h->s->member_mode == EFS_MEMBER_MODE_METADATA && metadata_only_command_refused(cmd, clen))
+        return EFS_ERR_METADATA_ONLY;
     /* W140: never append a tag the apply cannot handle. */
     if (host_tag_refused(group, cmd, clen))
         return EFS_ERR_PROTO;
@@ -9435,6 +9508,8 @@ static void drain_inbox(struct efs_raft_host *h)
                 rc = efs_wire_raft_decode(local[i].buf, local[i].len,
                                            &msg, cmd, cmd_cap);
             free(local[i].buf);
+            if (rc == EFS_OK && h->s->member_mode == EFS_MEMBER_MODE_METADATA && host_mode_inbox(h, &msg))
+                rc = EFS_ERR_METADATA_ONLY;
             if (rc == EFS_OK) r = group_raft(h, msg.group);
         }
         if (count && (r != pending || count == EFS_RAFT_RECV_MAX ||
@@ -10774,17 +10849,23 @@ static void *host_pump(void *arg)
 
         h->kv_worker_p = NULL;
         h->ckpt_worker_p = NULL;
-        if(host_kv_stop(&kv_worker)!=EFS_OK)
+        if(host_kv_stop(&kv_worker)!=EFS_OK) {
+            h->shutdown_persist_failed = 1;
             efs_telemetry_log(0,"raft-host: KV worker persistence failed during drain\n");
-        if(host_checkpoint_stop(&checkpoint)!=EFS_OK)
+        }
+        if(host_checkpoint_stop(&checkpoint)!=EFS_OK) {
+            h->shutdown_persist_failed = 1;
             efs_telemetry_log(0,"raft-host: checkpoint worker persistence failed during drain\n");
+        }
         pthread_mutex_lock(&h->mu);
         for (i = 0; i < HOST_NGROUPS; i++)
             idx[i] = h->g[i].hosted && h->g[i].r
                          ? efs_raft_applied(h->g[i].r) : 0;
         pthread_mutex_unlock(&h->mu);
-        if (host_persist_durable_tail(h, idx, now_us_(), 1) != EFS_OK)
+        if (host_persist_durable_tail(h, idx, now_us_(), 1) != EFS_OK) {
+            h->shutdown_persist_failed = 1;
             efs_telemetry_log(0, "raft-host: shutdown durability failed; checkpoint retained\n");
+        }
     }
     __atomic_store_n(&h->pump_progress_us, 0, __ATOMIC_RELEASE); /* K367: a gone pump is not covered */
     return NULL;
@@ -12928,16 +13009,21 @@ static void host_gc_reap_pass(struct efs_raft_host *h, uint8_t group,
     }
     if (!n) return;
 
+    const int metadata_only = h->s->member_mode == EFS_MEMBER_MODE_METADATA;
+
     /* 1. Lane sweeps, in rounds: each round sweeps up to
      * EFS_META_SWEEP_BATCH_MAX chunks of every unfinished hosted lane, then
      * rereads which lane keys are gone. Unhosted lanes are requested once per
      * pass from their leader. host_reap_swept[i] means every lane is gone. */
     started = now_us_();
     for (int i = 0; i < n; i++) {
-        host_reap_left[i] = cp->lanes[i];
-        host_reap_swept[i] = 1;
+        host_reap_left[i] = metadata_only ? 0 : cp->lanes[i];
+        host_reap_swept[i] = !metadata_only || !cp->lanes[i];
+        if (!host_reap_swept[i])
+            efs_telemetry_log(0, "metadata-only: REAP refused ino=%llu lane_mask=%llx\n",
+                    (unsigned long long)cp->ino[i], (unsigned long long)cp->lanes[i]);
     }
-    for (int round = 0; round < REAP_SWEEP_ROUNDS; round++) {
+    for (int round = 0; !metadata_only && round < REAP_SWEEP_ROUNDS; round++) {
         int queued = 0;
         if (round && now_us_() - started >= GC_FRAG_BUDGET_US && host_gc_metadata_waiting(h)) {
             __atomic_store_n(&h->s->gc_reap_capped[gi], 1, __ATOMIC_RELAXED);
@@ -13009,7 +13095,10 @@ static void host_gc_reap_pass(struct efs_raft_host *h, uint8_t group,
         host_reap_gens[m] = cp->gen[i];
         m++;
     }
-    host_gc_inode_nodes_batch(h, host_reap_inos, host_reap_gens, m, host_reap_ok);
+    if (metadata_only)
+        memset(host_reap_ok, 1, m * sizeof(host_reap_ok[0]));
+    else
+        host_gc_inode_nodes_batch(h, host_reap_inos, host_reap_gens, m, host_reap_ok);
     times->fence += now_us_() - started;
     if (env_on("EFS_GC_DBG")) {
         uint32_t accepted = 0;
@@ -13491,9 +13580,22 @@ static void host_snap_import_pass(struct efs_raft_host *h)
             uint32_t n_in = 0, n_loc = 0;
             uint64_t peak = 0;
 
+            /* D173: the whole incoming image is looked at before anything of it can be applied. */
+            uint8_t kind = 0;
+            if (h->s->member_mode == EFS_MEMBER_MODE_METADATA) {
+                rc = efs_kv_image_find_kind(path, group, metadata_only_kind_refused, &kind);
+                if (rc == 1) {
+                    pthread_mutex_lock(&h->snap_mu);
+                    h->g[gi].refused_kind = kind;
+                    h->g[gi].refused_term = h->g[gi].import_term;
+                    pthread_mutex_unlock(&h->snap_mu);
+                    rc = EFS_ERR_METADATA_ONLY;
+                }
+            }
             /* Reads and validates both images; writes nothing. The local
              * image is read through the open fd from here on. */
-            rc = efs_kv_import_open(h->kv, group, path, local, &im); /* holds its own descriptor */
+            if (rc == EFS_OK)
+                rc = efs_kv_import_open(h->kv, group, path, local, &im); /* holds its own descriptor */
             close(fd);
             fd = -1;
             unlink(local);
@@ -15112,6 +15214,7 @@ static void host_put_drain_pass(struct efs_raft_host *h, uint8_t group, uint32_t
 static void *host_gc_thread(void *arg)
 {
     struct efs_raft_host *h = arg;
+    const int metadata_only = h->s->member_mode == EFS_MEMBER_MODE_METADATA;
     int g;
     uint64_t maintenance_at = 0;
 
@@ -15166,8 +15269,10 @@ static void *host_gc_thread(void *arg)
                 __atomic_fetch_and(&h->s->put_orphan_sampled_mask, ~(1u << gc_gi(h->g[g].group)),
                                    __ATOMIC_RELAXED);
                 __atomic_fetch_and(&h->s->gc_sampled_mask, ~(1u << g), __ATOMIC_RELAXED);
-                server_segment_rebuild_reset(h->g[g].group);
-                dg_group_reset(gc_gi(h->g[g].group));
+                if (!metadata_only) {
+                    server_segment_rebuild_reset(h->g[g].group);
+                    dg_group_reset(gc_gi(h->g[g].group));
+                }
                 continue;
             }
             /* Group 0 owns the odd shards (anchor 1), group 2 the even
@@ -15180,18 +15285,22 @@ static void *host_gc_thread(void *arg)
             if (maintenance) {
                 host_gc_close_step_pass(h, h->g[g].group, anchor);
                 host_gc_orphan_pass(h, h->g[g].group, anchor);
-                host_put_drain_pass(h, h->g[g].group, anchor);
-                orphan_full |= host_put_orphan_pass(h, h->g[g].group, anchor);
+                if (!metadata_only) {
+                    host_put_drain_pass(h, h->g[g].group, anchor);
+                    orphan_full |= host_put_orphan_pass(h, h->g[g].group, anchor);
+                }
             }
             t_orphan += now_us_() - ta;
             ta = now_us_();
             host_gc_reap_pass(h, h->g[g].group, anchor, &reap_times);
-            struct trunc_pass_result trunc=host_gc_trunc_pass(h,h->g[g].group,anchor);
-            trunc_progress+=trunc.progress;trunc_capped|=trunc.capped;
+            if (!metadata_only) {
+                struct trunc_pass_result trunc = host_gc_trunc_pass(h, h->g[g].group, anchor);
+                trunc_progress+=trunc.progress;trunc_capped|=trunc.capped;
+            }
             backlog_capped |= __atomic_load_n(&h->s->gc_reap_capped[g], __ATOMIC_RELAXED);
             t_reap += now_us_() - ta;
             ta = now_us_();
-            {
+            if (!metadata_only) {
                 struct efs_kv_scan_stats b, a;
 
                 efs_kv_lsm_scan_stats(&b, 0);
@@ -16558,7 +16667,10 @@ int server_raft_host_start(struct efsd_server *s)
     }
     h->started = 1;
     __atomic_store_n(&h->query_running,1,__ATOMIC_RELEASE);
-    if (efsd_pthread_create(&h->query_tid,host_query_thread,h)!=0) {
+    /* D173: nothing asks a metadata-only member for a query, so no catalog is built. */
+    if (h->s->member_mode == EFS_MEMBER_MODE_METADATA)
+        __atomic_store_n(&h->query_running,0,__ATOMIC_RELEASE);
+    else if (efsd_pthread_create(&h->query_tid,host_query_thread,h)!=0) {
         __atomic_store_n(&h->query_running,0,__ATOMIC_RELEASE);
         efs_telemetry_log(0,"raft-host: query refresh thread failed; virtual queries unavailable\n");
     } else h->query_started=1;
@@ -16582,6 +16694,8 @@ int server_raft_host_start(struct efsd_server *s)
         __atomic_store_n(&h->gc_running, 0, __ATOMIC_RELEASE);
     } else {
         h->gc_started = 1;
+    }
+    if (h->gc_started || s->member_mode == EFS_MEMBER_MODE_METADATA) {
         if (efsd_pthread_create(&h->rec_tid, host_recover_thread, h) != 0)
             efs_telemetry_log(0, "raft-host: txn recovery thread failed; "
                     "stranded transactions stay pending\n");
@@ -16644,14 +16758,14 @@ static void host_stop_senders(struct efs_raft_host *h)
 static void host_fence_drain(void);
 static void host_fence_resume(void);
 
-void server_raft_host_stop(void)
+int server_raft_host_stop_checked(void)
 {
     struct efs_raft_host *h = g_host;
     struct host_lock_wait *w;
     int i;
 
     if (!h)
-        return;
+        return EFS_OK;
     __atomic_store_n(&h->stopping, 1, __ATOMIC_RELEASE);
     host_delegation_wake(1);
 #if EFS_FAULTS
@@ -16753,9 +16867,17 @@ void server_raft_host_stop(void)
     if (h->pump_efd >= 0)
         close(h->pump_efd);
     __atomic_store_n(&g_host, NULL, __ATOMIC_RELEASE);
+    int rc = h->shutdown_persist_failed ? EFS_ERR_IO : EFS_OK;
     free(h);
     host_fence_resume();
+    return rc;
 }
+
+void server_raft_host_stop(void)
+{
+    (void)server_raft_host_stop_checked();
+}
+
 
 /* The pump's off-lock durability tail need not park a fresh quorum ACK.
  * Try the existing mutex only. With pending inbox work, replies may note
@@ -18135,6 +18257,8 @@ static void *host_fence_worker(void *arg)
 static int host_storage_fence_members(struct efs_raft_host *h,const uint8_t uuid[16],
                                       uint32_t floor,int check_only)
 {
+    if (h->s->member_mode == EFS_MEMBER_MODE_METADATA)
+        return EFS_OK;
     EFS_NODE_TABLE(members);uint32_t count;
     if(!members)return EFS_ERR_BUSY;
     pthread_mutex_lock(&h->s->lock);count=h->s->node_count;
@@ -18513,6 +18637,10 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
     cmd = payload + 1;
     clen = plen - 1;
     if(efs_md_cmd_retired(cmd,clen)) {out->rc=EFS_ERR_UNSUPPORTED;return;}
+    if (h->s->member_mode == EFS_MEMBER_MODE_METADATA && metadata_only_command_refused(cmd, clen)) {
+        out->rc = EFS_ERR_METADATA_ONLY;
+        return;
+    }
     if (host_serving_forward && host_group_retired(h, group)) {
         out->rc = EFS_ERR_NOT_PRIMARY;
         out->leader_hint = host_hint_leader(h, group);
@@ -19580,6 +19708,9 @@ void server_raft_host_status(struct efs_msg_raft_status_reply *out)
                 gs->log_floor = efs_raft_log_floor(h->g[i].r);
             }
             gs->resync_pending = efs_raft_resync_pending(h->g[i].r) ? 1u : 0u;
+            gs->refused_tag = h->g[i].mode_tag;
+            gs->refused_sub = h->g[i].mode_sub;
+            gs->refused_kind = h->g[i].mode_kind;
             gs->npeers = __atomic_load_n(&h->n,__ATOMIC_ACQUIRE) < EFS_RAFT_STATUS_PEERS ? (uint32_t)__atomic_load_n(&h->n,__ATOMIC_ACQUIRE) :
                          EFS_RAFT_STATUS_PEERS;
             for (uint32_t p = 0; p < gs->npeers; p++) {
