@@ -67,7 +67,7 @@ A test runs at the lowest level that can show what it has to show, and once ther
 
 | level | when | what runs, once | who |
 | --- | --- | --- | --- |
-| 1. Change | every change, before it is handed over | its regression test, red on the base commit and green on the change; the tests that name a changed file or subsystem (`scripts/tests_for.py`, and the tests that slice a changed function); for threaded code the thread-sanitizer entries of the touched files (`EFS_SAN_ONLY`) | the session that makes the change |
+| 1. Change | every change, before it is handed over | its regression test, red on the base commit and green on the change; the tests that name a changed file or subsystem (`scripts/tests_for.py`, and the tests that slice a changed function); the sanitizer entries that hold a touched file, once (`EFS_SAN_ONLY`): the thread sanitizer's for threaded code, and the address sanitizer's (added Dec 29 on the tech lead's proposal: on Dec 13 a publication change was equal to devel in `make test` and only that entry showed the defect) | the session that makes the change |
 | 2. Group | when the changes planned together are joined on one branch; they may come from several areas | `make test` and `make test-long`; one mounted run of each changed path; the four POSIX suites over TCP and over RDMA at the same time | one worker for the group |
 | 3. Release | once per version, when everything planned for it is merged | the release gate: the alpha set, TCP and RDMA at the same time | the gate sessions |
 
