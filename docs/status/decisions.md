@@ -29,12 +29,56 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D244 (Dec 29, 2026): release 1.0.5, RDMA performance
+
+Mike's words of Dec 29, relayed by the reviewer (not typed in the session that records them): "place the most severe handful
+of performance related defects that aren't conflicting with ongoing work, maybe it's an rdma focused release into 1.0.5".
+
+Rows: [K646](k/K646.md), [K279](k/K279.md) (the wake-ups only; its other part keeps the 1.4 placement), [K321](k/K321.md),
+[K424](k/K424.md) (what 1.0.3 leaves of it) and [K300](k/K300.md) (first reproduce; in or out by that). Each is measured first
+and dropped if its cost is below 5 % of the call.
+
+1.0.5 is built by Astra alone (Mike, Dec 29, relayed: "i like astra to work on it until it's finished"), on branch `astra/105`
+from `v1.0.2-alpha` with K588's two commits. The measurement and `src/common/rdma.c`, `rdma_message.c` may start now, because
+1.0.3 does not touch them; `read.c` (K424's rest) waits for the tag `v1.0.3-alpha`. The text for Astra is
+`review-20261217/in/astra-105-brief-20261229.md`.
+It touches only `src/common/rdma.c`, `rdma_message.c` and `read.c`.
+
+Not in it: K339, K365, K445 (1.1); K627, K633 (cause not known); K599, K650 and the TCP part of K598 (Astra's files);
+K596 (1.4, Mike's word of Dec 28); K639 (needs a design).
+
+## D243 (Dec 29, 2026): 1.0.3 is a performance release, 1.0.4 the bug fix release
+
+Mike's words of Dec 29, relayed by the reviewer (not typed in the session that records them): 1.0.3 is a performance release
+of about five items that do not touch the files Astra works on; 1.0.4 is the bug fix release, also for items that need long
+tests.
+
+It replaces the 1.0.3 bucket of D227, D230, D233, D235, D238 and of D241's server half: those repairs are proposed for 1.0.4.
+The 1.0.3 list is Mike's, typed on Dec 29 ("Yes, the new list"):
+
+1. Reads of files a mount has to itself without the attribute request ([K668](k/K668.md), [K424](k/K424.md)'s candidate B,
+   only if its stale-read test holds).
+2. 1,024 remembered views (K424, candidate A).
+3. Create without the first question ([K669](k/K669.md)).
+4. Repeated requests in `truncate()` ([K642](k/K642.md), only those inside one request).
+
+Dropped after [the measurement on 1.0.2](2026-12/client-calls-102-20261229.md), not planned: [K310](k/K310.md) (counter 0.47 %
+of the client's CPU), [K644](k/K644.md) (thread creation 1.4 % of the call), [K641](k/K641.md) (closing GETATTR 25 % of a
+shared read) and [K643](k/K643.md) (attributes of the parent 4.98 % of `creat()`; its `open()` part 10 %).
+
+The split, 1.0.3 for speed and 1.0.4 for repairs, is the relayed word; the list is the typed one.
+
+Rows split off on Dec 29 and proposed for 1.0.4: [K660](k/K660.md), [K662](k/K662.md), [K663](k/K663.md) (its errno and
+`fstat()` items) and [K664](k/K664.md).
+
 ## D242 (Dec 29, 2026): 1.0.2 is released with K461 as a stated known problem
 
 The user, typed in the tech lead's session, answering "Release 1.0.2 with K461 listed as a known problem?": "Yes, list it".
 The release of K461's repair was not part of the answer.
 
 ## D241 (Dec 28, 2026): K631's client repair goes into 1.0.2, its server repair into 1.0.3
+
+Later: D243. The 1.0.3 bucket named here is now proposed 1.0.4.
 
 The user, typed in the tech lead's session, answering the tech lead's question: "do as you recommend".
 
@@ -64,6 +108,8 @@ separately, built by Astra. This changes D231."
 
 ## D238 (Dec 28, 2026): four repairs go into 1.0.3
 
+Later: D243. The 1.0.3 bucket named here is now proposed 1.0.4.
+
 The user, typed in the tech lead's session, asked "Should I put the repairs for K625, K626, the growing `fallocate()` and K629
 into 1.0.3?": "Yes, put K625, K626, the fallocate() repair and K629 into 1.0.3."
 
@@ -91,6 +137,8 @@ be closed.
 
 ## D235 (Dec 28, 2026): K614's repair goes into 1.0.3
 
+Later: D243. The 1.0.3 bucket named here is now proposed 1.0.4.
+
 The user, typed in the tech lead's session: "Yes, put the K614 repair into 1.0.3."
 
 - [K614](k/K614.md) is 1.0.3 work. It still owes a red with the second signal first, then the repair.
@@ -114,6 +162,8 @@ Paused states. Nothing is dropped and no release of these pieces changes:
   is not repaired.
 
 ## D233 (Dec 28, 2026): the fourteen repairs go into 1.0.3, K506 into 1.1, and K527 leaves 1.0.2
+
+Later: D243. The 1.0.3 bucket named here is now proposed 1.0.4.
 
 The user, typed in the tech lead's session: "1: yes, the 14 repairs go into 1.0.3. 2: K506 goes to 1.1. 3: yes, drop K527 from
 1.0.2."
@@ -152,6 +202,8 @@ to be pulled out. (Changed by D239.)
 
 ## D230 (Dec 28, 2026): K601's repair goes into 1.0.3
 
+Later: D243. The 1.0.3 bucket named here is now proposed 1.0.4.
+
 The user, typed in the tech lead's session: "Yes, put the K601 repair into 1.0.3". So [K601](k/K601.md) is 1.0.3 work, the
 sixth item beside D227's. The tech lead had recommended 1.0.2; the user's decision stands.
 
@@ -176,6 +228,8 @@ this replaces what the user had said earlier the same day through fable: K598 in
 be asked again. K596, K597 and K599 are unchanged. No speed gain is claimed.
 
 ## D227 (Dec 28, 2026): what of 1.0.2 has not started moves to 1.0.3
+
+Later: D243. The 1.0.3 bucket named here is now proposed 1.0.4.
 
 The user, typed in the tech lead's session: "Yes, move K567, K550, K547's rule, K584's two small parts and K593's two parts to
 1.0.3, after 1.0.2 and beside 1.1." Before it, in the "fable questions" session: "i want items of 1.0.2 that have not started
