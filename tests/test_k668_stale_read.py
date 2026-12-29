@@ -36,6 +36,7 @@ import errno, os, re, shutil, signal, stat, subprocess, sys, tempfile, threading
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import k33_daemons as k33
 from k33_daemons import MGMT, NO_COPY, Cluster, Mount, fuse_ok
 
 PART, SIZE = 128 * 1024, 512 * 1024
@@ -266,6 +267,7 @@ def main():
     work = Path(tempfile.mkdtemp(prefix='efs-k668-', dir=os.environ.get('TMPDIR')))
     stores = Path(tempfile.mkdtemp(prefix='efs-k668-n-', dir=os.environ.get('EFS_STORE_ROOT') or work))
     env = dict(os.environ, EFS_TRANSPORT=os.environ.get('EFS_TRANSPORT') or 'tcp', EFS_DCACHE_TRACE='1')
+    k33.HOST = env.get('EFS_TEST_HOST', k33.HOST)  # RDMA: that device's IPv4 address
     c = Cluster(work, 'c', [1, 2, 3], env)
     red = {}
     try:
