@@ -12,6 +12,7 @@ EXEMPT = {  # part: (file that shows it, text there, why no line)
     'p7e.sh': ('p7e.sh', 'd=/data1/efs/runs/$run', 'runs on the VM efs4 only, which has no numbered slot'),
     'p8.sh': ('../compat101/gate.sh', 'CELL_MNT=/tmp/efs/mounts/$run', 'its cells mount under CELL_MNT'),
     'p8b.sh': ('p8b.sh', 'k102-take-over/cell.py', 'its cell has no mount'),
+    'p8c.sh': ('../k549/files-job.sh', 'EFS_MOUNT_ROOT=/data1/efs/mounts/$(basename $R)', 'the job sets its own mount root'),
     'p9.sh': ('../k475/takeover.sh', 'MNT=$(mounts_of "$CLIENT"', 'mounts under the tracker\'s mount_root'),
 }
 LATER = ()  # parts that lack the line until a named commit adds it

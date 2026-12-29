@@ -26,5 +26,10 @@ body() {
 # HOST: the second argument (COMMIT HOST [--small]); the default is the host the part was measured on
 case "${2:-}" in ""|--small) HOST_ARG=node9901;; *) HOST_ARG=$2; set -- "$1" "${@:3}";; esac
 # held alone: the soak step is NOTRUN beside any other efsd or make of this user
-GATE_DEEPEST=/q3r/w/live/o/k269-getattr-reuse/run   # qualify.py: the longest TMPDIR of its live gates
+# qualify.py: the longest TMPDIR of its live gates, from the tested commit's matrix: k269 runs in <gate>/run, the -rdma
+# twins of k13 and d5 in <gate>/run/tmp (fragment-integrity's own is <gate>/tmp, shorter)
+GATE_DEEPEST=/q3r/w/live/o/$(git -C "$GATE_ROOT" show "$1:scripts/qualify_matrix.json" | /usr/bin/python3 -c '
+import json,re,sys
+n=set(re.findall(r'"((?:k13|d5)-[a-z-]*-rdma)"', sys.stdin.read()))
+print(max(["k269-getattr-reuse/run"] + [x + "/run/tmp" for x in n], key=len))')
 gate_main p5 "$HOST_ARG" performance 78 "1.0.1 gate part 5: POSIX suites over RDMA (Q3R)" body "$@"

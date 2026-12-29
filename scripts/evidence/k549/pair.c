@@ -10,4 +10,11 @@
 #include <string.h>
 #define EFS_TEST_PATH 4096
 #include "k549_pair.h"
-int main(int argc, char **argv) { assert(argc == 2); list_pair(argv[1], 0); return 0; }
+int main(int argc, char **argv)
+{
+    assert(argc == 2); /* older 0..599, newer 300..899, as test_k549_pair_merge's "pair DIR" */
+    segment(argv[1], 9000001, 0, 600, 'o');
+    segment(argv[1], 9000002, 300, 600, 'N');
+    list_pair(argv[1], 0);
+    return 0;
+}

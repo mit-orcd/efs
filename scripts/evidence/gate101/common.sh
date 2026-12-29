@@ -93,7 +93,8 @@ gate_group() {
 }
 
 # gate_rdma DIR DEV: every member and mount of the Q3R cell under DIR/q3r/o came up on RDMA DEV (candidate_run.py's own
-# proof), or 1. The three steps named run on TCP: their harnesses have no RDMA mode (qualify_matrix.json, "rdma")
+# proof), or 1. The three steps named run on TCP: k13-tickets and d5-expiry run again as -rdma steps of their own,
+# fragment-integrity has no RDMA mode
 gate_rdma() {
     PYTHONPATH=scripts python3 - "$1" "$2" <<'PY'
 import sys
@@ -104,7 +105,7 @@ why = cr.cell_unshown(d, 'Q3R', dev)
 gates = sorted(x.parent.name for x in (d / 'q3r/o/gates').glob('*/result.json'))
 tcp = [g for g in ('k13-tickets', 'fragment-integrity', 'd5-expiry') if g in gates and why(g) == 'the gate runs on tcp']
 bad = [f'{g}: {why(g)}' for g in gates if g not in tcp and why(g)]
-print(f"TRANSPORT rdma on {dev}: {len(gates) - len(tcp) - len(bad)} steps, on tcp, no RDMA mode: {' '.join(tcp) or '-'}, not shown: {'; '.join(bad) or '-'}")
+print(f"TRANSPORT rdma on {dev}: {len(gates) - len(tcp) - len(bad)} steps, on tcp: {' '.join(tcp) or '-'} (k13-tickets and d5-expiry have -rdma steps of their own, fragment-integrity has no RDMA mode), not shown: {'; '.join(bad) or '-'}")
 sys.exit(0 if gates and not bad else 1)
 PY
 }
