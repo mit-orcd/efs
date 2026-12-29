@@ -80,7 +80,7 @@ STATUS_STUB = r'''
 #include "efs/raft.h"
 #include "efs/network.h"
 #define close(fd) ((void)(fd))
-static uint32_t mode, asked;
+static uint32_t mode, asked, both;
 int efs_connect_declared(const char *h, uint16_t p) { (void)h; (void)p; return 9; }
 int efs_connect_tcp(const char *h, uint16_t p) { (void)h; (void)p; return 9; }
 int efs_set_recv_timeout(int f, int ms) { (void)f; (void)ms; return 0; }
@@ -99,6 +99,12 @@ int efs_recv_msg(int f, uint8_t *t, void **r, uint32_t *n)
         g->hosted = 1; g->term = 1; g->voters = 7u; g->npeers = 3;
         g->role = nth == 1 ? EFS_RAFT_LEADER : EFS_RAFT_FOLLOWER;
         for (int i = 0; i < 3; i++) g->peers[i].match_age = UINT64_MAX;
+        if (both) {
+            s->ngroups = 2;
+            s->kv_has_root = 1;
+            s->groups[1] = s->groups[0];
+            s->groups[1].group = 2;
+        }
         *t = EFS_MSG_RAFT_STATUS_REPLY; *n = sizeof(*s); *r = s; return 0;
     }
     if (asked != EFS_MSG_STATUS) return -1;
@@ -126,7 +132,7 @@ class Status(unittest.TestCase):
         cut = lambda a, b: src[src.index(a):src.index(b, src.index(a))]
         code = (STATUS_STUB + cut("static void format_bytes(", "/* Short STATUS probe")
                 + cut("#define EFS_STATUS_PROBE_MS", "static int cmd_shrink_quota(")
-                + 'int main(int c, char **v) { mode = c > 1; (void)v; char *a[] = { "m:1" };\n'
+                + 'int main(int c, char **v) { mode = c > 1; both = c > 2; (void)v; char *a[] = { "m:1" };\n'
                   '  return cmd_status(1, a); }\n')
         with fixture_work() as tmp:
             exe = Path(tmp) / "status"
@@ -134,6 +140,7 @@ class Status(unittest.TestCase):
                             "-I", str(ROOT / "src/common"), "-x", "c", "-", "-o", str(exe)],
                            input=code, text=True, check=True)
             meta = subprocess.run([str(exe), "metadata"], text=True, capture_output=True)
+            elected = subprocess.run([str(exe), "metadata", "both"], text=True, capture_output=True)
             full = subprocess.run([str(exe)], text=True, capture_output=True)
         self.assertEqual(meta.returncode, 0, meta.stdout + meta.stderr)
         for line in ("  node 1: m:1  up  metadata only", "Usable (2+1 logical): metadata only",
@@ -141,6 +148,14 @@ class Status(unittest.TestCase):
             self.assertIn(line, meta.stdout)
         for word in ("used=", "quota=", "recovery", "Degraded", "Protection", "Abandoned"):
             self.assertNotIn(word, meta.stdout)
+        self.assertEqual(elected.returncode, 0, elected.stdout + elected.stderr)
+        self.assertIn("Raft health: group 0 ready, group 2 ready", elected.stdout)
+        self.assertIn("Leaders elected for groups 0 and 2.", elected.stdout)
+        self.assertNotIn("Leaders elected", meta.stdout)
+        for result in (meta, elected):
+            self.assertIn("Formation unverified", result.stdout)
+            self.assertNotIn("formation complete", result.stdout.lower())
+        self.assertNotIn("Formation unverified", full.stdout)
         self.assertIn("used=", full.stdout)
         self.assertIn("Protection:", full.stdout)
 

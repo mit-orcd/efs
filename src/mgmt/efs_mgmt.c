@@ -731,8 +731,15 @@ static int cmd_status(int argc, char **argv)
     }
     if (metadata_only) {
         puts("Fragments: metadata only");
-        printf("Metadata groups: group 0 %s, group 2 %s\n",
+        unsigned leaders = 0;
+        for (uint32_t g = 0; g < health.ngroups; ++g)
+            if (health.judged[g] && (health.group[g] == 0 || health.group[g] == 2))
+                leaders |= 1u << (health.group[g] / 2);
+        printf("Raft health: group 0 %s, group 2 %s\n",
                metadata_ready[0] ? "ready" : "not ready", metadata_ready[1] ? "ready" : "not ready");
+        if (leaders == 3)
+            puts("Leaders elected for groups 0 and 2.");
+        puts("Formation unverified. This status check cannot confirm stored membership records.");
         goto build_identity;
     }
     /* Stripes acknowledged with two of three fragments, awaiting rebuild
