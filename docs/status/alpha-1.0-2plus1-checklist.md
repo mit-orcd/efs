@@ -514,7 +514,7 @@ Historical October 22 legend (retained):
 | K388 | a write() the kernel splits into several requests can mix with another mount's O_APPEND write() to the same file: bytes are lost or records torn, and every call returns success | Data content; client publication beside an open append reservation of another mount (K211's content case) | OPEN | no | [K388](k/K388.md) |
 | K389 | bytes of a write that returned EIO can appear in the file later, when a server holding the write's metadata report was frozen for more than 30 to 60 s and nothing newer covers the range | Server publication; the K382 residual after its commit 2 (aborted publication with no staged unit) | OPEN | no | [K389](k/K389.md) |
 | K390 | fstat() after a mount's own fsync() returned a size 1,728 bytes short of its write's end, once, while another mount appended to the file | Client size after fsync; seen once in the K388 probes | OPEN | no | [K390](k/K390.md) |
-| K391 | after a server restart, uploads take 4.4 ms instead of 2.0 ms with 14 drives, not with 4 (likely: before each new piece the server looks for it on every drive) | Server fragment placement after reopen; store-count scaling (D113) | OPEN | no | [K391](k/K391.md) |
+| K391 | after a server restart, uploads take 4.4 ms instead of 2.0 ms with 14 drives, not with 4 (the per-drive lookup before each new piece is a small part; the rest is not known) | Server fragment placement after reopen; store-count scaling (D113) | OPEN | no | [K391](k/K391.md) |
 | K392 | write() by the owner returns EIO, and every later write() on that descriptor, after the same mount set set-ID bits on the open file (chmod or fchmod); nothing is stored and the bits stay set | Client and member setattr; set-ID clearing on the owner's write | VERIFIED | yes | [K392](k/K392.md) |
 | K393 | under load on a healthy cluster, write() and fsync() succeed with the data on two of three servers: the third upload runs out of time although no server is stopped | Client fragment upload; redundancy on a healthy cluster (D113, D64) | OPEN | no | [K393](k/K393.md) |
 | K394 | fsync() returned EBUSY after 64 s for a 300 MiB file whose data was stored (seven-mount suite, once; corrected from EIO) | Client fsync wait; seen once in the K342 diag series | CLOSED | no | [K394](k/K394.md) |
@@ -796,8 +796,9 @@ Historical October 22 legend (retained):
 | K670 | efs-bench over RDMA sets up no connection, and its last line still says BENCH_OK | benchmark tool; no mount is affected | OPEN | no | [K670](k/K670.md) |
 | K671 | eight readers are slower on eight files of one directory than on one shared file: 0.764 against 1.404 GiB/s (RDMA, 64 KiB reads) | client read path, many files | OPEN | no | [K671](k/K671.md) |
 | K672 | open() or stat() of a name that is already waiting when the mount learns it is shut out returns EIO only after its full 30 s | client, time to an error on a fenced mount | OPEN | no | [K672](k/K672.md) |
+| K673 | in a directory past 65,536 entries a server wrote about 360 to 400 KB of its storage catalogue per file created or deleted, averaged over one traced run (all writes per create were 2.9 KB below that size) | metadata database, the .efs query catalogue; drive bytes | OPEN | no | [K673](k/K673.md) |
 
-Current counts: 79 FIXED / 273 VERIFIED / 19 VERIFY / 23 CLOSED / 9 DECIDED / 269 OPEN (672 rows).
+Current counts: 79 FIXED / 273 VERIFIED / 19 VERIFY / 23 CLOSED / 9 DECIDED / 270 OPEN (673 rows).
 <!-- K-REGISTER:END -->
 
 
