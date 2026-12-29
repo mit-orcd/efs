@@ -216,7 +216,7 @@ TEST_BINS += tests/test_k176_full_verdict
 
 SERVER_SRCS = src/server/put_fence.c src/server/put_upload.c src/server/put_orphan.c src/server/efsd.c src/server/store.c src/server/store_nvme.c src/server/storage_roots.c \
               src/server/handler.c \
-              src/server/cluster.c src/server/cluster_nodes.c src/server/meta_nodes.c src/server/server_health.c \
+              src/server/cluster.c src/server/meta_rejoin.c src/server/cluster_nodes.c src/server/meta_nodes.c src/server/server_health.c \
               src/server/peer_pool.c src/server/writer.c \
               src/server/iostats.c src/server/thread.c \
               src/server/raft_host.c src/server/append_queue.c src/server/group_view.c src/server/read_proof.c src/server/reclaim.c src/server/segment_store.c src/server/segment_rebuild.c \
@@ -1454,7 +1454,7 @@ $(LIB): $(COMMON_OBJS)
 
 # Shared metadata code is linkable without building client or FUSE objects.
 META_LIB = libefs-meta.a
-META_MEMBER_OBJS = src/server/meta_nodes.o src/server/cluster_nodes.o
+META_MEMBER_OBJS = src/server/meta_rejoin.o src/server/meta_nodes.o src/server/cluster_nodes.o
 META_CORE_OBJS = $(filter-out src/client/%,$(COMMON_OBJS))
 $(META_LIB): $(META_MEMBER_OBJS) $(META_CORE_OBJS)
 	$(AR) rcs $@ $^
