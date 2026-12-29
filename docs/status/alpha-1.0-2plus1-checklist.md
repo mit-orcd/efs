@@ -775,8 +775,9 @@ Historical October 22 legend (retained):
 | K649 | every publish of the metadata store rewrites the whole manifest with 3 syncs, and the checkpoint's result is discarded | performance by reading, not measured | OPEN | no | [K649](k/K649.md) |
 | K650 | a member starts a thread for every accepted connection and one per peer in every heartbeat round | performance by reading, not measured | OPEN | no | [K650](k/K650.md) |
 | K651 | every metadata read on a member waits for a round with a majority of the members, because leader leases based on clocks are not allowed | performance, a design choice on record; read in source, not measured | OPEN | no | [K651](k/K651.md) |
+| K652 | a rename(), link() or unlink() that was applied and is sent again returns ENOENT when another process removed the parent directory in between | error for a change that was made; in 1.0.1 by reading; by source, not run | OPEN | no | [K652](k/K652.md) |
 
-Current counts: 73 FIXED / 253 VERIFIED / 22 VERIFY / 21 CLOSED / 9 DECIDED / 273 OPEN (651 rows).
+Current counts: 73 FIXED / 253 VERIFIED / 22 VERIFY / 21 CLOSED / 9 DECIDED / 274 OPEN (652 rows).
 <!-- K-REGISTER:END -->
 
 
