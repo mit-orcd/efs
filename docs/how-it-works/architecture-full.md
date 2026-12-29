@@ -1993,6 +1993,18 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D238 (Dec 28, 2026): four repairs go into 1.0.3
+
+The user, typed in the tech lead's session, asked "Should I put the repairs for K625, K626, the growing `fallocate()` and K629
+into 1.0.3?": "Yes, put K625, K626, the fallocate() repair and K629 into 1.0.3."
+
+- 1.0.3 work: [K625](../status/k/K625.md), [K626](../status/k/K626.md), [K629](../status/k/K629.md), and the 8 s limit of a growing `fallocate()` while
+  the servers do not answer (left out of [K510](../status/k/K510.md) on purpose, kept under [K541](../status/k/K541.md), which D233 already has
+  in 1.0.3).
+- 1.0.2 has the four as known problems.
+- [K627](../status/k/K627.md) and [K628](../status/k/K628.md) are not part of it: K628's cure comes with [K121](../status/k/K121.md) in 1.0.2; K627's
+  release is open.
+
 ### D237 (Dec 28, 2026): K365 moves from 1.0.2 to 1.1
 
 The user, typed in the tech lead's session, asked "Move K365 (faster writes in small pieces) from 1.0.2 to 1.1?": "Move to
