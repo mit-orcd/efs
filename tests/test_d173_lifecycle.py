@@ -30,6 +30,28 @@ class MetadataLifecycle(unittest.TestCase):
         self.assertIn("!metadata_only && server_recovery_start", src)
         self.assertIn("SD_NOT_APPLICABLE", src)
 
+    def test_bench_rate_schedule_and_percentiles(self):
+        code = r'''#include <assert.h>
+#include "bench_lat.h"
+int main(void)
+{
+    assert(bench_slot_ns(1000, 0, 100) == 1000);
+    assert(bench_slot_ns(1000, 3, 100) == 1000 + 30000000ull);
+    assert(bench_slot_ns(0, 100000000ull, 1000) == 100000000000000ull); /* no overflow */
+    uint64_t v[100];
+    for (int i = 0; i < 100; i++) v[i] = (uint64_t)(100 - i);
+    bench_lat_sort(v, 100);
+    assert(bench_pct(v, 100, 500) == 50 && bench_pct(v, 100, 990) == 99 && bench_pct(v, 100, 1000) == 100);
+    assert(bench_pct(v, 1, 990) == 1 && bench_pct(v, 0, 500) == 0);
+    return 0;
+}
+'''
+        with fixture_work() as tmp:
+            exe = Path(tmp) / "lat"
+            subprocess.run(["cc", "-std=gnu11", "-Wall", "-Werror", "-I", str(ROOT / "src/client"), "-x", "c", "-",
+                            "-o", str(exe)], input=code, text=True, check=True)
+            subprocess.run([str(exe)], check=True)
+
     def test_bench_refuses_metadata_only_at_discovery(self):
         src = (ROOT / "src/client/efs_bench.c").read_text()
         init = src[src.index("efs_client_setup_mount_token();"):src.index("efs_dcache_init();")]
