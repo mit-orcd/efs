@@ -68,7 +68,8 @@ def missing_proof(case, log):
                   r'image evidence import applied and INSTALLED group=[02] incl=\d+'],
         'spread': [r'D173 spread dir: kind 70 confirmed in groups 0 and 2',
                    r'D173 spread dir: mtime .*\[1000, \d+, 2000\] ok', r'D173 spread dir PASS'],
-        'membership': [rf'omitted {mask} exit 1 named True changed \[\]' for mask in (1, 2, 3)]
+        'membership': [rf'omitted {mask} exit 1 named True changed \[\]' for mask in (1, 3)]
+                      + [r'omitted 2 started True']
                       + [r'D173 missing membership PASS'],
         'inspect': [r'inspection rows g0=10000 g2=10000 digests equal source unchanged',
                     r'D173 larger inspection PASS'],

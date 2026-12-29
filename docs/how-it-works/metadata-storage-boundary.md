@@ -281,8 +281,11 @@ marks or certify a seed.
 
 On a formed metadata member after an orderly stop with successful metadata
 persistence, the owner checks the membership row for each assigned group
-while holding the store lock. It refuses missing, malformed or divergent
-rows before clearing the exit record or advancing the boot counter.
+while holding the store lock. It refuses a missing group 0 record and
+unreadable or divergent records before advancing the boot counter.
+If only group 2 is missing, the member can start when the group 0 record
+matches its identity exactly. The group 0 leader proposes the missing
+record to group 2 again. A member never copies it locally.
 The rule does not apply to an interrupted formation or an unclean stop.
 The identity can legitimately run ahead of a joining member's local KV.
 No new persistent marker distinguishes those states.
@@ -299,7 +302,7 @@ check writes one line in that member's log. Restart rules are unchanged.
 
 In a three-member test the first stopped store held only group 0's
 membership key, even though both groups had leaders and matching rows.
-The new preflight would refuse that copy. This is a real startup risk.
+The original metadata-only check refused that copy.
 In a fresh run the explicit `efs-mgmt mkfs` completed before the stop.
 Both anchors were present and the intact store restarted. The fixture
 in `tests/live/d173_missing_membership.py` checks the two keys directly.

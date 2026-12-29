@@ -10,6 +10,66 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class MetadataLifecycle(unittest.TestCase):
+    def test_stopped_membership(self):
+        src = (ROOT / "src/server/member_store.c").read_text()
+        start = src.index("static int stopped_anchors(")
+        body = src[start:src.index("\n}", start) + 2]
+        code = r'''
+#include "member_store.h"
+#include "efs/protocol.h"
+#include "efs/kv_key.h"
+#include "efs/raft.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+static struct efs_membership original = {
+    .count = 3, .formed = 3, .cluster = 37,
+    .m = {{1, 24201, 11, "a"}, {2, 24202, 12, "b"}, {3, 24203, 13, "c"}}};
+static int absent, different, unreadable;
+#define ms_err snprintf
+#define read_small(p,b,n,l) (*(l) = snprintf((char *)(b), n, "exit\noutcome=orderly\nmetadata_persist=done\n"), 0)
+#define efs_kv_lsm_inspect(p) ((struct efs_kv *)&original)
+#define efs_kv_lsm_close(k) ((void)(k))
+int efs_kv_key_membership(uint32_t shard, uint8_t *key, uint32_t *len) {
+    *key = shard; *len = 1; return EFS_OK;
+}
+static int get_row(uint8_t anchor, uint8_t *out, uint32_t *len) {
+    if (absent & anchor) return EFS_ERR_NOT_FOUND;
+    if (unreadable == anchor) return EFS_ERR_IO;
+    struct efs_membership m = original;
+    if (different == anchor) ++m.cluster;
+    size_t size = 0;
+    int rc = efs_membership_encode(&m, out, *len, &size);
+    *len = size;
+    return rc;
+}
+#define efs_kv_get(k,key,n,v,l) get_row(*(key),v,l)
+''' + body + r'''
+int main(void) {
+    struct member_store ms = {.member_id=1, .mode=EFS_MEMBER_MODE_METADATA,
+                              .state=EFS_MEMBER_FORMED, .members=original};
+    char err[512];
+    assert(stopped_anchors(&ms, err, sizeof(err)) == EFS_OK);
+    for (int i = 1; i <= 2; ++i) {
+        different = i; assert(stopped_anchors(&ms, err, sizeof(err)) == EFS_ERR_FENCED); different = 0;
+        unreadable = i; assert(stopped_anchors(&ms, err, sizeof(err)) == EFS_ERR_FENCED); unreadable = 0;
+    }
+    absent = 1; assert(stopped_anchors(&ms, err, sizeof(err)) == EFS_ERR_FENCED);
+    absent = 3; assert(stopped_anchors(&ms, err, sizeof(err)) == EFS_ERR_FENCED);
+    absent = 2; different = 1; assert(stopped_anchors(&ms, err, sizeof(err)) == EFS_ERR_FENCED);
+    different = 0;
+    if (stopped_anchors(&ms, err, sizeof(err))) { puts(err); return 1; }
+    return 0;
+}
+'''
+        with fixture_work() as tmp:
+            exe = Path(tmp) / "membership"
+            subprocess.run(["cc", *cflags(), "-std=gnu11", "-UNDEBUG", "-Wall", "-Werror",
+                            "-I", str(ROOT / "include"), "-I", str(ROOT / "src/server"),
+                            "-x", "c", "-", str(ROOT / "src/common/membership.c"), "-o", str(exe)],
+                           input=code, text=True, check=True)
+            subprocess.run([str(exe)], check=True, timeout=10)
+
     def test_control_root_and_conflicts(self):
         self.assertIn("--metadata-only", (ROOT / "include/efs/cli_help.h").read_text())
         with fixture_work() as work:

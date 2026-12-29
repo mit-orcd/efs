@@ -64,7 +64,7 @@ def main():
                   'boot changed', before.get('mdraft/boot.bin') != after.get('mdraft/boot.bin'), flush=True)
             assert before['mdraft/boot.bin'] != after['mdraft/boot.bin'], 'expected the old boot to advance'
         before = hashes(run)
-        log = work / f'refusal-{omit}.log'
+        log = work / f'start-{omit}.log'
         with log.open('x') as output:
             p = subprocess.Popen([ROOT / args.binary, c.ep(1), run, '--metadata-only', '--discovery-port', '0'],
                                  stdout=output, stderr=subprocess.STDOUT, env=c.env)
@@ -76,6 +76,12 @@ def main():
         text = log.read_text(errors='replace')
         after = hashes(run)
         changed = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+        if omit == 2:
+            started = p.returncode == 0 and 'mdraft/boot.bin' in changed and 'listening on' in text
+            print('omitted 2 started', started, flush=True)
+            if not started:
+                failures.append(omit)
+            continue
         named = 'member 1' in text and 'missing membership' in text and all(
             f'group {2*i}' in text for i in range(2) if omit & (1 << i))
         print('omitted', omit, 'exit', p.returncode, 'named', named, 'changed', changed[:8], flush=True)

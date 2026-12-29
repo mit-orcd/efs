@@ -521,6 +521,7 @@ static int stopped_anchors(const struct member_store *ms, char *err, size_t errl
     }
     const uint32_t anchors[] = {efs_kv_inode_shard(EFS_ROOT_INO), efs_kv_anchor_shard(2)};
     unsigned missing = 0;
+    int root_matches = 0;
     for (unsigned i = 0; i < 2; ++i) {
         uint32_t voters = efs_md_group_voters(efs_raft_shard_group(anchors[i]), ms->members.count);
         if (!ms->member_id || ms->member_id > EFS_MAX_NODES ||
@@ -544,8 +545,14 @@ static int stopped_anchors(const struct member_store *ms, char *err, size_t errl
             rc = EFS_ERR_FENCED;
             break;
         }
+        if (i == 0)
+            root_matches = efs_membership_equal(&ms->members, &m);
     }
     efs_kv_lsm_close(kv);
+    /* A normal stop can come before group 2 stores its first record.
+     * Only the group 0 leader may propose it again. Never copy it here. */
+    if (rc == EFS_OK && missing == 2 && root_matches)
+        return EFS_OK;
     if (rc == EFS_OK && missing) {
         ms_err(err, errlen, "member %u: missing membership anchor%s%s%s", ms->member_id,
                missing == 3 ? "s" : "", missing & 1 ? " in group 0" : "",
