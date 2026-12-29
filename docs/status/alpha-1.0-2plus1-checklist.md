@@ -756,8 +756,9 @@ Historical October 22 legend (retained):
 | K630 | efsd started by server.sh ends by SIGHUP when the terminal ends, if server.sh was the terminal's first program | server start script; the server ends uncleanly; shown with `script -qec` | OPEN | unstated | [K630](k/K630.md) |
 | K631 | a read over an older or half-written store during a snapshot import; after a resync it can cost confirmed bytes | server, metadata read beside snapshot import, and lost data; both red in units, never seen on a mount | OPEN | unstated | [K631](k/K631.md) |
 | K632 | a write() waits seconds while the client's write memory is full, with many readers and writers on one mount | client, write() latency; measured over TCP on a shared host; in 1.0.1 too | OPEN | unstated | [K632](k/K632.md) |
+| K633 | creating files in one directory gets slower as the directory grows | performance, create rate; measured once on shared hosts | OPEN | unstated | [K633](k/K633.md) |
 
-Current counts: 73 FIXED / 253 VERIFIED / 18 VERIFY / 20 CLOSED / 9 DECIDED / 259 OPEN (632 rows).
+Current counts: 73 FIXED / 253 VERIFIED / 18 VERIFY / 20 CLOSED / 9 DECIDED / 260 OPEN (633 rows).
 <!-- K-REGISTER:END -->
 
 
