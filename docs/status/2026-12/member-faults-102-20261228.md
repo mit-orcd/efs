@@ -1,6 +1,6 @@
 # 1.0.2: a member that dies, freezes or refuses while writes are out (Dec 28)
 
-Purpose: the early 1.0.2 check where [K594](../k/K594.md) and [K595](../k/K595.md)
+Purpose: the early 1.0.2 check where K594 and K595
 could hurt, over TCP and RDMA, before the release gates.
 
 Verdict: one failing cell, `test_k106_flock_guards` arm 3, which fails the same way
