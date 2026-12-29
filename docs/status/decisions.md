@@ -68,6 +68,9 @@ own condition (the counter's line holds 0.01 / 0.02 % of the client's samples at
 [K641](k/K641.md) (closing GETATTR 25 % of a shared read) and [K643](k/K643.md) (attributes of the parent 4.98 % of
 `creat()`; its `open()` part 10 %) are not planned.
 
+Item 3 of the list falls out by the 5 % rule after it was approved ([K669](k/K669.md): the first request is 4.1 % of `creat()`
+over TCP, 2.9 % over RDMA); it stays open, no release planned. Mike is told on Dec 29.
+
 The split, 1.0.3 for speed and 1.0.4 for repairs, is the relayed word; the list is the typed one.
 
 Rows split off on Dec 29 and proposed for 1.0.4: [K660](k/K660.md), [K662](k/K662.md), [K663](k/K663.md) (its errno and

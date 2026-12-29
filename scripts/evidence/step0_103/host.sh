@@ -36,7 +36,7 @@ stop) cd $H/bin && ./scripts/server.sh stop $R/$2$SUF/store 2>&1 | tail -2 ;;
 proof) grep -hE "transport (tcp|rdma)|RDMA transport up" $3 | head -2 | cut -c1-200 ;;
 mount)
   tr_env $3; [ "${4:-}" = prof ] && export EFS_RPC_PROF=1
-  mkdir -p $M/$2 $R/$3$SUF; log=$R/$3$SUF/$2${4:+-$4}.log; B=$H/bin; [ "${4:-}" = count ] && B=$H/bin-count; cd $B || exit 1
+  mkdir -p $M/$2 $R/$3$SUF; log=$R/$3$SUF/$2${4:+-$4}.log; B=$H/bin; [ "${4:-}" = count ] && B=$H/bin-count; [ "${4:-}" = count669 ] && B=$H/bin-669; cd $B || exit 1
   timeout 60 ./efs-fuse $ADDR1 $M/$2 >>$log 2>&1
   for i in $(seq 1 60); do mountpoint -q $M/$2 && { echo "mounted $2 pid $(pid_of $2) log $log"; exit 0; }; sleep 1; done
   tail -5 $log; echo MOUNT FAIL; exit 1 ;;
