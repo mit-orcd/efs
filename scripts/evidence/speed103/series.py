@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Drive the 1.0.3 comparison from the Mac. The five hosts are held alone by the caller first.
-usage: series.py run SERIES BASE_ARM CAND_ARM OUT.jsonl     six pairs a transport, one spare, stops at 2 h 15 min
+usage: series.py run SERIES BASE_ARM CAND_ARM OUT.jsonl     six pairs a transport, one spare, stops at 2 h 45 min
        series.py smoke SERIES OUT.jsonl                     one TCP and one RDMA pair of arm base against itself, 1/20
        series.py verdict OUT.jsonl
        series.py selftest
@@ -10,7 +10,7 @@ import json, statistics, subprocess, sys, time
 ORCD = '/Users/mike/git/efs/.claude/coord-scripts/orcd'
 H, R = '~/efs/speed103-c60d', '/data1/02/speed103-c60d'
 MEMBERS = ['fcstor007', 'fcstor008', 'fcstor009']
-LIMIT = 135 * 60
+LIMIT = 165 * 60
 GAIN = ('cached', 'read-', 'random')
 WIDE = ('unlink', 'small')       # slower only below 0.95; 0.95 to 0.97 is not decided
 EXPECT = {'tcp': 420, 'rdma': 220}
@@ -105,6 +105,7 @@ def verdict(out, base, cand):
 
 def series(name, base, cand, out, rounds, spare, scale):
     t0 = time.time()
+    open(out, 'a').close()
     for rnd in range(1, rounds + spare + 1):
         for t in ('tcp', 'rdma'):
             rows = [json.loads(line) for line in open(out)] if rnd > 1 else []
@@ -112,9 +113,12 @@ def series(name, base, cand, out, rounds, spare, scale):
                 continue
             for arm in (base, cand) if rnd % 2 else (cand, base):
                 if time.time() - t0 > LIMIT:
-                    print('STOPPED at 2 h 15 min', flush=True)
+                    print('STOPPED at 2 h 45 min', flush=True)
                     return
-                one_run(name, rnd, t, arm, scale, out)
+                try:
+                    one_run(name, rnd, t, arm, scale, out)
+                except (AssertionError, subprocess.TimeoutExpired) as e:      # one lost run, not the series
+                    print(f'{name}/{t}-{rnd}-{arm}: lost: {e}', flush=True)
 
 
 def selftest():
