@@ -1,6 +1,6 @@
 diff -ru c/src/client/read.c d/src/client/read.c
---- c/src/client/read.c	2026-12-28 22:47:07
-+++ d/src/client/read.c	2026-12-28 22:47:07
+--- c/src/client/read.c	2026-12-28 22:54:10
++++ d/src/client/read.c	2026-12-28 22:54:10
 @@ -1307,32 +1307,25 @@
                                          RDCACHE_STEAL_WINDOW, __ATOMIC_RELAXED);
      uint32_t best_s = 0, best_tick = 0, best_ci = 0;

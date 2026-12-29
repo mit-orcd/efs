@@ -1,6 +1,6 @@
 diff -ru a/src/client/efs_fuse/support.c b/src/client/efs_fuse/support.c
 --- a/src/client/efs_fuse/support.c	2026-12-28 22:47:07
-+++ b/src/client/efs_fuse/support.c	2026-12-28 22:47:07
++++ b/src/client/efs_fuse/support.c	2026-12-28 22:54:10
 @@ -440,6 +440,8 @@
              pthread_mutex_unlock(&g_virtual_open_mu);
              free(h->snapshot);
@@ -12,7 +12,7 @@ diff -ru a/src/client/efs_fuse/support.c b/src/client/efs_fuse/support.c
          fi->fh = 0;
 diff -ru a/src/client/read.c b/src/client/read.c
 --- a/src/client/read.c	2026-12-28 22:47:07
-+++ b/src/client/read.c	2026-12-28 22:47:07
++++ b/src/client/read.c	2026-12-28 22:54:10
 @@ -69,6 +69,45 @@
  
  static void get_two_parallel(struct frag_get_job *jobs);
@@ -20,7 +20,8 @@ diff -ru a/src/client/read.c b/src/client/read.c
 +/* seq8 measurement only (never lands): counters, printed cumulative at each file release. */
 +#include <time.h>
 +static uint64_t dg_map_sub, dg_map_drop, dg_map_run, dg_map_q_us, dg_map_q_max, dg_pull_miss, dg_pull_ahead,
-+    dg_pull_view, dg_skip_calls, dg_steals, dg_steal_windows, dg_get_out, dg_get_max, dg_get_n, dg_get_us;
++    dg_pull_view, dg_skip_calls, dg_steals, dg_steal_windows, dg_m[4]; /* per member: GETs << 40 | us */
++static uint64_t dg_m_max[4];
 +#define DG_ADD(v, n) __atomic_add_fetch(&(v), (n), __ATOMIC_RELAXED)
 +static uint64_t dg_now(void)
 +{
@@ -34,25 +35,24 @@ diff -ru a/src/client/read.c b/src/client/read.c
 +    while (v > o && !__atomic_compare_exchange_n(m, &o, v, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
 +        ;
 +}
-+static uint64_t dg_get_begin(void)
++/* One atomic add per GET. Mean GETs in flight to a member over a run = its us / the run's us. */
++static void dg_get_end(unsigned node, uint64_t t0)
 +{
-+    dg_max(&dg_get_max, DG_ADD(dg_get_out, 1));
-+    return dg_now();
-+}
-+static void dg_get_end(uint64_t t0)
-+{
-+    DG_ADD(dg_get_out, -1);
-+    DG_ADD(dg_get_n, 1);
-+    DG_ADD(dg_get_us, dg_now() - t0);
++    uint64_t us = dg_now() - t0;
++    DG_ADD(dg_m[node & 3], (1ull << 40) | us);
++    dg_max(&dg_m_max[node & 3], us);
 +}
 +void efs_diag_read_print(void)
 +{
 +#define L(v) (unsigned long long)__atomic_load_n(&(v), __ATOMIC_RELAXED)
 +    fprintf(stderr, "diag-read map_sub=%llu map_drop=%llu map_run=%llu map_q_us=%llu map_q_max_us=%llu "
-+            "pull_miss=%llu pull_ahead=%llu pull_view=%llu skip_calls=%llu steals=%llu steal_windows=%llu "
-+            "get_max=%llu get_n=%llu get_us=%llu\n", L(dg_map_sub), L(dg_map_drop), L(dg_map_run), L(dg_map_q_us),
-+            L(dg_map_q_max), L(dg_pull_miss), L(dg_pull_ahead), L(dg_pull_view), L(dg_skip_calls), L(dg_steals),
-+            L(dg_steal_windows), L(dg_get_max), L(dg_get_n), L(dg_get_us));
++            "pull_miss=%llu pull_ahead=%llu pull_view=%llu skip_calls=%llu steals=%llu steal_windows=%llu",
++            L(dg_map_sub), L(dg_map_drop), L(dg_map_run), L(dg_map_q_us), L(dg_map_q_max), L(dg_pull_miss),
++            L(dg_pull_ahead), L(dg_pull_view), L(dg_skip_calls), L(dg_steals), L(dg_steal_windows));
++    for (int m = 1; m < 4; m++)
++        fprintf(stderr, " m%d_get_n=%llu m%d_get_us=%llu m%d_get_max_us=%llu", m, L(dg_m[m]) >> 40, m,
++                L(dg_m[m]) & ((1ull << 40) - 1), m, L(dg_m_max[m]));
++    fputc('\n', stderr);
 +#undef L
 +}
 +
@@ -71,7 +71,7 @@ diff -ru a/src/client/read.c b/src/client/read.c
          if (!get_pair_start(&jobs[i], &conns[i], &req, reserve))
              continue;
          pending[i] = 1;
-+        dg_t0[i] = dg_get_begin();
++        dg_t0[i] = dg_now();
      }
  
      {
@@ -80,7 +80,7 @@ diff -ru a/src/client/read.c b/src/client/read.c
                      }
                      conns[i] = NULL;
 -                    pending[i] = 0;
-+                    pending[i] = 0, dg_get_end(dg_t0[i]);
++                    pending[i] = 0, dg_get_end(jobs[i].node, dg_t0[i]);
                      continue;
                  }
                  if (w < 0) {
@@ -88,7 +88,7 @@ diff -ru a/src/client/read.c b/src/client/read.c
                      efs_client_node_note_fail(jobs[i].node);
                      conns[i] = NULL;
 -                    pending[i] = 0;
-+                    pending[i] = 0, dg_get_end(dg_t0[i]);
++                    pending[i] = 0, dg_get_end(jobs[i].node, dg_t0[i]);
                      continue;
                  }
                  pfds[np++] = (struct pollfd){ .fd = w, .events = POLLIN };
@@ -97,7 +97,7 @@ diff -ru a/src/client/read.c b/src/client/read.c
                      efs_client_node_note_fail(jobs[i].node);
                      conns[i] = NULL;
 -                    pending[i] = 0;
-+                    pending[i] = 0, dg_get_end(dg_t0[i]);
++                    pending[i] = 0, dg_get_end(jobs[i].node, dg_t0[i]);
                  }
                  break;
              }
@@ -107,7 +107,7 @@ diff -ru a/src/client/read.c b/src/client/read.c
      }
 +    for (i = 0; i < 2; i++)
 +        if (pending[i])
-+            dg_get_end(dg_t0[i]);
++            dg_get_end(jobs[i].node, dg_t0[i]);
  }
  
  /* A partial TCP frame can turn readiness into a blocking receive. Keep the
@@ -116,14 +116,14 @@ diff -ru a/src/client/read.c b/src/client/read.c
          uint8_t reply_type = 0;
          uint8_t status = 0;
 -        if (efs_conn_send_msg(conn, EFS_MSG_GET_CHUNK, &req, sizeof(req)) != 0 ||
-+        uint64_t dg_t0 = dg_get_begin();
++        uint64_t dg_t0 = dg_now();
 +        int dg_bad = efs_conn_send_msg(conn, EFS_MSG_GET_CHUNK, &req, sizeof(req)) != 0 ||
              efs_conn_recv_msg_into(conn, &reply_type, &status,
                                     checksum, EFS_SUM_SIZE,
 -                                   data, expected_frag_len) != 0 ||
 -            reply_type != EFS_MSG_GET_CHUNK_REPLY) {
 +                                   data, expected_frag_len) != 0;
-+        dg_get_end(dg_t0);
++        dg_get_end(node_id, dg_t0);
 +        if (dg_bad || reply_type != EFS_MSG_GET_CHUNK_REPLY) {
              efs_client_conn_drop(node_id, conn);
              efs_client_node_note_fail(node_id);

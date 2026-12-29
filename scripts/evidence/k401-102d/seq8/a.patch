@@ -1,6 +1,6 @@
 diff -ru b/src/client/read.c c/src/client/read.c
---- b/src/client/read.c	2026-12-28 22:47:07
-+++ c/src/client/read.c	2026-12-28 22:47:07
+--- b/src/client/read.c	2026-12-28 22:54:10
++++ c/src/client/read.c	2026-12-28 22:54:10
 @@ -2186,7 +2186,8 @@
      unsigned n = (unsigned)g_get_pool.nworkers;
      unsigned r = n > 2 * GET_MAP_WORKERS ? GET_MAP_WORKERS : n > 1;

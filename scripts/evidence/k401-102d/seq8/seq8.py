@@ -115,7 +115,7 @@ try:
         return {k_: int(v) for k_, v in re.findall(r'(\w+)=(\d+)', lines[-1].split('diag-read ', 1)[1])}
 
     first, ARMS = {}, ('H', 'A', 'AB')
-    MAXES = ('get_max', 'map_q_max_us')  # gauges since the mount, not differences
+    MAXES = ('map_q_max_us', 'm1_get_max_us', 'm2_get_max_us', 'm3_get_max_us')  # since the mount
     for rnd in range(1, ROUNDS + 1):
         order = ARMS[(rnd - 1) % 3:] + ARMS[:(rnd - 1) % 3]
         for arm in order:
@@ -130,6 +130,9 @@ try:
                 d1, g, at_end, now = drives(), gets() - g0, leaders(), counters(m)
                 diag = {x: v if x in MAXES else v - prev.get(x, 0) for x, v in now.items()}
                 prev = now
+                for i in (1, 2, 3):  # Little: mean in flight = time in GETs / the run's time
+                    diag['m%d_in_flight' % i] = round(diag['m%d_get_us' % i] / (SECS * 1e6), 2)
+                    diag['m%d_get_ms' % i] = round(diag['m%d_get_us' % i] / 1e3 / max(diag['m%d_get_n' % i], 1), 3)
                 if run == 1:
                     first.setdefault(arm, {})[rnd] = j['gib_s'] if at_start == want == at_end else None
                 print(json.dumps(dict(round=rnd, arm=arm, run=run, gib_s=j['gib_s'], p50_ms=j['p50_ms'],
