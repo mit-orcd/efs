@@ -1,7 +1,7 @@
 # 1.0.2 joined head over a real wire: three hosts
 
 **Verdict: PASS, 14 of 14 cells run (7 over RDMA, 7 over TCP). No failing line.** The three cells added afterwards for the
-final head (below) are NOT RUN. Correctness only; no rate claim.
+final head had one trial at `1029e4006ee3` (below); they have not run on the final head. Correctness only; no rate claim.
 For 1.0.2: K594, K598, K603 and K401 together with the members and mounts on different hosts.
 
 - Tested: `claude/102-decided` `71f6ff7dbf91` (tree `src/71f6ff7dbf91-tree`), plain build (no fault build), built once on
@@ -33,11 +33,22 @@ carried other sessions' load.
 **Reproduce** the table: the scripts as at `c7bcb8507b5a` (the run below adds cells), the tree built as
 `~/orcd/scratch/efs/wire-<commit12>/tree` (`make libfuse && make efsd efs-fuse efs-mgmt`).
 
-## Prepared for the final 1.0.2 head (with K121): NOT RUN
+## Three added cells: trial at `1029e4006ee3` (Dec 28), before K121's repair
 
-On the tech lead's word the same cells run once more on that head, with three more. Nothing below has run on a mount
-over hosts; the new checks ran on the Mac against one local directory standing for both mounts, where each passes and
-fails on a planted fault (a kept name removed; a byte after and a byte before the last shrink changed).
+A trial of the driver for the final 1.0.2 head, one run of each cell over RDMA and one over TCP. Members on fcstor005,
+006 and 007, mount A on 006, mount B on 005, store volume `/data1/12` on each; 005 and 006 were shared with other
+sessions' tests. Driver `4c2e9ef166` with `WIRE_NEW=1`. Built on fcstor007: `efsd` `af03706d12bd`, `efs-fuse`
+`647e79d780c8`; path build `ea37ca231099`, `ba2cc6e0bc21`. An earlier attempt ran no cell: trees built on node9901
+(another CPU, `-march=native`) died with SIGILL at `--init-cluster`, so build on a host of the run's CPU model.
+
+| Cell | RDMA | TCP |
+|---|---|---|
+| `k602-listing` | PASS: 5 passes, 10,000 kept names each, none missing or twice; 2,030 other names created, 1,980 removed | PASS: the same; 2,314 created, 2,264 removed |
+| `k121-truncate` | **before-figure:** 0 of 64 chunks differ on either mount; 186 `fsync()`ed chunk writes, 22 after the last shrink | **before-figure:** the same figures |
+| `paths` | ran: held sends `without copy=24570 copied=6`; `efs: map 0 54`; 1,020 strided reads, 0 differ | ran: `without copy=0 copied=0` (no RDMA sends); `efs: map 0 54`; 0 differ |
+
+**K121:** this code does not have the repair and the cell still found no difference. The cell therefore did not
+reproduce the loss, and a pass of it on the repaired head does not show the repair.
 
 | Added cell | What it does | PASS |
 |---|---|---|
@@ -45,24 +56,22 @@ fails on a planted fault (a kept name removed; a byte after and a byte before th
 | `k121-truncate` | A writes whole 1 MiB chunks of a 64 MiB file, each `fsync()`ed, while B cuts it to 32 MiB + 5,000 and grows it back 40 times; A pauses, B does the last cut and grow, A writes every third chunk; both mounts compare | size 64 MiB; chunks written after the last cut exact; others their last `fsync()`ed content below the cut and zeros above |
 | `paths` | both mounts again with the path build's `efs-fuse`: 1 GiB written on A, strided 128 KiB reads on B | the two lines print, and over RDMA the held count is not 0 |
 
-**Path lines** (`PATHS` in the run's output): `efs-fuse: fault: RDMA fragment sends without copy=N copied=M` (the fault
-build's own K594 count) and `efs: map <asks dropped> <pulls on a read thread>` from the existing patch
-`scripts/evidence/k401/count_map.py`. **Limit:** the second is not a count of reads served by a read-ahead mapping (no
-such counter exists): it counts asks dropped and pulls a read did itself, to hold against the reader's count, and the
-cell passes on any figures. So it does **not** show by itself that the K401 path was taken.
-No product counter was added. The other cells use the plain build. `tree-paths` has not been compiled (the patch was
-applied to `1029e4006e`'s `read.c` only); if it does not build, `paths` is missing from `RESULTS`. The member-stop cell
-now runs after the three added ones.
+**Path lines** (`PATHS` in the run's output): the K594 line is the fault build's own count. The K401 line, from the
+existing patch `scripts/evidence/k401/count_map.py`, is `efs: map <asks dropped> <pulls on a read thread>`: **it shows
+the counts only and does not prove that the K401 path was taken** (no counter for reads served by a read-ahead mapping
+exists; the cell passes on any figures). No product counter was added. The other cells use the plain build.
 
 **To run it** (hosts held, no other preparation): in a screen on a mount host
 `scripts/evidence/tests_transport/wire_build.sh TREE_REF COMMIT12`; copy `scripts/evidence/tests_transport/wire_member.sh`
 and `scripts/evidence/tests_transport/wire_data.py` into `~/orcd/scratch/efs/wire-<commit12>/` as
 `scripts_wire_member.sh` and `scripts_wire_data.py`; then on the controller
 `python3 scripts/evidence/tests_transport/wire_run.py COMMIT12 SRC_DIR rdma` (and `tcp`), `SRC_DIR` holding that
-commit's `tests/`. Another member set: `WIRE_MEMBERS="host,ib-address,volume host,... host,..."` (mounts stay on
-fcstor006 and fcstor004). There is no ssh between the hosts, so the two-client suite's controller runs on the Mac
+commit's `tests/`. Another member set: `WIRE_MEMBERS="host,ib-address,volume host,... host,..."`; other mount hosts:
+`WIRE_MOUNTS="A B"` (default fcstor006 and fcstor004); only the three added cells: `WIRE_NEW=1`. There is no ssh between the hosts, so the two-client suite's controller runs on the Mac
 through the `orcd` wrapper (its short remote workers are not in screens; daemons, mounts and the other cells are).
 
 **Left.** Logs and `driver.log`: `~/orcd/scratch/efs/wire-71f6ff7dbf91/{rdma,tcp}`; tree and build log beside them.
 Stores `wire-71f6ff7dbf91-{rdma,tcp}` under the volumes above, mount directories under `/tmp/efs/mounts/` on fcstor004
 and 006. No process, screen or mount of this run is left.
+The trial: logs under `~/orcd/scratch/efs/wire-1029e4006ee3-fc/{rdma,tcp}`, stores `wire-1029e4006ee3-fc-{rdma,tcp}`
+under `/data1/12` on fcstor005 to 007; the failed attempt's `wire-1029e4006ee3` directories likewise. Holds released.
