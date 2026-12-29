@@ -4,6 +4,7 @@ the headers name must be refused by src/server/metadata_only.h or listed in meta
 import pathlib
 import re
 import subprocess
+from fixture_work import fixture_work
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -21,7 +22,7 @@ def names():
 
 
 def run(source):
-    with tempfile.TemporaryDirectory() as tmp:
+    with fixture_work() as tmp:
         c, exe = pathlib.Path(tmp) / "t.c", pathlib.Path(tmp) / "t"
         c.write_text(source)
         subprocess.run(["cc", "-std=c11", "-D_GNU_SOURCE", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src/server'}",

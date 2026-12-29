@@ -12,6 +12,7 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
+from fixture_work import fixture_work
 import tempfile
 
 from k33_daemons import claim_port
@@ -54,14 +55,17 @@ def main(work, held):
     c = other = None
     try:
         c = Cluster(work / 'c', [endpoint_port() for _ in range(3)])
-        mnt = mount_path(work / 'mnt')
-        mnt.mkdir(parents=True)
-        out = subprocess.run([str(REPO / 'efs-fuse'), c.ep(1), str(mnt), '-f'], capture_output=True, text=True,
-                             timeout=120)
-        assert out.returncode == 1 and 'metadata-only cluster cannot be mounted' in out.stdout + out.stderr, \
-            (out.returncode, out.stdout + out.stderr)
-        assert str(mnt.resolve()) not in Path('/proc/mounts').read_text().split(), 'the refused mount is mounted'
-        print('1. efs-fuse refused, nothing mounted PASS', flush=True)
+        if '--no-mount' in sys.argv:
+            print('1. mount refusal NOTRUN (--no-mount)', flush=True)
+        else:
+            mnt = mount_path(work / 'mnt')
+            mnt.mkdir(parents=True)
+            out = subprocess.run([str(REPO / 'efs-fuse'), c.ep(1), str(mnt), '-f'], capture_output=True, text=True,
+                                 timeout=120)
+            assert out.returncode == 1 and 'metadata-only cluster cannot be mounted' in out.stdout + out.stderr, \
+                (out.returncode, out.stdout + out.stderr)
+            assert str(mnt.resolve()) not in Path('/proc/mounts').read_text().split(), 'the refused mount is mounted'
+            print('1. efs-fuse refused, nothing mounted PASS', flush=True)
 
         client = work / 'refusal-client'
         subprocess.run([os.environ.get('CC', 'cc'), *cflags(), '-I', 'include', 'tests/live/d173_refusal_client.c', str(libefs()),
@@ -93,5 +97,5 @@ if __name__ == '__main__':
     if sys.platform != 'linux':
         print('D173 refusals: NOTRUN (needs Linux)')
         sys.exit(0)
-    with tempfile.TemporaryDirectory(prefix='d173-refusals-') as tmp, contextlib.ExitStack() as held:
+    with fixture_work(prefix='d173-refusals-') as tmp, contextlib.ExitStack() as held:
         main(store_dir(Path(tmp) / 'w'), held)

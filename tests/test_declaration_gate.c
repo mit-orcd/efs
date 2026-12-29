@@ -312,9 +312,22 @@ static void *accept_thread(void *arg)
     return NULL;
 }
 
+/* On shared hosts never bind a listener outside the assigned range. */
+static uint16_t fixture_port(void)
+{
+    const char *range = getenv("EFS_EVIDENCE_PORTS");
+    static unsigned next;
+    unsigned lo, hi;
+    if (!range) return 0;
+    CHECK(sscanf(range, "%u-%u", &lo, &hi) == 2 && lo && lo <= hi && hi <= 65535, "port range");
+    if (!next) next = lo;
+    CHECK(next <= hi, "ran out of assigned ports");
+    return (uint16_t)next++;
+}
+
 static void test_connect_declared(void)
 {
-    int lfd = efs_listen_tcp("127.0.0.1", 0, 4);
+    int lfd = efs_listen_tcp("127.0.0.1", fixture_port(), 4);
     CHECK(lfd >= 0, "listen");
     struct sockaddr_in sa;
     socklen_t sl = sizeof(sa);
@@ -550,7 +563,7 @@ static void daemon_reply_foreign(void)
 /* A connected loopback pair: a refusal's line names the peer's address. */
 static void tcp_pair(int sv[2], char client[32], char server[32])
 {
-    struct sockaddr_in a = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)}, b;
+    struct sockaddr_in a = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK), .sin_port = htons(fixture_port())}, b;
     socklen_t n = sizeof(a);
     int l = socket(AF_INET, SOCK_STREAM, 0);
     CHECK(l >= 0 && !bind(l, (struct sockaddr *)&a, n) && !listen(l, 1) && !getsockname(l, (struct sockaddr *)&a, &n), "listen");

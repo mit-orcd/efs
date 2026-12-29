@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from fixture_work import fixture_work
 import tempfile
 import time
 
@@ -105,7 +106,7 @@ def main(work):
         run = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=20)
         assert run.returncode != 0 and "O_DIRECT" in run.stdout + run.stderr, run.stdout + run.stderr
         assert not (full / "mdraft/identity.bin").exists(), "a refused first start left an identity"
-        (full / "data").unlink()
+        (full / "data").rename(work / "refused-data-file")
         serves(full, False)  # another address
         print("storage-init refusal leaves no identity, the next start serves PASS", flush=True)
 
@@ -322,5 +323,5 @@ if __name__ == "__main__":
         sys.exit("D173 start-order test requires Linux")
     if not SERVER.is_file():
         sys.exit("build tests/faults/efsd first")
-    with tempfile.TemporaryDirectory(prefix="d173-order-") as tmp:
+    with fixture_work(prefix="d173-order-") as tmp:
         main(Path(tmp))

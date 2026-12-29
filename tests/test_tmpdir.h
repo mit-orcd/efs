@@ -95,7 +95,7 @@ static void efs_test_report(void)
 static void efs_test_finish(int status)
 {
     if (getpid() != efs_test_owner) return;
-    if (status) { efs_test_report(); return; }
+    if (status || getenv("EFS_TEST_KEEP_WORK")) { efs_test_report(); return; }
     for (int i = 0; i < efs_test_nowned; i++)
         nftw(efs_test_owned[i], efs_test_rm_one, 32, FTW_DEPTH | FTW_PHYS);
 }

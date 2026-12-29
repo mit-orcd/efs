@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from fixture_work import fixture_work
 import tempfile
 import time
 
@@ -84,5 +85,5 @@ if __name__ == "__main__":
     if sys.platform != "linux":
         sys.exit("D173 shutdown-barrier test requires Linux")
     for metadata in (False, True):
-        with tempfile.TemporaryDirectory(prefix="d173-barrier-") as tmp:
+        with fixture_work(prefix="d173-barrier-") as tmp:
             main(Path(tmp), metadata)

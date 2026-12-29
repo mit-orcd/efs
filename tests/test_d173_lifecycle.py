@@ -1,6 +1,7 @@
 """Source boundaries for metadata-only lifecycle; live worker counts are separate."""
 from pathlib import Path
 import subprocess
+from fixture_work import fixture_work
 import tempfile
 import unittest
 
@@ -91,7 +92,7 @@ class Status(unittest.TestCase):
                 + cut("#define EFS_STATUS_PROBE_MS", "static int cmd_shrink_quota(")
                 + 'int main(int c, char **v) { mode = c > 1; (void)v; char *a[] = { "m:1" };\n'
                   '  return cmd_status(1, a); }\n')
-        with tempfile.TemporaryDirectory() as tmp:
+        with fixture_work() as tmp:
             exe = Path(tmp) / "status"
             subprocess.run(["cc", "-std=gnu11", "-Wall", "-Werror", "-I", str(ROOT / "include"),
                             "-I", str(ROOT / "src/common"), "-x", "c", "-", "-o", str(exe)],

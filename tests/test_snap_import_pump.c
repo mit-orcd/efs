@@ -146,7 +146,7 @@ static void run_captured(struct efs_raft_host *h, void (*fn)(struct efs_raft_hos
     close(saved);
     n = pread(fd, line, cap - 1, 0);
     close(fd);
-    unlink(path);
+    if (!getenv("EFS_TEST_KEEP_WORK")) unlink(path);
     line[n < 0 ? 0 : n] = 0;
 }
 
@@ -309,7 +309,7 @@ static void test_hard_error_requests_resync(void)
     close(saved);
     n = pread(fd, line, sizeof(line) - 1, 0);
     close(fd);
-    unlink(path);
+    if (!getenv("EFS_TEST_KEEP_WORK")) unlink(path);
     if (n < 0) n = 0;
     line[n] = 0;
     CHECK(strstr(line, "raft-snap: import failed group=0 incl=") != NULL &&
@@ -1234,7 +1234,7 @@ static int k199_apply(struct host_group *g, uint64_t index, const uint8_t *cmd, 
     close(saved);
     n = pread(fd, line, cap - 1, 0);
     close(fd);
-    unlink(path);
+    if (!getenv("EFS_TEST_KEEP_WORK")) unlink(path);
     line[n < 0 ? 0 : n] = 0;
     return rc;
 }

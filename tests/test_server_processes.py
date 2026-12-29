@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 import subprocess
+from fixture_work import fixture_work
 import tempfile
 import time
 root=Path(__file__).resolve().parents[1]
@@ -47,7 +48,7 @@ assert module.efsd_args(['efsd','--quota','1G','10.0.0.1:17432','/a,/b','--write
 assert module.efsd_args(['efsd','--join','10.0.0.1:17432','--listen','10.0.0.2:17500','/c'])==('17500','/c')
 assert module.efsd_args(['efsd','--join','/d','--meta-storage','/m'])==(None,'/d')
 assert module.efsd_args(['efsd','--join','10.0.0.1:17432','/e'])==(None,'/e')
-with tempfile.TemporaryDirectory(prefix='efs-exit-record-') as work:
+with fixture_work(prefix='efs-exit-record-') as work:
     path=Path(work)/'efsd.exit'
     assert module.read_exit_record(path) is None
     path.write_text('garbage\npid=1\n');assert module.read_exit_record(path) is None
@@ -81,7 +82,7 @@ int main(int argc,char **argv){
  fclose(f);return forced?3:0;
 }
 '''
-with tempfile.TemporaryDirectory(prefix='efs-owner-') as work:
+with fixture_work(prefix='efs-owner-') as work:
     directory=Path(work);storage=directory/'store';storage.mkdir();(storage/'log').mkdir()
     (storage/'mdraft').mkdir();(storage/'mdraft/identity.bin').touch()  # server.sh runs an unnamed store in the foreground (K498)
     # nohup can give this Python runner an ignored SIGINT disposition. The

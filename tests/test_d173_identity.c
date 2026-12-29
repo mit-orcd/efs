@@ -39,11 +39,10 @@ static void check_retry(void)
     assert(file >= 0 && write(file, marker, sizeof(marker)) == sizeof(marker) && !close(file));
     assert(!flock(lock, LOCK_EX | LOCK_NB));
     assert(PREPARE() == EFS_ERR_BUSY && !removed[0]);
-    assert(!close(lock) && !unlinkat(fd, ".efs-engine-lock", 0));
+    assert(!close(lock) && !renameat(fd, ".efs-engine-lock", fd, ".saved-lock"));
     assert(PREPARE() == EFS_ERR_UNSUPPORTED && !removed[0] && strstr(err, ".efs-engine-lock"));
     assert(!faccessat(fd, "data", F_OK, 0) && !faccessat(fd, ".efs-engine", F_OK, 0));
-    lock = openat(fd, ".efs-engine-lock", O_CREAT | O_EXCL | O_RDWR, 0600);
-    assert(lock >= 0 && !close(lock));
+    assert(!renameat(fd, ".saved-lock", fd, ".efs-engine-lock"));
     assert(PREPARE() == EFS_OK && strstr(removed, "data/") && strstr(removed, ".efs-engine"));
     member_store_close(&ms);
     lock = openat(fd, ".efs-engine-lock", O_CREAT | O_EXCL | O_RDWR, 0600);
