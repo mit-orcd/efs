@@ -28093,6 +28093,15 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
             t = ug.txid;
         } else
             fill_txid(h, &t);
+#if EFS_FAULTS
+        /* K626 test hook: between the lease read above and the PREPAREs. The line prints whether or not the gate holds. */
+        if (getenv("EFS_FAULT_UNLINK_HOLD_DECIDED_FILE")) {
+            fprintf(stderr, "host-fault: unlink decided ino=%llu last=%d held=%d pg=%u dg=%u ig=%u\n",
+                    (unsigned long long)row.ino, last, held, (unsigned)efs_raft_shard_group(psh),
+                    (unsigned)efs_raft_shard_group(dsh), (unsigned)efs_raft_shard_group(ish));
+            host_fault_hold_file("EFS_FAULT_UNLINK_HOLD_DECIDED_FILE");
+        }
+#endif
         /* Every PREPARE goes into one cohort and is waited for once
          * (host_unlink_txn_prepare); all have applied before the pin, the
          * still-local check and DECIDE. A refusal or a failed proposal drops
