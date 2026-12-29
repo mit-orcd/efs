@@ -1993,6 +1993,33 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D245 (Dec 29, 2026): releases 1.0.6 (speed on names) and 1.0.7 (error numbers and time stamps)
+
+Mike, Dec 29, typed in the reviewer's session and relayed by the reviewer to the tech lead (not typed in the session that
+records it): asked "Do you take the corrected scope for 1.0.6 and 1.0.7?", Mike answered "Yes, both". The scope is that of
+[the proposal page](../status/2026-12/release-106-107-proposal-20261229.md), in its corrected form.
+
+- **1.0.6, speed on names, mount program only:** [K654](../status/k/K654.md), [K608](../status/k/K608.md), [K359](../status/k/K359.md), and
+  [K637](../status/k/K637.md) only if it can be repaired on the client's side or with the metadata track's word. Each starts with a
+  count of requests per call; one under 5 % of its call is dropped.
+- **1.0.7, error numbers and time stamps as Linux gives them:** [K517](../status/k/K517.md) with [K478](../status/k/K478.md) (a port of
+  `claude/fix-k517-2`), [K526](../status/k/K526.md), [K412](../status/k/K412.md) (after the choice of clock) and [K481](../status/k/K481.md) (after 1.0.4,
+  which works in the same file).
+
+Both start after 1.0.3 is tagged and 1.0.4 has ended. The yes is for the scope, not for starting or for who does the work.
+
+Not decided: [K639](../status/k/K639.md) (a release of its own, after a design and Mike's decision) and [K672](../status/k/K672.md) (a candidate
+for 1.0.7, named after the question was asked; its release stays not named).
+
+Not in it: [K451](../status/k/K451.md) (nothing to repair; its mounted case has passed) and [K439](../status/k/K439.md), which the page left out
+until the row was rewritten. It is rewritten since: a program never gets `EBUSY` there.
+
+Changed by this: [D229](#d229-dec-28-2026-seven-client-rows-go-into-12-the-five-most-severe-client-findings-go-into-102)
+put [K608](../status/k/K608.md) into 1.2; it is now 1.0.6. [K517](../status/k/K517.md), [K526](../status/k/K526.md), [K478](../status/k/K478.md),
+[K481](../status/k/K481.md) (fable, Dec 22 and 23) and [K412](../status/k/K412.md) (D164) leave 1.2, and [K359](../status/k/K359.md) leaves 1.3 (the user,
+Dec 13). The 1.2 and 1.3 checklists still list them. The [roadmap](../status/release-roadmap.md) calls its releases buckets, not a
+sequence (D174); these two have the start condition above.
+
 ### D244 (Dec 29, 2026): release 1.0.5, RDMA performance
 
 Mike's words of Dec 29, relayed by the reviewer (not typed in the session that records them): "place the most severe handful
