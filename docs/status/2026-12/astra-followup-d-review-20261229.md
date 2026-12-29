@@ -38,5 +38,9 @@ by me, no figure, path, command or identifier changed). Nothing was re-run by me
 - K633: cause candidate "the directory stays in the SPLITTING layout, so every create in a lane of the other group
   is a two-group transaction"; half of the calls, about 7 more records each call on average. Not a repair yet.
 - K391: the per-store part is not confirmed on 1.0.2 at 1 and 12 stores.
-- New for the create rate against NFS: 7 of 8 records per create are open-file state. Which of them the program
-  waits for is package E step 2.
+- The 8 records per create are NOT new (corrected the same day, after the tech lead's note): the page
+  [creates48-commands-20261225.md](creates48-commands-20261225.md) had them from source and kept logs, and it answers
+  which the program waits for: two, the CREATE and the open step; the other six are waited for by nobody on an empty
+  file. Package D confirms the count on 1.0.2. All steps named there together bring 1.3 to 2 times and do not reach
+  the NFS goal. What is not known is where 15 of the 19.9 ms of a create with 48 writers go; package E step 2 was
+  changed to measure that, and the bytes per catalogue publication (K673).
