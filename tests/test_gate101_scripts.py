@@ -149,18 +149,20 @@ if not all(n in cell for n in need) or cell.index(need[1]) > cell.index('for s i
 sys.path.insert(0, str(gate))
 import k122_judge as j
 def arm(a, slow=10, t=0.5, extra=None):
-    rows = [(a, 1.5 if i < slow else t, True, 0, 0) for i in range(50)]
+    rows = [(a, 1.5 if i < slow else t, True, 0, 0, 0, 0) for i in range(50)]
     if extra:
         rows[-1] = (a,) + extra
     return rows
 good = arm('base') + arm('head')
 want = {'pass': (0, good),
-        'a check failed': (1, arm('base') + arm('head', extra=(0.5, False, 0, 0))),
+        'a check failed': (1, arm('base') + arm('head', extra=(0.5, False, 0, 0, 0, 0))),
         'more slow runs than 1.0.1': (1, arm('base') + arm('head', slow=24)),
         'median': (1, arm('base') + arm('head', t=0.63)),
-        'a 30 s call': (1, arm('base', extra=(30.0, True, 0, 0)) + arm('head')),
-        'an error': (1, arm('base') + arm('head', extra=(0.5, True, 1, 0))),
-        'a short count': (1, arm('base') + arm('head', extra=(0.5, True, 0, 1))),
+        'a 30 s call': (1, arm('base', extra=(30.0, True, 0, 0, 0, 0)) + arm('head')),
+        'a pwrite error': (1, arm('base') + arm('head', extra=(0.5, True, 1, 0, 0, 0))),
+        'an fsync error': (1, arm('base') + arm('head', extra=(0.5, True, 0, 1, 0, 0))),
+        'a close error': (1, arm('base', extra=(0.5, True, 0, 0, 1, 0)) + arm('head')),
+        'a short count': (1, arm('base') + arm('head', extra=(0.5, True, 0, 0, 0, 1))),
         'a run missing': (3, good[1:])}
 got = {n: j.judge(rows)[0] for n, (_, rows) in want.items()}
 if got != {n: w for n, (w, _) in want.items()}:
