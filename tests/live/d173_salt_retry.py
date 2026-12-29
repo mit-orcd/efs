@@ -13,6 +13,9 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 
+sys.path.insert(0, str(ROOT / 'tests'))
+from sanitize_env import cflags  # noqa: E402
+
 HARNESS = r'''
 #include "efs/byteorder.h"
 #include "efs/kv_key.h"
@@ -155,7 +158,7 @@ def main():
     unit.write_text(HARNESS.replace('@HOST_FORM@', body))
     binary = work / 'salt'
     subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + [
-        '-std=gnu11', '-UNDEBUG', '-Wall', '-Wextra', '-Werror', '-I', str(ROOT / 'include'),
+        *cflags(), '-std=gnu11', '-UNDEBUG', '-Wall', '-Wextra', '-Werror', '-I', str(ROOT / 'include'),
         str(unit), str(ROOT / 'src/common/membership.c'), '-o', str(binary)], check=True)
     return subprocess.run([str(binary)], timeout=10).returncode
 

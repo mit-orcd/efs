@@ -7,20 +7,44 @@ import subprocess
 import tempfile
 
 from d173_missing_membership import hashes, store_root, ROOT
+from sanitize_env import cflags, libefs
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--larger', action='store_true')
+parser.add_argument('--check-reader', action='store_true')
 args = parser.parse_args()
 work = Path(tempfile.mkdtemp(prefix='inspect-', dir=store_root()))
 print('kept', work, flush=True)
 tool = work / 'input'
-subprocess.run(['cc', '-Iinclude', 'tests/live/d173_inspect_input.c', 'libefs.a',
-                '-pthread', '-lm', '-ldl', '-libverbs', '-o', tool], check=True)
+inspector = ROOT / 'efs-meta-inspect'
+
+
+def build(source, output):
+    subprocess.run(['cc', *cflags(), '-Iinclude', '-Ideps/blake3', source, libefs(),
+                    '-pthread', '-lm', '-ldl', '-libverbs', '-o', output], check=True)
+
+
+build('tests/live/d173_inspect_input.c', tool)
+if args.check_reader:
+    # Neither test-bins nor the default sanitizer build needs the standalone tool.
+    inspector = work / 'inspect'
+    build('src/bench/meta_inspect.c', inspector)
+    reader = work / 'reader'
+    build('tests/live/d173_formation_read.c', reader)
+    a, b, c, d = [work / name for name in ('member-a', 'member-b', 'member-partial', 'member-other')]
+    for path in (a, b, c, d):
+        subprocess.run([tool, path, path.name], check=True)
+    before = [hashes(path) for path in (a, b, c, d)]
+    assert subprocess.check_output([reader, a, b, c], text=True).split() == ['3', '3', '1']
+    different = subprocess.run([reader, a, b, d], capture_output=True, text=True)
+    assert different.returncode == 1 and 'divergent' in different.stderr, different
+    assert before == [hashes(path) for path in (a, b, c, d)]
+    print('D173 stopped membership reader PASS')
 
 
 def inspect(path, *opts, refused=False, count=1):
     before = hashes(path)
-    result = subprocess.run([ROOT / 'efs-meta-inspect', *opts, path], capture_output=True, text=True)
+    result = subprocess.run([inspector, *opts, path], capture_output=True, text=True)
     assert hashes(path) == before, path
     if refused:
         assert result.returncode == 1 and 'already a member' in result.stderr and not result.stdout, result

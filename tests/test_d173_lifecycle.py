@@ -2,6 +2,7 @@
 from pathlib import Path
 import subprocess
 from fixture_work import fixture_work
+from sanitize_env import cflags
 import tempfile
 import unittest
 
@@ -48,7 +49,7 @@ int main(void)
 '''
         with fixture_work() as tmp:
             exe = Path(tmp) / "lat"
-            subprocess.run(["cc", "-std=gnu11", "-Wall", "-Werror", "-I", str(ROOT / "src/client"), "-x", "c", "-",
+            subprocess.run(["cc", *cflags(), "-std=gnu11", "-Wall", "-Werror", "-I", str(ROOT / "src/client"), "-x", "c", "-",
                             "-o", str(exe)], input=code, text=True, check=True)
             subprocess.run([str(exe)], check=True)
 
@@ -136,7 +137,7 @@ class Status(unittest.TestCase):
                   '  return cmd_status(1, a); }\n')
         with fixture_work() as tmp:
             exe = Path(tmp) / "status"
-            subprocess.run(["cc", "-std=gnu11", "-Wall", "-Werror", "-I", str(ROOT / "include"),
+            subprocess.run(["cc", *cflags(), "-std=gnu11", "-Wall", "-Werror", "-I", str(ROOT / "include"),
                             "-I", str(ROOT / "src/common"), "-x", "c", "-", "-o", str(exe)],
                            input=code, text=True, check=True)
             meta = subprocess.run([str(exe), "metadata"], text=True, capture_output=True)
