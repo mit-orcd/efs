@@ -42,7 +42,8 @@ records it): asked "Do you take the corrected scope for 1.0.6 and 1.0.7?", Mike 
   `claude/fix-k517-2`), [K526](k/K526.md), [K412](k/K412.md) (after the choice of clock) and [K481](k/K481.md) (after 1.0.4,
   which works in the same file).
 
-Both start after 1.0.3 is tagged and 1.0.4 has ended. The yes is for the scope, not for starting or for who does the work.
+Both start after 1.0.3 is tagged and 1.0.4 has ended (changed for 1.0.6, last paragraph). The yes is for the scope, not for
+starting or for who does the work.
 
 Not decided: [K639](k/K639.md) (a release of its own, after a design and Mike's decision) and [K672](k/K672.md) (a candidate
 for 1.0.7, named after the question was asked; its release stays not named).
@@ -55,7 +56,13 @@ Changed by this: [D229](#d229-dec-28-2026-seven-client-rows-go-into-12-the-five-
 put [K608](k/K608.md) into 1.2; it is now 1.0.6. [K517](k/K517.md), [K526](k/K526.md), [K478](k/K478.md),
 [K481](k/K481.md) (fable, Dec 22 and 23) and [K412](k/K412.md) (D164) leave 1.2, and [K359](k/K359.md) leaves 1.3 (the user,
 Dec 13). The 1.2 and 1.3 checklists still list them. The [roadmap](release-roadmap.md) calls its releases buckets, not a
-sequence (D174); these two have the start condition above.
+sequence (D174); these two have the start condition above (for 1.0.6 see the next paragraph).
+
+Dec 29, later: Mike asked the reviewer for a work package so that Grok does 1.0.6 in parallel and independently, as 1.0.4
+(relayed by the reviewer to the tech lead). **1.0.6 no longer waits for 1.0.4**: Grok works on branch `grok/106` from
+1.0.3's head `b1e8ac72db`, by the brief `review-20261217/in/grok-106-brief-20261229.md` (outside Git). Grok owns
+[K608](k/K608.md), [K359](k/K359.md), [K654](k/K654.md) and, for a unit test only, [K637](k/K637.md). 1.0.7's start condition
+stays.
 
 ## D244 (Dec 29, 2026): release 1.0.5, RDMA performance
 

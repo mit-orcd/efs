@@ -482,7 +482,7 @@ Historical October 22 legend (retained):
 | K356 | reclaim deletes with a fixed four threads per member, and one file by one thread, whatever the store count or backlog, so more drives do not free space faster | Server reclaim, fixed rate per member (D113; source reading, not measured). Split (fable's ruling, Dec 21, wave 1245): reclaim rate at 4 and 14 stores is alpha 1.1 (storage engine, D158 names the row); the write-after-unlink ENOSPC fix (L43) is alpha 1.2 (D141) | OPEN | no | [K356](k/K356.md) |
 | K357 | all of a member's metadata sits on one store root, so a member with many drives keeps its key store, Raft log and snapshots on one | Server metadata placement, a cap per member (D113; source reading); alpha 1.4 since Dec 23 (D192), before that 1.3 | OPEN | no | [K357](k/K357.md) |
 | K358 | degraded stripes are rebuilt one at a time by the group leader, so the time to full protection grows with data and not shorter with more members | Server rebuild, a serial cap (source reading; rate measured on one host in K36); alpha 1.1, storage engine and fragments (the user, Dec 13 (wave 532)) | OPEN | no | [K358](k/K358.md) |
-| K359 | statvfs() asks every member for its usage one after another, so df costs the sum of the members' replies | Client statfs, cost growing with member count (source reading); alpha 1.3 (the user, Dec 13 (wave 532)) | OPEN | no | [K359](k/K359.md) |
+| K359 | statvfs() asks every member for its usage one after another, so df costs the sum of the members' replies | Client statfs, cost growing with member count (source reading) | OPEN | no | [K359](k/K359.md) |
 | K360 | the metadata store writes most of its bytes merging small new files with each other: 689 GB written to store 20 GB of rows at 100M files | Server metadata store (kv_compact), write amplification growing with store size; alpha 1.5 since Dec 23 (D192), before that 1.1 (D121) | OPEN | no | [K360](k/K360.md) |
 | K361 | study, not a repair: how the metadata store behaves from 100 million to 4 billion files, where loading and running it spend time and space, and whether its design holds at 2^32 | Server metadata store (`src/kv`), scale analysis and verdict (alpha 1.4 since Dec 23 (D192), before that 1.1) | OPEN | no | [K361](k/K361.md) |
 | K362 | metadata rows are stored larger than they need to be: a file with data costs about 540-640 bytes of rows on each voter, one 213-byte row per 128 KiB chunk | Server metadata store format, space and write volume (alpha 1.5 since Dec 23 (D192), before that 1.1; a store-format change is accepted) | OPEN | no | [K362](k/K362.md) |
@@ -574,7 +574,7 @@ Historical October 22 legend (retained):
 | K448 | four test-long cells run about three times their budget rows on fcstor hosts, on devel and branches alike | tests, gate timing | CLOSED | no | [K448](k/K448.md) |
 | K449 | with one member hung but connected, the first call per mount that reaches it takes about 5 s (5.0-6.1 s); a killed member costs only the election (about 1.3 s) | client, connection admission, latency | FIXED | no | [K449](k/K449.md) |
 | K450 | a process that is not UID 0 but holds CAP_FOWNER gets EPERM from utimensat() with explicit times and from chmod() on a file it does not own; Linux returns 0 | client, permissions, POSIX | FIXED | no | [K450](k/K450.md) |
-| K451 | any user may set the times of the mount's top directory to now without write permission on it; Linux returns -1 EACCES | client, permissions, POSIX | OPEN | no | [K451](k/K451.md) |
+| K451 | any user may set the times of the mount's top directory to now without write permission on it; Linux returns -1 EACCES | client, permissions, POSIX | CLOSED | no | [K451](k/K451.md) |
 | K452 | client.sh stop does not reach the mount when the members have no metadata leader (efs-fuse --stop itself does) | client, stop control | FIXED | no | [K452](k/K452.md) |
 | K453 | when the session end gives up at unmount, the mount prints no line naming the session uuid and the fence command | client, unmount, operator output | FIXED | no | [K453](k/K453.md) |
 | K454 | rmdir() of a directory that once held more than 65,536 names leaves 64 rows and its inode number in the metadata store for good; so does a rename() that replaces one | metadata leak | OPEN | no | [K454](k/K454.md) |
@@ -798,7 +798,7 @@ Historical October 22 legend (retained):
 | K672 | open() or stat() of a name that is already waiting when the mount learns it is shut out returns EIO only after its full 30 s | client, time to an error on a fenced mount | OPEN | no | [K672](k/K672.md) |
 | K673 | in a directory past 65,536 entries a server wrote about 360 to 400 KB of its find and statistics catalogue per file created or deleted, averaged over 2,000 calls (all writes per create were 2.9 KB below that size) | metadata database, the .efs query catalogue; drive bytes | OPEN | no | [K673](k/K673.md) |
 
-Current counts: 79 FIXED / 273 VERIFIED / 19 VERIFY / 23 CLOSED / 9 DECIDED / 270 OPEN (673 rows).
+Current counts: 79 FIXED / 273 VERIFIED / 19 VERIFY / 24 CLOSED / 9 DECIDED / 269 OPEN (673 rows).
 <!-- K-REGISTER:END -->
 
 
