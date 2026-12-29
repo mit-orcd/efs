@@ -795,8 +795,9 @@ Historical October 22 legend (retained):
 | K669 | creating a file sends the create request to the server twice, first only to ask whether it is already known | performance, measured | OPEN | no | [K669](k/K669.md) |
 | K670 | efs-bench over RDMA sets up no connection, and its last line still says BENCH_OK | benchmark tool; no mount is affected | OPEN | no | [K670](k/K670.md) |
 | K671 | eight readers are slower on eight files of one directory than on one shared file: 0.764 against 1.404 GiB/s (RDMA, 64 KiB reads) | client read path, many files | OPEN | no | [K671](k/K671.md) |
+| K672 | open() or stat() of a name that is already waiting when the mount learns it is shut out returns EIO only after its full 30 s | client, time to an error on a fenced mount | OPEN | no | [K672](k/K672.md) |
 
-Current counts: 79 FIXED / 273 VERIFIED / 19 VERIFY / 23 CLOSED / 9 DECIDED / 268 OPEN (671 rows).
+Current counts: 79 FIXED / 273 VERIFIED / 19 VERIFY / 23 CLOSED / 9 DECIDED / 269 OPEN (672 rows).
 <!-- K-REGISTER:END -->
 
 
