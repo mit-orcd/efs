@@ -229,7 +229,8 @@ static void listalloc_case(struct efs_kv *kv)
             break;
         }
         printf("listalloc: allocation %d refused, merge rc=%d\n", n, rc);
-        CHECK(rc == EFS_ERR_NOMEM, "a refused list is NOMEM");
+        /* BUSY: K545's read-back of the new file had no memory; the inputs are kept and merged again. */
+        CHECK(rc == EFS_ERR_NOMEM || rc == EFS_ERR_BUSY, "a refused list is NOMEM");
     }
     if (slot_refused < 2) {
         printf("NOTRUN k580 listalloc: %d list allocations refused\n", slot_refused);
