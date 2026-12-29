@@ -289,6 +289,14 @@ No new persistent marker distinguishes those states.
 
 ### Formation is a separate check
 
+Before stopping a fresh three-member cluster, run `efs-mgmt raft-status HOST:PORT`
+on each member. Wait for the same leaders and `formation_complete=1` on all
+three distinct members. Each member checks both stored records against
+its membership and waits for evidence of a completed local sync. A zero
+means the check could not confirm both records at that moment. A write
+still waiting for sync can also give zero. The first positive status
+check writes one line in that member's log. Restart rules are unchanged.
+
 In a three-member test the first stopped store held only group 0's
 membership key, even though both groups had leaders and matching rows.
 The new preflight would refuse that copy. This is a real startup risk.
