@@ -57,6 +57,7 @@ const char *efs_strerror(int rc)
     case EFS_ERR_UNSUPPORTED: return "unsupported log encoding";
     case EFS_ERR_TXN_FULL: return "entry too large for one apply";
     case EFS_ERR_TXN_VALUE: return "transaction record value over bound";
+    case EFS_ERR_STORE: return "local KV store block unreadable";
     case EFS_ERR_FRAG_FORMAT: return "unknown fragment format";
     case EFS_ERR_FRAG_IDENTITY: return "fragment identity mismatch";
     case EFS_ERR_FENCED: return "session fenced";

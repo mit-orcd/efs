@@ -17,6 +17,7 @@ COMMIT=$1; DRY=${2:-}
 COORD=$(cd "$(git -C "$ROOT" rev-parse --git-common-dir)/.." && pwd)/.claude/coord-scripts
 . "$ROOT/scripts/standing_cluster.sh" --lib
 C=$(git -C "$ROOT" rev-parse --verify --quiet "$COMMIT^{commit}") || die "no commit $COMMIT"
+R=$(git -C "$ROOT" rev-parse "$C^{tree}")   # what the hosts archive: send-src.sh does not always put the commit id there
 C12=${C:0:12}
 SEND=$COORD/send-src.sh
 OUT=${TAKEOVER_OUT:-$(mktemp -d "${TMPDIR:-/tmp}/k475-takeover.XXXXXX")}
@@ -144,7 +145,7 @@ $FBIN_LINE
 T=\$HOME/orcd/scratch/efs/$C12-takeover-\$(hostname -s)
 if [ ! -f "\$BIN/built" ]; then
   [ ! -e "\$T" ] || { echo "partial tree \$T: remove it first"; exit 7; }
-  mkdir -p "\$T" && git -C \$HOME/orcd/scratch/efs/efs-src.git archive \$C Makefile include src tests scripts deps | tar -x -C "\$T" || exit 7
+  mkdir -p "\$T" && git -C \$HOME/orcd/scratch/efs/efs-src.git archive $R Makefile include src tests scripts deps | tar -x -C "\$T" || exit 7
   cd "\$T" && export EFS_GIT_ID=\$C12 EFS_GIT_DESCRIBE=\$C12 EFS_GIT_BRANCH=takeover-\$C12
   targets="efsd efs-fuse efs-mgmt"; [ "\$MEMBER" = 0 ] || targets="\$targets tests/faults/efsd"
   make -j8 \$targets LIBFUSE_VERSION=\$FUSEV > build.log 2>&1 || { tail -n 40 build.log; exit 6; }
@@ -156,7 +157,7 @@ fi
 $(cat "$ROOT/scripts/evidence/gate101/gate_hooks.sh" | sed -n '/^gate_hooks() {/,/^}/p;/^gate_tree_check() {/,/^}/p')
 GATE_RELEASE='${GATE_RELEASE:-}'
 C=$C12
-git -C \$HOME/orcd/scratch/efs/efs-src.git -c core.quotepath=false ls-tree -r \$C -- Makefile include src tests scripts deps | gate_tree_check "\$T" || exit 8
+git -C \$HOME/orcd/scratch/efs/efs-src.git -c core.quotepath=false ls-tree -r $R -- Makefile include src tests scripts deps | gate_tree_check "\$T" || exit 8
 if [ "\$MEMBER" = 1 ]; then gate_hooks faults "\$BIN/efsd" || exit 8; else gate_hooks plain "\$BIN/efs-fuse" || exit 8; fi
 cd "\$BIN" && ./efsd --version | grep "^efsd \$C " && ./efs-fuse --version | grep "^efs-fuse \$C "
 BODY

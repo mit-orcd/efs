@@ -138,7 +138,7 @@ int efs_conn_recv_msg(struct efs_conn *c, uint8_t *type, void **payload, uint32_
     *payload = calloc(1, 1); *len = 1;
     return 0;
 }
-''' + fn('static void rpc_note_leader(') + fn('static uint32_t raft_group_voters(') + walk + hint + r'''
+''' + fn('static void rpc_note_leader(') + fn('static uint32_t raft_group_voters(') + src[src.index('#define RPC_BUSY_MOVE_N'):src.index('\n}', src.index('static void rpc_note_ok('))+3] + walk + hint + r'''
 static int rpc_writer_retry_pause(unsigned attempt);
 ''' + fn('static void rpc_forget_leader(') + fn('static void rpc_retry_peer(') + fn('static int rpc_hintless_refused(') \
     + fn('static int rpc_writer_retry_pause(', 1) + paced + fn('int efs_client_rpc_readdir_cur(') \

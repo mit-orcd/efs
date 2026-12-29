@@ -322,6 +322,10 @@ enum efs_msg_type {
     EFS_MSG_KV_DIGEST = 249,
     EFS_MSG_KV_DIGEST_REPLY = 250,
     EFS_MSG_MODE_REFUSED = 251,
+    /* K546: does this voter's store hold the inode row, after its own
+     * ReadIndex? Request efs_msg_inode_row_read, reply ..._reply. */
+    EFS_MSG_INODE_ROWS_READ = 252,       /* 251 is D173's */
+    EFS_MSG_INODE_ROWS_READ_REPLY = 253,
 };
 /* MODE_REFUSED payload is exactly [code:u8][request kind:u8]. */
 #define EFS_MODE_REFUSED_CODE 1u
@@ -606,6 +610,14 @@ struct efs_msg_segment_put_reply { int32_t rc; };
  * EFS_PACK_OBJECT_MAX_BYTES (pack_mapping.h, asserted in raft_host.c). */
 #define EFS_PACK_OBJECT_READ_BYTES (128u + EFS_PACK_LEDGER_MAX_BYTES + EFS_HASH_SIZE)
 struct efs_msg_pack_object_read { uint32_t group, reserved; uint64_t id, generation; };
+/* rc: EFS_OK (the row is there), EFS_ERR_NOT_FOUND (absent after the
+ * ReadIndex, no pending intent), anything else is no answer. */
+#define EFS_INODE_ROWS_MAX 1024u
+#define EFS_INODE_ROW_ABSENT 0u
+#define EFS_INODE_ROW_PRESENT 1u
+#define EFS_INODE_ROW_UNKNOWN 2u
+struct efs_msg_inode_rows_read { uint32_t group, count; uint64_t ino[EFS_INODE_ROWS_MAX]; };
+struct efs_msg_inode_rows_read_reply { int32_t rc; uint32_t group, count; uint8_t row[EFS_INODE_ROWS_MAX]; };
 /* rc: EFS_OK (object[0..len) is the encoded object), EFS_ERR_NOT_FOUND
  * (absent after the ReadIndex: proven gone), anything else refuses. */
 /* degraded (K37): the segment's degraded-mark mask at the same read
@@ -652,6 +664,7 @@ struct efs_reclaim_status {
     uint64_t pending_bytes, credited_bytes, phys_avail_bytes, phys_refused;
     uint32_t fail_closed, recovering;
     uint64_t recovered;
+    uint64_t undecided; /* K546: dirs/segments a rebuild could not judge; kept and asked again */
 };
 /* Process-local observations, reset on restart. Namespace bytes are logical
  * metadata bytes observed at deletion, never physical reclaimed bytes. */
@@ -828,6 +841,10 @@ struct efs_raft_peer_status {
     uint64_t image;     /* K475: 1 needs an image, 2 receiving one, 3 importing it, 0 none of these */
 };
 
+/* The way back from a failed KV store, in the halt line: the first while the store is not marked bad. */
+#define EFS_HALT_STORE_WHY "KV store stopped taking writes (WAL, flush or merge): check the data drive and its free space, then restart efsd on this node"
+#define EFS_HALT_REBUILD_WHY "KV store failed (WAL, flush or merge): stop this member and rebuild from a sound member: efsd --rebuild-kv STORAGE"
+
 struct efs_raft_group_status {
     uint8_t group;
     uint8_t role;    /* EFS_RAFT_FOLLOWER/CANDIDATE/LEADER */
@@ -837,7 +854,8 @@ struct efs_raft_group_status {
     uint32_t voters; /* committed voting-set bitmask (app_old) */
     uint8_t retired; /* K33: not a target voter; never campaigns or serves */
     uint8_t young;   /* K475: the leader began under 2 s ago: an unanswered voter is not yet known */
-    uint8_t pad2[2];
+    uint8_t halted;  /* K507: 1 halted, damaged KV store; 2 halted, any other cause; 3 the member's store failed (K545); 4 its writes stopped, the store not marked bad: a restart ends it */
+    uint8_t pad2[1];
     /* D173: what a metadata-only member's replica refused and halted on; all 0: nothing. tag 0 with a kind: an image */
     uint8_t refused_tag, refused_sub, refused_kind;
     uint64_t term;
@@ -876,6 +894,10 @@ struct efs_msg_raft_status_reply {
     uint64_t kv_apply_deferred, admit_busy;
     /* D4: KV memtable flushes and compactions completed since start. */
     uint64_t kv_flushes, kv_compactions;
+    /* K507: the segment read apply is retrying or gave up on; pass 0 = none. */
+    uint32_t kv_read_pass, kv_read_errno;
+    uint64_t kv_read_off;
+    char kv_read_file[64];
     struct efs_raft_group_status groups[EFS_RAFT_HOST_MAX_GROUPS];
 };
 
@@ -1066,7 +1088,7 @@ struct efs_msg_data_commit_reply {
     uint32_t roots;       /* async roots covered */
     uint64_t boot_epoch;  /* nonzero durability verifier; retained only after all-root clean stop */
     uint32_t history;     /* efs_data_commit_history entries that follow */
-    uint32_t reserved;
+    uint32_t reserved;    /* K490: reads under boot_epoch that found no fragment (low 32 bits) */
 };
 /* Barrier history (K110): one entry per predecessor incarnation of a root
  * whose last completed barrier is proven (clean verified recovery dropped
@@ -2292,6 +2314,9 @@ struct efs_conn;
 
 int efs_conn_send_msg(struct efs_conn *c, uint8_t type, const void *payload,
                       uint32_t payload_len);
+int efs_conn_send_msg_held(struct efs_conn *c, uint8_t type,
+                           const void *part1, uint32_t part1_len,
+                           const void *part2, uint32_t part2_len);
 int efs_conn_send_msg_parts(struct efs_conn *c, uint8_t type,
                             const void *part1, uint32_t part1_len,
                             const void *part2, uint32_t part2_len);

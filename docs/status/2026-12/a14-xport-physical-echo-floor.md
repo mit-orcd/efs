@@ -26,10 +26,6 @@ Payload (B) | TCP p50 | TCP p99 | RDMA p50 | RDMA p99 | Size basis
 131,072 | 248.371 [246.337, 263.790] | 297.613 [266.324, 305.497] | 111.326 [110.586, 111.738] | 122.668 [116.987, 125.573] | 128 KiB chunk-shaped probe, source benchmark reference
 1,048,576 | 1192.144 [1181.595, 1200.710] | 1304.122 [1285.818, 1311.706] | 640.319 [639.468, 640.840] | 662.822 [660.066, 673.121] | Echo CLI ceiling probe
 
-**Correction, Dec 28:** the labels of the 251 and 252 rows are wrong. With the 32-byte envelope both payloads were already sent
-from a buffer; the last inline payload is at most 219 bytes. The measured times stand. The bench ran with 64 receive buffers
-(its default; this page names no other), a mount has 6. [K597](../k/K597.md).
-
 The fixed 80-byte body represents an empty AppendEntries request or an
 empty-entry semantic reply by encoding size. The 124-byte probe assumes
 one 32-byte command plus its 12-byte entry header. The 251- and 252-byte

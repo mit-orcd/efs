@@ -40,6 +40,9 @@ client = ''.join([
     fn('static int rpc_send_recv_shard('), fn('static int rpc_send_recv_dual_once(', 2),
     fn('static int rpc_send_recv_dual(', 2)])
 
+# K395's skip rule, from the source, with its per-call record.
+busy_skip = ('static uint32_t raft_group_voters(uint8_t g, int n) { (void)g; (void)n; return 7; }\n' +
+             s[s.index('struct rpc_busy_skip {'):s.index('\n}', s.index('void rpc_busy_skip_ends('))+3])
 code = r'''
 #include "efs/busy_pace.h"
 #include "efs/metrics.h"
@@ -72,10 +75,14 @@ static int rpc_send_recv_dual_once(uint8_t,const void*,uint32_t,uint8_t,void*,ui
 struct efs_conn {unsigned node;int have;struct efs_msg_inode_reply r;};static struct efs_conn conns[4];
 static void rpc_learn_leader(const struct efs_msg_inode_reply*r){(void)r;}
 static unsigned g_group_leader[2];
+static efs_node_id_t g_last_ok[2] __attribute__((unused)); static void __attribute__((unused)) rpc_note_ok(uint8_t g, efs_node_id_t n){(void)g;(void)n;} enum { RPC_BUSY_MOVE_N = 3 };
+enum { EFS_RAFT_GROUP_SHARD = 0, EFS_RAFT_GROUP_SHARD2 = 2 };
+
 static struct {unsigned node_count;} g_client={3};
 static struct efs_meta_read_routes g_read_routes={.mu=PTHREAD_MUTEX_INITIALIZER};
 static int up[4]={0,1,1,1};
 static int efs_client_node_is_down(efs_node_id_t n){return !up[n];}
+''' + busy_skip + r'''
 static struct efs_conn *efs_client_conn_get(efs_node_id_t n){return n<=3&&up[n]?&conns[n]:NULL;}
 static struct efs_conn *raft_voter_conn_skip(uint32_t sh,efs_node_id_t*n,efs_node_id_t skip){(void)sh;
  for(efs_node_id_t i=1;i<=3;i++){if(up[i]&&i!=skip){*n=i;conns[i].node=i;return &conns[i];}}

@@ -227,7 +227,7 @@ def lost(c, case):
             helper = Path(__file__).resolve().parent / 'live/k201_committed_read'
             assert os.access(helper, os.X_OK), f'missing test prerequisite {helper}'
             snapshot = subprocess.Popen([helper, c.ep(1), image], stdin=subprocess.PIPE,
-                                        stdout=subprocess.PIPE, text=True)
+                                        stdout=subprocess.PIPE, text=True, env=env)
             assert select.select([snapshot.stdout], [], [], 20)[0]
             assert snapshot.stdout.readline() == 'observer ready\n'
         A, x, xfd, one_, two, th, answer, ino = park_appends(c, case)

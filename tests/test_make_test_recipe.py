@@ -17,6 +17,8 @@ pass silently.
 """
 # Python tests the recipe does not run, each with its reason.
 NOT_WIRED = {
+    'tests/test_k629_mkfs_formed.py': 'K629 red unit: raft-mkfs is refused after 20 s for a cluster the automatic formation completed; red until fixed; by hand: python3 tests/test_k629_mkfs_formed.py',
+    'tests/test_k510_truncate_mounted.py': 'K510 mounted arms A to K, 4 to 5 minutes, does not fit test-slow: by hand: gate102 part 7',
     'tests/test_k484_mount_full.py': 'K484 mounted cell (three daemons behind a proxy each and a FUSE mount, Linux), not in make test because it needs a mount and takes six cases on one cluster: by hand, make -j4 all then EFS_STORE_ROOT=<run dir> TMPDIR=<run dir> python3 tests/test_k484_mount_full.py [discovery|declare|full|full-daemon|hold|hold-other|hold-recovers|mute|late]',
     'tests/test_k498_lost_member.py': 'K495 walk, by hand: green since K475 (status says DEGRADED for a listed down member); nothing asserts a way back to three copies',
     'tests/test_k386_multi8_bound.py': 'K386 red-before of alpha 1.1 (D159): multi8 with its 8 s bound (four writers, or `two`), RED under load; by hand, the gate keeps test_k122_same_chunk.py multi8 without a time bound',
@@ -32,7 +34,7 @@ NOT_WIRED = {
     'tests/test_k414_boot_bound.py': 'K414 start-up bound cell, eight arms, three daemons and FUSE, EFS_FAULTS build, about 12 min: by hand, make -j4 all efsd tests/faults/efsd then EFS_STORE_ROOT=<run> TMPDIR=<run> python3 tests/test_k414_boot_bound.py',
     'tests/test_k414_held_status.py': 'K414 held-status cell, three daemons and FUSE, EFS_FAULTS build: by hand like test_k414_boot_bound.py',
     'tests/test_k414_unformed_status.py': 'K414 arm (b) unformed-export cell, three daemons and FUSE, EFS_FAULTS build: by hand like test_k414_boot_bound.py',
-    'tests/test_k389_held_slice.py': 'K389 host-path slice: the held branch of raft_host.c runs verbatim against the fault libefs.a (make EFS_FAULTS=1 all); run by hand: python3 tests/test_k389_held_slice.py (and --mutant lift must fail); not in test-all until a fault unit gate runs it',
+    'tests/test_k389_held_slice.py': 'K389 host-path slice: the held branch of raft_host.c runs verbatim against libefs.a with a fault-built raft.c; run by hand: python3 tests/test_k389_held_slice.py (and --mutant lift must fail); not in test-all until a fault unit gate runs it',
     'tests/test_k384c_report_race.py': 'K384C, NOT a defect verdict: its red (fsync returns 0, then the peer reads EIO) is D150 dead-client EIO, the writer is never fenced before the read, so it judges decided behaviour as loss; its reds (3 of 3 on efs3, 3 of 3 under TSan on amd) are all EIO, none old bytes. Kept out of the gate until the fenced version (fence before the read, bytes guard, branch claude/k384c-fenced) is ruled and merged (K384 row, OPEN)',
     'tests/test_k388_split.py': 'K388: red on devel (7 of 7 cases) until the write turn lands; it is wired with that change',
     'tests/test_k329_stat.py': 'K329 mounted cases lag, busy, signal, silent (three members, hooks in tests/faults/efsd, FUSE; 17 to 19, 32 to 34, 18 to 23 and 55 to 57 s on amd under a unit-test gate): candidate group K329 runs them (python3 tests/test_k329_stat.py MODE with EFS_STORE_ROOT and TMPDIR set), the test-long total is 1679 of 1750 s at 8 jobs on devel, 71 s of room (measured Dec 18 by test_make_test_recipe); make test holds the sliced cells (test_session_admission, test_namespace_authority, test_report_owner_prepare, test_namespace_admission_rounds, test_append_session_host, test_ticket_status_pair, test_status_batch)',
@@ -45,7 +47,7 @@ NOT_WIRED = {
     'tests/test_k274_two_mounts.py': 'K274 mounted case by hand (make EFS_FAULTS=1 all tests/faults/efsd, FUSE; 1000 rounds): the test-long total is 1679 of 1750 s at 8 jobs on devel, 71 s of room (measured Dec 18 by test_make_test_recipe); test_k274_skip_flush_read.py holds the red-before in make test',
     'tests/test_k274_lazy_two_mounts.py': 'K274 mounted case by hand (make EFS_FAULTS=1 all tests/faults/efsd, FUSE; 200 rounds a case): the test-long total is 1679 of 1750 s at 8 jobs on devel, 71 s of room (measured Dec 18 by test_make_test_recipe); test_k274_lazy_load.py holds the red-before in make test',
     'tests/test_k274_lazy_load.py': 'K274: run by test_writer_fence_merge.py (make test), the test-long total is 1679 of 1750 s at 8 jobs on devel, 71 s of room (measured Dec 18 by test_make_test_recipe); also tsan, asan and leak',
-    'tests/test_k401_remote.py': 'K401 mounted case by hand (make all efsd efs-mgmt, FUSE, EFS_STORE_ROOT; loads tests/k401_getlog.c into mount A): the test-long total is 1679 of 1750 s at 8 jobs on devel, 71 s of room (measured Dec 18 by test_make_test_recipe)',
+    'tests/test_k401_remote.py': 'K401 mounted case by hand (make all efs-mgmt tests/faults/efsd, FUSE, EFS_STORE_ROOT; holds the GET replies of mount A in tests/faults/efsd): the test-long total is 1679 of 1750 s at 8 jobs on devel, 71 s of room (measured Dec 18 by test_make_test_recipe)',
     'tests/test_k274_skip_flush_read.py': 'K274: run by test_writer_fence_merge.py (make test), the test-long total is 1679 of 1750 s at 8 jobs on devel, 71 s of room (measured Dec 18 by test_make_test_recipe); also tsan, asan and leak',
     'tests/test_k272_append_second_fd.py': 'K272 mounted case by hand or as candidate group K272: the test-long total is 1679 of 1750 s at 8 jobs on devel, 71 s of room (measured Dec 18 by test_make_test_recipe); test_append_prepared.py and test_append_stage_order.py hold the red-before in make test',
     'tests/test_k280_same_size_truncate.py': 'candidate live group K280 (gate pool full)',
@@ -67,7 +69,6 @@ NOT_WIRED = {
     'tests/test_code_graph.py': 'Developer-only canonical graph gate: make code-graph-check rebuilds with pinned graphify and validates tracked scope via a Git index; an archived graph snapshot alone is insufficient',
     'tests/test_k106_halt_fsync_live.py': 'K106 live reproducer (halt a member under write load, any fsync/close error fails): still fails on the fixed tree in 4 of 30 runs (2 put-window, 2 REPORT in flight), run by hand, see docs/status/2026-11/k106-halt-fsync-20261112.md',
     'tests/test_k121_dirop.py': 'K126 order test (UNLINK and RENAME held, the caller told it failed, newer data, release): run by hand; it cannot produce its order reliably (the caller\'s own repeat commits as the stopped members resume: 3 of 3 attempts on node9900 in the wave 90 gate, 2 of 5 and 4 of 24 runs elsewhere), so it left the gate; the guard itself is gated by tests/test_k126_victim.py and tests/test_k126_client_refresh.py; see docs/status/2026-11/k126-late-dirop-20261112.md',
-    'tests/test_k208_shrink_beside_fsync.py': 'K208 live reproducer, run by hand: its latency bound fails under load (10 of 18 runs, six at a time, no errno); see docs/status/k/K208.md',
     'tests/test_k211_pack_apply_race.py': 'K211 mounted case (a unit\'s RESOLVE applies while its resend is packed; three members): its tests/budgets.tsv row waits for room in the 1,750 s gate; run by hand, see docs/status/2026-11/k211-append-beside-pwrite-20261130.md',
     'tests/test_k_repeat_shrink.py': 'K282 mounted case, run by hand: it fails only under load (amd load above 100, or 200 busy loops on 16 cores), and 8 copies at once on amd (load 140 to 200) took 1620 to 2120 s each (24 runs, all passed), far over the 300 s command bound; the test-long total is 1679 of 1750 s at 8 jobs on devel, 71 s of room (measured Dec 18 by test_make_test_recipe). Idle it takes about 15 s. The red-before is tests/test_k_trunc_pick.py in make test',
     'tests/test_k174_renamed_rewrite.py': 'K174 mounted cell (rename, shorter rewrite and backward mtime seen by a peer): new in the cells-vm train, not wired until a budget row from eight copies at once; by hand: make all efsd efs-fuse, then EFS_STORE_ROOT=<run> TMPDIR=<run> python3 tests/test_k174_renamed_rewrite.py (NOTRUN 77 without /dev/fuse)',
@@ -143,6 +144,12 @@ assert cross_modes and not [m for m in cross_modes if (m in cross_wired) == (m i
 assert not set(cross_reasons) - set(cross_modes), 'NOT_WIRED_MODES names no mode: %s' % (set(cross_reasons) - set(cross_modes))
 assert not unrun, 'Python tests never run by `make test-all` and not listed with a reason (W139): %s' % unrun
 stale = sorted(s for s in NOT_WIRED if s in tokens or not (root / s).exists())
+# C units kept out of make test because they are red on purpose (tech lead, 1.0.2).
+RED_C = {
+    'tests/test_k547_grant.c': 'red until K547 larger part, 1.0.3: a session without an open can still write, chmod and setxattr',
+    'tests/test_k548_resync.c': 'red: shows that a resync import leaves a damaged store wrong; efsd --rebuild-kv avoids the import',
+}
+assert not [s for s in RED_C if not (root / s).exists() or s[:-2] in (root / 'Makefile').read_text()], 'RED_C entry wired or gone'
 assert not stale, 'NOT_WIRED entries that are wired or gone: %s' % stale
 
 # A shell line that reads $? after a $( ) of the same command gets that substitution's status, not the command's:

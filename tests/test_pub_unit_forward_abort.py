@@ -18,7 +18,9 @@ Three efsd of the EFS_FAULTS build and one efs-fuse on loopback (free
 ports, stores under TMPDIR). EFS_FAULT_FWD_TXN_STALE=<dir> makes a leader
 answer the next forwarded TXN_BATCH STALE after it applied, once per flag
 file <dir>/stale-<node id>. Members 2 and 3 lead the two groups, so the REPORT, which
-runs on member 1, forwards both batches. For each of ROUNDS fresh 1 MiB files (8 chunks, a TXN_BATCH on both
+runs on member 1, forwards both batches. The client sends a REPORT to the member
+that last answered it (K395), so each round creates and writes its file while member 1 leads both groups and moves
+both away before the fsync(); a round whose REPORT did not run on member 1 makes the run NOTRUN. For each of ROUNDS fresh 1 MiB files (8 chunks, a TXN_BATCH on both
 groups) the leader of the file's chunk-0 group, whose batch is the first one submitted, is armed (one member
 per fsync: two refusals in one fsync are K152, tests/test_k152_double_stale.py). The file is written and
 fsynced, and the test checks per round: the hook fired once, the refused unit was followed by its DECIDE ABORT
@@ -29,7 +31,7 @@ intents and fails EIO or over the bound (5 of 5 runs fail with the fix of
 `d7a6eed7e` reverted; 6 of 6 pass with it).
 Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse.
 """
-import os, re, shutil, sys, tempfile, time
+import os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from k33_daemons import (Cluster, EFSD, MGMT, SLOW, Mount, assert_replicas_identical, fuse_ok,  # noqa: E402
@@ -45,6 +47,21 @@ if not fuse_ok():
 ROUNDS = 12
 BOUND_S = 3.0 * SLOW
 SIZE = 1024 * 1024
+# Writes stdin's bytes, says so, then fsyncs on the next line and answers with the errno.
+WRITER = '''import os, sys
+data = sys.stdin.buffer.read(int(sys.argv[2]))
+f = open(sys.argv[1], 'r+b')
+f.write(data)
+f.flush()
+print('written', flush=True)
+sys.stdin.buffer.readline()
+try:
+    os.fsync(f.fileno())
+    print(0, flush=True)
+except OSError as e:
+    print(e.errno, flush=True)
+f.close()
+'''
 work = Path(tempfile.mkdtemp(prefix='efs-pufa-', dir=os.environ.get('TMPDIR')))
 flags = work / 'flags'
 flags.mkdir()
@@ -66,29 +83,48 @@ try:
     # A REPORT runs on member 1 (the lowest id): it must lead neither group, so that it forwards both batches.
     # place_leaders waits through documented transfer refusals before the measured workload; the 12 rounds and
     # 3-second bound stay unchanged.
-    place_leaders(c, 2, groups=(0,))
-    place = place_leaders(c, 3, groups=(2,))
-    assert place == {0: ids[1], 2: ids[2]}, f'leaders are not on members 2 and 3: {place}'
+    place_leaders(c, 1)
     m = Mount(c, 1, 'mnt')
     mounts.append(m)
     took = []
     aborts = lambda: len(re.findall(r'applied txn-decide coord=\d+ dec=2', c.log(1)))   # noqa: E731
+    reports = lambda: [c.log(i).count('raft-host: report count=8') for i in (1, 2, 3)]   # noqa: E731
     for r in range(ROUNDS):
+        place_leaders(c, 1)   # member 1 answers the create
         d = m.path / f'd{r}'
         d.mkdir()
         # The create is not part of the measured unit. The file's chunk-0 group is the first batch the unit
         # submits; its leader is the one armed, so the refusal leaves no ref and only the F1 abort
         # (`k == 0 && batch.submitted`) decides the intents. Both groups carry a TXN_BATCH (else the fault is silent).
         name = next(n for n in (forwardable(d / f'f{k}') for k in range(256)) if n)
-        (flags / f'stale-{place[batch_groups(name.stat().st_ino)[0]]}').write_text('1\n')
+        chunk0 = batch_groups(name.stat().st_ino)[0]
         before = aborts()
+        ran = reports()
         data = payload(name.name, SIZE)
+        # a separate process holds the file: a close of an inherited copy of the descriptor (efs-mgmt children) REPORTs
+        writer = subprocess.Popen([sys.executable, '-c', WRITER, str(name), str(SIZE)], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE)
         start = time.time()
-        with open(name, 'r+b') as f:
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
-        took.append(round(time.time() - start, 2))
+        writer.stdin.write(data)
+        writer.stdin.flush()
+        assert writer.stdout.readline() == b'written\n'
+        wrote = time.time() - start
+        place_leaders(c, 2, groups=(0,))
+        place = place_leaders(c, 3, groups=(2,))
+        assert place == {0: ids[1], 2: ids[2]}, f'leaders are not on members 2 and 3: {place}'
+        (flags / f'stale-{place[chunk0]}').write_text('1\n')
+        start = time.time()
+        writer.stdin.write(b'\n')
+        writer.stdin.flush()
+        assert writer.stdout.readline() == b'0\n', f'round {r}: fsync failed'
+        took.append(round(wrote + time.time() - start, 2))
+        writer.stdin.close()
+        assert writer.wait() == 0, f'writer exited {writer.returncode}'
+        ran = [b - a for a, b in zip(ran, reports())]
+        if not ran[0] or any(ran[1:]):
+            print(f'publication unit forward abort: NOTRUN (round {r}: the REPORT did not stay on member 1: '
+                  f'REPORTs per member {ran})')
+            sys.exit(0)
         for nid in ids:
             (flags / f'stale-{nid}').unlink(missing_ok=True)
         fired = sum(c.log(i).count('fault: EFS_FAULT_FWD_TXN_STALE') for i in (1, 2, 3))

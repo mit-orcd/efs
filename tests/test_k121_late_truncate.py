@@ -37,10 +37,71 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
 
 root = Path(__file__).resolve().parents[1]
+REFUSED_BY_STATE = re.compile(r'truncate refused: state moved')
+REFUSED_BY_SESSION = 'truncate refused: session not established'
+# K510's receipt probe answers a late copy before the state check: it logs `answered from receipt` when the session
+# holds, and refuses a revoked session with rc=-27 (EFS_ERR_FENCED) and no refusal line of its own.
+FENCED_AT_PROBE = re.compile(r'truncate not applied ino=\d+ rc=-27\b')
+
+
+def judge(mode, got, want, lines, commits):
+    """The outcome letter of one run, from the caller's bytes, the server log lines and the commit indexes of
+    the leader read before the held copy was released and after it was dispatched. No cluster: the self-check
+    below calls it on canned lines."""
+    if mode == 'session':
+        # An unrelated entry (session, lease, background work) can commit in the same window and move the
+        # index (seen on nuc, wave 88: [71, 72, 72] with the handler's refusal line present), so a moved
+        # index alone is not a proposal of the held copy: D needs the index moved AND no handler refusal.
+        refused = re.search(r'truncate refused: (state moved|session not established)', lines) or FENCED_AT_PROBE.search(lines)
+        proposed = len(set(commits)) != 1 and not refused
+        return ('B' if not proposed else 'E') if got == want else 'D'
+    # R the late copy was answered from the receipt of its committed identity (nothing cut); B the state check
+    # refused it (in fenced, the session check: the first mount's session is revoked); A dropped as abandoned
+    # before any check, nothing proposed: NOTRUN for the mode; D bytes cut: red; E intact and no refusal or
+    # replay line: red, and the log does not say whether an entry was proposed.
+    if got != want:
+        return 'D'
+    replay = 'truncate replayed from receipt' in lines or 'truncate answered from receipt' in lines
+    if replay and not REFUSED_BY_STATE.search(lines):
+        return 'R'
+    if REFUSED_BY_STATE.search(lines):
+        return 'B'
+    if mode == 'fenced' and (REFUSED_BY_SESSION in lines or FENCED_AT_PROBE.search(lines)):
+        return 'B'
+    if 'truncate abandoned, its caller is gone' in lines:
+        return 'A'
+    return 'E'
+
+
+if sys.argv[1:2] == ['--judge-selftest']:
+    # Canned lines of the kept run (node 3): the session check refused the held copy, the bytes stay at 50000.
+    SESSION = 'truncate refused: session not established ino=5988 rc=-27\ntruncate not applied\n'
+    cases = [
+        ('fenced', SESSION, [5, 5], 'B'),
+        ('fenced', 'truncate not applied\n', [5, 5], 'E'),
+        ('slow', SESSION, [5, 5], 'E'),
+        ('fenced', 'truncate refused: state moved\n', [5, 5], 'B'),
+        ('session', SESSION, [71, 72, 72], 'B'),
+        ('session', '', [71, 72, 72], 'E'),
+        ('session', '', [5, 5], 'B'),
+        ('slow', 'truncate answered from receipt ino=1\n', [5, 5], 'R'),
+        ('fenced', 'truncate not applied ino=1 rc=-27\n', [5, 5], 'B'),
+        ('slow', 'truncate not applied ino=1 rc=-27\n', [5, 5], 'E'),
+        ('fenced', 'truncate not applied ino=1 rc=-14\n', [5, 5], 'E'),
+    ]
+    bad = [(m, l, c, want, judge(m, 'x', 'x', l, c)) for m, l, c, want in cases if judge(m, 'x', 'x', l, c) != want]
+    assert not bad, bad
+    assert judge('fenced', 'a', 'b', SESSION, [5, 5]) == 'D'
+    print('K121 judge self-check: PASS (%d cases)' % len(cases))
+    sys.exit(0)
+
+
 HOLD_NODE, STOP_NODE, MOUNT_NODE = 3, 2, 1
 MODE = sys.argv[1] if len(sys.argv) > 1 else 'slow'
-assert MODE in ('slow', 'stopped', 'fenced', 'session', 'overwrite', 'unflushed'), MODE
+assert MODE in ('slow', 'stopped', 'fenced', 'session', 'overwrite', 'unflushed',
+                'overwrite-receipt', 'overwrite-receipt-miss'), MODE
 FENCED = MODE in ('fenced', 'session')
+RECEIPT_FORM = MODE in ('slow', 'overwrite') or MODE.startswith('overwrite-receipt')
 
 
 def commit_sum(c, node):
@@ -71,6 +132,12 @@ def main():
     env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
     env['EFS_TRANSPORT'] = 'tcp'
     env['EFS_RAFT_DBG'] = '1'   # the apply lines `applied truncate-lazy`
+    # The receipt form is the default for slow and overwrite: the held copy goes on past its gone caller to the receipt
+    # of its committed identity (a build with the repair). Base builds ignore the hook: their copy reaches the state check.
+    if RECEIPT_FORM:
+        env['EFS_FAULT_TRUNC_KEEP_CALLER'] = '1'
+    if MODE == 'overwrite-receipt-miss':
+        env['EFS_FAULT_TRUNC_RECEIPT_MISS'] = '1'  # deliberate break: the probe finds no receipt
     c = k.Cluster(work, 'c', (1, 2, 3), env)
     res = None
     try:
@@ -111,12 +178,21 @@ def main():
                 c.procs[STOP_NODE].send_signal(signal.SIGCONT)
                 c.procs[HOLD_NODE].send_signal(signal.SIGCONT)
         print(f"step 3: truncate returned {r} ; cut line seen: {'node-waiter-cut' in m.text() or 'node-dial-silent' in m.text()}", flush=True)
-        assert 'error' in r, f'the truncate succeeded ({r}): the repeat did not fail, order not produced'
+        # K510: the repaired client's second copy (to another member) applies the cut at about 8 s; the copy
+        # held on node 3 is still in flight. Order a: the cut succeeded (50000 bytes), the caller writes after
+        # the call ended and fsyncs, the late first copy then arrives: nothing it cut may be acknowledged data.
+        # Order error: the call failed (the first copy's own 8 s bound, or the base's EBUSY): the old order.
+        if r.get('value') == 'ok' and MODE != 'stopped':
+            assert r['seconds'] < 20, r
+            order, size0 = 'a', 50000
+        else:
+            assert 'error' in r, f'the truncate neither failed nor succeeded at 8 s ({r}): order not produced'
+            order, size0 = 'error', 200000
         k.place_leaders(c, HOLD_NODE, groups=(0, 2), timeout=60)
         st = f.stat().st_size
         chk = k.Mount(c, MOUNT_NODE, 'chk')   # a fresh mount: no cached attributes
         st2 = (chk.path / 'd' / 'f').stat().st_size
-        print(f'step 3: size after the error: first mount {st}, fresh mount {st2}', flush=True)
+        print(f'step 3: order {order}; size after the call: first mount {st}, fresh mount {st2}', flush=True)
         if MODE == 'stopped' and st == st2 == 50000:
             # the client's repeat (same identity) was applied when the members resumed: the caller got an error for a
             # truncate that took effect. The held first copy then only meets its receipt. Not the order under test.
@@ -124,36 +200,41 @@ def main():
                   'caller saw an error for an applied truncate; no acknowledged data is cut after that', flush=True)
             res = 'B'
             return 2
-        assert st == st2 == 200000, (st, st2)
+        assert st == st2 == size0, (st, st2)
         if FENCED:
             m.close()
             m = k.Mount(c, MOUNT_NODE, 'mnt1b')   # the first mount's session is gone; a new one reads the file
             f = m.path / 'd' / 'f'
         ufd = None
-        if MODE == 'overwrite':
+        if MODE.startswith('overwrite'):
+            o0, n0 = (10000, 20000) if order == 'a' else (60000, 100000)
             with open(f, 'r+b') as h:
-                h.seek(60000)
-                h.write(b'Y' * 100000)
-            want = b'A' * 60000 + b'Y' * 100000 + b'A' * 40000
+                h.seek(o0)
+                h.write(b'Y' * n0)
+                h.flush()
+                os.fsync(h.fileno())
+            want = b'A' * o0 + b'Y' * n0 + b'A' * (size0 - o0 - n0)
             assert f.read_bytes() == want
-            print('step 4: 100000 bytes inside the file overwritten, size unchanged, reads back whole', flush=True)
+            print(f'step 4: {n0} bytes inside the file overwritten at {o0}, size unchanged, reads back whole', flush=True)
         elif MODE == 'session':
-            want = b'A' * 200000
+            want = b'A' * size0
             assert f.read_bytes() == want
             print('step 4: remounted, nothing written; state unchanged since the caller looked', flush=True)
         elif MODE == 'unflushed':
             ufd = os.open(f, os.O_RDWR)
-            os.pwrite(ufd, b'Z' * 60000, 200000)   # no fsync, no close: the data is the caller's, still on this client
-            want = b'A' * 200000 + b'Z' * 60000
+            os.pwrite(ufd, b'Z' * 60000, size0)   # no fsync, no close: the data is the caller's, still on this client
+            want = b'A' * size0 + b'Z' * 60000
             print('step 4: 60000 bytes written past the end, not flushed', flush=True)
         else:
             with open(f, 'r+b') as h:
-                h.seek(200000)
+                h.seek(size0)
                 h.write(b'Z' * 60000)
-            assert f.stat().st_size == 260000
-            want = b'A' * 200000 + b'Z' * 60000
+                h.flush()
+                os.fsync(h.fileno())
+            assert f.stat().st_size == size0 + 60000
+            want = b'A' * size0 + b'Z' * 60000
             assert f.read_bytes() == want
-            print('step 4: file extended to 260000 bytes, reads back whole', flush=True)
+            print(f'step 4: file extended to {size0 + 60000} bytes, fsynced, reads back whole', flush=True)
         commits = []
         if MODE == 'session':
             commits.append(commit_sum(c, HOLD_NODE))
@@ -180,27 +261,14 @@ def main():
         refused = re.search(r'truncate refused: (state moved|session not established)', c.last_run(HOLD_NODE))
         if MODE != 'unflushed':
             print(f'server log: {refused.group(0) if refused else "no truncate refusal line"}', flush=True)
-        if MODE == 'session':
-            # An unrelated entry (session, lease, background work) can commit in the same window and move the
-            # index (seen on nuc, wave 88: [71, 72, 72] with the handler's refusal line present), so a moved
-            # index alone is not a proposal of the held copy: D needs the index moved AND no handler refusal.
-            proposed = len(set(commits)) != 1 and not refused
-            res = ('B' if not proposed else 'D') if got == want else 'A'
-        else:
-            res = 'B' if got == want and (refused or MODE == 'unflushed') else 'A'
-            if res == 'A' and got == want:
-                res = 'D'   # data intact: only the apply-side check refused; the handler-side refusal is missing
-        if MODE == 'unflushed':
-            # a truncate that ran first and then the write is a valid order; so is an fsync error; a silent mix is not
-            after = b'A' * 50000 + b'\0' * 150000 + b'Z' * 60000
-            if got == want or fsync_err:
-                res = 'B'
-            elif got == after:
-                res = 'C'   # the late copy ran: it cut the old bytes; the caller's unflushed write came after it
-            else:
-                res = 'A'
+        lines = c.last_run(HOLD_NODE) if MODE == 'session' else ''.join(c.last_run(i) for i in (1, 2, 3))
+        res = judge(MODE, got, want, lines, commits)
+        if MODE != 'session':
+            print(f'receipt replay line seen: {"truncate replayed from receipt" in lines}; state-moved refusal seen: '
+                  f'{bool(REFUSED_BY_STATE.search(lines))}; session refusal seen: {REFUSED_BY_SESSION in lines}; '
+                  f'abandoned seen: {"truncate abandoned, its caller is gone" in lines}', flush=True)
         print(f'step 6: after the late copy: size {sz} (was {len(want)}), bytes equal: {got == want}', flush=True)
-        print(f'K121 late truncate: RESULT {res} ' + {'B': '(late copy refused, or the fsync failed)', 'D': '(data intact, but an entry was proposed for the held copy (handler-side refusal missing; refused at apply)', 'C': '(late copy APPLIED after its error: it cut bytes 50000-200000; the unflushed write survived)'}.get(res, '(REPRODUCED: acknowledged data lost)'), flush=True)
+        print(f'K121 late truncate: RESULT {res} ' + {'R': '(answered from the receipt of the committed identity: nothing cut, the caller bytes stand)', 'B': '(late copy refused by the state check, or in fenced by the session check: refused by the session check)', 'A': '(safe: the late copy was dropped as abandoned, the state check was not reached: NOTRUN for this mode)', 'D': '(bytes CUT: acknowledged data lost)', 'E': '(data intact; no replay and no refusal line: the log does not show what the held copy did)', 'C': '(late copy APPLIED after its error: it cut bytes 50000-200000; the unflushed write survived)'}.get(res, '(unclassified)'), flush=True)
     finally:
         for p in c.procs.values():
             if p.poll() is None:
@@ -212,10 +280,11 @@ def main():
             pass
         c.stop_all()
         if res == 'B' and not os.environ.get('K121_KEEP'):
-            subprocess.run(['rm', '-rf', str(work)])
+            import shutil   # the test's own mkdtemp directory: a standing test must not fill the drive
+            shutil.rmtree(work)
         else:
             print(f'kept {work}', flush=True)
-    return 0 if res == 'B' else 1   # C and A both fail
+    return {'B': 0, 'R': 0, 'A': 77}.get(res, 1)   # A is NOTRUN (exit 77), never a pass
 
 
 if __name__ == '__main__':

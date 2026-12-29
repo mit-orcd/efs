@@ -16,6 +16,7 @@
  * is what production uses; the synchronous call remains for tests and
  * for the case where the thread failed to start. */
 
+#include <errno.h>
 #include "kv_lsm_internal.h"
 #include "efs/telemetry.h"
 
@@ -101,6 +102,27 @@ static void *kv_flush_finish_one(void *arg)
     return NULL;
 }
 
+/* A new file is read back before it replaces its inputs or the WAL: the open alone serves a file whose last block
+ * cannot be read. */
+static int seg_open_new(struct kv_lsm *l, const char *path, struct kv_seg **out)
+{
+    const uint8_t *lk = NULL;
+    uint32_t ll = 0;
+    struct kv_seg *seg = NULL;
+    int rc = kv_seg_open(path, &seg);
+
+    if (rc == EFS_OK)
+        rc = kv_seg_last_key(seg, &lk, &ll);
+    if (rc == EFS_OK) {
+        *out = seg;
+        return EFS_OK;
+    }
+    kv_seg_close(seg);
+    if (rc == EFS_ERR_IO || rc == EFS_ERR_PROTO) /* a read has no "no space" case; no memory says nothing */
+        __atomic_store_n(&l->store_bad, 1, __ATOMIC_RELEASE);
+    return rc;
+}
+
 static int kv_flush_finish_jobs(struct kv_lsm *l, struct seg_slot *neu,
                                  struct kv_flush_job *jobs, uint32_t count)
 {
@@ -133,9 +155,13 @@ static int kv_flush_finish_jobs(struct kv_lsm *l, struct seg_slot *neu,
         uint32_t slot = jobs[i].slot;
         struct kv_seg *seg = NULL;
         kv_seg_path(l, 0, neu[slot].seq, path, sizeof(path));
-        rc = kv_seg_open(path, &seg);
-        if (rc != EFS_OK)
+        rc = seg_open_new(l, path, &seg);
+        if (rc != EFS_OK) {
+            if (rc == EFS_ERR_NOMEM)
+                efs_telemetry_log(0, "kv-flush: no memory to read back %s: this server takes no more metadata changes"
+                        " until it is restarted\n", path);
             return rc;
+        }
         seg_slot_set(&neu[slot], seg);
         neu[slot].level = 0;
     }
@@ -173,8 +199,12 @@ static int flush_write(struct kv_lsm *l, const struct kv_imm *im, struct seg_slo
             neu[nneu].seq = seq++;
             kv_seg_path(l, 0, neu[nneu].seq, path, sizeof(path));
             rc = kv_seg_w_open(path, &w);
-            if (rc != EFS_OK)
+            if (rc != EFS_OK) {
+                if (rc == EFS_ERR_IO)
+                    kv_note_bad(&l->store_bad);
                 goto fail;
+            }
+            kv_seg_w_note(w, &l->store_bad);
             cur = r;
         }
         rc = kv_seg_w_add(w, e->op, e->key, e->klen, e->val, e->vlen);
@@ -260,8 +290,13 @@ static void flush_one(struct kv_lsm *l, struct kv_imm *im)
     lsm_unlock(l);
     if (rc == EFS_OK && im->switched)
         rc = kv_wal_drop_old(l->wal);
-    if (rc == EFS_OK)
+    if (rc == EFS_OK) {
         rc = kv_wal_prepare_next(l->wal); /* so the next freeze finds it */
+        /* Its failing open or directory sync leaves errno. A failed log barrier or old-log removal is the WAL's own
+         * sticky state; the segment and MANIFEST writers note their errors where they fail. */
+        if (rc == EFS_ERR_IO)
+            kv_note_bad(&l->store_bad);
+    }
     if (!published)
         flush_drop_new(l, neu, nneu);
     const uint64_t ms = mono_ms() - t0;
@@ -408,8 +443,12 @@ static int compact_emit(struct compact_ctx *c, uint8_t op, const uint8_t *key,
         c->out[c->n_out].level = c->out_level;
         kv_seg_path(c->l, c->out_level, c->seq, path, sizeof(path));
         rc = kv_seg_w_open(path, &c->w);
-        if (rc != EFS_OK)
+        if (rc != EFS_OK) {
+            if (rc == EFS_ERR_IO)
+                kv_note_bad(&c->l->store_bad);
             return rc;
+        }
+        kv_seg_w_note(c->w, &c->l->store_bad);
     }
     return kv_seg_w_add(c->w, op, key, klen, val, vlen);
 }
@@ -484,6 +523,17 @@ static uint32_t cm_pop(uint32_t *h, uint32_t *n, const struct msrc *src)
     return top;
 }
 
+/* K545: an input whose last key cannot be read at the range step is unreadable like any other. */
+static void range_unread(struct kv_lsm *l, struct kv_seg *seg, int rc)
+{
+    const char *path = kv_seg_filepath(seg), *name = strrchr(path, '/');
+
+    if (rc != EFS_ERR_IO && rc != EFS_ERR_PROTO)
+        return;
+    snprintf(l->bad_seg, sizeof(l->bad_seg), "%s", name ? name + 1 : path);
+    __atomic_store_n(&l->store_bad, 1, __ATOMIC_RELEASE);
+}
+
 /* A failed input is named: the compaction keeps its inputs and somebody has to find the bad one. */
 static void cm_failed(struct kv_lsm *l, const struct seg_id *drop, uint32_t i, int rc)
 {
@@ -491,6 +541,8 @@ static void cm_failed(struct kv_lsm *l, const struct seg_id *drop, uint32_t i, i
 
     kv_seg_path(l, drop[i].level, drop[i].seq, path, sizeof(path));
     efs_telemetry_log(0, "kv-compact: segment %s: rc=%d\n", path, rc);
+    if (rc == EFS_ERR_IO || rc == EFS_ERR_PROTO) /* K545: an unreadable input, wherever it is met */
+        __atomic_store_n(&l->store_bad, 1, __ATOMIC_RELEASE);
 }
 
 /* K503: an input is a source with no reader until it is at the top of the heap, and again after its last row. */
@@ -583,11 +635,14 @@ int kv_compact_locked(struct kv_lsm *l, int async)
         uint32_t fl = 0, ll = 0;
         int rlo, rhi;
 
+        /* the first key has been in memory since the open: this fails only for a file with no block */
         if (kv_seg_first_key(l->l0[i].seg, &fk, &fl) != EFS_OK)
             continue;
         rc = kv_seg_last_key(l->l0[i].seg, &lk, &ll);
-        if (rc != EFS_OK)
+        if (rc != EFS_OK) {
+            range_unread(l, l->l0[i].seg, rc);
             return rc;
+        }
         rlo = key_range(fk, fl);
         rhi = key_range(lk, ll);
         if (rlo != rhi)
@@ -665,11 +720,14 @@ int kv_compact_locked(struct kv_lsm *l, int async)
         uint32_t fl = 0, ll = 0;
         int rlo, rhi;
 
+        /* the first key has been in memory since the open: this fails only for a file with no block */
         if (kv_seg_first_key(l->l0[i].seg, &fk, &fl) != EFS_OK)
             continue;
         rc = kv_seg_last_key(l->l0[i].seg, &lk, &ll);
-        if (rc != EFS_OK)
+        if (rc != EFS_OK) {
+            range_unread(l, l->l0[i].seg, rc);
             goto cleanup;
+        }
         rlo = key_range(fk, fl);
         rhi = key_range(lk, ll);
         if (!wide && (rlo != chosen || rhi != chosen))
@@ -722,6 +780,18 @@ int kv_compact_locked(struct kv_lsm *l, int async)
             kv_seg_pin(pin[n_drop]);
             n_drop++;
         }
+    }
+    /* K549: merged, the value of the segment that starts first wins and the newer one is left in no file. Refuse while
+     * nothing has changed; IO is never a command's verdict. */
+    for (uint32_t k = 0, a, b; kv_l1_pair(l, k, &a, &b); k++) {
+        unsigned long long sa = l->l1[a].seq, sb = l->l1[b].seq;
+        if (!id_has(drop, n_drop, 1, sa) && !id_has(drop, n_drop, 1, sb))
+            continue;
+        efs_telemetry_log(0, "kv-compact: seg-1-%010llu.sst and seg-1-%010llu.sst cover one key range: not merged\n",
+                sa, sb);
+        snprintf(l->bad_seg, sizeof(l->bad_seg), "seg-1-%010llu.sst", sa);
+        rc = EFS_ERR_IO;
+        goto cleanup;
     }
     c.out_level = l0_only ? 0 : 1;
     t0 = mono_ms();
@@ -810,9 +880,15 @@ int kv_compact_locked(struct kv_lsm *l, int async)
         char path[KV_LSM_PATH_MAX + 64];
 
         kv_seg_path(l, c.out[i].level, c.out[i].seq, path, sizeof(path));
-        rc = kv_seg_open(path, &c.out[i].seg);
-        if (rc != EFS_OK)
+        rc = seg_open_new(l, path, &c.out[i].seg);
+        if (rc != EFS_OK) {
+            if (rc == EFS_ERR_NOMEM) {
+                efs_telemetry_log(0, "kv-compact: no memory to read back %s: its inputs are kept and merged again later\n",
+                        path);
+                rc = EFS_ERR_BUSY; /* not a failed merge: the next flush or quiesce kicks it again */
+            }
             goto out;
+        }
         seg_slot_set(&c.out[i], c.out[i].seg);
     }
     if (!held) {
@@ -1260,11 +1336,19 @@ static void *compactor_main(void *arg)
                 (l->cfg.memtable_max ? l->cfg.memtable_max : KV_LSM_MEM_DEFAULT))
             rc = kv_maybe_flush_locked(l);
         if (rc != EFS_OK && rc != EFS_ERR_BUSY) {
+            /* K545: an unreadable segment; EIO and EROFS of the writes are noted where they fail. */
+            if (l->bad_seg[0])
+                __atomic_store_n(&l->store_bad, 1, __ATOMIC_RELEASE);
             /* A merge that failed after it started has set io_failed and printed its "end rc=" line. */
             if (!l->io_failed && l->bad_seg[0])
                 efs_telemetry_log(0, "kv-lsm: %s: compaction failed (rc %d) %s: this server takes no more metadata"
                         " changes; stop this server and do not let it supply its metadata to another (K543)\n",
                         l->dir, rc, l->bad_seg);
+            else if (!l->io_failed && __atomic_load_n(&l->store_bad, __ATOMIC_ACQUIRE))
+                /* A restart does not mend a store K545 calls bad. */
+                efs_telemetry_log(0, "kv-lsm: %s: compaction failed (rc %d): this server takes no more metadata"
+                        " changes and leads no group; check its metadata drive, then stop it and run efsd --rebuild-kv"
+                        " STORAGE\n", l->dir, rc);
             else if (!l->io_failed)
                 efs_telemetry_log(0, "kv-lsm: %s: compaction failed (rc %d): this server takes no more metadata"
                         " changes until it is restarted; if this line comes back, check its metadata drive\n",

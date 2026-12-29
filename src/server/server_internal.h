@@ -14,7 +14,23 @@
 
 /* Soft cap on concurrent accept/handler threads. Excess sockets are closed
  * immediately so one connection storm cannot exhaust RLIMIT_NOFILE. */
+#ifndef EFS_SERVER_MAX_CONNS /* a unit builds a daemon with a small cap */
 #define EFS_SERVER_MAX_CONNS 4096
+#endif
+/* K395: connections whose declaration carries EFS_HELLO_F_SERVER have their own allowance, sized by the members, so a
+ * member at its connection cap still takes another member's. It never takes one of the ordinary places above. */
+#define EFS_MEMBER_CONNS_PER_PEER 40
+/* A silent connection holds a waiting place for MEMBER_WAIT_MS, so the places must outlast a burst of them: the K395
+ * refill cell dials 64 at once at five peers, and with 2 per peer a member's dials were mostly refused. */
+#define EFS_MEMBER_WAIT_PER_PEER  16
+#define EFS_MEMBER_CONNS_MAX      (EFS_MEMBER_CONNS_PER_PEER * (EFS_MAX_NODES - 1))
+#define EFS_MEMBER_WAIT_MAX       (EFS_MEMBER_WAIT_PER_PEER * (EFS_MAX_NODES - 1))
+/* A peer silent this long is down (cluster.c's heartbeats; a member connection's first request). */
+#define EFS_HB_DOWN_MS            30000
+/* handler.c: efsd.c installs the hook (a test that links handler.c alone has none). The hook charges this handler's
+ * connection to the member allowance if there is room; the flag says it is charged. */
+extern void (*server_member_declared_hook)(void);
+extern __thread int efs_tls_conn_member;
 
 /* Persistent server→server pool (meta/migrate/heartbeat/status). TCP plus
  * RDMA upgrade when a usable IB HCA exists. */
@@ -58,6 +74,8 @@ void server_peer_conn_drop(const char *host, uint16_t port, struct efs_conn *c);
 struct efsd_server {
     uint32_t member_mode; /* initialized from the store before accepting calls */
     uint64_t put_boot_epoch; /* durability verifier, stable across proven clean restarts */
+    uint64_t put_lost_finds; /* atomic, K490: reads under this verifier that found no fragment */
+    int put_record_old;      /* a root carried a 1.0.1 record at this start */
     efs_node_id_t id;
     char addr[64];
     uint16_t port;
@@ -615,6 +633,8 @@ void server_nodes_keep_members(struct efsd_server *s, const struct efs_membershi
  * EFS_TEST_MEMBER_EXIT names it (cluster.c). Unset in every deployment. */
 void server_test_member_exit(const char *point);
 int server_raft_host_inode_reaped(efs_ino_t ino, int *dead);
+/* K545: 1 while this member's KV store has failed; it then deletes nothing and gives no verdict. */
+int server_raft_host_store_failed(void);
 /* Borrowed immutable query image; group slots are 0 and 2. Only background
  * refresh builds catalogs. The callback must enforce fresh authorization and
  * never retain pointers. Failed refresh preserves source/build watermarks. */
@@ -778,7 +798,7 @@ void server_put_sync_stats(struct efsd_server *s, struct efs_msg_sync_stats_repl
 int server_put_sync_stop(struct efsd_server *s);
 /* Mark the start of serving; before it, an exit restores each untouched
  * root's previous durability record (server_put_sync_abandon, atexit). */
-void server_put_sync_serving(void);
+int server_put_sync_serving(void);
 void server_put_sync_abandon(void);
 
 /* K36 verified recovery after an unclean stop (recovery.c drives it; the
@@ -899,6 +919,8 @@ int server_gc_superseded_delete(struct efsd_server *s, efs_export_id_t eid, efs_
 /* ---- W125 packed segment store (src/server/segment_store.c) ---- */
 struct efs_pack_object;
 pthread_rwlock_t *server_segment_guard(uint32_t group, uint64_t id);
+void server_segment_fence_note(uint32_t group, uint64_t id);
+extern __thread int server_pack_absent_by_majority;
 void server_segment_path(const struct efsd_server *s, uint32_t group, uint64_t id, uint64_t gen,
                          uint32_t fi, char *out, size_t n);
 int server_segment_put(struct efsd_server *s, const uint8_t *body, uint32_t bytes);
@@ -944,6 +966,11 @@ int server_put_sync_settled(void);
  * local replica). NOT_FOUND when absent; INVAL when the group is not hosted.
  * _state also returns the segment's degraded-mark mask at the same read
  * (0 unmarked, EFS_PACK_READ_DEGRADED_BAD for an unreadable mark). */
+/* K546: answer EFS_MSG_INODE_ROWS_READ (hosting voters only). */
+void server_raft_host_inode_rows_serve(const struct efs_msg_inode_rows_read *q,
+                                       struct efs_msg_inode_rows_read_reply *r);
+/* The verdict of server_raft_host_inode_reaped for n <= EFS_INODE_ROWS_MAX files at once. */
+void server_raft_host_inodes_reaped(const efs_ino_t *ino, uint32_t n, int *rc, uint8_t *dead);
 /* K28/W151: answer EFS_MSG_PACK_OBJECT_READ (hosting voters only). */
 void server_raft_host_pack_object_serve(const struct efs_msg_pack_object_read *q,
                                         struct efs_msg_pack_object_read_reply *r);

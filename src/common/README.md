@@ -8,7 +8,7 @@
 - `protocol.c`, `checksum.c`, `record_decode.c`, `frag_record.c`, `placement.c` — message helpers, checksums, fragment-record decoding, identity-bound fragment record, placement hash.
 - `member_view.c`, `membership.c` — live client member view and the committed membership record (K33/W153).
 - `session_revoke.c`, `request_receipt.c` — I23 revocation barrier coordinator, W155 receipts.
-- `publication.c` — shared object namespace.
+- `publication.c`, `publication_ack.c` — shared object namespace and ACK helpers.
 - `pack_ledger.c`, `packed_reader.c`, `packed_segment.c` — packed segment ledger, reader and format.
 - `settings.c` — effective-settings table (one row per A6 inventory entry).
 - Header-only: `parse_host_port.h`, `query_stage_trace.h`, `rdma_memcheck.h`, `recorder_start.h`, `recorder_stop.h`, `stage_limit.h`, `tcp_counts.h`.
@@ -40,6 +40,7 @@ Select the catalogue rows ([tests/budgets.tsv](../../tests/budgets.tsv), column 
 - `python3 scripts/tests_for.py common/placement`
 - `python3 scripts/tests_for.py common/protocol`
 - `python3 scripts/tests_for.py common/publication`
+- `python3 scripts/tests_for.py common/publication_ack`
 - `python3 scripts/tests_for.py common/query_stage_trace`
 - `python3 scripts/tests_for.py common/rdma`
 - `python3 scripts/tests_for.py common/rdma_memcheck`

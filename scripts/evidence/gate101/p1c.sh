@@ -92,7 +92,7 @@ body() {
     tally k136
     # the build script needs a .git: a clone of the bare repository at this commit
     rm -rf "$D/clone"
-    if git clone -q "$HOME/orcd/scratch/efs/efs-src.git" "$D/clone" && ( cd "$D/clone" && git checkout -q "$C" ); then
+    if git clone -q "$HOME/orcd/scratch/efs/efs-src.git" "$D/clone" && ( cd "$D/clone" && git checkout -q "$(git -c user.name=gate101 -c user.email=gate101@localhost commit-tree "$REF" -m "tree of $C")" ); then
         item_run "$D/clone" efsbuild "python3 tests/test_efs_build.py" "PASS: efs-build.sh dry run"
     else
         ITEM=FAIL; echo "efsbuild FAIL clone of efs-src.git at $C failed" >> "$D/p1c-summary.txt"

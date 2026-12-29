@@ -136,6 +136,7 @@ int dcache_put_now(efs_ino_t i,uint32_t c,const uint8_t *p,uint32_t n,uint64_t b
 /* Old worker transport adapters allow baseline to compile and run. Its
  * absent order/body ownership must fail at runtime, never at compilation. */
 __thread uint64_t efs_put_snap_order;
+__thread int efs_put_background; /* K531: put_ticket_owner.c's */
 uint32_t data_frag_size(void){return CS/2;}
 int efs_bytes_are_zero(const void *p,size_t n){const uint8_t *b=p;for(size_t i=0;i<n;i++)if(b[i])return 0;return 1;}
 void efs_hash_zero_fragment_len(size_t n,uint8_t *p){(void)n;memset(p,0,EFS_SUM_SIZE);}

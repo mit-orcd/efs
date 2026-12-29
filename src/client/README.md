@@ -26,6 +26,7 @@
 - `stage_evict.c` — staging-table evictor; `bufpool.c` — shared body/scratch budget; `buf_memory_limit.h` — startup cgroup-v2 ancestor ceiling and proportional body-budget bound; `node_cache.c` — peer up/down marks.
 - `put_phase.c` / `put_phase.h` — compile-OFF PUT phase observer; fixed shared atomic rows, external native bounded snapshot reader, no operation-path output. See [diagnostic contract](../../docs/how-it-works/put-phase-diagnostic.md).
 - `put_ticket_owner.c` — the active PUT ticket ledger. [PUT to REPORT ownership](../../docs/how-it-works/put-report-transfer.md) traces landed bytes, dirty snapshots, exact acknowledgement and settlement.
+- `publication_ack_owner.c`, `publication_writeback.c` — epoch-owned writer publication queues; these staged interfaces are not called by the active REPORT driver.
 - `stop_phase.c` — unmount progress observer; `commands/` — Python generators for command help (not C).
 - Header-only: `client_internal.h` (shared client state), `metadata_read_route.h`, `read_peer_order.h`, `reply_buffers.h`, `sparse_metadata.h`, `stop_control.h`.
 
@@ -76,7 +77,7 @@ Select the catalogue rows ([tests/budgets.tsv](../../tests/budgets.tsv), column 
 - `python3 scripts/tests_for.py client/bufpool`
 - `python3 scripts/tests_for.py client/client_internal`
 - `python3 scripts/tests_for.py client/data_commit`
-- `python3 scripts/tests_for.py client/efs_fuse` (all 159; one file at a time: `client/efs_fuse.open`, `.append`, `.writeback`, `.write`,
+- `python3 scripts/tests_for.py client/efs_fuse` (all 163; one file at a time: `client/efs_fuse.open`, `.append`, `.writeback`, `.write`,
   `.namespace`, `.release`, `.getattr`, `.lookup`, `.ll_run`, `.plock_init`, `.support`, `.find_res`, `.main`; see [`efs_fuse/README.md`](efs_fuse/README.md))
 - `python3 scripts/tests_for.py client/inode_rpc`
 - `python3 scripts/tests_for.py client/node_cache`

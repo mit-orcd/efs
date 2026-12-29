@@ -10,6 +10,9 @@ from pathlib import Path
 import re, subprocess, tempfile
 root = Path(__file__).resolve().parents[1]
 s = (root/'src/client/inode_rpc.c').read_text()
+# K395's skip rule, from the source, with its per-call record.
+busy_skip = ('static uint32_t raft_group_voters(uint8_t g, int n) { (void)g; (void)n; return 7; }\n' +
+             s[s.index('struct rpc_busy_skip {'):s.index('\n}', s.index('void rpc_busy_skip_ends('))+3])
 def function(name):
     m = re.search(r'^(?:static )?[^\n;]*\b'+name+r'\([^;]+?\)\n\{',s,re.M)
     if not m: raise RuntimeError(name)
@@ -41,6 +44,7 @@ static struct efs_meta_read_routes g_read_routes={.mu=PTHREAD_MUTEX_INITIALIZER}
 static int efs_client_node_is_down(efs_node_id_t n){(void)n;return 0;}
 static void rpc_learn_leader(const struct efs_msg_inode_reply*r){(void)r;}
 static unsigned g_group_leader[2];
+static efs_node_id_t g_last_ok[2] __attribute__((unused)); static void __attribute__((unused)) rpc_note_ok(uint8_t g, efs_node_id_t n){(void)g;(void)n;} enum { RPC_BUSY_MOVE_N = 3 };
 static unsigned mode,sends,begins,ends,pauses;
 static unsigned char original[sizeof(struct efs_msg_inode_create)+EFS_OPID_WIRE_LEN];static uint32_t original_len;
 static int active;
@@ -105,7 +109,7 @@ int efs_conn_recv_msg(struct efs_conn *c,uint8_t *type,void **payload,uint32_t *
 code += r'''
 static __thread uint64_t rpc_tl_sent;static __thread __attribute__((unused)) uint32_t rpc_tl_answer_nid, rpc_tl_answer_status; /* K237 */static __thread unsigned rpc_tl_lost; /* W155 */
 static __thread __attribute__((unused)) int rpc_tl_busy_to_caller;
-static void rpc_busy_answered(uint8_t t,const void *r){(void)t;(void)r;} /* K335: test_metadata_retry_budget has the real one */
+'''+busy_skip+r'''
 static __thread efs_node_id_t rpc_tl_avoid __attribute__((unused));
 static void efs_client_rpc_set_deadline_ms(uint64_t d){(void)d;}
 '''

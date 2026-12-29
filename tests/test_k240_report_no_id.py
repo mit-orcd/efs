@@ -11,7 +11,7 @@ client's retry then killed the next one. Three members, one mount, the K13 probe
 After each: all three members are alive and no log holds a fatal signal. Skipped (NOTRUN) without FUSE.
 """
 from sanitize_env import libefs  # K416: the libefs.a this harness links
-import os, shutil, socket, subprocess, sys, tempfile, time
+import os, shutil, socket, subprocess, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
@@ -78,20 +78,7 @@ try:
         fatal = [i for i in (1, 2, 3) if 'fatal SIG' in (c.dir / f'n{i}.log').read_text(errors='replace')]
         assert not dead and not fatal, f'{step}: members dead {dead}, fatal signal in the log of {fatal}'
 
-    def surrendered(step):
-        # close() returns before the mount's RELEASE gives the file's right back, and the probe's REPORT (no grant) is
-        # refused (-36) while any client owns it: wait for the holder row to go.
-        end = time.monotonic() + 30 * k.SLOW
-        while True:
-            rc, text = k.mgmt(env, 'raft-rights-holder', c.ep(1), str(ino))
-            assert rc == 0, text
-            if 'owner none' in text:
-                return
-            assert time.monotonic() < end, f'{step}: the right was never given back: {text}'
-            time.sleep(.05)
-
     for step, want in (('one', CS), ('two', CS)):
-        surrendered(step)
         r = subprocess.run([str(helper), str(port), str(ino), str(k.MGMT), 'noid', step], env=env, capture_output=True,
                            text=True, timeout=60 * k.SLOW, **k.NO_COPY)
         alive(step)

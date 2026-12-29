@@ -11,6 +11,7 @@ static int accounting_fsync(int);
 #include "../src/server/store.c"
 #undef fsync
 #include "../src/server/reclaim.c"
+int server_raft_host_store_failed(void){return 0;}
 static int segment_unlink(const char *);
 #define unlink(path) segment_unlink(path)
 #include "../src/server/segment_store.c"

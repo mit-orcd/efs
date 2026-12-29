@@ -71,17 +71,24 @@ def main():
         t.join(timeout=120)
         assert not t.is_alive()
         print(f'truncate returned {r}', flush=True)
-        assert 'error' in r, r
-        assert f.stat().st_size == 200000
+        # K510: a repaired client's second copy may apply the cut at about 8 s (order a: 50000 bytes); the old order
+        # is the call's error with 200000 bytes. Either way the caller's overwrite is written after the call ended.
+        if r.get('value') == 'ok':
+            assert r['seconds'] < 20, r
+            size0, o0, n0 = 50000, 10000, 20000
+        else:
+            assert 'error' in r, r
+            size0, o0, n0 = 200000, 60000, 100000
+        assert f.stat().st_size == size0
         with open(f, 'r+b') as h:
-            h.seek(60000)
-            h.write(b'Y' * 100000)
+            h.seek(o0)
+            h.write(b'Y' * n0)
             h.flush()
             os.fsync(h.fileno())
-        want = b'A' * 60000 + b'Y' * 100000 + b'A' * 40000
+        want = b'A' * o0 + b'Y' * n0 + b'A' * (size0 - o0 - n0)
         chk = k.Mount(c, 1, 'chk')
         assert (chk.path / 'd' / 'f').read_bytes() == want
-        print('after the error: 100000 bytes overwritten, fsync ok, read back whole through a fresh mount', flush=True)
+        print(f'after the call: {n0} bytes overwritten, fsync ok, read back whole through a fresh mount', flush=True)
         os.close(os.open(fifo2, os.O_WRONLY))
         c.wait_log(2, r'EFS_FAULT_HOLD_REQUEST_FILE dispatched type=')
         c.wait_log(2, r'applied truncate-lazy index=')

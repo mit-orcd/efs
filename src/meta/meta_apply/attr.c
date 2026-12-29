@@ -121,11 +121,21 @@ int efs_meta_apply_getattr_cached(struct efs_kv *kv, efs_ino_t ino,
     return rc;
 }
 
+/* K628: see efs/meta_apply.h. Set once by the process that has a read index to take. */
+static efs_meta_stat_above_fn stat_above_fn;
+
+void efs_meta_stat_on_lane_above(efs_meta_stat_above_fn fn)
+{
+    stat_above_fn = fn;
+}
+
 int efs_meta_apply_getattr_rev(struct efs_kv *kv, efs_ino_t ino,
                                efs_txn_coord_fn coord, void *ctx,
                                struct efs_meta_stat *out, uint64_t *revision,
                                uint64_t *content_epoch)
 {
+    uint64_t seen = 0; /* K628: the highest lane epoch the row was read again for */
+    unsigned rises = 0;
     uint64_t seq1[EFS_META_LANES], seq2[EFS_META_LANES];
     uint8_t lanes[EFS_META_LANES];
     uint32_t tries;
@@ -136,7 +146,8 @@ int efs_meta_apply_getattr_rev(struct efs_kv *kv, efs_ino_t ino,
         struct efs_meta_row row, again;
         struct efs_txn_pending pend;
         uint64_t size, mtime, ctime, bits;
-        uint64_t alloc = 0;
+        uint64_t alloc = 0, above = 0;
+        uint8_t above_lane = 0;
         uint32_t i, nl = 0;
         int moved = 0, stable = 1, rc, is_dir;
 
@@ -191,6 +202,13 @@ int efs_meta_apply_getattr_rev(struct efs_kv *kv, efs_ino_t ino,
                 return value_rc;
             }
             seq1[i] = ln.seq;
+            /* K628: a lane's epoch rises only after the inode entry committed, so a row below it is this replica
+             * lagging, and the reduction below would drop the lane. UINT64_MAX: a removed directory's lane. */
+            if (!is_dir && ln.fenced_epoch != UINT64_MAX && ln.fenced_epoch > row.content_epoch &&
+                ln.fenced_epoch > above) {
+                above = ln.fenced_epoch;
+                above_lane = lanes[i];
+            }
             if (!is_dir) {
                 /* D25: a lane's EOF counts only under the current epoch;
                  * a lane that has not adopted it holds a superseded claim. */
@@ -267,6 +285,18 @@ int efs_meta_apply_getattr_rev(struct efs_kv *kv, efs_ino_t ino,
             stable = 0;
         if (!stable)
             continue;
+        if (above) {
+            /* never a size: the row and the lanes again after a new read index of the inode group, taken now that
+             * the stamp has been seen; once more only for a higher epoch */
+            int refuse = above <= seen;
+
+            if (!stat_above_fn ||
+                stat_above_fn(kv, ino, above_lane, above, row.content_epoch, rises, refuse) != EFS_OK || refuse)
+                return EFS_ERR_BUSY;
+            seen = above;
+            rises++;
+            continue;
+        }
 
         if (!is_dir && cur.nopen)
             size = cur.frontier;

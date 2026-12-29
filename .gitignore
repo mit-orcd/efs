@@ -157,3 +157,4 @@ graphify-out/
 /scripts/evidence/v3/inventory_before_D.txt
 /scripts/evidence/v3/inventory_after_D.txt
 /scripts/evidence/v4/inventory_A_before.txt
+/tests/k598_dispatch.inc

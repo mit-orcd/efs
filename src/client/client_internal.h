@@ -88,6 +88,41 @@ void efs_buf_drain_enter(void);
 void efs_buf_drain_leave(void);
 void efs_buf_budget_stats(uint64_t *live, uint64_t *reserved,
                            uint64_t *backing, uint64_t *limit);
+struct efs_publication_ack_queue;
+struct efs_publication_ack_queue *efs_client_publication_ack_alloc(void);
+int efs_client_publication_ack_free(struct efs_publication_ack_queue *);
+/* Staged typed writeback: caller owns/serializes a budgeted queue per stream.
+ * Admit every intent before send. No cache lock may be held across these RPCs.
+ * Progress never consumes bytes; writeback consumes exact terminal evidence.
+ * Retirement survives cache-entry destruction and lost retirement ACKs. */
+/* Reserve the recovery queue before accepting any application bytes. A full
+ * receipt window must drain first; caller owns this queue through retirement. */
+int efs_client_publication_admit_write(struct efs_publication_ack_queue **,
+    efs_ino_t, uint64_t generation, uint32_t ci,
+    const struct efs_msg_lane_writer_view_reply *, uint32_t off,
+    const uint8_t *src, uint32_t len);
+int efs_client_publication_progress(struct efs_publication_ack_queue *, uint64_t,
+    struct efs_msg_publication_reply *);
+int efs_client_publication_writeback(struct efs_publication_ack_queue *,
+    efs_ino_t, uint64_t generation, uint32_t ci, uint64_t object,
+    uint64_t sequence, uint64_t size);
+int efs_client_publication_retire(struct efs_publication_ack_queue *);
+/* First typed write reserves body and range ownership before accepting bytes;
+ * never adopts an existing legacy dirty body. No network I/O here. */
+int efs_dcache_admit_lane_write(efs_ino_t, uint64_t generation, uint32_t ci,
+    const struct efs_msg_lane_writer_view_reply *, uint32_t off,
+    const uint8_t *src, uint32_t len);
+/* dst is the decoded image at base's authoritative lane view. Resolve owned
+ * ranges against that same complete fence history before changing any byte. */
+int efs_dcache_retire_clipped(efs_ino_t, uint64_t generation, uint32_t ci,
+    const struct efs_msg_lane_writer_view_reply *,
+    const struct efs_msg_inode_getchunks_reply *);
+int efs_dcache_overlay_lane(efs_ino_t, uint64_t generation, uint32_t ci,
+    const struct efs_msg_lane_writer_view_reply *,
+    const struct efs_msg_inode_getchunks_reply *, uint8_t *dst, uint32_t len);
+int efs_dcache_consume_publication(efs_ino_t, uint64_t generation, uint32_t ci,
+    uint64_t object, uint64_t sequence, const struct efs_msg_publication_reply *,
+    int *consumed);
 void *efs_buf_metadata_alloc(size_t size);
 void efs_buf_metadata_free(void *p, size_t size);
 void efs_rdcache_trim(void);
@@ -346,6 +381,13 @@ int efs_client_rpc_readdir_cur(efs_export_id_t export_id, efs_ino_t parent,
                                uint32_t *done_out);
 struct efs_msg_inode_writer_view_reply;
 struct efs_msg_lane_writer_view_reply;
+int efs_client_rpc_writer_admission_view(efs_export_id_t export_id, efs_ino_t ino,
+                                          uint64_t generation, uint32_t ci,
+                                          uint32_t chunk_size,
+                                          struct efs_msg_lane_writer_view_reply *out);
+int efs_client_rpc_lane_bootstrap(efs_export_id_t export_id, efs_ino_t ino,
+                                   uint64_t generation, uint32_t ci, uint32_t chunk_size,
+                                   struct efs_msg_lane_writer_view_reply *out);
 int efs_client_publication_id(uint64_t sequence, struct efs_opid *);
 /* Explicit pre-write session admission; never call to reinterpret old bytes. */
 /* Retain identity/generation/body until known=1 or proven session revocation.
@@ -492,6 +534,10 @@ int efs_client_put_admit(efs_ino_t ino, uint32_t ci,
                          uint32_t frag_len, uint32_t delta_off, uint32_t delta_len,
                          struct efs_put_ticket *out);
 void efs_client_put_release(uint64_t seq, int landed);
+int efs_client_put_stream_crowded(efs_ino_t ino, uint32_t ci);
+extern void (*efs_client_put_retired)(void); /* K531: called after a settle retired a ticket */
+/* K531: set round an upload whose failure leaves the chunk dirty for a flush: it keeps off the flush's places. */
+extern __thread int efs_put_background;
 /* K32: admissions group-commit per Raft group (one ADMIT_BATCH entry for
  * every ticket queued while the previous one is in flight). A cohort is a
  * set of concurrently running PUT jobs (one put_pool_run): the thread that
@@ -537,6 +583,11 @@ int efs_client_rpc_put_ticket_settle(const struct efs_put_ticket *,uint32_t n,ui
  * ticket i is ADMITTED / retired. A clear bit says nothing about why. */
 int efs_client_rpc_put_ticket_batch(const struct efs_put_ticket *,uint32_t n,int settle,
                                     uint32_t *mask);
+int efs_client_rpc_publication(const struct efs_msg_publication *, int query_only, /* 0 submit, 1 status, 2 exact retirement */
+                               struct efs_msg_publication_reply *);
+int efs_client_rpc_lane_writer_view(efs_ino_t ino, uint64_t generation,
+                                     uint32_t ci, uint32_t chunk_size,
+                                     struct efs_msg_lane_writer_view_reply *out);
 int efs_client_rpc_writer_view(efs_ino_t ino, uint64_t generation, uint32_t ci,
                                 struct efs_msg_inode_writer_view_reply *out);
 struct efs_chunk_rec;
@@ -636,9 +687,6 @@ struct efs_ino_size_rec;
 void efs_client_rpc_set_deadline_ms(uint64_t mono_ms);
 uint64_t efs_client_rpc_deadline_ms(void);
 int efs_client_rpc_past_deadline(void);
-/* K335: monotonic ms the thread deadline moves to when a member answers a SETATTR BUSY for a lock or pin on the
- * file (the reply's file_held). 0 clears. */
-void efs_client_rpc_set_busy_end_ms(uint64_t mono_ms);
 /* NULL, or called when the noted leader of a metadata group changes, from the
  * thread that read the reply: it must not block. */
 extern void (*efs_client_leader_moved)(void);
@@ -903,6 +951,10 @@ int efs_dcache_drain_pending(void);
 int efs_dcache_flush_pressure_ino(efs_ino_t ino);
 uint64_t efs_dcache_puts_done(void); /* snapshots whose PUT succeeded, process-wide */
 int efs_dcache_flush_ino(efs_ino_t ino);
+/* K490: a truncate's flush steps past a chunk whose old data cannot be read (scope), and after the cut drops the
+ * unflushed bytes of it at and past `size`. */
+void efs_dcache_truncate_scope(int on);
+void efs_dcache_truncate_unread(efs_ino_t ino, uint64_t size);
 void efs_dcache_reclaim_stop(void);
 /* Drop a cached chunk only if it is not dirty (peer layout change). */
 void efs_dcache_drop_if_clean(efs_ino_t ino, uint32_t ci);
@@ -917,7 +969,40 @@ int efs_dcache_taken_back_pending(efs_ino_t ino, uint32_t first, uint32_t end);
  * nothing changed; a positive count = no memory for a later chunk's, that many bytes are stored. */
 int efs_dcache_try_patch(efs_ino_t ino, uint64_t offset, uint32_t len,
                          const uint8_t *src);
+/* Staged D25 binding: only a clean existing body may acquire a FileID/epoch.
+ * BUSY requires legacy bytes to drain first; no FUSE caller is enabled yet. */
+int efs_dcache_bind_writer(efs_ino_t ino, uint64_t generation, uint32_t ci,
+                           const struct efs_msg_inode_writer_view_reply *view);
 struct efs_writer_plan;
+int efs_dcache_write_lane(efs_ino_t ino, uint64_t generation, uint32_t ci,
+    const struct efs_msg_lane_writer_view_reply *view,
+    uint32_t off, const uint8_t *src, uint32_t len);
+int efs_dcache_snapshot_lane(efs_ino_t ino, uint64_t generation, uint32_t ci,
+    const struct efs_msg_lane_writer_view_reply *view,
+    const struct efs_msg_inode_getchunks_reply *base,
+    struct efs_writer_plan *plan, uint8_t *body, uint32_t len);
+/* Staged immutable typed publication lifecycle; no legacy fallback. */
+int efs_dcache_snapshot_publication(efs_ino_t ino, uint64_t generation, uint32_t ci,
+    const struct efs_msg_lane_writer_view_reply *view,
+    const struct efs_msg_inode_getchunks_reply *base,
+    struct efs_writer_plan *plan, uint8_t *body, uint32_t len);
+int efs_dcache_begin_publication(efs_ino_t ino, uint64_t generation, uint32_t ci,
+    const struct efs_writer_plan *plan, uint64_t object);
+int efs_dcache_finish_publication(efs_ino_t ino, uint64_t generation, uint32_t ci,
+    uint64_t object, uint64_t sequence, int verdict, const struct efs_chunk_rec *put);
+int efs_dcache_publication_report(efs_ino_t ino, uint64_t generation, uint32_t ci,
+    uint64_t object, uint64_t sequence, struct efs_chunk_rec *out);
+int efs_dcache_publication_request(efs_ino_t ino, uint64_t generation, uint32_t ci,
+    uint64_t object, uint64_t sequence, uint64_t size, struct efs_msg_publication *);
+/* Bind exact admitted pre-PUT manifest before first publication send. A
+ * changed ticket or stripping ticket ownership cannot reuse a bound token. */
+int efs_dcache_publication_request_ticketed(efs_ino_t ino, uint64_t generation, uint32_t ci,
+    uint64_t object, uint64_t sequence, uint64_t size,
+    const struct efs_put_ticket *, struct efs_msg_publication *);
+int efs_dcache_publication_result(efs_ino_t ino, uint64_t generation, uint32_t ci,
+    uint64_t object, uint64_t sequence, const struct efs_msg_publication_reply *);
+int efs_dcache_complete_publication(efs_ino_t ino, uint64_t generation, uint32_t ci,
+    uint64_t object, uint64_t sequence, int verdict);
 /* Whole 128 KiB chunk. `chunk` is efs_buf_alloc'd; stolen on success.
  * -EAGAIN = acceptance gate expired; caller still owns the entire buffer. */
 int efs_dcache_store_full_owned(efs_ino_t ino, uint32_t ci, uint8_t *chunk,

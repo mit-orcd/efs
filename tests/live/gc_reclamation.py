@@ -27,6 +27,7 @@ import select
 import tempfile
 from raft_tail import commands as raft_commands
 import ticket_put
+from k33_daemons import transport_lines  # noqa: E402
 import time
 
 # Background shells can exec Python with SIGINT ignored. Restore a catchable
@@ -274,7 +275,7 @@ if a.expiry_backlog_files:
 if a.expiry_soak_seconds:
     assert a.expiry and 60 <= a.expiry_soak_seconds <= 7200
 if a.expiry:
-    assert a.transport=='tcp' and a.disable_efs_commands
+    assert a.disable_efs_commands
     # D43: expiry is in every build; the cluster expiry policy (efs-mgmt
     # expiry-policy NODE:PORT cluster) is its only control, off until set.
     if a.expiry_clock_fault:env['EFS_FAULT_EXPIRY_CLOCK_FILE']=str(work/'expiry-clock-uncertain')
@@ -833,7 +834,7 @@ try:
             base=Path('/proc')/str(proc.pid)
             command=(base/'cmdline').read_bytes().split(b'\0')
             values=dict(item.split(b'=',1) for item in (base/'environ').read_bytes().split(b'\0') if b'=' in item)
-            for key,value in ((b'EFS_TRANSPORT',b'tcp'),):
+            for key,value in ((b'EFS_TRANSPORT',a.transport.encode()),):
                 assert values.get(key)==value,(proc.pid,key,values.get(key))
             if proc in servers:
                 assert not any(k in values for k in (b'EFS_EXPIRY',b'EFS_COMMANDS',b'EFS_COMMANDS_SERVER'))
@@ -912,6 +913,9 @@ try:
                 run(['python3',source/'tests/posix/posix_suite.py',mount,'--jobs',str(a.posix_jobs),'--timeout-s',str(a.posix_timeout_s),
                      '--results',work/'posix.tsv'],timeout=max(600,20*a.posix_timeout_s))
                 print('POSIX core suite with the cluster expiry policy on PASS',flush=True)
+            bad=transport_lines([work/f'n{i+1}.log' for i in range(4)]+[work/'fuse.log'],
+                                os.environ.get('EFS_TRANSPORT')=='rdma')  # asked from outside, whatever --transport says
+            assert not bad,bad
             print('expiry-only: expiry phases complete PASS',flush=True)
             raise SystemExit(0)
     if a.ordinary_overwrite_only:

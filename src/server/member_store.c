@@ -27,9 +27,8 @@ static const uint8_t ident_magic[8] = {'E', 'F', 'S', 'I', 'D', 'N', 'T', 0};
  * one-byte lock values. */
 /* 15: the fence history carries complete_from (format 3) and a publication pin the staged reach (K208). */
 /* 16: fragment checksums are 8 bytes in rows, raft log, tickets and fragment records (K363). */
-/* 17 stays unused. The preceding release uses 16. */
-/* 18: the member mode word (D173), in every store: full or metadata-only. */
-#define IDENT_VERSION 18u
+#define IDENT_VERSION 16u /* 1.0 and 1.0.1 wrote 16 too: 1.0.2 takes their stores over (the record, store.c) */
+#define IDENT_METADATA_VERSION 18u /* D173, mode stored in the reserved word */
 #define IDENT_MODE_AT 108u
 #define IDENT_SUM_AT (EFS_IDENTITY_FILE_LEN - 32u)
 
@@ -100,7 +99,7 @@ int member_store_identity_encode(const struct member_store *ms, uint8_t out[EFS_
     memset(out, 0, EFS_IDENTITY_FILE_LEN);
     efs_store_be32(out + IDENT_MODE_AT, ms->mode);
     memcpy(out, ident_magic, 8);
-    efs_store_be32(out + 8, IDENT_VERSION);
+    efs_store_be32(out + 8, ms->mode == EFS_MEMBER_MODE_METADATA ? IDENT_METADATA_VERSION : IDENT_VERSION);
     efs_store_be32(out + 12, ms->member_id);
     efs_store_be32(out + 16, ms->state);
     put64(out + 24, ms->token);
@@ -126,15 +125,19 @@ int member_store_identity_decode(const uint8_t *buf, size_t got,
     uint8_t sum[EFS_HASH_SIZE];
     if (buf && got == EFS_IDENTITY_FILE_LEN)
         efs_hash(buf, IDENT_SUM_AT, sum);
+    /* A full store has the release layout. Only metadata stores carry the mode word. */
+    uint32_t expected = buf && got == EFS_IDENTITY_FILE_LEN &&
+                        efs_load_be32(buf + IDENT_MODE_AT) == EFS_MEMBER_MODE_METADATA ?
+                        IDENT_METADATA_VERSION : IDENT_VERSION;
     /* Its own line: the one an operator meets starting this build on an older build's store. */
     if (buf && ms && got == EFS_IDENTITY_FILE_LEN && !memcmp(buf, ident_magic, 8) &&
-        !memcmp(sum, buf + IDENT_SUM_AT, EFS_HASH_SIZE) && efs_load_be32(buf + 8) != IDENT_VERSION) {
+        !memcmp(sum, buf + IDENT_SUM_AT, EFS_HASH_SIZE) && efs_load_be32(buf + 8) != expected) {
         ms_err(err, errlen, "store %s: identity.bin is of another version (%u, this build reads %u): another build "
-               "wrote this store; format a new cluster", ms->dir, efs_load_be32(buf + 8), IDENT_VERSION);
+               "wrote this store; format a new cluster", ms->dir, efs_load_be32(buf + 8), expected);
         return EFS_ERR_UNSUPPORTED;
     }
     if (!buf || !ms || got != EFS_IDENTITY_FILE_LEN || memcmp(buf, ident_magic, 8) ||
-        efs_load_be32(buf + 8) != IDENT_VERSION || memcmp(sum, buf + IDENT_SUM_AT, EFS_HASH_SIZE) ||
+        efs_load_be32(buf + 8) != expected || memcmp(sum, buf + IDENT_SUM_AT, EFS_HASH_SIZE) ||
         efs_load_be32(buf + 16) > EFS_MEMBER_PROMISED || efs_load_be32(buf + 20) > EFS_MEMBERSHIP_MAX_LEN ||
         efs_load_be32(buf + IDENT_MODE_AT) > EFS_MEMBER_MODE_METADATA || buf[42] > EFS_MEMBER_ADDR_MAX) {
         ms_err(err, errlen, "store %s: identity.bin is unreadable, short, corrupt or of "

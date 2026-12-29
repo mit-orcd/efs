@@ -26,12 +26,13 @@ def fn(src, prefix, last=False):
 
 
 parts = [fn(rpc, 'static int rpc_writer_retry_pause(', True)]
+parts += [rpc[rpc.index('#define RPC_BUSY_MOVE_N'):rpc.index('\n}', rpc.index('static void rpc_note_ok('))+3]]  # K395 client rule
 parts += [fn(rpc, p) for p in (
     'static void rpc_forget_leader(', 'static void rpc_retry_peer(')]
 # The send loop's per-thread BUSY settings, as the source declares them.
 parts += re.findall(r'^static __thread \w+ rpc_tl_busy\w*;.*\n', rpc, re.M)
 parts += [fn(rpc, p) for p in (
-    'static void rpc_busy_answered(', 'static int rpc_type_mutates(',
+    'static int rpc_type_mutates(',
     'static int rpc_identified(', 'static const char *rpc_req_ident(',
     'static uint64_t rpc_resolve_ms(', 'static void rpc_unbind_request_end(', 'static int rpc_past_deadline(', 'static int rpc_send_recv_shard_once(',
     'static int rpc_resolve_identified(', 'static int rpc_send_recv_shard(',
@@ -47,6 +48,9 @@ handler = [fn(write_c, p) for p in ('static void fuse_call_interrupted(', 'stati
 handler += [fn(write_c, p) for p in ('static void fuse_call_killed(', '\nvoid fuse_kill_watch(') if p in write_c]
 # The wait of the report that utimensat() and fsync() flush through (K208).
 handler += [fn((root / 'src/client/write.c').read_text(), 'static void report_waits_on_epoch(')]
+# K510: the SIZE reply helper that fuse_setattr_held calls, before it in lookup.c.
+if 'static int size_applied_reply(' in lookup_c:
+    handler += [fn(lookup_c, 'static int size_applied_reply(')]
 handler += [fn(lookup_c, 'static int fuse_setattr_held(')]
 # K398: the handlers' first line; this harness's cluster is never replaced.
 handler += ['#define LL_REPLACED(req, ino) do { } while (0)\n']
@@ -85,7 +89,9 @@ static uint64_t now = 5000, deadline;
 static struct { uint64_t accept_at; unsigned ok_after, lose_first; int lost, moving, probe_fail;
     /* K465, stat(): GETATTR answers BUSY until answer_at, then OK; from silent_at it gets no answer for a socket's 30 s,
      * cut at the thread deadline as network.c cuts it. two: the handler's work is two calls, the second BUSY for ever. */
-    uint64_t answer_at, silent_at; int two; } w;
+    uint64_t answer_at, silent_at; int two;
+    int one_busy; /* K395: member 1 answers every SETATTR BUSY with no hint, another member accepts */
+    int lead_busy; /* member 3 leads and is BUSY until accept_at; 1 and 2 answer NOT_PRIMARY with no hint */ } w;
 static unsigned sends, probes, packets_differ;
 static uint8_t last_type, first_packet[1024];
 static uint32_t first_len;
@@ -111,8 +117,10 @@ static struct { unsigned node_count; } g_client = { 3 };
 static struct efs_meta_read_routes g_read_routes = { .mu = PTHREAD_MUTEX_INITIALIZER };
 static int efs_client_node_is_down(efs_node_id_t n) { (void)n; return 0; }
 static struct efs_conn *efs_client_conn_get(efs_node_id_t n) { connection.node = n; return &connection; }
+static uint32_t raft_group_voters(uint8_t g, int n) { (void)g; (void)n; return 7; }
 static struct efs_conn *raft_voter_conn_skip(uint32_t s, efs_node_id_t *n, efs_node_id_t skip)
-{ (void)s; (void)skip; *n = 1; return &connection; }
+{ (void)s; *n = g_group_leader[0] && g_group_leader[0] != skip ? g_group_leader[0] : skip == 1 ? 2 : 1;
+  connection.node = *n; return &connection; }
 #define raft_voter_conn_avoid(sh, nid, skip, dead) raft_voter_conn_skip((sh), (nid), (skip))
 static unsigned pool_drops, cut_recv;
 static void efs_client_conn_drop(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; pool_drops++; }
@@ -148,7 +156,6 @@ int efs_conn_send_msg(struct efs_conn *c, uint8_t t, const void *p, uint32_t n)
 }
 int efs_conn_recv_msg(struct efs_conn *c, uint8_t *t, void **p, uint32_t *n)
 {
-    (void)c;
     signals();
     if (cut_recv) { now += 5500; signals(); return -1; } /* K106 cut the reply wait */
     if (w.silent_at && now >= w.silent_at && last_type == EFS_MSG_INODE_GETATTR) {
@@ -160,8 +167,9 @@ int efs_conn_recv_msg(struct efs_conn *c, uint8_t *t, void **p, uint32_t *n)
     struct efs_msg_inode_reply *r = calloc(1, sizeof(*r));
     assert(r);
     if (last_type == EFS_MSG_INODE_SETATTR) {
-        int ok = (w.ok_after && sends > w.ok_after) || (w.accept_at && now >= w.accept_at);
+        int ok = (w.ok_after && sends > w.ok_after) || (w.accept_at && now >= w.accept_at) || (w.one_busy && c->node != 1);
         r->status = ok ? EFS_INODE_RPC_OK : EFS_INODE_RPC_BUSY;
+        if (w.lead_busy && c->node != 3) r->status = EFS_INODE_RPC_NOT_PRIMARY;
         *t = EFS_MSG_INODE_SETATTR_REPLY;
     } else {
         r->status = w.probe_fail || now < w.answer_at ? EFS_INODE_RPC_BUSY : EFS_INODE_RPC_OK;
@@ -198,7 +206,7 @@ typedef struct fake_req *fuse_req_t;
 struct fake_req { int unused; };
 struct fuse_ctx { int pid; };
 struct fuse_file_info { int unused; };
-struct stat_stub { int unused; };
+struct stat_stub { int unused; off_t st_size; };
 #define FUSE_SET_ATTR_MODE 1
 #define FUSE_SET_ATTR_UID 2
 #define FUSE_SET_ATTR_GID 4
@@ -269,7 +277,12 @@ static int fuse_setattr_apply(fuse_ino_t ino, struct stat_stub *attr, int to_set
     }
     return efs_rc_to_errno(efs_client_rpc_setattr(1, ino, EFS_SETATTR_MODE, 0600, 0, 0, 0, 0, 0, 0, 0, NULL, NULL));
 }
-static int efs_fuse_getattr_paused(struct efs_metadata_barrier *b, struct stat_stub *s)
+/* support.c:1120: the size of the row (stat_set_size_blocks) */
+static void fill_stat_from_inode(struct stat_stub *s, const struct efs_inode *r) { s->st_size = (off_t)r->size; }
+/* ops.c:1516-1525: EFS_OK with the cached row, else NOT_FOUND. No chmod or utimens reaches size_applied_reply's SIZE branch. */
+int efs_client_stat_local(efs_ino_t i, struct efs_inode *out)
+{ (void)i; (void)out; return EFS_ERR_NOT_FOUND; }
+static int efs_fuse_getattr_paused(const struct efs_metadata_barrier *b, struct stat_stub *s) /* getattr.h:48 */
 { (void)b; (void)s; return 0; }
 static int efs_fuse_getattr_ino(fuse_ino_t i, struct stat_stub *s, struct fuse_file_info *fi)
 {
@@ -434,6 +447,8 @@ int main(void)
     reset(); deadline = now + 8000;
     expect("thread deadline 8 s (truncate, fallocate)", -EBUSY, 8000, 8000);
     failed += probes != 0;
+    reset(); w.lead_busy = 1; w.accept_at = now + 3000; g_group_leader[0] = 3; deadline = now + 8000;
+    expect("thread deadline 8 s: the leader BUSY for 3 s, the others know no leader", 0, 2500, 6000);
     deadline = 0;
     struct efs_wait_scope scope;
     efs_wait_scope_enter(&scope, 0);
@@ -441,6 +456,10 @@ int main(void)
     expect("wait scope (write's set-ID removal)", -EBUSY, B, B + 1000);
     failed += probes != 0;
     efs_wait_scope_leave(&scope);
+    reset(); w.one_busy = 1;
+    attr_call(FUSE_SET_ATTR_MODE, "chmod(): one member BUSY with no hint, another accepts", 0, 0, 1000);
+    reset(); w.lead_busy = 1; w.accept_at = now + 3000; g_group_leader[0] = 3; /* just after a term change */
+    attr_call(FUSE_SET_ATTR_MODE, "chmod(): the leader BUSY for 3 s, the others know no leader", 0, 2500, 6000);
     reset();
     attr_call(FUSE_SET_ATTR_MODE, "chmod(): refused for ever, file still", -EIO, B, B + 1000);
     failed += !probes;

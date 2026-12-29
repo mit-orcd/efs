@@ -62,7 +62,8 @@ def program(s, variants=None):
     ug = cut(s, 'struct host_ug {', '\n};\n')
     pg = cut(s, 'struct host_pver_guard {', '\n};\n')
     ba = s.index('#define HOST_TXN_BATCH_BYTES')
-    batch = (cut(s, 'static int host_prepare_resendable(') + csrc.command_cohort(s, forward_prepare_fixture=True)
+    batch = ('int efs_meta_pin_stamped(const uint8_t *a, const uint8_t *b, uint32_t n) { (void)a; (void)b; (void)n; return 0; }\n'
+             + cut(s, 'static int host_prepare_resendable(') + csrc.command_cohort(s, forward_prepare_fixture=True)
              + s[ba:s.index('static int host_txn_commit_ex(', ba)])
     if 'static int host_cohort_group_prepare(' in s:  # K290: the merge, defined after the batch builder
         at = s.index('static int host_cohort_group_prepare(', s.index('/* Forward only a same-transaction'))

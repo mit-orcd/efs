@@ -99,6 +99,10 @@ static void drain_wait_say(int *last, int drc, int mrc)
     *last = now;
 }
 
+#if EFS_FAULTS
+/* rdma.c's counters; weak: a partly faulted client links a plain rdma.o, which has none. */
+void efs_rdma_fault_sends(uint64_t *held, uint64_t *copied) __attribute__((weak));
+#endif
 static void efs_fuse_destroy(void *userdata)
 {
     (void)userdata;
@@ -234,6 +238,14 @@ static void efs_fuse_destroy(void *userdata)
                 "wb-pending=%d)\n", retained, wb_left);
     efs_client_view_stop();
     int srv = efs_client_shutdown();
+#if EFS_FAULTS
+    if (efs_rdma_fault_sends) {
+        uint64_t held, copied;
+        efs_rdma_fault_sends(&held, &copied);
+        fprintf(stderr, "efs-fuse: fault: RDMA fragment sends without copy=%llu copied=%llu\n",
+                (unsigned long long)held, (unsigned long long)copied);
+    }
+#endif
     /* K372 ruling: queued creates are dropped only once the revoke fenced the members; otherwise the unmount is unclean. */
     if (efs_pending_create_finish(srv == EFS_OK))
         unmount_unclean("creates still unsealed at unmount");

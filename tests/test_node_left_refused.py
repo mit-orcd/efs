@@ -99,6 +99,13 @@ static int handler_stop_gate(void) { return 0; }
 int server_raft_host_formed(void) { return 1; }
 static int server_answer_not_running(struct efs_conn *c, uint8_t t, const void *p, uint32_t n)
 { (void)c; (void)t; (void)p; (void)n; return 0; }
+/* K395: no member-allowance connection in this fixture. */
+static __thread int efs_tls_conn_member;
+static void (*server_member_declared_hook)(void);
+#define EFS_HB_DOWN_MS 30000
+int efs_set_recv_timeout(int fd, int ms) { (void)fd; (void)ms; return 0; }
+static int member_request_type(uint8_t t) { (void)t; return 1; }
+static void member_type_unlisted_log(int fd, uint8_t t) { (void)fd; (void)t; }
 ''' + fn('retired_refuse') + fn('unformed_metadata') + prefix + r'''
         default:
             (void)rc;

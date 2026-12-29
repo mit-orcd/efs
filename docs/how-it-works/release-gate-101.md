@@ -156,8 +156,6 @@ Snapshot size reached: the test records snapshot indexes, not bytes. Last indexe
 
 For the gate reader: about 1 h 50 min. Start it first, beside the other parts. Nobody walks the run directory while it runs. Its time is with `EFS_RAFT_DBG`, not the product's speed. The store path above may be deleted once the 6b result is recorded elsewhere; nothing is deleted now.
 
-p6b prints no `SIZE` line: `scripts/evidence/gate101/p6b.sh` looks for `samples.log` with `find -maxdepth 2` from the store, while `tests/test_k22_snapshot_import.py` writes it deeper, in its cluster directory under `TMPDIR`, and removes that directory when it passes (seen in the passing trial on devel `5a0d77ece3`, Dec 24).
-
 ## Smallest-case proofs
 
 Each script was proven on devel `09a1a81c8` with its smallest case (not the whole part):

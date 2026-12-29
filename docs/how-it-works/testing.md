@@ -333,7 +333,10 @@ that writes a moderate set, 1 for one that mostly waits on daemon timers
 or is CPU-bound. The pool starts the commands with the most slots first,
 then the largest budgets, and admits a command only while its slots are
 free, skipping to the next that fits. A command that runs past its budget
-is listed `OVERBUDGET` in `summary.txt` (the verdict does not change). `tests/test_make_test_recipe.py` requires a row for
+is listed `OVERBUDGET` in `summary.txt` (the verdict does not change). A passing
+command over 3 times its budget and more than 60 s above it is a failure line
+instead, `FAIL overtime SECONDS budget SECONDS`; the list goes on and ends red.
+`tests/test_make_test_recipe.py` requires a row for
 every `test-long` command, a reason for a budget above 300 s, and keeps
 the gate the budgets add up to (the pool's schedule plus the exclusive
 commands) under the gate bound (1,750 s since Oct 31, [budget re-measure](../status/2026-10/budget-remeasure-20261030.md)).
@@ -771,11 +774,6 @@ A rate cell starts its measured write only when the cluster has been up for
 60 s, and prints the cluster's age: in the runs of Dec 25, 38 of 42 first writes
 on a cluster under 2 s old were under 350 MiB/s, against 0 of 20 after a 60 s wait
 (`docs/status/2026-12/slow-first-write-20261225.md`).
-
-A rate or latency cell holds its hosts alone, or records whether anything else
-wrote to the stores' drives while it ran: a member's `fsync()` barrier writes
-back the whole file system, so a p99 from a shared drive is not a figure of EFS
-([K571](../status/k/K571.md)).
 
 Before every number: `findmnt -o FSTYPE /tmp/efs-mount` must print
 `fuse.efs-fuse` and `stat` of the mount must succeed. Sanity check physical fragment allocation and readback on each actual storage

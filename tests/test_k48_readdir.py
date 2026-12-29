@@ -18,7 +18,8 @@ work=Path(tempfile.mkdtemp(prefix='efs-k48-',dir=os.environ.get('TMPDIR')))
 hold=work/'hold';hold.touch()
 pause=work/'pause'
 env=dict(os.environ,EFS_TRANSPORT='tcp',EFS_FAULT_DIR_SPREAD_MIN='64')
-c=Cluster(work,'k48',[1,2,3],env);mount=c.dir/'mnt-a';mount.mkdir()
+c=Cluster(work,'k48',[1,2,3],env)
+c.mnt.mkdir(parents=True,exist_ok=True);mount=c.mnt/'mnt-a';mount.mkdir()   # under EFS_MOUNT_ROOT (D117)
 fp=None;log=None;passed=False;cleanup_error=None
 try:
     assert EFSD.exists() and FUSE.exists() and os.access('/dev/fuse',os.R_OK|os.W_OK),'FUSE/fault build required'

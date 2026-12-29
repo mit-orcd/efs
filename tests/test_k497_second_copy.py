@@ -53,6 +53,7 @@ void efs_telemetry_log(int l, const char *f, ...) { (void)l; (void)f; }
 static int raft_dbg_on(void) { return 0; }
 static int host_hosts(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 1; }
 static int host_read_index(struct efs_raft_host *h, uint8_t g, int *hint) { (void)h; (void)g; (void)hint; return EFS_OK; }
+static __thread int host_pub_unit_other;
 static void host_pub_stale_note(const char *why, const struct efs_chunk_rec *r, uint64_t w, uint64_t got)
 { (void)r; printf("  server: STALE why=%s want=%llx have=%llx\n", why, (unsigned long long)w, (unsigned long long)got); }
 static int host_fault_report_refuse(const struct efs_chunk_rec *r) { (void)r; return EFS_OK; }

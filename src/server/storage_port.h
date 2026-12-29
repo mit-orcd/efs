@@ -23,7 +23,7 @@ int server_put_sync_commit(struct efsd_server *s, uint32_t *roots);
 uint32_t server_put_sync_history(struct efs_data_commit_history *out);
 int server_put_sync_init(struct efsd_server *s);
 uint64_t server_put_sync_position(struct efsd_server *s, uint8_t root);
-void server_put_sync_serving(void);
+int server_put_sync_serving(void);
 int server_put_sync_settled(void);
 void server_put_sync_stats(struct efsd_server *s, struct efs_msg_sync_stats_reply *out);
 int server_put_sync_stop(struct efsd_server *s);

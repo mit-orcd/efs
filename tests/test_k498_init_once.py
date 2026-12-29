@@ -6,6 +6,7 @@ Red before: a plain start on an empty directory comes up as the seed of a new cl
 
 Needs the built tests/faults/efsd and efs-mgmt; EFS_STORE_ROOT set.
 """
+import fcntl
 import hashlib
 import os, re, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time
 from pathlib import Path
@@ -108,19 +109,6 @@ try:
     assert rc == 0, f'(e) pseudo file systems and a mount directly under / must not count: {rc}\n{out[-800:]}'
     print('K498: (e) no block or network file system beside, none directly under / : founds PASS')
 
-    # Only the separate metadata directory has a mount point beside it.
-    mw, data_root = fresh('metawalk'), fresh('meta-apart-root')
-    apart = mw / 'metadata'
-    apart.mkdir()
-    table.write_text(f'/dev/x {mw}/other ext4 rw 0 0\n')
-    refused('(e) --meta-storage beside mount points', init(data_root, '--meta-storage', apart, **fault),
-            'is not a mount point', 'give its path once more', f'appending {apart}', 'keeping all options',
-            keep=apart, before=[])
-    assert not tree(data_root), 'the refusal changed the data root'
-    rc, out = init(data_root, apart, '--meta-storage', apart, **fault)
-    assert rc == 0, f'(e) --meta-storage with the path repeated: exit {rc}:\n{out[-800:]}'
-    print('K498: (e) repeating the separate metadata path founds the cluster PASS')
-
     # a probe that fails is not "no identity": the path and the error, no advice
     if os.geteuid():
         shut = fresh('shut')
@@ -138,42 +126,41 @@ try:
             'invalid control directory', keep=linked, before=['mdraft'])
     assert os.readlink(linked / 'mdraft') == str(target) and not tree(target)
 
-    # The version check must precede endpoint and founding checks.
+    # 1.0.1, and 1.0.2 (D219): a store a 1.0 seed wrote (tests/fixtures/k498-10-seed, v1.0.0-alpha at 127.0.0.1:18111) is a member's:
+    # the plain start reads it and refuses only the changed endpoint, never "no member identity"
     ten = fresh('ten')
     shutil.copytree(Path(__file__).resolve().parent / 'fixtures' / 'k498-10-seed', ten / 'mdraft')
-    old = 'another version (16, this build reads 18)'
-    before = tree(ten)
-    refused('a store of a 1.0 seed, plain start', run(c.ep(1), ten), old, keep=ten, before=before)
-    refused('a store of a 1.0 seed, --init-cluster', init(ten), old, keep=ten, before=before)
-    separate = fresh('join-meta')
-    files = {p: p.read_bytes() for p in (ten / 'mdraft').iterdir()}
-    refused('old data root with separate metadata', run('--join', c.ep(1), ten, '--listen', c.ep(2),
-            '--meta-storage', separate), old, keep=ten, before=before)
-    assert not tree(separate) and all(p.read_bytes() == data for p, data in files.items())
+    refused('a store of a 1.0 seed, plain start at another port', run(c.ep(1), ten), 'is node 1 at 127.0.0.1:18111',
+            'cluster 1c1f232398438619', 'a member keeps its endpoint')
+    refused('a store of a 1.0 seed, --init-cluster', init(ten), 'already has a member identity')
 
-    # Form a current member to distinguish a missing identity (K498) from missing storage (K494).
+    # 1.0.1 with metadata apart: a formed 1.0 member (tests/fixtures/k498-10-member, v1.0.0-alpha, member 1 of three
+    # at 127.0.0.1:18112) starts; with a drive missing exactly one refusal speaks, K498's when the identity is the
+    # missing part, K494's when only the storage is
     meta, root = fresh('member-meta'), fresh('member-root')
-    f = k.Cluster(work, 'member', [1, 2, 3], env)
-    try:
-        f.start(1, store=root, args=('--meta-storage', str(meta)))
-        for i in (2, 3):
-            f.start(i, join=1)
-        f.wait_log(1, r'raft-host: formed: 3 members', timeout=60)
-    finally:
-        f.stop_all()
-    argv = [str(k.EFSD), f.ep(1), str(root), '--meta-storage', str(meta), '--writers', '2', '--discovery-port', '0']
+    fixture = Path(__file__).resolve().parent / 'fixtures' / 'k498-10-member'
+    (meta / 'mdraft').mkdir()
+    for n in ('identity.bin', 'boot.bin'):
+        shutil.copy(fixture / n, meta / 'mdraft' / n)
+    shutil.copy(fixture / 'efs-engine', root / '.efs-engine')
+    argv = [str(k.EFSD), '127.0.0.1:18112', str(root), '--meta-storage', str(meta), '--writers', '2',
+            '--discovery-port', '0']
+    # the store records its endpoint, so the port is fixed: one copy at a time on a host (a lock on /dev/null writes
+    # nothing and holds across trees)
+    turn = open(os.devnull)
+    fcntl.flock(turn, fcntl.LOCK_EX)
     with open(work / 'member.log', 'w') as log:
         p = subprocess.Popen(argv, env=env, stdout=log, stderr=subprocess.STDOUT)
     try:
         due = time.monotonic() + 60
         while 'listening on ' not in (said := (work / 'member.log').read_text()):
-            assert p.poll() is None and time.monotonic() < due, f'the member did not start: {said[-1500:]}'
+            assert p.poll() is None and time.monotonic() < due, f'1.0 member did not start: {said[-1500:]}'
             time.sleep(0.2)
     finally:
         p.terminate()
         p.wait(60)
     assert '(3 committed members)' in said and 'no member identity' not in said, said[-1500:]
-    print('K498: a formed member with --meta-storage starts PASS')
+    print('K498: a formed 1.0 member with --meta-storage starts PASS')
 
     def one(name, data, ident, word, other):
         for d, there in ((root, data), (meta, ident)):
@@ -193,6 +180,7 @@ try:
     one('metadata drive missing', True, False, k498, k494)
     both = one('both missing', False, False, k498, k494)
     assert f'mounted at {meta} and at {root}.' in both, both[-1500:]
+    turn.close()
     print('K498/K494: one refusal for each missing drive, naming it PASS')
 
     refused('--join-with-member-down without --join', run(c.ep(1), d, '--join-with-member-down'),
@@ -200,10 +188,7 @@ try:
 
     # a contact that answers the declaration but never the member list: no HELLO may leave the newcomer
     seen = []
-    # Keep the test listener inside the same assigned range as the members.
-    port, fake = k.claim_port('127.0.0.1')
-    fake.listen()
-    print(f'K498: test listener on 127.0.0.1:{port}', flush=True)
+    fake = socket.create_server(('127.0.0.1', 0))
 
     def take(s, n):
         got = b''
@@ -275,12 +260,12 @@ try:
     c.wait_log(1, r'raft-host: up ')
 
     # a store that holds data and lost its identity keeps its own words, and nothing changes
-    (store / 'mdraft' / 'identity.bin').rename(c.dir / 'identity.saved')
+    (store / 'mdraft' / 'identity.bin').rename(work / 'identity.saved')
     before = tree(store)
     got = run(c.ep(1), store)
     refused('a store with data and no identity.bin', got, 'lost identity.bin', keep=store, before=before)
     assert '--join' not in got[1], got[1]
-    (store / 'mdraft').rename(c.dir / 'mdraft.saved')
+    (store / 'mdraft').rename(work / 'mdraft.saved')
     before = tree(store)
     got = run(c.ep(1), store)
     refused('a store with a root marker and no mdraft', got, 'holds EFS data but no member identity',

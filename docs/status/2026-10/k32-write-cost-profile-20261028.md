@@ -375,7 +375,7 @@ percentage of wall time. The source identifies these distinct kinds of work:
   write to an already populated file. Batching must preserve exact FileID,
   content epoch and geometry, cold-lane initialization, forwarding/error
   propagation and replay of the initialized state. Gates:
-  bootstrap RPC (`tests/test_lane_bootstrap_rpc.py`, removed with the unused client call),
+  [bootstrap RPC](../../../tests/test_lane_bootstrap_rpc.py),
   [host](../../../tests/test_lane_bootstrap_host.py),
   [export path](../../../tests/test_lane_bootstrap_export.py), and
   [recovery](../../../tests/test_lane_bootstrap_recovery.c).

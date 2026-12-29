@@ -136,7 +136,7 @@ def main():
     limit = 10 * k.SLOW
     with tempfile.TemporaryDirectory(prefix='efs-k235-', dir=os.environ.get('TMPDIR')) as w:
         env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
-        env['EFS_TRANSPORT'] = 'tcp'
+        env['EFS_TRANSPORT'] = k.run_transport(env)
         c = k.Cluster(Path(w), 'c', (1, 2, 3), env)
         state = {'fds': [], 'proc': None, 'keep': None}
         try:

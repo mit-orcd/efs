@@ -1,24 +1,21 @@
-# Alpha 1.0.1 — install, configure and operate
+# Alpha 1.0 — install, configure and operate
 
 This guide covers installing and operating EFS: a Linux filesystem with 2+1
 erasure coding on 3 to 16 storage servers. For a first local demo, use the
 [quick start](quickstart.md).
 
-**Alpha 1.0.1** was released on Dec 28, 2026. Use disposable data on a trusted
-network and read the limitations of [1.0.1](../release-notes/alpha-1.0.1.md) and
-[1.0](../release-notes/alpha-1.0.md). The file keeps its 1.0 name.
+**Alpha 1.0** was released on Dec 21, 2026. Use disposable data
+on a trusted network and read the [limitations](../release-notes/alpha-1.0.md).
 
 [Supported surface](alpha-1.0-surface.md) · [POSIX subset](alpha-1.0-posix.md) ·
-[Release notes 1.0.1](../release-notes/alpha-1.0.1.md) ·
-[1.0](../release-notes/alpha-1.0.md) ·
+[Release notes](../release-notes/alpha-1.0.md) ·
 [Operations reference](../operations/operations.md) ·
 [`.efs` commands](efs-commands.md)
 
 ## Supported topology
 
-- **Nodes:** at least 3, at most 16 storage nodes (`EFS_MAX_NODES`). Alpha 1.0 was
-  qualified at 3, 6 and 9 members ([D48](../status/decisions.md), [D60](../status/decisions.md) question 1;
-  the 1.0.1 release suites ran with three, [D210](../status/decisions.md));
+- **Nodes:** at least 3, at most 16 storage nodes (`EFS_MAX_NODES`). Alpha 1.0 is
+  qualified at 3, 6 and 9 members ([D48](../status/decisions.md), [D60](../status/decisions.md) question 1);
   a qualification run may place them on one host with private ports. A production
   cluster still wants one member per host: several daemons on one host are not
   independent failure domains.
@@ -55,12 +52,9 @@ Contributor test gates and measurement requirements are in
 
 The wrapper scripts run the binaries from the checkout (`./efsd`,
 `./efs-fuse`); start them from any directory, they change to the checkout.
-Servers and clients of a cluster must run the same build. A server with another
-build identity is refused at connection. A mount's connection is checked for the
-protocol number and the cluster identity, not the build, so a successful mount
-does not show that it runs the same build: compare the version printed by
-`./efs-fuse --version` and `./efsd --version`. Upgrades stop everything, replace all binaries and start again
-([steps](../operations/operations.md#upgrade-steps)). A change of the store
+Servers and clients of a cluster must run the same build: a peer or client
+with another build identity is refused at connection. Upgrades therefore
+stop everything, replace all binaries and start again. A change of the store
 format needs a fresh format; there is no migration.
 
 ### The private libfuse (the default)
@@ -108,10 +102,9 @@ io_uring transport of libfuse 3.18 only if both the liburing and the libnuma
 development files are on the host when `make libfuse` runs (Debian and Ubuntu:
 `liburing-dev` and `libnuma-dev`; RHEL and Rocky: `liburing-devel` and
 `numactl-devel`); on nuc they were not, so it was built without. Its last
-lines say which. `./efs-fuse --version` then prints `io_uring=no`, and
-`efs-fuse` refuses `-o io_uring` with that library (exit 1, naming the missing
-packages). A libfuse that `make libfuse` did not install shows `io_uring=unknown`:
-the option is then accepted and does not show that the library has the transport.
+lines say which. A libfuse built without them still accepts `-o io_uring` and
+only logs "fuse: failed to start io-uring" at mount, so that option and string
+do not show that a library has the transport.
 
 ## Configuration
 
@@ -151,13 +144,6 @@ headroom; refusing startup`), for example a small tmpfs.
   `O_DIRECT` (D42), independent of the transport and of the client, which
   always bypasses the kernel page cache. `O_DIRECT` alone does not make a
   write durable; the explicit barriers remain (W71 power loss deferred).
-
-## A store's drive is for EFS alone
-
-Give each store a file system that nothing else writes to. A member makes data durable with `syncfs()`, which also
-writes back what other programs have in that file system: with one busy buffered writer on each member's drive, new
-files fell from 1,477 to 21 per second and one `fsync()` in a hundred took 36 s or more. No call failed
-([K571](../status/k/K571.md)).
 
 ## Striped XFS stores
 
@@ -390,8 +376,7 @@ holder=<uuid> ...`. Nothing expires the dead session by itself in alpha 1.0
 (the user decided on Nov 21: the operator fences it). The steps, in full in
 the [failure route](../how-it-works/failure-routes.md#append-foreign-open):
 
-1. Confirm that the owner is dead and that the session is that mount's
-   ([how to prove it](../operations/operations.md#the-session-of-a-crashed-mount)); the line alone does not prove it. On the
+1. Confirm that the owner is dead; the line alone does not prove it. On the
    host that ran the mount, the dead-client test of the failure route passes (no `efs-fuse`
    process for that mount point, and `stat MOUNTPOINT` fails with `Transport
    endpoint is not connected`). A host you cannot reach is not proof.
@@ -494,8 +479,8 @@ handlers, flushes fragment syncs, the reclaim journal and usage, and writes
 `log/efsd.exit` with the outcome (`outcome=orderly rc=0`, the barriers
 `put_sync`, `reclaim_journal`, `usage_flush` each `done`). `server.sh stop`
 prints `efsd PID N stopped, orderly (rc 0; …)` and exits 0 only for an
-orderly stop; 3 means a forced exit (stores preserved), 4 a failed
-barrier or an unknown outcome and 1 a daemon that did not stop (it is kept). A stop during the node's own verified
+orderly stop; 3 means a forced exit (stores preserved) and 4 a failed
+barrier or an unknown outcome. A stop during the node's own verified
 recovery (below) ends with rc 4 (`put_sync failed`): the store is intact
 and the next start verifies it again. When a start finds the previous
 daemon still running it stops it first; if that stop is not orderly the

@@ -71,7 +71,16 @@ static struct put_id owner;
 static int seen_rc;static uint64_t seen_epoch,seen_two;
 static int efs_client_epoch_seen(efs_ino_t ino,uint64_t *e) {assert(ino==1||ino==2);*e=ino==1?seen_epoch:seen_two;return seen_rc;}
 static pthread_mutex_t g_putid_mu=PTHREAD_MUTEX_INITIALIZER;
-'''+cbase+'\n'+function('cbase_slot')+'\n'+function('cbase_note')+'\n'+function('cbase_apply')+'\n'+function('cbase_reconcile',current)+'\n'+function('cbase_hint',current)+r'''
+static struct put_id *putid_find(efs_ino_t ino,uint32_t ci);
+static uint32_t data_chunk_size(void){return EFS_DEFAULT_CHUNK_SIZE;}
+#define cbase_apply cbase_apply_product
+'''+cbase+'\n'+function('cbase_slot')+'\n'+function('cbase_note')+'\n'+function('cbase_apply')+r'''
+#undef cbase_apply
+/* K631: the product takes the hint only for a record with its own put entry that covers what was noted; give each one that. */
+static void cbase_apply(struct efs_chunk_rec *r)
+{struct put_id keep=owner;owner=(struct put_id){.ino=r->ino,.ci=r->chunk_index,.gen=r->chunk_generation,.own_run=UINT32_MAX};
+ cbase_apply_product(r);owner=keep;}
+'''+'\n'+function('cbase_reconcile',current)+'\n'+function('cbase_hint',current)+r'''
 static struct efs_msg_inode_writer_view_reply authority;
 static int attr_error;static unsigned attr_reads;
 static int ticket_live=1;static unsigned ticket_checks;

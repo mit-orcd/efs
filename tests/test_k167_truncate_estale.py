@@ -32,6 +32,8 @@ static const struct fuse_ctx *ll_ctx(void) { return 0; }
 static int check_access(struct efs_inode *r, uint32_t u, uint32_t g, int w) { (void)r; (void)u; (void)g; (void)w; return 0; }
 static int fuse_kill_privileges(fuse_ino_t i){(void)i;return 0;}
 static int efs_append_flush_report(const char *c, efs_ino_t i) { (void)c; (void)i; return 0; }
+static void efs_dcache_truncate_scope(int on) { (void)on; }
+static void efs_dcache_truncate_unread(efs_ino_t i, uint64_t n) { (void)i; (void)n; }
 static int efs_client_truncate(efs_ino_t i, uint64_t n) { (void)i; (void)n; return trunc_rc; }
 static int efs_rc_to_errno(int rc) { return rc == 0 ? 0 : rc == EFS_ERR_NOT_FOUND ? -ENOENT : -EIO; }
 '''

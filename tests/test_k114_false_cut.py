@@ -79,7 +79,7 @@ def main():
             'xattr': f"{L['xattr']} {L['xop_off']} {L['xset']} {fifo}",
             'flock': f"{L['flock']} {L['fop_off']} {L['ex_nb']} {fifo}"}[kind]
     env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
-    env['EFS_TRANSPORT'] = 'tcp'
+    env['EFS_TRANSPORT'] = k.run_transport(env)
     c = k.Cluster(work, 'c', (1, 2, 3), env)
     ok = False
     out, held = {}, {}

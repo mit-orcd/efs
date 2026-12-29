@@ -1292,7 +1292,12 @@ int sim_raft_getattr(struct efs_sim *sim, efs_ino_t ino, struct efs_meta_stat *o
     kv = sim_raft_kv_group(sim, sim_shard_group(ish));
     if (!kv)
         return EFS_ERR_BUSY;
-    return efs_meta_apply_getattr(kv, ino, sim_txn_coord, sim, out);
+    rc = efs_meta_apply_getattr(kv, ino, sim_txn_coord, sim, out);
+    if (rc != EFS_ERR_BUSY)
+        return rc;
+    /* K628 as the host does it: the inode group's read index again, then once more */
+    rc = sim_raft_read_group(sim, sim_shard_group(ish));
+    return rc != EFS_OK ? rc : efs_meta_apply_getattr(kv, ino, sim_txn_coord, sim, out);
 }
 
 int sim_raft_readdir(struct efs_sim *sim, efs_ino_t dir,

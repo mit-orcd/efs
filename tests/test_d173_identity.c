@@ -99,12 +99,12 @@ static void check_stores(void)
            ms.token == token && ms.mode == EFS_MEMBER_MODE_FULL && !ms.created);
     member_store_close(&ms);
 
-    /* A valid version 16 checksum must not cause an upgrade or a new boot. */
+    /* A mismatched version with a valid checksum must not cause an upgrade or a new boot. */
     uint8_t before[EFS_IDENTITY_FILE_LEN], after[EFS_IDENTITY_FILE_LEN];
     snprintf(path, sizeof(path), "%s/identity.bin", dir);
     FILE *f = fopen(path, "r+b");
     assert(f && fread(before, 1, sizeof(before), f) == sizeof(before));
-    efs_store_be32(before + 8, 16);
+    efs_store_be32(before + 8, 18);
     efs_hash(before, sizeof(before) - 32, before + sizeof(before) - 32);
     assert(!fseek(f, 0, SEEK_SET) && fwrite(before, 1, sizeof(before), f) == sizeof(before) && !fclose(f));
     struct stat was, now;
@@ -112,7 +112,7 @@ static void check_stores(void)
     snprintf(boot, sizeof(boot), "%s/boot.bin", dir);
     assert(!stat(boot, &was));
     assert(member_store_open(&ms, dir, 0, NULL, 0, err, sizeof(err)) == EFS_ERR_UNSUPPORTED);
-    assert(strstr(err, "another version (16, this build reads 18)"));
+    assert(strstr(err, "another version (18, this build reads 16)"));
     assert(!stat(boot, &now) && now.st_ino == was.st_ino && now.st_mtime == was.st_mtime);
     f = fopen(path, "rb");
     assert(f && fread(after, 1, sizeof(after), f) == sizeof(after) && fgetc(f) == EOF && !fclose(f));
@@ -141,14 +141,15 @@ int main(void)
 
     assert(member_store_identity_encode(&seed, encoded) == EFS_OK);
     uint32_t version = efs_load_be32(encoded + 8);
-    if (version != 18) {
-        fprintf(stderr, "D173: expected identity version 18, got %u\n", version);
+    if (version != 16) {
+        fprintf(stderr, "D173: expected full identity version 16, got %u\n", version);
         return 1;
     }
     for (uint32_t mode = 0; mode <= 1; mode++) {
         seed.mode = mode;
         assert(member_store_identity_encode(&seed, encoded) == EFS_OK);
         assert(efs_load_be32(encoded + 108) == mode);
+        assert(efs_load_be32(encoded + 8) == (mode ? 18u : 16u));
         assert(member_store_identity_decode(encoded, sizeof(encoded), &decoded, error, sizeof(error)) == EFS_OK);
         assert(decoded.mode == mode && decoded.token == seed.token);
     }
@@ -161,13 +162,13 @@ int main(void)
     assert(member_store_identity_decode(encoded, sizeof(encoded), &decoded, error, sizeof(error))
            == EFS_ERR_UNSUPPORTED && decoded.mode == EFS_MEMBER_MODE_METADATA);
     efs_store_be32(encoded + 108, 0);
-    efs_store_be32(encoded + 8, 16);
+    efs_store_be32(encoded + 8, 18);
     efs_hash(encoded, sizeof(encoded) - 32, encoded + sizeof(encoded) - 32);
     assert(member_store_identity_decode(encoded, sizeof(encoded), &decoded, error, sizeof(error))
            == EFS_ERR_UNSUPPORTED);
-    assert(strstr(error, "another version (16, this build reads 18)"));
+    assert(strstr(error, "another version (18, this build reads 16)"));
     check_stores();
     check_retry();
-    puts("PASS D173 identity 18, mode, explicit retry, seed and version refusal");
+    puts("PASS D173 full 16, metadata 18, mode, explicit retry, seed and version refusal");
     return 0;
 }

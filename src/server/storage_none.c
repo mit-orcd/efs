@@ -75,7 +75,7 @@ uint64_t server_put_sync_position(struct efsd_server *s, uint8_t root)
     unexpected_storage(__func__);
 }
 
-void server_put_sync_serving(void)
+int server_put_sync_serving(void)
 {
     unexpected_storage(__func__);
 }

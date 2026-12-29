@@ -17,7 +17,7 @@ from store_root import store_dir
 
 REPO = Path(__file__).resolve().parents[1]
 SERVER = REPO / "tests/faults/efsd"
-# identity.bin version 16 with its checksum recomputed: what an earlier build left.
+# A mode/version mismatch with the checksum recomputed.
 AGE = r"""
 #include "efs/checksum.h"
 #include <stdio.h>
@@ -27,7 +27,7 @@ int main(int argc, char **argv) {
     FILE *f = fopen(argv[1], "r+b");
     size_t n = f ? fread(b, 1, sizeof(b), f) : 0;
     if (argc != 2 || n < 64) return 1;
-    b[11] = 16;
+    b[11] = b[11] == 16 ? 18 : 16;
     efs_hash(b, n - 32, b + n - 32);
     rewind(f);
     return fwrite(b, 1, n, f) != n || fclose(f);
@@ -314,8 +314,8 @@ def main(work):
         for root, mode in ((full, False), (meta, True)):
             subprocess.run([str(age), str(root / "mdraft/identity.bin")], check=True)
             for asked in (mode, not mode):
-                refused(root, asked, "another version (16, this build reads 18)")
-        print("version 16 refused in either mode, store unchanged PASS", flush=True)
+                refused(root, asked, "another version (16, this build reads 18)" if mode else "another version (18, this build reads 16)")
+        print("wrong identity version refused in either mode, store unchanged PASS", flush=True)
 
 
 if __name__ == "__main__":

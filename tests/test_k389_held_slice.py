@@ -4,13 +4,14 @@
 
 A replica that takes the hold is retired in the unlock window (the stub host_fault_hold_file). The slice must return
 NOT_PRIMARY, lift the cap on the replica it took the hold on (so a fresh append commits after re-activation), and not
-submit. Stubs are checked against their definitions in raft_host.c. Needs the fault build of libefs.a:
-    make EFS_FAULTS=1 all
+submit. Stubs are checked against their definitions in raft_host.c. Needs libefs.a (make all); raft.c is compiled into
+the harness with EFS_FAULTS, the way the fault daemon links it.
 Usage: python3 tests/test_k389_held_slice.py [--mutant lift]   (lift: the retired branch's cap lift is removed; must FAIL)
-Exit 0 pass, 1 fail, 2 setup (no fault libefs.a, or the source text moved)."""
+Exit 0 pass, 1 fail, 2 setup (no libefs.a, or the source text moved)."""
 import os, re, subprocess, sys, tempfile
 from pathlib import Path
 from sanitize_env import libefs  # K416: the libefs.a this harness links
+from sanitize_env import cflags  # a sanitized libefs.a needs the flags here too
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = (ROOT / 'src/server/raft_host.c').read_text()
@@ -39,7 +40,7 @@ def main(argv):
         print('usage: --mutant lift'); return 2
     lib = Path(libefs())
     if not lib.exists():
-        print('K389 held slice: SETUP: libefs.a missing; run make EFS_FAULTS=1 all'); return 2
+        print('K389 held slice: SETUP: libefs.a missing; run make all'); return 2
     stubs_src = MAIN_C.read_text()
     for sig in STUBS:
         if sig not in SRC:
@@ -58,8 +59,9 @@ def main(argv):
         src.write_text(harness)
         exe = Path(d) / 'slice'
         extra = os.environ.get('K389_SLICE_CFLAGS', '').split()   # e.g. -fsanitize=thread for a TSan libefs.a
-        cc = ['cc', '-std=gnu11', '-Wall', '-Wextra', '-D_GNU_SOURCE', '-DEFS_FAULTS=1', '-I', str(ROOT / 'include'),
-              '-I', str(ROOT / 'tests'), '-I', str(ROOT / 'src/common'), str(src), str(lib),
+        cc = ['cc', *cflags(), '-std=gnu11', '-Wall', '-Wextra', '-D_GNU_SOURCE', '-DEFS_FAULTS=1', '-I', str(ROOT / 'include'),
+              '-I', str(ROOT / 'tests'), '-I', str(ROOT / 'src/common'), str(src),
+              str(ROOT / 'src/raft/raft.c'), str(lib),  # the fault symbols: raft.c with the gate, ahead of the archive's
               '-pthread', '-lm', '-ldl', '-libverbs', '-o', str(exe)] + extra
         b = subprocess.run(cc, capture_output=True, text=True)
         if b.returncode:

@@ -31,7 +31,7 @@ def probe(binary,command,version,payload_size=None,healthy=1,uncertain=0):
     io=struct.pack('=12Q',*([0]*12))
     expiry=struct.pack('=6I12Q2I',1,1,healthy,uncertain,1,1,
                        17,16384,2,3,4,5,1000,2000,64,0,3000,0,1,0)
-    reclaim=struct.pack('=12Q2IQ',*([0]*12),0,0,0)
+    reclaim=struct.pack('=12Q2I2Q',*([0]*12),0,0,0,0)
     trunc=struct.pack('=3Q',3,4,7)
     payload=base+io+expiry+reclaim+trunc
     if payload_size is not None:payload=payload[:payload_size]

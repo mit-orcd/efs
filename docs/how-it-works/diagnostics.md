@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 163 diagnostic keys in 410 (key, function) rows, 38 error codes; 513 `fprintf(stderr` calls carry no key and are not listed.
+Found: 166 diagnostic keys in 427 (key, function) rows, 39 error codes; 523 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -48,6 +48,7 @@ Found: 163 diagnostic keys in 410 (key, function) rows, 38 error codes; 513 `fpr
 | -35 | `EFS_ERR_REPORT_ABORTED` | the REPORT's publication id is aborted: send the records under a new id |
 | -36 | `EFS_ERR_DELEGATION` | file publication was admitted under a surrendered cache grant |
 | -37 | `EFS_ERR_FOREIGN` | K398: the member answered as another cluster than the mounted one |
+| -38 | `EFS_ERR_STORE` | this member's KV store holds a block it cannot read; never a command's verdict |
 | -39 | `EFS_ERR_METADATA_ONLY` | terminal refusal of a storage operation |
 
 ## Diagnostic keys
@@ -110,6 +111,7 @@ Found: 163 diagnostic keys in 410 (key, function) rows, 38 error codes; 513 `fpr
 | `efs-mgmt` | `src/mgmt/efs_mgmt.c` | `cmd_settings` | `mgmt/efs_mgmt` |
 | `efs-mgmt` | `src/mgmt/efs_mgmt.c` | `main` | `mgmt/efs_mgmt` |
 | `efs-mgmt` | `src/mgmt/efs_mgmt.c` | `mgmt_identify` | `mgmt/efs_mgmt` |
+| `efs-mgmt` | `src/mgmt/efs_mgmt.c` | `reply_size_ok` | `mgmt/efs_mgmt` |
 | `efsd-meta` | `src/server/storage_none.c` | `unexpected_storage` | `server/storage_none` |
 | `epoch-sweep` | `src/client/ops.c` | `efs_client_epoch_sweep` | `client/ops` |
 | `fault-give-up` | `src/client/write.c` | `report_fault_give_up` | `client/write` |
@@ -143,6 +145,7 @@ Found: 163 diagnostic keys in 410 (key, function) rows, 38 error codes; 513 `fpr
 | `host-fault` | `src/server/raft_host.c` | `server_fault_hold_prepare` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `set_inode_rc` | `server/raft_host` |
 | `host-fault` | `src/server/status_batch.h` | `host_status_batch_serve` | `server/status_batch` |
+| `inode-rpc` | `src/client/inode_rpc.c` | `efs_client_rpc_setattr` | `client/inode_rpc` |
 | `inode-rpc` | `src/client/inode_rpc.c` | `rpc_note_slow_ok` | `client/inode_rpc` |
 | `inode-rpc` | `src/client/inode_rpc.c` | `rpc_resolve_identified` | `client/inode_rpc` |
 | `inode-rpc` | `src/client/inode_rpc.c` | `rpc_send_recv_dual_once` | `client/inode_rpc` |
@@ -176,7 +179,13 @@ Found: 163 diagnostic keys in 410 (key, function) rows, 38 error codes; 513 `fpr
 | `kv-snap` | `src/kv/kv_snap.c` | `img_hdr_get` | `kv/kv_snap` |
 | `kv-snap` | `src/kv/kv_snap.c` | `import_barrier_item` | `kv/kv_snap` |
 | `kv-snap` | `src/kv/kv_snap.c` | `rd_head` | `kv/kv_snap` |
+| `kv-store` | `src/kv/kv_lsm.c` | `apply_read_failed` | `kv/kv_lsm` |
+| `kv-store` | `src/kv/kv_seg.c` | `seg_log_damage` | `kv/kv_seg` |
+| `kv-store` | `src/kv/kv_seg.c` | `seg_pread` | `kv/kv_seg` |
 | `kv-wal` | `src/kv/kv_wal.c` | `not_durable` | `kv/kv_wal` |
+| `member-pool` | `src/server/efsd.c` | `main` | `server/efsd` |
+| `member-pool` | `src/server/efsd.c` | `wait_ready` | `server/efsd` |
+| `member-pool` | `src/server/handler.c` | `member_type_unlisted_log` | `server/handler` |
 | `metadata-only` | `src/client/efs_bench.c` | `discover_client` | `client/efs_bench` |
 | `metadata-only` | `src/client/efs_bench.c` | `main` | `client/efs_bench` |
 | `metadata-only` | `src/client/efs_bench.c` | `put_chunk_fanout` | `client/efs_bench` |
@@ -220,6 +229,7 @@ Found: 163 diagnostic keys in 410 (key, function) rows, 38 error codes; 513 `fpr
 | `put-full-verdict` | `src/client/write.c` | `put_full_say` | `client/write` |
 | `put-orphan` | `src/server/put_orphan.c` | `put_orphan_delete_one` | `server/put_orphan` |
 | `put-reply` | `src/client/write.c` | `put_reply_fault` | `client/write` |
+| `put-stream-full` | `src/client/put_ticket_owner.c` | `stream_full_report` | `client/put_ticket_owner` |
 | `put-ticket` | `src/client/inode_rpc.c` | `rpc_put_ticket` | `client/inode_rpc` |
 | `put-ticket` | `src/client/put_ticket_owner.c` | `admit_batched` | `client/put_ticket_owner` |
 | `put-ticket` | `src/client/put_ticket_owner.c` | `efs_client_put_admit` | `client/put_ticket_owner` |
@@ -255,6 +265,7 @@ Found: 163 diagnostic keys in 410 (key, function) rows, 38 error codes; 513 `fpr
 | `raft-change` | `src/mgmt/efs_mgmt.c` | `cmd_raft_change` | `mgmt/efs_mgmt` |
 | `raft-dir` | `src/mgmt/efs_mgmt.c` | `cmd_raft_dir` | `mgmt/efs_mgmt` |
 | `raft-hold` | `src/mgmt/efs_mgmt.c` | `cmd_raft_hold` | `mgmt/efs_mgmt` |
+| `raft-host` | `src/meta/meta_apply/append.c` | `truncate_lazy_inner` | `meta/meta_apply.append` |
 | `raft-host` | `src/server/efsd.c` | `main` | `server/efsd` |
 | `raft-host` | `src/server/raft_host.c` | `apply_activate_lane_cmd` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `apply_bootstrap_lane_cmd` | `server/raft_host` |
@@ -282,6 +293,7 @@ Found: 163 diagnostic keys in 410 (key, function) rows, 38 error codes; 513 `fpr
 | `raft-host` | `src/server/raft_host.c` | `apply_unlink_guard_cmd` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `apply_utimens_cmd` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `apply_xattr_cmd` | `server/raft_host` |
+| `raft-host` | `src/server/raft_host.c` | `attach_replica` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `dg_one` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `dg_restart` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_admit` | `server/raft_host` |
@@ -320,6 +332,7 @@ Found: 163 diagnostic keys in 410 (key, function) rows, 38 error codes; 513 `fpr
 | `raft-host` | `src/server/raft_host.c` | `host_mkfs_committed` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_mode_refuse` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_namespace_capacity` | `server/raft_host` |
+| `raft-host` | `src/server/raft_host.c` | `host_note_verdict` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_opid_reply_ino` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_pack_retire_pass` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_pub_cut_apply` | `server/raft_host` |
@@ -348,7 +361,9 @@ Found: 163 diagnostic keys in 410 (key, function) rows, 38 error codes; 513 `fpr
 | `raft-host` | `src/server/raft_host.c` | `host_seed_propose` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_session_append_step` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_silent_log` | `server/raft_host` |
+| `raft-host` | `src/server/raft_host.c` | `host_snap_chunk` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_stage_hint_coord` | `server/raft_host` |
+| `raft-host` | `src/server/raft_host.c` | `host_stat_lane_above` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_stop_leading` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_tag_refused` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_test_dir_serve_read` | `server/raft_host` |
@@ -368,6 +383,7 @@ Found: 163 diagnostic keys in 410 (key, function) rows, 38 error codes; 513 `fpr
 | `raft-host` | `src/server/raft_host.c` | `server_raft_host_mkdir` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `server_raft_host_mkfs` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `server_raft_host_rename_at` | `server/raft_host` |
+| `raft-host` | `src/server/raft_host.c` | `server_raft_host_report` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `server_raft_host_rmdir` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `server_raft_host_start` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `server_raft_host_step_down` | `server/raft_host` |
@@ -380,7 +396,9 @@ Found: 163 diagnostic keys in 410 (key, function) rows, 38 error codes; 513 `fpr
 | `raft-log` | `src/raft/raft_log.c` | `rotate_run` | `raft/raft_log` |
 | `raft-session` | `src/mgmt/efs_mgmt.c` | `cmd_raft_session` | `mgmt/efs_mgmt` |
 | `raft-snap` | `src/raft/raft_disk.c` | `raft_group_snap` | `raft/raft_disk` |
+| `raft-snap` | `src/server/raft_host.c` | `host_cursor_behind` | `server/raft_host` |
 | `raft-snap` | `src/server/raft_host.c` | `host_maybe_snapshot` | `server/raft_host` |
+| `raft-snap` | `src/server/raft_host.c` | `host_snap_barrier` | `server/raft_host` |
 | `raft-snap` | `src/server/raft_host.c` | `host_snap_export_pass` | `server/raft_host` |
 | `raft-snap` | `src/server/raft_host.c` | `host_snap_import_pass` | `server/raft_host` |
 | `raft-snap` | `src/server/raft_host.c` | `host_snap_import_pump` | `server/raft_host` |

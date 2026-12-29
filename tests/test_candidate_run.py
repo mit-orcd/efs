@@ -1120,7 +1120,9 @@ class Driver(unittest.TestCase):
             'w = Path(sys.argv[2])\nc = k.Cluster(w, "c", [1, 2, 3], {})\n'
             f'for i in (1, 2) if sys.argv[3:] else (1, 2, 3): (c.dir / f"n{{i}}.log").write_text("2026 {line}\\n")\n'
             f'm = c.dir / "mnt.log"; m.write_text("2026 {mount}\\n"); c.mount_logs.append(m)\n'
-            'if sys.argv[3:] == ["mute"]: (c.dir / "n3.log").write_text("died early\\n")\nc.stop_all()\nshutil.rmtree(c.dir)\n')
+            'if sys.argv[3:] == ["mute"]: (c.dir / "n3.log").write_text("died early\\n")\n'
+            'try: c.stop_all()\nexcept AssertionError as e: print(e)  # an unshown member fails a real test; here the lines count\n'
+            'shutil.rmtree(c.dir)\n')
         cmds = self.d / 'c.cmds'
         cmds.write_text(f'kept\t1\tmkdir $T/logs && echo "x {line}" > $T/logs/efsd-n1.log && echo "x {mount}" > $T/logs/fuse-peer.log\n'
                         f'deleted\t1\t{sys.executable} {self.d}/helper.py {ROOT}/tests $T\n'

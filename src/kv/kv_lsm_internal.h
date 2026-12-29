@@ -9,10 +9,12 @@
 #include "efs/byteorder.h"
 
 #include "efs/checksum.h"
+#include <errno.h>
 #include <time.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include "efs/kv.h"
+#include "efs/kv_key.h"
 #include "efs/kv_lsm.h"
 #include <pthread.h>
 #include <stddef.h>
@@ -52,7 +54,9 @@
 /* L0 admission. The file count is not the constraint (a read probes
  * every L0); 1 GiB of L0 is. The slot array grows to hold it. */
 #define KV_LSM_L0_BYTES     (1ull << 30)
-#define KV_LSM_KLEN_MAX     (64u * 1024u)
+/* The longest key any caller builds (kv_key.c). Scan callbacks copy keys into buffers of this size, so the
+ * writers, the block index and the iterator all refuse a longer one. */
+#define KV_LSM_KLEN_MAX     EFS_KV_KEY_MAX
 #define KV_LSM_VLEN_MAX     (16u * 1024u * 1024u)
 /* Enforced at append AND at replay: a record replay would refuse to read
  * must be impossible to commit, or a crash silently drops ACKed writes. */
@@ -64,6 +68,15 @@
 #define KV_OP_PUT 1
 #define KV_OP_DEL 2 /* tombstone: shadows older segments, never returned */
 
+
+/* K545: call directly after the failing call, before any clean-up: errno is per thread and close or unlink replace it.
+ * EIO, or EROFS (a file system turned read-only by a write error), says the store is bad. ENOSPC, EDQUOT and ENOMEM do
+ * not. */
+static inline void kv_note_bad(int *bad)
+{
+    if (bad && (errno == EIO || errno == EROFS))
+        __atomic_store_n(bad, 1, __ATOMIC_RELEASE);
+}
 
 static inline int kv_has_prefix(const uint8_t *k, uint32_t kl,
                                 const uint8_t *p, uint32_t pl)
@@ -114,6 +127,7 @@ int kv_wal_sync_covered(struct kv_wal *w,uint64_t prefix,int *covered);
 int kv_wal_prepare_next(struct kv_wal *w);
 int kv_wal_switch(struct kv_wal *w, uint64_t applied);
 int kv_wal_drop_old(struct kv_wal *w);
+int kv_wal_bad(struct kv_wal *w); /* a failed log write said the drive is bad, not full */
 
 /* --- engine (shared by kv_lsm.c and kv_compact.c) -------------------- */
 
@@ -250,6 +264,7 @@ struct kv_lsm {
     uint32_t magic;
     char dir[KV_LSM_PATH_MAX];
     struct efs_kv_lsm_cfg cfg;
+    uint32_t apply_io_dwell_ms; /* K507; 0 = default */
     struct kv_wal *wal;
     struct kv_mtab mt;
     struct kv_mtab pending_mt; /* bounded, newer insertion buffer; l->mu */
@@ -307,6 +322,7 @@ struct kv_lsm {
     int room_logged;
     uint64_t apply_next; /* WAL seq whose turn it is to hit the memtable */
     int io_failed;
+    int store_bad;   /* K545: a failed flush or merge that says the store is bad, not full or out of memory; atomic */
     char bad_seg[32]; /* K543: the segment whose unread last key failed a compaction, for the line that says so */
     int fail_next_batch;
     /* Process-local dirty hints, not Raft watermarks. Incremented under mu
@@ -591,6 +607,7 @@ int kv_manifest_publish(struct kv_lsm *l, int drop_mu);
 /* The flush put `neu` in L0: every view holding the frozen memtable takes these segments instead (lock held). */
 void kv_views_publish(struct kv_lsm *l, const struct seg_slot *neu, uint32_t nneu);
 int kv_l1_cmp(const void *a, const void *b);
+int kv_l1_pair(const struct kv_lsm *l, uint32_t nth, uint32_t *a, uint32_t *b);
 /* Caller holds l->mu. Grows l->l1 so n_l1 may exceed KV_LSM_MAX_SEGS. */
 int kv_l1_reserve(struct kv_lsm *l, uint32_t need);
 int kv_l0_reserve(struct kv_lsm *l, uint32_t need);
@@ -625,6 +642,7 @@ int kv_seg_get(struct kv_seg *s, const uint8_t *key, uint32_t klen,
  * without the LSM lock; the segment stays alive across that only if the
  * caller pinned it first. */
 struct kv_seg_io {
+    struct kv_seg *seg;
     int fd;
     uint64_t off;
     uint32_t len;
@@ -636,6 +654,11 @@ int kv_seg_probe(struct kv_seg *s, const uint8_t *key, uint32_t klen,
                  struct kv_buf *val, uint8_t *op, int *need_io,
                  struct kv_seg_io *io);
 int kv_seg_read(const struct kv_seg_io *io, uint8_t **blk);
+/* K507: count one failed apply pass against the block of this thread's last
+ * read error; returns the consecutive count, 0 if there was none, and in *ms
+ * the time since the first of them. */
+unsigned kv_seg_apply_io_failed(uint64_t *ms);
+void kv_seg_apply_io_forget(void);
 /* Takes ownership of blk. Caches it, then searches. */
 int kv_seg_install(struct kv_seg *s, const struct kv_seg_io *io, uint8_t *blk,
                    const uint8_t *key, uint32_t klen, struct kv_buf *val,
@@ -685,6 +708,8 @@ int kv_seg_w_add(struct kv_seg_w *w, uint8_t op, const uint8_t *key,
                  uint32_t klen, const uint8_t *val, uint32_t vlen);
 uint64_t kv_seg_w_bytes(const struct kv_seg_w *w);
 int kv_seg_w_finish(struct kv_seg_w *w);
+/* The writer's failures are noted in *bad (kv_note_bad). */
+void kv_seg_w_note(struct kv_seg_w *w, int *bad);
 void kv_seg_w_abort(struct kv_seg_w *w);
 
 /* A group image is a 24-byte header and then the records (u8 PUT · u32 klen · u32 vlen · key · val, little-endian):

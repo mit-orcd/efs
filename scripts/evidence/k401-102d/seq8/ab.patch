@@ -1,0 +1,40 @@
+diff -ru c/src/client/read.c d/src/client/read.c
+--- c/src/client/read.c	2026-12-28 22:54:10
++++ d/src/client/read.c	2026-12-28 22:54:10
+@@ -1307,32 +1307,25 @@
+                                         RDCACHE_STEAL_WINDOW, __ATOMIC_RELAXED);
+     uint32_t best_s = 0, best_tick = 0, best_ci = 0;
+     efs_ino_t best_ino = 0;
+-    int best_w = -1, best_waits = 1;
++    int best_w = -1;
+     uint8_t *body = NULL;
+ 
+     rdcache_ensure();
+     DG_ADD(dg_steals, 1);
+     for (uint32_t i = 0; i < RDCACHE_SLOTS; i++) {
+-        if (i % RDCACHE_STEAL_WINDOW == 0 && !(best_w >= 0 && (!best_waits || i >= RDCACHE_STEAL_WINDOWS * RDCACHE_STEAL_WINDOW)))
++        if (i % RDCACHE_STEAL_WINDOW == 0 && best_w < 0)
+             DG_ADD(dg_steal_windows, 1);
+         uint32_t s = (start + i) & (RDCACHE_SLOTS - 1);
+         pthread_mutex_t *mu = &g_rdcache.mu[s & (RDCACHE_STRIPES - 1)];
+ 
+-        if (best_w >= 0 && i % RDCACHE_STEAL_WINDOW == 0 &&
+-            (!best_waits || i >= RDCACHE_STEAL_WINDOWS * RDCACHE_STEAL_WINDOW))
++        if (best_w >= 0 && i % RDCACHE_STEAL_WINDOW == 0)
+             break;
+         pthread_mutex_lock(mu);
+         for (int w = 0; w < RDCACHE_WAYS; w++) {
+             struct rdcache_ent *e = &g_rdcache.e[s][w];
+             if (!e->data || e->pending || e->pins > 0 || e->len != len)
+                 continue;
+-            /* The cursor moves one window per steal. */
+-            int waits = !e->was_read &&
+-                __atomic_load_n(&g_rdcache_steal_cursor, __ATOMIC_RELAXED) - e->stored_at <
+-                    RDCACHE_UNREAD_STEALS * RDCACHE_STEAL_WINDOW;
+-            if (best_w < 0 || waits < best_waits ||
+-                (waits == best_waits && (int32_t)(e->tick - best_tick) < 0)) {
+-                best_waits = waits;
++            if (best_w < 0 || (int32_t)(e->tick - best_tick) < 0) {
+                 best_s = s;
+                 best_w = w;
+                 best_tick = e->tick;
