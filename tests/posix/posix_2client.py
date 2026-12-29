@@ -29,6 +29,7 @@ import errno
 import fcntl
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -108,8 +109,19 @@ def _read_rc(d, side):
 
 
 def wr(path, data):
-    with open(path, "wb") as f:
-        f.write(data)
+    call, done = "open", 0
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o666)
+        try:
+            call = "write"
+            while done < len(data):
+                done += os.write(fd, data[done:])
+            call = "close"
+        finally:
+            os.close(fd)
+    except OSError as e:   # which call failed and what write() had confirmed: K587's ruling reads both
+        e.strerror = "%s [%s() of %s; write() had returned %d of %d]" % (e.strerror, call, path, done, len(data))
+        raise
 
 
 def link_follow(source, destination):
@@ -2211,6 +2223,31 @@ def _matched(filt):
     return [t for t in TESTS if not filt or filt in t[0]]
 
 
+def fail_state(name, da, db):
+    """What both mounts hold right after a FAIL, before anything is removed (K587, ruling of Dec 28)."""
+    def look(path):
+        try:
+            st = os.lstat(path)
+            if stat.S_ISDIR(st.st_mode):
+                return "dir"
+            with open(path, "rb") as f:
+                data = f.read(64)
+            return "size=%d content=%r" % (st.st_size, data)
+        except OSError as e:
+            return "errno=%s" % errno.errorcode.get(e.errno, e.errno)
+    names = set()
+    for side, top in (("A", da), ("B", db)):
+        try:
+            names.update(os.path.relpath(os.path.join(r, x), top)
+                         for r, ds, fs in os.walk(top) for x in ds + fs)
+        except OSError as e:
+            print("STATE %s: listing on %s failed: %s" % (name, side, e), flush=True)
+    print("STATE %s: %d names under %s" % (name, len(names), da), flush=True)
+    for n in sorted(names)[:200]:
+        print("STATE %s: %s | A %s | B %s" % (name, n, look(os.path.join(da, n)), look(os.path.join(db, n))),
+              flush=True)
+
+
 def run_local(mnt_a, mnt_b, results_file, filt, keep):
     if not _matched(filt):
         print("ERROR: no tests matched filter %r" % (filt,))
@@ -2252,10 +2289,12 @@ def run_local(mnt_a, mnt_b, results_file, filt, keep):
                 nfail += 1
                 RESULTS.append((name, "FAIL", str(e)))
                 print("FAIL %-32s %s" % (name, e), flush=True)
+                fail_state(name, da, db)
             except Exception as e:  # noqa: BLE001
                 nfail += 1
                 RESULTS.append((name, "FAIL", "%s: %s" % (type(e).__name__, e)))
                 print("FAIL %-32s %s: %s" % (name, type(e).__name__, e), flush=True)
+                fail_state(name, da, db)
             else:
                 npass += 1
                 RESULTS.append((name, "PASS", ""))
