@@ -2020,14 +2020,14 @@ Changed by this: [D229](#d229-dec-28-2026-seven-client-rows-go-into-12-the-five-
 put [K608](../status/k/K608.md) into 1.2; it is now 1.0.6. [K517](../status/k/K517.md), [K526](../status/k/K526.md), [K478](../status/k/K478.md),
 [K481](../status/k/K481.md) (fable, Dec 22 and 23) and [K412](../status/k/K412.md) (D164) leave 1.2, and [K359](../status/k/K359.md) leaves 1.3 (the user,
 Dec 13). The 1.2 and 1.3 checklists still list them. The [roadmap](../status/release-roadmap.md) calls its releases buckets, not a
-sequence (D174); these two have the start condition above (for 1.0.6 see the next paragraph).
+sequence (D174); these two have the start condition above (for both see the later paragraphs).
 
 Dec 29, later: Mike asked the reviewer for a work package so that Grok does 1.0.6 in parallel and independently, as 1.0.4
 (relayed by the reviewer to the tech lead). **1.0.6 no longer waits for 1.0.4**: Grok works on branch `grok/106` from
 1.0.3's head `b1e8ac72db`, by the brief `review-20261217/in/grok-106-brief-20261229.md` (outside Git). Grok owns
 [K608](../status/k/K608.md), [K359](../status/k/K359.md), [K654](../status/k/K654.md) and, for a unit test only, [K637](../status/k/K637.md). The proposal page let both releases wait for 1.0.4 because of shared files; the
 brief's file list answers that for 1.0.6 (`main.c` the operations table only, `ops.c` the rename path only). 1.0.7's start
-condition stays.
+condition stays (it falls in the next paragraph).
 
 Dec 29, later still: 1.0.7's start condition falls too (Mike to the reviewer, relayed to the tech lead). **Astra works on
 1.0.7 in parallel**, on branch `astra/107` from `b1e8ac72db`, by the brief `review-20261217/in/astra-107-brief-20261229.md`
