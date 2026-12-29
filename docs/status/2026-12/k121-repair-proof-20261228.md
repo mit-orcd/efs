@@ -240,6 +240,24 @@ Units at `5280541f88` on the new base, fcstor004: `test_meta_apply` red are the 
 reds. The invariant holds at the end of every shrink order cell (`order_unconditional_span` has no shrink and writes a
 later epoch by hand, so it is excepted).
 
+## Mounted cells on the base (`scripts/evidence/k121/cells.py`)
+`b064b9f6db` (base `72a451bd8f` plus units), fcstor004, three members on loopback, TCP, `make EFS_FAULTS=1 efs-fuse efs-mgmt
+tests/faults/efsd`, private libfuse 3.18.3, stores on `/data1/07`. Run: `python3 scripts/evidence/k121/cells.py ARM` with
+`EFS_STORE_ROOT`, `EFS_MOUNT_ROOT`, `TMPDIR`, `EFS_EVIDENCE_PORTS` set; `K121_KILL=leader` for the second `coord` arm.
+
+| cell | result on the base |
+|---|---|
+| storm, 20 rounds each | BASE: `unlink()` no error, longest 0.07 s; `rename()` no error, longest 0.08 s; 719 shrinks applied; 0 truncate looks and 9 unlink/rename looks refused (0.13 s / 0.39 s and 18 in an earlier run) |
+| late record | **NOTRUN**: the `truncate()` recalls the writer and write 1 is published before it returns |
+| coordinator killed, follower and leader | **NOTRUN**: `fsync()` 0 after 1.6 s, as the `truncate()` applied: the resend did not cross the shrink |
+| k628 | **NOTRUN**: 415 shrinks, 62551 `stat()`, no wrong size; no hook holds the state |
+
+Two things this changes. **Condition D's mounted red** (rule left out) may have no mounted order: in the plain form the
+recall publishes write 1 first, and a record held after its pack is refused by `late_image` with or without the rule. A
+client-side hold before the PUT ticket's admission, with the recall answered, would be needed; whether that is reachable
+in a release build is not established. The **coordinator head condition** needs a hold that keeps the resend until the
+shrink has applied. Detections and extra ReadIndex calls have no counter yet: the code adds one.
+
 ## Point 1: what needs the captured epoch of an uncut record
 | place | needs it? | line |
 |---|---|---|
