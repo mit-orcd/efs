@@ -50,36 +50,26 @@ def run(argv, name, limit):
 
 
 def excluded(cmd):
-    if not cmd.startswith(('python3 ', './tests/test_', 'make docs-check')):
-        return 'compound Make recipe'
-    args = shlex.split(cmd)
-    if cmd in ('make docs-check', 'python3 tests/test_env_inventory.py',
-               'python3 scripts/gen_settings.py --check'):
-        return ''
-    if args[0] == 'python3' and args[1].startswith('tests/test_'):
-        source = Path(args[1])
-    elif args[0].startswith('./tests/test_'):
-        source = Path(args[0] + '.c')
-    else:
-        return 'custom recipe outside private unit set'
-    if any(x in cmd for x in ('test_soak_', 'test_qualify_', 'test_rdma_xprt', 'test_k475_silent')):
-        return 'external harness or device'
-    if not source.is_file():
-        return 'no standalone source'
-    text = source.read_text(errors='replace')
-    if 'test_d173_' in cmd and ('direct.py' in cmd or 'interrupt.py' in cmd):
-        return 'live trial already requested once'
-    if re.search(r'/dev/fuse|fusermount|\.mount\(|mounted_cluster|mount_client|mount_efs', text):
-        return 'mount or mount helper'
-    if re.search(r'\b(?:bind|listen|connect|socket|efs_listen|efs_connect|kill|killpg|fork)\s*\('
-                 r'|127\.0\.|\befsd\b|localhost|k33_daemons|from test_|import test_|run_fault_gate|\bsocket\b|\bssh\b|multiprocessing|/dev/|/data[0-9]', text):
-        return 'daemon, port, device or process scope'
-    if re.search(r'\b(?:rmtree|rmdir|unlink|remove|system|NamedTemporaryFile)\s*\('
-                 r'|\brm\s+-|/tmp/|\.cleanup\(', text):
-        return 'temporary cleanup or unconfined path'
-    if re.search(r'\b(?:bench|perf)\b|throughput|[Mm][Ii]?[Bb]/s', text):
-        return 'benchmark or rate output'
-    return ''
+    # No source-text inference. A short wrapper can hand all its work to
+    # a different driver. Never run a new command by default.
+    allowed = {
+        'make docs-check',
+        'python3 tests/test_env_inventory.py',
+        'python3 scripts/gen_settings.py --check',
+        'python3 tests/test_live_protocol_version.py',
+        'python3 tests/test_k_register.py',
+        'python3 tests/test_stage3_gh_capture.py',
+        'python3 tests/test_fuse_worker_options.py',
+        'python3 tests/test_d173_lifecycle.py',
+        'python3 tests/test_d173_refusal_table.py',
+        'python3 tests/test_d173_full_member_only.py',
+        './tests/test_d173_discovery_mode',
+        './tests/test_d173_data_gate',
+        './tests/test_d173_hello',
+        './tests/test_d173_tool_refusal',
+        './tests/test_d173_wire',
+    }
+    return '' if cmd in allowed else 'not explicitly reviewed for this host'
 
 
 RETAIN = '''
@@ -90,6 +80,8 @@ sys.path[0] = str(Path(sys.argv[0]).resolve().parent)
 class PrivateDirectory:
     def __init__(self, *args, **opts):
         self.name = tempfile.mkdtemp(*args, **opts)
+    def cleanup(self):
+        pass
     def __enter__(self):
         return self.name
     def __exit__(self, *exc):
