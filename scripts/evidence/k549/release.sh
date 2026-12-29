@@ -24,7 +24,7 @@ release() {
   for h in $ALL; do curl -sS -H 'Content-Type: application/json' -d "{\"session_id\":\"${ID:0:14}\",\"host\":\"$h\"}" http://127.0.0.1:8765/api/release > /dev/null && echo "released $h"; done
 }
 trap release EXIT
-for h in $ALL; do "$CO/checkout.sh" "${ID:0:14}" "1.0.2 K549 release run" "upgrade from 1.0.1, $PART, ${SHA:0:12}" "$h" cluster || end NOTRUN; done
+for h in $ALL; do "$CO/checkout.sh" "${ID:0:14}" "1.0.2 K549 release run" "upgrade from 1.0.1, $PART, ${SHA:0:12}" "$h" cluster > "$OUT/checkout-$h.json" || { grep -E '"error"|REFUSED' "$OUT/checkout-$h.json"; end NOTRUN; }; done
 echo "=== run $RUN, scripts of $(git rev-parse HEAD), trees $D"
 bash "$HERE/trees.sh" "$RUN-t" "$SHA" "$OLD" $ALL | tee "$OUT/trees.log"
 [ "${PIPESTATUS[0]}" = 0 ] || end NOTRUN
@@ -37,10 +37,12 @@ done
 if [ $PART = hosts ]; then
   K549_B='$HOME/efs' K549_TREES=$D K549_RUN=$RUN bash "$HERE/hosts.sh" "$SHA" "$OLD" $ALL | tee "$OUT/hosts.log"
   sh1 "$M" "cd \$HOME/efs/$RUN/c && for f in *.log; do echo \"\$f: \$(grep -cE '^CELL .*: PASS' \$f) PASS; \$(grep -E '^failed cells' \$f); \$(tail -1 \$f | cut -c1-6); sha256 \$(sha256sum \$f | cut -c1-64)\"; grep -E '^CELL .*(FAIL|NOTRUN)|packer quiet|^transport' \$f | cut -c1-200; done" | tee "$OUT/cells.log"
+  grep -qE '^CELL .*: FAIL' "$OUT/cells.log" && end FAIL
   [ "$(grep -cE '^(tcp|rdma)-(killed|clean) rc=0$' "$OUT/hosts.log")" = 4 ] && grep -q '^mounts left: 0' "$OUT/hosts.log" && end PASS
-  grep -q ': FAIL' "$OUT/cells.log" && end FAIL
+  # no cell failed: a case that stopped with 1.0.2 running (and is not NOTRUN) is a failure, one that never got there is not
   grep -q 'NOTRUN' "$OUT/cells.log" && end NOTRUN
-  [ "$(grep -c ' PASS; ' "$OUT/cells.log")" = 4 ] && end FAIL || end NOTRUN
+  sh1 "$M" "grep -l -- '^--- 1.0.2 binaries' \$HOME/efs/$RUN/c/*.log | xargs -r grep -L '^DONE'" | grep -q . && end FAIL
+  end NOTRUN
 fi
 
 verdict=PASS
