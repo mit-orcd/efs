@@ -5,6 +5,7 @@
 #include "efs/checksum.h"
 #include "efs/common.h"
 #include <assert.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
@@ -23,7 +24,10 @@ static const uint8_t ident_magic[8] = {'E', 'F', 'S', 'I', 'D', 'N', 'T', 0};
  * one-byte lock values. */
 /* 15: the fence history carries complete_from (format 3) and a publication pin the staged reach (K208). */
 /* 16: fragment checksums are 8 bytes in rows, raft log, tickets and fragment records (K363). */
-#define IDENT_VERSION 16u
+/* 17 stays unused. The preceding release uses 16. */
+/* 18: the member mode word (D173), in every store: full or metadata-only. */
+#define IDENT_VERSION 18u
+#define IDENT_MODE_AT 108u
 #define IDENT_SUM_AT (EFS_IDENTITY_FILE_LEN - 32u)
 
 static void ms_err(char *err, size_t errlen, const char *fmt, ...)
@@ -83,12 +87,15 @@ const char *member_store_state_name(uint32_t state)
 }
 
 /* [magic:8][version:4][member:4][state:4][reclen:4][token:8]
- * [cluster:8][port:2][alen:1][addr:63][pad:6][record:MAX][sum:32]. */
+ * [cluster:8][port:2][alen:1][addr:63][pad:2][mode:4][record:MAX][sum:32]. */
 #define IDENT_REC_AT EFS_IDENTITY_REC_AT
 int member_store_identity_encode(const struct member_store *ms, uint8_t out[EFS_IDENTITY_FILE_LEN])
 {
     size_t rlen = 0, alen = strlen(ms->addr);
+    if (ms->mode > EFS_MEMBER_MODE_METADATA)
+        return EFS_ERR_INVAL;
     memset(out, 0, EFS_IDENTITY_FILE_LEN);
+    efs_store_be32(out + IDENT_MODE_AT, ms->mode);
     memcpy(out, ident_magic, 8);
     efs_store_be32(out + 8, IDENT_VERSION);
     efs_store_be32(out + 12, ms->member_id);
@@ -126,7 +133,7 @@ int member_store_identity_decode(const uint8_t *buf, size_t got,
     if (!buf || !ms || got != EFS_IDENTITY_FILE_LEN || memcmp(buf, ident_magic, 8) ||
         efs_load_be32(buf + 8) != IDENT_VERSION || memcmp(sum, buf + IDENT_SUM_AT, EFS_HASH_SIZE) ||
         efs_load_be32(buf + 16) > EFS_MEMBER_PROMISED || efs_load_be32(buf + 20) > EFS_MEMBERSHIP_MAX_LEN ||
-        buf[42] > EFS_MEMBER_ADDR_MAX) {
+        efs_load_be32(buf + IDENT_MODE_AT) > EFS_MEMBER_MODE_METADATA || buf[42] > EFS_MEMBER_ADDR_MAX) {
         ms_err(err, errlen, "store %s: identity.bin is unreadable, short, corrupt or of "
                "another version", "record");
         return EFS_ERR_UNSUPPORTED;
@@ -136,6 +143,7 @@ int member_store_identity_decode(const uint8_t *buf, size_t got,
     ms = &decoded;
     ms->member_id = efs_load_be32(buf + 12);
     ms->state = efs_load_be32(buf + 16);
+    ms->mode = efs_load_be32(buf + IDENT_MODE_AT);
     ms->token = get64(buf + 24);
     ms->cluster = get64(buf + 32);
     ms->port = (uint16_t)(buf[40] << 8 | buf[41]);
@@ -319,8 +327,123 @@ void member_store_close(struct member_store *ms)
     }
 }
 
-int member_store_open(struct member_store *ms, const char *dir, int seed, const char *addr,
-                      uint16_t port, char *err, size_t errlen)
+int member_store_metadata_root_check(const char *root)
+{
+    int fd = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+        return errno == ENOENT ? EFS_ERR_NOT_FOUND : EFS_ERR_UNSUPPORTED;
+    DIR *entries = fdopendir(fd);
+    if (!entries) {
+        close(fd);
+        return EFS_ERR_IO;
+    }
+    int rc = EFS_OK;
+    struct dirent *entry;
+    errno = 0;
+    while ((entry = readdir(entries)) != NULL) {
+        const char *name = entry->d_name;
+        if (!strcmp(name, ".") || !strcmp(name, ".."))
+            continue;
+        struct stat st;
+        if (strcmp(name, "mdraft") ||
+            fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISDIR(st.st_mode)) {
+            rc = EFS_ERR_UNSUPPORTED;
+            break;
+        }
+        errno = 0;
+    }
+    if (rc == EFS_OK && errno)
+        rc = EFS_ERR_IO;
+    closedir(entries);
+    return rc;
+}
+
+static int metadata_dir_check(const char *dir, int fresh)
+{
+    DIR *entries = opendir(dir);
+    if (!entries)
+        return EFS_ERR_IO;
+    int rc = EFS_OK;
+    struct dirent *entry;
+    errno = 0;
+    while ((entry = readdir(entries)) != NULL) {
+        const char *name = entry->d_name;
+        if (!strcmp(name, ".") || !strcmp(name, ".."))
+            continue;
+        struct stat st;
+        if (fstatat(dirfd(entries), name, &st, AT_SYMLINK_NOFOLLOW) != 0 ||
+            S_ISLNK(st.st_mode) || !strcmp(name, "data") || !strcmp(name, "meta") ||
+            (fresh && strcmp(name, "owner.lock") && strcmp(name, "boot.bin"))) {
+            rc = EFS_ERR_UNSUPPORTED;
+            break;
+        }
+        errno = 0;
+    }
+    if (rc == EFS_OK && errno)
+        rc = EFS_ERR_IO;
+    closedir(entries);
+    return rc;
+}
+
+static int ms_persist(struct member_store *ms, const struct member_store *next, char *err,
+                      size_t errlen);
+
+/* What an existing identity.bin says about a start in `mode`; rc is read_small's. */
+static int identity_judge(struct member_store *ms, const char *dir, uint32_t mode, int may_change, int rc,
+                          const uint8_t *buf, size_t got, char *err, size_t errlen)
+{
+    if (rc == EFS_OK)
+        rc = member_store_identity_decode(buf, got, ms, err, errlen);
+    else
+        ms_err(err, errlen, "%s/identity.bin: %s", dir, strerror(errno));
+    /* A store still joining holds no membership record, so a retried join may ask in the other mode; the
+     * cluster's own check at HELLO stays the authority. */
+    if (rc == EFS_OK && ms->mode != mode && !(may_change && ms->state == EFS_MEMBER_JOINING)) {
+        /* The path is last, so a long one cuts nothing off. */
+        ms_err(err, errlen, "member mode mismatch: this store is %s and this start asks for %s. "
+               "Start the member in its recorded mode (store %s)",
+               member_mode_name(ms->mode), member_mode_name(mode), dir);
+        rc = EFS_ERR_UNSUPPORTED;
+    }
+    return rc;
+}
+
+int member_store_identity_check(const char *dir, uint32_t mode, int joining, int *change, char *err,
+                                size_t errlen)
+{
+    struct member_store ms = {0};
+    if (!dir || !change || mode > EFS_MEMBER_MODE_METADATA || strlen(dir) >= sizeof(ms.dir) - 32) {
+        ms_err(err, errlen, "invalid member mode or store path");
+        return EFS_ERR_INVAL;
+    }
+    *change = 0;
+    struct stat st;
+    if (lstat(dir, &st) != 0) {
+        if (errno == ENOENT)
+            return EFS_OK;
+        ms_err(err, errlen, "store %s: %s", dir, strerror(errno));
+        return EFS_ERR_IO;
+    }
+    if (!S_ISDIR(st.st_mode)) {
+        ms_err(err, errlen, "store %s: invalid control directory", dir);
+        return EFS_ERR_INVAL;
+    }
+    char p[4200];
+    uint8_t buf[EFS_IDENTITY_FILE_LEN + 1];
+    size_t got = 0;
+    snprintf(ms.dir, sizeof(ms.dir), "%s", dir);
+    snprintf(p, sizeof(p), "%s/identity.bin", dir);
+    int rc = read_small(p, buf, EFS_IDENTITY_FILE_LEN, &got);
+    if (rc == EFS_ERR_NOT_FOUND)
+        return EFS_OK;
+    rc = identity_judge(&ms, dir, mode, joining, rc, buf, got, err, errlen);
+    *change = rc == EFS_OK && ms.mode != mode;
+    return rc;
+}
+
+int member_store_open_mode(struct member_store *ms, const char *dir, uint32_t mode,
+                           int seed, int retry_join, const char *addr, uint16_t port,
+                           char *err, size_t errlen)
 {
     char p[4200];
     uint8_t buf[EFS_IDENTITY_FILE_LEN + 1];
@@ -329,6 +452,10 @@ int member_store_open(struct member_store *ms, const char *dir, int seed, const 
 
     memset(ms, 0, sizeof(*ms));
     ms->lockfd = -1;
+    if (mode > EFS_MEMBER_MODE_METADATA || (seed && retry_join)) {
+        ms_err(err, errlen, "invalid member mode or conflicting join and seed request");
+        return EFS_ERR_INVAL;
+    }
     if (!dir || strlen(dir) >= sizeof(ms->dir) - 32) {
         ms_err(err, errlen, "store path too long");
         return EFS_ERR_INVAL;
@@ -337,6 +464,11 @@ int member_store_open(struct member_store *ms, const char *dir, int seed, const 
     if (mkdir(dir, 0755) != 0 && errno != EEXIST) {
         ms_err(err, errlen, "mkdir %s: %s", dir, strerror(errno));
         return EFS_ERR_IO;
+    }
+    struct stat st;
+    if (lstat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) {
+        ms_err(err, errlen, "store %s: invalid mode or control directory", dir);
+        return EFS_ERR_INVAL;
     }
     snprintf(p, sizeof(p), "%s/owner.lock", dir);
     ms->lockfd = open(p, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
@@ -375,6 +507,12 @@ int member_store_open(struct member_store *ms, const char *dir, int seed, const 
      *             another token refuses it (wiped or swapped store). */
     snprintf(p, sizeof(p), "%s/identity.bin", dir);
     rc = read_small(p, buf, EFS_IDENTITY_FILE_LEN, &got);
+    if (mode == EFS_MEMBER_MODE_METADATA && (rc == EFS_OK || rc == EFS_ERR_NOT_FOUND) &&
+        metadata_dir_check(dir, rc == EFS_ERR_NOT_FOUND) != EFS_OK) {
+        ms_err(err, errlen, "store %s: invalid metadata-only control layout", dir);
+        member_store_close(ms);
+        return EFS_ERR_UNSUPPORTED;
+    }
     if (rc == EFS_ERR_NOT_FOUND) {
         rc = member_store_lost_identity(dir, err, errlen);
         if (rc != EFS_OK) {
@@ -388,6 +526,7 @@ int member_store_open(struct member_store *ms, const char *dir, int seed, const 
         }
         uint8_t b[EFS_BOOT_FILE_LEN], id[EFS_IDENTITY_FILE_LEN];
         member_store_boot_encode(0, b);
+        ms->mode = mode;
         ms->state = seed ? EFS_MEMBER_SEED : EFS_MEMBER_JOINING;
         if (mint_token(&ms->token) != EFS_OK || (seed && mint_token(&ms->cluster) != EFS_OK)) {
             ms_err(err, errlen, "store %s: cannot read /dev/urandom for its token", dir);
@@ -416,17 +555,26 @@ int member_store_open(struct member_store *ms, const char *dir, int seed, const 
         efs_declare_member(ms->cluster);
         return EFS_OK;
     }
-    if (rc != EFS_OK) {
-        ms_err(err, errlen, "%s: %s", p, strerror(errno));
-        member_store_close(ms);
+    rc = identity_judge(ms, dir, mode, retry_join, rc, buf, got, err, errlen);
+    if (rc == EFS_OK && ms->mode != mode) {
+        struct member_store next = *ms; /* the token stays */
+        next.mode = mode;
+        rc = ms_persist(ms, &next, err, errlen);
+        if (rc != EFS_OK)
+            member_store_close(ms);
         return rc;
     }
-    rc = member_store_identity_decode(buf, got, ms, err, errlen);
     if (rc != EFS_OK)
         member_store_close(ms);
     else
         efs_declare_member(ms->cluster);
     return rc;
+}
+
+int member_store_open(struct member_store *ms, const char *dir, int seed, const char *addr,
+                      uint16_t port, char *err, size_t errlen)
+{
+    return member_store_open_mode(ms, dir, EFS_MEMBER_MODE_FULL, seed, 0, addr, port, err, errlen);
 }
 
 int member_store_recorded_state(const char *dir)

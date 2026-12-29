@@ -580,7 +580,7 @@ python3 tests/test_k387_checkout_order.py	0.91	1	K387 ordered checkout (Dec 14):
 python3 tests/test_node_reprobe.py	30	1	fast suite, 30 s ceiling	test	client/node_cache	A peer in client cooldown is reprobed in the background, never by the caller
 python3 tests/test_k398_foreign_majority.py	30	1	fast suite, 30 s ceiling	test	client/node_cache	K398: a mount is fenced when the members answering as its own cluster cannot make a majority (six to three)
 python3 tests/test_k398_fsync_fence.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse	K398: an fsync() or close() already running when the mount is fenced returns EIO
-python3 tests/test_k398_ten_store.py	30	1	fast suite, 30 s ceiling	test	server/member_store	K398: a 1.0 store names its cluster in the declaration at the first start of 1.0.1 and refuses another	store-scratch
+python3 tests/test_k398_ten_store.py	30	1	fast suite, 30 s ceiling	test	server/member_store	K398/D173: refuse identity 16 unchanged, declare the current cluster and refuse another	store-scratch
 python3 tests/test_node_probe_exchange.py	30	1	fast suite, 30 s ceiling	test	client/node_cache	A down mark ends only when the peer answers the protocol declaration; shutdown waits for the probe
 python3 tests/test_node_probe_exchange.py short_read	5	1	fstor007 Dec 22: eight copies at once, slowest 0.17 s	test	client/node_cache	K449: a short read waits for the silent holder's next probe verdict
 python3 tests/test_node_probe_exchange.py wait_answer	5	1	fstor007 Dec 22: eight copies at once, slowest 0.15 s	test	client/node_cache	K449: the wait for a silent member ends on its answer, a refusal, the caller or time
@@ -908,6 +908,8 @@ python3 tests/test_rename_budget.py	30	1	fast suite, 30 s ceiling	test	client/op
 ./tests/test_placement	30	1	fast suite, 30 s ceiling	test	common/placement	Fragment placement across members
 ./tests/test_b_geometry	30	1	fast suite, 30 s ceiling	test	server/member_store	Alpha 1.0 checklist B1-B5 (docs/status/alpha-1.0-2plus1-checklist.md), the deterministic part: geometry,
 ./tests/test_membership	30	1	fast suite, 30 s ceiling	test	server/member_store,server/discovery	W153/K33: the committed membership (efs/membership.h) and the member store (src/server/member_store.c):
+./tests/test_d173_identity	30	1	fast suite, 30 s ceiling	test	server/member_store	D173: persist both modes, allow an explicit joining retry and refuse an old identity without writes
+python3 tests/test_err_values.py	30	1	fast suite, 30 s ceiling	test	common	EFS error values are distinct
 ./tests/test_member_view	30	1	fast suite, 30 s ceiling	test	client/node_cache	K33 live client view (efs/member_view.h, src/client/node_cache.c): a mounted client installs a later
 ./tests/test_lock	30	1	fast suite, 30 s ceiling	test	meta/lock	Isolated POSIX lock SM. No sockets, no Raft
 ./tests/test_stage_evict	30	1	fast suite, 30 s ceiling	test	meta/metadata	Unit test for the client staging-table eviction primitives (client-cache design Part A):

@@ -170,6 +170,8 @@ TEST_SRCS += tests/test_shared_primitives.c
 TEST_BINS += tests/test_shared_primitives
 TEST_SRCS += tests/test_membership.c
 TEST_BINS += tests/test_membership
+TEST_SRCS += tests/test_d173_identity.c
+TEST_BINS += tests/test_d173_identity
 TEST_SRCS += tests/test_member_view.c
 TEST_BINS += tests/test_member_view
 TEST_SRCS += tests/test_directory_sync_group.c
@@ -1325,6 +1327,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_placement
 	./tests/test_b_geometry
 	./tests/test_membership
+	./tests/test_d173_identity
+	python3 tests/test_err_values.py
 	./tests/test_member_view
 	./tests/test_lock
 	./tests/test_stage_evict
@@ -1539,6 +1543,9 @@ tests/test_k88_chunk_hints: tests/test_k88_chunk_hints.c $(LIB)
 
 tests/test_telemetry: tests/test_telemetry.c $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
+
+tests/test_d173_identity: tests/test_d173_identity.c src/server/member_store.c src/server/member_store.h $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/server/member_store.c $(LIB) $(LDFLAGS)
 
 tests/test_membership: tests/test_membership.c src/server/member_store.c src/server/member_store.h src/server/discovery.c src/server/discovery.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_membership.c src/server/member_store.c src/server/discovery.c $(LIB) $(LDFLAGS)

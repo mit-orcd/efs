@@ -1302,11 +1302,15 @@ static int init_new_cluster(struct efsd_server *s, const char *meta_root, const 
                 return 1;
             }
         }
-        for (uint32_t i = 0; i < s->storage_path_count; i++) {
+        /* Check each storage root and the separate --meta-storage directory, if given. */
+        for (uint32_t i = 0; i <= s->storage_path_count; i++) {
+            const char *dir = i < s->storage_path_count ? s->storage_paths[i] : s->meta_storage;
+            if (!dir[0])
+                continue;
             char path[2 * PATH_MAX];
-            if (absolute_root(s->storage_paths[i], path) != 0) {
+            if (absolute_root(dir, path) != 0) {
                 /* sync: startup, before the reporter exists */
-                fprintf(stderr, "%s: %s\n", s->storage_paths[i], strerror(errno));
+                fprintf(stderr, "%s: %s\n", dir, strerror(errno));
                 return 1;
             }
             int repeated = 0;
@@ -1324,9 +1328,9 @@ static int init_new_cluster(struct efsd_server *s, const char *meta_root, const 
                 /* sync: startup, before the reporter exists */
                 fprintf(stderr, "--init-cluster refused: %s is not a mount point, and there are mount points "
                         "beside it or beside a directory above it: is its drive mounted? If it is meant to be a plain "
-                        "directory, give its path "
-                        "once more: efsd --init-cluster ADDR:PORT STORAGE %s; nothing was changed\n",
-                        s->storage_paths[i], s->storage_paths[i]);
+                        "directory, give its path once more by appending %s to the original command, "
+                        "keeping all options; nothing was changed\n",
+                        dir, dir);
                 return 1;
             }
         }
@@ -1558,6 +1562,23 @@ int main(int argc, char **argv)
     }
     strncpy(server.storage_path, server.storage_paths[0], sizeof(server.storage_path) - 1);
     server.storage_path[sizeof(server.storage_path) - 1] = '\0';
+
+    /* Refuse a different identity format or mode before even a --join
+     * can prepare roots. A separate --meta-storage must not hide an
+     * existing metadata member among the proposed data roots. This
+     * full-only binary cannot negotiate a change of mode at HELLO. */
+    for (uint32_t i = 0; i <= server.storage_path_count; i++) {
+        const char *root = i < server.storage_path_count ? server.storage_paths[i] : server.meta_storage;
+        if (!*root) continue;
+        char mdraft[EFS_MAX_PATH + 16], err[1024] = {0};
+        int change;
+        snprintf(mdraft, sizeof(mdraft), "%s/mdraft", root);
+        if (member_store_identity_check(mdraft, EFS_MEMBER_MODE_FULL, 0, &change, err, sizeof(err)) != EFS_OK) {
+            /* sync: startup, before the reporter exists */
+            fprintf(stderr, "member store refused: %s\n", err);
+            return 1;
+        }
+    }
 
     /* Line-buffer early so join/listen banners show up in harness logs promptly. */
     setlinebuf(stdout);

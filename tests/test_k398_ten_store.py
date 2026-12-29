@@ -8,7 +8,7 @@ from pathlib import Path
 import k33_daemons as k
 
 VERSION = 27
-port = k.free_port()
+port, held = k.claim_port()
 endpoint = f'127.0.0.1:{port}'
 
 
@@ -25,7 +25,8 @@ def declare(cluster):
 k.store_root()
 work = Path(tempfile.mkdtemp(prefix='efs-k398-ten-', dir=os.environ.get('TMPDIR'))).resolve()
 env = {key: val for key, val in os.environ.items() if not key.startswith('EFS_FAULT_')}
-old = work / 'old' / 'mdraft'
+stores = k.store_dir(work / 'stores')
+old = stores / 'old' / 'mdraft'
 shutil.copytree(Path(__file__).resolve().parent / 'fixtures' / 'k498-10-seed', old)
 before = {p.name: p.read_bytes() for p in old.iterdir()}
 refused = subprocess.run([str(k.EFSD), endpoint, str(old.parent), '--writers', '2', '--discovery-port', '0'],
@@ -36,12 +37,12 @@ assert {p.name: p.read_bytes() for p in old.iterdir()} == before, 'the refusal c
 assert list(old.parent.iterdir()) == [old], 'the refusal created storage files'
 print('D173: version 16 refused without changing the store PASS')
 
-subprocess.run([str(k.EFSD), '--init-cluster', endpoint, str(work / 'n1')], check=True, env=env, timeout=30)
-identity = (work / 'n1' / 'mdraft' / 'identity.bin').read_bytes()
+subprocess.run([str(k.EFSD), '--init-cluster', endpoint, str(stores / 'n1')], check=True, env=env, timeout=30)
+identity = (stores / 'n1' / 'mdraft' / 'identity.bin').read_bytes()
 CLUSTER = int.from_bytes(identity[32:40], 'big')
 assert CLUSTER
 with open(work / 'n1.log', 'w') as log:
-    p = subprocess.Popen([str(k.EFSD), endpoint, str(work / 'n1'), '--writers', '2', '--discovery-port', '0'],
+    p = subprocess.Popen([str(k.EFSD), endpoint, str(stores / 'n1'), '--writers', '2', '--discovery-port', '0'],
                          env=env, stdout=log, stderr=subprocess.STDOUT)
 try:
     due = time.monotonic() + 30
@@ -60,4 +61,5 @@ try:
 finally:
     p.kill()
     p.wait()
+    held.close()
 shutil.rmtree(work)

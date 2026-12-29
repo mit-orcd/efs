@@ -114,7 +114,8 @@ try:
     apart.mkdir()
     table.write_text(f'/dev/x {mw}/other ext4 rw 0 0\n')
     refused('(e) --meta-storage beside mount points', init(data_root, '--meta-storage', apart, **fault),
-            'is not a mount point', 'give its path once more', keep=apart, before=[])
+            'is not a mount point', 'give its path once more', f'appending {apart}', 'keeping all options',
+            keep=apart, before=[])
     assert not tree(data_root), 'the refusal changed the data root'
     rc, out = init(data_root, apart, '--meta-storage', apart, **fault)
     assert rc == 0, f'(e) --meta-storage with the path repeated: exit {rc}:\n{out[-800:]}'
@@ -130,6 +131,13 @@ try:
             assert '--join' not in got[1] and '--init-cluster ADDR' not in got[1], got[1]
         (shut / 'mdraft').chmod(0o755)
 
+    # The root must stay unchanged even on a join, which can prepare an empty store.
+    linked, target = fresh('linked'), fresh('target')
+    (linked / 'mdraft').symlink_to(target, target_is_directory=True)
+    refused('linked control directory', run('--join', c.ep(1), linked, '--listen', c.ep(2)),
+            'invalid control directory', keep=linked, before=['mdraft'])
+    assert os.readlink(linked / 'mdraft') == str(target) and not tree(target)
+
     # The version check must precede endpoint and founding checks.
     ten = fresh('ten')
     shutil.copytree(Path(__file__).resolve().parent / 'fixtures' / 'k498-10-seed', ten / 'mdraft')
@@ -137,6 +145,11 @@ try:
     before = tree(ten)
     refused('a store of a 1.0 seed, plain start', run(c.ep(1), ten), old, keep=ten, before=before)
     refused('a store of a 1.0 seed, --init-cluster', init(ten), old, keep=ten, before=before)
+    separate = fresh('join-meta')
+    files = {p: p.read_bytes() for p in (ten / 'mdraft').iterdir()}
+    refused('old data root with separate metadata', run('--join', c.ep(1), ten, '--listen', c.ep(2),
+            '--meta-storage', separate), old, keep=ten, before=before)
+    assert not tree(separate) and all(p.read_bytes() == data for p, data in files.items())
 
     # Form a current member to distinguish a missing identity (K498) from missing storage (K494).
     meta, root = fresh('member-meta'), fresh('member-root')
@@ -259,12 +272,12 @@ try:
     c.wait_log(1, r'raft-host: up ')
 
     # a store that holds data and lost its identity keeps its own words, and nothing changes
-    (store / 'mdraft' / 'identity.bin').rename(work / 'identity.saved')
+    (store / 'mdraft' / 'identity.bin').rename(c.dir / 'identity.saved')
     before = tree(store)
     got = run(c.ep(1), store)
     refused('a store with data and no identity.bin', got, 'lost identity.bin', keep=store, before=before)
     assert '--join' not in got[1], got[1]
-    (store / 'mdraft').rename(work / 'mdraft.saved')
+    (store / 'mdraft').rename(c.dir / 'mdraft.saved')
     before = tree(store)
     got = run(c.ep(1), store)
     refused('a store with a root marker and no mdraft', got, 'holds EFS data but no member identity',
