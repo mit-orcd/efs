@@ -124,6 +124,7 @@ static uint64_t rdcache_map_gen(efs_ino_t i,uint32_t c){(void)i;(void)c;return 0
 static __thread uint64_t t_lost_since;
 void efs_buf_free(void*p,uint32_t n){(void)n;free(p);}
 __thread efs_ino_t efs_client_strict_ino;
+__thread int efs_client_read_right;
 int efs_pack_ref_decode(const uint8_t *p,size_t n,struct efs_pack_ref *r){(void)p;(void)n;(void)r;abort();}
 int efs_client_rpc_getchunks_fileid(efs_export_id_t e,efs_ino_t i,uint64_t g,uint32_t f,struct efs_chunk_rec*r,
                                     uint32_t*c,uint64_t*v){(void)e;(void)i;(void)g;(void)v;

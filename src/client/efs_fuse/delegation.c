@@ -1108,9 +1108,10 @@ int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *u
         }
         use->file = f;
         use->shared = !cached && !f->exclusive;
+        use->owned = !cached && f->exclusive && !f->blocked && !f->refused && !f->mirror_due;
     }
     pthread_mutex_unlock(&mu);
-    if (rc == EFS_OK && !use->shared && (rc = efs_client_session_usable()) != EFS_OK)
+    if (rc == EFS_OK && !use->shared && (rc = efs_client_session_usable(EFS_IO_TIMEOUT_MS)) != EFS_OK)
         efs_delegation_leave(use);
     return rc;
 }
@@ -1868,7 +1869,7 @@ int efs_metadata_proved(const struct efs_inode *row)
 /* D92: a stat() answered from the mount's own rights uses them as read() does. */
 static int local_usable(struct efs_metadata_barrier *b)
 {
-    int rc = efs_client_session_usable();
+    int rc = efs_client_session_usable(EFS_IO_TIMEOUT_MS);
     if (rc != EFS_OK)
         efs_delegation_leave(&b->local);
     return rc;
