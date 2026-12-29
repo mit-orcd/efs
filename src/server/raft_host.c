@@ -884,7 +884,8 @@ static void rd_finish(struct resolve_diag *d,int rc,unsigned stage)
 /* RESOLVE_DIAG_END */
 
 
-static struct efs_raft_host *g_host;
+/* K579: read by threads that start before the host is published, so every access is atomic. */
+static struct efs_raft_host *_Atomic g_host;
 
 /* A handler entry serves only while the host runs and has not begun to stop; running stays set for the
  * pump's in-flight proposes, so the entry reads stopping too. */
@@ -1202,7 +1203,7 @@ static int membership_copy(struct efs_membership *out)
         /* The member thread rewrites the store (promise, learn) under
          * h->mu; read it under the same lock (TSan: a HELLO on a
          * connection thread read a half-copied store). */
-        struct efs_raft_host *h = __atomic_load_n(&g_host, __ATOMIC_ACQUIRE);
+        struct efs_raft_host *h = g_host;
         if (h) pthread_mutex_lock(&h->mu);
         if (g_server->mstore.state == EFS_MEMBER_FORMED) {
             formed = 1;
@@ -1218,7 +1219,7 @@ static int membership_copy(struct efs_membership *out)
  * h->mu, the lock its writers hold (member_store.h). */
 uint64_t server_member_identity(uint64_t *cluster, int *formed)
 {
-    struct efs_raft_host *h = __atomic_load_n(&g_host, __ATOMIC_ACQUIRE);
+    struct efs_raft_host *h = g_host;
     if (h) pthread_mutex_lock(&h->mu);
     uint64_t token = g_server->mstore.token;
     *cluster = g_server->mstore.cluster;
@@ -1230,7 +1231,7 @@ uint64_t server_member_identity(uint64_t *cluster, int *formed)
 
 void server_raft_host_peers_heard(uint32_t missed, uint32_t marked)
 {
-    struct efs_raft_host *h = __atomic_load_n(&g_host, __ATOMIC_ACQUIRE);
+    struct efs_raft_host *h = g_host;
 
     if (h)
         host_peers_heard(&h->gv, missed, marked);
@@ -3091,7 +3092,7 @@ static int host_put_orphan_proof(struct efs_raft_host *h, const uint8_t *cmd, ui
  * group 0, anchor 2 is group 2. */
 int64_t server_raft_host_ledger_count(unsigned gi, int kind)
 {
-    struct efs_raft_host *h = __atomic_load_n(&g_host, __ATOMIC_ACQUIRE);
+    struct efs_raft_host *h = g_host;
     uint64_t n;
     if (!h || gi > 1 || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE))
         return -1;
@@ -16154,7 +16155,7 @@ static void *host_query_thread(void *ctx)
 int server_raft_host_query_read(int (*consume)(void *,const struct efs_server_query_view *,int),
                                  void *ctx,uint16_t *primary_id)
 {
-    struct efs_raft_host *h=__atomic_load_n(&g_host,__ATOMIC_ACQUIRE);
+    struct efs_raft_host *h=g_host;
     if (primary_id) *primary_id=0;
     if (!h || !consume) return EFS_ERR_INVAL;
     uint8_t both[2];host_need_both(both);
@@ -16838,13 +16839,13 @@ int server_raft_host_start(struct efsd_server *s)
     h->telemetry = efs_telemetry_start(host_periodic_render);
     read_proof_set_telemetry(&h->rp, h->telemetry);
     if (h->telemetry)
-        __atomic_store_n(&g_host, h, __ATOMIC_RELEASE);
+        g_host = h;
     efs_meta_stat_on_lane_above(host_stat_lane_above);
     if (!h->telemetry || efsd_pthread_create(&h->tid, host_pump, h) != 0) {
         /* sync: startup, before the reporter exists */
         fprintf(stderr, "raft-host: required telemetry or pump thread unavailable; refusing startup\n");
         efs_telemetry_stop(h->telemetry);
-        __atomic_store_n(&g_host, NULL, __ATOMIC_RELEASE);
+        g_host = NULL;
         __atomic_store_n(&h->running, 0, __ATOMIC_RELEASE);
         host_stop_senders(h);
         efs_raft_free(h->g[0].r);
@@ -17050,7 +17051,7 @@ void server_raft_host_stop(void)
         pthread_cond_destroy(&h->tx[i].cv);
     if (h->pump_efd >= 0)
         close(h->pump_efd);
-    __atomic_store_n(&g_host, NULL, __ATOMIC_RELEASE);
+    g_host = NULL;
     free(h);
     host_fence_resume();
 }
@@ -19798,7 +19799,7 @@ void server_raft_host_storage_session_fence(const struct efs_msg_storage_session
 void server_raft_host_expiry_status(struct efs_expiry_status *out)
 {
     memset(out,0,sizeof(*out));
-    struct efs_raft_host *h=__atomic_load_n(&g_host,__ATOMIC_ACQUIRE);
+    struct efs_raft_host *h=g_host;
     if(!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE))return;
     out->available=1;out->enabled=host_expiry_on(h);
     if(out->enabled)(void)host_expiry_clock_read(h,NULL);
@@ -22966,7 +22967,7 @@ static int host_retained_create_proof(struct efs_raft_host *h,
 void server_raft_host_create_retained(const struct efs_msg_create_retained *request,
                                       struct efs_msg_create_retained_reply *out)
 {
-    struct efs_raft_host *h=__atomic_load_n(&g_host,__ATOMIC_ACQUIRE);int hint=-1,rc;
+    struct efs_raft_host *h=g_host;int hint=-1,rc;
     memset(out,0,sizeof(*out));out->rpc.status=EFS_INODE_RPC_INVAL;
     if(!h || !host_accepting(h)){set_inode_rc(&out->rpc,EFS_ERR_NOT_PRIMARY,-1);return;} /* stopping: not this member, no hint */
     if(!request || request->probe>1 || request->routed>1 ||
@@ -23108,7 +23109,7 @@ static void host_abandon_receipt(struct efs_raft_host *h,const struct efs_msg_re
 void server_raft_host_retained_abandon(const struct efs_msg_retained_abandon *request,
                                        struct efs_msg_retained_abandon_reply *out)
 {
-    struct efs_raft_host *h=__atomic_load_n(&g_host,__ATOMIC_ACQUIRE);int hint=-1,rc;
+    struct efs_raft_host *h=g_host;int hint=-1,rc;
     memset(out,0,sizeof(*out));out->rpc.status=EFS_INODE_RPC_INVAL;
     if(!h || !host_accepting(h)){set_inode_rc(&out->rpc,EFS_ERR_NOT_PRIMARY,-1);return;} /* stopping: not this member, no hint */
     if(!request || request->kind!=EFS_RETAINED_OP_CREATE || request->shard>EFS_KV_SHARD_MASK ||
@@ -34941,7 +34942,7 @@ static int host_publication_committed(struct efs_raft_host *h, uint8_t group,
 void server_raft_host_publication(const struct efs_msg_publication *req, int query_only,
                                   struct efs_msg_publication_reply *out)
 {
-    struct efs_raft_host *h=__atomic_load_n(&g_host,__ATOMIC_ACQUIRE);struct efs_meta_pub p;int hint=-1,verdict;
+    struct efs_raft_host *h=g_host;struct efs_meta_pub p;int hint=-1,verdict;
     memset(out,0,sizeof(*out));out->rpc.status=EFS_INODE_RPC_INVAL;
     /* K13: no unticketed publication is accepted, submitted or answered. */
     if(!h || !host_accepting(h)){out->rpc.status=EFS_INODE_RPC_NOT_PRIMARY;return;} /* stopping: not this member, no hint */
