@@ -15,10 +15,12 @@
  * retried without a root marker. Drive the actual lock and cleanup code. */
 static void check_retry(void)
 {
-    char root[EFS_TEST_PATH], dir[EFS_TEST_PATH+32], err[512], removed[128];
+    char scratch[EFS_TEST_PATH], root[EFS_TEST_PATH+16], dir[EFS_TEST_PATH+32], err[512], removed[128];
     struct member_store ms;
-    efs_test_path(root, sizeof(root), "d173-retry.XXXXXX");
-    assert(efs_test_mkdtemp(root));
+    efs_test_path(scratch, sizeof(scratch), "d173-retry.XXXXXX");
+    assert(efs_test_mkdtemp(scratch));
+    snprintf(root, sizeof(root), "%s/store", scratch);
+    assert(!mkdir(root, 0700));
     snprintf(dir, sizeof(dir), "%s/mdraft", root);
     assert(member_store_open(&ms, dir, 0, NULL, 0, err, sizeof(err)) == EFS_OK);
     uint64_t token = ms.token;
@@ -39,10 +41,10 @@ static void check_retry(void)
     assert(file >= 0 && write(file, marker, sizeof(marker)) == sizeof(marker) && !close(file));
     assert(!flock(lock, LOCK_EX | LOCK_NB));
     assert(PREPARE() == EFS_ERR_BUSY && !removed[0]);
-    assert(!close(lock) && !renameat(fd, ".efs-engine-lock", fd, ".saved-lock"));
+    assert(!close(lock) && !renameat(fd, ".efs-engine-lock", fd, "../saved-lock"));
     assert(PREPARE() == EFS_ERR_UNSUPPORTED && !removed[0] && strstr(err, ".efs-engine-lock"));
     assert(!faccessat(fd, "data", F_OK, 0) && !faccessat(fd, ".efs-engine", F_OK, 0));
-    assert(!renameat(fd, ".saved-lock", fd, ".efs-engine-lock"));
+    assert(!renameat(fd, "../saved-lock", fd, ".efs-engine-lock"));
     assert(PREPARE() == EFS_OK && strstr(removed, "data/") && strstr(removed, ".efs-engine"));
     member_store_close(&ms);
     lock = openat(fd, ".efs-engine-lock", O_CREAT | O_EXCL | O_RDWR, 0600);

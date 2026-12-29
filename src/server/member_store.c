@@ -345,7 +345,9 @@ int member_store_metadata_root_check(const char *root)
         if (!strcmp(name, ".") || !strcmp(name, ".."))
             continue;
         struct stat st;
-        if (strcmp(name, "mdraft") ||
+        /* server.sh records the owned PID and stdout in log/. Both
+         * control directories must be real directories, never symlinks. */
+        if ((strcmp(name, "mdraft") && strcmp(name, "log")) ||
             fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISDIR(st.st_mode)) {
             rc = EFS_ERR_UNSUPPORTED;
             break;

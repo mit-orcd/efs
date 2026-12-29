@@ -285,7 +285,8 @@ fi
 
 LOG_FILE="$FIRST_STORAGE/log/efsd.log"
 # Mark where this start's log begins so we can surface join/bind errors.
-LOG_MARK=$(wc -l < "$LOG_FILE" 2>/dev/null || echo 0)
+LOG_MARK=0
+if [ -f "$LOG_FILE" ]; then LOG_MARK=$(wc -l < "$LOG_FILE"); fi
 
 "${ARGS[@]}" >> "$LOG_FILE" 2>&1 &
 NEW_PID=$!
