@@ -2,7 +2,8 @@
 
 **Alpha 1.0.3, tag `v1.0.3-alpha`.** Use disposable data on a trusted network, as with [alpha 1.0](alpha-1.0.md). It is a
 performance release: two changes in the client's reading. The code tested is that of commit `b1e8ac72db`: the release tests
-ran on `fa53680e6cfe`, which has the same `src` and `include` (`b1e8ac72db` changes one test). The tagged commit differs
+ran on `fa53680e6cfe`, which has the same `src` and `include` (`b1e8ac72db` changes tests only, with their lines in the `Makefile` and the
+test budgets). The tagged commit differs
 from `b1e8ac72db` in files under `docs/` and `scripts/` and in `README.md`. A build from the tag reports the tagged commit.
 What ran is under [What was tested](#what-was-tested). The [1.0.2 notes](alpha-1.0.2.md) stay true unless this page says
 otherwise.
@@ -62,7 +63,7 @@ one call.
 
 - This comparison: 269 to 259 calls per second, median factor 0.958, the six paired runs 0.861 to 1.100. The bar fixed
   beforehand was 0.97.
-- The further one, with three times the calls and its rules fixed beforehand, the mount on another client host: median
+- The further one, with three times the calls and its rules fixed beforehand, the mount on another client host and no second mount, the cell alone and first after setup: median
   factor 1.019 (six pairs, 0.960 to 1.115). 1.0.2 against itself in the same run gave 1.007 (0.888 to 1.056). Both
   versions sent the same requests per `rename()`.
 
@@ -114,9 +115,10 @@ The release run, on `fa53680e6cfe` ([run page](../status/2026-12/gate103-run-202
   `test_k398_reader_pass.py`. 16 tests did not run there; the run page says where they ran.
 - The RDMA lines and the other lines of that part (1c): 21 of 21.
 - Over TCP, the POSIX suites among its 28 gates (Q3T): 28 of 28.
-- Over RDMA (Q3R, on `mlx5_2`): 31 of 31 gates, the four POSIX suites among them (`mmap` is not supported, K005); a few
-  gates run over TCP by design. One gate, adding a node, first ran on the host's other card, as written down beforehand,
-  and passed again on `mlx5_2`.
+- Over RDMA (Q3R): 31 of 31 gates, the four POSIX suites among them; 28 ran on `mlx5_2`, and `k13-tickets`,
+  `fragment-integrity` and `d5-expiry` run over TCP by design. The one skipped case is `mmap_write_read`, a writable
+  shared mapping, which EFS does not support (L11 of the [1.0 notes](alpha-1.0.md)), as in 1.0.2. One gate, adding a
+  node, first ran on the host's other card, as written down beforehand, and passed again on `mlx5_2`.
 - Two client tests on a fault build of `b1e8ac72db` (K249, K252) and the test of the cluster stop script: passed.
 - K109 (four forms), k14 over TCP and RDMA, c5: passed.
 - The read rows K473 and K485/K482 and five two-mount items (K284, K236, Hb, Hi, K403-latch): passed, over TCP.
