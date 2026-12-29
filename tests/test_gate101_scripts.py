@@ -148,21 +148,29 @@ if not all(n in cell for n in need) or cell.index(need[1]) > cell.index('for s i
 # K122 "rdma whole" by comparison (fable, Dec 28): made-up values, one deliberate miss for each condition of the ruling
 sys.path.insert(0, str(gate))
 import k122_judge as j
-def arm(a, slow=10, t=0.5, extra=None):
-    rows = [(a, 1.5 if i < slow else t, True, 0, 0, 0, 0) for i in range(50)]
-    if extra:
-        rows[-1] = (a,) + extra
-    return rows
+def log(t=0.5, eio=0, other=0, extra='', drop=None, content='PASS', replicas='PASS'):
+    lines = ['writers=4 mode=whole elapsed=9.0s ops/s=99.0 EIO=%d other_errors=%d longest=%.2fs min_acked=250' % (eio, other, t),
+             'longest call %.2fs, bound 1.00s (tag+pwrite+fsync or close timing only): %s' % (t, 'PASS' if t <= 1 else 'FAIL'),
+             'final content check: %s (tags [(0, 1)], 131072 bytes)' % content, 'replicas identical: %s' % replicas, extra]
+    return '\n'.join(l for i, l in enumerate(lines) if i != drop)
+def arm(a, slow=10, t=0.5, last=None):
+    logs = [log(1.5) if i < slow else log(t) for i in range(50)]
+    if last is not None:
+        logs[-1] = last
+    return [(a, j.read_run(x)) for x in logs]
 good = arm('base') + arm('head')
 want = {'pass': (0, good),
-        'a check failed': (1, arm('base') + arm('head', extra=(0.5, False, 0, 0, 0, 0))),
+        'content check': (1, arm('base') + arm('head', last=log(content='FAIL'))),
+        'replica check': (1, arm('base') + arm('head', last=log(replicas='FAIL x'))),
         'more slow runs than 1.0.1': (1, arm('base') + arm('head', slow=24)),
         'median': (1, arm('base') + arm('head', t=0.63)),
-        'a 30 s call': (1, arm('base', extra=(30.0, True, 0, 0, 0, 0)) + arm('head')),
-        'a pwrite error': (1, arm('base') + arm('head', extra=(0.5, True, 1, 0, 0, 0))),
-        'an fsync error': (1, arm('base') + arm('head', extra=(0.5, True, 0, 1, 0, 0))),
-        'a close error': (1, arm('base', extra=(0.5, True, 0, 0, 1, 0)) + arm('head')),
-        'a short count': (1, arm('base') + arm('head', extra=(0.5, True, 0, 0, 0, 1))),
+        'a 30 s call': (1, arm('base', last=log(30.0)) + arm('head')),
+        'an EIO': (1, arm('base') + arm('head', last=log(eio=1))),
+        'another error': (1, arm('base', last=log(other=1)) + arm('head')),
+        'a close error': (1, arm('base') + arm('head', last=log(extra='close writer=0 mount=/m/f seconds=0.1 failed: x'))),
+        'a short count': (1, arm('base') + arm('head', last=log(extra="worker 0 failed: RuntimeError('short pwrite: 1 of 2')"))),
+        'a log without counters': (3, arm('base') + arm('head', last=log(drop=0))),
+        'a log without the longest call': (3, arm('base') + arm('head', last=log(drop=1))),
         'a run missing': (3, good[1:])}
 got = {n: j.judge(rows)[0] for n, (_, rows) in want.items()}
 if got != {n: w for n, (w, _) in want.items()}:
