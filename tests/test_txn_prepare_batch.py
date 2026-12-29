@@ -160,6 +160,7 @@ static int host_ug_capture(struct efs_raft_host *h,struct host_ug *u,struct efs_
  (void)h;(void)u;(void)row;(void)hint;(void)covered;return EFS_OK;}
 static int host_victim_check(struct efs_raft_host *h,const struct efs_victim *v,efs_ino_t ino,uint64_t gen,
  const struct efs_meta_row *row,int *hint,uint8_t covered){(void)h;(void)v;(void)ino;(void)gen;(void)row;(void)hint;(void)covered;return EFS_OK;}
+static int host_victim_lease_moved(struct efs_raft_host *h,const struct efs_meta_row *victim){(void)h;(void)victim;return EFS_OK;} /* K626: the second lease read; no lease in these cases */
 static int host_ug_txid(struct efs_raft_host *h,struct host_ug *u,struct efs_txn_parts *parts){(void)h;(void)u;(void)parts;abort();}
 static int host_ug_pin(struct efs_raft_host *h,struct host_ug *u,int *hint){(void)h;(void)u;(void)hint;abort();}
 static int host_ug_pack(const struct host_ug *u,uint8_t tag,uint8_t *out,uint32_t cap,uint32_t *n){(void)u;(void)tag;(void)out;(void)cap;(void)n;abort();}
