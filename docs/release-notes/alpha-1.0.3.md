@@ -53,7 +53,7 @@ RDMA.
 
 **GAP: the result of the further placement, 1.0.2 against itself beside it.**
 
-`creat()`, `stat()`, `unlink()` and `truncate()` (over TCP), small files, `pwrite()`+`fsync()` and a sequential
+`creat()`, `stat()`, `unlink()` and `ftruncate()` (over TCP), small files, `pwrite()`+`fsync()` and a sequential
 write were not slower by the same bar. Details: [comparison page](../status/2026-12/speed-103-vs-102-20261229.md).
 
 
