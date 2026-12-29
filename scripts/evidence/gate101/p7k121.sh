@@ -1,9 +1,9 @@
 #!/bin/bash
-# 1.0.2 release run, one step of its own: the storm arm of scripts/evidence/k121/cells.py over TCP, built and run as
-# its page "Mounted cells" says (20 rounds, three members on loopback). It judges errors and time ONLY: it reads no size
-# and no byte, so it is no content check. Sizes and bytes beside shrinks are judged in part 1 by
-# test_k208_shrink_beside_fsync, test_k121_repack and the late_truncate lines.
-# FAIL: any errno other than 0 from a call, or a call of 30 s or more. NOTRUN: no shrink, or an expected line missing.
+# 1.0.2 release run, one step of its own: four arms of scripts/evidence/k121/cells.py over TCP, built and run as its
+# page "Mounted cells" says (three members on loopback). The step's verdict is the worst of the four.
+#   storm (20 rounds): judged here on errors and time ONLY, it reads no size and no byte. FAIL: any errno other than 0
+#     from a call, or a call of 30 s or more. NOTRUN: no shrink, or an expected line missing.
+#   sizes, append, k628: the arm's own verdict. PASS: exit 0 with RESULT PASS; FAIL: exit 1; else NOTRUN.
 # Usage: p7k121.sh COMMIT [HOST]   (COMMIT holds K121's join)
 . "$(dirname "$0")/common.sh"
 # k121_judge OUTPUT RC: prints the verdict from cells.py's lines. Returns 0 PASS, 1 FAIL, 3 NOTRUN.
@@ -43,6 +43,14 @@ print('STORM ' + ['PASS: no errno, no call of 30 s (sizes and bytes are not read
 sys.exit(code)
 PY
 }
+# arm_judge OUTPUT RC: an arm with a verdict of its own. Returns 0 PASS, 1 FAIL, 3 NOTRUN.
+arm_judge() {
+    case $2 in
+        1) return 1;;
+        0) grep -q '^RESULT PASS' "$1" && return 0;;
+    esac
+    return 3
+}
 body() {
     export EFS_TRANSPORT=tcp
     case $STORE in /data1/[0-9][0-9]/*) export EFS_MOUNT_ROOT=/tmp/efs/mounts/p$RUNID ;; *) export EFS_MOUNT_ROOT=$MROOT ;; esac
@@ -55,8 +63,18 @@ body() {
     cat $D/storm.out
     k121_judge $D/storm.out $ran > $D/verdict.out; rc=$?
     cat $D/verdict.out
+    local arm one word
+    for arm in sizes append k628; do
+        (cd $T && EFS_STORE_ROOT=$STORE TMPDIR=$STORE/t EFS_EVIDENCE_PORTS=19760-19799 PYTHONUNBUFFERED=1 \
+            timeout -k 30 600 python3 scripts/evidence/k121/cells.py $arm) > $D/$arm.out 2>&1
+        ran=$?
+        arm_judge $D/$arm.out $ran; one=$?
+        case $one in 0) word=PASS;; 1) word=FAIL; rc=1;; *) word=NOTRUN; [ $rc = 0 ] && rc=3;; esac
+        cat $D/$arm.out
+        echo "ARM $arm $word (exit $ran) $(grep -m1 '^RESULT' $D/$arm.out)" | tee -a $D/verdict.out
+    done
     [ $rc = 3 ] && cp $D/verdict.out $D/notrun.txt
     return $rc
 }
 case "${2:-}" in ""|--small) HOST_ARG=fcstor004;; *) HOST_ARG=$2; set -- "$1" "${@:3}";; esac
-gate_main p7k121 "$HOST_ARG" cluster 10 "1.0.2 gate: K121 storm, errors and the longest call over TCP" body "$@"
+gate_main p7k121 "$HOST_ARG" cluster 20 "1.0.2 gate: K121 cells storm, sizes, append, k628 over TCP" body "$@"

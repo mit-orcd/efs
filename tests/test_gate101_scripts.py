@@ -277,4 +277,14 @@ for name, text, rc, want in (('good', good, 0, 0), ('errno', good.replace('errno
                              text=True)
     assert got.returncode == want, ('storm', name, got.returncode, got.stdout, got.stderr)
 
-print('PASS: gate101 readers check themselves (%d)' % (len(checks) + 12))
+# p7k121.sh's other arms: PASS needs exit 0 and RESULT PASS; exit 1 is FAIL; the rest is NOTRUN
+arm = K121[K121.index('arm_judge() {'):K121.index('body() {')]
+for rc, text, want in ((0, 'RESULT PASS: x\n', 0), (1, 'RESULT FAIL\n', 1), (1, 'Traceback\n', 1), (0, 'x\n', 3),
+                       (2, 'RESULT NOTRUN: x\n', 3), (124, 'x\n', 3), (124, 'RESULT PASS: x\n', 3)):
+    with tempfile.NamedTemporaryFile('w') as f:
+        f.write(text)
+        f.flush()
+        got = subprocess.run(['bash', '-c', arm + 'arm_judge "$1" "$2"', '-', f.name, str(rc)])
+    assert got.returncode == want, ('arm', rc, text, got.returncode)
+
+print('PASS: gate101 readers check themselves (%d)' % (len(checks) + 13))
