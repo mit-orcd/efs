@@ -200,7 +200,10 @@ try:
 
     # a contact that answers the declaration but never the member list: no HELLO may leave the newcomer
     seen = []
-    fake = socket.create_server(('127.0.0.1', 0))
+    # Keep the test listener inside the same assigned range as the members.
+    port, fake = k.claim_port('127.0.0.1')
+    fake.listen()
+    print(f'K498: test listener on 127.0.0.1:{port}', flush=True)
 
     def take(s, n):
         got = b''
