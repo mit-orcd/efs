@@ -2,7 +2,7 @@
 """K517: what a program gets when the client's wait is used up (internal BUSY or NOT_PRIMARY), call by call.
 
 fable's ruling: EIO for every call, unlink(), rmdir() and rename() included, also for a stopping client; only the .find
-fetch limit keeps EBUSY. The mapping is efs_reply_err() (ll_run.c).
+fetch limit keeps EBUSY. The mapping is ll_reply_err() (ll_run.c).
 
 Runs the production text of the three errno mappers, of ll_run.c's reply wrapper, of main.c's stopping-client wrappers,
 of delegation.c's parked-stat reply and of find_res.c's limit. Which mapper a call uses is this table's, taken from
@@ -33,8 +33,8 @@ mappers = func('support', 'int fuse_stat_errno(int rc)') + func('namespace', 'in
 stop = ['ll_' + n for n in ('mkdir', 'unlink', 'rmdir', 'symlink', 'rename', 'link', 'open', 'mknod', 'create', 'setxattr',
                             'removexattr')]
 wrappers = ''.join(func('main', f'static void {n}(') for n in stop)
-boundary = between('ll_run', 'static __thread uint64_t ll_t0;', '#define fuse_reply_err(req, err) ll_reply_err(req, err, __func__)\n')
-parked = between('delegation', 'int err = interrupted ? EINTR : -fuse_stat_errno(rc);', 'fuse_reply_err(p->req, err);')
+boundary = between('ll_run', 'static __thread uint64_t ll_t0;', '#define fuse_reply_err(req, err) ll_reply_err(req, err, __func__, stats_now_ms() - ll_t0)\n')
+parked = between('delegation', 'int err = interrupted ? EINTR : -fuse_stat_errno(rc);', 'll_reply_err(p->req, err, "attr-resume", efs_wait_now_ms() - p->from);')
 limit_value = ''.join(re.findall(r'^#define EFS_ERRNO_FIND_LIMIT .*\n', (fuse / 'fuse_internal.h').read_text(), re.M))
 main_define = ''.join(re.findall(r'^#define fuse_reply_err.*\n', text['main'], re.M))
 limit = re.search(r'^    if \(g_find_work>=2 && !close_only\).*\n', text['find_res'], re.M).group(0)
@@ -84,7 +84,6 @@ static int parked_reply(int rc, int interrupted)
 #undef fuse_reply_err
     """ + parked + r"""
 #undef fuse_reply_err
-#define fuse_reply_err(req, err) ll_reply_err(req, err, __func__)
     return got;
 }
 static unsigned g_find_work = 2;
@@ -113,7 +112,7 @@ int main(void)
         for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
             int e = rows[i].mapper == 'S' ? fuse_stat_errno(rc) : rows[i].mapper == 'U' ? fuse_unlink_errno(rc) :
                     rows[i].mapper == 'L' && rc == EFS_ERR_NOT_PRIMARY ? -EBUSY : efs_rc_to_errno(rc);
-            ll_reply_err(NULL, -e, rows[i].handler);
+            ll_reply_err(NULL, -e, rows[i].handler, 0);
             check(rows[i].call, codes[c].name, got, EIO);
         }
         check("stat(), parked behind a recall", codes[c].name, parked_reply(rc, 0), EIO);
@@ -121,15 +120,15 @@ int main(void)
 """ + ''.join(stop_calls) + r"""
     const int keep[] = {ENOSPC, EDQUOT, EROFS, ENOENT, EACCES, EINTR, EFBIG};
     for (size_t i = 0; i < sizeof(keep) / sizeof(keep[0]); i++) {
-        ll_reply_err(NULL, keep[i], "ll_setattr_run");
+        ll_reply_err(NULL, keep[i], "ll_setattr_run", 0);
         check("other errno", "-", got, keep[i]);
     }
     check("interrupted parked stat", "-", parked_reply(EFS_ERR_BUSY, 1), EINTR);
     /* kept as they are */
-    ll_reply_err(NULL, -find_limit(), "ll_lookup"); check(".find fetch limit", "limit", got, EBUSY);
-    ll_reply_err(NULL, EAGAIN, "ll_flock"); check("flock(), held", "-", got, EAGAIN);
-    ll_reply_err(NULL, ENOENT, "ll_lookup"); check("lookup of no name", "-", got, ENOENT);
-    ll_reply_err(NULL, 0, "ll_unlink_run"); check("success", "-", got, 0);
+    ll_reply_err(NULL, -find_limit(), "ll_lookup", 0); check(".find fetch limit", "limit", got, EBUSY);
+    ll_reply_err(NULL, EAGAIN, "ll_flock", 0); check("flock(), held", "-", got, EAGAIN);
+    ll_reply_err(NULL, ENOENT, "ll_lookup", 0); check("lookup of no name", "-", got, ENOENT);
+    ll_reply_err(NULL, 0, "ll_unlink_run", 0); check("success", "-", got, 0);
     printf("%d wrong\n", bad);
     return bad != 0;
 }

@@ -14,7 +14,7 @@
  *   when an operation returns. Under it an operation may call vq_intern,
  *   vq_version_matches and virtual_file_open (support.c), which take their
  *   own mutexes: the table mutex is taken first. At most two fetches run
- *   at once (a second private counter); a third answers -EBUSY.
+ *   at once (a second private counter); a third answers -EFS_ERRNO_FIND_LIMIT (EBUSY to the program).
  * Every operation fetches first: the server result is reauthorized with
  *   the caller's uid, gid and supplementary groups on every call, stored
  *   in the slot of its directory and term, and the operation reads that
@@ -39,9 +39,9 @@
  *   find_query_read     bytes copied, 0 at EOF, or the fetch's error.
  *                       Reached only without a file handle.
  *   find_res_clear      frees every slot (efs_fuse_destroy).
- *   Fetch errors: the server rc through efs_rc_to_errno (BUSY stays EBUSY,
+ *   Fetch errors: the server rc through efs_rc_to_errno (BUSY is EBUSY here and EIO in the reply, K517,
  *   an I/O failure EIO, a refusal EACCES), -EINVAL for an unparsable term,
- *   -EOVERFLOW, -ENAMETOOLONG, -EILSEQ unchanged, -EBUSY at the fetch
+ *   -EOVERFLOW, -ENAMETOOLONG, -EILSEQ unchanged, -EFS_ERRNO_FIND_LIMIT at the fetch
  *   limit, -ENOMEM when the byte budget cannot be met. */
 
 int find_res_intern(efs_ino_t dir_ino, const char *query_path,

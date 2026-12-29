@@ -58,11 +58,11 @@ handler += ['#define LL_REPLACED(req, ino) do { } while (0)\n']
 ll_run = (root / 'src/client/efs_fuse/ll_run.c').read_text()
 handler += [ll_run[ll_run.index("/* K465: one request's metadata calls"):ll_run.index('void ll_lookup(')]]
 handler += [fn(ll_run, 'void ll_getattr(')]
-# K517: the errno the caller gets is the reply path's (efs_reply_err, verbatim): EBUSY reaches the program as EIO.
+# K517: the errno the caller gets is the reply path's (ll_reply_err, verbatim): EBUSY reaches the program as EIO.
 import k510_site as K  # noqa: E402  (this file lives in tests/)
 # (k538_primitive_red.py inserts the same mapping before this point: then it is already defined.)
-handler += ['#ifndef EFS_ERRNO_FIND_LIMIT\n', K.reply_c(ll_run), '#endif\n',
-            'static int caller_of(int err) { return err; }\n']
+handler += ['#ifndef EFS_ERRNO_FIND_LIMIT\n', K.REFUSAL_TAKE_STUB, K.reply_c(ll_run), '#endif\n',
+            'static int caller_of(int err) { ll_reply_err(NULL, -err, "setattr", 0); return -replied; }\n']
 # K465: what the retry loops above the RPC layer and the handlers' own EINTR look at.
 handler += ['#define efs_client_rpc_past_deadline real_past_deadline\n', fn(rpc, 'int efs_client_rpc_past_deadline('),
             '#undef efs_client_rpc_past_deadline\n',

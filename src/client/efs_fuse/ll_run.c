@@ -18,14 +18,22 @@
 /* K342: an EIO reply is otherwise silent on several paths (read, a blocking write()'s EAGAIN, the name calls), so each
  * one names its handler and the request's age. Diagnostic only; a fenced mount answers every call EIO, hence the cap. */
 static __thread uint64_t ll_t0;
-static void ll_reply_err(fuse_req_t req, int err, const char *call)
+/* K517: map internal EBUSY at the reply boundary (main.c and delegation.c send through here too). EBUSY here means
+ * a wait was used up or the client is stopping; Linux lists no EBUSY for those calls, so the program gets EIO. The one
+ * exception is the .find fetch limit, which has its own value. */
+void ll_reply_err(fuse_req_t req, int err, const char *call, uint64_t ms)
 {
     static unsigned told;
+    int busy = err == EBUSY;
+    if (busy)
+        err = EIO;
+    else if (err == EFS_ERRNO_FIND_LIMIT)
+        err = EBUSY;
     if (err == EIO && __atomic_fetch_add(&told, 1, __ATOMIC_RELAXED) < 1000)
-        fprintf(stderr, "reply-eio call=%s ms=%llu\n", call, (unsigned long long)(stats_now_ms() - ll_t0));
+        fprintf(stderr, "reply-eio call=%s ms=%llu%s\n", call, (unsigned long long)ms, busy ? " was=EBUSY" : "");
     fuse_reply_err(req, err);
 }
-#define fuse_reply_err(req, err) ll_reply_err(req, err, __func__)
+#define fuse_reply_err(req, err) ll_reply_err(req, err, __func__, stats_now_ms() - ll_t0)
 
 /* K398: a mount of a cluster that no longer exists serves nothing but its own .efs files. */
 #define LL_REPLACED(req, ino) do { if (!virt_kind(ino) && efs_client_other_cluster()) { \

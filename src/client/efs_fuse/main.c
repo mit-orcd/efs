@@ -20,6 +20,9 @@
 #include <poll.h>
 #include <pthread.h>
 
+/* K517: a stopping client's replies go through the one errno mapping too; nothing waited, so ms=0. */
+#define fuse_reply_err(req, err) ll_reply_err(req, err, __func__, 0)
+
 #ifdef EFS_TABLE_CHECK
 #include <sys/syscall.h>
 /* K224: does this thread hold idx_mu? glibc keeps the owner's thread id in the mutex. */

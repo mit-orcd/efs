@@ -68,7 +68,7 @@ static int find_query_ensure(efs_ino_t dir_ino, const char *query_path,
  * first two dual voters (inode_rpc.c raft_dual_voter_conn), so 16 retained streams on each of those two members
  * (about 32 leaks) make every new first page wait. */
     int close_only=command.token && !command.limit;
-    if (g_find_work>=2 && !close_only) { pthread_mutex_unlock(&g_find_work_mu);return -EBUSY; }
+    if (g_find_work>=2 && !close_only) { pthread_mutex_unlock(&g_find_work_mu);return -EFS_ERRNO_FIND_LIMIT; }
     g_find_work++;pthread_mutex_unlock(&g_find_work_mu);
     /* LOOKUP, GETATTR and OPEN reauthorize the same first-page request.
      * Keep its publisher stable so those callbacks cannot retain duplicate

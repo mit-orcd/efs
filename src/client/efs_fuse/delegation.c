@@ -1497,9 +1497,11 @@ static void run_attr_step(struct pending_attr *p, int stop)
         resuming_attr = NULL;
     } else {
         int err = interrupted ? EINTR : -fuse_stat_errno(rc);
-        if (err == EIO) /* K342: ll_run.c's reply-eio line, for the one reply made here */
+        if (err == EIO) { /* K342: keep the original diagnostic for a failed recall. */
             fprintf(stderr, "reply-eio call=attr-resume ms=%llu\n", (unsigned long long)(efs_wait_now_ms() - p->from));
-        fuse_reply_err(p->req, err);
+            fuse_reply_err(p->req, err);
+        } else
+            ll_reply_err(p->req, err, "attr-resume", efs_wait_now_ms() - p->from);
     }
     /* The name may have been removed or redirected during the recall. */
     abandon_attr(p);
