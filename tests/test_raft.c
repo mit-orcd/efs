@@ -6039,6 +6039,49 @@ static void test_k475_match_age(void)
     efs_raft_mem_free(st);
 }
 
+
+/* K653: a member that answers every piece of its image has answered: right after the install its ack_age is young,
+ * although image replies did not renew it and no append was answered meanwhile. */
+static void test_k653_image_reply_is_answer(void)
+{
+    struct net n; struct efs_raft_store *st[3]; struct app app[3];
+    struct efs_raft_cfg cfg;
+    boot_n(&n,st,app,&cfg,3,7);
+    cfg.snap_open=snap_open;cfg.snap_read=snap_read;
+    cfg.snap_close=snap_close;cfg.snap_chunk=snap_chunk;
+    for(int i=0;i<3;i++) {
+        efs_raft_free(n.r[i]);cfg.id=i;cfg.store=st[i];cfg.store_ctx=st[i];
+        cfg.app=&app[i];cfg.election_ticks=10+(uint32_t)i*10;cfg.heartbeat_ticks=1;
+        n.r[i]=test_raft_new(&cfg);
+    }
+    CHECK(elect(&n,40)==1,"k653 election");
+    int leader=leader_id(&n);
+    if(leader<0){free_n(&n,st,3);return;}
+    int follower=(leader+1)%3;
+    n.drop[follower]=1;
+    for(int i=0;i<40;i++) {
+        uint8_t cmd=(uint8_t)('a'+i%26); uint64_t idx=0;
+        CHECK(efs_raft_propose(n.r[leader],&cmd,1,&idx)==EFS_OK,"k653 propose");
+        for(int t=0;t<2;t++) for(int j=0;j<3;j++) if(j!=follower) (void)efs_raft_tick(n.r[j]);
+    }
+    CHECK(efs_raft_snapshot(n.r[leader])==EFS_OK,"k653 leader snapshot");
+    n.drop[follower]=0;
+    struct efs_raft_peer_progress pp; int installed=0;
+    for(int t=0;t<400 && !installed;t++) {
+        for(int j=0;j<3;j++) (void)efs_raft_tick(n.r[j]);
+        if(leader_id(&n)!=leader) break;
+        CHECK(efs_raft_peer_progress(n.r[leader],follower,&pp)==EFS_OK,"k653 progress");
+        if(app[follower].snap_at && pp.image==0 && efs_raft_applied(n.r[follower])>=app[follower].snap_at) installed=1;
+    }
+    CHECK(installed,"k653 the follower installed the image");
+    if(installed) {
+        printf("K653 after install: image=%llu ack_age=%llu match_age=%llu\n",(unsigned long long)pp.image,
+               (unsigned long long)pp.ack_age,(unsigned long long)pp.match_age);
+        CHECK(pp.ack_age!=UINT64_MAX && pp.ack_age<20,"k653 image replies count as answers: ack_age young after the install");
+    }
+    free_n(&n,st,3);
+}
+
 int main(int argc, char **argv)
 {
     run_init(argc, argv);
@@ -6131,6 +6174,7 @@ int main(int argc, char **argv)
         RUN(test_ae_batch_catchup);
         RUN(test_ae_catchup_flow_control);
         RUN(test_snapshot_busy_survives_delayed_append);
+        RUN(test_k653_image_reply_is_answer);
         RUN(test_snapshot_imported_without_retry);
         RUN(test_snapshot_refused_for_good);
         RUN(test_snapshot_refused_passing);
