@@ -67,6 +67,9 @@ one call.
   factor 1.019 (six pairs, 0.960 to 1.115). 1.0.2 against itself in the same run gave 1.007 (0.888 to 1.056). Both
   versions sent the same requests per `rename()`.
 
+The same build against itself ranged from 0.888 to 1.056 in the six rounds, so this cell cannot show a difference of 4 %
+with six rounds. No gain is claimed for `rename()`.
+
 `rename()` by one process was not slower. The name calls were not run over RDMA.
 
 `creat()`, `stat()`, `unlink()` and `ftruncate()` (over TCP), small files, `pwrite()`+`fsync()` and a sequential
