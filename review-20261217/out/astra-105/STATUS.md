@@ -1,10 +1,10 @@
 | Row | State | Test commit | Change commit | Gain measured | Tests run and result | Left on hosts (full paths) |
 | --- | --- | --- | --- | --- | --- | --- |
 | K646 | dropped by the 5 % rule | — | — | — | 8 windows, at most 0.083% attributed CPU per process | See paths below |
-| K279 | stopped | — | — | — | 8 windows, removable wake cost unresolved | See paths below |
-| K321 | NOTRUN | — | — | — | Zero successful chunks in each of three attempts | See paths below |
+| K279 | measured | `1f9ac02c9363` counting only | — | — | Keep for review. 5.88% estimated CPU on fcstor007 read16. 21 PASS, 1 NOTRUN. | See paths below |
+| K321 | dropped by the 5 % rule | `4cdd730c418f` | — | — | 231,732 direct reads. Both functions together at most 1.048% per member. | See paths below |
 | K300 | not reproduced | — | — | — | 42/42 target cases PASS, 0 timeouts on m0–m6 | See paths below |
-| K424 | NOTRUN | — | — | — | `v1.0.3-alpha` absent at the final check | None |
+| K424 | NOTRUN | — | — | — | `v1.0.3-alpha` absent at the single end-of-package check | None |
 
 ## Waiting for Mike
 
@@ -12,11 +12,9 @@ None.
 
 ## Declined or skipped steps
 
-- K646 and K279 used one-vector 64 KiB `O_DIRECT` positional reads. Buffered `read(2)` was not measured.
-- K279 stopped. CPU and context-switch samples could not separate necessary wakes from avoidable work or fully attribute off-CPU wait time. Additional offline analysis of the local recordings for K279 and K646 was declined with HTTP 409 on all four hosts. No retry. The files were local to those hosts.
-- K321 NOTRUN. On fcstor004, `./efs-bench 172.16.223.61:24381 --time 9 --workers N`, once each with N = 1, 8 and 32 on stock RDMA, reported segmented setup failures and exited unsuccessfully. The final `BENCH_OK` labels accompanied zero bytes, zero successful chunks and 39,860,231 / 18,891,282 / 17,593,410 failed chunks respectively. No requested cohort was established. The counter share at 32 connections is unknown. No second workload was substituted. A search of `docs/status/k` found K419 (closed, declaration hypothesis) and K094 (forwarded proof deadline). Neither establishes the cause here. No new row opened.
-- K300 had no timeout to repair. K424 NOTRUN because the prerequisite tag was absent. No merge or read-path change.
-- No speed row met the criterion for a new test and implementation. Branch hardware transport units, x86 ORCD TSan and ASan gates, mounted branch checks over TCP and RDMA, before/after timings, combined gain and the 3% small-operation comparison are NOTRUN because there was no speed candidate. The baseline suite covered RDMA only.
+- Step 1b, `test_rdma_memcheck.py` NOTRUN on fcstor006 because `valgrind/memcheck.h` is absent. No installation attempted.
+- Step 4, ten largest individual test deltas NOTRUN. The saved snapshots give only suite times, and the parallel case output lacks timestamps.
+- Step 5, K424 NOTRUN because the required local release tag was absent.
 
 ## Commits on astra/105 in order
 
@@ -24,26 +22,21 @@ Base `v1.0.2-alpha` at `4cdd730c418fd956f6159bcb3577854b9510a452`. Step 0 uses t
 
 1. `592e44ccdacb918100b1d13fc640571aa86acecc` from `429188918b`. Includes the original evidence page and test registrations. Makefile and tests/budgets.tsv merged cleanly.
 2. `1c41b72e0fa56c40d2ca5d1f40730dbfc444c0cb` from `300a1b15e3`. Its test depended on intervening test edits at `7447f8c863`. Resolved the conflict with the complete `tests/test_k588_pend_wakeup.py` from `300a1b15e3` and verified an exact match. No third pick. The net product diff moves the existing fence before the tail load in `pend_push`.
+3. `1f9ac02c9363bab62d7abd7ef88e71ec5096c0ac` K279 measurement only. **Do not merge.** The default build has no counters.
 
-Worktree `/Users/mike/Documents/Codex/2026-12-29/new-chat/work/astra-105`. Read K588 and all five requested rows including the later K279 and K424 notes on devel.
+Worktree `/Users/mike/Documents/Codex/2026-12-29/new-chat/work/astra-105`. No push or merge into devel or main. The accepted [Step 0](step0.md) and its original status are preserved at `d6cb60a76f`.
 
-## Stock build and host accounting
+## Follow-up on 29 December 2026
 
-- fcstor008 returned HTTP 200 for build access. `send-src.sh 4cdd730c418fd956f6159bcb3577854b9510a452` found the existing `src/4cdd730c418f-tree`. No source sent. Released with HTTP 200.
-- fcstor005 returned HTTP 200 for build access while fcstor003 was in use. In screen `astra105-stock-build`, verified Git tree `e10c8c7842f58dc4f07fa0675945b263d2523517`, built the unmodified tag, checked both version strings, private libfuse 3.18.3, active mlx5_2 and access to /dev/fuse. Build exited 0. Released with HTTP 200.
-- Retained on fcstor005, shared source and build `/home/erbmi1/efs/src/4cdd730c418f-astra105`, local logs `/tmp/efs/logs/4cdd730c418f/astra105-stock-build`. No daemon or mount started in preparation.
+- Step 1a. Decoded all four original recordings under shared inspect holds and released all four. The same inspection read the retained suite and benchmark files.
+- Step 1b. Committed only instrumentation in src/common/rdma.c. The disabled source matches its parent apart from blank lines. Sent one commit via fcstor011. Built on fcstor006. Both build holds released. 21 of 22 transport commands passed, one NOTRUN.
+- Step 1c–d. [K279 counters and design for fable](step1-k279.md). Eight windows once, fcstor011 in place of busy fcstor008. All four performance holds released. Peak with Step 0 weights was 3.88%. No product change.
+- Step 2. [K321](step2-k321.md). Seven mounts, 112 readers, three member profiles. All four holds released. At the tag, `efs-bench --time 9` discovers nodes without setting a cluster ID. Every member logged type 55 refusals from fcstor004. All three inspect holds returned. The tool prints BENCH_OK for zero chunks and exits 1. No tool change.
+- Step 3. [Rename](step3-rename.md). Ten cells. Private directories scaled 322.6 to 2,159.2 calls/s. The shared reference spent 92.7% of call time in the Linux parent lock. K616 covers the shared member pump. All processes stopped and all four holds released.
+- Step 4. [Suite pass times](step4-suite-pass.md). Paired all seven mounts from the 21 retained result sets. Pass 2 added 27.9–29.8 s. Cause undecided. No rerun.
+- Step 5. At 17:57:50 UTC on 29 December, `git rev-parse -q --verify 'refs/tags/v1.0.3-alpha^{commit}'` returned 1 with no object. No merge, edits to the three reserved paths, or K424 run. Final tracker verification found zero holds for `astra-105`.
 
-## Results and checks
-
-- `python3 tests/test_k588_pend_wakeup.py` PASS on the local branch. The scheduled wake in the model was observed. `git diff --check v1.0.2-alpha HEAD` PASS.
-- `sh scripts/rebuild-code-graph.sh` PASS with five partial parses and 149 files without symbols. The graph is navigation evidence only. `python3 tests/test_code_graph.py` PASS (15 tests) and `make docs-check` PASS. Worktree clean. No push or merge into main or devel.
-- `make test-rdma-message` PASS on the local branch, including the shared reservation limit, malformed segments, direct placement, alignment and credits.
-- Local `python3 tests/<file>` PASS once each for `test_rdma_reply_budget.py`, `test_rdma_progress_ready.py`, `test_rdma_arena.py`, `test_rdma_gid.py`, `test_rdma_handoff.py`, `test_rdma_registry_probe.py`, `test_rdma_fork_poller.py`, `test_rdma_setup_reentry.py`, `test_rdma_handler_alignment.py` and `test_k594_send_copy.py`. K594 exercised a mock device with local ASan and TSan. The registry probe covered its parser and source checks only.
-- Step 0 host runs complete. HTTP 200 exclusive performance holds for fcstor007, fcstor008, fcstor009 and fcstor004. One `astra105-step0` screen per host. K646 and K279 recorded all eight call windows. K300 ran three times. All seven clients revoked their sessions and exited 0. Three servers exited 0. All four performance holds released with HTTP 200. The final tracker check found no holds for `astra-105`.
-
-See [Step 0](step0.md) for the stock measurements, per-process shares, instrumentation limits, commands and suggested row text.
-
-## Paths left on ORCD
+## Retained paths
 
 | Host | Contents | Full paths |
 | --- | --- | --- |
@@ -51,10 +44,24 @@ See [Step 0](step0.md) for the stock measurements, per-process shares, instrumen
 | fcstor007 | Member 1, logs and run coordination | `/data1/09/astra105-step0`, `/tmp/efs/logs/4cdd730c418f/astra105-step0`, `/home/erbmi1/efs/src/4cdd730c418f-astra105/astra105-step0` (shared) |
 | fcstor008 | Member 2 and logs | `/data1/09/astra105-step0`, `/tmp/efs/logs/4cdd730c418f/astra105-step0` |
 | fcstor009 | Member 3 and logs | `/data1/09/astra105-step0`, `/tmp/efs/logs/4cdd730c418f/astra105-step0` |
-| fcstor004 | Mount root and logs | `/tmp/efs/mounts/astra105-step0`, `/tmp/efs/logs/4cdd730c418f/astra105-step0` |
+| fcstor004 | Mount directory and logs | `/tmp/efs/mounts/astra105-step0`, `/tmp/efs/logs/4cdd730c418f/astra105-step0` |
+| fcstor004, fcstor007, fcstor008, fcstor009 | Inspection only, each host | `/tmp/efs/logs/4cdd730c418f/astra105-inspect1` |
+| fcstor006 | Counter build (shared) and unit output | `/home/erbmi1/efs/src/1f9ac02c9363-astra105`, `/tmp/efs/logs/1f9ac02c9363/astra105-wake-build` |
+| fcstor007, fcstor011, fcstor009, fcstor004 | Step 1 profiles, logs and screen summary on each | `/tmp/efs/logs/1f9ac02c9363/astra105-wake1` |
+| fcstor007 | Shared timing and coordination directory | `/home/erbmi1/efs/src/1f9ac02c9363-astra105/astra105-wake1` |
+| fcstor007, fcstor011, fcstor009 | Private store on each | `/data1/09/astra105-wake1` |
+| fcstor004 | Mount directory and unmounted directories | `/tmp/efs/mounts/astra105-wake1`, `/tmp/efs/mounts/astra105-wake1/m0` |
+| fcstor007, fcstor008, fcstor009, fcstor004 | Step 2 profiles, logs and screen summary on each | `/tmp/efs/logs/4cdd730c418f/astra105-mount112` |
+| fcstor007 | Shared timing and coordination directory | `/home/erbmi1/efs/src/4cdd730c418f-astra105/astra105-mount112` |
+| fcstor007, fcstor008, fcstor009 | Private store on each | `/data1/09/astra105-mount112` |
+| fcstor004 | Mount directory and unmounted directories | `/tmp/efs/mounts/astra105-mount112`, `/tmp/efs/mounts/astra105-mount112/m0`, `/tmp/efs/mounts/astra105-mount112/m1`, `/tmp/efs/mounts/astra105-mount112/m2`, `/tmp/efs/mounts/astra105-mount112/m3`, `/tmp/efs/mounts/astra105-mount112/m4`, `/tmp/efs/mounts/astra105-mount112/m5`, `/tmp/efs/mounts/astra105-mount112/m6` |
+| fcstor007, fcstor008, fcstor009 | Step 2b retained log checks on each | `/tmp/efs/logs/4cdd730c418f/astra105-logmatch` |
+| fcstor007, fcstor008, fcstor009, fcstor004 | Step 3 profiles, logs and screen summary on each | `/tmp/efs/logs/4cdd730c418f/astra105-rename` |
+| fcstor007 | Shared timing and coordination directory | `/home/erbmi1/efs/src/4cdd730c418f-astra105/astra105-rename` |
+| fcstor007, fcstor008, fcstor009 | Private store on each | `/data1/09/astra105-rename` |
+| fcstor004 | Mount directory and unmounted directories | `/tmp/efs/mounts/astra105-rename`, `/tmp/efs/mounts/astra105-rename/m0` |
+| fcstor004 | Step 3 screen progress for the long mount decode | `/tmp/efs/logs/4cdd730c418f/astra105-rename-progress` |
 
 The seven retained mount directories on fcstor004 are `/tmp/efs/mounts/astra105-step0/m0`, `/tmp/efs/mounts/astra105-step0/m1`, `/tmp/efs/mounts/astra105-step0/m2`, `/tmp/efs/mounts/astra105-step0/m3`, `/tmp/efs/mounts/astra105-step0/m4`, `/tmp/efs/mounts/astra105-step0/m5`, `/tmp/efs/mounts/astra105-step0/m6`. All are unmounted. No run directory was removed.
 
-## Release assessment
-
-The branch contains only the two requested K588 prerequisites shared with 1.0.4. There is no measured 1.0.5 speed gain or release candidate. On stock 1.0.2 with three physical RDMA servers and one client, K646 fell below the measured threshold and K300 did not reproduce. K279 lacked an isolated saving, K321 never reached the required load and K424 lacked its prerequisite tag. Branch hardware validation, x86 sanitizer gates, the TCP comparison and the 3% regression check remain untested.
+This package proposes no product change for 1.0.5 and establishes no release speedup. K279 stays for fable’s review because the same-run estimate reached 5.88% of one member’s CPU under 16-thread 64 KiB direct reads over RDMA. The diagnostic commit must stay out of the release. K646 and K321 fell below 5%, K300 did not reproduce, and K424 awaits v1.0.3-alpha. Private-directory rename scaled 6.69× with more threads on the stock tag. The suite’s per-case slowdown remains unresolved. Memcheck lacked its header, and no product patch reached the red/green, full sanitizer, mounted TCP/RDMA regression or before/after comparison stages.

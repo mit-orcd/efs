@@ -353,3 +353,5 @@ K549	b	G	test_k549_pair_merge,test_k549_attach_halt	-	-	tcp	3	30
 K401	b	G	test_k401_prefetch,test_k401_stale_image	-	-	tcp	3	30
 K265	b	G	test_rdcache_steal,test_get_pool_budget	-	-	tcp	3	30
 K628	b	G	test_meta_apply	-	-	tcp	3	30
+K424	c	-	-	-	-	tcp	0	0
+K668	b	G	test_k668_view_kept,test_k668_read_recall,test_k668_stale_read	-	-	tcp	3	30
