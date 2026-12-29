@@ -32,7 +32,11 @@ state = read[read.index(marker):read.index('/* End of the mapping refresh')]
 body = ('#define calloc job_calloc\n' + read[read.index('static uint64_t g_map_asked'):read.index('static void map_asked_done(')] + fn('static void map_asked_done(') + fn('static void read_ahead_group(') + ahead + fn('static void maybe_prefetch(') + state + fn('static uint32_t refresh_end(') +
         fn('static int read_round_check(') + refs + fn('static int client_read_run(') +
         read[read.index('static int shared_maps('):read.index('#define READ_SNAPSHOT_ROUNDS')] + wrap +
-        fn('int efs_client_read_open('))
+        fn('int efs_client_read_open(') +
+        read[read.index('#define READ_KNOWN_SLOTS'):read.index('} read_known[READ_KNOWN_SLOTS];')] + '} read_known[READ_KNOWN_SLOTS];\n' +
+        'static pthread_mutex_t read_known_mu = PTHREAD_MUTEX_INITIALIZER;\n' + fn('static struct read_known *read_known_slot(') +
+        'static int read_held(efs_ino_t i,uint32_t a,uint32_t b,uint64_t e,const struct read_known*k){(void)i;(void)a;(void)b;(void)e;(void)k;return 0;}\n' +
+        fn('static void read_ahead_map('))
 
 code = r'''
 #include "efs/metrics.h"
@@ -132,10 +136,16 @@ static int take(uint32_t ci){if(cached[ci])return 0;cached[ci]=1;fetched++;retur
 static int no_job; /* no memory for a job */
 static void*job_calloc(size_t n,size_t m){return no_job?NULL:calloc(n,m);}
 static void map_asked_done(efs_ino_t,uint32_t);
+/* The production job runner, so that a job's end is the real one. */
+uint64_t efs_client_rpc_deadline_ms(void){return 0;}
+void efs_client_rpc_set_deadline_ms(uint64_t d){(void)d;}
+static uint64_t get_budget_deadline(void){return 1;}
+static void chunk_get_worker(struct chunk_get_job*j){(void)j;abort();}
+''' + fn('static void *get_job_run(') + r'''
 static int get_pool_try_submit(struct chunk_get_job*j){
  if(j->map_end){uint32_t g=j->ci/EFS_CHUNK_GROUP_SIZE;map_jobs++;
   if(late){if(g<4096&&++waiting[g]>most_waiting)most_waiting=waiting[g];}
-  else{for(uint32_t c=j->ci;c<j->map_end&&c<(1u<<20);c++)known[c]=1;map_asked_done(j->ino,j->ci);}}else take(j->ci);
+  else{for(uint32_t c=j->ci;c<j->map_end&&c<(1u<<20);c++)known[c]=1;get_job_run(j);}}else take(j->ci);
  free(j->chunk);free(j);return 0;}
 static void get_pool_run(struct chunk_get_job*j,uint32_t n){for(uint32_t i=0;i<n;i++){
  if(j[i].attr){j[i].rc=efs_client_rpc_getattr(0,j[i].ino,j[i].attr);continue;}
@@ -303,9 +313,64 @@ static void stride_unanswered(void){
  char want[80];snprintf(want,sizeof(want),"%lu jobs, at most %u unanswered for one group",map_jobs,most_waiting);
  verdict("stride of 40, a leader that does not answer",256,most_waiting<=1,want);
 }
+/* Eight readers of one file, each asking the group after its own: one job for a group until that job ends. */
+static void ahead_asks(uint32_t apart){
+ struct read_known k={.ino=100,.size=(uint64_t)(8*apart+2)*EFS_CHUNK_GROUP_SIZE*CS};
+ memset(read_known,0,sizeof(read_known));memset(g_map_asked,0,sizeof(g_map_asked));read_known_slot(100)->ino=100;
+ late=1;map_jobs=0;
+ for(unsigned r=0;r<2;r++)for(uint32_t i=0;i<8;i++)read_ahead_map(100,i*apart*EFS_CHUNK_GROUP_SIZE,&k,CS);
+ late=0;
+ char name[48],want[64];snprintf(name,sizeof(name),"8 readers %u groups apart, jobs unanswered",apart);
+ snprintf(want,sizeof(want),"%lu jobs for 8 groups",map_jobs);
+ verdict(name,16,map_jobs==8,want);
+}
+/* Eight readers in one group ask once in all. `ahead` cannot do it: it is cleared before each, as another group or a
+ * changed view does. */
+static void ahead_one_group(void){
+ struct read_known k={.ino=100,.size=(uint64_t)16*EFS_CHUNK_GROUP_SIZE*CS};
+ memset(read_known,0,sizeof(read_known));memset(g_map_asked,0,sizeof(g_map_asked));read_known_slot(100)->ino=100;
+ late=1;map_jobs=0;
+ for(uint32_t i=0;i<8;i++){read_known_slot(100)->ahead=0;read_ahead_map(100,i*8,&k,CS);}
+ late=0;
+ char want[64];snprintf(want,sizeof(want),"%lu jobs for 1 group",map_jobs);
+ verdict("8 readers in one group, job unanswered",8,map_jobs==1,want);
+}
+/* The group's slot is held by an older job: no ask, and `ahead` must not say there was one. */
+static void ahead_busy(void){
+ struct read_known k={.ino=100,.size=(uint64_t)16*EFS_CHUNK_GROUP_SIZE*CS};
+ memset(read_known,0,sizeof(read_known));memset(g_map_asked,0,sizeof(g_map_asked));read_known_slot(100)->ino=100;
+ uint64_t key,*s=map_asked_slot(100,EFS_CHUNK_GROUP_SIZE,&key);*s=key;
+ late=1;map_jobs=0;
+ read_ahead_map(100,0,&k,CS);unsigned long busy=map_jobs;
+ map_asked_done(100,EFS_CHUNK_GROUP_SIZE);read_ahead_map(100,0,&k,CS);
+ late=0;
+ char want[64];snprintf(want,sizeof(want),"%lu jobs while busy, %lu after it ended",busy,map_jobs-busy);
+ verdict("a group busy with an older job",2,busy==0&&map_jobs==1,want);
+}
+/* A job made by read_ahead_map() runs to its end and leaves its slot free. */
+static void ahead_done(void){
+ struct read_known k={.ino=100,.size=(uint64_t)16*EFS_CHUNK_GROUP_SIZE*CS};
+ memset(read_known,0,sizeof(read_known));memset(g_map_asked,0,sizeof(g_map_asked));read_known_slot(100)->ino=100;
+ map_jobs=0;read_ahead_map(100,0,&k,CS);
+ uint64_t key,*s=map_asked_slot(100,EFS_CHUNK_GROUP_SIZE,&key);
+ char want[64];snprintf(want,sizeof(want),"%lu job, slot %s",map_jobs,*s?"still held":"free");
+ verdict("a finished mapping job frees its group",1,map_jobs==1&&!*s,want);
+}
+/* A job that could not be made leaves the group free: the next ask of it gets one. */
+static void ahead_dropped(void){
+ struct read_known k={.ino=100,.size=(uint64_t)16*EFS_CHUNK_GROUP_SIZE*CS};
+ memset(read_known,0,sizeof(read_known));memset(g_map_asked,0,sizeof(g_map_asked));read_known_slot(100)->ino=100;
+ late=1;map_jobs=0;
+ no_job=1;read_ahead_map(100,0,&k,CS);no_job=0;
+ read_ahead_map(100,EFS_CHUNK_GROUP_SIZE,&k,CS);read_ahead_map(100,0,&k,CS);
+ late=0;
+ char want[64];snprintf(want,sizeof(want),"%lu jobs, the second group and the first again",map_jobs);
+ verdict("a dropped mapping job frees its group",3,map_jobs==2,want);
+}
 /* No memory for the mapping job: the group is asked for again once there is. */
 static void stride_no_job(void){
  fresh(1u<<20);unmapped=1;memset(known,0,sizeof(known));map_jobs=0;no_job=1;
+ memset(g_map_asked,0,sizeof(g_map_asked)); /* the case above left its jobs unanswered */
  for(unsigned i=0;i<8;i++)do_read(0,(uint64_t)i*40*CS,CS);
  no_job=0;unsigned long before=demand;
  for(unsigned i=8;i<10;i++)do_read(0,(uint64_t)i*40*CS,CS);
@@ -425,7 +490,9 @@ int main(void){
   for(int i=0;i<4;i++)strided(k[i],t[i]);
   {static const unsigned long t20[2]={4352,256};strided(20,t20);}}
  two_strided();strided_unmapped();after_random();nine_uneven();
- stride_slow_leader();stride_unanswered();stride_no_job();stride_past_end();stride_then_other_file();
+ stride_slow_leader();stride_unanswered();stride_no_job();ahead_asks(1);ahead_asks(64);ahead_asks(128);ahead_asks(256);ahead_asks(1024);ahead_asks(2048);ahead_asks(4096);
+ ahead_one_group();ahead_busy();ahead_done();ahead_dropped();
+ stride_past_end();stride_then_other_file();
  limit_row("256 KiB every 24 chunks",2*CS,24*CS,0,0,128,128);
  byte_stride("128 KiB every 12 chunks and a half",CS,12*CS+CS/2,256,8,448);
  byte_stride("64 KiB every 96 KiB, under one chunk",CS/2,3*CS/4,256,8,256);

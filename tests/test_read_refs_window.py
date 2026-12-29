@@ -41,6 +41,7 @@ int efs_client_rpc_getattr_recv(efs_ino_t n,efs_node_id_t id,struct efs_conn *c,
 uint64_t efs_client_map_open_stamp(efs_ino_t n){(void)n;return 0;}
 uint64_t efs_client_map_clock(void){return 0;}
 void efs_client_map_held(efs_ino_t n,uint32_t a,uint32_t b,uint64_t u){(void)n;(void)a;(void)b;(void)u;}
+'''+s[s.index('static uint64_t g_map_asked'):s.index('static void map_asked_done(')]+r'''
 static __attribute__((unused)) void read_ahead_group(efs_ino_t n,uint32_t a,uint32_t b){(void)n;(void)a;(void)b;assert(0);}
 __thread efs_ino_t efs_client_strict_ino;
 int put_win_open_in(efs_ino_t n,uint32_t ci0,uint32_t ci_last){(void)n;assert(ci0<=ci_last);return window_rc;}
@@ -301,6 +302,7 @@ uint64_t efs_client_map_clock(void) { return 1; }
 void efs_client_map_held(efs_ino_t n, uint32_t lo, uint32_t hi, uint64_t us) { (void)n; (void)us; assert(lo < hi); helds++; }
 int efs_client_pull_chunks_range(efs_ino_t n, uint32_t lo, uint32_t hi);
 /* (d): the real one queues; here it runs at once unless the case holds it back. */
+''' + s[s.index('static uint64_t g_map_asked'):s.index('/* A pool batch owns its jobs', s.index('static uint64_t g_map_asked'))] + r'''
 static void read_ahead_group(efs_ino_t n, uint32_t lo, uint32_t hi)
 {
     aheads++;
@@ -309,6 +311,7 @@ static void read_ahead_group(efs_ino_t n, uint32_t lo, uint32_t hi)
         assert(efs_client_pull_chunks_range(n, lo, hi) == EFS_OK);
         now = t; /* it is not the reader's wait */
     }
+    map_asked_done(n, lo); /* as the job or the drop does */
 }
 int efs_client_epoch_seen(efs_ino_t n, uint64_t *e) { (void)n; *e = seen; return EFS_OK; }
 int efs_client_ino_has_unpublished_data(efs_ino_t n) { (void)n; return unpublished; }
