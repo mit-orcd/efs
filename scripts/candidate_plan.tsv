@@ -340,3 +340,4 @@ K560	b	G	test_stale_pull_order	-	-	tcp	3	30
 K561	b	G	test_stale_pull_order	-	-	tcp	3	30
 K562	b	G	test_snap_cut_unsynced	-	-	tcp	3	30
 K566	b	G	test_k566_perror_export	-	-	tcp	3	30
+K628	b	G	test_meta_apply	-	-	tcp	3	30
