@@ -18,10 +18,15 @@ def send(i, **c):
     return ident
 
 
+def answered(i, ident):
+    # A listing, not a stat: a shared file system caches that a name was missing, for up to a minute.
+    return f'{ident}.rc' in os.listdir(AGENTS[i - 1])
+
+
 def answer(i, ident, timeout):
     rc = AGENTS[i - 1] / f'{ident}.rc'
     end = time.monotonic() + timeout
-    while not rc.exists():
+    while not answered(i, ident):
         if time.monotonic() > end:
             raise subprocess.TimeoutExpired(f'member {i} command {ident}', timeout)
         time.sleep(0.2)
@@ -52,7 +57,7 @@ class Proc:
 
     def poll(self):
         rc = AGENTS[self.i - 1] / f'{self.ident}.rc'
-        if self.returncode is None and rc.exists():
+        if self.returncode is None and answered(self.i, self.ident):
             self.returncode = json.loads(rc.read_text())
         return self.returncode
 

@@ -48,7 +48,7 @@ mkdir \$EFS_MOUNT_ROOT || exit 1
 ip() { getent ahostsv4 "\$1" >/dev/null; }
 port=23100
 for tr in tcp rdma; do
-  for mode in killed clean; do
+  for mode in ${MODES:-killed clean}; do
     C=\$B/c/\$tr-\${mode:0:1}; mkdir -p \$C
     if [ \$tr = rdma ]; then ips=\$RDMA_IPS dev=mlx5_2; else ips=\$TCP_IPS dev=; fi
     env -u EFS_STORE_ROOT TMPDIR=\$C EFS_EVIDENCE_PORTS=\$port-\$((port+99)) EFS_TRANSPORT=\$tr \${dev:+EFS_RDMA_DEV=\$dev} \\
