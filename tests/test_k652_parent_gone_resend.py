@@ -156,7 +156,12 @@ int main(void){
 }
 '''
 
-src = head + unlink + link + rename + main
+helper = ''
+if 'static int host_k652_receipt_gone(' in s:  # the repair: cut it in too
+    a = s.index('static int host_k652_receipt_gone(')
+    helper = s[a:s.index('\n}\n', a) + 3]
+
+src = head + helper + unlink + link + rename + main
 with tempfile.TemporaryDirectory() as d:
     c = os.path.join(d, 't.c')
     open(c, 'w').write(src)

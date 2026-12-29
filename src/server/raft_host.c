@@ -22615,6 +22615,54 @@ static void host_rmdir_reply(efs_ino_t parent, const char *name, const struct ef
  * effect (the name it linked is there, the name it removed or renamed away is gone). Asked again after the check
  * disagrees, the receipt answers with the first copy's verdict. Returns 1 when out is answered, 0 when there is no
  * receipt (the check's verdict stands), a negative error when the probe failed. */
+/* K652: unlink(), link() or rename() was applied, and the resend finds the parent directory (for link(), also the
+ * source inode) gone, so the layout that names the receipt's shard is unknown. The receipt is on the dentry shard of
+ * the name: the parent's inode shard, or the name's lane shard. Probe both, read only, each after a ReadIndex of its
+ * group; the session is admitted on the shard that holds the receipt before it is answered. 1 = answered in out,
+ * 0 = no receipt (the caller's ENOENT stands), <0 = error. The caller forwards first when it does not host both
+ * candidate groups. */
+static int host_k652_receipt_gone(struct efs_raft_host *h, efs_ino_t parent, const char *name, int remove,
+                                 const struct efs_opid_req *q, int *hint, struct efs_msg_inode_reply *out)
+{
+    uint32_t cand[2];
+    int i, hit = 0;
+    struct efs_opid_reply rep;
+
+    if (!q)
+        return 0;
+    cand[0] = efs_kv_inode_shard(parent);
+    cand[1] = efs_kv_lane_shard(parent, efs_kv_dir_lane(name));
+    for (i = 0; i < 2 && !hit; i++) {
+        int hh = -1, rc;
+
+        if (i == 1 && cand[1] == cand[0])
+            break;
+        rc = host_read_index(h, efs_raft_shard_group(cand[i]), &hh);
+        if (rc != EFS_OK) {
+            *hint = hh;
+            return rc;
+        }
+        hit = host_opid_replay(h, cand[i], q, &rep);
+        if (hit < 0 && hit != EFS_ERR_UNREGISTERED)
+            return hit;
+        if (hit < 0)
+            hit = 0;
+        if (hit) {
+            int admitted = host_namespace_session_admit_after_group(h, cand[i], q, 0,
+                                                                   efs_raft_shard_group(cand[i]), hint);
+            if (admitted != EFS_OK)
+                return admitted;
+        }
+    }
+    if (!hit)
+        return 0;
+    if (remove)
+        host_remove_reply(h, parent, name, &rep, *hint, out);
+    else
+        host_opid_reply_ino(h, parent, name, &rep, 0, out);
+    return 1;
+}
+
 static int host_receipt_after_name_check(struct efs_raft_host *h, uint32_t shard, efs_ino_t parent, const char *name,
                                          const struct efs_opid_req *q, int remove, int hint,
                                          struct efs_msg_inode_reply *out)
@@ -28246,6 +28294,24 @@ static void host_unlink_impl(efs_ino_t parent, const char *name, int is_dir,
                 hint = hh;
         }
     }
+    if (rc == EFS_ERR_NOT_FOUND) { /* K652: the parent directory is gone; an applied unlink sent again still has its receipt */
+        uint8_t c0 = efs_raft_shard_group(efs_kv_inode_shard(parent));
+        uint8_t c1 = efs_raft_shard_group(efs_kv_lane_shard(parent, efs_kv_dir_lane(name)));
+
+        if (!host_hosts(h, c0) || !host_hosts(h, c1)) {
+            uint8_t need[2];
+            host_need_both(need);
+            host_fwd_unlink(h, parent, name, 0, q, v, out, need, 2);
+            return;
+        }
+        {
+            int hit = host_k652_receipt_gone(h, parent, name, 1, q, &hint, out);
+            if (hit > 0)
+                return;
+            if (hit < 0)
+                rc = hit;
+        }
+    }
     if (rc == EFS_OK) {
         /* I16: the retry of a committed unlink finds no dentry — answer
          * the recorded OK (ino, nlink after) instead of ENOENT. */
@@ -29926,6 +29992,24 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
         if (efs_raft_shard_group(dsh) != efs_raft_shard_group(psh))
             rc = host_read_index(h, efs_raft_shard_group(dsh), &hint);
     }
+    if (rc == EFS_ERR_NOT_FOUND) { /* K652: the new parent or the source inode is gone; an applied link sent again still has its receipt */
+        uint8_t c0 = efs_raft_shard_group(efs_kv_inode_shard(new_parent));
+        uint8_t c1 = efs_raft_shard_group(efs_kv_lane_shard(new_parent, efs_kv_dir_lane(new_name)));
+
+        if (!host_hosts(h, c0) || !host_hosts(h, c1)) {
+            uint8_t need[2];
+            host_need_both(need);
+            host_fwd_link(h, src_ino, new_parent, new_name, q, out, need, 2);
+            return;
+        }
+        {
+            int hit = host_k652_receipt_gone(h, new_parent, new_name, 0, q, &hint, out);
+            if (hit > 0)
+                return;
+            if (hit < 0)
+                rc = hit;
+        }
+    }
     if (rc == EFS_OK) {
         /* I16: the retry of a committed LINK sees its own new name and
          * would get EEXIST. */
@@ -30438,6 +30522,25 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
         rc = host_read_index(h, efs_raft_shard_group(dsh), &hint);
     if (rc == EFS_OK)
         covered |= (uint8_t)(1u << efs_raft_shard_group(dsh));
+    if (rc == EFS_ERR_NOT_FOUND) { /* K652: a parent directory is gone; an applied rename sent again still has its receipt, on the new name's shard */
+        uint8_t c0 = efs_raft_shard_group(efs_kv_inode_shard(new_parent));
+        uint8_t c1 = efs_raft_shard_group(efs_kv_lane_shard(new_parent, efs_kv_dir_lane(new_name)));
+
+        if (!host_hosts(h, c0) || !host_hosts(h, c1)) {
+            uint8_t need[2];
+            need[0] = EFS_RAFT_GROUP_SHARD;
+            need[1] = EFS_RAFT_GROUP_SHARD2;
+            host_fwd_rename(h, old_parent, old_name, new_parent, new_name, q, v, out, need, 2);
+            return;
+        }
+        {
+            int hit = host_k652_receipt_gone(h, new_parent, new_name, 0, q, &hint, out);
+            if (hit > 0)
+                return;
+            if (hit < 0)
+                rc = hit;
+        }
+    }
     if (rc == EFS_OK) {
         /* I16: the retry of a committed rename finds old_name gone
          * (ENOENT) or new_name present. The window is on the dest dentry
