@@ -246,6 +246,24 @@ them; B's REPORT, then A's set. 1.0.1 is the same file over `156e831bb7bd` with 
 | cut, A admitted before B published | 0 | A STALE (`late_image`), B's bytes |
 | no cut, the same | 0 | A STALE, B's bytes |
 
+Output, this tree (`4931c625d1`, product source `4931c625d1`), `K121_ORDER=1 python3 tests/test_k121_repack.py`:
+
+```
+ARM cut, A admitted after B published: B rc=0; A chunk0 rc=0 chunk1 rc=0; chunk0 holds A; chunk1 holds A
+ARM no cut, A admitted after B published: B rc=0; A chunk0 rc=0 chunk1 rc=0; chunk0 holds A; chunk1 holds A
+ARM cut, A admitted before B published: B rc=0; A chunk0 rc=-14 chunk1 rc=-1; chunk0 holds B; chunk1 holds not A
+ARM no cut, A admitted before B published: B rc=0; A chunk0 rc=-14 chunk1 rc=-1; chunk0 holds B; chunk1 holds not A
+```
+
+1.0.1 (`156e831bb7bd`), the same test file, `K121_ORDER=1 K121_NO_STAMP=1`:
+
+```
+ARM cut, A admitted after B published: B rc=0; A chunk0 rc=0 chunk1 rc=-14; chunk0 holds A; chunk1 holds not A
+ARM no cut, A admitted after B published: B rc=0; A chunk0 rc=0 chunk1 rc=0; chunk0 holds A; chunk1 holds A
+ARM cut, A admitted before B published: B rc=0; A chunk0 rc=-14 chunk1 rc=-1; chunk0 holds B; chunk1 holds not A
+ARM no cut, A admitted before B published: B rc=0; A chunk0 rc=-14 chunk1 rc=-1; chunk0 holds B; chunk1 holds not A
+```
+
 One difference, in the first arm, chunk 1: 1.0.1 refuses A's record, so its set is lost and replayed; here it is accepted at
 the row's epoch. Not run: the set as a two-group transaction; A's replay on 1.0.1.
 
