@@ -1944,6 +1944,10 @@ static int on_ae_req(struct efs_raft *r, const struct efs_raft_msg *in)
             rc = r->store->truncate_from(r->store_ctx, in->prev_index);
             if (rc == EFS_OK) rc = reload_cfg_from_log(r);
             if (rc != EFS_OK) { fence_storage(r); return rc; }
+            /* K601: entries at and above the cut are gone; a synced mark left above it would count this member's
+             * own vote for entries it appends later and has not synced. */
+            if (r->durable_idx >= in->prev_index)
+                r->durable_idx = in->prev_index - 1;
         }
         m.success = 0;
         last_log(r, &last_i, &last_t);
@@ -2041,6 +2045,8 @@ static int on_ae_req(struct efs_raft *r, const struct efs_raft_msg *in)
                 }
                 rc = receive_store(r,RECEIVE_TRUNCATE,idx,0,0,NULL,0);
                 if (rc == EFS_OK) rc = reload_cfg_from_log(r);
+                if (rc == EFS_OK && r->durable_idx >= idx) /* K601: as at the previous-term mismatch above */
+                    r->durable_idx = idx - 1;
                 if (rc != EFS_OK) {
                     if (batch) (void)receive_store(r,RECEIVE_END,0,0,0,NULL,0);
                     fence_storage(r);
