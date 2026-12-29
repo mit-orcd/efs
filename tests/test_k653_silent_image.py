@@ -4,8 +4,8 @@
 Compiles host_silent_log() (src/server/raft_host.c) from the source with stubs, as tests/test_k475_silent.py does:
 no daemons. Two cases:
  1. a member logged silent, then the leader begins to send it an image and it answers nothing: no "answers again";
- 2. a member that answered every piece of its image, just installed (image replies do not renew ack_age, so the
-    answer age is old right after the install): no "is silent".
+ 2. a member that answered every piece of its image, just installed: tests/test_raft.c
+    test_k653_image_reply_is_answer (ack_age after the install).
 Usage: python3 tests/test_k653_silent_image.py"""
 import subprocess
 import sys
@@ -73,18 +73,6 @@ int main(void)
     age[1] = OLD; /* the image stands still */
     host_silent_log(&host, 0);
     assert(host.silent_logged[0] & 2);
-    /* Case 2: node 3 takes an image and answers every piece; right after the install image is 0 and ack_age old. */
-    struct efs_raft_host h2 = { .raft_id = 0, .g = { { &raft, 0 }, { &raft, 2 } } };
-    for (int p = 0; p < 8; p++) { ack[p] = YOUNG; age[p] = UINT64_MAX; img[p] = 0; }
-    img[2] = 2; age[2] = 1; ack[2] = OLD; /* pieces answered, but image replies do not renew ack_age */
-    host_silent_log(&h2, 0);
-    assert(!(h2.silent_logged[0] & 4));
-    img[2] = 0; age[2] = UINT64_MAX; /* installed */
-    host_silent_log(&h2, 0);
-    if (h2.silent_logged[0] & 4) {
-        fprintf(stderr, "K653 case 2: node 3 logged \"is silent\" right after its image was installed\n");
-        return 1;
-    }
     puts("K653 silent-voter log around an image: PASS");
     return 0;
 }
