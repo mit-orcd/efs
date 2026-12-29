@@ -119,7 +119,8 @@ def main():
     print('kept', work, flush=True)
     c = Cycle(work, args.base, binary=args.binary)
     if args.case == 'image':
-        c.env.update(EFS_FAULT_SNAP_BYTES='32768', EFS_RAFT_DBG='1')
+        # The cut keeps a whole byte window. Drive multiple windows of short CREATEs.
+        c.env.update(EFS_FAULT_SNAP_BYTES='4096', EFS_RAFT_DBG='1')
     count = 1200 if args.case == 'image' else 360
     ledger = work / 'confirmed.log'
     try:
