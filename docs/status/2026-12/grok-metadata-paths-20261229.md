@@ -15,10 +15,10 @@ Paths: `append.c`, `attr.c`, `create.c`, `lookup.c`, `publish.c`, `pub_stage.c`,
 |---|---|---|---|
 | 1 | each applied command has its own store batch under the store's writer lock and its own item array | partly | [K616](../k/K616.md), new lines |
 | 2 | LOOKUP does not use the stat cache; a cache miss reads each active lane twice | holds | new row [K634](../k/K634.md) |
-| 3 | server readdir reads every scanned name again and clears 128 KiB per scan | holds | new row [K635](../k/K635.md) |
+| 3 | server readdir reads every scanned name again and clears 128 KiB per scan | holds | [K612](../k/K612.md) |
 | 4 | append capture reads each lane twice; the busy gate builds a whole plan | partly | [K627](../k/K627.md), new lines |
 | 5 | publishing a write reads the same ticket many times and hashes the record three times | holds, counts higher | new row [K636](../k/K636.md) |
-| 6 | readdir and append ask the leader again where LOOKUP and GETATTR skip it | partly | rows [K635](../k/K635.md) and K627, one line each |
+| 6 | readdir and append ask the leader again where LOOKUP and GETATTR skip it | partly | rows [K612](../k/K612.md) and K627, one line each |
 | 7 | removing a cached entry in the client rescans all children and all ancestors | holds | new row [K637](../k/K637.md) |
 | 8 | append release scans staged publications on all 64 lanes | holds; the proposed repair is not safe as it stands | K627, one line |
 | 9 | LOOKUP reads the parent several times; create reads parent and receipt twice | holds | new row [K638](../k/K638.md) |
@@ -38,7 +38,7 @@ regular files only. On a miss, per active lane: 2 gets and one prefix scan, then
 twice. The second pass is a deliberate sequence check, so a repair replaces it by a check against the inode revision, it
 does not just drop it. A cache hit still costs 3 row gets first (`host_read_inode_lanes_mask`).
 
-**3, readdir on the server ([K635](../k/K635.md)).** `dir_scan_one_tx` reads each name the scan already decoded again with
+**3, readdir on the server ([K612](../k/K612.md)).** `dir_scan_one_tx` reads each name the scan already decoded again with
 `dent_get_tx` (`readdir.c` 250, 253): 2 gets per name, 4 only in a splitting directory for a name outside lane 0 that is
 not found under its hashed shard. The scan callback decodes each value and discards it. `calloc(2, sizeof(struct
 dir_names))` (210) is 2 x 256 x 256 bytes, about 128 KiB, once per source scanned, whatever the directory's size. Beside
@@ -77,19 +77,20 @@ parent at `create.c` 153 and again through the lookup at 200, and the receipt at
 `meta_write_batch_as` reads one intent per item and `apply_report_publish_cmd` (`raft_host.c` 3926) checks the session
 per record; the reads are identical only where items share an inode, lane or shard.
 
-## The five rows
+## The rows
 
-All five: State OPEN, Kind performance by reading, not measured, Blocks alpha no. Track: [K634](../k/K634.md), [K635](../k/K635.md), [K636](../k/K636.md) and [K638](../k/K638.md) metadata track, beside
+The readdir point is not a row of its own: it is [K612](../k/K612.md) ([K635](../k/K635.md) was opened for it and is closed).
+
+All: State OPEN, Kind performance by reading, not measured, Blocks alpha no. Track: [K634](../k/K634.md), [K636](../k/K636.md) and [K638](../k/K638.md) metadata track, beside
 K615 to K623 ([D240](../decisions.md) names those only); [K637](../k/K637.md) client. The release of each is not decided, Mike's. Each owes a measurement before
 a repair: counts of store reads per operation from a build with the existing counters, on a physical host.
 
 | Row | Title | Invariant |
 |---|---|---|
 | [K634](../k/K634.md) | LOOKUP does not use the stat cache, and a getattr that misses it reads every active lane twice | one consistent read of a file's rows per `stat()` or lookup |
-| [K635](../k/K635.md) | readdir on a member reads every name twice from the store and clears 128 KiB per scan | a name the scan returned is not read again unless an intent is pending; memory by need |
 | [K636](../k/K636.md) | publishing a write reads the same ticket 7 to 11 times and hashes the record 3 to 4 times | one read of the ticket and one hash per publication |
 | [K637](../k/K637.md) | `unlink()` and rename into another directory make the client rescan every entry of the directory and of each ancestor | the cost of removing one entry does not grow with the directory |
 | [K638](../k/K638.md) | LOOKUP, create and batch apply read the same parent, receipt, intent and session rows several times in one request | a row read once in a request is reused |
 
-[K637](../k/K637.md) also carries the order seen at 3466 and 3495 as an open question with a test owed. [K635](../k/K635.md) and [K637](../k/K637.md) are candidates for
+[K637](../k/K637.md) also carries the order seen at 3466 and 3495 as an open question with a test owed. [K612](../k/K612.md) and [K637](../k/K637.md) are candidates for
 [K633](../k/K633.md) (create rate falling as a directory grows) only after a measurement; nothing here shows it.

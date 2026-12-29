@@ -758,7 +758,7 @@ Historical October 22 legend (retained):
 | K632 | a write() waits seconds while the client's write memory is full, with many readers and writers on one mount | client, write() latency; measured over TCP on a shared host; in 1.0.1 too | OPEN | unstated | [K632](k/K632.md) |
 | K633 | creating files in one directory gets slower as the directory grows | performance, create rate; measured once on shared hosts | OPEN | unstated | [K633](k/K633.md) |
 | K634 | LOOKUP does not use the stat cache, and a getattr that misses it reads every active lane twice | performance by reading, not measured | OPEN | no | [K634](k/K634.md) |
-| K635 | readdir on a member reads every name twice from the store and clears 128 KiB per scan | performance by reading, not measured | OPEN | no | [K635](k/K635.md) |
+| K635 | readdir on a member reads every name twice from the store and clears 128 KiB per scan | performance by reading, not measured | CLOSED | no | [K635](k/K635.md) |
 | K636 | publishing a write reads the same ticket 7 to 11 times and hashes the record 3 to 4 times | performance by reading, not measured | OPEN | no | [K636](k/K636.md) |
 | K637 | `unlink()` and rename into another directory make the client rescan every entry of the directory and of each ancestor | performance by reading, not measured | OPEN | no | [K637](k/K637.md) |
 | K638 | LOOKUP, create and batch apply read the same parent, receipt, intent and session rows several times in one request | performance by reading, not measured | OPEN | no | [K638](k/K638.md) |
@@ -769,7 +769,7 @@ Historical October 22 legend (retained):
 | K643 | the first open() of a file makes four requests after the lookup, and a create asks for its parent again | performance by reading, not measured | OPEN | no | [K643](k/K643.md) |
 | K644 | fsync() starts one thread per member on every call and shares no COMMIT between calls; a mapping pull over several groups starts up to 15 threads per call | performance by reading, not measured | OPEN | no | [K644](k/K644.md) |
 
-Current counts: 73 FIXED / 253 VERIFIED / 18 VERIFY / 20 CLOSED / 9 DECIDED / 271 OPEN (644 rows).
+Current counts: 73 FIXED / 253 VERIFIED / 18 VERIFY / 21 CLOSED / 9 DECIDED / 270 OPEN (644 rows).
 <!-- K-REGISTER:END -->
 
 
