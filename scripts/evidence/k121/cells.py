@@ -327,7 +327,7 @@ def both_groups_led(c, g0, g2):
     k.place_leaders(c, g2, groups=(2,), timeout=30)
 
 
-def k628_after(c, a, b, gfile):
+def k628_after(c, a, b, hold, gfile):
     """The second arm: fstat() begun after truncate() has returned, on the follower, while it still has not applied the
     inode group: its ReadIndex of that group comes first, so it waits and answers the new size on either build."""
     for n, group in enumerate((0, 2)):
@@ -341,16 +341,21 @@ def k628_after(c, a, b, gfile):
         both_groups_led(c, 2, 1)
         Path(gfile).write_text(str(group))
         os.truncate(b.path / name, cut)
+        os.mkfifo(hold)  # the pause says whether member 3 served the call
+        held = len(re.findall('STAT_LANES_HOLD_FILE held', c.last_run(3)))
         res = {}
         th = threading.Thread(target=lambda: res.update(size=os.fstat(fd).st_size), daemon=True)
         th.start()
         time.sleep(1.0)
         waited = th.is_alive()
         os.unlink(gfile)
+        th.join(2)
+        served = len(re.findall('STAT_LANES_HOLD_FILE held', c.last_run(3))) - held
+        release(hold)
         th.join(60)
         os.close(fd)
         print(f'fstat() begun after truncate() returned, apply of group {group} held: waited {waited}, '
-              f'answered {res.get("size")}; after {cut}')
+              f'answered {res.get("size")}; after {cut}; paused on member 3: {served}')
         if res.get('size') != cut:
             return False
     return True
@@ -361,7 +366,7 @@ def k628(c, a, b, hold, gfile):
     and a truncate() on another mount stamps the lane. Then the program writes at the size fstat() returned. A mount
     sends GETATTR to the member that answered the last one, so both groups are on member 3 for the first fstat() and
     are moved off it before the held one."""
-    if not k628_after(c, a, b, gfile):
+    if not k628_after(c, a, b, hold, gfile):
         print('RESULT FAIL: an fstat() begun after truncate() returned did not answer the new size')
         return 1
     for n, (ci, group) in enumerate((ci, g) for ci in (65, 66, 67, 68) for g in (0, 2)):

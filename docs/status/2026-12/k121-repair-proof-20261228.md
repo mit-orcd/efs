@@ -171,7 +171,8 @@ mixed set not relabelled:    RED  a mixed set's own-group record is relabelled
 ```
 
 **Static check** (`test_truncate_read_reuse.py`): a planted caller of `efs_meta_apply_epoch_fence` in `raft_host.c` turns
-it red with "a lane fence has a new caller: a lane's epoch rises only after the inode entry committed".
+it red with "a lane fence has a new caller: a lane's epoch rises only after the inode entry committed", and so does a
+planted `EFS_TXN_CONTENT_FENCE` constant (a PREPARE builder). It reads `src/**/*.[ch]` with comments stripped.
 
 **Mounted K628** (`cells.py k628`): group 0's apply held on a follower while `fstat()` is paused between the row's read and
 the lanes'; `truncate()` from another mount; then `pwrite()` at the size returned and a read on a fresh mount.
@@ -182,16 +183,34 @@ the lanes'; `truncate()` from another mount; then `pwrite()` at the size returne
 | detection switched off (`if (above && 0)`) | **100** | **10** |
 
 `fstat()` goes to the member that answered the last one, so the cell moves both leaders off it between the two calls.
-The second arm of the reading (an `fstat()` begun after `truncate()` returned) is `cells.py sizes` only in part: it looks
-in a loop and was not placed: 63677 looks, 340 shrinks, no size that was neither.
+Second arm, an `fstat()` begun after `truncate()` returned, the follower's apply of one group held: on both builds it
+answered the new size. With group 2 held it paused on the follower, so the follower served it, and waited for its
+ReadIndex; with group 0 held it was not served there, which shows nothing about the follower. `cells.py sizes`, a loop of
+63677 looks beside 340 shrinks, saw no size that was neither (repair only).
 
 **Other mounted cells.**
 
 | cell | result |
 |---|---|
-| storm (head) | `unlink()`, `rename()`, `chmod()`, `utimens` beside a `truncate()` loop: no errno, longest 0.13 / 0.13 / 1.72 / 1.11 s; 2727 shrinks; 0 truncate looks and 20 unlink/rename looks refused inside (base: 9); no detection, no repack. `chmod` and `utimens` were not run on the base |
+| storm, head | `unlink()`, `rename()`, `chmod()`, `utimens` beside a `truncate()` loop: no errno; longest 0.13 / 0.13 / 1.72 / 1.11 s; 2727 shrinks; 0 truncate looks and 20 unlink/rename looks refused inside; no detection, no repack |
+| storm, base, same host | no errno; longest 0.07 / 0.39 / 1.13 / 1.06 s; 2755 shrinks; 0 and 10 (one run each: the longest call is one sample) |
 | append, base and head | 1144 `append()` with `fsync()` on each, 220 / 240 shrinks, no errno, both mounts read the same bytes, **0 chunks replayed on either**: `truncate()` recalls the writer first, so no record crossed a shrink |
-| late record; coordinator killed | **NOTRUN**, as on the base |
+| late record (base); coordinator killed (follower and leader on the head) | **NOTRUN** as before: the order was not met |
+
+**Replays turn into repacks** (`test_k208_shrink_beside_fsync.py`, run by hand, one base run, two head runs; writer's
+stale rounds / chunks replayed):
+
+| sub-cell (shrinks in the sub-cell, head 2) | base | head |
+|---|---|---|
+| storm first (228) | 1 / 8 | 0 / 0 |
+| storm mixed (230) | 6 / 48 | 0 / 0 |
+| burst (30) | 2 / 16 | 0 / 0 |
+| `report-repack` lines in the member logs | 0 | 5 in each run |
+
+So relabelled and repacked records do occur on a mount, and the client replays nothing there. The test's own guard asks
+for stale rounds, so on the head it says "the cell tested nothing" for every sub-cell (on base for `single`, `large`,
+`storm over`, `chunk`, and `burst` under its floor); it raised nothing else. It is in no make list. What bytes a relabelled
+record left is checked only by that test's own reads; no cell aims a relabel at another writer's later bytes (units do).
 
 **Sanitizers**, product source of `dbaea22673`: ASan 14 entries PASS (`meta_apply`, `sim`, the report-wait, report-loop,
 K190 and W155 report entries); TSan 9 entries PASS (those that have a TSan form).
@@ -203,14 +222,16 @@ K190 and W155 report entries); TSan 9 entries PASS (those that have a TSan form)
 | `k121_recapture`, `pin_recovery`, `dup_entry`, `decision_rows`, `fwd`, `log_counts`, `late_entry`, `k208_epoch_wait`, `k208_old_epoch_set` | PASS | not run |
 | `k121_late_truncate` slow, fenced, overwrite | **NOTRUN**: "RESULT E", data intact, no refusal line | the same |
 | `k121_late_truncate` session | PASS (late copy refused) | "RESULT E" |
-| `k208_shrink_beside_fsync` | **NOTRUN**: the writer logs too few stale rounds ("the cell tested nothing") | the same, other sub-cells |
+| `k208_shrink_beside_fsync` | **NOTRUN** as a test: see "Replays turn into repacks" | **NOTRUN** |
 
-The `late_truncate` arms have budgets from fcstor005; why they end E on fcstor004 was not looked into. K106, K109 and the
+The `late_truncate` arms have budgets from fcstor005; why they end E on fcstor004 was not looked into. No TSan
+entry reaches `host_stat_lane_above` (the state needs the pause hook); its counters and rate stamp are atomics, by reading.
+K106, K109 and the
 `tests_for` lists were not run: the whole lists run on the joined head.
 
 **Carried by source only** (to the K row by name): the 6 s recovery of parked PREPAREs after a killed coordinator; how long
-a mount keeps a low size; K628's new-epoch `write()` route on a mount (unit only); a relabelled record on a mount (no
-order reaches it).
+a mount keeps a low size; K628's new-epoch `write()` route on a mount (unit only); the by-receipt rule on a mount (the
+`late_truncate` arms that would show it end E here); per-record refusal counts and times.
 
 ## Point 1: what needs the captured epoch of an uncut record
 | place | needs it? | line |
