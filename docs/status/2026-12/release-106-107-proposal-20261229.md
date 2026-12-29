@@ -51,6 +51,31 @@ K517, K478 and K439 are one family (an internal "no answer in time" handed out a
 change. 1.0.4's list must be compared with this one before it is fixed; I took only rows whose Track does not name
 1.0.4.
 
+## Corrected the same day, after the tech lead's reading of rows, branches and source
+
+My first version went by titles for 1.0.7. Three of its seven rows are not what their titles say, and work exists
+for three others. Checked by me where marked.
+
+| Row | What is true | Consequence |
+|---|---|---|
+| K451 | not a defect on devel since Dec 6: the top directory goes through the same access check as any inode (row, Cause line; checked). Its mounted case has passed; the row waits for its closing | **out**: nothing to repair |
+| K439 | out of date: `write()` turns EBUSY into EAGAIN today (`src/client/efs_fuse/write.c`, checked). EAGAIN on a blocking descriptor is not on Linux's list for a regular file either, so the row may live on under a new title | **out** until the row is rewritten |
+| K517, K478 | a repair is already written, with failing-first units and a mounted check (branch `claude/fix-k517-2`, Dec 24, far behind devel; it has units for K478 too) | in, as a port of that work, not new work |
+| K412 | a branch with two routes measured exists (`claude/k412-fix`, Dec 18); the open part is which clock to use, not the code | in, after that choice |
+| K481 | its failing case exists (`full_store` in `tests/test_k106_halt_fsync_live.py` on `claude/k106-quota-16g`); the change is in `write.c` | in, after 1.0.4, which has five rows in that file |
+| K637 | its cause is in `src/meta/metadata.c`, not in the mount's own files (row, Owners line; checked) | in 1.0.6 only if it can be repaired on the client's side alone, or with the metadata track's word |
+
+**1.0.7 is therefore four items: K517 with K478, K526, K412, K481.**
+**1.0.6 is K654, K608, K359, and K637 if it stays in the client.** K639 becomes a release of its own, after a
+design and Mike's decision.
+
+Files: 1.0.6 needs `src/client/efs_fuse/main.c` (the operations table, for K654), `lookup.c`, `release.c`,
+`namespace.c`, `ll_run.c` and `src/client/ops.c`. They are free of 1.0.3 after its tag, and free of 1.0.4 only when
+Grok's branch has ended: 1.0.4 already touches `main.c`, and its open rows name `write.c`, `node_cache.c`,
+`inode_rpc.c`, `ll_run.c` and `ops.c`. So both releases start after 1.0.4, not beside it.
+
+All three branches exist locally (28c9d46d50, 2cc5a335d0, b92d7f241c; checked by name, not read).
+
 ## Considered and left for later
 
 - **More drives never slower** (K391, K505, K355, K356, K281, K405): Mike's own rule, and K391 has a trace since
