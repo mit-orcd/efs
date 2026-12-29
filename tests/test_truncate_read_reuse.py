@@ -75,13 +75,13 @@ static int host_caller_gone(efs_ino_t ino){(void)ino;return ++gone_calls>=gone_a
 static int host_trunc_own_marks(struct efs_raft_host *p,efs_ino_t ino,const struct efs_opid_req *q,const struct efs_meta_pin_plan *plan,int *hint){(void)p;(void)ino;(void)q;(void)plan;(void)hint;if(!own_left)return 0;own_left--;return 1;}
 static int host_trunc_req_prepare(struct host_mtime_ctx *c,const struct efs_txid *t,const struct efs_txn_parts *pp,efs_ino_t ino,const struct efs_opid_req *q){(void)c;(void)t;(void)pp;(void)ino;(void)q;return EFS_OK;}
 static int host_sess_gate(struct efs_raft_host *p,efs_ino_t ino,const uint8_t *u,uint32_t e){(void)p;(void)ino;(void)u;(void)e;return sess_rc;}
-int efs_meta_apply_truncate_precond(struct efs_kv *kv,efs_ino_t ino,const struct efs_opid_req *q,const struct efs_meta_trunc_expect *ex,uint64_t revision,uint64_t epoch,uint64_t size''' + (',int *by_receipt' if told else '') + r'''){''' + ('*by_receipt=by_rcpt;' if told else '') + 'if(by_rcpt)receipt_mode=by_rcpt==1?1:4;' + r'''(void)kv;(void)ino;(void)q;(void)size;preconds++;(void)epoch;assert(ex->revision==5&&revision==7);return precond_rc;}
+int efs_meta_apply_truncate_precond(struct efs_kv *kv,efs_ino_t ino,const struct efs_opid_req *q,const struct efs_meta_trunc_expect *ex,uint64_t revision,uint64_t epoch,uint64_t size''' + (',int *by_receipt' if told else '') + r'''){''' + ('*by_receipt=by_rcpt!=0;' if told else '') + 'if(by_rcpt==3&&preconds){preconds++;return EFS_ERR_STALE;}if(by_rcpt)receipt_mode=by_rcpt==1?1:by_rcpt==2?4:0;' + r'''(void)kv;(void)ino;(void)q;(void)size;preconds++;(void)epoch;assert(ex->revision==5&&revision==7);return precond_rc;}
 /* K510: the handler's receipt read (raft_host.c): no receipt for this identity in this harness */
 int efs_meta_apply_truncate_receipt(struct efs_kv *kv,efs_ino_t ino,const struct efs_opid_req *q,struct efs_opid_reply *rep){(void)kv;(void)q;receipt_calls++;if(receipt_mode==4){memset(rep,0,sizeof(*rep));rep->rc=EFS_ERR_STALE;return 1;}if(receipt_mode!=1)return 0;memset(rep,0,sizeof(*rep));rep->ino=ino;rep->rc=EFS_OK;return 1;}
 static void wr64be(uint8_t *p,uint64_t v){for(int i=7;i>=0;i--){p[i]=v;v>>=8;}}
 static int host_propose(struct efs_raft_host *p,uint8_t g,const uint8_t *cmd,uint32_t n,uint64_t *idx,uint64_t *term,int *hint){(void)p;(void)g;(void)hint;assert(n==94+33&&cmd[0]==EFS_MD_CMD_TRUNCATE);assert(cmd[93]==93);proposals++;*idx=proposals;*term=1;return EFS_OK;}
 static int host_wait_verdict(struct efs_raft_host *p,uint8_t g,uint64_t idx,uint64_t term,int *hint){(void)p;(void)g;(void)idx;(void)term;(void)hint;verdicts++;if(fail_verdict&&verdicts==1)return EFS_ERR_STALE;read_epoch++;return EFS_OK;}
-static void set_inode_rc(struct efs_msg_inode_reply *out,int rc,int hint){(void)hint;out->status=rc==EFS_OK?EFS_INODE_RPC_OK:EFS_INODE_RPC_BUSY;}
+static void set_inode_rc(struct efs_msg_inode_reply *out,int rc,int hint){(void)hint;out->status=rc==EFS_OK?EFS_INODE_RPC_OK:rc==EFS_ERR_STALE?EFS_INODE_RPC_STALE:EFS_INODE_RPC_BUSY;}
 static void stat_to_inode(const struct efs_meta_stat *st,struct efs_inode *out){out->ino=st->ino;out->size=st->size;}
 ''' + s[a:b] + r'''
 static void reset(void){receipt_mode=captures=receipt_calls=0;gone_at=gone_calls=own_left=lock_finishes=finishes=reads[0]=reads[2]=collects=proposals=verdicts=forwarded=sess_rc=precond_rc=preconds=0;fail_group=-1;fail_verdict=post_error=0;read_epoch=1;hosted=1;}
@@ -126,8 +126,10 @@ int main(void){
 
  /* K121: a copy that passes the precondition by receipt (one that appeared after the early read) is answered from it:
   * nothing pinned, nothing proposed, and the caller gets the recorded result (an early read from here on finds it). */
- reset();q.ack=0;ex.epoch=1;by_rcpt=1;k121_npins=1;k121_pins=0;host_truncate_lazy(1,10,0,0,&ex,&q,&out);assert(!k121_pins&&!proposals&&out.status==EFS_INODE_RPC_OK);
- reset();ex.epoch=1;by_rcpt=2;k121_npins=1;k121_pins=0;host_truncate_lazy(1,10,0,0,&ex,&q,&out);assert(!k121_pins&&!proposals&&out.status==EFS_INODE_RPC_STALE);
+ reset();q.ack=0;ex.epoch=1;by_rcpt=1;k121_npins=1;k121_pins=0;host_truncate_lazy(1,10,0,0,&ex,&q,&out);assert(!k121_pins&&!proposals&&out.status==EFS_INODE_RPC_OK&&preconds==1);
+ reset();ex.epoch=1;by_rcpt=2;k121_npins=1;k121_pins=0;host_truncate_lazy(1,10,0,0,&ex,&q,&out);assert(!k121_pins&&!proposals&&out.status==EFS_INODE_RPC_STALE&&preconds==1);
+ /* the receipt is reclaimed between the two attempts: the second precondition refuses on the moved tuple */
+ reset();ex.epoch=1;by_rcpt=3;k121_npins=1;k121_pins=0;host_truncate_lazy(1,10,0,0,&ex,&q,&out);assert(!k121_pins&&!proposals&&out.status==EFS_INODE_RPC_STALE&&preconds==2);
  puts("truncate read reuse: per-RPC fences, fresh collects/CAS retries, refusal, forwarding and no post-commit error waiver PASS");
 }
 '''
