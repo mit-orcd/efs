@@ -252,39 +252,50 @@ def release(fifo):
     os.unlink(fifo)
 
 
+def both_groups_led(c, g0, g2):
+    k.place_leaders(c, g0, groups=(0,), timeout=30)
+    k.place_leaders(c, g2, groups=(2,), timeout=30)
+
+
 def k628(c, a, b, hold, gfile):
-    """fstat() on a follower's mount is held after its inode row's read; meanwhile that member stops applying the inode
-    group and a truncate() on another mount stamps the lane. Then the program pwrite()s at the size fstat() returned."""
+    """fstat() is held after its inode row's read, on a follower; meanwhile that member stops applying the inode group
+    and a truncate() on another mount stamps the lane. Then the program writes at the size fstat() returned. A mount
+    sends GETATTR to the member that answered the last one, so both groups are on member 3 for the first fstat() and
+    are moved off it before the held one."""
     cut = 100
     for n, (ci, group) in enumerate((ci, g) for ci in (65, 66, 67, 68) for g in (0, 2)):
         name, old = f'f{n}', (ci + 1) * CS
         put(b.path / name, 0, b'0' * cut)
         put(b.path / name, ci * CS, b'x' * CS)
-        fd = os.open(a.path / name, os.O_RDWR)
+        both_groups_led(c, 3, 3)
+        fd = os.open(a.path / name, os.O_RDONLY)  # a writable open may answer fstat() itself
         assert os.fstat(fd).st_size == old
+        both_groups_led(c, 2, 1)
         os.mkfifo(hold)
         res = {}
         th = threading.Thread(target=lambda: res.update(size=os.fstat(fd).st_size), daemon=True)
-        held = len(re.findall('STAT_LANES_HOLD_FILE held', c.last_run(1)))
+        held = len(re.findall('STAT_LANES_HOLD_FILE held', c.last_run(3)))
         th.start()
         end = time.monotonic() + 10
-        while time.monotonic() < end and len(re.findall('STAT_LANES_HOLD_FILE held', c.last_run(1))) == held:
+        while time.monotonic() < end and len(re.findall('STAT_LANES_HOLD_FILE held', c.last_run(3))) == held:
             time.sleep(0.05)
         Path(gfile).write_text(str(group))
         t = threading.Thread(target=os.truncate, args=(b.path / name, cut), daemon=True)
         t.start()
         t.join(10)
         time.sleep(1.0)
-        before = len(re.findall('stat-lane-above', c.last_run(1)))
+        before = len(re.findall('stat-lane-above', c.last_run(3)))
         release(hold)
         end = time.monotonic() + 3
         while time.monotonic() < end and th.is_alive() and \
-                len(re.findall('stat-lane-above', c.last_run(1))) == before:
+                len(re.findall('stat-lane-above', c.last_run(3))) == before:
             time.sleep(0.05)
-        met = len(re.findall('stat-lane-above', c.last_run(1))) > before
+        met = len(re.findall('stat-lane-above', c.last_run(3))) > before
         os.unlink(gfile)
         th.join(60)
         t.join(60)
+        print(f'  held {len(re.findall("STAT_LANES_HOLD_FILE held", c.last_run(3))) - held}, met {met}, '
+              f'size {res.get("size")}')
         size = res.get('size')
         if not met and size in (old, cut):
             os.close(fd)
@@ -294,9 +305,8 @@ def k628(c, a, b, hold, gfile):
         if size is None:
             print('RESULT FAIL: fstat() did not return')
             return 1
-        os.pwrite(fd, b'Z' * 10, size)
-        os.fsync(fd)
         os.close(fd)
+        put(a.path / name, size, b'Z' * 10)
         fresh = k.Mount(c, 2, f'fresh{n}')
         got = get(fresh.path / name, 0, cut)
         print(f'old bytes below the new size: {got.count(b"0")} of {cut}')
@@ -323,10 +333,15 @@ def main():
     c = k.Cluster(work, 'c', (1, 2, 3), env)
     try:
         for i in (1, 2, 3):
-            c.start(i, join=None if i == 1 else 1, extra_env=first if i == 1 else None)
+            c.start(i, join=None if i == 1 else 1, extra_env=first if i == 3 else None)
         c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
         lead = 1 if arm == 'coord' and leader else 3
-        print(f'arm {arm} work {work} leaders {k.place_leaders(c, lead, groups=(0, 2), timeout=30)} asked member {lead}')
+        # K628: a follower answers GETATTR itself only when no one member leads both groups
+        split = arm in ('k628', 'sizes')
+        placed = k.place_leaders(c, lead, groups=(0,) if split else (0, 2), timeout=30)
+        if split:
+            placed = (placed, k.place_leaders(c, 2, groups=(2,), timeout=30))
+        print(f'arm {arm} work {work} leaders {placed} asked member {lead}')
         # storm: A node 1, B node 2. coord: the writer's mount is on node 1, the member that will be killed.
         a, b = k.Mount(c, 1, 'a'), k.Mount(c, 2, 'b')
         print('mount a on member 1, mount b on member 2', flush=True)
