@@ -1993,6 +1993,19 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D239 (Dec 28, 2026): the standalone start of the metadata servers lands first and separately
+
+The user, typed in the tech lead's session: "Yes, the standalone start of the metadata servers (D173) lands first and
+separately, built by Astra. This changes D231."
+
+- [D173](#d173--the-metadata-cluster-is-to-be-startable-without-fuse-and-fragment-storage-with-the-code-organized-that-way-user-dec-21)
+  leaves C3 (the fragment redesign) and does not wait for it.
+- From fable's order to Astra, not the user's words: Astra builds it in the four pieces of its extraction page on
+  `astra/meta-base`; each piece goes to fable for the check and the tech lead merges; the seed code follows pieces 1 to 3.
+- Numbers as assigned: protocol 31, `IDENT_VERSION` 18, error -39, message 251 and refusal code 6, lane kind 70, query
+  cache format 8.
+- 1.0.2 is not touched.
+
 ### D238 (Dec 28, 2026): four repairs go into 1.0.3
 
 The user, typed in the tech lead's session, asked "Should I put the repairs for K625, K626, the growing `fallocate()` and K629
@@ -2079,7 +2092,7 @@ land it", and minutes later "ok, so we dont land it....... astra takes over the 
 **Addendum (Dec 28).** The user, relayed by fable: "Yes, that track", to "Put the six new metadata rows on the metadata database
 track, repaired once the store is filled?" Five became rows ([K609](../status/k/K609.md) to [K613](../status/k/K613.md)); the sixth, the image
 export, is a line on [K354](../status/k/K354.md). D173 stays in C3 and lands with it, by us; the user was told this and did not ask for it
-to be pulled out.
+to be pulled out. (Changed by D239.)
 
 ### D230 (Dec 28, 2026): K601's repair goes into 1.0.3
 
@@ -2454,6 +2467,8 @@ Effect:
 Not decided: which release number either track's code lands under. Landings still need the user's yes, one at a time.
 
 ### D173 — The metadata cluster is to be startable without FUSE and fragment storage, with the code organized that way (user, Dec 21)
+
+Dec 28: D239, it lands first and separately, built by Astra.
 
 Relayed by fable. The user's words, typed in fable's session: "you know i like to be able to start the metadata database cluster without the fuse and fragment storage, i believe if we are able to run it isiolated and even organize the oe this way, its going to be much ewasier to improve" (fable reads "oe" as "code").
 
