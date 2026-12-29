@@ -75,6 +75,12 @@ static void check_stores(void)
     member_store_close(&ms);
     assert(member_store_metadata_root_check(root) == EFS_OK);
 
+    /* The wrapper owns log/, beside mdraft. No other control-root entries
+     * or symbolic links qualify as its directory. */
+    snprintf(path, sizeof(path), "%s/log", root);
+    assert(!mkdir(path, 0700));
+    assert(member_store_metadata_root_check(root) == EFS_OK);
+
     /* A preflight cannot change the token or mode. Only an explicit join retry may switch. */
     assert(member_store_identity_check(dir, EFS_MEMBER_MODE_FULL, 0, &change, err, sizeof(err))
            == EFS_ERR_UNSUPPORTED && !change && strstr(err, "mode mismatch"));
