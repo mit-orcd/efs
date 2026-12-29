@@ -10777,7 +10777,10 @@ static void host_silent_log(struct efs_raft_host *h, int i)
         uint32_t bit = 1u << p;
         /* a member moving an image may answer no append: it is silent only when the image stands still too */
         int still = pp.match_age != UINT64_MAX && pp.match_age >= HOST_UNRESPONSIVE_TICKS;
-        int silent = (pp.image < 2 || still) && (pp.ack_age == UINT64_MAX || pp.ack_age >= HOST_UNRESPONSIVE_TICKS);
+        int unanswered = pp.ack_age == UINT64_MAX || pp.ack_age >= HOST_UNRESPONSIVE_TICKS;
+        /* K653: a member already logged silent stays silent until it answers: the start of an image restarts
+         * match_age without an answer from it. */
+        int silent = unanswered && (pp.image < 2 || still || (h->silent_logged[i] & bit));
         int stuck = !silent && pp.image != 1 && still;
         uint32_t *was[2] = { &h->silent_logged[i], &h->stuck_logged[i] };
         int now[2] = { silent, stuck };

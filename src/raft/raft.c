@@ -2567,6 +2567,11 @@ static int on_snap_rep(struct efs_raft *r, const struct efs_raft_msg *in)
     if (in->from < 0 || in->from >= EFS_RAFT_MAX_PEERS)
         return EFS_OK;
     heard_stamp(r, in);
+    /* K653: a reply to an image is an answer too; ack_age (the silent-voter log) counted only append and read replies. */
+    if ((in->boot_id ? in->boot_id : 1) == r->peer_boot[in->from]) {
+        r->peer_ack_bits |= 1u << in->from;
+        r->peer_ack_tick[in->from] = r->ticks;
+    }
     r->peer_refuses[in->from] = in->refuses_image;
     r->ae_inflight[in->from] = 0;
     if (!in->success) {
