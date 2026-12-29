@@ -2785,7 +2785,6 @@ static struct read_known *read_known_slot(efs_ino_t ino)
  * caller also needs a session proof younger than EFS_READ_KEPT_ATTR_MS. right: the read was admitted under this
  * mount's exclusive right. opened: the file's open fence, which every hand-back of the right moves. newest: the newest
  * truncate epoch any reply showed. held: the view's mappings cover the range. An end of file is never answered. */
-__attribute__((unused))
 static int read_view_kept(const struct read_known *k, efs_ino_t ino, uint64_t off, size_t size, int right,
                           uint64_t opened, int unsaved, uint64_t newest, int held)
 {
@@ -2881,6 +2880,23 @@ static int read_view_paired(efs_ino_t ino, uint64_t off, size_t size, struct efs
     pthread_mutex_lock(&read_known_mu);
     struct read_known k = *read_known_slot(ino);
     pthread_mutex_unlock(&read_known_mu);
+    /* K668: under this mount's exclusive right no other mount has changed the file since the view was noted. */
+    uint64_t newest;
+    if (size && efs_client_read_right && efs_client_epoch_seen(ino, &newest) == EFS_OK) {
+        uint32_t first = (uint32_t)(off / cs), last = (uint32_t)((off + size - 1) / cs) + 1;
+        if (read_view_kept(&k, ino, off, size, efs_client_read_right, efs_client_map_open_stamp(ino),
+                           efs_client_ino_has_unpublished_data(ino), newest,
+                           read_held(ino, first, last, off + size, &k)) &&
+            efs_client_session_usable(EFS_READ_KEPT_ATTR_MS) == EFS_OK) {
+            efs_client_map_held(ino, first, last, efs_client_map_clock());
+            /* The read takes its size and epoch from the row; nothing else of it. */
+            *row = (struct efs_inode){.ino = ino, .generation = k.generation, .content_epoch = k.epoch,
+                                      .size = k.size, .revision = k.revision};
+            if (efs_dcache_trace_on())
+                fprintf(stderr, "read kept ino=%llu off=%llu\n", (unsigned long long)ino, (unsigned long long)off);
+            return 1;
+        }
+    }
     if (!size || k.ino != ino || off + size > k.size || k.opened != efs_client_map_open_stamp(ino) ||
         ino == efs_client_strict_ino || efs_client_ino_has_unpublished_data(ino))
         return 0;
@@ -3726,6 +3742,7 @@ int efs_client_read_open(efs_ino_t ino, uint64_t offset, size_t size,
             return rc == EFS_ERR_BUSY || rc == EFS_ERR_NET ? EFS_ERR_IO : rc;
         if (!moved)
             return EFS_OK;
+        efs_client_read_right = 0; /* K668: a retry asks; a repeat from the same kept view could not move on */
         *out_len = 0;
         round += moved != READ_CHANGED;
     }

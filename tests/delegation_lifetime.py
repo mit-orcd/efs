@@ -49,6 +49,7 @@ static struct attr_call *attr_call;
 static struct pending_attr *resuming_attr;
 static fuse_req_t t_req;static uint64_t ll_t0;static uint64_t stats_now_ms(void){return 0;}
 static __thread efs_ino_t efs_client_strict_ino;
+static __thread int efs_client_read_right;
 struct efs_read_seq { int unused; };
 static void efs_read_seq_request(struct efs_read_seq *q) { (void)q; }
 struct efs_file_handle { struct efs_file_delegation *delegation; struct efs_read_seq seq; };
@@ -119,7 +120,7 @@ static int virt_kind(fuse_ino_t ino) { (void)ino; return 0; }
 /* D92: what the two session questions answer. */
 static int fenced_now, usable_rc, usable_asks, expect_err;
 static int efs_client_session_fenced(void) { return fenced_now; }
-static int efs_client_session_usable(void) { ++usable_asks; return usable_rc; }
+static int efs_client_session_usable(uint64_t age) { (void)age; ++usable_asks; return usable_rc; }
 static int park_attr(struct efs_metadata_barrier *b, uint64_t wakes,
                      const struct recall_wait *s, const struct efs_wait *w, uint64_t last)
 { (void)b; (void)wakes; (void)s; (void)w; (void)last; assert(0); return EFS_ERR_IO; }

@@ -44,6 +44,7 @@ typedef uint64_t fuse_ino_t;
 struct fuse_file_info { int flags; };
 struct efs_wait_scope { int none; };
 static efs_ino_t efs_client_strict_ino;
+static int efs_client_read_right;
 static int fail, cancelled;
 /* The clock read_timing_end() reads for its slow-read line, and the record's cancel (progress.c): no record here. */
 static uint64_t efs_wait_now_ms(void) { return 0; }

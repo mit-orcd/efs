@@ -438,8 +438,9 @@ int efs_client_session_fenced(void);
  * call on the file system answers EIO, for good. */
 void efs_client_cluster_replaced(uint32_t foreign, uint32_t members);
 int efs_client_other_cluster(void);
-/* D92: EFS_OK while this mount may use a cache right; asks the session's owner group at most once per D64 budget. */
-int efs_client_session_usable(void);
+/* D92: EFS_OK while this mount may use a cache right; asks the session's owner group when the
+ * last proof is age_ms old or older. */
+int efs_client_session_usable(uint64_t age_ms);
 /* D31: revoke this mount's own session at clean unmount (inode_rpc.c). */
 int efs_client_session_end(void);
 /* K150: collect the receipt windows of every touched shard once idle; one thread, every pass. */
@@ -1259,6 +1260,7 @@ int efs_client_rpc_degraded_mark(efs_ino_t ino, uint64_t inode_gen, uint64_t obj
 
 /* Read-mapping freshness (ops.c, 200 ms). */
 extern __thread efs_ino_t efs_client_strict_ino;
+extern __thread int efs_client_read_right; /* K668: set while ll_read serves a read under the exclusive right */
 extern __thread uint64_t efs_client_metadata_seq;
 int efs_client_map_fresh(efs_ino_t ino, uint32_t ci0, uint32_t ci1);
 void efs_client_map_opened(efs_ino_t ino);

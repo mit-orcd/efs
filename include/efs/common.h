@@ -75,6 +75,11 @@ _Static_assert(EFS_MAX_NODES >= EFS_NUM_FRAGMENTS && EFS_MAX_NODES < 32,
 #define EFS_DEFAULT_PORT     7432
 #define EFS_HEARTBEAT_MS     2000
 #define EFS_IO_TIMEOUT_MS    30000
+/* K668: how old the last proof of the session may be for read() to answer from the view it kept. A mount an operator
+ * shut out while it runs may answer read() with old bytes for up to this long. */
+#ifndef EFS_READ_KEPT_ATTR_MS
+#define EFS_READ_KEPT_ATTR_MS 1000
+#endif
 
 /* Durable single-export query policy mask. Advertisement and query RPCs
  * intersect it with the local server startup capability ceiling. */

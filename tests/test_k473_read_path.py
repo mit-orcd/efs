@@ -57,7 +57,7 @@ static void get_pool_run(struct chunk_get_job*j,uint32_t n){demand_runs++;for(ui
  memset(j[i].chunk,map[ci].have?map[ci].gen:0,CS);j[i].rc=EFS_OK;}}
 ''')
 
-extra = fn(read, 'int efs_client_read_open(') + fn(read, 'int efs_client_read_refs(')
+extra = '__thread int efs_client_read_right;\n' + fn(read, 'int efs_client_read_open(') + fn(read, 'int efs_client_read_refs(')
 if 'static int read_wait_misses(' in read:  # the fix's helpers
     code_helpers = (fn(read, 'static uint64_t rdcache_map_gen(') + fn(read, 'static int read_wait_misses(') +
                     fn(read, 'static int read_lost_fetch(') + '#define READ_CHANGED 2\n')

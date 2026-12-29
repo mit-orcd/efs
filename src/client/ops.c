@@ -839,6 +839,7 @@ uint64_t efs_client_map_open_stamp(efs_ino_t ino)
 }
 
 __thread efs_ino_t efs_client_strict_ino;
+__thread int efs_client_read_right;
 
 int efs_client_map_fresh(efs_ino_t ino, uint32_t ci0, uint32_t ci1)
 {

@@ -68,7 +68,10 @@ struct fuse_file_info { int unused; };
 struct efs_file_handle { struct efs_read_seq seq; };
 static struct efs_file_handle *efs_file_handle(struct fuse_file_info *fi){(void)fi;return NULL;}
 void efs_read_seq_request(struct efs_read_seq *q){(void)q;}
-struct efs_delegation_use { int shared, held, reading; };
+struct efs_delegation_use { void *file; int shared, held, reading; };
+__thread int efs_client_read_right;
+int efs_client_session_usable(uint64_t age) { (void)age; return EFS_OK; }
+int efs_dcache_trace_on(void) { return 0; }
 static int delegation_error, delegation_shared, delegation_depth;
 static unsigned delegation_ms;
 static int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *use)
@@ -182,6 +185,9 @@ code = r'''
 
 struct efs_client g_client;
 __thread efs_ino_t efs_client_strict_ino;
+__thread int efs_client_read_right; /* K668: not set here; test_k668_view_kept.py and test_k668_stale_read.py */
+int efs_client_session_usable(uint64_t age) { (void)age; return EFS_OK; }
+int efs_dcache_trace_on(void) { return 0; }
 static uint32_t data_chunk_size(void) { return 131072; }
 #define MIB 1048576ull
 

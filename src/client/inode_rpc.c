@@ -3019,14 +3019,14 @@ static int session_owner_view(const struct efs_opid *id,uint32_t shard,uint64_t 
  * ACTIVE at this epoch less than one no-progress budget (D64) ago. Asked at use, no timer. The stamp is the send time,
  * on a clock that counts suspend. */
 static uint64_t session_proof_ms;
-int efs_client_session_usable(void)
+int efs_client_session_usable(uint64_t age_ms)
 {
     if (efs_client_session_fenced()) return EFS_ERR_FENCED;
     struct timespec ts;
     if (clock_gettime(CLOCK_BOOTTIME,&ts)) return EFS_ERR_IO;
     uint64_t now=(uint64_t)ts.tv_sec*1000u+(uint64_t)ts.tv_nsec/1000000u;
     uint64_t proof=__atomic_load_n(&session_proof_ms,__ATOMIC_ACQUIRE);
-    if (proof && now-proof<EFS_IO_TIMEOUT_MS) return EFS_OK;
+    if (proof && now-proof<age_ms) return EFS_OK;
     struct efs_opid id;
     uint64_t view=0;
     int rc=efs_client_publication_id(1,&id);
