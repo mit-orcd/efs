@@ -35,6 +35,9 @@ def main():
     cc = shlex.split(os.environ.get('CC', 'cc'))
     build = [*cc, '-std=gnu99', '-D_GNU_SOURCE', '-O1', '-g', '-Wall', '-Wextra',
              '-Iinclude', '-Isrc/common', '-Isrc/server', '-Ideps/blake3',
+             # The archive also contains protocol.o. Only this fixture and
+             # its copy of cluster.c should use the in-memory peer.
+             '-Defs_conn_send_msg=d173_peer_send', '-Defs_conn_recv_msg=d173_peer_receive',
              '-ffunction-sections', '-fdata-sections', *cflags(),
              'tests/live/d173_boundary.c', *sources, '-Wl,--gc-sections', '-pthread', '-o', exe]
     env = dict(os.environ, TMPDIR=str(work))
