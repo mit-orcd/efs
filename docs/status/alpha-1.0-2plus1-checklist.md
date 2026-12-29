@@ -774,8 +774,9 @@ Historical October 22 legend (retained):
 | K648 | the packer's paged scans sleep 1 ms after every page of 128 or 4,096 keys, whether or not a writer waits | performance by reading, not measured | OPEN | no | [K648](k/K648.md) |
 | K649 | every publish of the metadata store rewrites the whole manifest with 3 syncs, and the checkpoint's result is discarded | performance by reading, not measured | OPEN | no | [K649](k/K649.md) |
 | K650 | a member starts a thread for every accepted connection and one per peer in every heartbeat round | performance by reading, not measured | OPEN | no | [K650](k/K650.md) |
+| K651 | every metadata read on a member waits for a round with a majority of the members, because leader leases based on clocks are not allowed | performance, a design choice on record; read in source, not measured | OPEN | no | [K651](k/K651.md) |
 
-Current counts: 73 FIXED / 253 VERIFIED / 18 VERIFY / 21 CLOSED / 9 DECIDED / 276 OPEN (650 rows).
+Current counts: 73 FIXED / 253 VERIFIED / 18 VERIFY / 21 CLOSED / 9 DECIDED / 277 OPEN (651 rows).
 <!-- K-REGISTER:END -->
 
 
