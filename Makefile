@@ -856,6 +856,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k236_one_request_proof.py
 	python3 tests/test_k236_shared_call_table.py
 	python3 tests/test_k204_lookup_eio.py
+	python3 tests/test_k517_reply_errno.py
 	python3 tests/test_posix_identity.py
 	python3 tests/test_posix_export_root_access.py
 	python3 tests/test_posix_sparse_seek_boundary.py
