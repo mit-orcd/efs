@@ -1993,6 +1993,14 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D240 (Dec 28, 2026): K615 to K623 go to the metadata track, 1.2 at the earliest
+
+The user, typed in the tech lead's session: "K615 to K623 go to the metadata track, 1.2 at the earliest."
+
+[K615](../status/k/K615.md), [K616](../status/k/K616.md), [K617](../status/k/K617.md), [K618](../status/k/K618.md), [K619](../status/k/K619.md), [K620](../status/k/K620.md),
+[K621](../status/k/K621.md), [K622](../status/k/K622.md) and [K623](../status/k/K623.md). No work starts on these rows by this decision; it can be changed
+later.
+
 ### D239 (Dec 28, 2026): the standalone start of the metadata servers lands first and separately
 
 The user, typed in the tech lead's session: "Yes, the standalone start of the metadata servers (D173) lands first and
