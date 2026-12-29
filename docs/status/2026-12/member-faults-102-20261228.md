@@ -65,7 +65,7 @@ raises `BlockingIOError: [Errno 11]`, not `EINTR`; the test then ends with
 `UNMOUNT FAILED` on its own holder mount, which it leaves open in this arm. Same
 on `156e831bb7bd` on fcstor004, both transports.
 
-`flock_intr.py` calls libc directly on two mounts and shows the errno. POSIX
+`scripts/evidence/member-fault-102/flock_intr.py` calls libc directly on two mounts and shows the errno. POSIX
 expects `EINTR` from a signal:
 
 | Call | Head, live | 1.0.1, live | Head, frozen | 1.0.1, frozen |
@@ -81,7 +81,7 @@ signal on both builds.
 
 ## Held fragment PUT over both transports
 
-`held_put.py stop|kill`: member 2 holds the first fragment PUT it receives
+`scripts/evidence/member-fault-102/held_put.py stop|kill`: member 2 holds the first fragment PUT it receives
 (`EFS_FAULT_HOLD_REQUEST_FILE`), so the client's fragment is posted and
 unanswered; then the member gets `SIGSTOP` (resumed after the calls return) or
 `SIGKILL`. Every run that counts held an `EFS_MSG_PUT_CHUNK` that was pending at
