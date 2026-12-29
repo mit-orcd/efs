@@ -2781,6 +2781,18 @@ static struct read_known *read_known_slot(efs_ino_t ino)
     return &read_known[(((uint64_t)ino * 0x9E3779B97F4A7C15ull) >> 32) % READ_KNOWN_SLOTS];
 }
 
+/* K668: whether a read() of [off, off + size) may take the kept view k without asking for the file's attributes; the
+ * caller also needs a session proof younger than EFS_READ_KEPT_ATTR_MS. right: the read was admitted under this
+ * mount's exclusive right. opened: the file's open fence, which every hand-back of the right moves. newest: the newest
+ * truncate epoch any reply showed. held: the view's mappings cover the range. An end of file is never answered. */
+__attribute__((unused))
+static int read_view_kept(const struct read_known *k, efs_ino_t ino, uint64_t off, size_t size, int right,
+                          uint64_t opened, int unsaved, uint64_t newest, int held)
+{
+    return size && right && k->ino == ino && off + size <= k->size && k->opened == opened && !unsaved &&
+           newest <= k->epoch && held;
+}
+
 static void read_known_note(efs_ino_t ino, uint64_t opened, const struct efs_inode *row)
 {
     pthread_mutex_lock(&read_known_mu);
