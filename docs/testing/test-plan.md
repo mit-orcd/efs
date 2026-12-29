@@ -67,9 +67,9 @@ A test runs at the lowest level that can show what it has to show, and once ther
 
 | level | when | what runs, once | who |
 | --- | --- | --- | --- |
-| 1. Change | every change, before it is handed over | its regression test, red on the base commit and green on the change; the tests that name a changed file or subsystem (`scripts/tests_for.py`, and the tests that slice a changed function); the sanitizer entries that hold a touched file, once (`EFS_SAN_ONLY`): the thread sanitizer's for threaded code, and the address sanitizer's (added Dec 29 on the tech lead's proposal: on Dec 13 a publication change was equal to devel in `make test` and only that entry showed the defect) | the session that makes the change |
+| 1. Change | every change, before it is handed over | its regression test, red on the base commit and green on the change; the unit tests and the slicer tests that `scripts/tests_for.py` gives for a changed file or subsystem, and of the mounted tests only those that name the changed path (the other mounted tests it lists belong to the group: a change to a central file such as `raft_host.c` gets 277 units and 97 mounted lines, and the group runs those anyway); the sanitizer entries that hold a touched file, once (`EFS_SAN_ONLY`): the thread sanitizer's for threaded code, and the address sanitizer's (added Dec 29 on the tech lead's proposal: on Dec 13 a publication change was equal to devel in `make test` and only that entry showed the defect) | the session that makes the change |
 | 2. Group | when the changes planned together are joined on one branch; they may come from several areas | `make test` and `make test-long`; one mounted run of each changed path; the four POSIX suites over TCP and over RDMA at the same time | one worker for the group |
-| 3. Release | once per version, when everything planned for it is merged | the release gate: the alpha set, TCP and RDMA at the same time | the gate sessions |
+| 3. Release | once per version, when everything planned for it is merged | the release gate: the alpha set, TCP and RDMA at the same time; and one speed comparison with the last release, its cells and its bars fixed before the run | the gate sessions |
 
 Between the levels: Fable reviews each change (code, its red and its green) and the group's results, and the tech lead
 merges into local devel at a commit with Fable's go ([D206](../status/decisions.md)). The user decides what is his:
@@ -92,6 +92,8 @@ list run beside the gate part that holds the same tests are not reasons.
 **After a late repair.** When a failure at level 2 or 3 is repaired, the repair is a change of its own (level 1), and
 then only the failed test and the tests of the files the repair touched run again on the new head. The rest of the
 group's or gate's results stand, with the commit they ran on named beside them.
+The four POSIX suites over TCP and over RDMA always run once on the final commit, whatever the repair touched: they take
+minutes, and a release has them on its own commit.
 
 **The release gate and level 2.** A part of the gate whose tests ran at level 2 on the very commit the gate runs on is
 not repeated; the gate cites that result. A gate script that changed and has no whole result of its own is tried once
@@ -172,9 +174,9 @@ Three changes for the next version's gate, decided by the user on Dec 20, 2026
    and the lane's groups in order, each with its own log and result file. It runs in
    a `screen` on the host, so it does not depend on a session or on the connection.
    The gate is not assembled from messages.
-2. **A dry run of the whole gate first.** Before the gate of record, every lane runs
-   its script on a short set of its own kind of groups, on its own host and paths,
-   to a pass. A lane whose dry run fails does not start.
+2. **A dry run of the whole gate first.** Replaced on Dec 29, 2026 (see The chain): a rehearsal of the whole gate is
+   no longer run. A gate script that changed and has no whole result of its own is tried once before the gate; a script
+   that did not change is not.
 3. **The runner and the plan coupling are fixed first.** `make_test_summary.sh` runs
    the fault-build tests the way `make` does (K433), and one command per lane runs
    exactly the groups it names. Until then a lane names every group it skips.
@@ -325,6 +327,10 @@ as TCP and RDMA.
 | --- | --- | --- |
 | `Q3R` | `Q3T` over RDMA: the four POSIX gates and the cell's other gates | 5,027 s |
 | `OR` | `OT` over RDMA; K112 is an RDMA defect and has its real test here | 3,845 s |
+
+[D210](../status/decisions.md) (Dec 24, 2026): the final gate run is without parts 10b and 10c, by the tech lead the
+repeated live runs `OT` and `OR` and the six- and nine-member suites. They are listed here as groups that exist, not as
+parts of the release run.
 
 Sum of sections 1 to 4: 20,198 s (5.6 h).
 
