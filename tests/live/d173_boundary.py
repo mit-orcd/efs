@@ -21,7 +21,7 @@ def main():
     print('kept', work, flush=True)
     exe = work / 'boundary'
     sources = ['src/server/' + name + '.c' for name in
-               ('cluster_nodes', 'cluster', 'server_health', 'storage_none')]
+               ('cluster_nodes', 'meta_nodes', 'cluster', 'server_health', 'storage_none')]
     # Link the product translation units with only the test's transport
     # and Raft endpoints. Never link any networking or file-store library.
     cc = shlex.split(os.environ.get('CC', 'cc'))
