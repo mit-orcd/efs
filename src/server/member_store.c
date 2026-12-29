@@ -4,6 +4,9 @@
 #include "efs/protocol.h"
 #include "efs/checksum.h"
 #include "efs/common.h"
+#include "efs/kv_lsm.h"
+#include "efs/kv_key.h"
+#include "efs/raft.h"
 #include <assert.h>
 #include <dirent.h>
 #include <errno.h>
@@ -484,6 +487,71 @@ static int lock_store(struct member_store *ms, const char *dir, int create, char
     return EFS_OK;
 }
 
+/* A completed stop is distinguishable from a crash during formation.
+ * Before that stop, identity can legitimately lead local application of
+ * membership. Do not prevent a joining replica from catching up. */
+static int stopped_anchors(const struct member_store *ms, char *err, size_t errlen)
+{
+    if (ms->mode != EFS_MEMBER_MODE_METADATA || ms->state != EFS_MEMBER_FORMED)
+        return EFS_OK;
+    char path[sizeof(ms->dir) + 32];
+    uint8_t record[1024];
+    size_t n = 0;
+    snprintf(path, sizeof(path), "%s/log/efsd.exit", ms->dir);
+    int rc = read_small(path, record, sizeof(record) - 1, &n);
+    if (rc == EFS_ERR_NOT_FOUND)
+        return EFS_OK;
+    if (rc != EFS_OK || n >= sizeof(record)) {
+        ms_err(err, errlen, "member %u: cannot inspect previous stop", ms->member_id);
+        return EFS_ERR_IO;
+    }
+    record[n] = 0;
+    if (!strstr((char *)record, "\noutcome=orderly\n") ||
+        !strstr((char *)record, "\nmetadata_persist=done\n"))
+        return EFS_OK;
+
+    snprintf(path, sizeof(path), "%s/kv", ms->dir);
+    struct efs_kv *kv = efs_kv_lsm_inspect(path);
+    if (!kv) {
+        ms_err(err, errlen, "member %u: cannot inspect membership in %s", ms->member_id, path);
+        return EFS_ERR_IO;
+    }
+    const uint32_t anchors[] = {efs_kv_inode_shard(EFS_ROOT_INO), efs_kv_anchor_shard(2)};
+    unsigned missing = 0;
+    for (unsigned i = 0; i < 2; ++i) {
+        uint32_t voters = efs_md_group_voters(efs_raft_shard_group(anchors[i]), ms->members.count);
+        if (!ms->member_id || ms->member_id > EFS_MAX_NODES ||
+            !(voters & (1u << (ms->member_id - 1))))
+            continue;
+        uint8_t key[EFS_KV_KEY_MAX], value[EFS_MEMBERSHIP_MAX_LEN];
+        uint32_t kl, vl = sizeof(value);
+        rc = efs_kv_key_membership(anchors[i], key, &kl);
+        if (!rc) rc = efs_kv_get(kv, key, kl, value, &vl);
+        if (rc == EFS_ERR_NOT_FOUND) {
+            missing |= 1u << i;
+            rc = EFS_OK;
+            continue;
+        }
+        struct efs_membership m;
+        if (rc || efs_membership_decode(value, vl, &m) ||
+            (!efs_membership_extends(&ms->members, &m) &&
+             !efs_membership_extends(&m, &ms->members))) {
+            ms_err(err, errlen, "member %u: invalid or divergent membership in group %u",
+                   ms->member_id, 2 * i);
+            rc = EFS_ERR_FENCED;
+            break;
+        }
+    }
+    efs_kv_lsm_close(kv);
+    if (rc == EFS_OK && missing) {
+        ms_err(err, errlen, "member %u: missing membership anchor%s%s%s", ms->member_id,
+               missing == 3 ? "s" : "", missing & 1 ? " in group 0" : "",
+               missing & 2 ? " in group 2" : "");
+        return EFS_ERR_FENCED;
+    }
+    return rc;
+}
+
 int member_store_open_mode(struct member_store *ms, const char *dir, uint32_t mode,
                            int seed, int retry_join, const char *addr, uint16_t port,
                            char *err, size_t errlen)
@@ -572,6 +640,8 @@ int member_store_open_mode(struct member_store *ms, const char *dir, uint32_t mo
         return EFS_OK;
     }
     rc = identity_judge(ms, dir, mode, retry_join, rc, buf, got, err, errlen);
+    if (rc == EFS_OK)
+        rc = stopped_anchors(ms, err, errlen);
     if (rc == EFS_OK && ms->mode != mode) {
         struct member_store next = *ms; /* the token stays */
         next.mode = mode;
