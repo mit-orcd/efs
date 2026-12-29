@@ -3,9 +3,9 @@
 Purpose: the early 1.0.2 check where K594 and K595
 could hurt, over TCP and RDMA, before the release gates.
 
-Verdict: one failing cell, `test_k106_flock_guards` arm 3, which fails the same way
-on 1.0.1. Everything else that ran with its fault engaged passed. The RDMA cells
-listed as NOTRUN below are outstanding.
+Verdict: FAIL (one cell, `test_k106_flock_guards` arm 3, the same on 1.0.1).
+Everything else that ran with its fault engaged passed. The RDMA cells marked
+NOTRUN below are outstanding.
 
 ## What was tested
 
@@ -22,15 +22,18 @@ listed as NOTRUN below are outstanding.
 
 ## Matrix gates (`scripts/qualify.py`, loopback-3)
 
-| Gate | TCP | RDMA |
-| --- | --- | --- |
-| fragment-integrity | PASS | NOTRUN: TCP only (the matrix's note, D60) |
-| k14-torn-read | PASS | PASS |
-| e1-manifest (restart) | PASS | PASS |
-| b6-member-down | PASS | PASS |
-| append-failover | PASS | PASS |
-| k13-tickets | PASS | NOTRUN: the live harness forces TCP |
-| d5-expiry | PASS | NOTRUN: the live harness forces TCP |
+| Gate | What happens in it | TCP | RDMA |
+| --- | --- | --- | --- |
+| b6-member-down | a member is stopped, then started and rebuilt | PASS | PASS |
+| append-failover | metadata leaders step down under appends (no member dies) | PASS | PASS |
+| e1-manifest | client and cluster stop and start, data verified (no member fault) | PASS | PASS |
+| k14-torn-read | readers beside writers (no member fault) | PASS | PASS |
+| fragment-integrity | placement and decode | PASS | NOTRUN: TCP only (the matrix's note, D60) |
+| k13-tickets | replay under a foreign session is refused | PASS | NOTRUN: the live harness forces TCP |
+| d5-expiry | POSIX suite with the expiry policy | PASS | NOTRUN: the live harness forces TCP |
+
+A fact from the `fragment-integrity` logs: one tool ran on `transport auto` and
+picked `mlx5_0`, not `mlx5_2`, in both runs.
 
 ## Named tests
 
@@ -66,7 +69,7 @@ raises `BlockingIOError: [Errno 11]`, not `EINTR`; the test then ends with
 on `156e831bb7bd` on fcstor004, both transports.
 
 `scripts/evidence/member-fault-102/flock_intr.py` calls libc directly on two mounts and shows the errno. POSIX
-expects `EINTR` from a signal:
+expects `EINTR` from a signal. One run per entry:
 
 | Call | Head, live | 1.0.1, live | Head, frozen | 1.0.1, frozen |
 | --- | --- | --- | --- | --- |
@@ -95,6 +98,12 @@ the fault.
 | Read back on new mounts, during and after | equal | equal |
 | `efs-fuse` alive, second write | yes, ok | yes, ok |
 | Completion error lines | 0 | 0 |
+
+That the sends were K594's kind (no copy) was checked with the `EFS_FAULTS=1`
+build, RDMA, 3 runs per fault, all passing: `efs-fuse` printed at unmount 219 to
+260 fragment sends without a copy and 3 to 12 copied. The counter is per mount,
+so it does not name the one held PUT; the cell writes a 4 MiB file before the
+hold, which is what registers the buffers.
 
 The first kill runs exited 2 and are not counted: the cell had not told the
 harness that the kill was intended, so the harness watchdog interrupted the start
@@ -131,4 +140,5 @@ RDMA against RDMA members works on both builds. Its first gate attempt lacked
 `EFS_STORE_ROOT` and used a too long socket path; neither counts.
 
 Raw logs, not kept in Git: fcstor003 `~/orcd/scratch/efs/g3`; fcstor004
-`~/orcd/scratch/efs/{cells102-1838,fl-1902,fl2,k3,a3,killed}`.
+`~/orcd/scratch/efs/{cells102-1838,fl-1902,fl2,k3,a3,killed,hf}`.
+The held-send runs used tree `ce73391a83fc` (tests only differ from the head).
