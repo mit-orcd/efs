@@ -10,6 +10,7 @@
 #include "efs/session.h"
 #include "../src/kv/kv_lsm_internal.h"
 #include <errno.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -177,6 +178,35 @@ static void merge_case(struct efs_kv *kv)
     efs_kv_lsm_close(kv);
 }
 
+/* A store whose compactor thread cannot start does not open. open() starts the flusher first, then it. */
+static int thread_countdown, thread_refused;
+int __real_pthread_create(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
+int __wrap_pthread_create(pthread_t *t, const pthread_attr_t *a, void *(*fn)(void *), void *arg)
+{
+    if (thread_countdown && !--thread_countdown) {
+        thread_refused++;
+        return EAGAIN;
+    }
+    return __real_pthread_create(t, a, fn, arg);
+}
+
+static void nothread_case(struct efs_kv *kv)
+{
+    struct efs_kv_lsm_cfg cfg = {.sync_mode = EFS_KV_LSM_NOSYNC};
+    efs_kv_lsm_close(kv);
+    thread_countdown = 2;
+    kv = efs_kv_lsm_open(dir, &cfg);
+    if (!thread_refused) {
+        printf("NOTRUN k580 nothread: the open started fewer than two threads\n");
+        exit(2);
+    }
+    printf("nothread: open %s with the compactor thread refused\n", kv ? "succeeded" : "failed");
+    CHECK(kv == NULL, "a store without its compactor does not open");
+    kv = efs_kv_lsm_open(dir, &cfg);
+    CHECK(kv != NULL, "and opens again once the thread starts");
+    efs_kv_lsm_close(kv);
+}
+
 struct drain { struct efs_put_stream st; uint32_t moved; };
 
 static int drain_entry(struct efs_kv *kv, void *p)
@@ -237,7 +267,7 @@ static void drain_case(struct efs_kv *kv)
 
 int main(int argc, char **argv)
 {
-    CHECK(argc == 2, "usage: test_k580_flush_error sweep|drain|merge");
+    CHECK(argc == 2, "usage: test_k580_flush_error sweep|drain|merge|nothread");
     efs_test_path(dir, sizeof(dir), "efs-k580-XXXXXX");
     CHECK(efs_test_mkdtemp(dir), "tmpdir");
     struct efs_kv_lsm_cfg cfg = {.sync_mode = EFS_KV_LSM_NOSYNC};
@@ -247,6 +277,8 @@ int main(int argc, char **argv)
         sweep_case(kv);
     else if (!strcmp(argv[1], "merge"))
         merge_case(kv);
+    else if (!strcmp(argv[1], "nothread"))
+        nothread_case(kv);
     else
         drain_case(kv);
     printf("PASS k580 %s\n", argv[1]);
