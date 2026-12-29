@@ -9828,7 +9828,8 @@ static void test_k121_design_stat_sweep(void)
 
 /* a set's stage standing on a chunk of the lane does not keep the shrink's pin out; its commit waits for RESOLVE and
  * then applies without moving the size */
-static void test_k121_design_standing_stage(void)
+/* `inode_pin`: the set's pin on the inode row, which the product's set prepares with its stages (host_pub_unit_stage). */
+static void k121_standing_stage(int inode_pin)
 {
     struct k121_late l;
     struct efs_meta_row r;
@@ -9841,7 +9842,7 @@ static void test_k121_design_standing_stage(void)
     uint32_t kl = 0;
     uint64_t born = T0;
 
-    k121_order_setup(&l, "k121e8");
+    k121_order_setup(&l, inode_pin ? "k121e9" : "k121e8");
     k121_lane_row(&l);
     CHECK(efs_meta_apply_get_inode(l.f.kv, l.f.ino, &r) == EFS_OK, "row");
     uint8_t lane = (uint8_t)l.f.other_lane;
@@ -9890,6 +9891,26 @@ static void test_k121_design_standing_stage(void)
     CHECK(efs_meta_pub_stage_encode(&p, &sender, pay) == EFS_OK, "encode");
     CHECK(efs_kv_key_chunk(lsh, l.f.ino, r.generation, lane, lane, key, &kl) == EFS_OK, "key");
     CHECK(efs_txn_apply_prepare(l.f.kv, EFS_TXN_PUBLISH, &t, &parts, key, kl, pay, sizeof(pay)) == EFS_OK, "staged");
+    if (inode_pin) {
+        uint8_t ik[EFS_KV_KEY_MAX], pin[EFS_PUB_PIN_LEN];
+        uint32_t il = 0;
+        uint64_t e = 0;
+
+        efs_meta_pub_pin_encode(r.generation, r.content_epoch, p.new_size, pin);
+        CHECK(efs_kv_key_inode(l.f.shard, l.f.ino, ik, &il) == EFS_OK &&
+              efs_txn_apply_prepare(l.f.kv, EFS_TXN_PUBLISH, &t, &parts, ik, il, pin, sizeof(pin)) == EFS_OK, "pin");
+        gfix_capture(&l.f, EFS_META_TRUNCATE_SHRINK, 64 * (uint64_t)EFS_MIN_CHUNK_SIZE + 100, 1);
+        k121_stamp(&l);
+        k121_stamped_pin(&l);
+        CHECK(efs_meta_apply_truncate_guarded(l.f.kv, &l.f.t, &l.f.g, &e) == EFS_ERR_BUSY,
+              "the shrink is refused while the set's inode pin stands");
+        gfix_resolve(&l.f, EFS_TXN_ABORT);
+        CHECK(efs_meta_apply_txn_resolve(l.f.kv, &t, lsh, EFS_TXN_COMMIT) == EFS_OK &&
+              efs_meta_apply_txn_resolve(l.f.kv, &t, l.f.shard, EFS_TXN_COMMIT) == EFS_OK, "the set commits");
+        CHECK(k121_inv(&l), "no lane fence above the row");
+        efs_kv_mem_free(l.f.kv);
+        return;
+    }
     k121_stamped_entry(&l, 1); /* the pin goes in beside the stage */
     CHECK(efs_meta_apply_txn_resolve(l.f.kv, &t, lsh, EFS_TXN_COMMIT) == EFS_ERR_BUSY, "the set's commit waits for the pin");
     gfix_resolve(&l.f, EFS_TXN_COMMIT);
@@ -9900,6 +9921,12 @@ static void test_k121_design_standing_stage(void)
     CHECK(st.size == 64 * (uint64_t)EFS_MIN_CHUNK_SIZE + 100, "and takes no size");
     CHECK(k121_inv(&l), "no lane fence above the row");
     efs_kv_mem_free(l.f.kv);
+}
+
+static void test_k121_design_standing_stage(void)
+{
+    k121_standing_stage(0);
+    k121_standing_stage(1);
 }
 
 /* the invariant: after a RESOLVE no lane's fence is above its inode row's epoch (a retired lane excepted) */
