@@ -13,7 +13,7 @@ MEMBERS = ['fcstor007', 'fcstor008', 'fcstor009']
 LIMIT = 135 * 60
 GAIN = ('cached', 'read-', 'random')
 WIDE = ('unlink', 'small')       # slower only below 0.95; 0.95 to 0.97 is not decided
-EXPECT = {'tcp': 330, 'rdma': 230}
+EXPECT = {'tcp': 420, 'rdma': 220}
 
 
 def orcd(host, cmd):

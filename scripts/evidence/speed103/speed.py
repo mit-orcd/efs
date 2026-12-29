@@ -10,17 +10,17 @@ MiB, FILE = 1 << 20, 64 << 20
 ADDR = '10.1.223.61:18600'
 MEMBERS = ['10.1.223.61:18600', '10.1.223.62:18600', '10.1.223.63:18600']
 AGE = 75
-STATF, RENF, MANY = 1000, 500, 1000
+STATF, RENF, MANY = 100, 100, 1000
 # cell: (operation, processes, count per process) -- about 8 s of work on 1.0.2, unlink and small files 16 s
 CELLS = [('cached1', 'cached', 1, 8), ('cached8', 'cached', 8, 8), ('cached32', 'cached', 32, 8),
-         ('read-onedir', 'read64', 8, 40), ('read-eightdirs', 'read64', 8, 40), ('read-shared', 'read64', 8, 40),
-         ('random1000', 'rand', 8, 50000),
+         ('read-onedir', 'read64', 8, 16), ('read-eightdirs', 'read64', 8, 24), ('read-shared', 'read64', 8, 32),
+         ('random1000', 'rand', 8, 12000),
          ('shared1', 'shared', 1, 8), ('shared8', 'shared', 8, 8),
-         ('create1', 'create', 1, 2800), ('create16', 'create', 16, 1000), ('stat1', 'stat', 1, 20000),
-         ('stat16', 'stat', 16, 6000), ('rename1', 'rename', 1, 3000), ('rename16', 'rename', 16, 1000),
-         ('unlink1', 'unlink', 1, 8000), ('unlink16', 'unlink', 16, 3000), ('trunc1', 'trunc', 1, 1800),
-         ('trunc16', 'trunc', 16, 700), ('small1', 'small', 1, 5000), ('small16', 'small', 16, 1800),
-         ('pwrite1', 'pwrite', 1, 2300), ('pwrite16', 'pwrite', 16, 800), ('seqwrite', 'seqw', 1, 1024),
+         ('create1', 'create', 1, 3000), ('create16', 'create', 16, 200), ('stat1', 'stat', 1, 22000),
+         ('stat16', 'stat', 16, 11000), ('rename1', 'rename', 1, 3000), ('rename16', 'rename', 16, 200),
+         ('unlink1', 'unlink', 1, 20000), ('unlink16', 'unlink', 16, 1300), ('trunc1', 'trunc', 1, 1800),
+         ('trunc16', 'trunc', 16, 400), ('small1', 'small', 1, 2300), ('small16', 'small', 16, 330),
+         ('pwrite1', 'pwrite', 1, 1800), ('pwrite16', 'pwrite', 16, 600), ('seqwrite', 'seqw', 1, 1024),
          ('seqread', 'seqr', 1, 1024)]
 RDMA_CELLS = ('cached', 'read', 'random', 'small', 'pwrite', 'seq')
 SHARED = 8                  # files of the shared-mode cells
@@ -88,12 +88,14 @@ def worker(op, d, k, n):
     print(f'done {t0} {time.monotonic()}', flush=True)
 
 
-def timed(op, dirs, n):
+def timed(op, dirs, n, ready=None):
     ps = [subprocess.Popen([sys.executable, __file__, 'worker', op, d, str(k), str(n)], text=True,
                            stdin=subprocess.PIPE, stdout=subprocess.PIPE) for k, d in enumerate(dirs)]
     try:
         for p in ps:
             assert p.stdout.readline() == 'ready\n', f'{op}: a worker did not start'
+        if ready:
+            ready()                        # every file is open, nothing is read yet
         for p in ps:
             p.stdin.write('go\n')
             p.stdin.flush()
@@ -132,7 +134,7 @@ def fill(m, counts, k):
             put(f'{m}/unlink1/u0-{i}')
 
 
-def setup(m, counts):
+def setup(m, counts, names):
     for d in ('k', 'sk', 'one', 'many', 'stat', 'rename1', 'rename16', 'unlink1', 'unlink16', 'work', *(f'eight/{i}' for i in range(8))):
         os.makedirs(f'{m}/{d}')
     block = os.urandom(MiB)
@@ -147,6 +149,8 @@ def setup(m, counts):
     for i in range(16):
         put(f'{m}/work/p{i}', block)
         put(f'{m}/work/t{i}', block)
+    if not names:                              # the name cells run over TCP only
+        return
     ps = [subprocess.Popen([sys.executable, __file__, 'fill', m, json.dumps(counts), str(k)]) for k in range(16)]
     assert [p.wait(timeout=600) for p in ps] == [0] * 16
 
@@ -182,15 +186,19 @@ def hold(run, arm, t):
 
 
 def requests(r, work):
-    """The mount's session and GETATTR requests while work() runs, from the frame headers strace sees (TCP only; the
-    timed run is not traced). work() returns the reads it made."""
+    """The mount's session and GETATTR requests during work(start), from the frame headers strace sees (TCP only; the
+    timed run is not traced). work calls start() when its opens are done and returns the reads it made."""
     pid = sh('pgrep', '-u', str(os.getuid()), '-f', f'efs-fuse {ADDR} {r.mnt}$')[1].split()[0]
     out = f'{r.dir}/strace.out'
-    s = subprocess.Popen(['timeout', '90', 'strace', '-f', '-qq', '-xx', '-s', '8', '-e', 'trace=sendmsg,sendto,writev',
-                          '-o', out, '-p', pid])
-    time.sleep(1)
-    t0 = time.monotonic()
-    reads = work()
+    got = []
+
+    def start():
+        got.append(subprocess.Popen(['timeout', '90', 'strace', '-f', '-qq', '-xx', '-s', '8', '-e',
+                                     'trace=sendmsg,sendto,writev', '-o', out, '-p', pid]))
+        time.sleep(1)
+        got.append(time.monotonic())
+    reads = work(start)
+    s, t0 = got
     sec = time.monotonic() - t0
     s.send_signal(signal.SIGINT)
     s.wait(timeout=30)
@@ -280,7 +288,7 @@ def main(run, arm, t, born, scale):
     r.place()
     t0 = time.time()
     r.mount()
-    setup(r.mnt, counts)
+    setup(r.mnt, counts, t == 'tcp')
     r.umount()
     r.mount()                                  # nothing below was written by this mount before its own cells
     flag(run, 'ready')
@@ -297,7 +305,7 @@ def main(run, arm, t, born, scale):
                     flag(run, 'held', 120)
                 d = f'{m}/{"k" if op == "cached" else "sk"}'
                 rate, sec = probe(r, d, procs, n), n
-                again = lambda: int(probe(r, d, procs, 1))
+                again = lambda start: (start(), int(probe(r, d, procs, 1)))[1]
             else:
                 if op == 'read64':
                     dirs = [{'read-onedir': f'{m}/one/{k}', 'read-eightdirs': f'{m}/eight/{k}/f',
@@ -321,7 +329,7 @@ def main(run, arm, t, born, scale):
                 rate = procs * n * unit / sec
                 if op in ('read64', 'rand'):   # the counted repeat: one pass, or a fiftieth of the random reads
                     k = 1 if op == 'read64' else max(1, n // 50)
-                    again = lambda: (timed(op, dirs, k), procs * k * (FILE // 65536 if op == 'read64' else 1))[1]
+                    again = lambda start: (timed(op, dirs, k, start), procs * k * (FILE // 65536 if op == 'read64' else 1))[1]
             out['cells'][name] = rate
             if op in GAIN and t == 'tcp':
                 out['requests'][name] = q = requests(r, again)
