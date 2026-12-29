@@ -10,8 +10,8 @@ otherwise.
 
 Your 1.0.2 stores are used as they are: the store formats, the messages between the programs and the protocol number (28)
 are those of 1.0.2 (`git diff v1.0.2-alpha 8e1e3ef71b -- src/common src/server src/meta include/efs/protocol.h` is empty).
-A server or mount of another build is still refused, so the whole cluster and every mount change together; there is no
-rolling upgrade.
+A server of another build is still refused by the others, so all servers change together; there is no rolling upgrade.
+Change every mount with them: a 1.0.3 mount on 1.0.2 servers, or the reverse, has not been run.
 
 1. Unmount every mount, on every client host: `./scripts/client.sh stop /mnt/efs`.
 2. Stop every server, on every server host: `./scripts/server.sh stop /data/efs`.
@@ -54,6 +54,9 @@ data ([POSIX subset](../using/alpha-1.0-posix.md), P40).
 
 Everything under [Known problems of 1.0.2](alpha-1.0.2.md#known-problems), and the limits it carries from earlier releases,
 stays: this release changes no server code and repairs none of those entries.
+
+**GAP:** whether the 1.0 limit on eight readers of eight files ([K424](../status/k/K424.md), L63 in the
+[1.0 notes](alpha-1.0.md)) still holds with 1.0.3 is not measured.
 
 ## What was tested
 
