@@ -616,6 +616,17 @@ static uint64_t disk_log_floor(void *ctx)
     return floor;
 }
 
+static uint64_t disk_durable_index(void *ctx)
+{
+    struct raft_disk_group *g = group_of(ctx);
+
+    if (!g)
+        return 0;
+    if (g->d->sync_mode != EFS_RAFT_DISK_SYNC)
+        return UINT64_MAX; /* the no-sync modes promise no durability to wait for */
+    return efs_raft_disk_covered_index(g->d, g->group, efs_raft_disk_synced_bytes(g->d));
+}
+
 static uint64_t disk_log_new_bytes(void *ctx)
 {
     struct raft_disk_group *g = group_of(ctx);
@@ -643,6 +654,7 @@ static const struct efs_raft_store disk_ops = {
     .destroy = disk_destroy,
     .batch_begin = disk_batch_begin,
     .batch_end = disk_batch_end,
+    .durable_index = disk_durable_index,
     .log_floor = disk_log_floor,
     .log_new_bytes = disk_log_new_bytes,
 };

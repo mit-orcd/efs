@@ -670,7 +670,12 @@ static int apply_committed(struct efs_raft *r)
 {
     if (r->recv_replies)
         return EFS_OK;
-    while (r->last_applied < r->commit_index) {
+    uint64_t to = r->commit_index;
+    if (r->last_applied < to && r->store->durable_index) {
+        uint64_t synced = r->store->durable_index(r->store_ctx); /* K567 */
+        if (synced < to) to = synced;
+    }
+    while (r->last_applied < to) {
         uint64_t idx = r->last_applied + 1;
         uint64_t term = 0;
         uint32_t clen = 0;

@@ -7477,8 +7477,10 @@ static int host_propose_impl(struct efs_raft_host *h, uint8_t group,
                     r = group_raft(h, group);
                     if (!r || efs_raft_role(r) != EFS_RAFT_LEADER)
                         rc = EFS_ERR_NOT_PRIMARY;
-                    else
+                    else {
                         host_note_durable_synced(h);
+                        host_pump_kick(h); /* apply waits for this sync (K567); the kick above ran before it */
+                    }
                     if (rc == EFS_OK && term && r)
                         *term = efs_raft_term(r);
                     host_publish_group(h, group);
