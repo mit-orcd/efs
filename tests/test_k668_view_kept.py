@@ -6,14 +6,15 @@ with that condition removed, to see its red."""
 import os, re, subprocess, sys, tempfile
 from pathlib import Path
 
-SRC = (Path(__file__).resolve().parent.parent / 'src/client/read.c').read_text()
+SRC_H = Path(__file__).resolve().parent.parent / 'src/client'
+SRC = (SRC_H / 'read.c').read_text()
 CLAUSES = {'size': 'size && right', 'right': 'right && ', 'ino': 'k->ino == ino && ', 'range': 'off + size <= k->size && ',
            'open': 'k->opened == opened && ', 'unsaved': '!unsaved &&', 'epoch': 'newest <= k->epoch && ',
            'held': ' && held'}
 
 known = re.search(r'static struct read_known \{.*?\} read_known\[READ_KNOWN_SLOTS\];', SRC, re.S).group(0)
 kept = re.search(r'static int read_view_kept\(.*?\n}\n', SRC, re.S).group(0)
-if os.environ.get('K668_DROP'):
+if os.environ.get('K668_DROP') in CLAUSES:
     clause = CLAUSES[os.environ['K668_DROP']]
     assert kept.count(clause) == 1, clause
     kept = kept.replace(clause, 'right' if clause == CLAUSES['size'] else '')
@@ -44,6 +45,34 @@ int main(void)
     return bad;
 }
 '''
+
+# read_held(): a row this mount has committed keeps its old mapping until the next pull (pull_first), so it is not held.
+tag = re.search(r'struct efs_map_tag \{.*?\};', (SRC_H / 'client_internal.h').read_text(), re.S).group(0)
+held = re.search(r'static int read_held\(.*?\n}\n', SRC, re.S).group(0)
+if os.environ.get('K668_DROP') == 'pull_first':
+    assert held.count(' && !ce.pull_first') == 1
+    held = held.replace(' && !ce.pull_first', '')
+PROGRAM = PROGRAM.replace('int main(void)\n{', '''
+#include <pthread.h>
+''' + tag + r'''
+#define READ_TAG_SLOTS 4
+static struct efs_map_tag read_tags[READ_TAG_SLOTS];
+static pthread_mutex_t read_known_mu = PTHREAD_MUTEX_INITIALIZER;
+struct efs_chunk_entry { uint64_t map_snap; uint8_t pull_first; };
+static struct { pthread_mutex_t idx_mu; int export; } g_client = {PTHREAD_MUTEX_INITIALIZER, 0};
+static struct efs_chunk_entry row = {.map_snap = 5};
+static int efs_export_get_chunk(int *e, efs_ino_t i, uint32_t ci, struct efs_chunk_entry *ce)
+{ (void)e; (void)i; (void)ci; *ce = row; return 0; }
+''' + held + r'''
+int main(void)
+{''').replace('    if (!bad)\n', r'''    struct read_known h = {.ino = 7, .opened = 100, .generation = 1, .epoch = 3, .revision = 9};
+    read_tags[5 % READ_TAG_SLOTS] = (struct efs_map_tag){.ino = 7, .snap = 5, .opened = 100, .generation = 1,
+                                                         .epoch = 3, .revision = 9, .size = 4096};
+    if (!read_held(7, 0, 1, 4096, &h)) { puts("FAIL: a held mapping"); bad = 1; }
+    row.pull_first = 1;
+    if (read_held(7, 0, 1, 4096, &h)) { puts("FAIL: pull_first"); bad = 1; }
+    if (!bad)
+''')
 
 with tempfile.TemporaryDirectory() as d:
     c = Path(d, 't.c')

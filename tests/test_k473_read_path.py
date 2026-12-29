@@ -140,6 +140,9 @@ int main(void){
  file();lose=6;lose_moves=1;CASE("lost fetches under a moving map",(rc_=ro(0,CS),ok=!rc_&&got==CS&&all(0,CS,16)));
  file();holds(0,0x22);ent[0].spans=1;lose=6;lose_moves=1;CASE("lost fetches, spans",(rc_=ro(0,CS),ok=!rc_&&got==CS&&all(0,CS,16)));
  file();lose=100;CASE("a fetch lost with nothing moving fails",(rc_=ro(0,CS),ok=rc_!=0&&!got));
+ /* K668: under the exclusive right the mappings may be kept ones naming fragments the servers moved: asked once more */
+ file();efs_client_read_right=1;lose=1;CASE("under the right a failed fetch is asked again",(rc_=ro(0,CS),ok=!rc_&&got==CS&&all(0,CS,10)));
+ file();efs_client_read_right=1;lose=100;CASE("under the right, once",(rc_=ro(0,CS),ok=rc_!=0&&!got&&fetches<=2));efs_client_read_right=0;
  /* a missing object while another chunk of its 1/256 bucket is being written: the 8 s bound (1 s a fetch here), same error */
  file();lose=1000000;collide=1;CASE("a missing object beside writes of its bucket ends after 8 s",(rc_=ro(0,CS),ok=rc_==EFS_ERR_NOT_FOUND&&!got&&fetches>=7&&fetches<=12));
  /* two chunks, each lost once, 9 s apart: the second is not judged by the first one's clock */

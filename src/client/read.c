@@ -2834,8 +2834,8 @@ static int read_held(efs_ino_t ino, uint32_t ci0, uint32_t ci1, uint64_t end, co
     pthread_mutex_lock(&g_client.idx_mu);
     for (uint32_t ci = ci0; ok && ci < ci1; ci++) {
         struct efs_chunk_entry ce;
-        ok = efs_export_get_chunk(&g_client.export, ino, ci, &ce) == 0 && ce.map_snap &&
-             (!snap || ce.map_snap == snap);
+        ok = efs_export_get_chunk(&g_client.export, ino, ci, &ce) == 0 && ce.map_snap && !ce.pull_first &&
+             (!snap || ce.map_snap == snap); /* pull_first: this mount committed it and the mapping is the older one */
         if (ok)
             snap = ce.map_snap;
     }
@@ -3739,6 +3739,12 @@ int efs_client_read_open(efs_ino_t ino, uint64_t offset, size_t size,
             return EFS_ERR_IO;
         rc = client_read_run(ino, offset, size, buf, out_len, &moved,
                              leased ? NULL : &inode);
+        /* K668: a kept mapping may name fragments the servers have moved since: ask once, and only then fail */
+        if ((rc == EFS_ERR_NOT_FOUND || rc == EFS_ERR_DECODE || rc == EFS_ERR_CHECKSUM || rc == EFS_ERR_IO) &&
+            efs_client_read_right) {
+            efs_client_read_right = 0;
+            continue;
+        }
         if (rc != EFS_OK)
             return rc == EFS_ERR_BUSY || rc == EFS_ERR_NET ? EFS_ERR_IO : rc;
         if (!moved)
