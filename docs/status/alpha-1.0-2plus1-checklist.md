@@ -433,7 +433,7 @@ Historical October 22 legend (retained):
 | K307 | telemetry to build: no tool joins the records of a mount and the servers; every investigation writes its own | Alpha 1.3 observability (D110; moved by the user, Dec 13 (wave 532)): one exporter and join tool | OPEN | no | [K307](k/K307.md) |
 | K308 | telemetry rule to enforce: nothing stops a counter or lock shared by all threads from being added to a path every call takes | Alpha 1.3 observability (D110; moved by the user, Dec 13 (wave 532)): the gate for no global atomic collectors | OPEN | no | [K308](k/K308.md) |
 | K309 | speed, not measured: uploads of new data running at the same time take one lock for the whole server to charge the quota | Alpha 1.1, storage engine and fragments (moved Dec 13); was Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K309](k/K309.md) |
-| K310 | speed, not measured: every read() answered from the cache writes one counter shared by all reading threads | Alpha 1.1 hot-path shared state (speed; no wrong result); back from 1.3 by the user, Dec 18 (D162) | OPEN | no | [K310](k/K310.md) |
+| K310 | speed, not measured: every read() answered from the cache writes one counter shared by all reading threads | Alpha 1.1 hot-path shared state (speed; no wrong result); back from 1.3 by the user, Dec 18 (D162) | CLOSED | no | [K310](k/K310.md) |
 | K311 | speed, not measured: every write() updates the mount's total of unsaved bytes and up to three more counters shared by all writers | Alpha 1.1 hot-path shared state (speed; no wrong result); back from 1.3 by the user, Dec 18 (D162) | OPEN | no | [K311](k/K311.md) |
 | K312 | speed, not measured: every answer from a server rewrites notes on its health and on the leader that all threads share | Alpha 1.1 hot-path shared state (speed; no wrong result); back from 1.3 by the user, Dec 18 (D162) | OPEN | no | [K312](k/K312.md) |
 | K313 | speed, not measured: creates, unlinks and uploads running at the same time wait on one lock that hands out operation numbers | Alpha 1.1 hot-path shared state (speed; no wrong result); back from 1.3 by the user, Dec 18 (D162) | OPEN | no | [K313](k/K313.md) |
@@ -794,7 +794,7 @@ Historical October 22 legend (retained):
 | K668 | a read() answered from the mount's own cache still asks a server for the file's attributes first: about 100 of 103 µs for 4 KiB | performance, measured | OPEN | no | [K668](k/K668.md) |
 | K669 | creating a file sends the create request to the server twice, first only to ask whether it is already known | performance, measured | OPEN | no | [K669](k/K669.md) |
 
-Current counts: 79 FIXED / 273 VERIFIED / 17 VERIFY / 21 CLOSED / 9 DECIDED / 270 OPEN (669 rows).
+Current counts: 79 FIXED / 273 VERIFIED / 17 VERIFY / 22 CLOSED / 9 DECIDED / 269 OPEN (669 rows).
 <!-- K-REGISTER:END -->
 
 

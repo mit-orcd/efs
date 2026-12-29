@@ -62,9 +62,11 @@ The 1.0.3 list is Mike's, typed on Dec 29 ("Yes, the new list"):
 3. Create without the first question ([K669](k/K669.md)).
 4. Repeated requests in `truncate()` ([K642](k/K642.md), only those inside one request).
 
-Dropped after [the measurement on 1.0.2](2026-12/client-calls-102-20261229.md), not planned: [K310](k/K310.md) (counter 0.47 %
-of the client's CPU), [K644](k/K644.md) (thread creation 1.4 % of the call), [K641](k/K641.md) (closing GETATTR 25 % of a
-shared read) and [K643](k/K643.md) (attributes of the parent 4.98 % of `creat()`; its `open()` part 10 %).
+Dropped after [the measurement on 1.0.2](2026-12/client-calls-102-20261229.md): [K310](k/K310.md) is closed, no cost found under its
+own condition (the counter's line holds 0.01 / 0.02 % of the client's samples at 32 reading threads, TCP / RDMA);
+[K644](k/K644.md) stays open, below the bar (threads 1.5 to 2.6 % of `pwrite()` + `fsync()`), no release planned;
+[K641](k/K641.md) (closing GETATTR 25 % of a shared read) and [K643](k/K643.md) (attributes of the parent 4.98 % of
+`creat()`; its `open()` part 10 %) are not planned.
 
 The split, 1.0.3 for speed and 1.0.4 for repairs, is the relayed word; the list is the typed one.
 

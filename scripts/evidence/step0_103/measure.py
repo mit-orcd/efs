@@ -8,6 +8,9 @@
                                    threads created per call from strace of the client
   measure.py kinds A_DIR LOG PID [OFFSET]   every request kind the client sends per call (frame headers seen by
                                    strace, TCP only), with the name each carries in one example call
+  measure.py own A_DIR             make A's files (then remount)
+  measure.py k310 A_DIR PROBE      cached pread() throughput at 1, 8 and 32 threads
+  measure.py k644 A_DIR LOG        thread create+join time inside fsync(), mount from the build timer.py patched
 """
 import os, re, signal, statistics, subprocess, sys, threading, time
 
@@ -54,7 +57,7 @@ def own(d):
     os.makedirs(f'{w}/creat', exist_ok=True)
     for i in range(8):
         put(f'{w}/sync-{i}', os.urandom(1 << 20))
-    for i in range(16):
+    for i in range(32):
         put(f'{w}/k310-{i}', os.urandom(4096))
     put(f'{w}/trunc', os.urandom(8192))
     return w
@@ -189,6 +192,42 @@ def kinds(d, log, pid, offset='0'):
         print(f'  example {seq[mid:mid + 12]}', flush=True)
 
 
+def k310(d, probe):
+    """Cached pread() throughput at 1, 8 and 32 reading threads, one file each. The files are made by an earlier mount
+    (`own`), so this mount reads them and did not write them."""
+    w = f'{d}/a'
+    for threads in (1, 8, 32):
+        lines = [subprocess.run([probe, 'read', w, str(threads), '2'], capture_output=True, text=True, timeout=90,
+                                check=True).stdout.split() for _ in range(ROUNDS)]
+        rate = [float(x[1].split('=')[1]) for x in lines]
+        med = [float(x[2].split('=')[1]) for x in lines]
+        print(f'K310 threads={threads} calls_per_s={statistics.median(rate):.0f} range={min(rate):.0f}..{max(rate):.0f}'
+              f' median_us={statistics.median(med):.1f}', flush=True)
+
+
+def k644(d, log):
+    """Time of thread creation plus join inside one fsync(), from the counting build's K644T lines."""
+    w = own(d)
+    time.sleep(3)
+    for c, k in (('fsync1', 1), ('fsync8', 8)):
+        meds, parts, made = [], [], set()
+        for r in range(ROUNDS):
+            start = os.path.getsize(log)
+            cell_calls(d, w, c, r, N, '')
+            time.sleep(0.5)
+            with open(log, errors='replace') as f:
+                f.seek(start)
+                got = [tuple(int(x.split('=')[1]) for x in line.split('K644T ')[1].split())
+                       for line in f if 'K644T ' in line]
+            assert len(got) >= N * k, (c, len(got))
+            made |= {n for n, _, _ in got}
+            meds.append(statistics.median(a + b for _, a, b in got) / 1000)
+            parts.append((statistics.median(a for _, a, _ in got) / 1000, statistics.median(b for _, _, b in got) / 1000))
+        print(f'K644 {c} create_plus_join_us={statistics.median(meds):.1f} range={min(meds):.1f}..{max(meds):.1f} '
+              f'create_us={statistics.median(p[0] for p in parts):.1f} join_us={statistics.median(p[1] for p in parts):.1f}'
+              f' threads_per_call={sorted(made)}', flush=True)
+
+
 def dump(log):
     """The last RPC-PROF line as {name: (count, us)}."""
     line = [x for x in open(log, errors='replace') if ' RPC-PROF calls=' in x][-1]
@@ -250,4 +289,4 @@ def count(d, log, pid):
 
 
 if __name__ == '__main__':
-    {'prep': prep, 'hold': hold, 'time': timed, 'count': count, 'kinds': kinds}[sys.argv[1]](*sys.argv[2:])
+    {'prep': prep, 'hold': hold, 'time': timed, 'count': count, 'kinds': kinds, 'own': lambda d: own(d), 'k310': k310, 'k644': k644}[sys.argv[1]](*sys.argv[2:])
