@@ -48,7 +48,19 @@ sessions' tests. Driver `4c2e9ef166` with `WIRE_NEW=1`. Built on fcstor007: `efs
 | `paths` | ran: held sends `without copy=24570 copied=6`; `efs: map 0 54`; 1,020 strided reads, 0 differ | ran: `without copy=0 copied=0` (no RDMA sends); `efs: map 0 54`; 0 differ |
 
 **K121:** this code does not have the repair and the cell still found no difference. The cell therefore did not
-reproduce the loss, and a pass of it on the repaired head does not show the repair.
+reproduce the loss, and a pass of it on the repaired head does not show the repair. The loss needs a truncate whose
+caller was told it failed and whose first copy is applied later (`tests/test_k121_late_truncate.py` on the repair branch
+holds that copy with `EFS_FAULT_HOLD_REQUEST_FILE`); this cell injects no fault and its truncates all succeed, so it is
+a regression guard only.
+
+The trial's command, once per transport (`SRC_DIR` is unused with `WIRE_NEW=1`); no `assert`, `abort`, `corrupt`,
+`checksum mismatch`, `panic` or `fatal` line is in the trial's logs:
+
+```
+WIRE_NEW=1 WIRE_MOUNTS="fcstor006 fcstor005" \
+WIRE_MEMBERS="fcstor005,172.16.223.59,/data1/12 fcstor006,172.16.223.60,/data1/12 fcstor007,172.16.223.61,/data1/12" \
+python3 scripts/evidence/tests_transport/wire_run.py 1029e4006ee3-fc . rdma
+```
 
 | Added cell | What it does | PASS |
 |---|---|---|
@@ -61,7 +73,7 @@ existing patch `scripts/evidence/k401/count_map.py`, is `efs: map <asks dropped>
 the counts only and does not prove that the K401 path was taken** (no counter for reads served by a read-ahead mapping
 exists; the cell passes on any figures). No product counter was added. The other cells use the plain build.
 
-**To run it** (hosts held, no other preparation): in a screen on a mount host
+**To run it** (hosts held, no other preparation): in a screen on a host with the run hosts' CPU model (an fcstor host)
 `scripts/evidence/tests_transport/wire_build.sh TREE_REF COMMIT12`; copy `scripts/evidence/tests_transport/wire_member.sh`
 and `scripts/evidence/tests_transport/wire_data.py` into `~/orcd/scratch/efs/wire-<commit12>/` as
 `scripts_wire_member.sh` and `scripts_wire_data.py`; then on the controller
@@ -74,4 +86,6 @@ through the `orcd` wrapper (its short remote workers are not in screens; daemons
 Stores `wire-71f6ff7dbf91-{rdma,tcp}` under the volumes above, mount directories under `/tmp/efs/mounts/` on fcstor004
 and 006. No process, screen or mount of this run is left.
 The trial: logs under `~/orcd/scratch/efs/wire-1029e4006ee3-fc/{rdma,tcp}`, stores `wire-1029e4006ee3-fc-{rdma,tcp}`
-under `/data1/12` on fcstor005 to 007; the failed attempt's `wire-1029e4006ee3` directories likewise. Holds released.
+under `/data1/12` on fcstor005 to 007; from the failed attempt, `~/orcd/scratch/efs/wire-1029e4006ee3` (its build) and
+stores `wire-1029e4006ee3-{rdma,tcp}` under `/data1/12` on the same three hosts. Mount directories
+`/tmp/efs/mounts/wire-1029e4006ee3-fc-{rdma,tcp}` on fcstor005 and 006. Holds released.
