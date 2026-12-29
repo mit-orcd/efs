@@ -28,7 +28,12 @@ on() { "$CO/orcd" "$1" "$2" < /dev/null; }
 put() { "$CO/orcd" $MH "cat > $2" < "$1"; }
 HELD=() LIVE=0   # LIVE: processes of this run may be running on the hosts, so the holds are kept
 release() {
-    [ $LIVE = 1 ] && { echo "holds KEPT: the run is not over. Later: $HERE/step.sh collect $ID $SHA $RUN"; return; }
+    if [ $LIVE = 1 ]; then
+        echo "holds KEPT: the run is not over. Later: $HERE/step.sh collect $ID $SHA $RUN"
+        echo "if it will never say DONE, look that nothing of $RUN runs on the hosts, then release each:"
+        for h in "${HELD[@]+"${HELD[@]}"}"; do echo "  curl -sS -H 'Content-Type: application/json' -d '{\"session_id\":\"$ID\",\"host\":\"$h\"}' http://127.0.0.1:8765/api/release"; done
+        return
+    fi
     for h in "${HELD[@]+"${HELD[@]}"}"; do curl -sS -H 'Content-Type: application/json' -d "{\"session_id\":\"$ID\",\"host\":\"$h\"}" http://127.0.0.1:8765/api/release > /dev/null && echo "released $h"; done
 }
 trap release EXIT
@@ -72,6 +77,12 @@ LIVE=0; on $MH "cat $R/out"
 ip=(); for h in "${MEMBERS[@]}"; do a=$(on $h "ip -4 -o addr show ibs1f0 | awk '{split(\$4,a,\"/\"); print a[1]}'"); [ -n "$a" ] || notrun "$h: no address on ibs1f0"; ip+=($a); done
 EPS=()
 LIVE=1
+end_agents() {   # before the driver: tell every agent to end and every watcher to quit, then the holds can go
+    for t in tcp rdma; do for a in base head; do for i in 0 1 2; do
+        on ${MEMBERS[$i]} "c=$S/ctl-$t-$a; if [ -d \$c/m$i ]; then echo end > \$c/m$i/step-0001; touch \$c/quit; fi" || return
+    done; done; done
+    LIVE=0
+}
 for t in tcp rdma; do
     port=22400; [ $t = rdma ] && port=22500
     for a in base head; do
@@ -82,10 +93,10 @@ for t in tcp rdma; do
             on ${MEMBERS[$i]} "mkdir -p $c/m$i /data1/$SLOT/$RUN-screen && chmod 700 /data1/$SLOT/$RUN-screen && export SCREENDIR=/data1/$SLOT/$RUN-screen && \
               screen -dmS k401-w-$t-$a-$i bash -c \"bash $S/netwatch.sh $c $i /data1/$SLOT > $c/m$i/watch.log 2>&1\" && \
               screen -dmS k401-a-$t-$a-$i bash -c \"bash $S/scripts/evidence/k594/agent.sh $c $i ${ip[$i]} $((port+i)) ${ip[0]}:$port /data1 $SLOT $S $DEV $S/$a - - - 4000 > $c/m$i/agent.log 2>&1\"" \
-                || notrun "agent not started on ${MEMBERS[$i]} (those started stop by themselves after 15 minutes)"
+                || { end_agents; notrun "agent not started on ${MEMBERS[$i]}"; }
         done
     done
 done
-on $MH "export SCREENDIR=$R/screen; screen -dmS k401rate bash -c '$SIZE bash $R/remote.sh run $R $S $DEV ${EPS[*]} > $R/nohup 2>&1'" || notrun "driver not started"
+on $MH "export SCREENDIR=$R/screen; screen -dmS k401rate bash -c '$SIZE bash $R/remote.sh run $R $S $DEV ${EPS[*]} > $R/nohup 2>&1'" || { end_agents; notrun "driver not started"; }
 echo "launched $RUN; waiting (about 25 minutes)"
 finish

@@ -120,7 +120,7 @@ try:
         print('leaders placed', a, leaders(a), flush=True)
     formed = time.monotonic()
     for a in ARMS:
-        m, said = mount(a, 'fill')
+        m, said = mount(a, 'fill-' + a)
         subprocess.run([str(R / 'cells'), 'fill', str(m.path / 'big'), str(BIG)], check=True)
         unmount(m)
         print('filled', a, said, flush=True)
@@ -132,8 +132,12 @@ try:
             F[a].place_leaders(C[a], 1)
         m, said = mount(a, '%s-%d-%s%s' % (name, rnd, a, again))
         at_start, g0, d0 = leaders(a), gets(a), drives()
-        p = subprocess.run([str(R / 'cells'), mode, str(m.path / 'big'), str(BIG), str(SECS), str(readers),
-                            str(block)], capture_output=True, text=True, timeout=300)
+        try:
+            p = subprocess.run([str(R / 'cells'), mode, str(m.path / 'big'), str(BIG), str(SECS), str(readers),
+                                str(block)], capture_output=True, text=True, timeout=300)
+        except subprocess.TimeoutExpired:  # the mount is left as it is: unmounting a hung one can hang too
+            print('READFAIL %s %s round %d no answer in 300 s' % (a, name, rnd), flush=True)
+            raise SystemExit(1)
         if p.returncode:
             unmount(m)
             print('READFAIL %s %s round %d rc=%d %s' % (a, name, rnd, p.returncode, p.stderr.strip()[-300:]),

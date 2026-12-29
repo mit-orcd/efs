@@ -61,7 +61,10 @@ def main(sha, dev, d, rounds=3):
     seen = set()
     for transport, cell in BARS:
         f = Path(d) / ('rate-%s.out' % transport)
-        v, why = judge(f.read_text(errors='replace') if f.exists() else '', transport, cell, dev, rounds)
+        try:
+            v, why = judge(f.read_text(errors='replace') if f.exists() else '', transport, cell, dev, rounds)
+        except (ValueError, KeyError, TypeError, ZeroDivisionError) as e:  # a cut or broken line: four lines all the same
+            v, why = 'NOTRUN', 'a line could not be read: %r' % e
         seen.add(v)
         print('RESULT k401-%s-%s %s %s %s%s' % (transport, cell, sha, v, 'TRIAL ' if rounds < 3 else '', why))
     return 1 if 'failed' in seen else 3 if 'NOTRUN' in seen else 0

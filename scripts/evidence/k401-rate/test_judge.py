@@ -93,4 +93,13 @@ with tempfile.TemporaryDirectory() as d:
 assert rc == 3 and [x.split()[1:4] for x in lines] == [
     ['k401-tcp-seq8', '000000000000', 'passed'], ['k401-tcp-stride12', '000000000000', 'passed'],
     ['k401-rdma-seq8', '000000000000', 'NOTRUN'], ['k401-rdma-stride12', '000000000000', 'NOTRUN']], lines
+# a driver killed mid-line, and a base figure of 0: still four lines, NOTRUN
+zero = [dict(r, gib_s=0) if r['tree'] == 'base' else r for r in R]
+for broken in (text(M, R, done=False) + '\n{"transport": "tc', text(M, zero)):
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / 'rate-tcp.out').write_text(broken)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = J.main('0' * 12, 'mlx5_2', d)
+    assert rc == 3 and [x.split()[3] for x in out.getvalue().splitlines()] == ['NOTRUN'] * 4, out.getvalue()
 print('test_judge: ok')
