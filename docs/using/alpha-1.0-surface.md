@@ -13,7 +13,7 @@ For setup and everyday use, start with the [user guide](alpha-1.0-guide.md).
 see the [record](#decision-of-the-proposed-rows-nov-24) at the end of this page.
 
 [Alpha guide](alpha-1.0-guide.md) · [POSIX subset](alpha-1.0-posix.md) ·
-Release notes of [1.0](../release-notes/alpha-1.0.md), [1.0.1](../release-notes/alpha-1.0.1.md) and [1.0.2](../release-notes/alpha-1.0.2.md) ·
+Release notes of [1.0](../release-notes/alpha-1.0.md), [1.0.1](../release-notes/alpha-1.0.1.md), [1.0.2](../release-notes/alpha-1.0.2.md) and [1.0.3](../release-notes/alpha-1.0.3.md) ·
 [Findings](../status/2026-10/s-docs-alpha-1.0-20261024.md)
 
 The alpha profile (A2) is: Linux FUSE client, RDMA or TCP, direct fragment

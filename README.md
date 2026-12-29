@@ -5,7 +5,7 @@ servers into one filesystem that applications access through a FUSE mount.
 Data is spread across the servers, with two data fragments and one parity
 fragment per chunk (2+1 erasure coding).
 
-**Alpha 1.0.2: use disposable data on a trusted network.** It supports
+**Alpha 1.0.3: use disposable data on a trusted network.** It supports
 3 to 16 servers over TCP or RDMA. Larger clusters add capacity, not protection
 against two simultaneous node losses. Power-loss durability is not yet
 qualified, and daemon ports have no authentication.
@@ -13,9 +13,9 @@ qualified, and daemon ports have no authentication.
 You can add servers online. Small files are packed automatically in the
 background, and directory-local `.efs` commands provide listings, search and
 statistics. Removing servers and redistributing existing data are not
-supported in this alpha. Read the [1.0.2 release notes](docs/release-notes/alpha-1.0.2.md) and
-the limitations of [1.0](docs/release-notes/alpha-1.0.md) and [1.0.1](docs/release-notes/alpha-1.0.1.md)
-before choosing a workload.
+supported in this alpha. Read the [1.0.3 release notes](docs/release-notes/alpha-1.0.3.md) and
+the limitations of [1.0](docs/release-notes/alpha-1.0.md), [1.0.1](docs/release-notes/alpha-1.0.1.md) and
+[1.0.2](docs/release-notes/alpha-1.0.2.md) before choosing a workload.
 
 ## Build and start
 
