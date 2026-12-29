@@ -61,6 +61,8 @@ sub('static int dcache_trace_on(void){return 0;}',
     'static int dcache_trace_on(void){return 0;}\n__attribute__((unused)) static void wb_note_unused(void){}')
 
 code += hint + '\n' + fn('dcache_fetch_merge_base') + r'''
+void k_truncate(int seen);
+#define own_run_of(o,own) do{uint32_t a0=0,n0=0;efs_chunk_own_run((o),dcache_one_run((own),LEN,&a0,&n0),a0,n0,LEN);}while(0)
 uint64_t k_setup(void);
 uint64_t k_committed(void);
 int k_apply(uint64_t base_gen,uint32_t n,uint64_t seq,uint32_t delta_off,uint32_t delta_len,uint64_t tag);
@@ -104,6 +106,7 @@ static int arm(const char *what,int pulled,int flush,int repull,int fetch,int pl
  memset(&obs,0,sizeof(obs));
  assert(dcache_fetch_merge_base(INO,CI,whole_own?NULL:base,LEN,&obs,&have)==EFS_OK);
  memcpy(base+at,slot.data+at,n);
+ own_run_of(&obs,slot.own);
  uint64_t bg=have?obs.generation:0,s1=dcache_seq_next(&slot);
  assert(dcache_put_now(INO,CI,base,LEN,bg,s1,LEN,0,0,&obs)==EFS_OK); /* as the flush: an empty observation when no row */
  slot.base_gen=bg;slot.have_base=have;
@@ -162,6 +165,70 @@ static void span_arm(void)
  assert(rc==EFS_OK&&k_committed()==confirmed);
  puts("span, base 0\n  accepted: range [400,700) added over the committed object, which stays");
 }
+/* An image of the program's own [0,n) built on a "no row" (zeros after n), as a flush PUTs it; `base` is what the PUT
+ * names before the hint. */
+static void own_put(uint32_t n,uint64_t base)
+{
+ uint8_t img[LEN];memset(img,0,LEN);memset(img,'A',n);
+ memset(&slot,0,sizeof(slot));slot.ino=INO;slot.ci=CI;slot.len=LEN;own_set(&slot,0,n);
+ struct efs_chunk_entry obs;memset(&obs,0,sizeof(obs));
+ own_run_of(&obs,slot.own);
+ slot.base_gen=base;
+ assert(dcache_put_now(INO,CI,img,LEN,base,dcache_seq_next(&slot),n,0,0,&obs)==EFS_OK);
+}
+static void fresh(struct efs_chunk_rec *mine)
+{
+ for(uint64_t i=0;g_putid&&i<=g_putid_mask;i++)g_putid[i].ino=0;
+ g_putid_live=g_putid_used=0;memset(g_cbase,0,sizeof(g_cbase));
+ confirmed=k_setup();row.generation=confirmed;
+ *mine=(struct efs_chunk_rec){.ino=INO,.chunk_index=CI,.chunk_generation=confirmed,.file_generation=1};
+}
+/* sends the slot's record; 1 accepted (the committed object moved), 0 STALE (it stays) */
+static int sent_stored(const char *what,int want,struct efs_chunk_rec *out)
+{
+ struct efs_chunk_rec rec;uint64_t seq,before=k_committed();
+ record(&rec,&seq);
+ int rc=k_apply(rec.base_gen,0,0,0,0,++tag);
+ assert(rc==EFS_OK||rc==EFS_ERR_STALE);
+ assert((rc==EFS_OK)==(k_committed()!=before));
+ printf("%s\n  %s%s\n",what,rc==EFS_OK?"STORED":"STALE, the committed object stays",(rc==EFS_OK)==want?"":"  <- RED");
+ if(out){*out=rec;out->chunk_generation=rec.chunk_generation;}
+ return (rc==EFS_OK)!=want;
+}
+/* which images may take the remembered base: own bytes from 0 reaching as far as the noted image */
+static int own_arms(void)
+{
+ struct efs_chunk_rec mine,first;uint64_t seq;int red=0;
+ /* K88, short: the second image is PUT while the first one's REPORT is still out, so the entry is replaced */
+ fresh(&mine);
+ own_put(300,confirmed);record(&first,&seq);
+ assert(k_apply(first.base_gen,0,0,0,0,++tag)==EFS_OK);
+ own_put(700,0);
+ cbase_note(&first);
+ red+=sent_stored("k88 short: own [0,700) after own [0,300) was committed",1,NULL);
+ fresh(&mine);
+ own_put(300,confirmed);record(&first,&seq);
+ assert(k_apply(first.base_gen,0,0,0,0,++tag)==EFS_OK);
+ cbase_note(&first);
+ own_put(200,0);
+ red+=sent_stored("shorter than noted: own [0,200) after own [0,300)",0,NULL);
+ fresh(&mine);cbase_note(&mine);
+ own_put(700,0);
+ red+=sent_stored("short over longer: own [0,700), noted image of unknown length",0,NULL);
+ /* another mount rewrites the chunk after the noted commit */
+ fresh(&mine);cbase_note(&mine);
+ assert(k_apply(confirmed,0,0,0,0,++tag)==EFS_OK);
+ own_put(LEN,0);
+ red+=sent_stored("peer rewrite after the noted commit: whole own image",0,NULL);
+ /* truncate() shrinks (and the file grows again) between the noted commit and the next own image */
+ fresh(&mine);cbase_note(&mine);k_truncate(0);
+ own_put(LEN,0);
+ red+=sent_stored("truncate() not yet seen by the writer: whole own image",0,NULL);
+ fresh(&mine);cbase_note(&mine);k_truncate(1);
+ own_put(300,0);
+ red+=sent_stored("truncate() seen by the writer: own [0,300)",0,NULL);
+ return red;
+}
 int main(void)
 {
  setvbuf(stdout,NULL,_IOLBF,0);
@@ -178,6 +245,7 @@ int main(void)
    assert(!k88&&k_committed()!=confirmed); } /* taken at once: a refusal would have run a replay */
  whole_own=noted_after=0;
  span_arm();
+ lost+=own_arms();
  lost+=arm("forgotten",RIGHT,RIGHT,NOROW,NOROW,1); /* cbase_reconcile drops the hint the refused record was sent on */
  lost+=arm("all no row",NOROW,NOROW,NOROW,NOROW,0); /* the flush's own absent branch drops the hint */
  behind=3;lost+=arm("behind for 3 rounds",OLDER,OLDER,RIGHT,RIGHT,0);behind=0;

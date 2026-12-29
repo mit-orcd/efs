@@ -18,6 +18,14 @@ uint64_t k_committed(void)
     return gen_of(&f, 0);
 }
 
+/* The product's shrink of the file to half a chunk; `seen`: the writer's next record carries the new content epoch. */
+void k_truncate(int seen)
+{
+    CHECK(shrink(&f) == EFS_OK, "shrink");
+    if (seen)
+        CHECK(efs_meta_apply_get_inode(f.kv, f.ino, &f.row) == EFS_OK, "row");
+}
+
 /* The record's compare fields, as host_pub_pack_inner() copies them; `tag` is the ticket sequence (same session as
  * the confirmed image, admitted later). */
 int k_apply(uint64_t base_gen, uint32_t delta_base_n, uint64_t delta_base_seq, uint32_t delta_off, uint32_t delta_len,
