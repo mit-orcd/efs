@@ -364,7 +364,7 @@ def main():
     if os.geteuid() == 0 or socket.gethostname().split('.')[0] != 'fcstor012':
         ap.error('run only as the booked ordinary user on fcstor012')
     if any(k.startswith('EFS_FAULT_') for k in os.environ):
-        ap.error('clear inherited fault injection before starting')
+        ap.error('unset inherited test-hook settings before starting')
     args.server_tree = args.server_tree.resolve(strict=True)
     args.reader = args.reader.resolve(strict=True)
     args.metadata = args.binary.endswith('efsd-meta')

@@ -1,9 +1,9 @@
 # Metadata and file storage at the server boundary
 
-Source locations refer to the wire revision `9fdfd960103be628ca8ee71961206bb1430adaf5`.
+Source locations refer to the message-format revision `9fdfd960103be628ca8ee71961206bb1430adaf5`.
 Use `git show <revision>:src/server/<file>` to read a line. The seam adds an
 include to each of the four callers. Counts are direct calls between server
-translation units, including guarded and fault-only code. The shutdown
+translation units, including code under compile-time conditions and test-hook-only code. The shutdown
 registration is a separate reference. The weak declaration in `store.c:3281`
 does not count. Inline helpers, macros and calls into libraries are outside
 this count.
@@ -18,7 +18,7 @@ this count.
 The four callers use 58 functions at 119 call sites and register
 `server_put_sync_abandon` once. The eleven files make 77 direct calls
 back into the other server files. The shared pool and metrics helpers are
-included in this reverse count.
+included in this count in the other direction.
 
 ## What must remain real
 
@@ -26,7 +26,7 @@ The existing daemon skips storage workers and storage barriers in metadata
 mode. It still maintains a node table. A join changes peers, records their
 addresses and persists them. A restart loads them and may rejoin in the
 background. A heartbeat also reports GC activity and expiry. The following
-definitions were in `store.c` at the wire revision.
+definitions were in `store.c` at the message-format revision.
 
 - `server_dedupe_nodes_locked` – Merge repeated node IDs under the server lock.
 - `server_format_storage_paths` – Render the path field for the node record or HELLO.
@@ -52,7 +52,7 @@ reclaim counters because this mode has no fragment journal.
 The reduced daemon keeps the UUID and epoch check for local revocation.
 There is no fragment certificate to write. File operations must be
 refused before dispatch. An unexpected storage call reports its function
-and stops. The tables below describe the original wire revision.
+and stops. The tables below describe the original message-format revision.
 
 ## Call sites
 

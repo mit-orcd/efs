@@ -122,14 +122,14 @@ def catalogue():
 def plan(out, env):
     makefile = Path('Makefile').read_text()
     nested = set(re.findall(r'^\t\$\(MAKE\) (test-[a-z-]+)$', makefile, re.M))
-    # A new forced or compound recursive recipe needs human inspection before
+    # A new compound or always-rebuild recursive recipe needs human inspection before
     # even a dry run. The other recursive targets (check, sanitize-check,
     # test-faults) are outside the fast target and never requested.
     block = makefile.split('\ntest: all ', 1)[1].split('\n\n', 1)[0]
     if (not nested <= CHILDREN or re.search(r'^\t[@-]*\+', makefile, re.M)
             or any('$(MAKE)' in line and line.strip() not in
                    {'$(MAKE) ' + n for n in CHILDREN} for line in block.splitlines())):
-        raise ValueError('unreviewed recursive or forced Make command')
+        raise ValueError('unreviewed recursive or always-rebuild Make command')
     with (out / 'plan.log').open('xb') as log:
         p = subprocess.run(['make', '-n', '--no-print-directory', 'MAKE=:', 'test',
                             *sorted(nested)], env=env, stdout=log, stderr=subprocess.STDOUT,

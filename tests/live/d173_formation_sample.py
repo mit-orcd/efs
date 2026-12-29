@@ -158,7 +158,7 @@ def main():
     if not re.fullmatch(r'/data1/\d\d/.+', str(root)):
         parser.error('EFS_STORE_ROOT must be inside the assigned numbered data slot')
     if os.geteuid() == 0 or any(k.startswith('EFS_FAULT_') for k in os.environ):
-        parser.error('requires ordinary user and no fault injection')
+        parser.error('requires the normal login user and no test-hook settings')
     work = root / f'formation-{args.binary}'
     work.mkdir()
     print('kept', work, flush=True)

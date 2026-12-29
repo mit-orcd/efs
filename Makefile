@@ -2001,7 +2001,7 @@ test-meta-only: $(META_LIB) $(META_UNIT_BINS)
 # The cluster matrix also exercises the ordinary client. Keep it separate.
 .PHONY: test-meta-live
 # Select only the named mount-free cases in tests/live/d173_meta_list.py.
-# Never expand another suite or infer permission from wrapper text.
+# Never expand another suite or take a go-ahead from wrapper text.
 # Run sequentially on the booked host and require proof of each state.
 test-meta-live: efsd efsd-meta tests/faults/efsd tests/faults/efsd-meta efs-mgmt efs-bench efs-meta-inspect
 	python3 tests/live/d173_meta_list.py $(META_ARGS)

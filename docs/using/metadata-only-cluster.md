@@ -62,7 +62,7 @@ stop only member 3. The first two still form a quorum. Repeat just member
 3's start line with its original directory. Check both groups again.
 
 Use one directory per member. A quota suffix, multiple paths, fragment
-writer settings, a separate metadata root, profiling options and a join
+writer settings, a separate metadata directory, profiling options and a join
 from a full member are refused. A file-data request cannot store content
 here. A mount is refused. Preserve the stores and logs if a stop reports a
 durability failure.

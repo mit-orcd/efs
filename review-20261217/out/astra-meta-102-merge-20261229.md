@@ -16,7 +16,7 @@ Line ranges are inclusive in the initial merge output, including conflict marker
 
 | File with conflict | Lines in conflict | How resolved |
 |---|---|---|
-| `Makefile` | 2513–2517 | Both. Link the pump test with the union of fault wrappers. |
+| `Makefile` | 2513–2517 | Both. Link the pump test with the union of test-hook wrappers. |
 | `docs/how-it-works/diagnostics.md` | 8–12, 55–59, 121–125, 196–207 | Both. Generate diagnostics and retain both sets of functions. |
 | `docs/how-it-works/raft-host-map.md` | 211–215 | Both. Generate diagnostics and retain both sets of functions. |
 | `docs/status/k/K395.md` | 25–50 | 1.0.2. Use the complete release row. |
@@ -78,7 +78,7 @@ The 1.0.2 source-including fixture tests/test_kv_manifest_open.c defined open_st
 | test_d173_cycle.py --wrapper | NOTRUN, no metadata mode | PASS, eight stable names and detected 42 vs 41 rows on the altered copy |
 | make docs-check | NOTRUN on plain | PASS on Mac |
 
-Both fast runs use tests/live/d173_fast.py under Make's libfuse environment. See fast/results.tsv and fast/excluded.tsv. Both had skipped cases in test_raft and test_b_geometry. Nine D173 commands are absent on release. The merged full-member guard found read-repair absent. The seven follow-ups below were individual reruns.
+Both fast runs use tests/live/d173_fast.py under Make's libfuse environment. See fast/results.tsv and fast/excluded.tsv. Both had skipped cases in test_raft and test_b_geometry. Nine D173 commands are absent on release. The merged full-member check found read-repair absent. The seven follow-ups below were individual reruns.
 
 | Initial red line | Plain | Merged finding and repair |
 |---|---|---|
@@ -109,4 +109,4 @@ Counts use rev-list HEAD..branch and the branch diff from its common base. astra
 - 388701b3b4a2df82734895b5e76101ad6b1325ae, server fixtures
 - 66764ade7573de6d9da323aaa2c785b2dc689beb, identity, replay and reply fixtures
 
-Unfiltered and POSIX suites outstanding. The tech lead schedules release coverage. Read-only shared sources, no push. Private roots retained on fcstor012 in /data1/09/ are astra102-plain-20261229 and astra102-merge-20261229. On fstor007 in /data1/efs/runs/ they are astra102-fastplain-20261229, astra102-fastmerge-20261229, astra102-units0-20261229 and astra102-mergechecks-20261229.
+Unfiltered and POSIX suites outstanding. The tech lead schedules release coverage. Read-only shared sources, no push. Private run directories retained on fcstor012 in /data1/09/ are astra102-plain-20261229 and astra102-merge-20261229. On fstor007 in /data1/efs/runs/ they are astra102-fastplain-20261229, astra102-fastmerge-20261229, astra102-units0-20261229 and astra102-mergechecks-20261229.

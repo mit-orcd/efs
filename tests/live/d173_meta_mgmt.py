@@ -40,7 +40,7 @@ def run(command, *args, member=1, absent=False):
 
 
 def refused(command, *args):
-    """A call this unprivileged user may not make: the member answers EACCES."""
+    """A call this normal user may not make: the member answers EACCES."""
     rc, out = c.mgmt(command, c.ep(1), *args)
     assert "rc=-16 " in out, f"{command} {args}: rc={rc}\n{out}"
     print("refused", command, *args, flush=True)
