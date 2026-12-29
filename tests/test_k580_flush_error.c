@@ -9,6 +9,7 @@
 #include "efs/put_ticket.h"
 #include "efs/session.h"
 #include "../src/kv/kv_lsm_internal.h"
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -137,6 +138,45 @@ static void sweep_case(struct efs_kv *kv)
     efs_kv_lsm_close(kv);
 }
 
+/* A merge run by the applying thread (no compactor thread) has its write refused once: what the thread's
+ * failure does, this one does too, so it is not tried again by every batch. */
+static __thread int refuse_fsync;
+static int fsync_refused;
+int __real_fsync(int fd);
+int __wrap_fsync(int fd)
+{
+    if (refuse_fsync) {
+        refuse_fsync = 0;
+        fsync_refused++;
+        errno = EIO;
+        return -1;
+    }
+    return __real_fsync(fd);
+}
+
+static void merge_case(struct efs_kv *kv)
+{
+    static const uint8_t k[2] = {'m', 0};
+    struct efs_kv_lsm_cfg cfg = {.sync_mode = EFS_KV_LSM_NOSYNC, .memtable_max = 1, .l0_max = 2};
+    efs_kv_lsm_close(kv);
+    kv = efs_kv_lsm_open(dir, &cfg);
+    CHECK(kv != NULL, "reopen");
+    kv_compactor_stop(kv->ctx);
+    for (int i = 0; i < 2; i++)
+        CHECK(efs_kv_put(kv, k, 2, k, 2) == EFS_OK && efs_kv_lsm_flush(kv) == EFS_OK, "an L0 segment");
+    refuse_fsync = 1;
+    int rc = efs_kv_put(kv, k, 2, k, 2);
+    int next = efs_kv_put(kv, k, 2, k, 2);
+    if (!fsync_refused) {
+        printf("NOTRUN k580 merge: no inline merge wrote\n");
+        exit(2);
+    }
+    printf("merge: batch rc=%d next batch rc=%d refused=%d\n", rc, next, fsync_refused);
+    CHECK(rc == EFS_OK, "the logged batch is OK");
+    CHECK(next == EFS_ERR_IO, "a failed inline merge latches the store");
+    efs_kv_lsm_close(kv);
+}
+
 struct drain { struct efs_put_stream st; uint32_t moved; };
 
 static int drain_entry(struct efs_kv *kv, void *p)
@@ -197,7 +237,7 @@ static void drain_case(struct efs_kv *kv)
 
 int main(int argc, char **argv)
 {
-    CHECK(argc == 2, "usage: test_k580_flush_error sweep|drain");
+    CHECK(argc == 2, "usage: test_k580_flush_error sweep|drain|merge");
     efs_test_path(dir, sizeof(dir), "efs-k580-XXXXXX");
     CHECK(efs_test_mkdtemp(dir), "tmpdir");
     struct efs_kv_lsm_cfg cfg = {.sync_mode = EFS_KV_LSM_NOSYNC};
@@ -205,6 +245,8 @@ int main(int argc, char **argv)
     CHECK(kv != NULL, "open");
     if (!strcmp(argv[1], "sweep"))
         sweep_case(kv);
+    else if (!strcmp(argv[1], "merge"))
+        merge_case(kv);
     else
         drain_case(kv);
     printf("PASS k580 %s\n", argv[1]);
