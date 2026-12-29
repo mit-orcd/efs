@@ -24,8 +24,14 @@
 void *__real_calloc(size_t, size_t);
 static __thread int refuse; /* the applying thread only: the bloom thread allocates too */
 static int refused;
+static __thread int slot_countdown; /* refuse the Nth segment-list allocation of a merge */
+static int slot_refused;
 void *__wrap_calloc(size_t a, size_t b)
 {
+    if (slot_countdown && b == sizeof(struct seg_slot) && !--slot_countdown) {
+        slot_refused++;
+        return NULL;
+    }
     if (refuse && a == 1 && b == sizeof(struct kv_imm)) {
         refuse = 0;
         refused++;
@@ -207,6 +213,31 @@ static void nothread_case(struct efs_kv *kv)
     efs_kv_lsm_close(kv);
 }
 
+/* A merge refused one of its segment lists answers NOMEM and frees each list once. */
+static void listalloc_case(struct efs_kv *kv)
+{
+    static const uint8_t k[2] = {'l', 0};
+    for (int i = 0; i < 2; i++)
+        CHECK(efs_kv_put(kv, k, 2, k, 2) == EFS_OK && efs_kv_lsm_flush(kv) == EFS_OK, "an L0 segment");
+    for (int n = 1;; n++) {
+        int before = slot_refused;
+        slot_countdown = n;
+        int rc = efs_kv_lsm_compact(kv);
+        slot_countdown = 0;
+        if (slot_refused == before) {
+            CHECK(rc == EFS_OK, "the merge with nothing refused");
+            break;
+        }
+        printf("listalloc: allocation %d refused, merge rc=%d\n", n, rc);
+        CHECK(rc == EFS_ERR_NOMEM, "a refused list is NOMEM");
+    }
+    if (slot_refused < 2) {
+        printf("NOTRUN k580 listalloc: %d list allocations refused\n", slot_refused);
+        exit(2);
+    }
+    efs_kv_lsm_close(kv);
+}
+
 struct drain { struct efs_put_stream st; uint32_t moved; };
 
 static int drain_entry(struct efs_kv *kv, void *p)
@@ -267,7 +298,7 @@ static void drain_case(struct efs_kv *kv)
 
 int main(int argc, char **argv)
 {
-    CHECK(argc == 2, "usage: test_k580_flush_error sweep|drain|merge|nothread");
+    CHECK(argc == 2, "usage: test_k580_flush_error sweep|drain|merge|nothread|listalloc");
     efs_test_path(dir, sizeof(dir), "efs-k580-XXXXXX");
     CHECK(efs_test_mkdtemp(dir), "tmpdir");
     struct efs_kv_lsm_cfg cfg = {.sync_mode = EFS_KV_LSM_NOSYNC};
@@ -279,6 +310,8 @@ int main(int argc, char **argv)
         merge_case(kv);
     else if (!strcmp(argv[1], "nothread"))
         nothread_case(kv);
+    else if (!strcmp(argv[1], "listalloc"))
+        listalloc_case(kv);
     else
         drain_case(kv);
     printf("PASS k580 %s\n", argv[1]);

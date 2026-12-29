@@ -1376,6 +1376,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_k580_flush_error drain
 	./tests/test_k580_flush_error merge
 	./tests/test_k580_flush_error nothread
+	./tests/test_k580_flush_error listalloc
 	./tests/test_k503_export_memory
 	./tests/test_k503_merge
 	./tests/test_k507_damaged_apply

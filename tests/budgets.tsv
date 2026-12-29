@@ -1367,6 +1367,9 @@ python3 tests/test_k005_fenced_mutations.py	110	2	fcstor005 (Dec 22), eight copi
 ./tests/test_kv_seg_open_errno	5	1	fast suite, 5 s ceiling (new; to be re-fitted from gate timings)	test	kv	K353: kv_seg_open under EMFILE is not NOT_FOUND; ENOENT stays NOT_FOUND
 ./tests/test_k580_flush_error sweep	5	1	fast suite, 5 s ceiling (new; to be re-fitted from gate timings)	test	kv	K580: a logged batch answers OK when the trailing flush's allocation is refused; the sweep entry applies once
 ./tests/test_k580_flush_error drain	5	1	fast suite, 5 s ceiling (new; to be re-fitted from gate timings)	test	kv	K580: a logged batch answers OK when the trailing flush's allocation is refused; the drain entry applies once
+./tests/test_k580_flush_error merge	5	1	fast suite, 5 s ceiling (new; to be re-fitted from gate timings)	test	kv	K662: a failed inline merge latches the store
+./tests/test_k580_flush_error nothread	5	1	fast suite, 5 s ceiling (new; to be re-fitted from gate timings)	test	kv	K662: a store whose compactor thread cannot start does not open
+./tests/test_k580_flush_error listalloc	5	1	fast suite, 5 s ceiling (new; to be re-fitted from gate timings)	test	kv	K662: a merge refused a segment list answers NOMEM and frees each list once
 ./tests/test_k503_export_memory	5	1	fast suite, 5 s ceiling (new; to be re-fitted from gate timings)	test	kv	K503: the memory of an image export and of a compaction does not grow with the number of segments; a missing, wrong or zeroed segment fails with nothing left
 ./tests/test_k503_merge	5	1	fast suite, 5 s ceiling (new; to be re-fitted from gate timings)	test	kv	K503: image and compaction output byte for byte; a spoiled segment met half-way leaves the store as it was
 ./tests/test_k507_damaged_apply	5	1	fast suite, 5 s ceiling (new; to be re-fitted from gate timings)	test	kv	K507: a block the store cannot read is not a verdict: not consumed, group halts; EEXIST/ENOENT consumed
