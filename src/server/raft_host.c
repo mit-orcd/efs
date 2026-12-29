@@ -282,6 +282,7 @@ struct host_group {
      * in-progress InstallSnapshot. fds are -1 when closed. */
     int snap_exporting;
     int snap_ready;
+    uint8_t snap_none_said;   /* snap_nothing_queued has said it; callers hold h->mu */
     int snap_fd;
     uint64_t snap_incl;
     uint64_t snap_bytes;
@@ -4624,6 +4625,17 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
 /* Snapshot point = flush + save_snap. The bytes are a pinned view written
  * on the GC thread to mdraft/snap-<group>-<incl>.kvx; send_snap preads
  * that file. A BUSY open means the file is not ready yet. */
+/* The KV store cannot be frozen or pinned just now. Said once until an export is queued again. */
+static int snap_nothing_queued(struct host_group *g, uint64_t incl)
+{
+    if (!g->snap_none_said) {
+        g->snap_none_said = 1;
+        efs_telemetry_log(0, "raft-snap: no export queued group=%u incl=%llu: kv store busy, the snap point stays "
+                "and the log is not cut\n", g->group, (unsigned long long)incl);
+    }
+    return EFS_ERR_AGAIN;
+}
+
 static int host_snap_open(void *app, uint64_t incl, void **handle,
                           uint64_t *total)
 {
@@ -4645,9 +4657,12 @@ static int host_snap_open(void *app, uint64_t incl, void **handle,
         *handle = (void *)(intptr_t)fd;
         return EFS_OK;
     }
+    /* BUSY means one thing: the export of THIS index is queued or being written. The core records it as its snap
+     * point. Anything else that has to wait is AGAIN. */
     if (g->snap_exporting) {
+        rc = g->snap_incl == incl ? EFS_ERR_BUSY : EFS_ERR_AGAIN;
         pthread_mutex_unlock(&h->snap_mu);
-        return EFS_ERR_BUSY;
+        return rc;
     }
     if (!g->r || incl != efs_raft_applied(g->r)) {
         pthread_mutex_unlock(&h->snap_mu);
@@ -4664,7 +4679,7 @@ static int host_snap_open(void *app, uint64_t incl, void **handle,
         if (flush_us > 20000)
             efs_telemetry_log(0, "raft-snap: prepare group=%u flush_us=%llu rc=%d\n",
                     g->group, (unsigned long long)flush_us, rc);
-        return rc;
+        return rc == EFS_ERR_BUSY ? snap_nothing_queued(g, incl) : rc;
     }
     prepare_start = now_us_();
     rc = efs_kv_lsm_view_pin(h->kv, &view);
@@ -4674,13 +4689,15 @@ static int host_snap_open(void *app, uint64_t incl, void **handle,
                 g->group, (unsigned long long)flush_us,
                 (unsigned long long)pin_us, rc);
     if (rc != EFS_OK)
-        return rc;
+        return rc == EFS_ERR_BUSY ? snap_nothing_queued(g, incl) : rc;
     pthread_mutex_lock(&h->snap_mu);
     if (g->snap_exporting) {
+        rc = g->snap_incl == incl ? EFS_ERR_BUSY : EFS_ERR_AGAIN;
         pthread_mutex_unlock(&h->snap_mu);
         efs_kv_lsm_view_unpin(view);
-        return EFS_ERR_BUSY;
+        return rc;
     }
+    g->snap_none_said = 0;
     g->snap_view = view;
     g->snap_incl = incl;
     g->snap_exporting = 1;

@@ -3484,25 +3484,33 @@ int efs_raft_snapshot(struct efs_raft *r)
         return EFS_OK;
     if (r->last_applied <= r->snap_idx)
         return EFS_OK;
-    if (r->snap_barrier && (rc = r->snap_barrier(r->app)) != EFS_OK)
-        return rc;
-    if (r->snap_open) {
-        void *h = NULL;
-        uint64_t total = 0;
+    /* Open first: an answer of "nothing queued" must neither record a snap point nor pay the barrier. */
+    void *h = NULL;
+    uint64_t total = 0;
+    int opened = 0;
 
+    if (r->snap_open) {
         rc = r->snap_open(r->app, r->last_applied, &h, &total);
         if (rc == EFS_ERR_BUSY) {
-            /* Export is queued. The snap point below is this index;
+            /* The export of this index is queued. The snap point below is this index;
              * send_snap reads the file when it is ready. */
         } else if (rc != EFS_OK) {
             return rc;
         } else {
-            if (r->snap_handle && r->snap_close)
-                r->snap_close(r->snap_handle);
-            r->snap_handle = h;
-            r->snap_total = total;
-            r->snap_handle_incl = r->last_applied;
+            opened = 1;
         }
+    }
+    if (r->snap_barrier && (rc = r->snap_barrier(r->app)) != EFS_OK) {
+        if (opened && r->snap_close)
+            r->snap_close(h);
+        return rc;
+    }
+    if (opened) {
+        if (r->snap_handle && r->snap_close)
+            r->snap_close(r->snap_handle);
+        r->snap_handle = h;
+        r->snap_total = total;
+        r->snap_handle_incl = r->last_applied;
     }
     rc = log_term(r, r->last_applied, &t);
     if (rc != EFS_OK)
