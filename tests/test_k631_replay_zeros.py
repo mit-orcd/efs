@@ -60,10 +60,16 @@ sub('{(void)ino;(void)lo;(void)hi;bits[0]=0;return EFS_OK;}',
 sub('static int dcache_trace_on(void){return 0;}',
     'static int dcache_trace_on(void){return 0;}\n__attribute__((unused)) static void wb_note_unused(void){}')
 
-code += hint + '\n' + fn('dcache_fetch_merge_base') + r'''
+# the two flush calls, as they stand in write.c: run here as text, their place in the flush is not run
+calls = re.findall(r'efs_chunk_own_run\(&(\w+), own && [^;]*;', src)
+assert calls == ['obs', 'merge_obs', 'obs'], calls  # the detached flush, the slot flush, the replay
+stmts = [m.group(0) for m in re.finditer(r'efs_chunk_own_run\(&\w+, own && [^;]*;', src)]
+flush = ''.join('static void %s(struct efs_chunk_entry *p,const uint64_t *own){struct efs_chunk_entry %s=*p;'
+                'uint32_t len=LEN,a0=0,n0=0;%s *p=%s;}\n' % (f, v, st, v)
+                for f, v, st in zip(('flush_detached', 'flush_slot'), calls, stmts))
+code += hint + '\n' + fn('dcache_fetch_merge_base') + '\n' + flush + r'''
 void k_truncate(int seen);
 uint64_t k_object_of(uint64_t tag);
-#define own_run_of(o,own) do{uint32_t a0=0,n0=0;efs_chunk_own_run((o),dcache_one_run((own),LEN,&a0,&n0),&a0,&n0,LEN);}while(0)
 uint64_t k_setup(void);
 uint64_t k_committed(void);
 int k_apply(uint64_t base_gen,uint32_t n,uint64_t seq,uint32_t delta_off,uint32_t delta_len,uint64_t tag);
@@ -107,7 +113,7 @@ static int arm(const char *what,int pulled,int flush,int repull,int fetch,int pl
  memset(&obs,0,sizeof(obs));
  assert(dcache_fetch_merge_base(INO,CI,whole_own?NULL:base,LEN,&obs,&have)==EFS_OK);
  memcpy(base+at,slot.data+at,n);
- own_run_of(&obs,slot.own);
+ flush_detached(&obs,slot.own);
  uint64_t bg=have?obs.generation:0,s1=dcache_seq_next(&slot);
  assert(dcache_put_now(INO,CI,base,LEN,bg,s1,LEN,0,0,&obs)==EFS_OK); /* as the flush: an empty observation when no row */
  slot.base_gen=bg;slot.have_base=have;
@@ -166,17 +172,18 @@ static void span_arm(void)
  assert(rc==EFS_OK&&k_committed()==confirmed);
  puts("span, base 0\n  accepted: range [400,700) added over the committed object, which stays");
 }
-/* An image of the program's own [0,n) built on a "no row" (zeros after n), as a flush PUTs it; `base` is what the PUT
- * names before the hint. */
-static void own_put(uint32_t n,uint64_t base)
+/* An image with the program's own [off,off+n) over what `row_is` says was fetched (empty: a "no row"), as a flush
+ * PUTs it; `base` is what the PUT names before the hint. */
+static void image(uint32_t off,uint32_t n,uint64_t base,struct efs_chunk_entry row_is)
 {
- uint8_t img[LEN];memset(img,0,LEN);memset(img,'A',n);
- memset(&slot,0,sizeof(slot));slot.ino=INO;slot.ci=CI;slot.len=LEN;own_set(&slot,0,n);
- struct efs_chunk_entry obs;memset(&obs,0,sizeof(obs));
- own_run_of(&obs,slot.own);
+ uint8_t img[LEN];memset(img,0,LEN);memset(img+off,'A',n);
+ memset(&slot,0,sizeof(slot));slot.ino=INO;slot.ci=CI;slot.len=LEN;own_set(&slot,off,n);
+ struct efs_chunk_entry obs=row_is;
+ flush_slot(&obs,slot.own);
  slot.base_gen=base;
- assert(dcache_put_now(INO,CI,img,LEN,base,dcache_seq_next(&slot),n,0,0,&obs)==EFS_OK);
+ assert(dcache_put_now(INO,CI,img,LEN,base,dcache_seq_next(&slot),off+n,0,0,&obs)==EFS_OK);
 }
+static void own_put(uint32_t n,uint64_t base){image(0,n,base,(struct efs_chunk_entry){0});}
 static void fresh(struct efs_chunk_rec *mine)
 {
  for(uint64_t i=0;g_putid&&i<=g_putid_mask;i++)g_putid[i].ino=0;
@@ -196,6 +203,36 @@ static int sent_stored(const char *what,int want,struct efs_chunk_rec *out)
  if(out){*out=rec;out->chunk_generation=rec.chunk_generation;}
  return (rc==EFS_OK)!=want;
 }
+/* an image committed by this mount, over what `row_is` says, and noted */
+static void noted(uint32_t n,struct efs_chunk_entry row_is)
+{
+ struct efs_chunk_rec first;uint64_t seq;
+ next_object=k_object_of(tag+1)-1;image(0,n,confirmed,row_is);record(&first,&seq);
+ assert(k_apply(first.base_gen,0,0,0,0,++tag)==EFS_OK&&k_committed()==first.chunk_generation);
+ cbase_note(&first);
+}
+/* a STALE first record, then the replay on "no row": the replayed image takes the hint and is stored */
+static int replay_arm(const char *what,int whole)
+{
+ struct efs_chunk_rec mine,sent,rec;uint64_t sent_seq,seq;
+ fresh(&mine);
+ if(whole){cbase_note(&mine);}else{noted(300,(struct efs_chunk_entry){0});}
+ uint32_t at=whole?400:0,n=whole?300:700;
+ memset(&slot,0,sizeof(slot));slot.ino=INO;slot.ci=CI;slot.len=LEN;slot.data=calloc(1,LEN);
+ memset(slot.data,'A',whole?LEN:700);own_set(&slot,at,n);slot.wend=at+n;slot.dirty=1;
+ if(whole){OWN_WHOLE();}
+ struct efs_chunk_entry empty={0};
+ assert(dcache_put_now(INO,CI,slot.data,LEN,0,dcache_seq_next(&slot),LEN,0,0,&empty)==EFS_OK);
+ record(&sent,&sent_seq);assert(sent.base_gen==0);
+ ans_pull=ans_fetch=NOROW;nput=0;
+ efs_ino_t inos[1]={INO};uint32_t cis[1]={CI};struct dirty_snap ds={1,inos,cis};
+ assert(stale_repull_replay(&ds,INO,&sent,&sent_seq,1)==EFS_OK&&nput==1);
+ record(&rec,&seq);
+ int rc=k_apply(rec.base_gen,0,0,0,0,++tag);
+ printf("%s\n  %s%s\n",what,rc==EFS_OK?"STORED":"STALE, the committed object stays",rc==EFS_OK?"":"  <- RED");
+ free(slot.data);
+ return rc!=EFS_OK;
+}
 /* which images may take the remembered base: own bytes from 0 reaching as far as the noted image */
 static int own_arms(void)
 {
@@ -213,6 +250,19 @@ static int own_arms(void)
  cbase_note(&first);
  own_put(200,0);
  red+=sent_stored("shorter than noted: own [0,200) after own [0,300)",0,NULL);
+ /* a noted image that carries bytes past its own run: its reach is the chunk, so an own [0,460) does not take it */
+ const struct { const char *what; struct efs_chunk_entry row_is; } holds[]={
+  {"noted image built on a span-only row, then own [0,460)",{.ndelta=1}},
+  {"noted image built on a row with a generation, then own [0,460)",{.generation=7}},
+  {"noted image built on a packed row, then own [0,460)",{.packed={.segment_id=1}}}};
+ for(int i=0;i<3;i++){
+  fresh(&mine);noted(450,holds[i].row_is);own_put(460,0);
+  red+=sent_stored(holds[i].what,0,NULL);
+ }
+ fresh(&mine);noted(300,(struct efs_chunk_entry){0});image(100,600,0,(struct efs_chunk_entry){0});
+ red+=sent_stored("own run not from 0: [100,700) after own [0,300)",0,NULL);
+ red+=replay_arm("replay: own [0,700) on no row after own [0,300)",0);
+ red+=replay_arm("replay: a whole write()'s image on no row",1);
  fresh(&mine);cbase_note(&mine);
  own_put(700,0);
  red+=sent_stored("short over longer: own [0,700), noted image of unknown length",0,NULL);
