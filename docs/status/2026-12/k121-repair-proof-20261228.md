@@ -333,9 +333,23 @@ every record it sent (`write.c` 4301). On the paths read, a record reaches OK wi
 
 A record refused at pack or in the activation pass (34172, 34270, 34338), at apply (32309-32332) or lost with a unit
 (34453) makes the answer STALE (34471); resolve returns that verdict or BUSY. A REPORT with no chunk records answers OK.
-**Not read:** what a receipt replay answers when the mount reuses an id (`host_report_exec`, `efs_receipt_run`), the
-verdict a leader returns for a forwarded batch, and the kept units of `host_pub_narrow` / `host_pub_units_publish`
-beyond their `lost` count.
+A third case of the same deleted file: at apply, `NOT_FOUND` counts as OK (`apply_report_publish_cmd`, "the same
+historical no-op"). Otherwise that apply keeps the first non-OK verdict over all records of the entry.
+
+The three paths first marked not read:
+
+- **Replay of a stored receipt.** A receipt is keyed by session, epoch and report id, not by the records, and one whose
+  outcome is `APPLIED` (an earlier run of that id answered OK) answers OK without reading them (`receipt.c`,
+  `efs_receipt_run`). The mount mints an id for each set (`write.c` 3798, after an aborted one 4028, after every rebuild
+  4166) and sends the whole set in one RPC (`report_send_records`), so a resend under one id carries the same set.
+- **The leader's verdict for a forwarded batch.** A refusal comes back as the submit's `rc` and ends the batch
+  (`host_propose_impl`, `host_pub_batch_propose`). On OK the reply's index and term are kept and this member reads its own
+  apply ring as for a local batch; a REPORT only publishes to a group this member hosts (`host_pub_pack` answers
+  `NOT_PRIMARY` otherwise), and a missed or overwritten slot is STALE.
+- **Kept units.** A unit marked `keep` stays out of the batch (`host_pub_place`) and is published as a set: a STALE set
+  counts in `lost`, as do the later records of a split set whose earlier one was lost and the file's later kept sets; any
+  other failure is the REPORT's `rc`. In a wave, each set that finds an ABORT counts in `lost`; a failed RESOLVE answers
+  its error, not OK. Not read: inside `host_pub_set_settled`, which turns a failed DECIDE into a set's answer.
 
 ## A chunk below the cut on the other group's lane
 
