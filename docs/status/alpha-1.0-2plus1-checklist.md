@@ -793,8 +793,9 @@ Historical October 22 legend (retained):
 | K667 | one program reading a file in order waits for most reads while twenty other reads on the same open file come between them | performance, a cost the repair brought | OPEN | unstated | [K667](k/K667.md) |
 | K668 | a read() answered from the mount's own cache still asks a server for the file's attributes first: about 100 of 103 µs for 4 KiB | performance, measured | OPEN | no | [K668](k/K668.md) |
 | K669 | creating a file sends the create request to the server twice, first only to ask whether it is already known | performance, measured | OPEN | no | [K669](k/K669.md) |
+| K670 | efs-bench over RDMA sets up no connection, and its last line still says BENCH_OK | benchmark tool; no mount is affected | OPEN | no | [K670](k/K670.md) |
 
-Current counts: 79 FIXED / 273 VERIFIED / 17 VERIFY / 22 CLOSED / 9 DECIDED / 269 OPEN (669 rows).
+Current counts: 79 FIXED / 273 VERIFIED / 17 VERIFY / 22 CLOSED / 9 DECIDED / 270 OPEN (670 rows).
 <!-- K-REGISTER:END -->
 
 

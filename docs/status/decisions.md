@@ -42,7 +42,10 @@ and dropped if its cost is below 5 % of the call.
 from `v1.0.2-alpha` with K588's two commits. The measurement and `src/common/rdma.c`, `rdma_message.c` may start now, because
 1.0.3 does not touch them; `read.c` (K424's rest) waits for the tag `v1.0.3-alpha`. The text for Astra is
 `review-20261217/in/astra-105-brief-20261229.md`.
-It touches only `src/common/rdma.c`, `rdma_message.c` and `read.c`.
+It may touch `rdma.c`, `rdma_message.c`, `read.c`, their headers under `include/efs/` and `tests/`. K279 is limited to the
+receive poller in `rdma.c`; the client's wait is a patch file only.
+
+Step 0's result ([review](2026-12/astra-105-step0-review-20261229.md)): no row has qualified yet.
 
 Not in it: K339, K365, K445 (1.1); K627, K633 (cause not known); K599, K650 and the TCP part of K598 (Astra's files);
 K596 (1.4, Mike's word of Dec 28); K639 (needs a design).
