@@ -549,11 +549,31 @@ try:
             low = next(i for i in range(len(used) + 1) if i not in used)
             since, cleared = count(3, r'accept-starved: set'), count(3, r'accept-starved: cleared')
             emfile = count(3, r'accept-starved: set \(Too many open files')
-            resource.prlimit(pid, resource.RLIMIT_NOFILE, (low, old[1]))
+            def starve():
+                # the lowest free number as the limit: a new descriptor is refused until a close frees a lower one
+                used = {int(x) for x in os.listdir(f'/proc/{pid}/fd')}
+                resource.prlimit(pid, resource.RLIMIT_NOFILE, (next(i for i in range(len(used) + 1) if i not in used), old[1]))
+            starve()
             try:
                 poke(3, 3, True, since)
                 wait(lambda: count(3, r'accept-starved: set \(Too many open files') > emfile, 'the real EMFILE raising the flag')
-                wait(lambda: nid3 not in leaders().values(), 'the hand-over')
+                if os.environ.get('K106_PRLIMIT_FORCE_RED'):  # forced red: descriptors given back for 0.1 s, as closed connections do
+                    resource.prlimit(pid, resource.RLIMIT_NOFILE, old)
+                    time.sleep(0.1)
+                    starve()
+                # both groups must move before the flag can fall: a freed descriptor is starved again at once, and one more
+                # dial is refused inside the wait, so the flag stays up while member 3 still leads a group
+                end = time.monotonic() + 20 * k.SLOW
+                while nid3 in leaders().values():
+                    if time.monotonic() > end:
+                        raise AssertionError('the hand-over did not happen in 20 s\n' + c.last_run(3)[-2500:])
+                    starve()
+                    poke(3, 1)
+                    time.sleep(0.2)
+                # both groups left member 3 while its flag is up (set lines exceed cleared lines)
+                assert count(3, r'accept-starved: set') > count(3, r'accept-starved: cleared'), 'the flag is down when both groups have moved'
+                ld = leaders(1)
+                assert {0, 2} <= set(ld) and nid3 not in ld.values(), f'a group still led by member 3: {ld}'
             finally:
                 resource.prlimit(pid, resource.RLIMIT_NOFILE, old)
             wait(lambda: count(3, r'accept-starved: cleared') > cleared, 'the flag clearing after the limit was restored', 10)
