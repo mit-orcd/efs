@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """Actual zero-copy read cannot expose cached bytes after a failed PUT-window wait."""
 from pathlib import Path
-import subprocess,tempfile
-root=Path(__file__).resolve().parents[1];s=(root/'src/client/read.c').read_text();a=s.index('static int read_round_check(');b=s.index('\n}',s.index('int efs_client_read_refs(',a))+2
+import os,subprocess,tempfile
+root=Path(__file__).resolve().parents[1];s=(root/'src/client/read.c').read_text();
+if os.environ.get('K668_DROP') == 'age':
+    drop = ' &&\n           k->sent_ms && now - k->sent_ms < EFS_READ_KEPT_ATTR_MS'
+    assert s.count(drop) == 1
+    s = s.replace(drop, ' && now != 0')
+a=s.index('static int read_round_check(');b=s.index('\n}',s.index('int efs_client_read_refs(',a))+2
 ll = (root/'src/client/efs_fuse/ll_run.c').read_text()
 ll = ll[ll.index('#define LL_DATA_DEADLINE_MS'):ll.index('\nvoid ll_write_run(')]
 code=r'''
@@ -39,6 +44,7 @@ static uint64_t map_epoch;
 struct efs_conn *efs_client_rpc_getattr_send(efs_ino_t n,efs_node_id_t *id){(void)n;(void)id;assert(0);return NULL;}
 int efs_client_rpc_getattr_recv(efs_ino_t n,efs_node_id_t id,struct efs_conn *c,struct efs_inode *r){(void)n;(void)id;(void)c;(void)r;assert(0);return EFS_ERR_NET;}
 uint64_t efs_client_map_open_stamp(efs_ino_t n){(void)n;return 0;}
+uint64_t efs_client_boot_ms(void){return 1;}
 uint64_t efs_client_map_clock(void){return 0;}
 void efs_client_map_held(efs_ino_t n,uint32_t a,uint32_t b,uint64_t u){(void)n;(void)a;(void)b;(void)u;}
 '''+s[s.index('static uint64_t g_map_asked'):s.index('static void map_asked_done(')]+r'''
@@ -200,7 +206,9 @@ static __thread struct { efs_ino_t ino; uint64_t snap, ver; } rows[NROWS];
 static uint64_t snaps;
 static __thread uint64_t map_ver, note_in_flight;
 static __thread int replace_in_recv, helds, aheads, ahead_lost;
-static void read_known_note(efs_ino_t, uint64_t, const struct efs_inode *);
+static void read_known_note(efs_ino_t, uint64_t, const struct efs_inode *, uint64_t);
+static uint64_t boot = 1; /* efs_client_boot_ms(), planted */
+uint64_t efs_client_boot_ms(void) { return boot; }
 static __thread struct view attr_view, serial_view; /* paired GETATTR; the serial fallback */
 static __thread uint64_t map_epoch;                 /* authority epoch of the GETCHUNKS reply */
 static __thread int attr_rc, map_rc, send_fail, serial_rc, unpublished, leased;
@@ -276,7 +284,7 @@ int efs_client_rpc_getchunks(efs_export_id_t x, efs_ino_t n, uint32_t lo, struct
         v.rev = attr_view.rev = note_in_flight;
         note_in_flight = 0;
         fill(&r, &v);
-        read_known_note(n, stamp, &r);
+        read_known_note(n, stamp, &r, efs_client_boot_ms());
     }
     return EFS_OK;
 }
@@ -488,6 +496,32 @@ static void cases_held(void)
 }
 
 /* K263 (d): one request per chunk group, ahead of a reader of a file that does not change. */
+static void cases_ahead(void);
+/* K664: a view and mappings from an older store are served from the kept view for at most EFS_READ_KEPT_ATTR_MS after
+ * their GETATTR was sent; using them does not renew that time. */
+static void cases_age(void)
+{
+    warm();
+    stamp++;
+    serial_view = (struct view){4 * MIB, 3, 7, 4};
+    map_ver = 4;
+    boot = 1000;
+    assert(next(0) == EFS_OK && row.revision == 4);
+    current(0);
+    attr_view = serial_view = first; /* the member answers right again */
+    map_ver = first.rev;
+    sends = serials = 0;
+    for (boot = 1400; boot < 1000 + EFS_READ_KEPT_ATTR_MS; boot += 300) {
+        efs_client_read_right = 1;
+        assert(next(0) == EFS_OK && efs_client_read_right == 2 && !sends && !serials && row.revision == 4);
+    }
+    boot = 1000 + EFS_READ_KEPT_ATTR_MS;
+    efs_client_read_right = 1;
+    assert(next(0) == EFS_OK && sends == 1 && row.revision == first.rev);
+    current(0);
+    efs_client_read_right = 0;
+    puts("K664: an older view is asked for again after the age limit PASS");
+}
 static void cases_ahead(void)
 {
     const struct view big = {64 * MIB, 3, 7, 5};
@@ -530,6 +564,7 @@ int main(void)
     g_client.conn_pool_size = 64;
     cases();
     cases_held();
+    cases_age();
     cases_ahead();
     pthread_t t[4];
     for (int i = 0; i < 4; i++)

@@ -75,8 +75,9 @@ _Static_assert(EFS_MAX_NODES >= EFS_NUM_FRAGMENTS && EFS_MAX_NODES < 32,
 #define EFS_DEFAULT_PORT     7432
 #define EFS_HEARTBEAT_MS     2000
 #define EFS_IO_TIMEOUT_MS    30000
-/* K668: how old the last proof of the session may be for read() to answer from the view it kept. A mount an operator
- * shut out while it runs may answer read() with old bytes for up to this long. */
+/* K668: how old the last proof of the session may be, and how long ago the kept view's GETATTR may have been sent, for
+ * read() to answer from that view. A mount an operator shut out while it runs may answer read() with old bytes for up
+ * to this long; a wrong answer from a member (K664) is asked for again within this long. */
 #ifndef EFS_READ_KEPT_ATTR_MS
 #define EFS_READ_KEPT_ATTR_MS 1000
 #endif

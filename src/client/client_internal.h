@@ -1275,6 +1275,7 @@ void efs_client_read_tagged(const struct efs_map_tag *tag, uint64_t snap);
 void efs_client_map_held(efs_ino_t ino, uint32_t ci0, uint32_t ci1, uint64_t us);
 uint64_t efs_client_map_open_stamp(efs_ino_t ino);
 uint64_t efs_client_map_clock(void);
+uint64_t efs_client_boot_ms(void);
 /* K485: one rising number for row requests, commits and removals. */
 uint64_t efs_client_seq_next(void);
 void efs_client_row_floor_raise(efs_ino_t ino); /* idx_mu held */
