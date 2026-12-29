@@ -25,6 +25,9 @@ not repaired in 1.0.2. Where the text below counts K541 in, it no longer does; t
 **Dec 28 ([D233](../decisions.md)):** those fourteen go into 1.0.3. [K506](../k/K506.md) goes to 1.1, a design first, and
 [K527](../k/K527.md) leaves 1.0.2 (it stays 1.2); where the text below counts either in 1.0.2, it no longer does.
 
+**Dec 28 ([D238](../decisions.md)):** [K625](../k/K625.md), [K626](../k/K626.md), [K629](../k/K629.md) and a growing `fallocate()`'s 8 s limit
+([K541](../k/K541.md)) go into 1.0.3; 1.0.2 has them as known problems.
+
 **Dec 28 ([D236](../decisions.md)):** [K121](../k/K121.md)'s data loss is repaired in 1.0.2.
 
 **Dec 28 ([D237](../decisions.md)):** [K365](../k/K365.md) leaves 1.0.2 and goes to 1.1.
