@@ -1993,6 +1993,13 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D241 (Dec 28, 2026): K631's client repair goes into 1.0.2, its server repair into 1.0.3
+
+The user, typed in the tech lead's session, answering the tech lead's question: "do as you recommend".
+
+[K631](../status/k/K631.md): the client repair (no stored zeros from a "no row" answer) is 1.0.2 work; the server repair (a member does
+not answer reads from an image it is importing) is 1.0.3 work.
+
 ### D240 (Dec 28, 2026): K615 to K623 go to the metadata track, 1.2 at the earliest
 
 The user, typed in the tech lead's session: "K615 to K623 go to the metadata track, 1.2 at the earliest."
