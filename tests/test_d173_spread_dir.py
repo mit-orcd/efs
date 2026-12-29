@@ -102,9 +102,10 @@ def main():
         def mtime():
             return int(re.search(r' mtime=(\d+)', step('raft-getattr', d) or ' mtime=0').group(1))
         times = []
-        step('raft-setattr', d, 32, 500)   # EFS_SETATTR_ATIME alone: the one directory change that is not a transaction
+        step('raft-setattr', d, 32, 0, 500)   # EFS_SETATTR_ATIME alone: the one directory change that is not a transaction
         step('raft-setattr', d, 16, 1000)   # EFS_SETATTR_MTIME
         times.append(mtime())
+        assert times[0] == 1000, ('K553: mtime rejected after a transaction created a directory lane', bad, times)
         step('raft-create', d, 'late', '0100600')
         times.append(mtime())
         step('raft-setattr', d, 16, 2000)
