@@ -4,6 +4,7 @@ Run in a screen from a fresh astra102 directory. The first argument names
 the directory holding efsd-meta, efs-mgmt and efs-bench. Keep every run.
 """
 import json
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -30,7 +31,7 @@ def record(event, **data):
 
 
 def status(endpoint):
-    return sp.run([MGMT, 'raft-status', endpoint], text=True, capture_output=True, timeout=15)
+    return sp.run([MGMT, 'raft-status', endpoint], text=True, capture_output=True, timeout=180)
 
 
 def cpu(pid):
@@ -44,16 +45,17 @@ def rss(pid):
 
 
 class Cluster:
-    def __init__(self, label, cap, base):
+    def __init__(self, label, cap, base, resume=False):
         self.label, self.cap, self.base = label, cap, base
         self.work = ROOT / label
-        self.work.mkdir()
+        self.work.mkdir(exist_ok=resume)
         self.eps = [f'127.0.0.1:{base+i}' for i in range(3)]
         self.members = [None] * 3
         self.paths = [Path('/data1') / slot / ROOT.name / label / f'n{i+1}'
                       for i, slot in enumerate(('07', '08', '09'))]
-        for path in self.paths:
-            path.mkdir(parents=True)
+        if not resume:
+            for path in self.paths:
+                path.mkdir(parents=True)
         self.total = 0
 
     def start(self, i, first):
@@ -94,18 +96,52 @@ class Cluster:
             raise RuntimeError(result.stdout[:200])
         return leaders
 
-    def open(self):
+    def open(self, resume=False):
         listeners = sp.check_output(['ss', '-ltn'], text=True)
-        (self.work / 'ports.log').write_text(listeners)
+        (self.work / ('continue-ports.log' if resume else 'ports.log')).write_text(listeners)
         for line in listeners.splitlines()[1:]:
             if self.base <= int(line.split()[3].rsplit(':', 1)[-1]) < self.base + 3:
                 raise RuntimeError(f'busy endpoint {line}')
-        for i in range(3):
-            self.start(i, True)
-            wait_for(self.members[:i+1], self.eps[i], lambda: listening(self.base+i))
+        if resume:
+            self.continue_after_24()
+        else:
+            for i in range(3):
+                self.start(i, True)
+                wait_for(self.members[:i+1], self.eps[i], lambda: listening(self.base+i))
         if self.check() != list('123'):
             raise RuntimeError('member numbering differs from start order')
         record('open', cluster=self.label, leaders=self.leaders(), paths=list(map(str, self.paths)))
+
+    def continue_after_24(self):
+        """Continue a completed 16th batch after an orderly stop, without repeating it."""
+        events = [json.loads(line) for line in (ROOT / 'events.jsonl').read_text().splitlines()]
+        batches = [e for e in events if e['event'] == 'batch']
+        if (events[0]['paths'] != list(map(str, self.paths)) or events[-1]['event'] != 'stop' or
+                events[-1]['failed'] or len(events[-1]['pids']) != 3 or
+                [e['files'] for e in batches] != [i*UNIT for i in range(1, 17)] or
+                any(e['event'] == 'projection26' for e in events) or
+                (self.work / 'create-17.log').exists()):
+            raise RuntimeError('expected exactly 16 complete batches and three orderly stops')
+        for line in (ROOT / 'binaries.sha256').read_text().splitlines():
+            digest, name = line.split()
+            if hashlib.sha256((BIN / name).read_bytes()).hexdigest() != digest:
+                raise RuntimeError('changed binary')
+        previous = next(e['disk'] for e in events if e['event'] == 'row' and e['files'] == 4*UNIT)
+        disk = []
+        for path in self.paths:
+            exit_info = (path / 'mdraft/log/efsd.exit').read_text().splitlines()
+            if not {'outcome=orderly', 'rc=0', 'metadata_persist=done'}.issubset(exit_info):
+                raise RuntimeError('member did not stop normally')
+            disk.append(int(sp.check_output(['du', '-s', '-B1', path], text=True).split()[0]))
+        projected = [max(4*n, n+4*(n-old)) for n, old in zip(disk, previous)]
+        seconds = 48*max(e['wall'] for e in batches)
+        self.total = 16*UNIT
+        self.limit = 64 if seconds < 21600 and max(projected) < 100 * (1<<30) else 16
+        record('projection26', seconds=seconds, stopped_disk=disk, disk=projected, limit=self.limit*UNIT)
+        for i in range(3):
+            self.start(i, False)
+        for i in range(3):
+            wait_for(self.members, self.eps[i], lambda: status(self.eps[i]).returncode == 0)
 
     def batch(self):
         log = self.work / f'create-{self.total // UNIT + 1:02d}.log'
@@ -137,6 +173,8 @@ class Cluster:
             timings.append(clock()-t)
             result.check_returncode()
         i = next(i for i in range(3) if i+1 not in leaders.values())
+        record('before_restart', cluster=self.label, files=self.total, disk=storage,
+               rss=memory, status=timings, regular_files=counts, restarting=i+1)
         self.stop([i])
         start = clock()
         self.start(i, False)
@@ -157,7 +195,7 @@ class Cluster:
         return storage
 
     def fill(self):
-        limit = 16 if self.label == 'A' else 4
+        limit = self.limit if self.total else (16 if self.label == 'A' else 4)
         worst = 0
         previous = None
         while self.total < limit * UNIT:
@@ -227,29 +265,43 @@ class Cluster:
 
 
 def main():
+    resume = sys.argv[2:] == ['--continue-after-24']
+    if len(sys.argv) != 2 and not resume:
+        raise SystemExit('use a binary directory and optionally --continue-after-24')
     if (socket.gethostname().split('.')[0] != 'fcstor011' or os.geteuid() == 0 or
             not re.fullmatch('/data1/09/astra102-[^/]+', str(ROOT)) or
             any(k.startswith('EFS_FAULT_') for k in os.environ)):
         raise SystemExit('requires a private fcstor011 run without test hooks')
     for slot in ('07', '08', '09'):
         volume = Path('/data1') / slot
-        if not volume.is_mount() or (slot != '09' and (volume / ROOT.name).exists()):
+        if not volume.is_mount() or (slot != '09' and (volume / ROOT.name).exists() != resume):
             raise SystemExit(f'check volume or existing run at {volume}')
     os.environ['EFS_TRANSPORT'] = 'tcp'
 
     def interrupted(signum, frame):
         raise InterruptedError(f'signal {signum}')
     signal.signal(signal.SIGTERM, interrupted)
+    failed = False
     for label, cap, base in [('A', 50000, 24200), ('B', 200000, 24220)]:
-        cluster = Cluster(label, cap, base)
+        continuing = resume and label == 'A'
+        cluster = Cluster(label, cap, base, continuing)
         try:
-            cluster.open()
+            cluster.open(continuing)
             cluster.fill()
             if label == 'A':
                 for workers in (1, 32):
-                    cluster.profile(workers)
+                    try:
+                        cluster.profile(workers)
+                    except (OSError, sp.SubprocessError, RuntimeError) as exc:
+                        failed = True
+                        record('incomplete_profile', workers=workers, reason=str(exc))
+        except (OSError, sp.SubprocessError, RuntimeError) as exc:
+            failed = True
+            record('incomplete', cluster=label, files=cluster.total, reason=str(exc))
         finally:
             cluster.stop(range(3))
+    if failed:
+        raise SystemExit(1)
 
 
 if __name__ == '__main__':
