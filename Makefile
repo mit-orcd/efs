@@ -320,6 +320,7 @@ test-report-pressure:
 	python3 tests/test_k398_foreign_majority.py
 	python3 tests/test_k398_fsync_fence.py
 	python3 tests/test_k398_ten_store.py
+	python3 tests/test_k398_reader_pass.py
 	python3 tests/test_node_reprobe.py
 	python3 tests/test_node_probe_exchange.py
 	python3 tests/test_node_probe_exchange.py short_read
