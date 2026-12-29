@@ -35,7 +35,7 @@ Mike's words of Dec 29, relayed by the reviewer (not typed in the session that r
 of performance related defects that aren't conflicting with ongoing work, maybe it's an rdma focused release into 1.0.5".
 
 Rows: [K646](k/K646.md), [K279](k/K279.md) (the wake-ups only; its other part keeps the 1.4 placement), [K321](k/K321.md),
-[K424](k/K424.md) (what 1.0.3 leaves of it) and [K300](k/K300.md) (first reproduce; in or out by that). Each is measured first
+[K671](k/K671.md) (what 1.0.3 leaves of [K424](k/K424.md)) and [K300](k/K300.md) (first reproduce; in or out by that). Each is measured first
 and dropped if its cost is below 5 % of the call.
 
 1.0.5 is built by Astra alone (Mike, Dec 29, relayed: "i like astra to work on it until it's finished"), on branch `astra/105`
