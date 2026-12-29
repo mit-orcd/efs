@@ -739,7 +739,19 @@ static int cmd_status(int argc, char **argv)
                metadata_ready[0] ? "ready" : "not ready", metadata_ready[1] ? "ready" : "not ready");
         if (leaders == 3)
             puts("Leaders elected for groups 0 and 2.");
-        puts("Formation unverified. This status check cannot confirm stored membership records.");
+        uint32_t stored = 0;
+        int complete = nrs == list->node_count && nrs >= EFS_FORMATION_MIN;
+        for (uint32_t i = 0; i < nrs; ++i) {
+            uint32_t id = rs[i].node_id;
+            if (rs[i].rc != EFS_OK || rs[i].formation_complete != 1 ||
+                id != list->nodes[i].id || !id || id > 32 || (stored & (1u << (id - 1)))) {
+                complete = 0;
+                break;
+            }
+            stored |= 1u << (id - 1);
+        }
+        puts(complete ? "Formation complete, all membership records stored."
+                      : "Formation unverified. Waiting for both records on every member.");
         goto build_identity;
     }
     /* Stripes acknowledged with two of three fragments, awaiting rebuild
@@ -1400,6 +1412,7 @@ static int cmd_raft_status(int argc, char **argv)
            (unsigned long long)r->kv_has_root,
            (unsigned long long)r->export_salt,
            r->ngroups);
+    printf("  formation_complete=%u\n", r->formation_complete);
     /* K22/W23: the node's memory/lag bound. */
     printf("  bound kv_mt_bytes=%llu kv_mem_budget=%llu kv_l0_bytes=%llu kv_l0_cap=%llu "
            "kv_apply_deferred=%llu admit_busy=%llu kv_flushes=%llu kv_compactions=%llu\n",

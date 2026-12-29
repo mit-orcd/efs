@@ -81,7 +81,7 @@ STATUS_STUB = r'''
 #include "efs/raft.h"
 #include "efs/network.h"
 #define close(fd) ((void)(fd))
-static uint32_t mode, asked, both;
+static uint32_t mode, asked, both, stored;
 int efs_connect_declared(const char *h, uint16_t p) { (void)h; (void)p; return 9; }
 int efs_connect_tcp(const char *h, uint16_t p) { (void)h; (void)p; return 9; }
 int efs_set_recv_timeout(int f, int ms) { (void)f; (void)ms; return 0; }
@@ -103,6 +103,7 @@ int efs_recv_msg(int f, uint8_t *t, void **r, uint32_t *n)
         if (both) {
             s->ngroups = 2;
             s->kv_has_root = 1;
+            s->formation_complete = nth <= stored;
             s->groups[1] = s->groups[0];
             s->groups[1].group = 2;
         }
@@ -128,12 +129,70 @@ static uint64_t efs_capacity_logical(const uint64_t *c, uint32_t n) { (void)c; (
 
 
 class Status(unittest.TestCase):
+    def test_both_records_must_match_and_be_stored(self):
+        src = (ROOT / "src/server/raft_host.c").read_text()
+        begin = src.index("static int host_formation_complete(")
+        check = src[begin:src.index("\n}", begin) + 2]
+        code = r'''
+#include <assert.h>
+#include "efs/kv_key.h"
+#include "efs/membership.h"
+#define HOST_NGROUPS 2
+struct host_group { int hosted, r, retired, kv_incomplete; uint64_t cursor_durable; };
+struct efs_raft_host {
+    int formed, kv;
+    struct efs_membership members;
+    struct host_group g[2];
+};
+static int failed, pending, absent, changed, unreadable;
+static uint64_t captured[] = {3, 5};
+#define host_store_failed(h) failed
+#define efs_raft_resync_pending(r) ((r) == pending)
+#define host_capture_cursor(h,i,applied) captured[i]
+static int read_record(uint32_t anchor, uint8_t *buf, uint32_t *len) {
+    if (anchor == (unsigned)absent) return EFS_ERR_NOT_FOUND;
+    buf[0] = anchor;
+    *len = 1;
+    return EFS_OK;
+}
+#define efs_meta_membership_get(k,a,b,n,l) read_record(a,b,l)
+static int decode(uint8_t *buf, uint32_t len, struct efs_membership *out) {
+    if (len != 1 || buf[0] == unreadable) return EFS_ERR_DECODE;
+    *out = (struct efs_membership){.cluster = buf[0] == changed ? 8 : 7};
+    return EFS_OK;
+}
+#define efs_membership_decode decode
+#define efs_membership_equal(a,b) ((a)->cluster == (b)->cluster)
+''' + check + r'''
+int main(void) {
+    struct efs_raft_host h = {.formed=1, .kv=1, .members={.cluster=7},
+        .g={{.r=1, .hosted=1, .cursor_durable=3}, {.r=2, .hosted=1, .cursor_durable=5}}};
+    assert(host_formation_complete(&h));
+    for (int i = 0; i < 2; ++i) {
+        absent = i+1; assert(!host_formation_complete(&h)); absent = 0;
+        changed = i+1; assert(!host_formation_complete(&h)); changed = 0;
+        unreadable = i+1; assert(!host_formation_complete(&h)); unreadable = 0;
+        pending = i+1; assert(!host_formation_complete(&h)); pending = 0;
+        --h.g[i].cursor_durable; assert(!host_formation_complete(&h)); ++h.g[i].cursor_durable;
+        captured[i] = 0; assert(!host_formation_complete(&h)); captured[i] = h.g[i].cursor_durable;
+    }
+    failed = 1; assert(!host_formation_complete(&h));
+    return 0;
+}
+'''
+        with fixture_work() as tmp:
+            exe = Path(tmp) / "stored"
+            subprocess.run(["cc", *cflags(), "-std=gnu11", "-UNDEBUG", "-Wall", "-Werror",
+                            "-I", str(ROOT / "include"), "-x", "c", "-", "-o", str(exe)],
+                           input=code, text=True, check=True)
+            subprocess.run([str(exe)], check=True, timeout=10)
+
     def test_metadata_only_status_says_so_and_exits_0(self):
         src = (ROOT / "src/mgmt/efs_mgmt.c").read_text()
         cut = lambda a, b: src[src.index(a):src.index(b, src.index(a))]
         code = (STATUS_STUB + cut("static void format_bytes(", "/* Short STATUS probe")
                 + cut("#define EFS_STATUS_PROBE_MS", "static int cmd_shrink_quota(")
-                + 'int main(int c, char **v) { mode = c > 1; both = c > 2; (void)v; char *a[] = { "m:1" };\n'
+                + 'int main(int c, char **v) { mode = c > 1; both = c > 2; stored = c > 3 ? atoi(v[3]) : 0; char *a[] = { "m:1" };\n'
                   '  return cmd_status(1, a); }\n')
         with fixture_work() as tmp:
             exe = Path(tmp) / "status"
@@ -142,6 +201,8 @@ class Status(unittest.TestCase):
                            input=code, text=True, check=True)
             meta = subprocess.run([str(exe), "metadata"], text=True, capture_output=True)
             elected = subprocess.run([str(exe), "metadata", "both"], text=True, capture_output=True)
+            partial = subprocess.run([str(exe), "metadata", "both", "2"], text=True, capture_output=True)
+            complete = subprocess.run([str(exe), "metadata", "both", "3"], text=True, capture_output=True)
             full = subprocess.run([str(exe)], text=True, capture_output=True)
         self.assertEqual(meta.returncode, 0, meta.stdout + meta.stderr)
         for line in ("  node 1: m:1  up  metadata only", "Usable (2+1 logical): metadata only",
@@ -153,9 +214,12 @@ class Status(unittest.TestCase):
         self.assertIn("Raft health: group 0 ready, group 2 ready", elected.stdout)
         self.assertIn("Leaders elected for groups 0 and 2.", elected.stdout)
         self.assertNotIn("Leaders elected", meta.stdout)
-        for result in (meta, elected):
+        for result in (meta, elected, partial):
             self.assertIn("Formation unverified", result.stdout)
             self.assertNotIn("formation complete", result.stdout.lower())
+        self.assertEqual(complete.returncode, 0, complete.stdout + complete.stderr)
+        self.assertIn("Formation complete, all membership records stored.", complete.stdout)
+        self.assertNotIn("Formation unverified", complete.stdout)
         self.assertNotIn("Formation unverified", full.stdout)
         self.assertIn("used=", full.stdout)
         self.assertIn("Protection:", full.stdout)
