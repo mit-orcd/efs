@@ -1,5 +1,6 @@
 """Start three stopped copies with neither or just one membership anchor."""
 from pathlib import Path
+import argparse
 import hashlib
 import os
 import shutil
@@ -19,6 +20,9 @@ def hashes(root):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--prior', type=Path, help='the previous efsd to test on separate copies')
+    prior = parser.parse_args().prior
     work = Path(tempfile.mkdtemp(prefix='anchors-', dir=store_root()))
     print('kept', work, flush=True)
     tool = work / 'anchor-copy'
@@ -27,6 +31,8 @@ def main():
     c = Cycle(work, 24690)
     try:
         c.bring_up()
+        # Wait for the complete two-step formation operation, including SALT on group 2.
+        c.wait('both membership records', lambda: c.mgmt('mkfs', c.ep(1))[0] == 0)
         c.populate('held')
         c.verify()
     finally:
@@ -40,6 +46,22 @@ def main():
         copy = work / f'kv-copy-{omit}'
         shutil.copytree(src / 'kv', copy, symlinks=True)
         subprocess.run([tool, copy, dest / 'kv', str(omit)], check=True)
+        if prior:
+            previous = work / f'previous-{omit}'
+            shutil.copytree(run, previous, symlinks=True)
+            before = hashes(previous)
+            with (work / f'previous-{omit}.log').open('x') as output:
+                p = subprocess.Popen([prior, c.ep(1), previous, '--metadata-only', '--discovery-port', '0'],
+                                     stdout=output, stderr=subprocess.STDOUT, env=c.env)
+                try:
+                    p.wait(6)
+                except subprocess.TimeoutExpired:
+                    p.terminate()
+                    p.wait(90)
+            after = hashes(previous)
+            print('previous omitted', omit, 'exit', p.returncode,
+                  'boot changed', before.get('mdraft/boot.bin') != after.get('mdraft/boot.bin'), flush=True)
+            assert before['mdraft/boot.bin'] != after['mdraft/boot.bin'], 'expected the old boot to advance'
         before = hashes(run)
         log = work / f'refusal-{omit}.log'
         with log.open('x') as output:
