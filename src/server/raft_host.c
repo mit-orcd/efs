@@ -6,6 +6,7 @@
 #include "../common/query_stage_trace.h"
 #include "efs/query_policy.h"
 #include "server_internal.h"
+#include "storage_port.h"
 #include "metadata_only.h"
 #include "group_view.h"
 #include "read_proof.h"

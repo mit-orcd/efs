@@ -15,6 +15,7 @@
 #include "efs/version.h"
 #include "efs/storage_capacity.h"
 #include "server_internal.h"
+#include "storage_port.h"
 #include "not_running_reply.h"
 #include "metadata_only.h"
 #include "dest_fault.h"
