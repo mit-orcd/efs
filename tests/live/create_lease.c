@@ -18,7 +18,7 @@ static uint64_t owner;
 static void session_uuid(uint8_t uuid[16]){memset(uuid,0,16);memcpy(uuid,&owner,sizeof(owner));uuid[15]=93;}
 static struct efs_msg_inode_reply call(unsigned type,const void *request,unsigned size,unsigned seq)
 {
-    uint8_t packet[1024];
+    uint8_t packet[sizeof(struct efs_msg_inode_create) + EFS_OPID_WIRE_LEN];
     _Static_assert(sizeof(packet) >= sizeof(struct efs_msg_inode_create) + EFS_OPID_WIRE_LEN,
                    "lease fixture must fit CREATE plus its operation identity");
     assert(size+EFS_OPID_WIRE_LEN<=sizeof(packet));
