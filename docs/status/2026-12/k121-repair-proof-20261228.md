@@ -264,8 +264,27 @@ ARM cut, A admitted before B published: B rc=0; A chunk0 rc=-14 chunk1 rc=-1; ch
 ARM no cut, A admitted before B published: B rc=0; A chunk0 rc=-14 chunk1 rc=-1; chunk0 holds B; chunk1 holds not A
 ```
 
-One difference, in the first arm, chunk 1: 1.0.1 refuses A's record, so its set is lost and replayed; here it is accepted at
-the row's epoch. Not run: the set as a two-group transaction; A's replay on 1.0.1.
+One difference, in the first of the four arms, chunk 1: 1.0.1 refuses A's record, so its set is lost and replayed; here it is accepted at
+the row's epoch. The set and the replay are below.
+
+**The same as a real set over two groups** (`ff9e64e15f`): A's two records through the real pack, chunk stages,
+inode pin, decision and resolve; a refused set is aborted and sent again at the row's epoch over what stands. A's chunk 0
+record as a whole image, a 16-byte span, and a fold.
+
+```
+this tree
+SET whole: B rc=0; A first rc=0 second rc=-1; chunk0 A's image + 0 span(s); chunk1 A's; size 4 chunks
+SET span: B rc=0; A first rc=-14 second rc=0; chunk0 B's image + 1 span(s); chunk1 A's; size 4 chunks
+SET fold: B rc=0; A first rc=-14 second rc=0; chunk0 A's image + 0 span(s); chunk1 A's; size 4 chunks
+1.0.1
+SET whole: B rc=0; A first rc=-14 second rc=0; chunk0 A's image + 0 span(s); chunk1 A's; size 4 chunks
+SET span: B rc=0; A first rc=-14 second rc=0; chunk0 B's image + 1 span(s); chunk1 A's; size 4 chunks
+SET fold: B rc=0; A first rc=-14 second rc=0; chunk0 A's image + 0 span(s); chunk1 A's; size 4 chunks
+```
+
+Chunk 0, chunk 1 and the size end the same in all three. The span and the fold are refused first on **both** trees (their
+condition names the image B replaced) and are sent again over B's, so B's other bytes stay. The whole-image set is
+accepted at once here and on the second send on 1.0.1. Record generations, not file bytes: this unit holds no data.
 
 So the claim is: **a relabelled record replaces nothing that an unrelabelled record of the same writer would not replace on
 1.0.1.** A relabelled record's `expected_gen` is the generation the member read at the pack, where an unconditional image
