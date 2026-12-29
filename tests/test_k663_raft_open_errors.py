@@ -68,7 +68,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k663-') as td:
                     '-pthread', '-lm', '-ldl', '-o', str(p / 'test')], check=True)
     subprocess.run(['cc', '-shared', '-fPIC', '-Wall', '-Wextra', str(p / 'fault.c'), '-ldl', '-o', str(p / 'fault.so')],
                    check=True)
-    for label, extra in [('pread', {'EFS_TEST_K663_PREAD': '2'}), ('fstat', {'EFS_TEST_K663_FSTAT': '1'})]:
+    for label, extra in [('pread', {'EFS_TEST_K663_PREAD': '1'}), ('fstat', {'EFS_TEST_K663_FSTAT': '1'})]:
         folder = p / label
         folder.mkdir()
         log = folder / 'raft.log'
