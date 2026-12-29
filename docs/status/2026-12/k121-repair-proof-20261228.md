@@ -251,6 +251,56 @@ the state check. With `judge()` taught the two lines (self-test, 11 cases), head
 capture of one call; the arm releases its copy long after the commit. A mounted red and green for it needs a test hold
 between the two (a new fault hook, product code under `EFS_FAULTS`). Not built; asked.
 
+## The resend of a stamped PREPARE (ruled; lines at `ff64515413`)
+
+A stamped pin over an **existing** lane is sent again: `efs_meta_pin_stamped` (`pins.c` 120) takes exactly the expected row
+adopted to a higher epoch, never `UINT64_MAX`; only the lane branch of `host_prepare_resendable` (`raft_host.c` 6487) uses
+it. Same bytes on the wire, no new tag.
+
+**Overlap, to be ruled:** an append's capture builds the same form for a lane behind the row's epoch (`append.c`, the
+`lane_adopt(&stamp, row.content_epoch)` capture) and sends it as a plain exact write (`host_append_batch_prepare`), so it is
+now resent too. Bytes cannot tell the two apart. The safety argument below uses only the bytes, so it covers both; a
+proposer's mark would have to pass from the batch builder to the forwarder and was not built.
+
+| held-copy `ftruncate()` (`forced_prepare.py <tree> stopped-truncate`, fcstor004, three runs each) | seconds |
+|---|---|
+| 1.0.1 (`156e831bb7bd` plus two inert fault hooks) | 0.94, 0.72, 0.66 |
+| head before this (`dcf0ec758c`'s product) | 8.01, 8.01, 8.01 (the run FAILs: no resend) |
+| with the resend | 0.57, 0.80, 0.55 |
+
+`after-abort-truncate` (the second copy held until recovery recorded ABORT): PASS three times; first call 6.5, 7.7, 7.8 s,
+the second `ftruncate()` 6 to 7 ms; in one of the three its `open()` waited 5.0 s first.
+
+**Why a late first copy changes no row.** An exact-value PREPARE parks only while the row's bytes equal the expected ones
+(`txn.c` 499, `efs_txn_prepare_excl_value`). After COMMIT the lane's fence is above them and no lane write lowers it
+(`rows.c` `lane_adopt` only raises; both content-fence writers require `epoch == expected + 1`, `lanes.c` 102 and 226): STALE.
+After ABORT the bytes can match and the copy parks an intent, which must end as ABORT:
+
+| who resolves it | what makes a missing decision an ABORT |
+|---|---|
+| recovery pass, on the member that leads the shard, also after a coordinator leader change | `host_txn_recover_one` (`raft_host.c` 12656) proposes DECIDE ABORT to the coordinator group and resolves with its answer. A retired decision answers from its tombstone (`dec_lookup`, `txn.c` 1500); one reclaimed below the floor is STALE and the intent is dropped, never applied |
+| a reader meeting the intent | `host_txn_coord` (`raft_host.c` 9035) reads the coordinator group after a read index. No decision is "undecided", ask again; the bound is the recovery pass, `HOST_REC_AGE_NS` 5 s (measured above: `age=7.6s`) |
+| a member installed from a snapshot | decisions, tombstones, floor and intents are KV rows of their shard, and both paths above read the applied coordinator group after a read index. The snapshot's export filter was not read for this |
+
+A retired transaction **can** be answered COMMIT there (DECIDE ABORT returns PROTO), only for a transaction that committed;
+a stray stamp intent cannot park after a COMMIT (bytes above), so it is not reachable for one. Unit
+(`test_txn_batch_apply.py`, `test_k121_stamp_resend`): late copy after COMMIT, after ABORT, after ABORT and RETIRE, with
+the row checked each time and another row written between the two sends; a second transaction on the lane is BUSY behind the
+stray intent and goes in after recovery; seven planted other values are refused.
+
+**Limits.** An **absent** lane keeps the long wait: the row can be absent again after the file is removed, and a late copy
+resolved by a COMMIT would write a lane of a removed file. A `TXN_BATCH` is resent only if every member qualifies
+(shown in the unit), so one pin over an absent lane keeps that group's whole PREPARE batch on the long wait. A batch of one
+goes out as a plain PREPARE (`host_txn_batch_close`, `raft_host.c` 23789). Truncate pins go through this batch builder, not
+`host_cohort_group_prepare`.
+
+**From the second reading of `8a5d334244`.** The pack's read-index branch for a row behind its lane had no production
+caller and is gone: it answers STALE, and `host_report_repack_epoch` takes the read index. The **first** repack needs no
+rise of the epoch (`tried` starts at 0), only a STALE and a non-zero row epoch. The BUSY wait loop runs after the repack
+loop, so a STALE that follows a BUSY reaches the client unrepacked and is replayed as before. A set's txid hashes its
+command bytes, which hold the content epoch, so a repack at a higher epoch is a new transaction (`raft_host.c` 32495-32515).
+An image landing between the pack and the apply is in `test_k121_repack.py` ("write 2 stands between pack and apply").
+
 ## Coordinator killed across a shrink (the parked-PREPARE condition)
 
 **The order it needs:** the set PREPAREd and not decided, its member killed, and the writer's resend **not run** until the
@@ -341,10 +391,7 @@ reading, not checked here.
 - A same-group publication with an epoch **above** the row is not refused by the apply (`publish.c`, only below is). A
   correct client cannot hold one; a refusal would give an entry of 1.0.1 another result, so there is none.
 
-**The stamp changes PREPARE bytes, and with them the resend.** `host_prepare_resendable` (`raft_host.c`, the lane branch)
-resends a lane PREPARE only if it writes what it expects. A stamped pin does not (and an absent lane becomes a PUT), so a
-truncate's lane PREPARE whose fate is unknown is **no longer sent again**: it waits, and it is forwarded in a batch with
-its siblings. Not changed, not measured, no unit: whether a stamped PREPARE is safe to resend is to be ruled.
+**The stamp changes PREPARE bytes.** See "The resend of a stamped PREPARE".
 
 **What a program gets for the new BUSY.**
 - `stat()`, `fstat()`, `open()`, `lseek(SEEK_END)` (GETATTR) and LOOKUP have a time budget, not a count of answers
