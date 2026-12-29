@@ -32,5 +32,5 @@ if [ $what = trial ]; then
   done
   echo TRIAL DONE; exit
 fi
-head=head; [ $what = aa ] && { head=base; export GUARD_UPTO=${GUARD_UPTO:-10}; }   # aa: the base tree against itself
+head=head; [ $what = aa ] && head=base   # aa: the base tree against itself
 EFS_RDMA_DEV=$DEV python3 $guard series $T/base $T/$head $L; echo SERIES DONE
