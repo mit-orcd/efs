@@ -61,6 +61,7 @@ def judge(rows):
         red.append('head has more runs over the bound than 1.0.1 (p < %.2f)' % P)
     if med['head'] > MEDIAN_FACTOR * med['base']:
         red.append("head's median is over %.2f times 1.0.1's" % MEDIAN_FACTOR)
+    out.append("the 75-run page's column is pwrite() alone; the figure judged here is the attempt")
     out += ['RED ' + r for r in red]
     out.append('FAIL' if red else 'PASS by comparison with 1.0.1, bound %.2f s exceeded %d of %d on the head'
                % (BOUND, over['head'], N))
