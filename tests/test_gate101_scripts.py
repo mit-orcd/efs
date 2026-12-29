@@ -217,15 +217,16 @@ tr = os.environ['EFS_TRANSPORT']
 line = 'efsd: transport tcp (EFS_TRANSPORT=tcp)' if tr == 'tcp' else 'efsd: transport rdma: rdma on mlx5_0 (x)'
 for n in ('n1', 'n2', 'n3', 'ma', 'mb'):
     (kept / (n + '.log')).write_text('' if case == 'unnamed' and n == 'mb' else line + chr(10))
-slow = case == 'over'
+slow = case in ('over', 'overbad')
 print('writers=4 mode=whole count=250 EIO=0 other_errors=0 longest=x')
 print('longest call %.2fs, bound 1.00s (tag+pwrite+fsync or close timing only): %s' % (1.4 if slow else 0.5, 'FAIL' if slow else 'PASS'))
-print('final content check: ' + ('FAIL' if case == 'content' else 'PASS'))
+print('final content check: ' + ('FAIL' if case in ('content', 'overbad') else 'PASS'))
 print('replicas identical: PASS')
 print('kept %s' % kept)
-sys.exit(1 if case in ('over', 'content') else 0)
+sys.exit(1 if case in ('over', 'content', 'overbad') else 0)
 """
 for tr, case, want, built in (('rdma', 'good', 0, False), ('rdma', 'over', 3, True), ('rdma', 'content', 1, False),
+                              ('rdma', 'overbad', 1, False),
                               ('rdma', 'unnamed', 3, False), ('tcp', 'good', 0, False)):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
