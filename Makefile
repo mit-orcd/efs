@@ -197,6 +197,8 @@ TEST_BINS += tests/test_wal_failed_three
 TEST_BINS += tests/test_crc32 tests/test_kv_seg_stdio tests/test_kv_compact_manifest_view tests/test_kv_snap_import tests/test_kv_manifest_order tests/test_kv_fold_reopen tests/test_kv_manifest_open tests/test_kv_seg_open_errno tests/test_k503_export_memory tests/test_k503_merge tests/test_k507_damaged_apply tests/test_k580_flush_error
 TEST_BINS += tests/test_snap_import_host tests/test_snap_import_pump
 TEST_BINS += tests/test_snap_cut_unsynced
+TEST_SRCS += tests/test_k637_unlink_rollup.c
+TEST_BINS += tests/test_k637_unlink_rollup
 TEST_BINS += tests/test_snap_offered_unsynced
 TEST_BINS += tests/test_k176_full_verdict
 
@@ -1409,6 +1411,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k393_pool_submission.py
 	python3 tests/test_k395_sixcut_evidence.py
 	./tests/test_hardlink_alias
+	./tests/test_k637_unlink_rollup totals
 	./tests/test_verification_matrix
 	./tests/test_conn_fd
 
