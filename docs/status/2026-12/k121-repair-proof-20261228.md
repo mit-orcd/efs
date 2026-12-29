@@ -151,6 +151,7 @@ recall publishes write 1 first, and a record held after its pack is refused by `
 client-side hold before the PUT ticket's admission, with the recall answered, would be needed; whether that is reachable
 in a release build is not established. The **coordinator head condition** needs a hold that keeps the resend until the
 shrink has applied. Detections and extra ReadIndex calls have no counter yet: the code adds one.
+(The original loss's mounted red and green came later: "The original loss on a mount" below.)
 
 ## The head (`claude/102d-k121`, base `claude/102-decided` `ced9470a7e20`)
 Commits in order: K628's cure `c71f9f1cda` (`5f21271b64`, `583d50a597`), the RESOLVE stamp and by-receipt rule
@@ -269,12 +270,16 @@ The arms: `B` (held before the capture) and `B-propose` (after it), `K121_J` 1 a
 67), `K121_GAP` 0.3 and 1 (REPORT released that long after the shrink applied). In all ten runs `truncate()` failed EIO at
 30 s, the REPORT was packed before the shrink applied (45 to 62 ms before) and applied after it.
 
-| build | runs | the held record | client | fresh mount |
+| build | runs | the held record | client | fresh mount (`st_size`; the bytes) |
 |---|---|---|---|---|
-| head | 8 of 8 (both arms, both lanes, both gaps) | STALE (`report-split ... rc=-14`), before any sweep | `replayed=1`, `fsync()` 0 | bytes there |
-| base | 2 of 2 (`B` lane 1 gap 0.3; `B-propose` lane 3 gap 1) | applied (`rc=0`) | no replay, `fsync()` 0 | **bytes gone** |
+| head | 8 of 8 (both arms, both lanes, both gaps) | STALE (`report-split ... rc=-14`) 0.3 or 1.0 s after the apply | `replayed=1`, `fsync()` 0 | 8539680 (lane 1) or 8801824 (lane 3); there |
+| base | 2 of 2 (`B` lane 1 gap 0.3; `B-propose` lane 3 gap 1) | applied (`rc=0`) | no replay, `fsync()` 0 | 786532; **gone** |
 
-The written chunk lies past the cut, so the head's answer is STALE and a client replay, not the server's repack
+No sweep made that STALE: in no head run is a `history-retire` line earlier than it; where the run has one it is 1.2
+to 2.0 s later (one head run ended before any). After the replay each head run's client prints one `report rec ... rejected
+unowned staging observation ... (putid miss)` line, the base runs none; it was not traced.
+
+By reading, the written chunk lies past the cut, so the head's answer is STALE and a client replay, not the server's repack
 (`report-repack` in none of the logs); the repack's mounted green is K208's. Not in these runs: a chunk below the cut on a
 lane of the other group, RDMA.
 
