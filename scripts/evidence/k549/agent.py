@@ -17,7 +17,7 @@ procs, seen = {}, set()   # id -> [Popen, local log, offset, shared log, cluster
 
 def mapped(argv, shared):
     out = [a.replace(shared, str(local / Path(shared).parent.name)) for a in argv]
-    store = [a for a in out if a.startswith(str(local))]
+    store = [a for a in out if a.startswith(f'{local}/')]
     assert store and not any(shared in a for a in out), f'a store outside {local}: {argv}'
     Path(store[0]).mkdir(parents=True, exist_ok=True)
     return out, store[0]
