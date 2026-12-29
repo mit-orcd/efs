@@ -10,6 +10,7 @@ per run; nothing is removed.
   B          as A-entry, and the write's REPORT is held after its pack until the copy has run
   B-propose  the same with the copy held after the capture
 K121_J=j     8 chunks, cut to 6 chunks+100, write at chunk 64+j (past the cut, on an uncut lane); else chunk 0
+K121_BELOW=1 with K121_J: write at chunk j, below the cut, where the server's repack does the work
 K121_SWEEP=1 the truncate sweep is held until after the first read, then read again
 K121_GAP=s, K121_NOKEEP=1, K121_STOP=1: see the constants below.
 Exit 0 PASS or the write was refused to the caller, 1 FAIL (fsync() said 0 and the bytes are gone), 2 NOTRUN."""
@@ -24,7 +25,7 @@ SIZE, CUT, OFF, LEN = 200000, 50000, 100000, 20000
 J = int(os.environ.get('K121_J', '0'))
 if J:  # the unit case: a chunk past the cut, on lane J, whose data ends below the cut, so the shrink does not fence it
     CS = 131072
-    SIZE, CUT, OFF = 8 * CS, 6 * CS + 100, (64 + J) * CS
+    SIZE, CUT, OFF = 8 * CS, 6 * CS + 100, (J if os.environ.get('K121_BELOW') == '1' else 64 + J) * CS
 LINES = re.compile(r'truncate|EFS_FAULT_\w+_FILE (held|released)|report-busy|report pub |report-repack|report-receipt|history-retire|K121 ')
 GAP = os.environ.get('K121_GAP')            # release the REPORT this long after the shrink applied
 STOP = os.environ.get('K121_STOP') == '1'   # members 1 and 2 stopped over the proposal; no test drop switch, no END block
@@ -186,7 +187,7 @@ def main():
         print(f'order: publish held {h and h[1]}, shrink applied {a and a[1]}', flush=True)
         for name in ('w',):
             for line in (c.dir / f'{name}.log').read_text(errors='replace').splitlines():
-                if 'K121 ' in line:
+                if 'K121 ' in line or 'report-stale' in line or 'putid miss' in line:
                     print(f'{name}| {line}', flush=True)
         late = bool(a and h and h[1] > a[1])  # packed after the shrink applied: not the order under test
         if copy_gate:
