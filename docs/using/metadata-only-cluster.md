@@ -54,3 +54,16 @@ writer settings, a separate metadata root, profiling options and a join
 from a full member are refused. A file-data request cannot store content
 here. A mount is refused. Preserve the stores and logs if a stop reports a
 durability failure.
+
+## Evidence for developers
+
+The harnesses in `scripts/evidence/d173-night/` expect a private source
+checkout with a writable parent for logs, a verified `EFS_STORE_ROOT`, a
+separate `TMPDIR` and `EFS_EVIDENCE_PORTS`. The launch controls use
+`scripts/evidence/d173-night/part2.sh`. The restart and directory checks
+use `scripts/evidence/d173-night/cycle.sh` and
+`scripts/evidence/d173-night/lanes.sh`. Direct client checks use
+`scripts/evidence/d173-night/direct.sh` and
+`scripts/evidence/d173-bench/bench.py`. The interruption tests use
+`scripts/evidence/d173-night/interrupt.sh`. Inspect each named verdict
+in the output, including any skipped checks.
