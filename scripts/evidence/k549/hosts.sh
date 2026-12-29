@@ -6,7 +6,7 @@ set -u
 [ $# -eq 6 ] || { echo "usage: hosts.sh SHA OLD_SHA MOUNTHOST S1 S2 S3" >&2; exit 2; }
 SHA=$1 OLD=$2 M=$3; S=("$4" "$5" "$6")
 ORCD=/Users/mike/git/efs/.claude/coord-scripts/orcd
-RUN=k549-55d4e71a-${SHA:0:10}
+RUN=${K549_RUN:-k549-55d4e71a-${SHA:0:10}}
 B=${K549_B:-'$HOME/orcd/scratch/efs'}/$RUN   # shared, expanded on the hosts: logs, commands, maybe trees; no store
 LOCAL=/data1/05/$RUN                     # on each server host: the stores
 SLOT=/data1/05
