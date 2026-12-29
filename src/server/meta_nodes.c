@@ -118,3 +118,8 @@ void server_sync_local_membership(struct efsd_server *s)
     server_dedupe_nodes_locked(s);
     pthread_mutex_unlock(&s->lock);
 }
+
+void server_nodes_mark_dirty(struct efsd_server *s)
+{
+    s->nodes_dirty = 1;
+}

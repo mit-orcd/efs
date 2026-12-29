@@ -93,11 +93,6 @@ static void nodes_path_at(struct efsd_server *s, uint32_t root_idx,
 }
 #endif
 
-void server_nodes_mark_dirty(struct efsd_server *s)
-{
-    s->nodes_dirty = 1;
-}
-
 void server_nodes_flush_dirty(struct efsd_server *s)
 {
     pthread_mutex_lock(&s->lock);
