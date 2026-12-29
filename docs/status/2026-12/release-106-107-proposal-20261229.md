@@ -140,3 +140,7 @@ Five releases already start from the same commit (1.0.4 to 1.0.7 in work, 1.0.8 
 day of hosts to join and run. The tech lead would not open another before one has come in.
 
 Not checked for 1.0.9: the rows beyond their summary lines; that the two written repairs apply on today's base.
+
+**Mike, Dec 29: "Yes, shrink it".** 1.0.9 is now a preparation package, not a release: K534 and K530 repaired
+(test files only); K435, K356 and K380 measured and given a red test, no change in the members; K597 left out
+(his word of Dec 28 stands). The draft text is rewritten that way; still not started, no worker named.
