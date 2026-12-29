@@ -76,7 +76,8 @@ on Dec 22 (the member's, K412's wave 1410), so "after the choice of clock" above
 
 Dec 29, after Grok's first report ([review](2026-12/grok-106-review-20261229.md)): **1.0.6 now consists of [K608](k/K608.md)
 and [K637](k/K637.md)'s unit test.** K608 goes on with its allowed files widened. [K359](k/K359.md) is stopped with no code
-(release not named) and [K654](k/K654.md) goes with [K639](k/K639.md). K637's repair is the metadata track's.
+(release not named) and [K654](k/K654.md) goes with [K639](k/K639.md), both by the reviewer's rulings on that page, relayed
+by the tech lead. K637's repair is the metadata track's.
 
 ## D244 (Dec 29, 2026): release 1.0.5, RDMA performance
 
