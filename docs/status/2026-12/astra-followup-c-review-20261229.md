@@ -43,6 +43,15 @@ command changed. One product log line that contains such a word is left as it is
    control run). The row's cause line should say: the per-store checks are confirmed and grow with the store count,
    but they are not the 2.4 ms.
 
+## Correction, the same day (found by the rows session, K673)
+
+Point 2 above is too strong. "360 to 400 KB per create or unlink" is an average over a window of 2,000 calls, not
+shown to be written with each call: the catalogue's publisher runs on a 60 s timer (`src/server/raft_host.c` 15640),
+so the bytes may depend on time and not on calls, and a slower run then looks worse per call. "2.9 KB before" is
+all of the member's writes per create below the split, not catalogue writes. What stands: in these windows a member
+wrote that much catalogue in a split directory and none in a small one. Astra's next package counts bytes per
+publication and publications per second.
+
 ## Commands per call (mine, from Astra's applied-index columns and log writes, one thread)
 
 | Call | Records in each log per call | Syncs per call | Calls per second, 1 and 8 threads |
