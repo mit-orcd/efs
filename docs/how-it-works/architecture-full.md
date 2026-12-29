@@ -2025,8 +2025,9 @@ sequence (D174); these two have the start condition above (for 1.0.6 see the nex
 Dec 29, later: Mike asked the reviewer for a work package so that Grok does 1.0.6 in parallel and independently, as 1.0.4
 (relayed by the reviewer to the tech lead). **1.0.6 no longer waits for 1.0.4**: Grok works on branch `grok/106` from
 1.0.3's head `b1e8ac72db`, by the brief `review-20261217/in/grok-106-brief-20261229.md` (outside Git). Grok owns
-[K608](../status/k/K608.md), [K359](../status/k/K359.md), [K654](../status/k/K654.md) and, for a unit test only, [K637](../status/k/K637.md). 1.0.7's start condition
-stays.
+[K608](../status/k/K608.md), [K359](../status/k/K359.md), [K654](../status/k/K654.md) and, for a unit test only, [K637](../status/k/K637.md). The proposal page let both releases wait for 1.0.4 because of shared files; the
+brief's file list answers that for 1.0.6 (`main.c` the operations table only, `ops.c` the rename path only). 1.0.7's start
+condition stays.
 
 ### D244 (Dec 29, 2026): release 1.0.5, RDMA performance
 
