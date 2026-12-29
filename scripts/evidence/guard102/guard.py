@@ -25,14 +25,15 @@ SCALE, DRY_PAIRS = float(os.environ.get('GUARD_SCALE', 1)), int(os.environ.get('
 ONLY = os.environ.get('GUARD_CELLS', '')     # 'long' or cell names: those alone, over TCP
 UPTO = int(os.environ.get('GUARD_UPTO', 0))
 AA_PAIRS, AA_LOW, AA_HIGH = 10, 0.98, 1.02
-# before each cell: at most QUIET_MB written to the store's drive in the last QUIET_S, waited for up to QUIET_LIMIT
-QUIET_MB, QUIET_S, QUIET_LIMIT = 4, 5, 60
+# before each cell: at most QUIET_MB written to the store's drive in the last QUIET_S, and the host's Dirty and
+# Writeback each at most DIRTY_MB; waited for up to QUIET_LIMIT
+QUIET_MB, QUIET_S, QUIET_LIMIT, DIRTY_MB = 4, 5, 60, 16
 QUOTA, AGE, KB4, MiB = '20G', 60, 4096, 1 << 20
 OTHERS_MB = 5    # other EFS processes on the host writing more than this during a run drop the pair
 # cell: (operation, processes, count per process, passes). A cell's figure is the seconds of its passes added up;
 # judge() says what head/base means against the bar of 1.03. Each pass has a fresh set of names (stat: a fresh mount); stat, rename and unlink
 # work on create1's sets.
-CELLS = [('create1', 'create', 1, 10000, 4), ('create16', 'create', 16, 625, 3), ('stat', 'stat', 1, 10000, 8),
+CELLS = [('create1', 'create', 1, 10000, 4), ('create16', 'create', 16, 625, 3), ('stat', 'stat', 1, 10000, 16),
          ('rename', 'rename', 1, 10000, 2), ('unlink', 'unlink', 1, 10000, 4), ('small1', 'small', 1, 8000, 1),
          ('small16', 'small', 16, 1200, 1), ('pwrite', 'pwrite', 1, 5000, 1), ('trunc', 'trunc', 1, 4000, 1)]
 FSYNC = ('small1', 'small16', 'pwrite')
@@ -107,17 +108,24 @@ def timed(op, d, procs, n):
     return max(t[1] for t in ts) - min(t[0] for t in ts)
 
 
-def quiet(written):
-    """(seconds waited, MB of the last QUIET_S, was it quiet). Dirty pages not yet written back are not seen."""
+def unwritten():
+    """(Dirty, Writeback) of /proc/meminfo in MB: what the drive's counter does not show yet."""
+    info = Path('/proc/meminfo').read_text()
+    return tuple(int(re.search(rf'^{x}:\s+(\d+) kB', info, re.M)[1]) * 1024 / 1e6 for x in ('Dirty', 'Writeback'))
+
+
+def quiet(written, unwritten):
+    """(seconds waited, MB of the last QUIET_S, Dirty MB, Writeback MB, was it quiet)."""
     t0, seen = time.monotonic(), [written()]
     while True:
         time.sleep(1)
         seen.append(written())
-        mb = seen[-1] - seen[-1 - QUIET_S] if len(seen) > QUIET_S else None
-        if mb is not None and mb <= QUIET_MB:
-            return time.monotonic() - t0, mb, True
-        if mb is not None and time.monotonic() - t0 >= QUIET_LIMIT:
-            return time.monotonic() - t0, mb, False
+        if len(seen) <= QUIET_S:
+            continue
+        mb, (dirty, back), waited = seen[-1] - seen[-1 - QUIET_S], unwritten(), time.monotonic() - t0
+        ok = mb <= QUIET_MB and dirty <= DIRTY_MB and back <= DIRTY_MB
+        if ok or waited >= QUIET_LIMIT:
+            return waited, mb, dirty, back, ok
 
 
 def transport_ok(text, transport, dev):
@@ -156,7 +164,7 @@ def run(tree, scale=SCALE):
         mounts = [a]
         for cell, op, procs, count, passes in cells_of(transport):
             n, sec = max(1, int(count * scale)), 0
-            waited, mb, was_quiet = quiet(written)
+            waited, mb, dirty, back, was_quiet = quiet(written, unwritten)
             if not was_quiet:
                 out['loud'].append(cell)
             for s in range(passes):
@@ -177,7 +185,8 @@ def run(tree, scale=SCALE):
                 sec += timed(how, d, procs, n)
             out['cells'][cell] = sec
             print(f'CELL {cell} {sec:.3f} s ({passes} x {procs} x {n}), waited {waited:.0f} s, {mb:.1f} MB in the last '
-                  f'{QUIET_S} s{"" if was_quiet else " NOT QUIET"}', flush=True)
+                  f'{QUIET_S} s, Dirty {dirty:.1f} MB, Writeback {back:.1f} MB{"" if was_quiet else " NOT QUIET"}',
+                  flush=True)
         end = c.leader_placement(1)
         want = {0: c.node_id(1), 2: c.node_id(1)}
         print(f'leaders at end {end}', flush=True)
@@ -409,8 +418,10 @@ def selftest():
     mb = iter([0, 9, 9, 9, 9, 9, 9, 9])                  # quiet once the burst has left the last QUIET_S seconds
     sleep, time.sleep = time.sleep, lambda s: None
     try:
-        assert quiet(lambda: next(mb))[2]
+        assert quiet(lambda: next(mb), lambda: (0, 0))[-1]
         assert next(mb, None) == 9                        # the sixth look was not quiet, the seventh was
+        dirty = iter([(DIRTY_MB + 1, 0), (0, DIRTY_MB + 1), (0, 0), (9, 9)])     # a still counter is not enough
+        assert quiet(lambda: 0, lambda: next(dirty))[-1] and next(dirty) == (9, 9)
     finally:
         time.sleep = sleep
     print('selftest: PASS')
