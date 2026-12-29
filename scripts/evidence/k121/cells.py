@@ -95,7 +95,7 @@ def storm(c, a, b):
         print(f'{call}: rounds {ROUNDS} errno {errs} longest {longest:.2f} s; truncate() shrinks {shrinks} errno {terrs} '
               f'longest {tlong} s', flush=True)
         bad |= not shrinks
-    applied = lines(c, r'applied truncate-lazy [^\n]*kind=1 rc=0')
+    applied = max(len(re.findall(r'applied truncate-lazy [^\n]*kind=1 rc=0', c.last_run(i))) for i in (1, 2, 3))  # each applies it
     refused = lines(c, 'truncate refused: state moved')
     victims = lines(c, 'victim refused: moved since')
     print(f'server: shrinks applied {applied}, truncate looks refused {refused}, unlink/rename looks refused {victims}')
@@ -175,10 +175,15 @@ def coord(c, a, b, hold, leader):
         print(f'truncate() errno {errno.errorcode[e.errno]} after {time.monotonic() - t0:.2f} s')
     cut_at = time.monotonic()
     th.join(120)
+    if not th.is_alive():
+        try:
+            os.close(fd)        # or the dead member's mount cannot be unmounted
+        except OSError:
+            pass
     print(f'writer fsync(): {res.get("rc", "still blocked")} after {res.get("s")} s')
     show(c, r'txn-recover|applied truncate-lazy [^\n]*kind=1|K208 DECIDE held|report-busy')
     if res.get('rc') is not None and res['end'] < cut_at:
-        print('RESULT NOTRUN: fsync() returned before the truncate() did')
+        print('RESULT NOTRUN: fsync() returned before the truncate() did: its resend did not cross the shrink')
         return 2
     if res.get('rc') == 0 and res['s'] <= 30:
         print('RESULT PASS: fsync() 0 within 30 s')
