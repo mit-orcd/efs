@@ -4,7 +4,7 @@ group's lanes. The real pack over the real publish apply, truncate apply and PUT
 the other group. Red today: relabel of an uncut record, the relabelled image being conditional, and the repack from a
 cached row. The other cases pass today because every such record is refused; they are what the repair must keep.
 
-No case for a set with one cut record: the pack judges one record, and the set's relabel rule does not exist yet."""
+The set's rule is the last cases: the pack judges one record; losing the whole set on a STALE one is the REPORT's."""
 from pathlib import Path
 import subprocess, sys, tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent)); from sanitize_env import cflags, wrap
@@ -54,6 +54,7 @@ static int holds_seen(struct efs_kv *kv, efs_ino_t i, uint64_t g, uint32_t ci, u
 { holds_calls++; return holds_rc = efs_meta_apply_chunk_holds(kv, i, g, ci, o, off, len, cur); }
 #define efs_meta_apply_chunk_holds holds_seen
 static uint64_t now_ns(void) { return 1000000000ull; }
+static __thread int host_pub_unit_other;
 static uint32_t host_report_chunk_size(struct efs_raft_host *h) { (void)h; return 128 * 1024; }
 static int pack_report_rec(uint8_t *out, uint32_t *len, const struct efs_meta_pub *p, int flags)
 { (void)out; (void)flags; packed = *p; *len = 1; return EFS_OK; }
@@ -337,6 +338,49 @@ int main(void)
         WANT(rc == EFS_ERR_STALE && chunk().generation == stood && spans() == lived, name);
         efs_kv_mem_free(host.kv);
     }
+    /* a set is one transaction at one content epoch: its own-group records are relabelled when it has a record of the
+     * other group's lane (the REPORT sets that), and not otherwise. */
+    for (int set = 0; set < 2; set++) {
+        base = setup();
+        struct efs_meta_row row;
+        CHECK(efs_meta_apply_get_inode(host.kv, ino, &row) == EFS_OK, "row");
+        uint32_t own = 2;
+        while (efs_raft_shard_group(efs_kv_lane_shard(ino, (uint8_t)own)) !=
+               efs_raft_shard_group(efs_kv_inode_shard(ino)))
+            own++;
+        CHECK(own < EFS_META_LANES, "an own-group lane");
+        uint32_t osh = efs_kv_lane_shard(ino, (uint8_t)own);
+        struct efs_opid os = session(93);
+        CHECK(efs_session_register(host.kv, os.client_uuid, 1, osh) == EFS_OK &&
+              (efs_session_establish(host.kv, osh, os.client_uuid, 1) == EFS_OK ||
+               efs_session_accept(host.kv, osh, os.client_uuid, 1) == EFS_OK), "session on the own-group lane");
+        CHECK(efs_meta_apply_activate_lanes_at(host.kv, ino, 1ull << own, row.content_epoch) == EFS_OK, "activate");
+        r = rec(93, 2, 0, 0);
+        r.chunk_index = own;
+        { uint8_t u[16] = {93}; r.chunk_generation = efs_meta_candidate_gen(u, 1, 2, own, 0); }
+        admit(93, &r);
+        shrink((uint64_t)(own + 1) * CSZ); /* cuts nothing of it */
+        host_pub_unit_other = set;
+        rc = report(93, &r);
+        host_pub_unit_other = 0;
+        printf("  own-group record, set=%d: rc=%d epoch=%llu row=%llu\n", set, rc,
+               (unsigned long long)packed.content_epoch, (unsigned long long)row_epoch());
+        if (set)
+            WANT(rc == EFS_OK && packed.content_epoch == row_epoch(), "a mixed set's own-group record is relabelled");
+        else /* as before the repair: its own group's apply refuses it */
+            WANT(rc == EFS_ERR_STALE && packed.content_epoch == r.publish_epoch,
+                 "a single own-group record keeps its epoch");
+        efs_kv_mem_free(host.kv);
+    }
+    base = setup(); /* and a mixed set's cut record stays refused: the REPORT loses the whole set on it */
+    r = rec(93, 2, base, 0);
+    admit(93, &r);
+    shrink(CSZ + 100);
+    stamp();
+    host_pub_unit_other = 1;
+    WANT(report(93, &r) == EFS_ERR_STALE && chunk().generation == base, "a mixed set's cut record stays refused");
+    host_pub_unit_other = 0;
+    efs_kv_mem_free(host.kv);
     printf("red=%d\n", red);
     return red != 0;
 }

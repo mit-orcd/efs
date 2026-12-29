@@ -86,11 +86,21 @@ static int host_wait_applied(struct efs_raft_host *h, uint8_t g, uint64_t idx, i
     return EFS_OK;
 }
 static int busy_runs = 1;
+/* K121 repack (server_raft_host_report's STALE loop): the first stale_runs replies are STALE; the row is at row_epoch,
+ * which rises by epoch_step at each run; a cut record is refused by the authority check. */
+static int stale_runs, epoch_step, cut_record;
+static uint64_t row_epoch = 2;
+static int host_hosts(struct efs_raft_host *p, uint8_t g) { (void)p; (void)g; return 1; }
+static int host_read_index(struct efs_raft_host *p, uint8_t g, int *hint) { (void)p; (void)g; (void)hint; return EFS_OK; }
+static int host_publish_authority(struct efs_raft_host *p, const struct efs_chunk_rec *r, const struct efs_meta_row *row, uint64_t claim, uint64_t *epoch)
+{ (void)p; (void)row; (void)claim; *epoch = r->publish_epoch; return cut_record ? EFS_ERR_STALE : EFS_OK; }
+static void efs_telemetry_log(int l, const char *f, ...) { (void)l; (void)f; }
+int efs_meta_apply_get_inode(struct efs_kv *kv, efs_ino_t ino, struct efs_meta_row *out) { (void)kv; (void)ino; memset(out, 0, sizeof(*out)); out->content_epoch = row_epoch; return EFS_OK; }
 static void host_report_once(const struct efs_chunk_rec *r, uint32_t c, const struct efs_ino_size_rec *ir, uint32_t ic, uint32_t f, const struct efs_opid *se, const struct efs_report_pubid *pu, struct efs_msg_inode_reply *out)
-{ (void)r; (void)c; (void)ir; (void)ic; (void)f; (void)se; (void)pu; n_once++; if (n_once <= busy_runs) { out->status = EFS_INODE_RPC_BUSY; host_report_note.phase = "wait"; } else { out->status = EFS_INODE_RPC_OK; host_report_note.phase = NULL; } }
+{ (void)r; (void)c; (void)ir; (void)ic; (void)f; (void)se; (void)pu; n_once++; row_epoch += (uint64_t)epoch_step; clock_us += (uint64_t)(stale_runs ? tick_us : 0); if (n_once <= stale_runs) { out->status = EFS_INODE_RPC_STALE; host_report_note.phase = "wait"; } else if (n_once <= busy_runs) { out->status = EFS_INODE_RPC_BUSY; host_report_note.phase = "wait"; } else { out->status = EFS_INODE_RPC_OK; host_report_note.phase = NULL; } }
 '''
 MAIN = r'''
-static void reset(void) { kind = 2; recover_finds = recover_ends = recover_us = ended = n_rec = next_ino = 0; rec_shard = rec_first = dead_shard = 0; race = race_blocked = race_waits = race_views = 0; race_last_group = -1; race_group = 2; race_applied[0] = race_applied[1] = 10; n_once = n_wait = 0; wait_fail_at = -1; unblock_after = 0; unblock2 = 0; blocked_ino = 0; clock_us = 1000; tick_us = 1000; busy_runs = 1; host_report_note.phase = NULL; }
+static void reset(void) { kind = 2; recover_finds = recover_ends = recover_us = ended = n_rec = next_ino = 0; rec_shard = rec_first = dead_shard = 0; race = race_blocked = race_waits = race_views = 0; race_last_group = -1; race_group = 2; race_applied[0] = race_applied[1] = 10; n_once = n_wait = 0; wait_fail_at = -1; unblock_after = 0; unblock2 = 0; blocked_ino = 0; clock_us = 1000; tick_us = 1000; busy_runs = 1; host_report_note.phase = NULL; stale_runs = epoch_step = cut_record = 0; row_epoch = 2; }
 int main(void)
 {
     struct efs_chunk_rec recs[3]; struct efs_msg_inode_reply out;
@@ -98,6 +108,26 @@ int main(void)
     reset(); memset(&out, 0, sizeof(out));                                    /* no record blocked at the first look: BUSY at once */
     server_raft_host_report(recs, 3, NULL, 0, 0, NULL, NULL, &out);
     assert(out.status == EFS_INODE_RPC_BUSY && n_once == 1 && n_wait == 0);
+    {   /* K121: a STALE answer is run again once per rise of the row's epoch, and only for a record another group's
+         * lane holds, captured before it and not cut */
+        struct efs_chunk_rec old; memset(&old, 0, sizeof(old));
+        old.ino = 11; old.publish_epoch = 1; old.publish_flags = EFS_CHUNK_REC_F_CAPTURED_EPOCH;
+        while (efs_raft_shard_group(efs_kv_lane_shard(11, old.chunk_index % EFS_META_LANES)) ==
+               efs_raft_shard_group(efs_kv_inode_shard(11)))
+            old.chunk_index++;
+        reset(); busy_runs = 0; stale_runs = 1; server_raft_host_report(&old, 1, NULL, 0, 0, NULL, NULL, &out);
+        assert(out.status == EFS_INODE_RPC_OK && n_once == 2);
+        reset(); busy_runs = 0; stale_runs = 100; server_raft_host_report(&old, 1, NULL, 0, 0, NULL, NULL, &out);
+        assert(out.status == EFS_INODE_RPC_STALE && n_once == 2);      /* the epoch did not rise again: to the client */
+        reset(); busy_runs = 0; stale_runs = 100; cut_record = 1; server_raft_host_report(&old, 1, NULL, 0, 0, NULL, NULL, &out);
+        assert(out.status == EFS_INODE_RPC_STALE && n_once == 1);
+        reset(); busy_runs = 0; stale_runs = 100; row_epoch = 1; server_raft_host_report(&old, 1, NULL, 0, 0, NULL, NULL, &out);
+        assert(n_once == 1);                                           /* captured at the row's epoch: an ordinary loser */
+        reset(); busy_runs = 0; stale_runs = 1000; epoch_step = 1; tick_us = 90000;  /* a shrink under every run: the bound ends it */
+        server_raft_host_report(&old, 1, NULL, 0, 0, NULL, NULL, &out);
+        assert(out.status == EFS_INODE_RPC_STALE && n_once >= 3 && n_once <= 6);
+        printf("K121 repack loop: once per epoch rise, bounded PASS\n");
+    }
     reset(); memset(&out, 0, sizeof(out)); blocked_ino = 11; unblock_after = 3;     /* the SECOND record is blocked: wait on its lane group, rerun once */
     server_raft_host_report(recs, 3, NULL, 0, 0, NULL, NULL, &out);
     assert(out.status == EFS_INODE_RPC_OK && n_once == 2 && n_wait == 3);

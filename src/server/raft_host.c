@@ -31513,6 +31513,10 @@ static int host_publish_authority(struct efs_raft_host *h, const struct efs_chun
     return EFS_OK;
 }
 
+/* K121: set while the REPORT packs a set that has a record of another group's lane. A set is one transaction at one
+ * content epoch, so then its own-group records are relabelled with the others. */
+static __thread int host_pub_unit_other;
+
 static int host_pub_pack_inner(struct efs_raft_host *h, const struct efs_chunk_rec *rec,
                          const struct efs_ino_size_rec *size, int *hint, int skip_ri,
                          struct efs_meta_row *cached, const struct efs_opid *session, int activate,
@@ -31579,8 +31583,30 @@ static int host_pub_pack_inner(struct efs_raft_host *h, const struct efs_chunk_r
     lg = efs_raft_shard_group(lsh);
     if (lg_out)
         *lg_out = lg;
-    /* A fold names the authority epoch of the bytes it actually fetched.
-     * Never re-stamp an old materialization with a later truncation epoch. */
+    /* K121: a shrink stamps the other group's lanes when it commits, so a lane above this row means the row is older
+     * than the shrink (K628): never pack on it. Under the REPORT's log hold no read index: the rerun has one. */
+    if (lg != ig && (rec->publish_flags & EFS_CHUNK_REC_F_CAPTURED_EPOCH)) {
+        uint64_t lane_epoch = 0;
+
+        rc = efs_meta_get_lane_epoch(h->kv, rec->ino, row.generation, lane, &lane_epoch);
+        if (rc != EFS_OK && rc != EFS_ERR_NOT_FOUND)
+            return rc;
+        if (rc == EFS_OK && lane_epoch > row.content_epoch) {
+            if (skip_ri) {
+                host_pub_stale_note("row-behind-lane", rec, lane_epoch, row.content_epoch);
+                return EFS_ERR_STALE;
+            }
+            rc = host_read_index(h, ig, hint);
+            if (rc == EFS_OK)
+                rc = efs_meta_apply_get_inode(h->kv, rec->ino, &row);
+            if (rc != EFS_OK)
+                return rc;
+            if (cached)
+                *cached = row;
+        }
+    }
+    /* A fold names the authority epoch of the bytes it actually fetched: it is judged by that epoch, and relabelled
+     * below only when every byte is still visible and nothing newer stands. */
     uint64_t publish_epoch;
     int epoch_rc = host_publish_authority(h, rec, &row,
                                           size ? host_size_claim(size, rec->publish_epoch) : 0, &publish_epoch);
@@ -31625,6 +31651,33 @@ static int host_pub_pack_inner(struct efs_raft_host *h, const struct efs_chunk_r
                                  row.content_epoch, activate, hint);
     if (rc != EFS_OK)
         return rc;
+    /* K121: a record captured before a shrink that cut none of it (the authority check above) is packed at the row's
+     * epoch, which the stamped lane takes. Not over anything published since that shrink: it would replace it. */
+    int relabel = publish_epoch < row.content_epoch && (lg != ig || host_pub_unit_other);
+    if (relabel) {
+        struct efs_meta_delta ds[EFS_CHUNK_DELTA_MAX];
+        uint32_t nd = 0;
+        uint64_t newest = 0, newer = 0;
+
+        rc = efs_meta_apply_get_chunk(h->kv, rec->ino, rec->chunk_index, &got);
+        if (rc == EFS_OK && got.generation != 0 && got.content_epoch > publish_epoch)
+            newer = got.content_epoch;
+        else if (rc != EFS_OK && rc != EFS_ERR_NOT_FOUND)
+            return rc;
+        rc = efs_meta_apply_get_chunk_deltas(h->kv, rec->ino, rec->chunk_index, ds, EFS_CHUNK_DELTA_MAX, &nd,
+                                             &newest);
+        if (rc != EFS_OK && rc != EFS_ERR_NOT_FOUND)
+            return rc;
+        for (uint32_t di = 0; rc == EFS_OK && di < nd && di < EFS_CHUNK_DELTA_MAX; di++)
+            if (ds[di].len != 0 && ds[di].content_epoch > publish_epoch)
+                newer = ds[di].content_epoch;
+        if (newer) {
+            host_pub_stale_note("relabel-newer", rec, publish_epoch, newer);
+            return EFS_ERR_STALE;
+        }
+        publish_epoch = row.content_epoch;
+        rc = EFS_OK;
+    }
     memset(&got, 0, sizeof(got));
     /* First publish (base_gen=0): apply CAS(expected=0) is the existence
      * check. A per-rec lsm_get here was 65536 lookups on an 8 GiB fsync
@@ -31755,7 +31808,8 @@ static int host_pub_pack_inner(struct efs_raft_host *h, const struct efs_chunk_r
     p.ino = rec->ino;
     p.chunk_index = rec->chunk_index;
     p.delegation_grant = rec->delegation_grant;
-    p.new_size = size ? host_size_claim(size, publish_epoch) : 0;
+    /* an owed append end names the epoch of its grant: the captured one */
+    p.new_size = size ? host_size_claim(size, relabel ? rec->publish_epoch : publish_epoch) : 0;
     p.now = now_ns();
     p.expected_gen = (rec->base_gen == EFS_CHUNK_BASE_UNCOND || swept_base)
                          ? got.generation
@@ -31783,7 +31837,8 @@ static int host_pub_pack_inner(struct efs_raft_host *h, const struct efs_chunk_r
      * client's span list is its own view (stale after a truncate). Either
      * refused the unit and re-uploaded every chunk, each first upload
      * abandoned until unmount (D4 reclaim lag). */
-    p.unconditional = rec->base_gen == EFS_CHUNK_BASE_UNCOND && !rec->delta_len;
+    /* K121: a relabelled image replaces only what the host read: another writer's span it never saw stays. */
+    p.unconditional = rec->base_gen == EFS_CHUNK_BASE_UNCOND && !rec->delta_len && !relabel;
     p.inode_gen = rec->file_generation; /* the ticket FileID, checked above */
     if (lg != ig) {
         /* Lane-local: the lane group's KV has no inode row. The FileID
@@ -34195,6 +34250,10 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                 if (!u)
                     rc = EFS_ERR_NOMEM;
                 t0 = now_us_();
+                for (j = i; j <= e; j++)
+                    if (efs_raft_shard_group(efs_kv_lane_shard(recs[j].ino, recs[j].chunk_index % EFS_META_LANES)) !=
+                        efs_raft_shard_group(efs_kv_inode_shard(recs[j].ino)))
+                        host_pub_unit_other = 1;
                 for (j = i; u && rc == EFS_OK && j <= e; j++) {
                     clen = 0;
                     rc = host_pub_pack(h, &recs[j], size, &hint, 1, cached, session, 0,
@@ -34206,6 +34265,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                     else if (rc == EFS_OK)
                         n_skip++;
                 }
+                host_pub_unit_other = 0;
                 t_pack += now_us_() - t0;
                 if (u) {
                     u->ino = recs[i].ino;
@@ -34512,6 +34572,35 @@ static int host_report_blocked(struct efs_raft_host *h, const struct efs_chunk_r
  * K148: an intent of a transaction whose issuing member is gone has no RESOLVE coming before the age-gated scan, so
  * before the first wait on a shard such records are resolved here (host_recover_dead_issuers), once per shard in a row.
  * No record's drive starts after the same bound; the proposals of the one running when it ends are not cut. */
+/* K121: the highest row epoch, under a read index taken now, of a file with a record that was captured before it on
+ * another group's lane and that no shrink cut: a STALE REPORT with such a record is packed again. 0: none. */
+static uint64_t host_report_repack_epoch(struct efs_raft_host *h, const struct efs_chunk_rec *recs, uint32_t count)
+{
+    uint64_t top = 0;
+    uint8_t read = 0;
+    int hint = -1;
+
+    for (uint32_t i = 0; i < count; i++) {
+        struct efs_meta_row row;
+        uint64_t epoch = 0;
+        uint8_t ig = efs_raft_shard_group(efs_kv_inode_shard(recs[i].ino));
+        uint8_t lg = efs_raft_shard_group(efs_kv_lane_shard(recs[i].ino, recs[i].chunk_index % EFS_META_LANES));
+
+        if (lg == ig || !(recs[i].publish_flags & EFS_CHUNK_REC_F_CAPTURED_EPOCH))
+            continue;
+        if (!(read & (1u << ig))) {
+            if (!host_hosts(h, ig) || host_read_index(h, ig, &hint) != EFS_OK)
+                return 0;
+            read |= (uint8_t)(1u << ig);
+        }
+        if (efs_meta_apply_get_inode(h->kv, recs[i].ino, &row) != EFS_OK || row.content_epoch <= top)
+            continue;
+        if (host_publish_authority(h, &recs[i], &row, 0, &epoch) == EFS_OK && epoch < row.content_epoch)
+            top = row.content_epoch;
+    }
+    return top;
+}
+
 void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
                              const struct efs_ino_size_rec *irecs,
                              uint32_t ino_count, uint32_t flags, const struct efs_opid *session,
@@ -34523,6 +34612,16 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
     uint32_t recovered = UINT32_MAX; /* the shard last handed to the early recovery */
 
     host_report_once(recs, count, irecs, ino_count, flags, session, pubid, out);
+    /* K121: again only when the row's epoch rose since the last try; committed records are skipped, a cut or
+     * overtaken one stays STALE and goes to the client. */
+    for (uint64_t tried = 0, epoch; h && recs && count && out->status == EFS_INODE_RPC_STALE && now_us_() < end &&
+         (epoch = host_report_repack_epoch(h, recs, count)) > tried; tried = epoch) {
+        efs_telemetry_log(0, "raft-host: report-repack ino=%llu nrec=%u epoch=%llu\n",
+                          (unsigned long long)recs[0].ino, count, (unsigned long long)epoch);
+        host_report_note.phase = NULL;
+        memset(&host_report_note.stale, 0, sizeof(host_report_note.stale));
+        host_report_once(recs, count, irecs, ino_count, flags, session, pubid, out);
+    }
     while (h && recs && count && out->status == EFS_INODE_RPC_BUSY &&
            host_report_note.phase && !strcmp(host_report_note.phase, "wait")) {
         uint8_t g = 0;
