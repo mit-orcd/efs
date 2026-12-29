@@ -55,20 +55,18 @@ def main():
         mnt.mkdir(parents=True)
         cmdf = work / 'gdb.cmd'
         outf = work / 'gdb.out'
-        gdb = subprocess.Popen(['gdb', '-q', '-nx', '-batch', '-ex', 'set pagination off', '-ex', 'set confirm off',
+        script = work / 'gdb.script'
+        script.write_text('set pagination off\nset confirm off\n'
+                          'handle SIGTERM SIGHUP SIGINT nostop pass noprint\n'
+                          'break efs_fuse_destroy\n'
+                          f'run 2> {logp}\n'
+                          'printf "K614-STOPPED\\n"\n'
+                          f'shell while [ ! -e {cmdf} ]; do sleep 0.1; done\n'
+                          'continue\n'
+                          'printf "K614-EXITED\\n"\n')
+        gdb = subprocess.Popen(['gdb', '-q', '-nx', '-batch', '-x', str(script),
                                 '--args', str(k.FUSE), c.ep(1), str(mnt), '-f', '-ofsname=none,subtype=efs-fuse'],
-                               stdin=subprocess.PIPE, stdout=open(outf, 'w'), stderr=subprocess.STDOUT,
-                               env=dict(env, EFS_FUSE_LOG=str(logp)))
-        # efs-fuse logs to stderr; keep it in a file of its own through the shell-free route: gdb shares stdout.
-        log = open(logp, 'w')
-        gdb.stdin.write(b'handle SIGTERM SIGHUP SIGINT nostop pass noprint\n'
-                        b'break efs_fuse_destroy\n'
-                        b'run 2> ' + str(logp).encode() + b'\n'
-                        b'printf "K614-STOPPED\\n"\n'
-                        b'shell while [ ! -e ' + str(cmdf).encode() + b' ]; do sleep 0.1; done\n'
-                        b'continue\n'
-                        b'printf "K614-EXITED\\n"\n')
-        gdb.stdin.flush()
+                               stdin=subprocess.DEVNULL, stdout=open(outf, 'w'), stderr=subprocess.STDOUT, env=env)
         assert wait_for(lambda: mnt.exists() and fuse_type(mnt).startswith('fuse.efs'), 40), \
             f'{mnt}: findmnt does not show fuse.efs*: {outf.read_text()[-1500:]}'
         (mnt / 'f').write_bytes(b'k614' * 1024)
