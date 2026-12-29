@@ -167,7 +167,7 @@ Found: 163 diagnostic keys in 420 (key, function) rows, 38 error codes; 508 `fpr
 | `kv-flush` | `src/kv/kv_compact.c` | `flush_one` | `kv/kv_compact` |
 | `kv-flush` | `src/kv/kv_compact.c` | `kv_flush_finish_jobs` | `kv/kv_compact` |
 | `kv-flush-prof` | `src/kv/kv_compact.c` | `flush_one` | `kv/kv_compact` |
-| `kv-lsm` | `src/kv/kv_compact.c` | `compactor_main` | `kv/kv_compact` |
+| `kv-lsm` | `src/kv/kv_compact.c` | `compact_failed` | `kv/kv_compact` |
 | `kv-lsm` | `src/kv/kv_lsm.c` | `durable_format` | `kv/kv_lsm` |
 | `kv-lsm` | `src/kv/kv_lsm.c` | `manifest_load` | `kv/kv_lsm` |
 | `kv-lsm` | `src/kv/kv_lsm.c` | `manifest_lost_check` | `kv/kv_lsm` |
