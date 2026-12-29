@@ -26,7 +26,7 @@ def check(s):
     assert blk.count('host_drop_parts') == 1, 'nothing releases the pin before the decision'
     assert r.count('host_drop_parts') == 3, 'pin refusal, PREPARE failure, commit-guard failure: the only releases'
     w = body(s, '\nvoid server_raft_host_report(')
-    assert w.count('host_report_once(') == 2, 'run once, rerun the identical request'
+    assert w.count('host_report_once(') == 3, 'run once, repack after a shrink (K121), rerun the identical request'
     assert 'while (h && recs && count && out->status == EFS_INODE_RPC_BUSY &&' in w, 'the wait loop runs on BUSY'
     assert 'host_wait_applied(' in w and '"wait"' in w and 'HOST_READ_TRIES' in w, 'bounded wait on the apply, phase wait'
 
