@@ -35,6 +35,9 @@ for p in sorted(files):
     t = p.read_text(errors='replace')
     name = p.relative_to(root)
     magic = "b'EFSP'" in t
+    if magic and "struct.pack('=IQQ', VERSION," in t:
+        assert re.search(r'^VERSION = (\d+)\s+# EFS_PROTOCOL_VERSION', t, re.M), (
+            f'{name}: mark the symbolic VERSION used in a declaration for comparison to the header')
     patterns = DECLARED + (ANSWERED if magic or name.parts[:2] == ('tests', 'live') else ())
     here = 0
     for what, pattern in patterns:
