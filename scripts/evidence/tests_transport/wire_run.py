@@ -15,7 +15,7 @@ TREE = BASE + '/tree'
 M = dict(enumerate((tuple(x.split(',')) for x in os.environ.get('WIRE_MEMBERS', 'fcstor003,172.16.223.57,/data1/12 '
      'fcstor004,172.16.223.58,/data1/14 fcstor006,172.16.223.60,/data1/12').split()), 1))
 A, B = os.environ.get('WIRE_MOUNTS', 'fcstor006 fcstor004').split()  # the two mount hosts
-NEW = os.environ.get('WIRE_NEW')  # only the K602, K121 and path cells
+NEW = os.environ.get('WIRE_NEW')  # only the K602 and path cells
 MNT = '/tmp/efs/mounts/%s/m' % RUN
 PORT = 25140 if T == 'rdma' else 25150
 SEED = '%s:%d' % (M[1][1], PORT + 1)
@@ -131,17 +131,6 @@ try:
         time.sleep(10)
         print(ssh(A, 'cat %s/churn.log' % CTL)[1].strip())
     cell('k602-listing', code)
-
-    # K121: fsync()ed chunks on mount A against shrink and grow on mount B
-    screen(A, 'twrite', '%s twrite %s/trunc %s' % (DATA, MNT, CTL))
-    code = step(B, 'tshrink', '%s tshrink %s/trunc %s' % (DATA, MNT, CTL), 900, 4)
-    if code == 0:  # both mounts are compared even when the first one differs
-        rcs = [step(host, name, '%s tcheck %s/trunc %s' % (DATA, MNT, CTL), 900, 8) for host, name in ((B, 'tcheck-b'), (A, 'tcheck-a'))]
-        code = next((r for r in rcs if r != 0), 0)
-    ssh(A, 'touch %s/tr-stop' % CTL)  # ends the writer if the other side failed
-    time.sleep(10)
-    print(ssh(A, 'cat %s/twrite.log; cat %s/twrite.rc' % (CTL, CTL))[1].strip())
-    cell('k121-truncate', code)
 
     if not NEW:
         # last of the product cells: the restarted member is not checked for catch-up, so nothing that judges content follows it

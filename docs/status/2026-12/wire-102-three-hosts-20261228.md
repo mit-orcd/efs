@@ -1,7 +1,7 @@
 # 1.0.2 joined head over a real wire: three hosts
 
-**Verdict: PASS, 14 of 14 cells run (7 over RDMA, 7 over TCP). No failing line.** The three cells added afterwards for the
-final head had one trial at `1029e4006ee3` (below); they have not run on the final head. Correctness only; no rate claim.
+**Verdict: PASS, 14 of 14 cells run (7 over RDMA, 7 over TCP). No failing line.** The cells added afterwards for the
+final head (K602 listing, path lines) had one trial at `1029e4006ee3` (below); they have not run on the final head. Correctness only; no rate claim.
 For 1.0.2: K594, K598, K603 and K401 together with the members and mounts on different hosts.
 
 - Tested: `claude/102-decided` `71f6ff7dbf91` (tree `src/71f6ff7dbf91-tree`), plain build (no fault build), built once on
@@ -33,7 +33,11 @@ carried other sessions' load.
 **Reproduce** the table: the scripts as at `c7bcb8507b5a` (the run below adds cells), the tree built as
 `~/orcd/scratch/efs/wire-<commit12>/tree` (`make libfuse && make efsd efs-fuse efs-mgmt`).
 
-## Three added cells: trial at `1029e4006ee3` (Dec 28), before K121's repair
+## Added cells: trial at `1029e4006ee3` (Dec 28), before K121's repair
+
+The final-head run has the K602 listing and the path cell (held-send count). The K121 truncate cell was dropped after
+this trial (tech lead): it cannot show the repair, and `tests/test_k121_late_truncate.py` in the release lists does.
+Its trial figures stay below as the record of what ran; its code is in `4c2e9ef166`.
 
 A trial of the driver for the final 1.0.2 head, one run of each cell over RDMA and one over TCP. Members on fcstor005,
 006 and 007, mount A on 006, mount B on 005, store volume `/data1/12` on each; 005 and 006 were shared with other
@@ -53,7 +57,7 @@ caller was told it failed and whose first copy is applied later (`tests/test_k12
 holds that copy with `EFS_FAULT_HOLD_REQUEST_FILE`); this cell injects no fault and its truncates all succeed, so it is
 a regression guard only.
 
-The trial's command, once per transport (`SRC_DIR` is unused with `WIRE_NEW=1`); no `assert`, `abort`, `corrupt`,
+The trial's command, once per transport (`SRC_DIR` is unused with `WIRE_NEW=1`; the trial's driver still had the K121 cell); no `assert`, `abort`, `corrupt`,
 `checksum mismatch`, `panic` or `fatal` line is in the trial's logs:
 
 ```
@@ -65,21 +69,25 @@ python3 scripts/evidence/tests_transport/wire_run.py 1029e4006ee3-fc . rdma
 | Added cell | What it does | PASS |
 |---|---|---|
 | `k602-listing` | A makes 10,000 kept names, then creates and removes others sorting among them while B lists the directory 5 times | every kept name once, no name twice, the other names differ between passes |
-| `k121-truncate` | A writes whole 1 MiB chunks of a 64 MiB file, each `fsync()`ed, while B cuts it to 32 MiB + 5,000 and grows it back 40 times; A pauses, B does the last cut and grow, A writes every third chunk; both mounts compare | size 64 MiB; chunks written after the last cut exact; others their last `fsync()`ed content below the cut and zeros above |
 | `paths` | both mounts again with the path build's `efs-fuse`: 1 GiB written on A, strided 128 KiB reads on B | the two lines print, and over RDMA the held count is not 0 |
 
-**Path lines** (`PATHS` in the run's output): the K594 line is the fault build's own count. The K401 line, from the
-existing patch `scripts/evidence/k401/count_map.py`, is `efs: map <asks dropped> <pulls on a read thread>`: **it shows
-the counts only and does not prove that the K401 path was taken** (no counter for reads served by a read-ahead mapping
-exists; the cell passes on any figures). No product counter was added. The other cells use the plain build.
+**Path lines** (`PATHS` in the run's output): the K594 line is the fault build's own count of held sends. The K401 line,
+from the existing patch `scripts/evidence/k401/count_map.py`, is `efs: map <asks dropped> <pulls on a read thread>`:
+**`efs: map 0 54` proves no path** (no counter for reads served by a read-ahead mapping exists; the cell passes on any
+figures). No product counter was added. The other cells use the plain build.
 
-**To run it** (hosts held, no other preparation): in a screen on a host with the run hosts' CPU model (an fcstor host)
+**To run it** (hosts held, no other preparation): in a screen on a host with the run hosts' CPU model (an fcstor host, never another:
+node9901's build dies with SIGILL there)
 `scripts/evidence/tests_transport/wire_build.sh TREE_REF COMMIT12`; copy `scripts/evidence/tests_transport/wire_member.sh`
 and `scripts/evidence/tests_transport/wire_data.py` into `~/orcd/scratch/efs/wire-<commit12>/` as
 `scripts_wire_member.sh` and `scripts_wire_data.py`; then on the controller
 `python3 scripts/evidence/tests_transport/wire_run.py COMMIT12 SRC_DIR rdma` (and `tcp`), `SRC_DIR` holding that
 commit's `tests/`. Another member set: `WIRE_MEMBERS="host,ib-address,volume host,... host,..."`; other mount hosts:
-`WIRE_MOUNTS="A B"` (default fcstor006 and fcstor004); only the three added cells: `WIRE_NEW=1`. There is no ssh between the hosts, so the two-client suite's controller runs on the Mac
+`WIRE_MOUNTS="A B"` (default fcstor006 and fcstor004); only the added cells: `WIRE_NEW=1`.
+The full order has not run since the member-stop cell moved; it runs once, at the final head. By reading the script: the
+`k401` file the path cell's strided reads use is written before the listing cell and no later step changes it; the busy
+writer and the listing's writer are stopped before the member stop; the path cell remounts both clients after member 2
+is back and writes its own file. A cell that stops on the script itself is NOTRUN and is run again alone. There is no ssh between the hosts, so the two-client suite's controller runs on the Mac
 through the `orcd` wrapper (its short remote workers are not in screens; daemons, mounts and the other cells are).
 
 **Left.** Logs and `driver.log`: `~/orcd/scratch/efs/wire-71f6ff7dbf91/{rdma,tcp}`; tree and build log beside them.
