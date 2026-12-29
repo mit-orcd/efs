@@ -158,11 +158,13 @@ static void span_arm(void)
  uint64_t seq;record(&rec,&seq);
  assert(rec.delta_off==400&&rec.delta_len==300&&rec.base_gen==0);
  int rc=k_apply(rec.base_gen,rec.delta_base_n,rec.delta_base_seq,rec.delta_off,rec.delta_len,++tag);
+ printf("span record with base 0: apply rc %d, committed object %s\n",rc,k_committed()==confirmed?"unchanged":"moved");
  assert(rc==EFS_OK&&k_committed()==confirmed);
  puts("span, base 0\n  accepted: range [400,700) added over the committed object, which stays");
 }
 int main(void)
 {
+ setvbuf(stdout,NULL,_IOLBF,0);
  int lost=0;
  assert(!arm("control",OLDER,OLDER,RIGHT,RIGHT,0));
  lost+=arm("f",RIGHT,NOROW,NOROW,NOROW,0); /* two replies inside one flush: no refusal needed */

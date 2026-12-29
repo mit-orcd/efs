@@ -30,5 +30,12 @@ int k_apply(uint64_t base_gen, uint32_t delta_base_n, uint64_t delta_base_seq, u
     p.delta_base_seq = delta_base_seq;
     p.delta_off = delta_off;
     p.delta_len = delta_len;
+    if (delta_len) { /* pub_of() admitted a full image's ticket: a span names its own */
+        struct efs_put_ticket t;
+        p.put_id.seq = tag + 0x1000;
+        p.publication_id = p.put_id;
+        p.candidate_gen = G(0, tag + 0x1000);
+        CHECK(efs_put_ticket_from_pub(&p, &t) == EFS_OK && efs_put_ticket_admit(f.kv, &t) == EFS_OK, "span ticket");
+    }
     return efs_meta_apply_publish(f.kv, &p);
 }
