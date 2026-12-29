@@ -2,7 +2,9 @@
 """1.0.2 slowness guard: the same small-file cells on two built trees, servers and client both from the arm's tree.
 Needs EFS_STORE_ROOT, TMPDIR, EFS_MOUNT_ROOT (fcstor). Deletes nothing.
 
-  guard.py series BASE_TREE HEAD_TREE LOGDIR     six valid pairs, TCP and (EFS_RDMA_DEV set) the fsync cells over RDMA
+  guard.py series BASE_TREE HEAD_TREE LOGDIR     ten valid pairs of the lengthened cells and six of the others over
+                                                 TCP, six of the fsync cells over RDMA (EFS_RDMA_DEV set)
+  GUARD_CELLS=long guard.py series ...           the lengthened cells alone; A/A: the same tree twice
   guard.py run TREE [SCALE]                      one arm (EFS_TRANSPORT tcp or rdma); SCALE shrinks the counts
   GUARD_SCALE=0.05 GUARD_PAIRS=1 guard.py series ...   a dry run of the driver
   guard.py verdict LOGDIR                        the verdict again, from the logs
@@ -11,16 +13,29 @@ Needs EFS_STORE_ROOT, TMPDIR, EFS_MOUNT_ROOT (fcstor). Deletes nothing.
 import hashlib, json, os, re, statistics, subprocess, sys, tempfile, time
 from pathlib import Path
 
-PAIRS, MAX_ROUNDS = 6, 10
-# a dry run of the driver shrinks both; such a run is no figure and says so
-SCALE, WANT = float(os.environ.get('GUARD_SCALE', 1)), int(os.environ.get('GUARD_PAIRS', PAIRS))
+PAIRS, LONG_PAIRS, MAX_ROUNDS = 6, 10, 16
+# a dry run of the driver shrinks counts and pairs; such a run is no figure and says so
+SCALE, DRY_PAIRS = float(os.environ.get('GUARD_SCALE', 1)), int(os.environ.get('GUARD_PAIRS', 0))
+ONLY_LONG = os.environ.get('GUARD_CELLS') == 'long'     # the lengthened cells alone, over TCP
 QUOTA, AGE, KB4, MiB = '20G', 60, 4096, 1 << 20
 OTHERS_MB = 5    # other EFS processes on the host writing more than this during a run drop the pair
-# cell: (operation, processes, count per process). All timings are seconds; head/base <= 1.03 is "not slower".
-CELLS = [('create1', 'create', 1, 10000), ('create16', 'create', 16, 625), ('stat', 'stat', 1, 10000),
-         ('rename', 'rename', 1, 10000), ('unlink', 'unlink', 1, 10000), ('small1', 'small', 1, 4000),
-         ('small16', 'small', 16, 1000), ('pwrite', 'pwrite', 1, 5000), ('trunc', 'trunc', 1, 4000)]
+# cell: (operation, processes, count per process, passes). A cell's figure is the seconds of its passes added up;
+# head/base <= 1.03 is "not slower". Each pass has a fresh set of names (stat: a fresh mount); stat, rename and unlink
+# work on create1's sets.
+CELLS = [('create1', 'create', 1, 10000, 4), ('create16', 'create', 16, 625, 3), ('stat', 'stat', 1, 10000, 8),
+         ('rename', 'rename', 1, 10000, 2), ('unlink', 'unlink', 1, 10000, 4), ('small1', 'small', 1, 8000, 1),
+         ('small16', 'small', 16, 1200, 1), ('pwrite', 'pwrite', 1, 5000, 1), ('trunc', 'trunc', 1, 4000, 1)]
 FSYNC = ('small1', 'small16', 'pwrite')
+LONG = ('create1', 'create16', 'stat', 'rename', 'unlink', 'small1', 'small16')   # ten pairs over TCP
+RENAMED, SETS = 2, 4    # rename takes create1's first RENAMED sets; unlink takes all SETS
+
+
+def cells_of(transport):
+    return [c for c in CELLS if (transport == 'tcp' or c[0] in FSYNC) and (c[0] in LONG or not ONLY_LONG)]
+
+
+def want(transport, cell):
+    return DRY_PAIRS or (LONG_PAIRS if transport == 'tcp' and cell in LONG else PAIRS)
 
 
 def worker(op, d, k, n):
@@ -40,9 +55,9 @@ def worker(op, d, k, n):
     elif op == 'rename':
         for p in names:
             os.rename(p, str(p) + 'r')
-    elif op == 'unlink':
+    elif op in ('unlink', 'unlinkr'):
         for p in names:
-            os.unlink(str(p) + 'r')
+            os.unlink(str(p) + 'r' if op == 'unlinkr' else p)
     elif op == 'small':
         for p in names:
             f = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
@@ -95,7 +110,6 @@ def run(tree, scale=SCALE):
     k.EFSD = k.root / 'efsd'      # the product daemon, not tests/faults/efsd
     assert k.root == tree
     transport, dev = os.environ.get('EFS_TRANSPORT') or 'tcp', os.environ.get('EFS_RDMA_DEV', '')
-    cells = [c for c in CELLS if transport == 'tcp' or c[0] in FSYNC]
     env = {x: v for x, v in os.environ.items() if not x.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
     c = k.Cluster(Path(tempfile.mkdtemp(prefix='g-', dir=os.environ.get('TMPDIR'))), 'c', [1, 2, 3], env)
     out = {'tree': tree.name, 'transport': transport, 'cells': {}, 'bad': []}
@@ -115,28 +129,33 @@ def run(tree, scale=SCALE):
         time.sleep(max(0, AGE - (time.monotonic() - born)))
         start = c.leader_placement(1)
         print(f'cluster age {time.monotonic() - born:.0f} s, leaders {start}', flush=True)
-        b = None
-        for cell, op, procs, count in cells:
-            n = max(1, int(count * scale))
-            # create1's names are what stat, rename and unlink work on; every other cell has its own directory
-            d = a.path / ('create1' if op in ('stat', 'rename', 'unlink') else cell)
-            d.mkdir(exist_ok=True)
-            if op in ('pwrite', 'trunc'):
-                with open(d / 'f', 'wb') as f:
-                    f.write(b'x' * MiB)
-                    os.fsync(f.fileno())
-            if op == 'stat':
-                b = k.Mount(c, 1, 'r', env=env)
-                d = b.path / 'create1'
-            sec = timed(op, d, procs, n)
+        mounts = [a]
+        for cell, op, procs, count, passes in cells_of(transport):
+            n, sec = max(1, int(count * scale)), 0
+            for s in range(passes):
+                how = op
+                if op in ('create', 'small', 'pwrite', 'trunc'):
+                    d = a.path / f'{cell}-{s}'
+                    d.mkdir()
+                elif op == 'stat':
+                    mounts.append(k.Mount(c, 1, f'r{s}', env=env))     # no cache of an earlier pass answers
+                    d = mounts[-1].path / f'create1-{s % SETS}'
+                else:
+                    d = a.path / f'create1-{s}'
+                    how = 'unlinkr' if op == 'unlink' and s < RENAMED else op
+                if op in ('pwrite', 'trunc'):
+                    with open(d / 'f', 'wb') as f:
+                        f.write(b'x' * MiB)
+                        os.fsync(f.fileno())
+                sec += timed(how, d, procs, n)
             out['cells'][cell] = sec
-            print(f'CELL {cell} {sec:.3f} s ({procs} x {n})', flush=True)
+            print(f'CELL {cell} {sec:.3f} s ({passes} x {procs} x {n})', flush=True)
         end = c.leader_placement(1)
         want = {0: c.node_id(1), 2: c.node_id(1)}
         print(f'leaders at end {end}', flush=True)
         if start != want or end != want:
             out['bad'].append(f'leaders {start} -> {end}, wanted {want}')
-        for m in [a, b] if b else [a]:
+        for m in mounts:
             if not transport_ok(m.text(), transport, dev):
                 out['bad'].append(f'mount {m.path.name}: no {transport} transport line')
         for i in (1, 2, 3):
@@ -149,15 +168,15 @@ def run(tree, scale=SCALE):
     print('RESULT ' + json.dumps(out), flush=True)
 
 
-def judge(pairs):
+def judge(pairs, need=PAIRS):
     """pairs: [(base_seconds, head_seconds)] of the valid pairs. (verdict, median head/base, ratios)"""
     ratios = [h / b for b, h in pairs]
-    if len(ratios) < WANT:
+    if len(ratios) < need:
         return 'NOTRUN', None, ratios
     med = statistics.median(ratios)
     if med > 1.03:
         return 'SLOWER', med, ratios
-    gain = statistics.median(1 / r for r in ratios) >= 1.03 and sum(r < 1 for r in ratios) >= 5
+    gain = statistics.median(1 / r for r in ratios) >= 1.03 and sum(r < 1 for r in ratios) >= len(ratios) * 5 / 6
     return 'GAIN' if gain else 'NOT SLOWER', med, ratios
 
 
@@ -174,7 +193,7 @@ def valid_pairs(logs, transport):
         x, y = (result(logs / f'{transport}-{r}-{arm}.log') for arm in ('base', 'head'))
         if x and y and not x['bad'] and not y['bad']:
             pairs.append((x['cells'], y['cells']))
-    return pairs[:WANT]
+    return pairs
 
 
 def verdict(logs):
@@ -183,11 +202,9 @@ def verdict(logs):
         pairs = valid_pairs(logs, transport)
         if not list(logs.glob(f'{transport}-*.log')):
             continue
-        for cell, *_ in CELLS:
-            if transport == 'rdma' and cell not in FSYNC:
-                continue
-            got = [(x[cell], y[cell]) for x, y in pairs]
-            v, med, ratios = judge(got)
+        for cell, *_ in cells_of(transport):
+            got = [(x[cell], y[cell]) for x, y in pairs][:want(transport, cell)]
+            v, med, ratios = judge(got, want(transport, cell))
             slower |= v != 'NOT SLOWER' and v != 'GAIN'
             base, head = (statistics.median(p[i] for p in got) if got else 0 for i in (0, 1))
             print(f'{transport} {cell}: {v} median head/base {med and f"{med:.3f}"}; base {base:.2f} s, head '
@@ -218,9 +235,9 @@ def others(mine):
 def series(base, head, logs):
     logs = Path(logs)
     logs.mkdir(parents=True, exist_ok=True)
-    dev = os.environ.get('EFS_RDMA_DEV')
+    dev = None if ONLY_LONG else os.environ.get('EFS_RDMA_DEV')
     for r in range(1, MAX_ROUNDS + 1):
-        todo = [t for t in (['tcp', 'rdma'] if dev else ['tcp']) if len(valid_pairs(logs, t)) < WANT]
+        todo = [t for t in (['tcp', 'rdma'] if dev else ['tcp']) if len(valid_pairs(logs, t)) < max(want(t, c[0]) for c in cells_of(t))]
         if not todo:
             break
         for transport in todo:
@@ -247,7 +264,7 @@ def series(base, head, logs):
                       f'{written() - wrote:.0f} MB, load {os.getloadavg()[0]:.1f}, '
                       f'others: {len(after)} processes, {cpu:.1f} CPU s, {mb:.1f} MB, '
                       f'{"no RESULT" if not got else got["bad"] or "valid"}', flush=True)
-    print('DRY RUN, no figures' if (SCALE, WANT) != (1, PAIRS) else 'SERIES', 'SLOWER-OR-NOTRUN' if verdict(logs) else 'NOT SLOWER', flush=True)
+    print('DRY RUN, no figures' if SCALE != 1 or DRY_PAIRS else 'SERIES', 'SLOWER-OR-NOTRUN' if verdict(logs) else 'NOT SLOWER', flush=True)
 
 
 def written():
@@ -264,6 +281,9 @@ def selftest():
     assert judge([(1.0, 0.9)] * 5 + [(1.0, 1.1)])[0] == 'GAIN'
     assert judge([(1.0, 0.9)] * 4 + [(1.0, 1.01)] * 2)[0] == 'NOT SLOWER'    # 4 of 6 is no gain
     assert judge([(1.0, 1.0)] * 5)[0] == 'NOTRUN'
+    assert judge([(1.0, 1.0)] * 9, 10)[0] == 'NOTRUN'
+    assert judge([(1.0, 0.9)] * 8 + [(1.0, 1.01)] * 2, 10)[0] == 'NOT SLOWER'    # 8 of 10 is no gain
+    assert (want('tcp', 'stat'), want('tcp', 'trunc'), want('rdma', 'small1')) == (10, 6, 6) or DRY_PAIRS
     assert transport_ok('efsd: transport rdma: rdma on mlx5_2 (TCP carries setup)', 'rdma', 'mlx5_2')
     assert not transport_ok('efsd: transport auto: tcp (no usable RDMA device)', 'rdma', 'mlx5_2')
     with tempfile.TemporaryDirectory() as d:

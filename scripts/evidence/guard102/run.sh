@@ -1,10 +1,10 @@
 #!/bin/bash
-# The 1.0.2 guard on one fcstor host or node9900 (DEV, JOBS in the environment). usage: run.sh RUN SCRIPT_REF HEAD_REF build|trial|tcp-and-rdma LOGNAME
+# The 1.0.2 guard on one fcstor host or node9900 (DEV, JOBS in the environment). usage: run.sh RUN SCRIPT_REF HEAD_REF build|trial|series|aa LOGNAME
 # RUN names the store directory (/data1/02/RUN, or /data1/efs/runs/RUN where that tree is) and the two trees. Deletes nothing.
 set -u
 RUN=$1 S=$2 H=$3 what=$4 name=${5:-log}
 D=/data1/02; [ -d /data1/efs/runs ] && D=/data1/efs/runs
-DEV=${DEV:-mlx5_2}; R=$D/$RUN; L=$R/$name; T=$HOME/orcd/scratch/efs/src/$RUN; G=$HOME/orcd/scratch/efs/efs-src.git
+DEV=${DEV:-mlx5_2}; R=$D/$RUN; L=$R/$name; T=${TREES:-$HOME/orcd/scratch/efs/src/$RUN}; G=$HOME/orcd/scratch/efs/efs-src.git
 mkdir -p $R/tmp $L
 export EFS_STORE_ROOT=$R TMPDIR=$R/tmp
 # the harness maps /data1/efs/runs to /data1/efs/mounts itself; a numbered slot mounts under /tmp
@@ -32,4 +32,5 @@ if [ $what = trial ]; then
   done
   echo TRIAL DONE; exit
 fi
-EFS_RDMA_DEV=$DEV python3 $guard series $T/base $T/head $L; echo SERIES DONE
+head=head; [ $what = aa ] && head=base   # aa: the base tree against itself
+EFS_RDMA_DEV=$DEV python3 $guard series $T/base $T/$head $L; echo SERIES DONE
