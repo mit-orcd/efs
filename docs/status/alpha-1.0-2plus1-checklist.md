@@ -388,7 +388,7 @@ Historical October 22 legend (retained):
 | K262 | A read on the writer's own mount can return part of a concurrent multi-chunk write | client, read and write atomicity on one mount (two processes, one file) | OPEN | yes | [K262](k/K262.md) |
 | K263 | Serial inode and layout validation limits one sequential reader | Alpha 1.1, client speed (D158, D161) read performance, single-stream latency | OPEN | no | [K263](k/K263.md) |
 | K264 | Aligned readers collide in the same decoded-cache buckets | Alpha 1.1, client speed (D158, D161) read performance, decoded-cache placement | CLOSED | no | [K264](k/K264.md) |
-| K265 | Demand chunk fetches take longer as a single client fills up | Alpha 1.3 (moved Dec 13); was Alpha 1.0 Stage 3 read performance, demand-fetch latency | OPEN | no | [K265](k/K265.md) |
+| K265 | Demand chunk fetches take longer as a single client fills up | Alpha 1.3 (moved Dec 13); was Alpha 1.0 Stage 3 read performance, demand-fetch latency | VERIFY | no | [K265](k/K265.md) |
 | K266 | Cached FUSE read replies still copy into kernel pages | Alpha 1.3 (moved Dec 13); was Alpha 1.0 Stage 3 read performance, client reply CPU | OPEN | no | [K266](k/K266.md) |
 | K267 | Verified fragment reads consume server CPU | Alpha 1.1, engine and fragment (D158, D161) read performance, server fragment I/O and verification | OPEN | no | [K267](k/K267.md) |
 | K268 | A member stopped with SIGTERM takes about 30 s to exit when it forwarded a change to a hung metadata leader | server, member stop (availability of operator actions), regression from the K236 merge | FIXED | no | [K268](k/K268.md) |
@@ -524,7 +524,7 @@ Historical October 22 legend (retained):
 | K398 | inode numbers are kept from reuse only by the allocator watermark; every create writes generation 1, so a watermark that ever goes back gives an old descriptor another file's data | Metadata inode allocation; identity of a file across its lifetime | FIXED | yes | [K398](k/K398.md) |
 | K399 | a raft leader whose followers cannot reach it stays leader and commits nothing; there is no check-quorum step-down | Metadata raft leadership; liveness of a group when links are one-way | VERIFY | yes | [K399](k/K399.md) |
 | K400 | several asynchronous direct-I/O requests in flight per thread, restored with a modelled order rule (alpha 1.2) | Client FUSE capability FUSE_CAP_ASYNC_DIO and the K388 order model; alpha 1.2 (the user, Dec 14, D129; D123) | OPEN | no | [K400](k/K400.md) |
-| K401 | random reads of 128 KiB or more start a sequential prefetch every time and fetch about 15 times the fragments they need (alpha 1.2) | Client read path, prefetch size trigger; part A alpha 1.1 (D157, D158), the rest alpha 1.2 | OPEN | no | [K401](k/K401.md) |
+| K401 | random reads of 128 KiB or more start a sequential prefetch every time and fetch about 15 times the fragments they need (alpha 1.2) | Client read path, prefetch size trigger; part A alpha 1.1 (D157, D158), the rest alpha 1.2 | VERIFY | no | [K401](k/K401.md) |
 | K402 | no session expires by itself: a killed or powered-off client blocks other clients until an operator fences it (alpha 1.2, automatic session expiry) | Server sessions and leases, fencing; alpha 1.2 (the user, Dec 14, D133) | OPEN | no | [K402](k/K402.md) |
 | K403 | after one fsync() or close() returned EIO for bytes the servers refused, every later write() and fsync() on that file from that mount returns EIO until the file system is mounted again (the give-up below the published size; a growing file is K459) | client, write-back error state after a give-up | FIXED | no | [K403](k/K403.md) |
 | K404 | when the device that owns a connection's address cannot do RDMA, the transport silently uses the first usable device, on another network than the one configured | Transport, RDMA device choice; alpha 1.2 (fable, Dec 14) | FIXED | no | [K404](k/K404.md) |
@@ -776,7 +776,7 @@ Historical October 22 legend (retained):
 | K650 | a member starts a thread for every accepted connection and one per peer in every heartbeat round | performance by reading, not measured | OPEN | no | [K650](k/K650.md) |
 | K651 | every metadata read on a member waits for a round with a majority of the members, because leader leases based on clocks are not allowed | performance, a design choice on record; read in source, not measured | OPEN | no | [K651](k/K651.md) |
 
-Current counts: 73 FIXED / 253 VERIFIED / 20 VERIFY / 21 CLOSED / 9 DECIDED / 275 OPEN (651 rows).
+Current counts: 73 FIXED / 253 VERIFIED / 22 VERIFY / 21 CLOSED / 9 DECIDED / 273 OPEN (651 rows).
 <!-- K-REGISTER:END -->
 
 
