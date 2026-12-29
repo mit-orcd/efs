@@ -72,6 +72,30 @@ def show(i):
     print('\n'.join(x for x in status(i).splitlines() if x.startswith('  group') or 'halted' in x), flush=True)
 
 
+def groups(i):
+    return {int(g): b for g, b in re.findall(r'^  group (\d+) (.*(?:\n    .*)*)', status(i), re.M)}
+
+
+def matched_past_image():
+    """{group: its leader's match for member 3}, for each group in which member 3 has an image (its own snapshot
+    point, 0 in a rebuilt store) and the leader has matched it at or past that index. State, not a log line: the
+    "import installed" line is printed only by host_snap_import_pump (raft_host.c about 5356); when the leader's repeat of
+    the last piece installs the image (host_snap_chunk, raft_host.c 5243) it is not written."""
+    peer, mine, got = c.node_id(3) - 1, groups(3), {}
+    for g, block in mine.items():      # member 3 itself leads (it may, once it has its image): its own last index
+        snap = re.search(r' snap=(\d+)', block)
+        last = re.search(r' last=(\d+)', block)
+        if 'role=LEADER' in block and snap and last and int(snap[1]) > 0:
+            got[g] = int(last[1])
+    for i in (1, 2):
+        for g, block in groups(i).items():
+            snap = re.search(r' snap=(\d+)', mine.get(g, ''))
+            match = re.search(rf'peer {peer} .* match=(\d+)', block)
+            if 'role=LEADER' in block and snap and match and 0 < int(snap[1]) <= int(match[1]):
+                got[g] = int(match[1])
+    return got
+
+
 def body(name):
     return hashlib.sha256(name.encode()).digest() * 128      # 4 KiB
 
@@ -171,7 +195,9 @@ try:
         time.sleep(30)
         show(3)
         # the resync itself must fail: a restart alone can already leave this member refusing to start
-        assert 'damaged KV store' in status(3) and 'import installed' not in c.last_run(3), 'resync healed it'
+        ran = c.last_run(3)
+        assert ('damaged KV store' in status(3) and 'import installed' not in ran
+                and 'installed snapshot' not in ran), 'resync healed it'
         print('RESYNC alone: member 3 still halted, no image installed', flush=True)
         phase('restart after resync')
         c.stop(3)
@@ -223,14 +249,24 @@ try:
             phase('member 2 started')
             c.restart(2)
     end = time.monotonic() + 180 * k.SLOW
-    while not all(f'import installed group={g} ' in c.last_run(3) for g in (0, 2)):
-        assert time.monotonic() < end, c.last_run(3)[-3000:]
+    first = {}
+    while True:     # both groups: past the image and still moving under the writer
+        now = matched_past_image()
+        if all(g in now and g in first and now[g] > first[g] for g in (0, 2)):
+            break
+        for g, v in now.items():
+            first.setdefault(g, v)
+        assert time.monotonic() < end, f'member 3 not caught up: first {first}, now {now}\n' + c.last_run(3)[-3000:]
         c.check_alive()
         time.sleep(0.2)
+    print(f'member 3 past its image in both groups: match {now}', flush=True)
     log = c.last_run(3)
     for g in (0, 2):
         led = log.find(f'group={g} became leader')
-        assert led < 0 or log.find(f'import installed group={g} ') < led, f'led group {g} before its image'
+        # the core's line: every install of a rebuilt member writes it, by either path. A full log mailbox could drop
+        # it, and then prints "telemetry: overflow"; so a red here with that line in the log proves nothing.
+        had = log.find(f'group={g} resync: installed snapshot')
+        assert led < 0 or 0 <= had < led, f'led group {g} before its image'
     time.sleep(3)
     phase('member 3 leads both groups')
     k.place_leaders(c, 3)
