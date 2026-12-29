@@ -13,6 +13,8 @@ and EFS_EVIDENCE_PORTS set:
           end or of a truncate().
   k628    fstat() held after its inode row's read (EFS_FAULT_STAT_LANES_HOLD_FILE) while that member stops applying the
           inode group and another mount truncate()s; pwrite() at the size returned; old bytes read on a fresh mount.
+  append  write() with O_APPEND and fsync() on one mount beside truncate() on another; errno, bytes on two mounts,
+          chunks the writer replayed per shrink.
 Exit 0 PASS or BASE, 1 FAIL, 2 NOTRUN."""
 import errno, multiprocessing, os, re, signal, sys, tempfile, threading, time
 from pathlib import Path
@@ -242,6 +244,74 @@ def sizes(c, a, b):
     return 0
 
 
+def append(c, a, b, secs=20):
+    """One mount appends with fsync() past chunk 64 while another truncate()s the same file back, on four files."""
+    base, blk = 65 * CS + 1000, 8192
+    names = [f'a{i}' for i in range(4)]
+    for name in names:
+        put(b.path / name, 64 * CS, b'x' * (CS + 1000))
+    errs, done, stop = {}, {'appends': 0, 'shrinks': 0}, threading.Event()
+
+    def note(e):
+        errs[errno.errorcode.get(e.errno, e.errno)] = errs.get(errno.errorcode.get(e.errno, e.errno), 0) + 1
+
+    def appender(name):
+        fd = os.open(a.path / name, os.O_WRONLY | os.O_APPEND)
+        while not stop.is_set():
+            try:
+                os.write(fd, b'a' * blk)
+                os.fsync(fd)
+                done['appends'] += 1
+            except OSError as e:
+                note(e)
+        try:
+            os.close(fd)
+        except OSError as e:
+            note(e)
+
+    def shrinker():
+        while not stop.is_set():
+            for name in names:
+                try:
+                    os.truncate(b.path / name, base)
+                    done['shrinks'] += 1
+                except OSError as e:
+                    note(e)
+            time.sleep(0.05)
+
+    ts = [threading.Thread(target=appender, args=(n,), daemon=True) for n in names]
+    ts.append(threading.Thread(target=shrinker, daemon=True))
+    for t in ts:
+        t.start()
+    time.sleep(secs)
+    stop.set()
+    for t in ts:
+        t.join(120)
+    hung = sum(t.is_alive() for t in ts)
+    fresh = k.Mount(c, 2, 'fresh')
+    bad = []
+    for name in names:
+        put_at = os.stat(b.path / name).st_size
+        fd = os.open(a.path / name, os.O_WRONLY | os.O_APPEND)
+        os.write(fd, b'M' * blk)
+        os.fsync(fd)
+        os.close(fd)
+        one, two = get(b.path / name, 0, 1 << 27), get(fresh.path / name, 0, 1 << 27)
+        if one != two or len(one) != put_at + blk or not one.endswith(b'M' * blk) or one[64 * CS:base] != b'x' * (CS + 1000):
+            bad.append((name, put_at, len(one), len(two)))
+    logs = (c.dir / 'a.log').read_text(errors='replace')
+    replayed = sum(map(int, re.findall(r'report-stale: [^\n]*replayed=(\d+)', logs)))
+    print(f'appends {done["appends"]}, truncate() shrinks {done["shrinks"]}, errno {errs}, threads still running {hung}')
+    print(f'writer mount: chunks replayed {replayed}; per shrink {replayed / max(done["shrinks"], 1):.2f}, '
+          f're-uploaded at most {replayed * CS} bytes; report-repack {lines(c, "report-repack ")}; '
+          f'files that differ between mounts or lost bytes {bad}')
+    if errs or bad or hung or not done['shrinks'] or not done['appends']:
+        print('RESULT FAIL')
+        return 1
+    print('RESULT PASS: no error, both mounts read the same bytes and the last write stands')
+    return 0
+
+
 def release(fifo):
     for _ in range(100):
         try:
@@ -322,7 +392,7 @@ def k628(c, a, b, hold, gfile):
 
 def main():
     arm = sys.argv[1]
-    assert arm in ('storm', 'late', 'coord', 'k628', 'sizes'), arm
+    assert arm in ('storm', 'late', 'coord', 'k628', 'sizes', 'append'), arm
     work = Path(tempfile.mkdtemp(prefix=f'k121-{arm}-', dir=os.environ['TMPDIR']))
     hold = str(work / 'h_decide')
     env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
@@ -352,6 +422,8 @@ def main():
             return late(c, a, b)
         if arm == 'coord':
             return coord(c, a, b, hold, leader)
+        if arm == 'append':
+            return append(c, a, b)
         return k628(c, a, b, stat_hold, group_hold) if arm == 'k628' else sizes(c, a, b)
     finally:
         if os.path.exists(hold):
