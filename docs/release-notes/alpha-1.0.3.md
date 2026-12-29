@@ -9,7 +9,7 @@ otherwise.
 ## Upgrading from 1.0.2
 
 Your 1.0.2 stores are used as they are: the store formats, the messages between the programs and the protocol number (28)
-are those of 1.0.2 (`git diff v1.0.2-alpha 8e1e3ef71b -- src/common src/server src/meta include/efs/protocol.h` is empty).
+are those of 1.0.2 (`git diff v1.0.2-alpha fa53680e6c -- src/common src/server src/meta include/efs/protocol.h` is empty).
 A server of another build is still refused by the others, so all servers change together; there is no rolling upgrade.
 Change every mount with them: a 1.0.3 mount on 1.0.2 servers, or the reverse, has not been run.
 
@@ -28,8 +28,8 @@ Change every mount with them: a 1.0.3 mount on 1.0.2 servers, or the reverse, ha
 
 **GAP: figures of the comparison with 1.0.2.**
 
-- A `read()` of a file that only this mount has to itself no longer asks the servers for the file's attributes each time
-  (K668). It applies to a `read()` that ends inside the file, when the mount holds the data's places already and has nothing
+- A file that only this mount has to itself asks the servers for its attributes at most about once per second while it
+  reads, not at every `read()` (K668). A file read less often than once per second gains nothing. It applies to a `read()` that ends inside the file, when the mount holds the data's places already and has nothing
   unsaved for the file; otherwise the mount asks as 1.0.2 did. A file that several mounts have open is read as before.
 - A mount remembers 1,024 files it has read instead of 64 ([K424](../status/k/K424.md), first part). The memory for this
   grows from 3.5 KiB to 56 KiB per mount.
@@ -38,9 +38,10 @@ Change every mount with them: a 1.0.3 mount on 1.0.2 servers, or the reverse, ha
 
 A mount that an operator shuts out (`efs-mgmt raft-session ... fence`) **while it is still running** may answer `read()` of a
 file it had to itself with older bytes. The check of the mount's right is at most 1 s old when a `read()` begins to be
-answered; the reply itself may come a little later. After that `read()` returns `EIO`. The longest time seen was 0.75 s,
-from the return of another mount's `write()`, in one run over TCP with three servers and both mounts on one host
-(`77081af75f`, whose product code is that of this release). A page of an `mmap()` mapping that is read from the servers in that
+answered; the reply itself may come a little later. After that `read()` returns `EIO`. The longest time seen was 0.75 s
+from the return of another mount's `write()`, over four runs over TCP and one over RDMA on one host, on `77081af75f`,
+before the age limit below was added ([run page](../status/2026-12/k668-kept-view-20261229.md)). The same 1 s (`EFS_READ_KEPT_ATTR_MS`) limits how old the attributes a
+`read()` answers from may be. A page of an `mmap()` mapping that is read from the servers in that
 time is such a `read()` (by reading the code, not run).
 
 `stat()` and `fstat()` on such a mount can answer from what it holds for up to 30 s, as in 1.0.2. No other mount sees wrong
@@ -54,7 +55,12 @@ data ([POSIX subset](../using/alpha-1.0-posix.md), P40).
 ## Known problems
 
 Everything under [Known problems of 1.0.2](alpha-1.0.2.md#known-problems), and the limits it carries from earlier releases,
-stays: this release changes no server code and repairs none of those entries.
+stays: this release changes no server code and repairs none of those entries. One of them can last a little longer:
+
+- **K664** (the open part of [K631](../status/k/K631.md), under which the 1.0.2 notes list it): with 1.0.3 a wrong answer
+  about an open file lasts at most 1 s longer than with 1.0.2. While a server takes over metadata from another it can give
+  an older state; 1.0.2 asked again at the next `read()`, 1.0.3 may answer from what it noted. Seen in units only
+  ([run page](../status/2026-12/k668-kept-view-20261229.md)).
 
 **GAP:** whether the 1.0 limit on eight readers of eight files ([K424](../status/k/K424.md), L63 in the
 [1.0 notes](alpha-1.0.md)) still holds with 1.0.3 is not measured.
@@ -63,4 +69,4 @@ stays: this release changes no server code and repairs none of those entries.
 
 **GAP: the release run and the comparison with 1.0.2.**
 
-- A `read()` held across another mount's recall of the file (K668): unit, no mounted form.
+- A `read()` held across another mount's recall of the file (K668): unit, no mounted form ([run page](../status/2026-12/k668-kept-view-20261229.md)).
