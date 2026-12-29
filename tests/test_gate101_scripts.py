@@ -239,7 +239,7 @@ for tr, case, want, built in (('rdma', 'good', 0, False), ('rdma', 'over', 3, Tr
         (tmp / 'T/tests').mkdir()
         (tmp / 'T/tests/k33_daemons.py').write_text("HOST = '127.0.0.1'\n")
         sh = ('timeout() { shift 3; "$@"; }\n'
-              'sed() { if [ "$1" = -i ]; then /usr/bin/sed -i "" "$2" "$3"; else /usr/bin/sed "$@"; fi; }\n'
+              'sed() { if [ "$1" = -i ]; then /usr/bin/sed "$2" "$3" > "$3.new" && mv "$3.new" "$3"; else /usr/bin/sed "$@"; fi; }\n'
               'python3() { if [ "$1" = -c ]; then echo SPACE stub; else %s "$@"; fi; }\n' % sys.executable +
               'make() { : > efs-fuse; }\ngate_build_check() { :; }\ngate_hooks() { :; }\n'
               'old101() { echo BUILT-101; mkdir -p $D/old/tests; cp $T/tests/k33_daemons.py $D/old/tests/; }\n' +
