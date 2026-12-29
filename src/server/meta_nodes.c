@@ -123,3 +123,13 @@ void server_nodes_mark_dirty(struct efsd_server *s)
 {
     s->nodes_dirty = 1;
 }
+
+void server_nodes_flush_dirty(struct efsd_server *s)
+{
+    pthread_mutex_lock(&s->lock);
+    int dirty = s->nodes_dirty;
+    s->nodes_dirty = 0;
+    pthread_mutex_unlock(&s->lock);
+    if (dirty)
+        server_save_nodes(s);
+}
