@@ -1,9 +1,57 @@
 # Three live gate steps over TCP and RDMA on the 1.0.2 base, December 28, 2026
 
-**Verdict: PASS for two steps.** `k13-tickets` and `d5-expiry` pass over TCP and, as new `-rdma` steps, over RDMA;
-`fragment-integrity` stays TCP only and prints NOTRUN when RDMA is asked for (tech lead's ruling: its probes send their
-PUTs over its own TCP sockets, so its load is never on RDMA). For 1.0.2's release run. Branch `claude/102d-transport`,
-with `claude/102-decided` `f902fc764b` merged in, not merged elsewhere. Tests and scripts only.
+**Verdict.** The two `-rdma` steps PASS. `fragment-integrity` stays TCP only and prints NOTRUN when RDMA is asked for
+(tech lead's ruling: its probes send their PUTs over its own TCP sockets, so its load is never on RDMA). On
+`claude/102-decided` `512c946f8be4`, which has this branch merged in, one TCP `d5-expiry` step FAILED once at 3 members
+in cluster formation; open as K629, not reproduced on a mount. For 1.0.2's release run. Tests and scripts only.
+
+The rounds follow, newest first. Each names its own head.
+
+## On `claude/102-decided` `512c946f8be4` (K594 and K598 together)
+
+**Verdict: the two `-rdma` steps PASS at 3, 4, 5, 6 and 9 members. One TCP step FAILED once at 3 members** (below).
+fcstor006, `mlx5_2`, held alone, activity cluster. sha256: `efsd` `37df27e1fe71`, `efs-fuse` `ac59cb739f32`,
+`tests/faults/efsd` `a9a729a96076`. Reproduce, on the held host in a screen, in this order:
+`scripts/evidence/tests_transport/gate_rdma_twins.sh RUN /data1/NN src/512c946f8be4-tree 512c946f8be4`, then
+`scripts/evidence/tests_transport/gate_rdma_twins_2.sh RUN /data1/NN 512c946f8be4` (same `RUN`, same build).
+
+| Members | `k13-tickets` | `k13-tickets-rdma` | `d5-expiry` | `d5-expiry-rdma` |
+|---|---|---|---|---|
+| 3 | PASS | PASS | **FAIL**, then PASS 3 of 3 | PASS |
+| 4 | PASS | PASS | PASS | PASS |
+| 5 | PASS | PASS | PASS | PASS |
+| 6 | PASS | PASS | PASS | PASS |
+| 9 | PASS | PASS | PASS | PASS |
+
+Transport lines, every passing step: `k13` 4, `d5` 5; TCP steps all `tcp`, `-rdma` steps all `rdma on mlx5_2`. The
+failed step's kept daemon logs are `tcp`.
+
+**K629** (tech lead): `efs-mgmt raft-mkfs` that meets the automatic formation is refused after 20 s for a cluster that
+is formed; no file data is touched. No product change now, and no retry in `raft_form.py`. **A red of this exact kind in
+the release run is named by K629 only when the seed log shows `formed:` before the refusal.** Red unit:
+`python3 tests/test_k629_mkfs_formed.py` (`server_raft_host_mkfs` cut from the source over stubs).
+
+**The failure**, `d5-expiry`, 3 members, 23:41:15:
+`RuntimeError: raft-mkfs 127.0.0.1:24340 failed (rc 1): raft-mkfs rc=-29 (cluster not formed (run efs-mgmt raft-mkfs))`.
+The seed logged `formed: 4 members` at 23:40:55.301, and at 23:41:15.308
+`raft-host: raft-mkfs refused: the cluster is not formed; formation waits for: no formation proposal yet`. Read from the
+code and these times, not reproduced: `server_raft_host_mkfs` waits 100 x 200 ms for a PROMISED member state; a request
+that arrives just before `formed` is set, while automatic formation completes, never sees that state again and is refused
+for a formed cluster. `tests/live/raft_form.py` retries only rc=-15. The same refusal path is in 1.0.1 (`156e831bb7bd`);
+`raft_host.c` has no mkfs or formation change from `f6cfa91a19` to `512c946f8be4`. No row in `docs/status/README.md` or
+`known-errors.md` matched `rc=-29`, `UNFORMED` or "cluster is not formed" before the tech lead named it K629. The step failed before any file was written.
+**Kept for this open finding**, on fcstor006: `/data1/12/de42r2/n3/o/gates/d5-expiry/` (seed log
+`harness/r1/gc-f7hnp8fp/n1.log`).
+
+**Matrix at 6 and 9 members** (tech lead's ruling, after these runs): `k13-tickets-rdma` and `d5-expiry-rdma` are in
+`skip` of `loopback-6` and `-9`, like their TCP twins, which run once in `loopback-3`. The shapes were run here once.
+`loopback-4` is unchanged and lists no `k13` step. Here the TCP steps at 6 and 9 were forced with `--skip soak`; the run scripts now pass it on every size.
+
+Checked at `7239ac8766c9` on fcstor006 (Python 3.9, no daemons): `test_qualify_driver`, `test_candidate_run`,
+`test_fixture_interrupt` and `test_make_test_recipe` pass; `test_k629_mkfs_formed` is red (rc 1), and passed on the Mac
+with a one-line trial fix that is not committed. Also left there: `/data1/12/de42ck`, `/tmp/efs/runs/de42ck`.
+
+Left on fcstor006: `/data1/12/de42r2`, `/tmp/efs/runs/de42r2`, `/tmp/efs/logs/de42r2`, `/tmp/efs/mounts/de42r2`. No `de42r2` process or mount after the runs.
 
 ## With `f902fc764b` merged: `54aea6db62`
 

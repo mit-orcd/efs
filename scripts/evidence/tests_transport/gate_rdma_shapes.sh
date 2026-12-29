@@ -14,10 +14,11 @@ for t in test_qualify_driver test_candidate_run test_fixture_interrupt; do
   env -u EFS_TRANSPORT timeout 900 python3 tests/$t.py </dev/null > $O/py-$t.log 2>&1; echo "UNIT $t rc=$?"; done
 EFS_TRANSPORT=rdma timeout 300 python3 tests/live/fragment_integrity.py </dev/null > $O/fragment-rdma.log 2>&1
 echo "NOTRUN-CHECK fragment rc=$? $(tail -1 $O/fragment-rdma.log)"
+# --skip replaces the matrix's skip list, which drops k13 and d5 steps at 6 and 9 members
 for n in 4 5 6 9; do
   gates=identity,topology,k13-tickets-rdma,d5-expiry-rdma; [ $n = 4 ] && gates=$gates,fragment-integrity
   timeout -k 60 3600 python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-$n --candidate $C \
-      --work $D/n$n/w --out $D/n$n/o --rdma-dev $DEV --port-base 24140 --private-port-base 24300 --gates $gates \
+      --work $D/n$n/w --out $D/n$n/o --skip soak --rdma-dev $DEV --port-base 24140 --private-port-base 24300 --gates $gates \
       </dev/null > $O/qualify-$n.out 2>&1
   echo "QUALIFY members=$n rc=$?"
 done

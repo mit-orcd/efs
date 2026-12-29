@@ -365,15 +365,15 @@
     "clients": "1 host, 2 mounts",
     "fixture_overrides": "e4 2000 small + 2 x 32 MiB per member, soak 0.25 h rehearsal, posix_timeout_s 150"
    },
-   "rdma": "add --rdma-dev HCA: daemons, mounts and the live harnesses then run over RDMA (k13 and d5-expiry run over TCP, and again as -rdma steps; fragment-integrity is TCP only (its probes use their own TCP sockets))",
+   "rdma": "add --rdma-dev HCA: daemons, mounts and the live harnesses then run over RDMA (k13 and d5-expiry and their -rdma steps are skipped at this size, they run once in loopback-3; fragment-integrity is TCP only (its probes use their own TCP sockets))",
    "skip": [
     "append-failover",
     "k14-torn-read",
-    "k13-tickets",
+    "k13-tickets", "k13-tickets-rdma",
     "fragment-integrity",
     "gc-reclamation",
     "ao-readdir",
-    "d5-expiry",
+    "d5-expiry", "d5-expiry-rdma",
     "soak"
    ],
    "shape": {
@@ -452,15 +452,15 @@
     "clients": "1 host, 2 mounts",
     "fixture_overrides": "e4 2000 small + 2 x 32 MiB per member, soak 0.25 h rehearsal, posix_timeout_s 150"
    },
-   "rdma": "add --rdma-dev HCA: daemons, mounts and the live harnesses then run over RDMA (k13 and d5-expiry run over TCP, and again as -rdma steps; fragment-integrity is TCP only (its probes use their own TCP sockets))",
+   "rdma": "add --rdma-dev HCA: daemons, mounts and the live harnesses then run over RDMA (k13 and d5-expiry and their -rdma steps are skipped at this size, they run once in loopback-3; fragment-integrity is TCP only (its probes use their own TCP sockets))",
    "skip": [
     "append-failover",
     "k14-torn-read",
-    "k13-tickets",
+    "k13-tickets", "k13-tickets-rdma",
     "fragment-integrity",
     "gc-reclamation",
     "ao-readdir",
-    "d5-expiry",
+    "d5-expiry", "d5-expiry-rdma",
     "soak"
    ],
    "shape": {
