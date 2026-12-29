@@ -47,6 +47,10 @@ for a formed cluster. `tests/live/raft_form.py` retries only rc=-15. The same re
 `skip` of `loopback-6` and `-9`, like their TCP twins, which run once in `loopback-3`. The shapes were run here once.
 `loopback-4` is unchanged and lists no `k13` step. Here the TCP steps at 6 and 9 were forced with `--skip soak`.
 
+Checked at `7239ac8766c9` on fcstor006 (Python 3.9, no daemons): `test_qualify_driver`, `test_candidate_run`,
+`test_fixture_interrupt` and `test_make_test_recipe` pass; `test_k629_mkfs_formed` is red (rc 1), and passed on the Mac
+with a one-line trial fix that is not committed. Also left there: `/data1/12/de42ck`, `/tmp/efs/runs/de42ck`.
+
 Left on fcstor006: `/data1/12/de42r2`, `/tmp/efs/runs/de42r2`, `/tmp/efs/logs/de42r2`, `/tmp/efs/mounts/de42r2`. No `de42r2` process or mount after the runs.
 
 ## With `f902fc764b` merged: `54aea6db62`
