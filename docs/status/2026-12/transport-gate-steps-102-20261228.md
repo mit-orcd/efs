@@ -5,6 +5,38 @@
 PUTs over its own TCP sockets, so its load is never on RDMA). For 1.0.2's release run. Branch `claude/102d-transport`,
 with `claude/102-decided` `f902fc764b` merged in, not merged elsewhere. Tests and scripts only.
 
+## On `claude/102-decided` `512c946f8be4` (K594 and K598 together)
+
+**Verdict: the two `-rdma` steps PASS at 3, 4, 5, 6 and 9 members. One TCP step FAILED once at 3 members** (below).
+fcstor006, `mlx5_2`, held alone, activity cluster. sha256: `efsd` `37df27e1fe71`, `efs-fuse` `ac59cb739f32`,
+`tests/faults/efsd` `a9a729a96076`. Reproduce, in order: `scripts/evidence/tests_transport/gate_rdma_twins.sh`,
+then `scripts/evidence/tests_transport/gate_rdma_twins_2.sh`.
+
+| Members | `k13-tickets` | `k13-tickets-rdma` | `d5-expiry` | `d5-expiry-rdma` |
+|---|---|---|---|---|
+| 3 | PASS | PASS | **FAIL**, then PASS 3 of 3 | PASS |
+| 4 | PASS | PASS | PASS | PASS |
+| 5 | PASS | PASS | PASS | PASS |
+| 6 | PASS | PASS | PASS | PASS |
+| 9 | PASS | PASS | PASS | PASS |
+
+Transport lines, every passing step: `k13` 4, `d5` 5; TCP steps all `tcp`, `-rdma` steps all `rdma on mlx5_2`. The
+failed step's kept daemon logs are `tcp`.
+
+**The failure**, `d5-expiry`, 3 members, 23:41:15:
+`RuntimeError: raft-mkfs 127.0.0.1:24340 failed (rc 1): raft-mkfs rc=-29 (cluster not formed (run efs-mgmt raft-mkfs))`.
+The seed logged `formed: 4 members` at 23:40:55.301, and at 23:41:15.308
+`raft-host: raft-mkfs refused: the cluster is not formed; formation waits for: no formation proposal yet`. Read from the
+code and these times, not reproduced: `server_raft_host_mkfs` waits 100 x 200 ms for a PROMISED member state; a request
+that arrives just before `formed` is set, while automatic formation completes, never sees that state again and is refused
+for a formed cluster. `tests/live/raft_form.py` retries only rc=-15. The same refusal path is in 1.0.1 (`156e831bb7bd`).
+
+**Matrix note.** `loopback-6` and `-9` list `k13-tickets` and `d5-expiry` in `skip` (they run once, in `loopback-3`) but
+list their `-rdma` steps in `rdma_gates`, so a release run repeats the RDMA steps at those sizes and not the TCP ones.
+`loopback-4` lists no `k13` step. Here the TCP steps at 6 and 9 were forced with `--skip soak`.
+
+Left on fcstor006: `/data1/12/de42r2`, `/tmp/efs/runs/de42r2`, `/tmp/efs/logs/de42r2`, `/tmp/efs/mounts/de42r2`.
+
 ## With `f902fc764b` merged: `54aea6db62`
 
 fcstor003, `mlx5_2`, held shared. sha256: `efsd` `1e0412d4cb94`, `efs-fuse` `1728e6252201`, `tests/faults/efsd`
