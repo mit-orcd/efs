@@ -27,8 +27,8 @@ of another build, so all servers change together; there is no rolling upgrade. A
 ## Reading
 
 In a comparison with 1.0.2, repeated reads of files that one mount has to itself were 1.4 to 7 times as fast. Measured:
-buffered `pread()`, each file read many times over (each 64 MiB file 16 to 32 times); the rate of a single first pass
-was not measured. 3 servers and one mount on separate hosts, 2+1 copies, TCP (25 Gb/s) and RDMA.
+buffered `pread()`, each file read many times over (each 64 MiB file 16 to 32 times); a single pass of those files was not
+timed (the one single pass that was timed is the sequential read below, with no gain claimed). 3 servers and one mount on separate hosts, 2+1 copies, TCP (25 Gb/s) and RDMA.
 The figures are rates (medians of six runs each); the factor is the median of the six paired runs, not the quotient of the
 two medians. Other hardware and other reading patterns will differ.
 
@@ -45,12 +45,12 @@ two medians. Other hardware and other reading patterns will differ.
 - **A file that another mount also has open is not read faster** (1 and 8 threads, TCP: factors 1.01 and 1.00).
 - A sequential read of a 1 GiB file came out higher too (factors 1.68 TCP, 1.40 RDMA). It was measured only to see that it
   did not get slower; no gain is claimed for it.
-- A file that only this mount has to itself asks the servers for its attributes at most about once per second while it
-  reads, not at every `read()` (K668). A file read less often than once per second gains nothing. It applies to a
-  `read()` that ends inside the file, when the mount holds the data's places already and has nothing unsaved for the
-  file; otherwise the mount asks as 1.0.2 did. A file that several mounts have open is read as before.
-  A single pass through a newly opened file still asks once for each 256 KiB piece of it; in a short run over 1,000 small
-  files, each read about twice, the mount asked almost as often as 1.0.2.
+- A file that only this mount has to itself, once the mount holds the places of its data, asks the servers for its
+  attributes at most about once per second while it is read, not at every `read()` (K668). A file read less often than
+  once per second gains nothing. It applies to a `read()` that ends inside the file and when the mount has nothing unsaved
+  for the file; otherwise the mount asks as 1.0.2 did. A file that several mounts have open is read as before. A single
+  pass through a newly opened file still asks about once per 256 KiB read (counted with 64 KiB reads over TCP).
+  In a short run over 1,000 small files, each read about twice, the mount asked almost as often as 1.0.2.
 - A mount remembers up to 1,024 files it has read instead of 64 ([K424](../status/k/K424.md), first part). The memory
   for this grows from 3.5 KiB to 56 KiB per mount. Two files can still share a place, by their inode numbers, and push
   each other out.
