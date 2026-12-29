@@ -21,6 +21,25 @@ from d173_cluster import Cluster  # noqa: E402
 
 NODES = (1, 2, 3)
 GROUPS = (0, 2)
+BINARIES = ('efsd', 'efsd-meta', 'tests/faults/efsd', 'tests/faults/efsd-meta')
+
+
+def not_run(why):
+    print('NOTRUN', why, file=sys.stderr)
+    raise SystemExit(77)
+
+
+def check_binary(binary, full):
+    if not __debug__:
+        not_run('enable Python assertions for D173 checks')
+    if binary not in BINARIES:
+        raise ValueError(f'unsupported member binary {binary}')
+    if full and binary.endswith('efsd-meta'):
+        raise ValueError('a full member needs efsd')
+    path = ROOT / binary
+    if not path.is_file() or not os.access(path, os.X_OK):
+        not_run(f'missing executable {path}')
+    return path
 
 
 def equal_counts(counts):
@@ -52,7 +71,8 @@ def copied_store_control(work):
 
 def free_endpoints(base):
     low, high = map(int, os.environ.get('EFS_EVIDENCE_PORTS', '1-65535').split('-'))
-    assert low <= base and base + 2 <= high
+    if not 1 <= low <= base <= base + 2 <= high <= 65535:
+        raise ValueError(f'ports {base}-{base+2} outside {low}-{high}')
     for port in range(base, base + 3):
         with socket.socket() as sock:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -60,26 +80,34 @@ def free_endpoints(base):
 
 
 class Cycle(Cluster):
-    def __init__(self, work, base, *, binary='efsd', wrapper=False):
+    def __init__(self, work, base, *, binary='efsd', wrapper=False, full=False):
+        if Path(store_root()) not in work.resolve(strict=True).parents:
+            raise ValueError('test run must be inside EFS_STORE_ROOT')
+        if wrapper and binary != 'efsd':
+            raise ValueError('server.sh starts efsd')
         free_endpoints(base)
         self.work, self.base, self.members = work, base, {}
-        self.env = dict(os.environ, EFS_TRANSPORT='tcp')
-        self.binary = ROOT / binary
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
+        self.env.update(EFS_TRANSPORT='tcp', TMPDIR=str(work))
+        self.binary = check_binary(binary, full)
         self.wrapper = wrapper
+        self.full = full
         self.names = {}
 
     def launch(self, i):
         directory = self.work / f'n{i}'
         directory.mkdir(exist_ok=True)
-        opts = ['--metadata-only', '--discovery-port', '0']
+        opts = ['--discovery-port', '0']
+        if not self.full:
+            opts.append('--metadata-only')
         first = i == 1 and not (directory / 'mdraft/identity.bin').exists()
         if self.wrapper:
             script = ROOT / 'scripts/server.sh'
             if first:
-                subprocess.run([script, 'init', self.ep(i), directory, *opts], env=self.env,
+                subprocess.run([script, 'init', self.ep(i), directory, *opts], env=self.env, cwd=ROOT,
                                check=True, timeout=60)
             seed = [] if i == 1 else [self.ep(1)]
-            subprocess.run([script, self.ep(i), directory, *seed, *opts], env=self.env,
+            subprocess.run([script, self.ep(i), directory, *seed, *opts], env=self.env, cwd=ROOT,
                            check=True, timeout=100)
             self.members[i] = int((directory / 'log/efsd.pid').read_text())
         else:
@@ -96,6 +124,25 @@ class Cycle(Cluster):
         for i in NODES:
             self.launch(i)
         self.ready()
+        # Leaders can be visible before group 2 applies SALT. Check the actual
+        # membership keys here, separately from the first-election sampler.
+        self.wait('matching membership rows on all voters', self.membership_applied)
+        print('Both membership records applied on all three members', flush=True)
+
+    def membership_applied(self):
+        hashes = set()
+        # Membership is kind 55, prefixed by the two-byte anchor shard.
+        for g, anchor in ((0, 1), (2, 2)):
+            for i in NODES:
+                digest = kv_digest(self, i, g, kind=55)
+                if not digest or not digest['listed']:
+                    return False
+                assert len(digest['listed']) == 1 and not digest['more'], digest
+                key, value_hash = digest['listed'][0]
+                assert bytes.fromhex(key) == bytes([0, anchor, 55]), (i, g, key)
+                hashes.add(value_hash)
+        assert len(hashes) == 1, hashes
+        return True
 
     def ready(self):
         def formed():
@@ -113,10 +160,12 @@ class Cycle(Cluster):
                 views.append(leaders)
             return views[0] if views[0] == views[1] == views[2] else False
         view = self.wait('both groups with three voters and agreed leaders', formed)
-        if self.wrapper:
+        if self.wrapper and not self.full:
             def ready_status():
                 rc, out = self.mgmt('status', self.ep(1))
-                if rc == 0 and 'Fragments: metadata only' in out and 'group 0 ready, group 2 ready' in out:
+                ready = ('group 0 ready, group 2 ready' in out or 'leaders elected' in out.lower()
+                         or 'formation complete, all membership records stored' in out.lower())
+                if rc == 0 and 'Fragments: metadata only' in out and ready:
                     print('Both groups ready', flush=True)
                     return True
             self.wait('metadata status ready', ready_status)
@@ -126,7 +175,7 @@ class Cycle(Cluster):
         processes = {i: self.members[i] for i in ids if i in self.members}
         if self.wrapper:
             stops = {i: subprocess.Popen([ROOT / 'scripts/server.sh', 'stop', self.work / f'n{i}'],
-                                         env=self.env) for i in processes}
+                                         env=self.env, cwd=ROOT) for i in processes}
         else:
             stops = processes
             for p in processes.values():
@@ -137,8 +186,14 @@ class Cycle(Cluster):
             del self.members[i]
         for i, p in processes.items():
             pid = p if self.wrapper else p.pid
-            record = (self.work / f'n{i}/mdraft/log/efsd.exit').read_text().splitlines()
-            assert results[i] == 0 and {f'pid={pid}', 'outcome=orderly', 'metadata_persist=done'} <= set(record), record
+            root = self.work / f'n{i}'
+            if not self.full:
+                root /= 'mdraft'
+            record = (root / 'log/efsd.exit').read_text().splitlines()
+            required = {f'pid={pid}', 'outcome=orderly', 'metadata_persist=done'}
+            if self.full:
+                required.update(('put_sync=done', 'reclaim_journal=done', 'usage_flush=done'))
+            assert results[i] == 0 and required <= set(record), record
             print('orderly stop', i, pid, flush=True)
 
     def same_rows(self):
@@ -192,7 +247,8 @@ class Cycle(Cluster):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--base', type=int, default=24640)
-    ap.add_argument('--binary', choices=('efsd', 'efsd-meta'), default='efsd')
+    ap.add_argument('--binary', choices=BINARIES, default='efsd')
+    ap.add_argument('--full', action='store_true', help='start ordinary storage members')
     ap.add_argument('--wrapper', action='store_true')
     args = ap.parse_args()
     if args.wrapper and args.binary != 'efsd':
@@ -200,7 +256,7 @@ def main():
     os.environ['EFS_TRANSPORT'] = 'tcp'
     work = Path(tempfile.mkdtemp(prefix='cycle-', dir=store_root()))
     print('kept', work, flush=True)
-    c = Cycle(work, args.base, binary=args.binary, wrapper=args.wrapper)
+    c = Cycle(work, args.base, binary=args.binary, wrapper=args.wrapper, full=args.full)
     try:
         c.bring_up()
         c.populate('before')
@@ -208,11 +264,13 @@ def main():
         c.stop_members()
         c.bring_up()
         c.verify()
+        print('D173 cold restart verified', flush=True)
         c.stop_members([3])
         c.populate('away')
         c.launch(3)
         c.ready()
         c.verify()
+        print('D173 rejoin verified', flush=True)
     finally:
         c.stop_members()
     copied_store_control(work)

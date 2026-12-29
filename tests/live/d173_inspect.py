@@ -1,4 +1,5 @@
 """Check framing, membership refusal and unchanged files on stopped sources."""
+import argparse
 from pathlib import Path
 import re
 import shutil
@@ -7,6 +8,9 @@ import tempfile
 
 from d173_missing_membership import hashes, store_root, ROOT
 
+parser = argparse.ArgumentParser()
+parser.add_argument('--larger', action='store_true')
+args = parser.parse_args()
 work = Path(tempfile.mkdtemp(prefix='inspect-', dir=store_root()))
 print('kept', work, flush=True)
 tool = work / 'input'
@@ -14,7 +18,7 @@ subprocess.run(['cc', '-Iinclude', 'tests/live/d173_inspect_input.c', 'libefs.a'
                 '-pthread', '-lm', '-ldl', '-libverbs', '-o', tool], check=True)
 
 
-def inspect(path, *opts, refused=False):
+def inspect(path, *opts, refused=False, count=1):
     before = hashes(path)
     result = subprocess.run([ROOT / 'efs-meta-inspect', *opts, path], capture_output=True, text=True)
     assert hashes(path) == before, path
@@ -24,7 +28,7 @@ def inspect(path, *opts, refused=False):
     assert result.returncode == 0, result
     rows = re.findall(r'^group=(\d+) kind=(\d+) rows=(\d+) blake3=([a-f0-9]{64})$', result.stdout, re.M)
     assert len(rows) == 2 and {g for g, k, n, h in rows} == {'0', '2'}, result
-    assert all(n == '1' for g, k, n, h in rows)
+    assert all(int(n) == count for g, k, n, h in rows), rows
     return {g: h for g, k, n, h in rows}
 
 
@@ -47,3 +51,15 @@ owned.mkdir()
 (owned / 'identity.bin').write_bytes(b'fixture')
 inspect(owned, refused=True)
 print('D184 inspection PASS')
+
+if args.larger:
+    sets = {}
+    for label in ('largeA', 'largeB', 'largeC'):
+        subprocess.run([tool, work / label, label], check=True)
+        sets[label] = inspect(work / label, count=10000)
+        print(label, sets[label], flush=True)
+    assert sets['largeA'] == sets['largeB']
+    assert sets['largeA']['0'] == sets['largeC']['0']
+    assert sets['largeA']['2'] != sets['largeC']['2']
+    print('inspection rows g0=10000 g2=10000 digests equal source unchanged')
+    print('D173 larger inspection PASS')

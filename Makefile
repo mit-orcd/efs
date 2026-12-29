@@ -1969,6 +1969,17 @@ tests/faults/test_follower_bound: tests/test_follower_bound.c $(FAULT_KV_OBJS) $
 tests/faults/test_reduce_scan_unlocked: tests/test_reduce_scan_unlocked.c tests/test_tmpdir.h $(FAULT_KV_OBJS) $(LIB) .build_id.stamp
 	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(INCLUDES) -o $@ $< $(FAULT_KV_OBJS) $(LIB) $(LDFLAGS)
 
+FAULT_META_SERVER_OBJS = $(filter-out $(patsubst src/server/%.o,tests/faults/server/%.o,$(META_EXCLUDED)),$(FAULT_SERVER_OBJS)) tests/faults/server/storage_none.o
+tests/faults/efsd-meta: $(FAULT_META_SERVER_OBJS) $(FAULT_KV_OBJS) $(FAULT_RAFT_OBJS) $(FAULT_META_OBJS) $(FAULT_COMMON_OBJS) $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(FAULT_META_SERVER_OBJS) $(FAULT_KV_OBJS) $(FAULT_RAFT_OBJS) $(FAULT_META_OBJS) $(FAULT_COMMON_OBJS) $(LIB) $(LDFLAGS)
+
+.PHONY: test-meta-only
+# Select only the named mount-free cases in tests/live/d173_meta_list.py.
+# Never expand another suite or infer permission from wrapper text.
+# Run sequentially on the booked host and require proof of each state.
+test-meta-only: efsd efsd-meta tests/faults/efsd tests/faults/efsd-meta efs-mgmt efs-bench efs-meta-inspect
+	python3 tests/live/d173_meta_list.py $(META_ARGS)
+
 
 src/kv/kv_lsm.o src/kv/kv_wal.o src/kv/kv_compact.o src/kv/kv_seg.o: src/kv/kv_lsm_internal.h
 src/kv/kv_lsm.o: src/kv/kv_candidates.h

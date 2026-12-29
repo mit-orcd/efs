@@ -9,6 +9,22 @@ int main(int argc, char **argv)
     assert(argc == 3);
     struct efs_kv *kv = efs_kv_lsm_open(argv[1], NULL);
     assert(kv);
+    if (!strncmp(argv[2], "large", 5)) {
+        /* Same logical rows, different ingestion order and segment boundaries.
+         * Leave part in the WAL and test a same-length change to one group. */
+        for (uint32_t i = 0; i < 10000; ++i) {
+            uint32_t item = argv[2][5] == 'B' ? 9999 - i : i;
+            for (uint8_t shard = 1; shard <= 2; ++shard) {
+                uint8_t key[] = {0, shard, EFS_KV_KIND_DENTRY, item >> 8, item & 255};
+                uint8_t value[] = {shard, item >> 8, item & 255};
+                if (argv[2][5] == 'C' && item == 500 && shard == 2) value[0]++;
+                assert(!efs_kv_put(kv, key, sizeof(key), value, sizeof(value)));
+            }
+            if (i == (argv[2][5] == 'B' ? 3000 : 6000)) assert(!efs_kv_lsm_flush(kv));
+        }
+        efs_kv_lsm_close(kv);
+        return 0;
+    }
     const uint8_t a[] = {0, 1, EFS_KV_KIND_DENTRY, 'a'};
     const uint8_t b[] = {0, 2, EFS_KV_KIND_DENTRY, 'b'};
     const uint8_t v[] = {4, 5, 6};

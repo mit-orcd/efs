@@ -1,15 +1,17 @@
 """D173: a directory that spreads over shards works (create, readdir, rename, unlink, rmdir), on a metadata-only
 cluster and, with --full, on an ordinary three-member one.
 
-Three members of the fault build with EFS_FAULT_DIR_SPREAD_MIN=4, driven by efs-mgmt: no mount. Past
-the spread the dentry mutations stamp a directory lane, a row of the kind a file write lane uses.
-Needs tests/faults/efsd and efs-mgmt. Found by the D178 fill: the create past 65,536 entries returned EIO.
+Three members of the fault build with EFS_FAULT_DIR_SPREAD_MIN=4, driven by efs-mgmt. No mount.
+Past the spread the dentry mutations stamp a directory lane (kind 70) in each group.
+Found by the D178 fill: the create past 65,536 entries returned EIO.
 """
+import argparse
 import os, re, sys, tempfile, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
+from test_d173_cycle import BINARIES, GROUPS, check_binary, free_endpoints, not_run  # noqa: E402
 
 FILES = 24  # enough names that dentry lanes fall in both Raft groups
 
@@ -30,11 +32,39 @@ def call(c, cmd, *args):
     return (int(m.group(1)) if m else 'rc %d: %s' % (rc, out.strip()[-200:])), out
 
 
+def prove_spread(c, ino):
+    # The directory-lane key holds the inode in bytes 3..10. A plain
+    # directory can pass every namespace check without crossing the threshold.
+    seen = set()
+    for g in GROUPS:
+        result = k.kv_digest(c, 1, g, kind=70)
+        assert result and not result['more'], result
+        for key_hex, _ in result['listed']:
+            key = bytes.fromhex(key_hex)
+            if len(key) == 20 and key[2] == 70 and int.from_bytes(key[3:11], 'big') == ino:
+                seen.add(g)
+    assert seen == set(GROUPS), ('kind 70 missing for directory', ino, seen)
+    print('D173 spread dir: kind 70 confirmed in groups 0 and 2 for inode', ino, flush=True)
+
+
 def main():
-    full = '--full' in sys.argv[1:]
-    work = Path(tempfile.mkdtemp(prefix='efs-d173s-', dir=os.environ.get('TMPDIR')))
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--full', action='store_true', help='start ordinary storage members')
+    ap.add_argument('--binary', choices=BINARIES, default='tests/faults/efsd')
+    ap.add_argument('--base', type=int, help='confine the three listeners to BASE..BASE+2')
+    args = ap.parse_args()
+    full = args.full
+    if not args.binary.startswith('tests/faults/'):
+        not_run('spread requires the fault build for EFS_FAULT_DIR_SPREAD_MIN')
+    k.EFSD = check_binary(args.binary, full)
+    if args.base is not None:
+        free_endpoints(args.base)
+        # Keep the k33 harness port claims, including while a joiner starts.
+        k.LOW, k.HIGH = args.base, args.base + 2
+        k.PORTS = iter(range(k.LOW, k.HIGH + 1))
+    work = Path(tempfile.mkdtemp(prefix='efs-d173s-', dir=k.store_root()))
     env = {x: v for x, v in os.environ.items() if not x.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
-    env.update(EFS_TRANSPORT='tcp', EFS_FAULT_DIR_SPREAD_MIN='4')
+    env.update(EFS_TRANSPORT='tcp', EFS_FAULT_DIR_SPREAD_MIN='4', TMPDIR=str(work))
     c = k.Cluster(work, 'c', (1, 2, 3), env)
     print("retained fixture", work, flush=True)
     try:
@@ -68,12 +98,17 @@ def main():
         for _ in range(FILES * 4):
             out = step('raft-readdir', d, *after)
             m = re.search(r'count=(\d+) src=(\d+) done=(\d+) cookie=(\S*) names=(.*)', out)
-            if not m:
-                break
-            seen.update(re.findall(r'[\w.]+', m.group(5)))
+            assert m, out
+            page = m[5].split(',') if m[5] else []
+            assert len(page) == int(m[1]) == len(set(page)) and not seen.intersection(page), out
+            seen.update(page)
             if m.group(3) == '1':
                 break
             after = (m.group(2), m.group(4))
+        else:
+            raise AssertionError('readdir never ended')
+        assert not seen.difference(kept + ['sub']), seen
+        prove_spread(c, d)
         missing = sorted(set(kept + ['sub']) - seen)
         # a name that was created (status 0) and is not listed is a defect of its own
         failed = {name for _, name, _ in bad}
@@ -126,9 +161,9 @@ def main():
         assert not unlisted, 'created and not listed: %s' % unlisted
         assert not stale, 'directory times left still by %s' % stale
         assert not bad and not missing and not refused and times_ok
-        print('D173 spread dir PASS')
     finally:
         c.stop_all()
+    print('D173 spread dir PASS')
 
 
 if __name__ == '__main__':

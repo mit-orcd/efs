@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import time
 
-from test_d173_cycle import Cycle, GROUPS, ROOT
+from test_d173_cycle import BINARIES, Cycle, GROUPS, ROOT, not_run
 from store_root import store_root
 
 
@@ -32,9 +32,9 @@ def entries(c, parent):
     raise AssertionError('listing never ended')
 
 
-def confirm(c, ledger):
+def confirm(c, ledger, expected):
     rows = re.findall(r'^confirmed (\d+) (\S+) (\d+)$', ledger.read_text(), re.M)
-    assert len(rows) > 2, 'no confirmed file create'
+    assert len(rows) == expected, ('confirmed rows', len(rows), 'expected', expected)
     seen, listing = set(), {}
     for parent, name, ino in rows:
         assert (parent, name) not in seen, (parent, name)
@@ -57,19 +57,21 @@ def transfer(c, group, old, new):
 
 
 def interrupt(c, case, bench):
-    leaders = c.ready()
     if case == 'transfer':
         for g in GROUPS:
-            old = int(leaders[str(g)])
+            old = int(c.ready()[str(g)])
             transfer(c, g, old, old % 3 + 1)
             assert bench.poll() is None, 'workload ended during transfer'
         return
     # Keep the seed up. A leader may have to step aside while this node is away.
     if case == 'kill':
-        member = c.members.pop(3)
-        assert member.poll() is None
+        member = c.members[3]
+        assert member.poll() is None and bench.poll() is None
         member.kill()
-        assert member.wait(60) == -9
+        rc = member.wait(60)
+        assert rc == -9, rc
+        del c.members[3]
+        print('D173 SIGKILL confirmed', member.pid, flush=True)
         c.launch(3)
         return
 
@@ -102,22 +104,32 @@ def interrupt(c, case, bench):
     def installed():
         with log.open('rb') as stream:
             stream.seek(pos)
-            return re.search(rb'raft-snap: import installed group=[02] incl=\d+ rc=0|on_snap_req.*INSTALLED',
-                             stream.read())
+            text = stream.read().decode(errors='replace')
+        # A redundant snapshot can be acknowledged without importing a row.
+        # Require the matching import in the same group after the member left.
+        applied = set(re.findall(r'raft-snap: import applied group=([02]) incl=(\d+) ', text))
+        done = set(re.findall(r'raft-snap: import installed group=([02]) incl=(\d+) rc=0\b', text))
+        done.update(re.findall(r'raft\[([02])\]: on_snap_req INSTALLED incl=(\d+)\b', text))
+        for g, idx in sorted(applied & done):
+            if int(idx) > start[int(g)][0]:
+                return f'import applied and INSTALLED group={g} incl={idx}'
     proof = c.wait('installed image', installed, timeout=180)
-    print('image evidence', proof[0][:200])
+    print('image evidence', proof)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('case', choices=('kill', 'transfer', 'image'))
     ap.add_argument('--base', type=int, required=True)
-    ap.add_argument('--binary', choices=('tests/faults/efsd', 'efsd-meta'), default='tests/faults/efsd')
+    ap.add_argument('--binary', choices=BINARIES, default='tests/faults/efsd')
+    ap.add_argument('--full', action='store_true', help='start ordinary storage members')
     args = ap.parse_args()
+    if args.case == 'image' and not args.binary.startswith('tests/faults/'):
+        not_run('image requires the fault build for EFS_FAULT_SNAP_BYTES')
     os.environ['EFS_TRANSPORT'] = 'tcp'
     work = Path(tempfile.mkdtemp(prefix=args.case+'-', dir=store_root()))
     print('kept', work, flush=True)
-    c = Cycle(work, args.base, binary=args.binary)
+    c = Cycle(work, args.base, binary=args.binary, full=args.full)
     if args.case == 'image':
         # The cut keeps a whole byte window. Drive multiple windows of short CREATEs.
         c.env.update(EFS_FAULT_SNAP_BYTES='4096', EFS_RAFT_DBG='1')
@@ -143,9 +155,9 @@ def main():
                     bench.wait(timeout=30)
                     raise
         c.ready()
-        confirm(c, ledger)
+        confirm(c, ledger, count + 2)
         c.same_rows()
-        assert result == 0 and ledger.read_text().count('confirmed ') == count + 2, result
+        assert result == 0, result
     finally:
         c.stop_members()
     print('D173', args.case, 'PASS')

@@ -22,17 +22,18 @@ def hashes(root):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--prior', type=Path, help='the previous efsd to test on separate copies')
-    prior = parser.parse_args().prior
+    parser.add_argument('--base', type=int, default=24345)
+    parser.add_argument('--binary', choices=['efsd', 'efsd-meta'], default='efsd')
+    args = parser.parse_args()
+    prior = args.prior
     work = Path(tempfile.mkdtemp(prefix='anchors-', dir=store_root()))
     print('kept', work, flush=True)
     tool = work / 'anchor-copy'
     subprocess.run(['cc', '-Iinclude', 'tests/live/d173_anchor_copy.c', 'libefs.a',
                     '-pthread', '-lm', '-ldl', '-libverbs', '-o', tool], check=True)
-    c = Cycle(work, 24690)
+    c = Cycle(work, args.base, binary=args.binary)
     try:
         c.bring_up()
-        # Wait for the complete two-step formation operation, including SALT on group 2.
-        c.wait('both membership records', lambda: c.mgmt('mkfs', c.ep(1))[0] == 0)
         c.populate('held')
         c.verify()
     finally:
@@ -65,7 +66,7 @@ def main():
         before = hashes(run)
         log = work / f'refusal-{omit}.log'
         with log.open('x') as output:
-            p = subprocess.Popen([ROOT / 'efsd', c.ep(1), run, '--metadata-only', '--discovery-port', '0'],
+            p = subprocess.Popen([ROOT / args.binary, c.ep(1), run, '--metadata-only', '--discovery-port', '0'],
                                  stdout=output, stderr=subprocess.STDOUT, env=c.env)
             try:
                 p.wait(10)
