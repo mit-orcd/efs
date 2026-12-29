@@ -86,16 +86,6 @@ if sys.argv[1:] in (['-h'], ['--help']):
 if sys.argv[1:] not in ([], ['--check-status'], ['--a13-fifth-only']):
     print(usage, file=sys.stderr)
     sys.exit(2)
-# the a13 mount's exports name the run's RDMA device; without it the client takes the first card
-for cluster, want in (({'transport': 'rdma', 'rdma_dev': 'mlx5_2'}, "export EFS_RDMA_DEV=mlx5_2; export EFS_TRANSPORT=rdma;"),
-                      ({'transport': 'tcp'}, "export EFS_TRANSPORT=tcp;"),
-                      ({'transport': 'tcp', 'rdma_dev': 'mlx5_2'}, "export EFS_TRANSPORT=tcp;"),
-                      ({'transport': 'rdma'}, "export EFS_TRANSPORT=rdma;"),
-                      ({'transport': 'rdma', 'rdma_dev': 'mlx5_2', 'private_cluster': {'env': {'EFS_RDMA_DEV': 'mlx5_9'}}},
-                       "export EFS_RDMA_DEV=mlx5_9; export EFS_TRANSPORT=rdma;")):
-    got = load_qualify().client_exports(type('Q', (), {'cluster': cluster}))
-    assert got == want, (cluster, got)
-
 if sys.argv[1:] == ['--check-status']:
     if not __debug__:
         sys.exit('--check-status requires assertions enabled (remove -O)')

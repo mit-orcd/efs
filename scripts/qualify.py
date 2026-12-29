@@ -1982,8 +1982,6 @@ def mask(ids):
 
 def client_exports(q):
     env = dict(EFS_TRANSPORT=q.cluster.get('transport') or 'tcp')
-    if env['EFS_TRANSPORT'] == 'rdma' and q.cluster.get('rdma_dev'):   # else the client takes the first card
-        env['EFS_RDMA_DEV'] = q.cluster['rdma_dev']
     env.update((q.cluster.get('private_cluster') or {}).get('env', {}))
     return ' '.join(f'export {k}={shlex.quote(str(v))};' for k, v in sorted(env.items()))
 
