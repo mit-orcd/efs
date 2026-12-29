@@ -318,6 +318,17 @@ static void ahead_asks(uint32_t apart){
  snprintf(want,sizeof(want),"%lu jobs for 8 groups",map_jobs);
  verdict(name,16,map_jobs==8,want);
 }
+/* Eight readers in one group ask once in all. `ahead` cannot do it: it is cleared before each, as another group or a
+ * changed view does. */
+static void ahead_one_group(void){
+ struct read_known k={.ino=100,.size=(uint64_t)16*EFS_CHUNK_GROUP_SIZE*CS};
+ memset(read_known,0,sizeof(read_known));memset(g_map_asked,0,sizeof(g_map_asked));read_known_slot(100)->ino=100;
+ late=1;map_jobs=0;
+ for(uint32_t i=0;i<8;i++){read_known_slot(100)->ahead=0;read_ahead_map(100,i*8,&k,CS);}
+ late=0;
+ char want[64];snprintf(want,sizeof(want),"%lu jobs for 1 group",map_jobs);
+ verdict("8 readers in one group, job unanswered",8,map_jobs==1,want);
+}
 /* A job that could not be made leaves the group free: the next ask of it gets one. */
 static void ahead_dropped(void){
  struct read_known k={.ino=100,.size=(uint64_t)16*EFS_CHUNK_GROUP_SIZE*CS};
@@ -451,7 +462,7 @@ int main(void){
   for(int i=0;i<4;i++)strided(k[i],t[i]);
   {static const unsigned long t20[2]={4352,256};strided(20,t20);}}
  two_strided();strided_unmapped();after_random();nine_uneven();
- stride_slow_leader();stride_unanswered();stride_no_job();ahead_asks(1);ahead_asks(128);ahead_asks(256);ahead_dropped();
+ stride_slow_leader();stride_unanswered();stride_no_job();ahead_asks(1);ahead_asks(128);ahead_asks(256);ahead_one_group();ahead_dropped();
  stride_past_end();stride_then_other_file();
  limit_row("256 KiB every 24 chunks",2*CS,24*CS,0,0,128,128);
  byte_stride("128 KiB every 12 chunks and a half",CS,12*CS+CS/2,256,8,448);
