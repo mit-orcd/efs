@@ -253,4 +253,28 @@ for tr, case, want, built in (('rdma', 'good', 0, False), ('rdma', 'over', 3, Tr
                                                                                  got.stderr)
         assert (tmp / 'logs/head-01.log').exists() == built and (tmp / 'first.log').exists() == (tr == 'rdma'), (tr, case)
 
-print('PASS: gate101 readers check themselves (%d)' % (len(checks) + 11))
+# p7k121.sh's storm judge: errno and 30 s are FAIL, a missing line or no shrink is NOTRUN
+K121 = (gate / 'p7k121.sh').read_text()
+storm = K121[K121.index('k121_judge() {'):K121.index('\nPY\n}\n') + 6]
+# the K121 session's kept run (fcstor004, k121arms2/u8-dbaea2267323/storm2.log, Dec 28 19:55), its printed lines
+good = (
+    'unlink: rounds 20 errno {} longest 0.13 s; truncate() shrinks 378 errno {} longest 0.03 s\n'
+    'rename: rounds 20 errno {} longest 0.13 s; truncate() shrinks 385 errno {} longest 0.03 s\n'
+    'chmod: rounds 20 errno {} longest 1.72 s; truncate() shrinks 941 errno {} longest 0.07 s\n'
+    'utimens: rounds 20 errno {} longest 1.11 s; truncate() shrinks 1031 errno {} longest 0.11 s\n'
+    'server: shrinks applied 2727, truncate looks refused 0, unlink/rename looks refused 20\n'
+    'stat-lane-above: detections 0, extra ReadIndex calls 0 (last line of each member; 0 also on a build without the line), report-repack 0\n'
+    'RESULT BASE: numbers only; on the repair an EBUSY the base does not have is a stop\n'
+)
+for name, text, rc, want in (('good', good, 0, 0), ('errno', good.replace('errno {}', "errno {'EIO': 1}", 1), 0, 1),
+                             ('slow', good.replace('longest 0.03 s', 'longest 30.0 s', 1), 0, 1), ('hung', good, 124, 1),
+                             ('missing', good.replace('chmod:', 'xhmod:'), 0, 3),
+                             ('noshrink', good.replace('applied 2727', 'applied 0'), 2, 3)):
+    with tempfile.NamedTemporaryFile('w') as f:
+        f.write(text)
+        f.flush()
+        got = subprocess.run(['bash', '-c', storm + 'k121_judge "$1" "$2"', '-', f.name, str(rc)], capture_output=True,
+                             text=True)
+    assert got.returncode == want, ('storm', name, got.returncode, got.stdout, got.stderr)
+
+print('PASS: gate101 readers check themselves (%d)' % (len(checks) + 12))
