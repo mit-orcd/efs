@@ -51,6 +51,8 @@ code = r'''
 #define efs_conn_destroy t_destroy
 #define efs_conn_set_recv_timeout t_set_recv_timeout
 #define efs_set_send_timeout t_set_send_timeout
+static int cut_lines;
+#define efs_telemetry_log(...) (cut_lines++)
 struct efs_put_ticket { uint64_t ino; uint32_t ci; };
 struct host_view { int has, role, leader; };
 struct efs_raft_host { int raft_id; int gv; };
@@ -134,11 +136,11 @@ static void arm(const char *name, uint8_t kind, int stop, int answer, int lrc, i
     uint8_t cmd[64] = { kind };
     memset(&out, 0, sizeof(out));
     out.leader_hint = -1;
-    stopping = stop; answers = answer; leader_rc = lrc; sends = 0;
+    stopping = stop; answers = answer; leader_rc = lrc; sends = 0; cut_lines = 0;
     uint64_t t0 = efs_iostats_now_us();
     submit(&h, 2, cmd, sizeof(cmd), &out);
     unsigned ms = (unsigned)((efs_iostats_now_us() - t0) / 1000u);
-    int ok = out.rc == want && sends == 1 && ms < 1000 && (want != EFS_ERR_NOT_PRIMARY || out.leader_hint == -1);
+    int ok = out.rc == want && cut_lines == (want == EFS_ERR_NOT_PRIMARY) && sends == 1 && ms < 1000 && (want != EFS_ERR_NOT_PRIMARY || out.leader_hint == -1);
     printf("%s: rc=%d hint=%d sends=%d %u ms (wanted rc=%d) %s\n", name, out.rc, out.leader_hint, sends, ms, want,
            ok ? "PASS" : "RED");
     failed += !ok;

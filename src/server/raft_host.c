@@ -19257,6 +19257,8 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
                 rc=host_remote_cmd(h,group,cmd,clen,out,hint);
                 /* K589: this member's stop cut the forward, so there is no verdict; a ticket command may be sent again. */
                 if(rc!=EFS_OK)out->rc=host_submit_stopped?EFS_ERR_NOT_PRIMARY:rc;
+                if(rc!=EFS_OK && host_submit_stopped)
+                    efs_telemetry_log(0, "raft-host: forward-cut cmd=%u group=%u why=stop\n", cmd[0], group);
                 return;
             }
         }

@@ -152,6 +152,7 @@ code = r'''
 struct group_views { int has, role, leader; }; /* the owner is stubbed: a settable answer */
 struct efs_raft_host { int raft_id, hosted, retired; struct group_views gv; };
 struct host_view { int has, role, leader; };
+#define efs_telemetry_log(...) ((void)0)
 static int host_submit_stopped, host_serving_forward, remote_calls, local_calls, remote_rc, last_hint;
 static int host_hosts(struct efs_raft_host *h,uint8_t group){(void)group;return h->hosted;}
 __attribute__((unused)) static int host_group_retired(struct efs_raft_host *h,uint8_t group){(void)group;return h->retired;}
