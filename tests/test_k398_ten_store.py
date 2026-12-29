@@ -7,7 +7,7 @@ import os, shutil, socket, struct, subprocess, tempfile, time
 from pathlib import Path
 import k33_daemons as k
 
-VERSION = 31
+VERSION = 31  # EFS_PROTOCOL_VERSION
 port, held = k.claim_port()
 endpoint = f'127.0.0.1:{port}'
 
