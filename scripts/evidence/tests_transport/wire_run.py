@@ -3,7 +3,7 @@
 (the Mac) with all three hosts checked out: wire_run.py COMMIT12 SRC_DIR rdma|tcp. SRC_DIR holds tests/ of that commit for
 the two-client suite. Each step is a screen on its host; its log and rc are in the run directory on the shared home.
 Removes nothing; unmounts its own mounts and ends its own daemons."""
-import subprocess, sys, time
+import os, subprocess, sys, time
 
 ORCD = '/Users/mike/git/efs/.claude/coord-scripts/orcd'
 C, SRC, T = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -11,8 +11,9 @@ RUN = 'wire-%s-%s' % (C, T)
 HOME = '/home/erbmi1/orcd/scratch/efs'
 BASE, CTL = '%s/wire-%s' % (HOME, C), '%s/wire-%s/%s' % (HOME, C, T)
 TREE = BASE + '/tree'
-M = {1: ('fcstor003', '172.16.223.57', '/data1/12'), 2: ('fcstor004', '172.16.223.58', '/data1/14'),
-     3: ('fcstor006', '172.16.223.60', '/data1/12')}
+# member: (host, its ibs1f0 address, store volume); WIRE_MEMBERS="host,ip,vol host,ip,vol host,ip,vol" names another set
+M = dict(enumerate((tuple(x.split(',')) for x in os.environ.get('WIRE_MEMBERS', 'fcstor003,172.16.223.57,/data1/12 '
+     'fcstor004,172.16.223.58,/data1/14 fcstor006,172.16.223.60,/data1/12').split()), 1))
 A, B = 'fcstor006', 'fcstor004'
 MNT = '/tmp/efs/mounts/%s/m' % RUN
 PORT = 25140 if T == 'rdma' else 25150
@@ -55,8 +56,8 @@ def cell(name, code):
     print('CELL %s %s: %s' % (T, name, 'PASS' if code == 0 else 'NOTFINISHED' if code is None else 'FAIL rc=%d' % code), flush=True)
 
 
-def mount(host, tag):
-    screen(host, 'mount-' + tag, '%s mkdir -p %s && exec %s/efs-fuse %s %s -f -ofsname=none,subtype=efs-fuse' % (ENV, MNT, TREE, SEED, MNT))
+def mount(host, tag, tree=None):
+    screen(host, 'mount-' + tag, '%s mkdir -p %s && exec %s/efs-fuse %s %s -f -ofsname=none,subtype=efs-fuse' % (ENV, MNT, tree or TREE, SEED, MNT))
     for _ in range(40):
         time.sleep(1)
         if ssh(host, 'mountpoint -q ' + MNT)[0] == 0:
@@ -122,6 +123,42 @@ try:
         code = step(B, 'stopread', 'set -o pipefail; w=$(%s sha stopped 4096); g=$(dd if=%s/stopped bs=1M | sha256sum | cut -d" " -f1); '
                     'echo want $w; echo got $g; [ $w = $g ]' % (DATA, MNT), 1800, 6)
     cell('member-stop-write', code)
+
+    # K602: 10,000 kept names listed on mount B while mount A creates and removes others
+    code = step(A, 'names', '%s names %s/big 10000' % (DATA, MNT), 1200, 3)
+    if code == 0:
+        screen(A, 'churn', '%s churn %s/big %s/churn-stop' % (DATA, MNT, CTL))
+        code = step(B, 'list', '%s list %s/big 10000 5' % (DATA, MNT), 1800, 8)
+        ssh(A, 'touch %s/churn-stop' % CTL)
+        time.sleep(10)
+        print(ssh(A, 'cat %s/churn.log' % CTL)[1].strip())
+    cell('k602-listing', code)
+
+    # K121: fsync()ed chunks on mount A against shrink and grow on mount B
+    screen(A, 'twrite', '%s twrite %s/trunc %s' % (DATA, MNT, CTL))
+    code = step(B, 'tshrink', '%s tshrink %s/trunc %s' % (DATA, MNT, CTL), 900, 4)
+    for host, name in ((B, 'tcheck-b'), (A, 'tcheck-a')):
+        if code == 0:
+            code = step(host, name, '%s tcheck %s/trunc %s' % (DATA, MNT, CTL), 900, 8)
+    print(ssh(A, 'cat %s/twrite.log' % CTL)[1].strip())
+    cell('k121-truncate', code)
+
+    # which paths ran: both mounts again, with the path build's efs-fuse (wire_build.sh): the fault build's K594 send
+    # counts and scripts/evidence/k401/count_map.py's read-ahead line, both printed when the mount ends
+    for host, tag in ((A, 'paths-a'), (B, 'paths-b')):
+        umount(host)
+        mount(host, tag, BASE + '/tree-paths')
+    code = step(A, 'held-write', 'set -o pipefail; %s gen held 1024 | dd of=%s/held bs=1M iflag=fullblock conv=fsync' % (DATA, MNT), 900, 3)
+    if code == 0:
+        code = step(B, 'stride', '%s stride %s/k401 k401 1024' % (DATA, MNT), 900, 3)
+    for host in (A, B):
+        umount(host)
+    time.sleep(10)
+    lines = ssh(A, 'cd %s && grep -h "fragment sends without copy" mount-paths-a.log; grep -h "efs: map " mount-paths-b.log' % CTL)[1].strip()
+    print('PATHS %s K594 (mount A, 1 GiB written) and K401 (mount B, "efs: map <asks dropped> <pulls on a read thread>"):\n%s' % (T, lines))
+    if code == 0 and not ('without copy=' in lines and 'efs: map ' in lines and (T != 'rdma' or 'without copy=0 ' not in lines)):
+        code = 1
+    cell('paths', code)
 finally:
     for host in (A, B):
         umount(host)

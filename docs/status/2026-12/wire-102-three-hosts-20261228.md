@@ -29,12 +29,35 @@ returned 0. The restarted member was not separately waited for or checked beyond
 held send or K401's read-ahead mapping was taken, and K603's small appends are only what the suites do. The hosts
 carried other sessions' load.
 
-**Reproduce.** Hold the three hosts; build the tree as `~/orcd/scratch/efs/wire-<commit12>/tree`
-(`make libfuse && make efsd efs-fuse efs-mgmt`); copy `scripts/evidence/tests_transport/wire_member.sh` and
-`scripts/evidence/tests_transport/wire_data.py` beside it as `scripts_wire_member.sh` and `scripts_wire_data.py`; then on the controller
+**Reproduce** the table: the scripts as at `c7bcb8507b5a` (the run below adds cells), the tree built as
+`~/orcd/scratch/efs/wire-<commit12>/tree` (`make libfuse && make efsd efs-fuse efs-mgmt`).
+
+## Prepared for the final 1.0.2 head (with K121): NOT RUN
+
+On the tech lead's word the same cells run once more on that head, with three more. Nothing below has run on a mount
+over hosts; the new checks ran on the Mac against one local directory standing for both mounts, where each passes and
+fails on a planted fault (a kept name removed; a byte after and a byte before the last shrink changed).
+
+| Added cell | What it does | PASS |
+|---|---|---|
+| `k602-listing` | A makes 10,000 kept names, then creates and removes others while B lists the directory 5 times | every kept name once, no name twice, the other names differ between passes |
+| `k121-truncate` | A writes whole 1 MiB chunks of a 64 MiB file, each `fsync()`ed, while B cuts it to 32 MiB + 5,000 and grows it back 40 times; A pauses, B does the last cut and grow, A writes every third chunk; both mounts compare | size 64 MiB; chunks written after the last cut exact; others their last `fsync()`ed content below the cut and zeros above |
+| `paths` | both mounts again with the path build's `efs-fuse`: 1 GiB written on A, strided 128 KiB reads on B | the two lines print, and over RDMA the held count is not 0 |
+
+**Path lines** (`PATHS` in the run's output): `efs-fuse: fault: RDMA fragment sends without copy=N copied=M` (the fault
+build's own K594 count) and `efs: map <asks dropped> <pulls on a read thread>` from the existing patch
+`scripts/evidence/k401/count_map.py`. **Limit:** the second is not a count of reads served by a read-ahead mapping (no
+such counter exists); it says how many mapping pulls the reads did themselves, to hold against the reader's count.
+No product counter was added. The other cells use the plain build.
+
+**To run it** (hosts held, no other preparation): in a screen on a mount host
+`scripts/evidence/tests_transport/wire_build.sh TREE_REF COMMIT12`; copy `scripts/evidence/tests_transport/wire_member.sh`
+and `scripts/evidence/tests_transport/wire_data.py` into `~/orcd/scratch/efs/wire-<commit12>/` as
+`scripts_wire_member.sh` and `scripts_wire_data.py`; then on the controller
 `python3 scripts/evidence/tests_transport/wire_run.py COMMIT12 SRC_DIR rdma` (and `tcp`), `SRC_DIR` holding that
-commit's `tests/`. There is no ssh between the hosts, so the two-client suite's controller ran on the Mac through the
-`orcd` wrapper (its short remote workers are not in screens; daemons, mounts and the other cells are).
+commit's `tests/`. Another member set: `WIRE_MEMBERS="host,ib-address,volume host,... host,..."` (mounts stay on
+fcstor006 and fcstor004). There is no ssh between the hosts, so the two-client suite's controller runs on the Mac
+through the `orcd` wrapper (its short remote workers are not in screens; daemons, mounts and the other cells are).
 
 **Left.** Logs and `driver.log`: `~/orcd/scratch/efs/wire-71f6ff7dbf91/{rdma,tcp}`; tree and build log beside them.
 Stores `wire-71f6ff7dbf91-{rdma,tcp}` under the volumes above, mount directories under `/tmp/efs/mounts/` on fcstor004
