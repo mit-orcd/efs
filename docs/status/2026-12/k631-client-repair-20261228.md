@@ -17,7 +17,9 @@ as the image whose commit was remembered. Everything else in such an image is re
 any other image keeps base 0 and is judged against the committed row.
 
 - The observation that travels with a flush's or replay's image carries that run (`efs_chunk_entry.own_run`,
-  client-local; 0 means unknown and counts as assumed). Over a row only a whole cover counts.
+  client-local; 0 means unknown and counts as assumed). A part run counts only over a truly empty row: no base
+  generation, no span, not packed. Over any of those only a whole cover counts, because the image carries their
+  bytes past the run.
 - The K88 slot keeps the noted image's reach beside the generation (still 32 bytes); an image of unknown reach counts
   as a whole chunk. A second table of 4096 x 16 bytes (64 KiB) carries the reach from the send to the commit.
 - A generation is one PUT's (`efs_meta_candidate_gen`: client uuid, session epoch, sequence, chunk), so it never
@@ -42,21 +44,28 @@ image and let a short image with an unknown origin through.
   `src/client/ops.c:706`) and `read()` treats a missing row as a hole (`src/client/read.c:1975`); the answer is
   reused for up to 200 ms (`map_fresh_ttl`, `ops.c:779`). Nothing is stored. The cause is the server half.
 
-## Results (fcstor005, `1a153a2405`; before = the product of `baf6b2dd31`)
+## Results
+
+At `6e73f0ecc9` (product), unit file at `dc71b7b417`, fcstor005, one run each.
 
 | check | result |
 |---|---|
-| unit, repaired (fcstor004, `1cdd8fef97`) | PASS: all arms; the K88 arms (whole and short) and the span arm accepted |
-| unit, `write.c` without the repair | RED: c, d, e, f, g, behind, and the three short-image arms |
-| mounted, 8 chunks of 16 pwrite()+fsync(), and a new 64 MiB file, 3 rounds each | before and after: 0 STALE rounds, 0 replays, 0 report-stuck |
-| K88 live test | before and after: PASS, 0 STALE rounds |
-| K122 same-chunk, alone | before 0.95 s, after 0.93 s longest call (bound 1.00 s): PASS |
-| tests that cut `write.c` / `ops.c` (Linux) | 111 PASS; K527 red on the base too; 4 are not runnable this way (two need arguments, one a fault build, one the code graph) |
-| `tests_for.py client/write` | 196 PASS; K122 same-chunk 2.84 s with 3 cells at once; two NOTRUN (rc 77) |
-| `tests_for.py client` | `test_symlink_read_rpc.py` PASS |
+| unit | PASS |
+| unit, one line of the run rule removed: `!obs->generation`, `!obs->ndelta`, `!obs->packed.segment_id`, `!*a`, the replay's call, `if (whole) obs.own_run = len` | RED each time, in its own arm only |
+| the 90 units that slice `write.c` | 89 PASS; K527 red, as on the base |
+| ASan | `VERDICT: PASS (50 run, 0 failed, 104s)` |
+| TSan | `VERDICT: PASS (48 run, 0 failed, 80s)` |
+| K88 live test | PASS, 0 STALE rounds |
 
-Reproduce on a Linux host in a fresh tree: `make libefs.a && python3 tests/test_k631_replay_zeros.py` (red: put
-`src/client/write.c` of `71bd8347e582` in place); mounted counts: `make all`, then `scripts/evidence/k631/cost.py`
-with `EFS_STORE_ROOT` and `TMPDIR` set. The unit cuts the product functions out of `write.c` and runs them against
-the product's publication apply; it does not run `span_of()`, the two flush paths' own lines, the REPORT loop or a
-mount. The mounted writers never met a "no row" answer, so they show the cost, not the repair. No RDMA run.
+Earlier, at `1a153a2405`, against the product of `baf6b2dd31`, before the empty-row correction:
+
+- the unit without the repair (`write.c` of `71bd8347e5`) was RED in c, d, e, f, g, behind and three short-image arms;
+- `tests_for.py client/write`: 196 PASS, K122 same-chunk 2.84 s with 3 cells at once (alone 0.93 s, before 0.95 s),
+  `test_k252_mounted.py` and `test_k249_close_slot_put.py` NOTRUN (rc 77); `tests_for.py client`: PASS;
+- mounted, before and after: 0 STALE rounds, 0 replays. This says nothing about the hint: 16 pwrite()+fsync() per
+  chunk make spans, which never take it, and the sequential file met no "no row" answer. K88's live test is made to
+  send full images at base 0, but whether its second image reaches the hint was not observed.
+
+The unit cuts the product functions out of `write.c` and runs them against the product's publication apply. It runs
+the text of the two flush calls of `efs_chunk_own_run()`, not their place in the flush paths, and not `span_of()`,
+the REPORT loop or a mount. No RDMA run. Reproduce on Linux: `make libefs.a && python3 tests/test_k631_replay_zeros.py`.
