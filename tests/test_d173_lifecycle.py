@@ -1,0 +1,112 @@
+"""Source boundaries for metadata-only lifecycle; live worker counts are separate."""
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class MetadataLifecycle(unittest.TestCase):
+    def test_daemon_gates(self):
+        src = (ROOT / "src/server/efsd.c").read_text()
+        self.assertIn("!metadata_only && server_writer_pool_start", src)
+        self.assertIn("!metadata_only && server_packer_start", src)
+        self.assertIn("!metadata_only && server_recovery_start", src)
+        self.assertIn("SD_NOT_APPLICABLE", src)
+
+    def test_bench_refuses_metadata_only_at_discovery(self):
+        src = (ROOT / "src/client/efs_bench.c").read_text()
+        init = src[src.index("efs_client_setup_mount_token();"):src.index("efs_dcache_init();")]
+        # file data needs fragment storage; --meta without --size does not
+        self.assertIn("data ? efs_client_discover_mount_nodes(&g_client, host, port)", init)
+        self.assertIn(": efs_client_discover_nodes(&g_client, host, port)", init)
+        self.assertIn("metadata-only cluster: efs-bench needs fragment storage", init)
+        self.assertIn("published_client_start(seed, export_name, write_size != 0)", src)
+        self.assertEqual(src.count("efs_client_discover_nodes("), 1)
+
+    def test_metadata_cleanup_keeps_reap(self):
+        src = (ROOT / "src/server/raft_host.c").read_text()
+        self.assertIn("host_reap_swept[i] = !metadata_only || !cp->lanes[i]", src)
+        self.assertIn("memset(host_reap_ok, 1, m * sizeof(host_reap_ok[0]))", src)
+        self.assertIn("host_gc_reap_pass(h, h->g[g].group, anchor, &reap_times)", src)
+
+
+STATUS_STUB = r'''
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include "efs/protocol.h"
+#include "efs/common.h"
+#include "efs/raft.h"
+#include "efs/network.h"
+#define close(fd) ((void)(fd))
+static uint32_t mode, asked;
+int efs_connect_declared(const char *h, uint16_t p) { (void)h; (void)p; return 9; }
+int efs_connect_tcp(const char *h, uint16_t p) { (void)h; (void)p; return 9; }
+int efs_set_recv_timeout(int f, int ms) { (void)f; (void)ms; return 0; }
+int efs_set_send_timeout(int f, int ms) { (void)f; (void)ms; return 0; }
+int efs_fd_declare(int f) { (void)f; return EFS_OK; }
+int efs_send_msg(int f, uint8_t t, const void *p, uint32_t n)
+{ (void)f; (void)p; (void)n; asked = t; return 0; }
+int efs_recv_msg(int f, uint8_t *t, void **r, uint32_t *n)
+{
+    (void)f;
+    if (asked == EFS_MSG_RAFT_STATUS) { /* K475: status judges voters; the first member asked leads group 0 */
+        static uint32_t nth;
+        struct efs_msg_raft_status_reply *s = calloc(1, sizeof(*s));
+        s->node_id = ++nth; s->ngroups = 1;
+        struct efs_raft_group_status *g = &s->groups[0];
+        g->hosted = 1; g->term = 1; g->voters = 7u; g->npeers = 3;
+        g->role = nth == 1 ? EFS_RAFT_LEADER : EFS_RAFT_FOLLOWER;
+        for (int i = 0; i < 3; i++) g->peers[i].match_age = UINT64_MAX;
+        *t = EFS_MSG_RAFT_STATUS_REPLY; *n = sizeof(*s); *r = s; return 0;
+    }
+    if (asked != EFS_MSG_STATUS) return -1;
+    *t = EFS_MSG_STATUS_REPLY; *n = sizeof(struct efs_msg_status_reply); *r = calloc(1, *n); return 0;
+}
+static int send_recv(int f, uint8_t msg, const void *d, uint32_t dn, uint8_t *t, void **r, uint32_t *n)
+{
+    (void)f; (void)d; (void)dn;
+    if (mode) assert(msg != EFS_MSG_SYNC_STATS);
+    if (msg != EFS_MSG_LIST_NODES) return -1;
+    struct efs_msg_list_nodes_reply *l = calloc(1, sizeof(*l));
+    l->node_count = 3; l->mode = mode;
+    for (int i = 0; i < 3; i++) { l->nodes[i].id = (uint32_t)i + 1; strcpy(l->nodes[i].addr, "m"); l->nodes[i].port = 1; }
+    *t = EFS_MSG_LIST_NODES_REPLY; *n = sizeof(*l); *r = l; return 0;
+}
+static int parse_host_port(const char *a, char *h, size_t n, uint16_t *p)
+{ (void)a; snprintf(h, n, "m"); *p = 1; return 0; }
+static uint64_t efs_capacity_logical(const uint64_t *c, uint32_t n) { (void)c; (void)n; return 0; }
+'''
+
+
+class Status(unittest.TestCase):
+    def test_metadata_only_status_says_so_and_exits_0(self):
+        src = (ROOT / "src/mgmt/efs_mgmt.c").read_text()
+        cut = lambda a, b: src[src.index(a):src.index(b, src.index(a))]
+        code = (STATUS_STUB + cut("static void format_bytes(", "/* Short STATUS probe")
+                + cut("#define EFS_STATUS_PROBE_MS", "static int cmd_shrink_quota(")
+                + 'int main(int c, char **v) { mode = c > 1; (void)v; char *a[] = { "m:1" };\n'
+                  '  return cmd_status(1, a); }\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "status"
+            subprocess.run(["cc", "-std=gnu11", "-Wall", "-Werror", "-I", str(ROOT / "include"),
+                            "-I", str(ROOT / "src/common"), "-x", "c", "-", "-o", str(exe)],
+                           input=code, text=True, check=True)
+            meta = subprocess.run([str(exe), "metadata"], text=True, capture_output=True)
+            full = subprocess.run([str(exe)], text=True, capture_output=True)
+        self.assertEqual(meta.returncode, 0, meta.stdout + meta.stderr)
+        for line in ("  node 1: m:1  up  metadata only", "Usable (2+1 logical): metadata only",
+                     "Fragments: metadata only", "Cluster state: OK (3 up, 0 down)"):
+            self.assertIn(line, meta.stdout)
+        for word in ("used=", "quota=", "recovery", "Degraded", "Protection", "Abandoned"):
+            self.assertNotIn(word, meta.stdout)
+        self.assertIn("used=", full.stdout)
+        self.assertIn("Protection:", full.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

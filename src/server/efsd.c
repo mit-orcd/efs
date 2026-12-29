@@ -1,3 +1,4 @@
+#include "efs/delegation.h"
 #include "efs/metrics.h"
 #include "efs/settings.h"
 #include "efs/rdma.h"
@@ -417,12 +418,12 @@ static int shutdown_drain(uint64_t t0, uint64_t deadline)
 }
 
 /* Durability barriers the exit record reports. */
-enum { SD_PUT_SYNC, SD_RECLAIM, SD_USAGE, SD_NBARRIERS };
-enum { SD_NOT_REACHED, SD_DONE, SD_FAILED, SD_STUCK };
+enum { SD_PUT_SYNC, SD_RECLAIM, SD_USAGE, SD_METADATA, SD_NBARRIERS };
+enum { SD_NOT_REACHED, SD_DONE, SD_FAILED, SD_STUCK, SD_NOT_APPLICABLE };
 static const char *const sd_barrier_names[SD_NBARRIERS] = {
-    "put_sync", "reclaim_journal", "usage_flush"
+    "put_sync", "reclaim_journal", "usage_flush", "metadata_persist"
 };
-static const char *const sd_state_names[] = { "not_reached", "done", "failed", "stuck" };
+static const char *const sd_state_names[] = { "not_reached", "done", "failed", "stuck", "not_applicable" };
 
 static int sd_recorders(struct efsd_server *s) { (void)s; stop_perf_recorder(); return 0; }
 static int sd_rejoin(struct efsd_server *s) { server_stop_rejoin(s); return 0; }
@@ -443,8 +444,7 @@ static int sd_raft(struct efsd_server *s)
 {
     server_peer_pool_stop(); /* K223: the threads joined below may be waiting on a member that answers nothing */
     server_stop_heartbeat(s);
-    server_raft_host_stop();
-    return 0;
+    return server_raft_host_stop_checked();
 }
 static int sd_peers(struct efsd_server *s) { (void)s; server_peer_pool_shutdown(); return 0; }
 static int sd_roots(struct efsd_server *s) { server_storage_roots_close(s); return 0; }
@@ -454,18 +454,19 @@ static const struct shutdown_phase {
     const char *worker;   /* what a stuck phase is waiting for */
     int (*run)(struct efsd_server *s);
     int barrier;          /* SD_* index, or -1 */
+    int storage_only;
 } g_sd_phases[] = {
-    { "recorders", "perf/strace recorder processes", sd_recorders, -1 },
-    { "rejoin", "rejoin thread", sd_rejoin, -1 },
-    { "recovery", "K36 verified recovery thread", sd_recovery, -1 },
-    { "packer", "packer thread", sd_packer, -1 },
-    { "writer-pool", "writer threads", sd_writers, -1 },
-    { "put-sync", "PUT sync committer threads", sd_put_sync, SD_PUT_SYNC },
-    { "reclaim", "reclaim journal, deleter and recovery threads", sd_reclaim, SD_RECLAIM },
-    { "usage-flush", "usage record write", sd_usage, SD_USAGE },
-    { "raft-host", "Raft host threads", sd_raft, -1 },
-    { "peer-pool", "peer pool connections", sd_peers, -1 },
-    { "storage-roots", "storage root close", sd_roots, -1 },
+    { "recorders", "perf/strace recorder processes", sd_recorders, -1, 0 },
+    { "rejoin", "rejoin thread", sd_rejoin, -1, 0 },
+    { "recovery", "K36 verified recovery thread", sd_recovery, -1, 1 },
+    { "packer", "packer thread", sd_packer, -1, 1 },
+    { "writer-pool", "writer threads", sd_writers, -1, 1 },
+    { "put-sync", "PUT sync committer threads", sd_put_sync, SD_PUT_SYNC, 1 },
+    { "reclaim", "reclaim journal, deleter and recovery threads", sd_reclaim, SD_RECLAIM, 1 },
+    { "usage-flush", "usage record write", sd_usage, SD_USAGE, 1 },
+    { "raft-host", "Raft host threads", sd_raft, SD_METADATA, 0 },
+    { "peer-pool", "peer pool connections", sd_peers, -1, 0 },
+    { "storage-roots", "storage root close", sd_roots, -1, 1 },
 };
 #define SD_NPHASES (sizeof(g_sd_phases) / sizeof(g_sd_phases[0]))
 
@@ -482,6 +483,12 @@ static void *shutdown_teardown_thread(void *arg)
     (void)arg;
     for (unsigned i = 0; i < SD_NPHASES; i++) {
         pthread_mutex_lock(&g_sd.mu);
+        if (g_sd.s->member_mode == EFS_MEMBER_MODE_METADATA && g_sd_phases[i].storage_only) {
+            if (g_sd_phases[i].barrier >= 0)
+                g_sd.barrier[g_sd_phases[i].barrier] = SD_NOT_APPLICABLE;
+            pthread_mutex_unlock(&g_sd.mu);
+            continue;
+        }
         g_sd.phase = i;
         pthread_mutex_unlock(&g_sd.mu);
         int rc = g_sd_phases[i].run(g_sd.s);
@@ -589,13 +596,13 @@ static int shutdown_report(const struct efsd_server *s, const char *preface,
     g_report.record_len = (size_t)n;
     snprintf(g_report.line, sizeof(g_report.line),
              "%sshutdown: outcome=%s rc=%d phase=%s worker=\"%s\" elapsed_ms=%llu "
-             "deadline_ms=%u put_sync=%s reclaim_journal=%s usage_flush=%s\n",
+             "deadline_ms=%u put_sync=%s reclaim_journal=%s usage_flush=%s metadata_persist=%s\n",
              preface ? preface : "", outcome, rc, phase, worker,
              (unsigned long long)elapsed_ms, total_ms,
              sd_state_names[barrier[SD_PUT_SYNC]], sd_state_names[barrier[SD_RECLAIM]],
-             sd_state_names[barrier[SD_USAGE]]);
+             sd_state_names[barrier[SD_USAGE]], sd_state_names[barrier[SD_METADATA]]);
     snprintf(g_report.path, sizeof(g_report.path), "%s/" EFS_SHUTDOWN_EXIT_RECORD,
-             s->storage_path);
+             s->member_mode == EFS_MEMBER_MODE_METADATA ? s->mstore.dir : s->storage_path);
     snprintf(g_report.tmp, sizeof(g_report.tmp), "%s.tmp.%ld", g_report.path, (long)getpid());
 
     int started = 0;
@@ -698,7 +705,8 @@ static int shutdown_bounded(struct efsd_server *s, uint64_t t0)
 
     int rc = 0;
     for (int b = 0; b < SD_NBARRIERS; b++)
-        if (barrier[b] != SD_DONE) rc = EFS_SHUTDOWN_BARRIER_RC;
+        if (barrier[b] != SD_DONE && barrier[b] != SD_NOT_APPLICABLE)
+            rc = EFS_SHUTDOWN_BARRIER_RC;
     /* A report still blocked would hold exit()'s stdio flush: leave
      * without it, like the forced path. */
     if (shutdown_report(s, NULL, rc ? "barrier-failed" : "orderly", rc, "done", "none",
@@ -1268,7 +1276,8 @@ static int cut_short(const char *meta_root, const char *names)
 
 /* efsd --init-cluster ADDR:PORT STORAGE [ROOT...]: write the first member's identity, once, and exit. ROOT repeats a
  * storage root that is a plain directory beside mount points. Returns the exit status. */
-static int init_new_cluster(struct efsd_server *s, const char *meta_root, const char **again, int nagain)
+static int init_new_cluster(struct efsd_server *s, const char *meta_root, uint32_t mode, const char **again,
+                            int nagain)
 {
     char mdraft[EFS_MAX_PATH + 16], err[1024], names[1024];
     snprintf(mdraft, sizeof(mdraft), "%s/mdraft", meta_root);
@@ -1343,7 +1352,7 @@ static int init_new_cluster(struct efsd_server *s, const char *meta_root, const 
 #if EFS_FAULTS
     member_store_fault_exit = server_test_member_exit;
 #endif
-    if (member_store_open(&s->mstore, mdraft, 1, s->addr, s->port, err, sizeof(err)) != EFS_OK) {
+    if (member_store_open_mode(&s->mstore, mdraft, mode, 1, 0, s->addr, s->port, err, sizeof(err)) != EFS_OK) {
         /* sync: startup, before the reporter exists */
         fprintf(stderr, "member store refused: %s\n", err);
         return 1;
@@ -1381,10 +1390,6 @@ int main(int argc, char **argv)
     efs_faults_env_ignored("efsd");
 #endif
     efs_settings_init(EFS_SETTINGS_DAEMON);
-    if (efs_metrics_start()) {
-        fprintf(stderr, "metrics: invalid mode or unavailable new snapshot path\n");
-        return 1;
-    }
     if (efs_transport_startup("efsd") != EFS_OK)
         return 1;
 
@@ -1413,6 +1418,7 @@ int main(int argc, char **argv)
 
     const char *pos[2 + EFS_MAX_STORAGE_PATHS], *listen_ep = NULL;
     int join = 0, init_cluster = 0, npos = 0;
+    int metadata_only = 0, storage_options = 0;
     char seed_host[64] = "";
     uint16_t seed_port = 0;
     server.discovery_port = EFS_DISCOVERY_PORT;
@@ -1420,6 +1426,8 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--join") == 0) {
             join = 1;
+        } else if (strcmp(argv[i], "--metadata-only") == 0) {
+            metadata_only = 1;
         } else if (strcmp(argv[i], "--join-with-member-down") == 0) {
             g_join_member_down = 1;
         } else if (strcmp(argv[i], "--init-cluster") == 0) {
@@ -1439,10 +1447,12 @@ int main(int argc, char **argv)
         } else if (strcmp(argv[i], "--discover-on") == 0 && i + 1 < argc) {
             snprintf(server.discover_on, sizeof(server.discover_on), "%s", argv[++i]);
         } else if (strcmp(argv[i], "--meta-storage") == 0 && i + 1 < argc) {
+            storage_options = 1;
             strncpy(server.meta_storage, argv[++i],
                     sizeof(server.meta_storage) - 1);
             server.meta_storage[sizeof(server.meta_storage) - 1] = '\0';
         } else if (strcmp(argv[i], "--quota") == 0 && i + 1 < argc) {
+            storage_options = 1;
             server.quota = efs_parse_quota(argv[++i]);
             if (server.quota == 0) {
                 /* sync: startup, before the reporter exists */
@@ -1451,6 +1461,7 @@ int main(int argc, char **argv)
                 return 1;
             }
         } else if (strcmp(argv[i], "--writers") == 0 && i + 1 < argc) {
+            storage_options = 1;
             int n = atoi(argv[++i]);
             if (n < 0 || n > EFS_MAX_WRITERS) {
                 /* sync: startup, before the reporter exists */
@@ -1462,8 +1473,10 @@ int main(int argc, char **argv)
             server.nwriters = n;
             efs_setting_cmdline("--writers", (unsigned)n);
         } else if (strcmp(argv[i], "--perf") == 0) {
+            storage_options = 1;
             server.perf = 1;
         } else if (strcmp(argv[i], "--strace") == 0) {
+            storage_options = 1;
             server.strace = 1;
         } else if (strcmp(argv[i], "--help") == 0) {
             usage(argv[0]);
@@ -1554,28 +1567,77 @@ int main(int argc, char **argv)
             return 1;
         }
     }
-    if (parse_storage_arg(&server, storage) != 0 || server.storage_path_count == 0) {
-        /* sync: startup, before the reporter exists */
-        fprintf(stderr, "Invalid STORAGE: %s\n", storage);
-        usage(argv[0]);
-        return 1;
+    if (metadata_only) {
+        if (!*storage || storage_options || strchr(storage, ',') || strlen(storage) >= sizeof(server.meta_storage)) {
+            fprintf(stderr, "metadata-only mode requires one control root and no storage options\n");
+            return 1;
+        }
+        snprintf(server.meta_storage, sizeof(server.meta_storage), "%s", storage);
+    } else {
+        if (parse_storage_arg(&server, storage) != 0 || server.storage_path_count == 0) {
+            fprintf(stderr, "Invalid STORAGE: %s\n", storage);
+            usage(argv[0]);
+            return 1;
+        }
+        snprintf(server.storage_path, sizeof(server.storage_path), "%s", server.storage_paths[0]);
     }
-    strncpy(server.storage_path, server.storage_paths[0], sizeof(server.storage_path) - 1);
-    server.storage_path[sizeof(server.storage_path) - 1] = '\0';
 
-    /* Refuse a different identity format or mode before even a --join
-     * can prepare roots. A separate --meta-storage must not hide an
-     * existing metadata member among the proposed data roots. This
-     * full-only binary cannot negotiate a change of mode at HELLO. */
+    /* Before anything is written: an existing identity of another version or mode. */
+    uint32_t mode = metadata_only ? EFS_MEMBER_MODE_METADATA : EFS_MEMBER_MODE_FULL;
+    const char *meta_root = server.meta_storage[0] ? server.meta_storage : server.storage_path;
+    char mdraft[EFS_MAX_PATH + 16], err[1024];
+    snprintf(mdraft, sizeof(mdraft), "%s/mdraft", meta_root);
+    int mode_change = 0;
+    /* Check every root before changing any. Only the identity this server will
+     * actually open can change mode, never one hidden by --meta-storage. */
     for (uint32_t i = 0; i <= server.storage_path_count; i++) {
         const char *root = i < server.storage_path_count ? server.storage_paths[i] : server.meta_storage;
-        if (!*root) continue;
-        char mdraft[EFS_MAX_PATH + 16], err[1024] = {0};
+        if (!*root)
+            continue;
+        int primary = i == (server.meta_storage[0] ? server.storage_path_count : 0);
+        char control[EFS_MAX_PATH + 16];
         int change;
-        snprintf(mdraft, sizeof(mdraft), "%s/mdraft", root);
-        if (member_store_identity_check(mdraft, EFS_MEMBER_MODE_FULL, 0, &change, err, sizeof(err)) != EFS_OK) {
-            /* sync: startup, before the reporter exists */
+        snprintf(control, sizeof(control), "%s/mdraft", root);
+        if (member_store_identity_check(control, mode, join && primary, &change, err, sizeof(err)) != EFS_OK) {
             fprintf(stderr, "member store refused: %s\n", err);
+            return 1;
+        }
+        if (primary) {
+            mode_change = change;
+        } else if (server.meta_storage[0] || join || k498_there(mdraft, "identity.bin") > 0) {
+            /* With the roots swapped on a plain restart the root-set check
+             * below names the wrong order. Never hide another identity. */
+            int other = k498_there(control, "identity.bin");
+            if (other < 0)
+                return 1;
+            if (other) {
+                struct stat a, b;
+                if (stat(control, &a) || stat(mdraft, &b) ||
+                    a.st_dev != b.st_dev || a.st_ino != b.st_ino) {
+                    fprintf(stderr, "member store refused: %s holds another member identity "
+                            "outside the selected control directory %s\n", control, mdraft);
+                    return 1;
+                }
+            }
+        }
+    }
+    if (mode_change) {
+        /* Keep owner.lock through root preparation and the identity rewrite. If killed
+         * after clearing a full root, the old JOINING identity still allows either retry. */
+        char removed[128] = "";
+        if (member_store_prepare_mode_change(&server.mstore, mdraft, mode, metadata_only ? storage : NULL,
+                                             removed, sizeof(removed), err, sizeof(err)) != EFS_OK) {
+            fprintf(stderr, "member store refused: %s%s%s\n", err, removed[0] ? "; already removed:" : "", removed);
+            return 1;
+        }
+        fprintf(stderr, "member store: %s holds no membership record; it now joins as %s%s%s\n", mdraft,
+                member_mode_name(mode), removed[0] ? "; removed what its full start left:" : "", removed);
+        server_test_member_exit("after-mode-clear");
+    }
+    if (metadata_only) {
+        int rc = member_store_metadata_root_check(storage);
+        if (rc != EFS_OK && rc != EFS_ERR_NOT_FOUND) {
+            fprintf(stderr, "metadata-only control root refused: %s\n", storage);
             return 1;
         }
     }
@@ -1607,9 +1669,8 @@ int main(int argc, char **argv)
      * directory under a drive that did not mount) must not become a new cluster's first node. Before anything is
      * created, so a refusal leaves the directory as it was. */
     if (!join) {
-        const char *meta_root = server.meta_storage[0] ? server.meta_storage : server.storage_path;
         if (init_cluster)
-            return init_new_cluster(&server, meta_root, pos + 2, npos - 2);
+            return init_new_cluster(&server, meta_root, mode, pos + 2, npos - 2);
         int has_id = k498_there(meta_root, "mdraft/identity.bin");
         /* An identity under another listed root: the roots are in the wrong order, and the root-set check says so. */
         for (uint32_t i = 0; !has_id && !server.meta_storage[0] && i < server.storage_path_count; i++)
@@ -1644,8 +1705,8 @@ int main(int argc, char **argv)
                     "whose store is lost'.\n"
                     "To add a new server to an existing cluster: efsd --join SEED STORAGE.\n"
                     "Only for the first server of a new cluster, once: efsd --init-cluster ADDR:PORT STORAGE.\n",
-                    meta_root, meta_root, server.meta_storage[0] ? " and at " : "",
-                    server.meta_storage[0] ? storage : "");
+                    meta_root, meta_root, server.meta_storage[0] && !metadata_only ? " and at " : "",
+                    server.meta_storage[0] && !metadata_only ? storage : "");
             return 1;
         }
     }
@@ -1654,10 +1715,7 @@ int main(int argc, char **argv)
      * directory is then empty. Such a member would mark it as new roots and hold nothing it held, so it is refused
      * before anything is created there. Roots are marked before an identity exists, so no first start cut short
      * leaves a formed or promised one beside unmarked roots. */
-    {
-        char mdraft[EFS_MAX_PATH + 16];
-        snprintf(mdraft, sizeof(mdraft), "%s/mdraft",
-                 server.meta_storage[0] ? server.meta_storage : server.storage_path);
+    if (!metadata_only) {
         int was = member_store_recorded_state(mdraft);
         if ((was == (int)EFS_MEMBER_FORMED || was == (int)EFS_MEMBER_PROMISED) &&
             server_storage_roots_unmarked(&server)) {
@@ -1672,37 +1730,6 @@ int main(int argc, char **argv)
         }
     }
 
-    for (uint32_t pi = 0; pi < server.storage_path_count; pi++) {
-        if (mkdir_p(server.storage_paths[pi]) != 0 && errno != EEXIST) {
-            /* sync: startup, before the reporter exists */
-            fprintf(stderr, "mkdir storage %s: %s\n", server.storage_paths[pi],
-                    strerror(errno));
-            return 1;
-        }
-        char subdir[8192];
-        snprintf(subdir, sizeof(subdir), "%s/data", server.storage_paths[pi]);
-        mkdir_p(subdir);
-        /* D42: fragments are O_DIRECT only. Refuse a root whose filesystem
-         * cannot do it; never fall back to buffered I/O. */
-        char why[EFS_MAX_PATH + 160];
-        if (server_storage_direct_io_check(subdir, why, sizeof(why)) != EFS_OK) {
-            /* sync: startup, before the reporter exists */
-            fprintf(stderr, "storage root %s refused: fragment I/O requires O_DIRECT (%s)\n",
-                    server.storage_paths[pi], why);
-            return 1;
-        }
-        snprintf(subdir, sizeof(subdir), "%s/meta", server.storage_paths[pi]);
-        mkdir_p(subdir);
-        snprintf(subdir, sizeof(subdir), "%s/log", server.storage_paths[pi]);
-        mkdir_p(subdir);
-    }
-    {
-        /* A previous incarnation's exit record must not describe this one. */
-        char exit_record[8192];
-        snprintf(exit_record, sizeof(exit_record), "%s/" EFS_SHUTDOWN_EXIT_RECORD,
-                 server.storage_path);
-        (void)unlink(exit_record);
-    }
     /* Install both dispositions before changing any PUT durability
      * records, and keep them through join and the serving transition. */
     struct sigaction stop_action = { .sa_handler = sigint_handler };
@@ -1714,34 +1741,65 @@ int main(int argc, char **argv)
     }
     if (__atomic_load_n(&g_stop_signal_ms, __ATOMIC_ACQUIRE))
         return 1;
-    if (server_storage_roots_init(&server) != EFS_OK) return 1;
-    if (server_put_sync_init(&server) != EFS_OK) return 1;
-    if (atexit(server_put_sync_abandon)) {
-        fprintf(stderr, "cannot register pre-serving PUT sync cleanup\n");
-        return 1;
-    }
-    if (__atomic_load_n(&g_stop_signal_ms, __ATOMIC_ACQUIRE))
-        return 1;
-    if (server.meta_storage[0] &&
-        mkdir_p(server.meta_storage) != 0 && errno != EEXIST) {
-        /* sync: startup, before the reporter exists */
-        fprintf(stderr, "mkdir meta-storage %s: %s\n", server.meta_storage,
-                strerror(errno));
+    if (efs_metrics_start()) {
+        fprintf(stderr, "metrics: invalid mode or unavailable new snapshot path\n");
         return 1;
     }
 
-    {
-        /* Roots carrying these retired markers may hold a target write in
-         * flight that this build cannot finish or collect: refuse them. */
-        const char *markers[]={"repair-active","repair-store","repair-job"};
-        for(unsigned i=0;i<sizeof(markers)/sizeof(markers[0]);i++) {
-            char marker_path[EFS_MAX_PATH+80];struct stat marker_stat;
-            int nn=snprintf(marker_path,sizeof(marker_path),"%s/meta/%s",server.storage_paths[0],markers[i]);
-            if(nn<0 || (size_t)nn>=sizeof(marker_path))return 1;
-            if(!lstat(marker_path,&marker_stat) || errno!=ENOENT) {
+    if (!metadata_only) {
+        /* A retry already owns a JOINING identity. Persist the full mode
+         * before making full-only files, so a crash cannot strand those
+         * files beside a metadata-only identity. Fresh joins still wait
+         * for storage initialization before creating an identity. */
+        if (mode_change && member_store_finish_mode_change(&server.mstore, mode, err, sizeof(err)) != EFS_OK) {
+            fprintf(stderr, "member store refused: %s\n", err);
+            return 1;
+        }
+        for (uint32_t pi = 0; pi < server.storage_path_count; pi++) {
+            if (mkdir_p(server.storage_paths[pi]) != 0 && errno != EEXIST) {
                 /* sync: startup, before the reporter exists */
-                fprintf(stderr,"storage: %s holds unsupported state %s; refusing\n",
-                        server.storage_paths[0],markers[i]);return 1;
+                fprintf(stderr, "mkdir storage %s: %s\n", server.storage_paths[pi],
+                        strerror(errno));
+                return 1;
+            }
+            char subdir[8192];
+            snprintf(subdir, sizeof(subdir), "%s/data", server.storage_paths[pi]);
+            mkdir_p(subdir);
+            /* D42: fragments are O_DIRECT only. Refuse a root whose filesystem
+             * cannot do it; never fall back to buffered I/O. */
+            char why[EFS_MAX_PATH + 160];
+            if (server_storage_direct_io_check(subdir, why, sizeof(why)) != EFS_OK) {
+                /* sync: startup, before the reporter exists */
+                fprintf(stderr, "storage root %s refused: fragment I/O requires O_DIRECT (%s)\n",
+                        server.storage_paths[pi], why);
+                return 1;
+            }
+            snprintf(subdir, sizeof(subdir), "%s/meta", server.storage_paths[pi]);
+            mkdir_p(subdir);
+            snprintf(subdir, sizeof(subdir), "%s/log", server.storage_paths[pi]);
+            mkdir_p(subdir);
+        }
+        if (server_storage_roots_init(&server) != EFS_OK) return 1;
+        if (server_put_sync_init(&server) != EFS_OK) return 1;
+        if (atexit(server_put_sync_abandon)) {
+            fprintf(stderr, "cannot register pre-serving PUT sync cleanup\n");
+            return 1;
+        }
+        if (__atomic_load_n(&g_stop_signal_ms, __ATOMIC_ACQUIRE))
+            return 1;
+        {
+            /* Roots carrying these retired markers may hold a target write in
+             * flight that this build cannot finish or collect: refuse them. */
+            const char *markers[]={"repair-active","repair-store","repair-job"};
+            for(unsigned i=0;i<sizeof(markers)/sizeof(markers[0]);i++) {
+                char marker_path[EFS_MAX_PATH+80];struct stat marker_stat;
+                int nn=snprintf(marker_path,sizeof(marker_path),"%s/meta/%s",server.storage_paths[0],markers[i]);
+                if(nn<0 || (size_t)nn>=sizeof(marker_path))return 1;
+                if(!lstat(marker_path,&marker_stat) || errno!=ENOENT) {
+                    /* sync: startup, before the reporter exists */
+                    fprintf(stderr,"storage: %s holds unsupported state %s; refusing\n",
+                            server.storage_paths[0],markers[i]);return 1;
+                }
             }
         }
     }
@@ -1751,30 +1809,27 @@ int main(int argc, char **argv)
      * anything is served. A refusal leaves the store as it was. K33: a
      * fresh store started with --join becomes a joining store (no node id);
      * a seed is made by --init-cluster above. */
-    {
-        char mdraft[EFS_MAX_PATH + 16], err[1024];
-        const char *meta_root = server.meta_storage[0] ? server.meta_storage : server.storage_path;
-        snprintf(mdraft, sizeof(mdraft), "%s/mdraft", meta_root);
+    /* a --meta-storage root that is not there yet, or a metadata-only member's */
+    if (mkdir_p(meta_root) != 0 && errno != EEXIST) {
+        /* sync: startup, before the reporter exists */
+        fprintf(stderr, "mkdir meta-storage %s: %s\n", meta_root, strerror(errno));
+        return 1;
+    }
 #if EFS_FAULTS
-        member_store_fault_exit = server_test_member_exit;
+    member_store_fault_exit = server_test_member_exit;
 #endif
-        if (member_store_open(&server.mstore, mdraft, 0, server.addr, server.port, err,
-                              sizeof(err)) != EFS_OK) {
-            /* sync: startup, before the reporter exists */
-            fprintf(stderr, "member store refused: %s\n", err);
-            return 1;
-        }
-        struct timespec ts;
-        clock_gettime(CLOCK_REALTIME, &ts);
-        uint64_t fresh = ((uint64_t)getpid() << 32) ^ ((uint64_t)ts.tv_sec << 16) ^
-                         (uint64_t)ts.tv_nsec;
-        if (member_store_boot(&server.mstore, fresh, &server.incarnation, err,
-                              sizeof(err)) != EFS_OK) {
-            /* sync: startup, before the reporter exists */
-            fprintf(stderr, "member store refused: %s\n", err);
-            member_store_close(&server.mstore);
-            return 1;
-        }
+    int open_rc = EFS_OK;
+    if (!mode_change)
+        open_rc = member_store_open_mode(&server.mstore, mdraft, mode, 0, 0, server.addr, server.port, err, sizeof(err));
+    else if (metadata_only)
+        open_rc = member_store_finish_mode_change(&server.mstore, mode, err, sizeof(err));
+    if (open_rc != EFS_OK) {
+        fprintf(stderr, "member store refused: %s\n", err);
+        return 1;
+    }
+    server.member_mode = server.mstore.mode;
+    efs_delegation_never = server.member_mode == EFS_MEMBER_MODE_METADATA;
+    {
         struct member_store *ms = &server.mstore;
         if (!join && ms->state == EFS_MEMBER_JOINING) {
             /* sync: startup, before the reporter exists */
@@ -1793,6 +1848,29 @@ int main(int argc, char **argv)
                 member_store_close(ms);
                 return 1;
             }
+        }
+        /* Validate the command and own the store before starting a new
+         * incarnation. A refused endpoint keeps the previous exit report. */
+        char exit_record[8192];
+        snprintf(exit_record, sizeof(exit_record), "%s/" EFS_SHUTDOWN_EXIT_RECORD,
+                 metadata_only ? mdraft : server.storage_path);
+        if (unlink(exit_record) && errno != ENOENT) {
+            fprintf(stderr, "member store refused: cannot clear %s: %s\n", exit_record, strerror(errno));
+            member_store_close(ms);
+            return 1;
+        }
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        uint64_t fresh = ((uint64_t)getpid() << 32) ^ ((uint64_t)ts.tv_sec << 16) ^
+                         (uint64_t)ts.tv_nsec;
+        if (member_store_boot(&server.mstore, fresh, &server.incarnation, err,
+                              sizeof(err)) != EFS_OK) {
+            /* sync: startup, before the reporter exists */
+            fprintf(stderr, "member store refused: %s\n", err);
+            member_store_close(&server.mstore);
+            return 1;
+        }
+        if (ms->state != EFS_MEMBER_JOINING) {
             server.id = ms->member_id;
             snprintf(server.addr, sizeof(server.addr), "%s", ms->addr);
             server.port = ms->port;
@@ -1847,101 +1925,103 @@ int main(int argc, char **argv)
     /* Refresh this process's row by id — never smash nodes[0], which may be a peer
      * after load (that bug duplicated one id and dropped another). */
     server_sync_local_membership(&server);
-    /* Fail closed before exposing an endpoint. Existing fragment usage is
-     * inventoried once per root for both the local counter and safe quota.
-     * usage.bin is advisory, so neither result may skip the full inventory. */
-    struct timespec inventory_start, inventory_end;
-    clock_gettime(CLOCK_MONOTONIC, &inventory_start);
-    uint64_t root_usage[EFS_MAX_STORAGE_PATHS], safe_quota;
-    if (server_compute_roots_usage(&server, root_usage) != EFS_OK) {
-        /* sync: startup, before the reporter exists */
-        fprintf(stderr, "%s\n", server_stop_requested() ? "startup cancelled before serving" :
-                "Storage quota: cannot inventory storage roots; refusing startup");
-        return 1;
-    }
-    uint64_t local_usage = 0;
-    for (uint32_t i = 0; i < server.storage_path_count; i++) {
-        if (root_usage[i] >= UINT64_MAX - local_usage) {
+    if (!metadata_only) {
+        /* Fail closed before exposing an endpoint. Existing fragment usage is
+         * inventoried once per root for both the local counter and safe quota.
+         * usage.bin is advisory, so neither result may skip the full inventory. */
+        struct timespec inventory_start, inventory_end;
+        clock_gettime(CLOCK_MONOTONIC, &inventory_start);
+        uint64_t root_usage[EFS_MAX_STORAGE_PATHS], safe_quota;
+        if (server_compute_roots_usage(&server, root_usage) != EFS_OK) {
             /* sync: startup, before the reporter exists */
-            fprintf(stderr, "Storage quota: inventory overflow; refusing startup\n");
+            fprintf(stderr, "%s\n", server_stop_requested() ? "startup cancelled before serving" :
+                    "Storage quota: cannot inventory storage roots; refusing startup");
             return 1;
         }
-        local_usage += root_usage[i];
-    }
-    clock_gettime(CLOCK_MONOTONIC, &inventory_end);
-    int64_t inventory_ms = (int64_t)(inventory_end.tv_sec - inventory_start.tv_sec) * 1000 +
-                           (inventory_end.tv_nsec - inventory_start.tv_nsec) / 1000000;
-    /* sync: startup, before the reporter exists */
-    fprintf(stderr, "storage-inventory: roots=%u used=%llu elapsed_ms=%lld\n",
-            server.storage_path_count, (unsigned long long)local_usage,
-            (long long)inventory_ms);
-    if (__atomic_load_n(&g_stop_signal_ms, __ATOMIC_ACQUIRE)) {
-        fprintf(stderr, "startup cancelled before serving\n");
-        return 1;
-    }
-    struct efs_storage_fs_budget fs_budget[EFS_MAX_STORAGE_PATHS];
-    uint32_t fs_budgets = 0;
-    if (efs_storage_safe_quota_detail(server.storage_paths, root_usage,
-                                      server.storage_path_count, &safe_quota,
-                                      fs_budget, &fs_budgets)) {
+        uint64_t local_usage = 0;
+        for (uint32_t i = 0; i < server.storage_path_count; i++) {
+            if (root_usage[i] >= UINT64_MAX - local_usage) {
+                /* sync: startup, before the reporter exists */
+                fprintf(stderr, "Storage quota: inventory overflow; refusing startup\n");
+                return 1;
+            }
+            local_usage += root_usage[i];
+        }
+        clock_gettime(CLOCK_MONOTONIC, &inventory_end);
+        int64_t inventory_ms = (int64_t)(inventory_end.tv_sec - inventory_start.tv_sec) * 1000 +
+                               (inventory_end.tv_nsec - inventory_start.tv_nsec) / 1000000;
         /* sync: startup, before the reporter exists */
-        fprintf(stderr, "Storage quota: cannot establish safe headroom; refusing startup\n");
-        return 1;
-    }
-    /* The exact inputs of the estimate, one line per backing filesystem:
-     * the automatic quota is a function of this sample, not of the free
-     * space a later observer sees. */
-    for (uint32_t i = 0; i < fs_budgets; i++)
+        fprintf(stderr, "storage-inventory: roots=%u used=%llu elapsed_ms=%lld\n",
+                server.storage_path_count, (unsigned long long)local_usage,
+                (long long)inventory_ms);
+        if (__atomic_load_n(&g_stop_signal_ms, __ATOMIC_ACQUIRE)) {
+            fprintf(stderr, "startup cancelled before serving\n");
+            return 1;
+        }
+        struct efs_storage_fs_budget fs_budget[EFS_MAX_STORAGE_PATHS];
+        uint32_t fs_budgets = 0;
+        if (efs_storage_safe_quota_detail(server.storage_paths, root_usage,
+                                          server.storage_path_count, &safe_quota,
+                                          fs_budget, &fs_budgets)) {
+            /* sync: startup, before the reporter exists */
+            fprintf(stderr, "Storage quota: cannot establish safe headroom; refusing startup\n");
+            return 1;
+        }
+        /* The exact inputs of the estimate, one line per backing filesystem:
+         * the automatic quota is a function of this sample, not of the free
+         * space a later observer sees. */
+        for (uint32_t i = 0; i < fs_budgets; i++)
+            /* sync: startup, before the reporter exists */
+            fprintf(stderr, "storage-budget: fs=%u total=%llu available=%llu used=%llu budget=%llu\n",
+                    i, (unsigned long long)fs_budget[i].total,
+                    (unsigned long long)fs_budget[i].available,
+                    (unsigned long long)fs_budget[i].used,
+                    (unsigned long long)fs_budget[i].budget);
+        const double gib = (double)(UINT64_C(1) << 30);
+        const double tib = (double)(UINT64_C(1) << 40);
+        const char *maximum_unit = safe_quota >= (UINT64_C(1) << 40) ? "TiB" : "GiB";
+        double maximum_scale = safe_quota >= (UINT64_C(1) << 40) ? tib : gib;
+        const char *quota_unit = server.quota >= (UINT64_C(1) << 40) ? "TiB" : "GiB";
+        double quota_scale = server.quota >= (UINT64_C(1) << 40) ? tib : gib;
+        if (server.quota > safe_quota) {
+            /* sync: startup, before the reporter exists */
+            fprintf(stderr, "Storage quota %.2f %s exceeds safe maximum %.2f %s; refusing startup\n",
+                    (double)server.quota / quota_scale, quota_unit,
+                    (double)safe_quota / maximum_scale, maximum_unit);
+            return 1;
+        }
+        int automatic_quota = server.quota == 0;
+        if (automatic_quota) {
+            server.quota = safe_quota;
+            quota_unit = maximum_unit;
+            quota_scale = maximum_scale;
+        }
+        pthread_mutex_lock(&server.lock);
+        struct efs_node *local = server_local_node(&server);
+        if (!local) {
+            pthread_mutex_unlock(&server.lock);
+            /* sync: startup, before the reporter exists */
+            fprintf(stderr, "Storage quota: local member unavailable; refusing startup\n");
+            return 1;
+        }
+        local->used = local_usage;
+        pthread_mutex_unlock(&server.lock);
+        server_sync_local_membership(&server);
+        server_usage_save(&server);
         /* sync: startup, before the reporter exists */
-        fprintf(stderr, "storage-budget: fs=%u total=%llu available=%llu used=%llu budget=%llu\n",
-                i, (unsigned long long)fs_budget[i].total,
-                (unsigned long long)fs_budget[i].available,
-                (unsigned long long)fs_budget[i].used,
-                (unsigned long long)fs_budget[i].budget);
-    const double gib = (double)(UINT64_C(1) << 30);
-    const double tib = (double)(UINT64_C(1) << 40);
-    const char *maximum_unit = safe_quota >= (UINT64_C(1) << 40) ? "TiB" : "GiB";
-    double maximum_scale = safe_quota >= (UINT64_C(1) << 40) ? tib : gib;
-    const char *quota_unit = server.quota >= (UINT64_C(1) << 40) ? "TiB" : "GiB";
-    double quota_scale = server.quota >= (UINT64_C(1) << 40) ? tib : gib;
-    if (server.quota > safe_quota) {
-        /* sync: startup, before the reporter exists */
-        fprintf(stderr, "Storage quota %.2f %s exceeds safe maximum %.2f %s; refusing startup\n",
+        fprintf(stderr, "Storage quota: %s %.2f %s (safe maximum %.2f %s; reserve 20%%, minimum 1 GiB per filesystem)\n",
+                automatic_quota ? "automatic" : "explicit",
                 (double)server.quota / quota_scale, quota_unit,
                 (double)safe_quota / maximum_scale, maximum_unit);
-        return 1;
-    }
-    int automatic_quota = server.quota == 0;
-    if (automatic_quota) {
-        server.quota = safe_quota;
-        quota_unit = maximum_unit;
-        quota_scale = maximum_scale;
-    }
-    pthread_mutex_lock(&server.lock);
-    struct efs_node *local = server_local_node(&server);
-    if (!local) {
-        pthread_mutex_unlock(&server.lock);
-        /* sync: startup, before the reporter exists */
-        fprintf(stderr, "Storage quota: local member unavailable; refusing startup\n");
-        return 1;
-    }
-    local->used = local_usage;
-    pthread_mutex_unlock(&server.lock);
-    server_sync_local_membership(&server);
-    server_usage_save(&server);
-    /* sync: startup, before the reporter exists */
-    fprintf(stderr, "Storage quota: %s %.2f %s (safe maximum %.2f %s; reserve 20%%, minimum 1 GiB per filesystem)\n",
-            automatic_quota ? "automatic" : "explicit",
-            (double)server.quota / quota_scale, quota_unit,
-            (double)safe_quota / maximum_scale, maximum_unit);
 
-    /* W124: the reclaim journal is verified and replayed (fences installed,
-     * pending bytes credited against the fresh inventory) before any fragment
-     * write can arrive. A damaged journal fails closed, not startup. */
-    if (server_reclaim_init(&server) != EFS_OK) {
-        /* sync: startup, before the reporter exists */
-        fprintf(stderr, "reclaim: cannot initialize reclaim journal; refusing startup\n");
-        return 1;
+        /* W124: the reclaim journal is verified and replayed (fences installed,
+         * pending bytes credited against the fresh inventory) before any fragment
+         * write can arrive. A damaged journal fails closed, not startup. */
+        if (server_reclaim_init(&server) != EFS_OK) {
+            /* sync: startup, before the reporter exists */
+            fprintf(stderr, "reclaim: cannot initialize reclaim journal; refusing startup\n");
+            return 1;
+        }
     }
 
     /* Start listening first. If the configured address/port cannot be bound,
@@ -2025,8 +2105,8 @@ int main(int argc, char **argv)
     }
     /* Past this point use the serving shutdown path. A concurrent stop
      * leaves running false and cannot enter the accept loop. */
-    server_put_sync_serving();
-    if (server_writer_pool_start(&server) != 0) {
+    if (!metadata_only) server_put_sync_serving();
+    if (!metadata_only && server_writer_pool_start(&server) != 0) {
         /* sync: startup, before the reporter exists */
         fprintf(stderr, "Failed to start writer pool (%d threads, %u paths)\n",
                 server.nwriters, server.storage_path_count);
@@ -2037,10 +2117,10 @@ int main(int argc, char **argv)
         /* sync: startup, before the reporter exists */
         fprintf(stderr, "raft-host: start failed\n");
         server_stop_heartbeat(&server);
-        server_writer_pool_stop(&server);
+        if (!metadata_only) server_writer_pool_stop(&server);
         return 1;
     }
-    if (server_packer_start(&server) != 0) {
+    if (!metadata_only && server_packer_start(&server) != 0) {
         /* sync: startup, before the reporter exists */
         fprintf(stderr, "packer: start failed\n");
         server_stop_heartbeat(&server);
@@ -2051,7 +2131,7 @@ int main(int argc, char **argv)
     /* K36: after an unclean stop the roots stay fenced until verified
      * recovery proves the store; it needs the metadata groups, so it starts
      * once they run and serves in the background. */
-    if (server_recovery_start(&server) != EFS_OK)
+    if (!metadata_only && server_recovery_start(&server) != EFS_OK)
         /* sync: startup, before the reporter exists */
         fprintf(stderr, "recovery: cannot start; the store stays fenced\n");
     /* The rejoin thread owns shared state until bounded shutdown joins it:
@@ -2066,7 +2146,12 @@ int main(int argc, char **argv)
             efs_telemetry_log(0, "discovery: answering on UDP port %u\n", server.discovery_port);
     }
 
-    {
+    if (metadata_only) {
+        char ver[256];
+        printf("%s, build=%s: node %u listening on %s:%u, metadata-only control=%s\n",
+               efs_version_string("efsd", ver, sizeof(ver)), EFS_BUILD_ID,
+               server.id, server.addr, server.port, server.meta_storage);
+    } else {
         const char *stripe = (server.storage_path_count > 1) ? "leastq" : "none";
         char storage_disp[EFS_MAX_PATH];
         uint64_t used_disp = 0;

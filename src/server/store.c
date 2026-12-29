@@ -3767,7 +3767,10 @@ int server_write_fragment_with_sum_sync(struct efsd_server *s, struct efs_export
 static void nodes_path_at(struct efsd_server *s, uint32_t root_idx,
                           char *path, size_t path_len)
 {
-    snprintf(path, path_len, "%s/meta/cluster_nodes.bin", s->storage_paths[root_idx]);
+    if (s->member_mode == EFS_MEMBER_MODE_METADATA)
+        snprintf(path, path_len, "%s/mdraft/cluster_nodes.bin", s->meta_storage);
+    else
+        snprintf(path, path_len, "%s/meta/cluster_nodes.bin", s->storage_paths[root_idx]);
 }
 #endif
 
@@ -3895,8 +3898,8 @@ void server_load_nodes(struct efsd_server *s)
     server_heartbeat_apply_locked(s);
     pthread_mutex_unlock(&s->lock);
 
-    printf("Loaded %u persisted cluster node(s) from %s/meta/cluster_nodes.bin\n",
-           unique_count, s->storage_path);
+    printf("Loaded %u persisted cluster node(s) from %s\n",
+           unique_count, path);
     for (uint32_t i = 0; i < unique_count; i++) {
         printf("  persisted node %u: %s:%u\n",
                unique[i].id, unique[i].addr, unique[i].port);

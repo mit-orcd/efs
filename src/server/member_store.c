@@ -400,9 +400,14 @@ static int identity_judge(struct member_store *ms, const char *dir, uint32_t mod
      * cluster's own check at HELLO stays the authority. */
     if (rc == EFS_OK && ms->mode != mode && !(may_change && ms->state == EFS_MEMBER_JOINING)) {
         /* The path is last, so a long one cuts nothing off. */
-        ms_err(err, errlen, "member mode mismatch: this store is %s and this start asks for %s. "
-               "Start the member in its recorded mode (store %s)",
-               member_mode_name(ms->mode), member_mode_name(mode), dir);
+        if (ms->state == EFS_MEMBER_JOINING)
+            ms_err(err, errlen, "member mode mismatch: this store was prepared as %s and this start asks for %s. It "
+                   "holds no membership record: start it with --join to change the mode (store %s)",
+                   member_mode_name(ms->mode), member_mode_name(mode), dir);
+        else
+            ms_err(err, errlen, "member mode mismatch: this member is %s and this start asks for %s. Start it with "
+                   "the mode it has, %s (store %s)", member_mode_name(ms->mode), member_mode_name(mode),
+                   ms->mode == EFS_MEMBER_MODE_METADATA ? "with --metadata-only" : "without --metadata-only", dir);
         rc = EFS_ERR_UNSUPPORTED;
     }
     return rc;
@@ -441,6 +446,42 @@ int member_store_identity_check(const char *dir, uint32_t mode, int joining, int
     return rc;
 }
 
+static int lock_store(struct member_store *ms, const char *dir, int create, char *err, size_t errlen)
+{
+    char p[4200];
+    if (!dir || strlen(dir) >= sizeof(ms->dir) - 32) {
+        ms_err(err, errlen, "store path too long");
+        return EFS_ERR_INVAL;
+    }
+    snprintf(ms->dir, sizeof(ms->dir), "%s", dir);
+    if (create && mkdir(dir, 0755) != 0 && errno != EEXIST) {
+        ms_err(err, errlen, "mkdir %s: %s", dir, strerror(errno));
+        return EFS_ERR_IO;
+    }
+    struct stat st;
+    if (lstat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) {
+        ms_err(err, errlen, "store %s: invalid mode or control directory", dir);
+        return EFS_ERR_INVAL;
+    }
+    snprintf(p, sizeof(p), "%s/owner.lock", dir);
+    ms->lockfd = open(p, O_RDWR | (create ? O_CREAT : 0) | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (ms->lockfd < 0) {
+        ms_err(err, errlen, "%s: %s", p, strerror(errno));
+        return EFS_ERR_IO;
+    }
+    if (flock(ms->lockfd, LOCK_EX | LOCK_NB) != 0) {
+        int e = errno;
+        member_store_close(ms);
+        if (e == EWOULDBLOCK) {
+            ms_err(err, errlen, "store %s is owned by another running process", dir);
+            return EFS_ERR_BUSY;
+        }
+        ms_err(err, errlen, "lock %s: %s", p, strerror(e));
+        return EFS_ERR_IO;
+    }
+    return EFS_OK;
+}
+
 int member_store_open_mode(struct member_store *ms, const char *dir, uint32_t mode,
                            int seed, int retry_join, const char *addr, uint16_t port,
                            char *err, size_t errlen)
@@ -456,36 +497,9 @@ int member_store_open_mode(struct member_store *ms, const char *dir, uint32_t mo
         ms_err(err, errlen, "invalid member mode or conflicting join and seed request");
         return EFS_ERR_INVAL;
     }
-    if (!dir || strlen(dir) >= sizeof(ms->dir) - 32) {
-        ms_err(err, errlen, "store path too long");
-        return EFS_ERR_INVAL;
-    }
-    snprintf(ms->dir, sizeof(ms->dir), "%s", dir);
-    if (mkdir(dir, 0755) != 0 && errno != EEXIST) {
-        ms_err(err, errlen, "mkdir %s: %s", dir, strerror(errno));
-        return EFS_ERR_IO;
-    }
-    struct stat st;
-    if (lstat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) {
-        ms_err(err, errlen, "store %s: invalid mode or control directory", dir);
-        return EFS_ERR_INVAL;
-    }
-    snprintf(p, sizeof(p), "%s/owner.lock", dir);
-    ms->lockfd = open(p, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (ms->lockfd < 0) {
-        ms_err(err, errlen, "%s: %s", p, strerror(errno));
-        return EFS_ERR_IO;
-    }
-    if (flock(ms->lockfd, LOCK_EX | LOCK_NB) != 0) {
-        int e = errno;
-        member_store_close(ms);
-        if (e == EWOULDBLOCK) {
-            ms_err(err, errlen, "store %s is owned by another running process", dir);
-            return EFS_ERR_BUSY;
-        }
-        ms_err(err, errlen, "lock %s: %s", p, strerror(e));
-        return EFS_ERR_IO;
-    }
+    rc = lock_store(ms, dir, 1, err, errlen);
+    if (rc != EFS_OK)
+        return rc;
     /* Which stores start, which are refused (K33; identity.bin absent):
      *   nothing          initialize (below).
      *   boot.bin at 0    initialization was interrupted between boot.bin
@@ -569,6 +583,234 @@ int member_store_open_mode(struct member_store *ms, const char *dir, uint32_t mo
     else
         efs_declare_member(ms->cluster);
     return rc;
+}
+
+/* 1 empty, 0 not (`first`: one entry's name), -1 unreadable. */
+static int dir_empty(int rootfd, const char *name, char *first, size_t firstlen)
+{
+    int fd = openat(rootfd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    DIR *d = fd < 0 ? NULL : fdopendir(fd);
+    if (!d) {
+        if (fd >= 0)
+            close(fd);
+        return -1;
+    }
+    struct dirent *e;
+    int empty = 1;
+    errno = 0;
+    while (empty == 1 && (e = readdir(d)) != NULL) {
+        empty = !strcmp(e->d_name, ".") || !strcmp(e->d_name, "..");
+        if (!empty)
+            snprintf(first, firstlen, "%s", e->d_name);
+    }
+    if (empty == 1 && errno)
+        empty = -1;
+    closedir(d);
+    return empty;
+}
+
+/* Refuse corrupt, foreign or multi-root records. These are the single-root
+ * layouts from storage_roots.c (format 1) and store.c (EFSDUR03). */
+static int single_root_record(int rootfd, const char *name, int marker)
+{
+    uint8_t b[201], hash[32];
+    int fd = openat(rootfd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0)
+        return 0;
+    ssize_t got = read(fd, b, sizeof(b));
+    close(fd);
+    if (!marker)
+        return got == 200 && !memcmp(b, "EFSDUR03", 8) && get64(b + 48) == 1 && !get64(b + 184) &&
+               get64(b + 192) == efs_crc32(b, 192);
+    if (got != 128 || memcmp(b, "EFSENG01", 8) || b[8] != 1 || memcmp(b + 16, b + 32, 16) ||
+        efs_load_be32(b + 48) != 0 || efs_load_be32(b + 52) != 1)
+        return 0;
+    efs_hash(b, 96, hash);
+    return !memcmp(b + 96, hash, sizeof(hash));
+}
+
+/* Validate the entire full root before removing any of its known remnants.
+ * Never recurse. Report partial progress if a filesystem operation fails. */
+static int clear_joining_root(const char *root, char *removed, size_t removedlen, char *err, size_t errlen)
+{
+    enum { ROOT_MARKER = 4, ROOT_LOCK };
+    static const struct { const char *name; int dir; } left[] = {
+        { "data", 1 }, { "log", 1 }, { "meta", 1 }, { ".efs-durable-epoch", 0 },
+        [ROOT_MARKER] = { ".efs-engine", 0 }, [ROOT_LOCK] = { ".efs-engine-lock", 0 }
+    };
+    struct stat seen[sizeof(left) / sizeof(left[0])] = {0};
+    int rc = EFS_OK, rootfd = -1, lockfd = -1;
+    DIR *entries = NULL;
+    rootfd = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (rootfd < 0) {
+        ms_err(err, errlen, "storage %s: %s", root, strerror(errno));
+        rc = EFS_ERR_IO;
+        goto out;
+    }
+    /* A full start takes the root lock before it opens the identity. Do not
+     * clear the root from under it, even while we hold owner.lock. */
+    lockfd = openat(rootfd, ".efs-engine-lock", O_RDWR | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    if ((lockfd < 0 && errno != ENOENT) || (lockfd >= 0 && flock(lockfd, LOCK_EX | LOCK_NB) != 0)) {
+        ms_err(err, errlen, "storage %s: cannot lock the full root: %s", root, strerror(errno));
+        rc = EFS_ERR_BUSY;
+        goto out;
+    }
+    int scan = dup(rootfd);
+    entries = scan < 0 ? NULL : fdopendir(scan);
+    if (!entries) {
+        ms_err(err, errlen, "storage %s: %s", root, strerror(errno));
+        if (scan >= 0)
+            close(scan);
+        rc = EFS_ERR_IO;
+        goto out;
+    }
+    struct dirent *e;
+    errno = 0;
+    while (rc == EFS_OK && (e = readdir(entries)) != NULL) {
+        const char *n = e->d_name;
+        if (!strcmp(n, ".") || !strcmp(n, "..") || !strcmp(n, "mdraft"))
+            continue;
+        struct stat st;
+        char inside[256] = "";
+        int ok = 0;
+        for (size_t i = 0; i < sizeof(left) / sizeof(left[0]); i++) {
+            if (strcmp(n, left[i].name) || fstatat(rootfd, n, &st, AT_SYMLINK_NOFOLLOW) != 0)
+                continue;
+            ok = left[i].dir ? S_ISDIR(st.st_mode) && dir_empty(rootfd, n, inside, sizeof(inside)) == 1
+                             : S_ISREG(st.st_mode) && st.st_nlink == 1;
+            if (ok)
+                seen[i] = st;
+        }
+        if (ok && !strcmp(n, ".efs-engine-lock")) {
+            struct stat locked;
+            ok = st.st_size == 0 && lockfd >= 0 && fstat(lockfd, &locked) == 0 &&
+                 locked.st_dev == st.st_dev && locked.st_ino == st.st_ino;
+        }
+        if (ok && !strcmp(n, ".efs-durable-epoch"))
+            ok = single_root_record(rootfd, n, 0);
+        if (ok && !strcmp(n, ".efs-engine") && !single_root_record(rootfd, n, 1)) {
+            ms_err(err, errlen, "storage %s/%s: not the marker of a single storage root; nothing was removed", root, n);
+            rc = EFS_ERR_UNSUPPORTED;
+        } else if (!ok && !strncmp(n, ".efs-engine.tmp.", 16)) {
+            ms_err(err, errlen, "storage %s/%s is a leftover of an interrupted start; it is safe to remove by hand "
+                   "while this store has not joined, then retry; nothing was removed", root, n);
+            rc = EFS_ERR_UNSUPPORTED;
+        } else if (!ok && !strcmp(n, "data") && !strncmp(inside, ".efs-direct-io-probe.", 21)) {
+            /* A full start removes it only while the root has no marker yet. */
+            ms_err(err, errlen, "storage %s/data/%s is a leftover of an interrupted start: start once as a full member "
+                   "and stop it, then retry; if it is still there it is safe to remove by hand; nothing was removed",
+                   root, inside);
+            rc = EFS_ERR_UNSUPPORTED;
+        } else if (!ok) {
+            ms_err(err, errlen, "storage %s/%s is not something a full start that never joined leaves; nothing was "
+                   "removed", root, n);
+            rc = EFS_ERR_UNSUPPORTED;
+        }
+        errno = 0;
+    }
+    if (rc == EFS_OK && errno) {
+        ms_err(err, errlen, "storage %s: %s", root, strerror(errno));
+        rc = EFS_ERR_IO;
+    }
+    /* Remove the proof of a single root last, while holding its lock.
+     * A retry may see just the lock, or nothing but mdraft. Never infer
+     * a single root from the absence of the marker. */
+    for (size_t i = 0; rc == EFS_OK && i < ROOT_LOCK; i++) {
+        if (!seen[i].st_mode)
+            continue;
+        if (!seen[ROOT_MARKER].st_mode || !seen[ROOT_LOCK].st_mode) {
+            const char *missing = left[seen[ROOT_MARKER].st_mode ? ROOT_LOCK : ROOT_MARKER].name;
+            ms_err(err, errlen, "storage %s/%s missing on the full root; nothing was removed", root, missing);
+            rc = EFS_ERR_UNSUPPORTED;
+        }
+    }
+    for (size_t i = 0; rc == EFS_OK && i < sizeof(left) / sizeof(left[0]); i++) {
+        if (!seen[i].st_mode)
+            continue;
+        struct stat st;
+        if (fstatat(rootfd, left[i].name, &st, AT_SYMLINK_NOFOLLOW) != 0 ||
+            st.st_dev != seen[i].st_dev || st.st_ino != seen[i].st_ino) {
+            ms_err(err, errlen, "storage %s/%s changed during the retry", root, left[i].name);
+            rc = EFS_ERR_IO;
+            break;
+        }
+        if (unlinkat(rootfd, left[i].name, left[i].dir ? AT_REMOVEDIR : 0) == 0) {
+            size_t at = strlen(removed);
+            snprintf(removed + at, removedlen - at, " %s%s", left[i].name, left[i].dir ? "/" : "");
+        } else {
+            ms_err(err, errlen, "storage %s/%s: %s", root, left[i].name, strerror(errno));
+            rc = EFS_ERR_IO;
+        }
+    }
+    if (rc == EFS_OK && fsync(rootfd) != 0) {
+        ms_err(err, errlen, "storage %s: %s", root, strerror(errno));
+        rc = EFS_ERR_IO;
+    }
+out:
+    if (entries)
+        closedir(entries);
+    if (lockfd >= 0)
+        close(lockfd);
+    if (rootfd >= 0)
+        close(rootfd);
+    return rc;
+}
+
+int member_store_prepare_mode_change(struct member_store *ms, const char *dir, uint32_t mode,
+                                     const char *root, char *removed, size_t removedlen,
+                                     char *err, size_t errlen)
+{
+    char p[4200];
+    uint8_t buf[EFS_IDENTITY_FILE_LEN + 1];
+    size_t got = 0;
+    uint64_t boot;
+    memset(ms, 0, sizeof(*ms));
+    ms->lockfd = -1;
+    if (!removed || !removedlen || !dir || mode > EFS_MEMBER_MODE_METADATA ||
+        (mode == EFS_MEMBER_MODE_METADATA) != (root != NULL) ||
+        (root && ((size_t)snprintf(p, sizeof(p), "%s/mdraft", root) >= sizeof(p) || strcmp(p, dir)))) {
+        ms_err(err, errlen, "invalid member mode or control root for join retry");
+        return EFS_ERR_INVAL;
+    }
+    removed[0] = '\0';
+    int rc = lock_store(ms, dir, 0, err, errlen);
+    if (rc != EFS_OK)
+        return rc;
+    snprintf(p, sizeof(p), "%s/identity.bin", dir);
+    rc = read_small(p, buf, EFS_IDENTITY_FILE_LEN, &got);
+    rc = identity_judge(ms, dir, mode, 1, rc, buf, got, err, errlen);
+    if (rc != EFS_OK)
+        goto out;
+    if (ms->state != EFS_MEMBER_JOINING || ms->mode == mode) {
+        ms_err(err, errlen, "store %s changed during the join retry", dir);
+        rc = EFS_ERR_UNSUPPORTED;
+        goto out;
+    }
+    snprintf(p, sizeof(p), "%s/boot.bin", dir);
+    if (metadata_dir_check(dir, 0) != EFS_OK ||
+        read_small(p, buf, EFS_BOOT_FILE_LEN, &got) != EFS_OK ||
+        member_store_boot_decode(buf, got, &boot) != EFS_OK) {
+        ms_err(err, errlen, "store %s: invalid control layout or boot counter", dir);
+        rc = EFS_ERR_UNSUPPORTED;
+        goto out;
+    }
+    if (root)
+        rc = clear_joining_root(root, removed, removedlen, err, errlen);
+out:
+    if (rc != EFS_OK)
+        member_store_close(ms);
+    return rc;
+}
+
+int member_store_finish_mode_change(struct member_store *ms, uint32_t mode, char *err, size_t errlen)
+{
+    if (ms->lockfd < 0 || ms->state != EFS_MEMBER_JOINING || ms->mode == mode || mode > EFS_MEMBER_MODE_METADATA) {
+        ms_err(err, errlen, "invalid mode change for a joining store");
+        return EFS_ERR_INVAL;
+    }
+    struct member_store next = *ms;
+    next.mode = mode;
+    return ms_persist(ms, &next, err, errlen);
 }
 
 int member_store_open(struct member_store *ms, const char *dir, int seed, const char *addr,

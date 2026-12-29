@@ -87,6 +87,13 @@ int member_store_identity_check(const char *dir, uint32_t mode, int joining, int
 int member_store_open_mode(struct member_store *ms, const char *dir, uint32_t mode,
                            int seed, int retry_join, const char *addr, uint16_t port,
                            char *err, size_t errlen);
+/* Explicit --join in another mode. Recheck a JOINING identity under owner.lock,
+ * then clear only a verified empty full root (root is NULL when becoming full).
+ * On success keep the lock until finish persists the new mode or close aborts. */
+int member_store_prepare_mode_change(struct member_store *ms, const char *dir, uint32_t mode,
+                                     const char *root, char *removed, size_t removedlen,
+                                     char *err, size_t errlen);
+int member_store_finish_mode_change(struct member_store *ms, uint32_t mode, char *err, size_t errlen);
 /* K494: the state the identity in dir records, -1 if there is none that reads (member_store_open judges that).
  * Reads only: nothing is created or locked. */
 int member_store_recorded_state(const char *dir);

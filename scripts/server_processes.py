@@ -98,12 +98,14 @@ def record(file,storage,kind='storage'):
 
 EXIT_RECORD='log/efsd.exit'
 OUTCOME_RC={'orderly':0,'forced':3,'barrier-failed':4,'unknown':4}
-BARRIERS=('put_sync','reclaim_journal','usage_flush')
+BARRIERS=('put_sync','reclaim_journal','usage_flush','metadata_persist')
 
 
 def exit_record_path(info):
     """The exit record of the daemon whose identity is info."""
     storage=efsd_args(info['args'])[1]
+    if storage and '--metadata-only' in info['args']:
+        storage=Path(storage)/'mdraft'   # no fragment roots: the record lies in the member store
     return Path(storage)/EXIT_RECORD if storage else None
 
 
@@ -117,14 +119,17 @@ def read_exit_record(path):
     return dict(line.split('=',1) for line in lines[1:] if '=' in line)
 
 
-def classify(pid,record):
+def classify(pid,record,*,metadata_only=False):
     """Outcome of PID's stop from its exit record: (outcome, message)."""
     if record is None or record.get('pid')!=str(pid):
         return 'unknown',(f'efsd PID {pid} stopped, outcome unknown (no exit record from this '
                           'process), stores preserved; not an orderly stop')
     barriers=', '.join(f"{name} {record.get(name,'missing')}" for name in BARRIERS)
     outcome,rc=record.get('outcome'),record.get('rc')
-    if outcome=='orderly' and rc=='0' and all(record.get(name)=='done' for name in BARRIERS):
+    # A metadata-only member answers not_applicable for the fragment barriers, never for its metadata.
+    fragment_state='not_applicable' if metadata_only else 'done'
+    if (outcome=='orderly' and rc=='0' and record.get('metadata_persist')=='done' and
+            all(record.get(name)==fragment_state for name in BARRIERS if name!='metadata_persist')):
         return 'orderly',f'efsd PID {pid} stopped, orderly (rc 0; {barriers})'
     if outcome=='forced' and rc=='3':
         return 'forced',(f"efsd PID {pid} stopped, forced, stores preserved (rc 3 after "
@@ -170,7 +175,8 @@ def retire(pid,kind,value,expected=None,timeout=60):
         os.close(fd)
     if kind=='perf':
         return None
-    outcome,message=classify(pid,read_exit_record(record) if record else None)
+    outcome,message=classify(pid,read_exit_record(record) if record else None,
+                             metadata_only='--metadata-only' in before['args'])
     print(message,flush=True)
     return outcome
 

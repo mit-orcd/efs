@@ -4,9 +4,59 @@
 #include "efs/checksum.h"
 #include "efs/byteorder.h"
 #include <assert.h>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <string.h>
 #include "test_tmpdir.h"
+
+/* Only the last two interruptions (lock alone, or mdraft alone) may be
+ * retried without a root marker. Drive the actual lock and cleanup code. */
+static void check_retry(void)
+{
+    char root[EFS_TEST_PATH], dir[EFS_TEST_PATH+32], err[512], removed[128];
+    struct member_store ms;
+    efs_test_path(root, sizeof(root), "d173-retry.XXXXXX");
+    assert(efs_test_mkdtemp(root));
+    snprintf(dir, sizeof(dir), "%s/mdraft", root);
+    assert(member_store_open(&ms, dir, 0, NULL, 0, err, sizeof(err)) == EFS_OK);
+    uint64_t token = ms.token;
+    member_store_close(&ms);
+    int fd = open(root, O_RDONLY | O_DIRECTORY);
+    assert(fd >= 0 && !mkdirat(fd, "data", 0700));
+    int lock = openat(fd, ".efs-engine-lock", O_CREAT | O_EXCL | O_RDWR, 0600);
+    assert(lock >= 0);
+    uint8_t marker[128] = "EFSENG01";
+    marker[8] = 1;
+    marker[16] = marker[32] = 1;
+    efs_store_be32(marker+52, 1);
+    efs_hash(marker, 96, marker+96);
+#define PREPARE() member_store_prepare_mode_change(&ms, dir, EFS_MEMBER_MODE_METADATA, root, \
+                                                  removed, sizeof(removed), err, sizeof(err))
+    assert(PREPARE() == EFS_ERR_UNSUPPORTED && !removed[0] && strstr(err, ".efs-engine"));
+    int file = openat(fd, ".efs-engine", O_CREAT | O_EXCL | O_WRONLY, 0600);
+    assert(file >= 0 && write(file, marker, sizeof(marker)) == sizeof(marker) && !close(file));
+    assert(!flock(lock, LOCK_EX | LOCK_NB));
+    assert(PREPARE() == EFS_ERR_BUSY && !removed[0]);
+    assert(!close(lock) && !unlinkat(fd, ".efs-engine-lock", 0));
+    assert(PREPARE() == EFS_ERR_UNSUPPORTED && !removed[0] && strstr(err, ".efs-engine-lock"));
+    assert(!faccessat(fd, "data", F_OK, 0) && !faccessat(fd, ".efs-engine", F_OK, 0));
+    lock = openat(fd, ".efs-engine-lock", O_CREAT | O_EXCL | O_RDWR, 0600);
+    assert(lock >= 0 && !close(lock));
+    assert(PREPARE() == EFS_OK && strstr(removed, "data/") && strstr(removed, ".efs-engine"));
+    member_store_close(&ms);
+    lock = openat(fd, ".efs-engine-lock", O_CREAT | O_EXCL | O_RDWR, 0600);
+    assert(lock >= 0 && !close(lock));
+    assert(PREPARE() == EFS_OK && !strcmp(removed, " .efs-engine-lock"));
+    member_store_close(&ms);
+    assert(PREPARE() == EFS_OK && !removed[0]);
+    assert(member_store_finish_mode_change(&ms, EFS_MEMBER_MODE_METADATA, err, sizeof(err)) == EFS_OK);
+    assert(ms.token == token && ms.mode == EFS_MEMBER_MODE_METADATA);
+    member_store_close(&ms);
+    assert(!close(fd));
+#undef PREPARE
+}
 
 static void check_stores(void)
 {
@@ -110,6 +160,7 @@ int main(void)
            == EFS_ERR_UNSUPPORTED);
     assert(strstr(error, "another version (16, this build reads 18)"));
     check_stores();
+    check_retry();
     puts("PASS D173 identity 18, mode, explicit retry, seed and version refusal");
     return 0;
 }
