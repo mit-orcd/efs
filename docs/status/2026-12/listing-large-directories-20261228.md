@@ -163,6 +163,28 @@ At `37cdde7e46` the tests, slicers, ASan (7 run) and TSan (6 run) entries, the f
 TCP and RDMA and both `spread` cells passed again. `test_env_inventory` passes on the Mac; on the host it is NOTRUN
 (the tree there has no `docs`).
 
+**What else waits while a listing does.** For the release notes: while a listing waits for members, `creat()` in that
+directory from the same mount waits behind it (30 s, then its own 30 s), and lookups behind that `creat()`. A listing
+waiting for its first page did the same in 1.0.1; new is only that it can now happen part way through.
+
+By source (upstream Linux 5.14; the host's kernel source was not read): `iterate_dir()` holds the directory's
+`i_rwsem` shared over the whole FUSE READDIR; `open(O_CREAT)`, `mkdir()`, `unlink()` and `rename()` take it
+exclusive; a lookup that is not cached takes it shared and so queues behind a waiting writer. The mount asks for
+`FUSE_CAP_PARALLEL_DIROPS` (`plock_init.c`), so lookups run beside a listing when no writer waits. `FOPEN_CACHE_DIR`
+is not set and would not change these locks.
+
+Measured (`listing_cells.py locked`, TCP, members 2 and 3 stopped, all calls ending `EIO`), with the same figures on
+this branch mid-listing (`7c45746dc5`) and on `156e831bb7bd` during its first page:
+
+| Started while the listing waits | listed directory | neighbouring directory |
+|---|---|---|
+| `creat()` | 59.0 s | 30.0 s |
+| `stat()` of an uncached name, after that `creat()` | 87.0 s | 58.0 s |
+| `stat()` of an uncached name, no `creat()` | 30.0 s | 30.0 s |
+
+The neighbour's `stat()` also waits behind the neighbour's own `creat()`; that is every FUSE directory with a call
+outstanding. `mkdir()`, `unlink()` and `rename()` were not measured.
+
 **Two other changes a program can see.**
 
 - `rewinddir()` on a half-read directory (by the code, not measured): the handle keeps the names it holds, so
@@ -192,6 +214,7 @@ EFS_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_2 ... --bind <the card's address>
 EFS_STORE_ROOT=... python3 scripts/evidence/k602/listing_cells.py spread --work <new dir>
 EFS_STORE_ROOT=... python3 scripts/evidence/k602/listing_cells.py outage --work <new dir> [--base]
 EFS_STORE_ROOT=... python3 scripts/evidence/k602/listing_cells.py removed --work <new dir> [--base]
+EFS_STORE_ROOT=... python3 scripts/evidence/k602/listing_cells.py locked --work <new dir> [--base]
 ```
 
 Run directories, kept: `fcstor004:/data1/01/k602-4fab` and `/data1/01/k602-6422`.
