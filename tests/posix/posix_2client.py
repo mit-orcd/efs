@@ -108,6 +108,9 @@ def _read_rc(d, side):
     return int(rd(p))
 
 
+FAILED_WRITES = []   # (path, call, errno name, bytes write() returned, bytes given), for fail_state
+
+
 def wr(path, data):
     call, done = "open", 0
     try:
@@ -121,6 +124,7 @@ def wr(path, data):
             os.close(fd)
     except OSError as e:   # which call failed and what write() had confirmed: K587's ruling reads both
         e.strerror = "%s [%s() of %s; write() had returned %d of %d]" % (e.strerror, call, path, done, len(data))
+        FAILED_WRITES.append((path, call, errno.errorcode.get(e.errno, e.errno), done, len(data)))
         raise
 
 
@@ -2243,6 +2247,12 @@ def fail_state(name, da, db):
         except OSError as e:
             print("STATE %s: listing on %s failed: %s" % (name, side, e), flush=True)
     print("STATE %s: %d names under %s" % (name, len(names), da), flush=True)
+    for path, call, code, done, size in FAILED_WRITES:   # the failing file first, by itself
+        n = os.path.basename(path)
+        print("STATE %s: FAILING %s | call %s() %s | write() had returned %d of %d | A %s | B %s"
+              % (name, n, call, code, done, size, look(os.path.join(da, n)), look(os.path.join(db, n))), flush=True)
+    if not FAILED_WRITES:
+        print("STATE %s: FAILING no write recorded: see the FAIL line" % name, flush=True)
     for n in sorted(names)[:200]:
         print("STATE %s: %s | A %s | B %s" % (name, n, look(os.path.join(da, n)), look(os.path.join(db, n))),
               flush=True)
@@ -2271,6 +2281,7 @@ def run_local(mnt_a, mnt_b, results_file, filt, keep):
                 continue
             da = testdir(mnt_a, name)
             db = testdir(mnt_b, name)
+            del FAILED_WRITES[:]
             error = directory_probe_error(db)
             if error:
                 nfail += 1
