@@ -25,7 +25,6 @@ int server_put_sync_serving(void);
 int server_put_sync_settled(void);
 void server_put_sync_stats(struct efsd_server *s, struct efs_msg_sync_stats_reply *out);
 int server_put_sync_stop(struct efsd_server *s);
-int server_rejoin_cluster(struct efsd_server *s);
 int server_storage_direct_io_check(const char *dir, char *why, size_t why_len);
 void server_usage_flush_dirty(struct efsd_server *s);
 void server_usage_save(struct efsd_server *s);
