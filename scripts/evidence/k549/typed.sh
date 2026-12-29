@@ -8,7 +8,7 @@ set -u
 [ $# -ge 6 ] || { echo "usage: typed.sh RUN TREES MOUNTHOST S1 S2 S3 [tcp]" >&2; exit 2; }
 RUN=$1 TREES=$2 M=$3; S=("$4" "$5" "$6"); TR=${7:-}
 ORCD=/Users/mike/git/efs/.claude/coord-scripts/orcd
-B='$HOME/orcd/scratch/efs/'$RUN
+B=${K549_B:-'$HOME/orcd/scratch/efs'}/$RUN   # shared by the hosts: the step files only
 STORE=/data1/05/$RUN/store          # STORAGE, on each server host
 MNT=/tmp/efs/mounts/$RUN/mnt        # the mount path
 PREP='F=$HOME/efs/libfuse/3.18.3; export LD_LIBRARY_PATH=$F/lib PATH=$F/bin:$PATH'

@@ -7,7 +7,7 @@ set -u
 SHA=$1 OLD=$2 M=$3; S=("$4" "$5" "$6")
 ORCD=/Users/mike/git/efs/.claude/coord-scripts/orcd
 RUN=k549-55d4e71a-${SHA:0:10}
-B='$HOME/orcd/scratch/efs/'$RUN          # expanded on the hosts: logs, trees, commands; no store
+B=${K549_B:-'$HOME/orcd/scratch/efs'}/$RUN   # shared, expanded on the hosts: logs, commands, maybe trees; no store
 LOCAL=/data1/05/$RUN                     # on each server host: the stores
 SLOT=/data1/05
 
@@ -18,6 +18,8 @@ wait_for() { # host, command, pattern, limit seconds
   echo "$out"; return 1; }
 
 sh1 "$M" "test ! -e $B && mkdir -p $B/agent/1 $B/agent/2 $B/agent/3 $B/c" || { echo "STOP $B exists"; exit 1; }
+NEW=$B/new OLDT=$B/old
+if [ -z "${K549_TREES:-}" ]; then
 "$ORCD" "$M" "cat > $B/build.sh" <<EOF
 set -u
 G=\$HOME/orcd/scratch/efs/efs-src.git
@@ -31,11 +33,12 @@ EOF
 sh1 "$M" "screen -dmS $RUN-build bash -c 'bash $B/build.sh > $B/build.out 2>&1'"
 wait_for "$M" "cat $B/build.out" '^built' 900 || { echo "STOP build"; exit 1; }
 sh1 "$M" "cat $B/build.out" | grep -q 'rc=[1-9]' && { echo "STOP build rc"; exit 1; }
+else NEW=$K549_TREES/new OLDT=$K549_TREES/old; fi   # built on every host by trees.sh
 
 n=0
 for h in "${S[@]}"; do
   n=$((n+1))
-  sh1 "$h" "mountpoint -q $SLOT && test -w $SLOT && mkdir $LOCAL && screen -dmS $RUN-agent bash -c 'python3 $B/new/scripts/evidence/k549/agent.py $B/agent/$n $LOCAL > $B/agent$n.out 2>&1'" \
+  sh1 "$h" "mountpoint -q $SLOT && test -w $SLOT && mkdir $LOCAL && screen -dmS $RUN-agent bash -c 'python3 $NEW/scripts/evidence/k549/agent.py $B/agent/$n $LOCAL > $B/agent$n.out 2>&1'" \
     || { echo "STOP agent on $h"; exit 1; }
 done
 
@@ -53,7 +56,7 @@ for tr in tcp rdma; do
     if [ \$tr = rdma ]; then ips=\$RDMA_IPS dev=mlx5_2; else ips=\$TCP_IPS dev=; fi
     env -u EFS_STORE_ROOT TMPDIR=\$C EFS_EVIDENCE_PORTS=\$port-\$((port+99)) EFS_TRANSPORT=\$tr \${dev:+EFS_RDMA_DEV=\$dev} \\
       K549_AGENTS=\$B/agent/1,\$B/agent/2,\$B/agent/3 K549_IPS=\$ips PYTHONUNBUFFERED=1 \\
-      timeout -s INT -k 60 1800 python3 \$B/new/scripts/evidence/k549/files.py \$B/old \$([ \$mode = clean ] && echo clean) > \$C.log 2>&1
+      timeout -s INT -k 60 1800 python3 $NEW/scripts/evidence/k549/files.py $OLDT \$([ \$mode = clean ] && echo clean) > \$C.log 2>&1
     echo \$tr-\$mode rc=\$?
     port=\$((port+100))
   done
