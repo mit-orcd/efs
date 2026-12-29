@@ -32,6 +32,7 @@ CLEAN = 'clean' in sys.argv[2:]
 BINS = {'1.0.1': (old / ('efsd' if CLEAN else 'tests/faults/efsd'), old / 'efs-mgmt', old / 'efs-fuse'),
         '1.0.2': (root / 'efsd', root / 'efs-mgmt', root / 'efs-fuse')}
 FAILED = []
+NOTRUN = []
 
 
 def use(v):
@@ -134,6 +135,27 @@ def changed(label, a, b, names):
     cell(f'{label}-only-the-truncated-file', not other, str(other[:3]) if other else '')
 
 
+# 1.0.1's packer takes a small file once it is 60 s old, which moves its rows: the digest is only comparable with 1.0.2's
+# if nothing is packed after it. K549_OLD_ORDER=1 (the proof of that) neither waits nor looks.
+OLD_ORDER = os.environ.get('K549_OLD_ORDER') == '1'
+
+
+def packed():
+    """The last packed_total in each member's current log; a pass prints one only when it packed something."""
+    return [(re.findall(r'packed_total=(\d+)', c.last_run(i)) or ['0'])[-1] for i in (1, 2, 3)]
+
+
+def wait_packer(quiet=70, limit=300):
+    t0 = since = time.monotonic()
+    was = packed()
+    while time.monotonic() - since < quiet:
+        assert time.monotonic() - t0 < limit, f'NOTRUN: the packer did not stand still in {limit} s: {packed()}'
+        time.sleep(2)
+        if packed() != was:
+            was, since = packed(), time.monotonic()
+    print(f'packer quiet for {quiet} s, after {time.monotonic() - t0:.0f} s: packed_total {was}', flush=True)
+
+
 def check_files(label, want):
     m = k.Mount(c, 2, f'm{label}')
     got = snapshot(m.path)
@@ -174,6 +196,8 @@ try:
     os.link(top / 'h', top / 'h2')
     os.mkdir(top / 'd')
     os.link(top / 'h', top / 'd' / 'h3')
+    if not OLD_ORDER:
+        wait_packer()
     uino = 0
     if not CLEAN:
         holder = subprocess.Popen([sys.executable, '-c', HOLD, str(top / 'unlinked')], stdout=subprocess.PIPE, text=True)
@@ -189,6 +213,7 @@ try:
     os.rename(top / 'odd', top / 'd' / 'odd-moved')
     os.chmod(top / 'w128k', 0o600)
     os.truncate(top / 'w512k', 200000)
+    write(top / 'odd-late', body('odd-late', 12345))    # small and young: it crosses unpacked
     early = keys(1)
     want = snapshot(top)
     names = {n: v[0] for n, v in want.items()}
@@ -197,6 +222,9 @@ try:
         time.sleep(2)
     time.sleep(5)
     rows, late = digests(1), keys(1)
+    at_digest = packed()
+    print(f'packed_total at the digest {at_digest}', flush=True)
+    time.sleep(float(os.environ.get('K549_DELAY', 0)))    # proof only: a slow run between the digest and the stop
     pending = {(g, x): rows[g]['kinds'].get(x, (0,))[0] for g in (0, 2) for x in (21, 48)}
     cell('sweep-done-before-stop', not any(pending.values()), f'GC and truncate-pending rows (group, kind): {pending}')
     changed('sweep-under-1.0.1', early, late, names)
@@ -227,6 +255,7 @@ try:
             c.procs.pop(i).wait(60)
         c.stop(1)
 
+    at_stop = packed()
     use('1.0.2')
     for i in (2, 3):
         (work / f'hold{i}').unlink(missing_ok=True)
@@ -244,7 +273,13 @@ try:
         print(f'group {g} keys {rows[g]["keys"]} under 1.0.1, {now[g]["keys"]} under 1.0.2; kinds (count, before, after):',
               {x: (rows[g]['kinds'].get(x, (0,))[0], now[g]['kinds'].get(x, (0,))[0])
                for x in differing(rows, now)[g]}, flush=True)
-    changed('across-the-upgrade', late, keys(1), names)
+    after_keys, at_102 = keys(1), packed()
+    if not OLD_ORDER and (at_stop != at_digest or at_102 != ['0', '0', '0']):
+        NOTRUN.append(f'packed after the digest: packed_total at the digest {at_digest}, at the stop {at_stop}, '
+                      f'under 1.0.2 {at_102}')
+        print('CELL across-the-upgrade-only-the-truncated-file: NOTRUN', NOTRUN[0], flush=True)
+    else:
+        changed('across-the-upgrade', late, after_keys, names)
     if CLEAN:
         said = [f'n{i}: {x[:200]}' for i in (1, 2, 3) for x in c.last_run(i).splitlines()
                 if re.search(r'unclean stop|recovery uncertain|missing or damaged', x)]
@@ -302,11 +337,11 @@ try:
     k.assert_replicas_identical(c, nodes=[1, 2, 3], timeout=300)
     check_files('after-101', want)
     down()
-    ok = not FAILED
+    ok = not FAILED and not NOTRUN
 finally:
     if holder and holder.poll() is None:
         holder.kill()
     c.stop_all()
     print('failed cells:', FAILED or 'none', flush=True)
-    print(f'{"DONE" if ok else "RED"}; directory: {c.dir.resolve()}', flush=True)
+    print(f'{"DONE" if ok else "NOTRUN" if NOTRUN and not FAILED else "RED"}; directory: {c.dir.resolve()}', flush=True)
 sys.exit(0 if ok else 1)

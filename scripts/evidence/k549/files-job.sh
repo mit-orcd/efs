@@ -21,6 +21,16 @@ one() { name=$1 tr=$2 limit=$3; shift 3
     ${dev:+EFS_RDMA_DEV=$dev} PYTHONUNBUFFERED=1 timeout -s INT -k 60 $limit "$@" > $R/$name-$tr.log 2>&1
   echo "$name-$tr rc=$?"; }
 for tr in tcp rdma; do
+  if [ "${ONLY:-}" = files ]; then
+    one files $tr 1800 python3 $R/new/scripts/evidence/k549/files.py $R/old & port=$((port+100))
+    one clean $tr 1800 python3 $R/new/scripts/evidence/k549/files.py $R/old clean & port=$((port+100))
+    # the packer proofs: a slow run after the digest is red in the old order, NOTRUN in the new one
+    if [ $tr = tcp ]; then
+      K549_OLD_ORDER=1 K549_DELAY=75 one proof-old $tr 1800 python3 $R/new/scripts/evidence/k549/files.py $R/old clean & port=$((port+100))
+      K549_DELAY=75 one proof-late $tr 1800 python3 $R/new/scripts/evidence/k549/files.py $R/old clean & port=$((port+100))
+    fi
+    continue
+  fi
   if [ "${ONLY:-}" = two ]; then one two $tr 3000 python3 $R/new/scripts/evidence/k549/upgrade.py $R/old long two & port=$((port+100)); continue; fi
   one files $tr 1800 python3 $R/new/scripts/evidence/k549/files.py $R/old & port=$((port+100))
   one clean $tr 1800 python3 $R/new/scripts/evidence/k549/files.py $R/old clean & port=$((port+100))
