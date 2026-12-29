@@ -63,12 +63,8 @@ def k_readlink(m, rd):
 
 
 @kind('create', 'EFS_MSG_INODE_CREATE')
-def k_create(m, rd):
-    def op():
-        fd = os.open(m.path / 'new', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-        os.close(fd)
-        return sorted(os.listdir(m.path))
-    return op, lambda v: v == ['new']
+def k_create(m, rd):  # mkdir(): a regular file's create is CREATE_RETAINED (createfile below)
+    return lambda: (os.mkdir(m.path / 'new'), sorted(os.listdir(m.path)))[1], lambda v: v == ['new']
 
 
 @kind('unlink', 'EFS_MSG_INODE_UNLINK')
@@ -139,7 +135,7 @@ def write_op(m, name, sync=True):
 
 
 for _n, _t in (('ticket', 'EFS_MSG_RAFT_MKFS'), ('report', 'EFS_MSG_REPORT_CHUNKS'), ('commit', 'EFS_MSG_DATA_COMMIT'),
-               ('putchunk', 'EFS_MSG_PUT_CHUNK'), ('putsegment', 'EFS_MSG_PUT_SEGMENT')):
+               ('putchunk', 'EFS_MSG_PUT_CHUNK')):
     def _mk(n=_n):
         def f(m, rd):
             return write_op(m, 'w-' + n), lambda v: v is True
@@ -153,13 +149,29 @@ def k_read(m, rd):
     return lambda: (rd.path / 'r.bin').read_bytes() == DATA, lambda v: v is True
 
 
-for _n, _t in (('readsegment', 'EFS_MSG_GET_SEGMENT'), ('readpack', 'EFS_MSG_PACK_OBJECT_READ')):
-    def _mkr(n=_n):
-        def f(m, rd):
-            (m.path / 'r.bin').write_bytes(DATA)
-            return (lambda: (rd.path / 'r.bin').read_bytes() == DATA), lambda v: v is True
-        return f
-    KINDS[_n] = (_t, _mkr())
+# GET_SEGMENT is the read of a file the packer has moved into a segment. The hold is on node 1 only and a read asks two of
+# the three members, so several small files are read: placement puts a data fragment of some of them on node 1.
+SMALL = {f's{i}': DATA[i:i + 16384] for i in range(8)}
+
+
+@kind('readsegment', 'EFS_MSG_GET_SEGMENT')
+def k_readsegment(m, rd):
+    for n, d in SMALL.items():
+        (m.path / n).write_bytes(d)
+    end = time.monotonic() + 60
+    def packed():  # the last packed_total of each (member, group, term)
+        return sum({(i, g, t): int(n) for i in (1, 2, 3)
+                    for g, t, n in re.findall(r'packer: group=(\d+) term=(\d+) .*?packed_total=(\d+)', m.cluster.last_run(i))}.values())
+    while packed() < len(SMALL):
+        assert time.monotonic() < end, 'the packer did not pack the small files'
+        time.sleep(0.2)
+    return (lambda: all((rd.path / n).read_bytes() == d for n, d in SMALL.items())), lambda v: v is True
+
+
+# Sent only between members (the packer and the segment rebuild; a member that reads another's pack object): no mount call
+# waits on one, so these two stay not-triggered here.
+for _n, _t in (('putsegment', 'EFS_MSG_PUT_SEGMENT'), ('readpack', 'EFS_MSG_PACK_OBJECT_READ')):
+    KINDS[_n] = (_t, lambda m, rd, n=_n: (write_op(m, 'w-' + n), lambda v: v is True))
 
 
 # K106: the first REPORT with chunk records is held in a member, the member stops, the client cuts and repeats it; with the member
@@ -217,6 +229,8 @@ def run(name):
     env['EFS_QUERY_REFRESH_MS'] = '2000'
     if name == 'reportrewrite':
         env['EFS_RECEIPT_TRACE'] = '1'  # a receipt line for every REPORT: late_copy_ran reads them
+    if name == 'readsegment':
+        env.update(EFS_FAULT_PACK_MIN_AGE_MS='500', EFS_FAULT_PACK_INTERVAL_MS='200')
     c = k.Cluster(work, 'c', (1, 2, 3), env)
     line = f'K106 inflight {name} type={mtype} node=- seconds=- result=not-triggered'
     ok = False
@@ -227,6 +241,7 @@ def run(name):
         k.place_leaders(c, 3, groups=(0, 2), timeout=15)
         m = k.Mount(c, 1, 'mnt')
         rd = k.Mount(c, 1, 'rd')  # a second mount: nothing cached, so a read goes to a member
+        m.cluster = c
         op, check = setup(m, rd)
         at = '-1 0'  # any body
         if name == 'reportrewrite':
