@@ -1,6 +1,7 @@
 """Check framing, membership refusal and unchanged files on stopped sources."""
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 
@@ -33,4 +34,16 @@ a = inspect(work / 'A')
 b = inspect(work / 'B')
 assert a['0'] != b['0'] and a['2'] == b['2']
 inspect(work / 'former', refused=True)
+# A deliberate segment-only fixture, not a recovery of the original.
+bulk = work / 'segments'
+bulk.mkdir()
+for p in (work / 'A').iterdir():
+    if p.name == 'MANIFEST' or p.suffix == '.sst':
+        shutil.copyfile(p, bulk / p.name)
+base = inspect(bulk, '--unopened-bulk')
+assert base['0'] != a['0'] and base['2'] == a['2']
+owned = work / 'owned'
+owned.mkdir()
+(owned / 'identity.bin').write_bytes(b'fixture')
+inspect(owned, refused=True)
 print('D184 inspection PASS')
