@@ -13,6 +13,7 @@ driver = r'''
 #include <stdio.h>
 #include <string.h>
 int main(int argc, char **argv) {
+    (void)argc;
     struct efs_raft_disk *d = efs_raft_disk_open(argv[1], EFS_RAFT_DISK_SYNC);
     printf("open %s\n", d ? "ok" : "refused");
     if (d) efs_raft_disk_close(d);
@@ -37,7 +38,10 @@ static int is_log(int fd) {
     target[len] = 0;
     return strstr(target, "/raft.log") != NULL;
 }
-static unsigned reads;
+static unsigned reads, stats;
+__attribute__((destructor)) static void report(void) {
+    fprintf(stderr, "k663 shim: raft.log preads=%u fstats=%u\n", reads, stats);
+}
 ssize_t pread(int fd, void *buf, size_t n, off_t off) {
     const char *fail = getenv("EFS_TEST_K663_PREAD");
     if (fail && is_log(fd) && ++reads == (unsigned)strtoul(fail, NULL, 10)) { errno = EIO; return -1; }
@@ -45,6 +49,7 @@ ssize_t pread(int fd, void *buf, size_t n, off_t off) {
     return real(fd, buf, n, off);
 }
 int fstat(int fd, struct stat *st) {
+    if (is_log(fd)) stats++;
     if (getenv("EFS_TEST_K663_FSTAT") && is_log(fd)) { errno = EIO; return -1; }
     int (*real)(int, struct stat *) = dlsym(RTLD_NEXT, "fstat");
     return real(fd, st);
@@ -73,7 +78,8 @@ with tempfile.TemporaryDirectory(prefix='efs-k663-') as td:
                            text=True, capture_output=True)
         opened = 'open ok' in r.stdout
         same = hashlib.sha256(log.read_bytes()).digest() == before
-        lines = [l for l in r.stderr.splitlines() if 'raft' in l]
+        lines = [l for l in r.stderr.splitlines() if 'raft' in l and 'k663 shim' not in l]
+        print('K663 %s shim: %s' % (label, ' | '.join(l for l in r.stderr.splitlines() if 'k663 shim' in l) or '(not loaded)'))
         print('K663 %s: %s, log %s, size %d; stderr: %s' % (label, r.stdout.strip(), 'unchanged' if same else 'CHANGED',
                                                          log.stat().st_size, ' | '.join(lines) or '(none)'))
         if opened:
