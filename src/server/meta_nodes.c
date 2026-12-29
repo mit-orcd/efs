@@ -32,3 +32,26 @@ void server_format_storage_paths(const struct efsd_server *s, char *buf, size_t 
         off += (size_t)wrote;
     }
 }
+
+struct efs_node *server_local_node(struct efsd_server *s)
+{
+    if (!s)
+        return NULL;
+    for (uint32_t i = 0; i < s->node_count; i++) {
+        if (s->nodes[i].id == s->id)
+            return &s->nodes[i];
+    }
+    /* Membership table lost this node (corrupt load / race). Re-insert so
+     * fragment writes are not rejected with EFS_ERR_INVAL. */
+    if (s->id != 0 && s->node_count < EFS_MAX_NODES) {
+        struct efs_node *n = &s->nodes[s->node_count++];
+        memset(n, 0, sizeof(*n));
+        n->id = s->id;
+        strncpy(n->addr, s->addr, sizeof(n->addr) - 1);
+        n->port = s->port;
+        server_format_storage_paths(s, n->storage_path, sizeof(n->storage_path));
+        n->quota = s->quota;
+        return n;
+    }
+    return NULL;
+}
