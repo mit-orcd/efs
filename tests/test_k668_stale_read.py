@@ -23,7 +23,7 @@ B's write() and ftruncate() are stored when they return, without fsync().
 The cell proves a condition of the reuse only if scripts/evidence/k668/reuse_wrong.patch with that condition's
 EFS_K424_WRONG bit fails it.
 Both phases run per file; a failed file is counted and the run goes on, so one run shows every case and phase.
-usage: test_k424_stale_read.py [FILES_PER_CASE]   (default 5). K668_CASES limits the cases. Needs FUSE.
+usage: test_k668_stale_read.py [FILES_PER_CASE]   (default 5). K668_CASES limits the cases. Needs FUSE.
 """
 import errno, os, re, shutil, signal, stat, subprocess, sys, tempfile, threading, time
 from pathlib import Path
@@ -107,6 +107,10 @@ def own_change(case, fd, n, expect):
 def stopped(c, a, b, work):
     """None, or how mount A, stopped across the fence of its session, then served bytes mount B had replaced."""
     expect = bytearray(payload(7, SIZE))
+    # Started before this process holds a file of mount A: closing an inherited descriptor in a new child asks the
+    # stopped mount (flush) and never returns.
+    fence = subprocess.Popen(['sh', '-c', 'read u && exec "$0" raft-session "$1" fence "$u"', str(MGMT), c.ep(2)],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **NO_COPY)
     fa = os.open(a.path / 'stopped', os.O_RDWR | os.O_CREAT, 0o644)
     assert os.pwrite(fa, expect, 0) == SIZE
     os.fsync(fa)
@@ -133,9 +137,8 @@ def stopped(c, a, b, work):
         t.start()
         t.join(2)
         early = not t.is_alive()
-        r = subprocess.run([str(MGMT), 'raft-session', c.ep(2), 'fence', uuid], capture_output=True, text=True,
-                           timeout=120, **NO_COPY)
-        assert r.returncode == 0, r.stdout + r.stderr
+        out = fence.communicate(uuid + '\n', timeout=120)[0]
+        assert fence.returncode == 0, out
         t.join(60)
         assert done == [PART], f"mount B's write() did not return in 60 s after the fence: {done}"
         time.sleep(1.5)
