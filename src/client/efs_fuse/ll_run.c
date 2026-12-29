@@ -29,6 +29,8 @@ void ll_reply_err(fuse_req_t req, int err, const char *call, uint64_t ms)
         err = EIO;
     else if (err == EFS_ERRNO_FIND_LIMIT)
         err = EBUSY;
+    else if (err >= 4096) /* Never send an unrecognized private value to the kernel. */
+        err = EIO;
     if (err == EIO && __atomic_fetch_add(&told, 1, __ATOMIC_RELAXED) < 1000)
         fprintf(stderr, "reply-eio call=%s ms=%llu%s\n", call, (unsigned long long)ms, busy ? " was=EBUSY" : "");
     fuse_reply_err(req, err);
