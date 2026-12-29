@@ -15,7 +15,7 @@ not contain the tag commit `4cdd730c418f` (documents only) and not today's devel
 
 Checkers at the head: seven entries each under the address and the thread checker, all green, on fstor007 (x86).
 
-## The finding that matters: an election is not a finished formation
+## An election is not a finished formation
 
 When the test stopped the members at the first moment all three agreed on the leaders, the membership record of group 2
 was missing on all three members in **5 of 20 starts on `7c714eee80`, the product tree of release 1.0.2**, in 4 of 20
@@ -23,14 +23,19 @@ on an earlier branch commit and in 10 of 20 after Astra's retry change. In one o
 the record was committed but before it was applied) all three members then refused to start. With the later stop rule
 (wait for the records) every run passes, but that rule does not repair anything: it only waits.
 
-In operator terms: a new cluster that is stopped within about half a second of its first start can be left without a
-stored membership for one of its two metadata groups, and may then refuse to start. Nothing tells the operator when
-formation is finished; "leaders elected" is not it. The gap between the two was up to 538 ms on 1.0.2.
+**Corrected the same day (tech lead's source reading, checked by me at `v1.0.2-alpha`):** release 1.0.2 does not refuse
+and repairs the gap itself. `host_membership_reconcile()` skips a record that is not found
+(`src/server/raft_host.c:11489`); the leader of group 0 sets `mb_g2_copied` to 0 at every new term and proposes the
+membership to group 2 again until it is stored (lines 17807 to 17846). So on 1.0.2 the 5 of 20 are the normal gap
+between two steps of formation, and a restart finishes it. The three refusals come from Astra's branch only: the text
+"missing membership anchor" exists in `src/server/member_store.c` at `95be64e1d2` and nowhere at the tag or on devel.
+My first version of this page said a new 1.0.2 cluster "may then refuse to start"; that was wrong.
 
-Not shown: that a mount or an operator's normal start and stop ever lands in this window, and what the refusal says.
-Related rows found in the register: K289 (first mount fails with "cluster not formed", about 1 of 70 starts), K629
-(`raft-mkfs` during self-formation refused as "not formed"), K232. Whether this is one of them or a new row is the tech
-lead's.
+What follows is for the branch, not for the release: its start check must not refuse a state that an orderly stop
+during formation produces. Record of group 2 missing while group 0's is there and agrees: go on, as 1.0.2 does, and
+let the leader copy it; refuse only when group 0's own record is missing or one diverges. This keeps the released
+behaviour, so it needs no decision by Mike. No row. Not run by anyone yet: the stopped stores of such a case started
+once with the tag's `efsd`.
 
 ## Not run, as the report says
 
