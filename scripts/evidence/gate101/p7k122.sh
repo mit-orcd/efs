@@ -1,6 +1,6 @@
 #!/bin/bash
 # K122 "rdma whole" by comparison with 1.0.1 (fable's ruling, Dec 28; NOT in the plan until the tech lead says so):
-# 50 pairs, 1.0.1 then the tested head, of scripts/evidence/k122-tail/same_chunk_writers.py (local_95f118ec's, from
+# 50 pairs, 1.0.1 and the tested head, the order swapped in every second pair, of scripts/evidence/k122-tail/same_chunk_writers.py (local_95f118ec's, from
 # 749e7de769) over RDMA on one mlx5 host held alone, judged by k122_judge.py from each run's log. Every run's
 # directory is kept (about 40 MB each, 4 GB in all), so that its mount and server logs show the RDMA connections.
 # Usage: p7k122.sh COMMIT [HOST]
@@ -19,9 +19,10 @@ body() {
     done
     case $STORE in /data1/[0-9][0-9]/*) export EFS_MOUNT_ROOT=/tmp/efs/mounts/p$RUNID ;; *) export EFS_MOUNT_ROOT=$MROOT ;; esac
     mkdir -p $EFS_MOUNT_ROOT || return 1
-    local i arm kept tcp=0
+    local i arm arms kept tcp=0
     for i in $(seq -w 1 50); do
-        for arm in base head; do
+        arms='base head'; [ $((10#$i % 2)) = 0 ] && arms='head base'
+        for arm in $arms; do
             tree=$D/head; [ $arm = base ] && tree=$D/old
             (cd $tree && EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV K122_KEEP=1 PYTHONUNBUFFERED=1 timeout -k 30 600 \
                 python3 scripts/evidence/k122-tail/same_chunk_writers.py 4 whole 0 --count 250 --check --max-call 1) \
