@@ -17464,12 +17464,16 @@ static int host_form(struct efs_raft_host *h, const struct efs_membership *want,
         wr32be(scmd + 1, efs_kv_anchor_shard(2));
         wr64be(scmd + 5, salt);
         rc = efs_membership_encode(&committed, scmd + 13, EFS_MEMBERSHIP_MAX_LEN, &rlen);
+        if (rc != EFS_OK)
+            return rc;
         /* Group 2 was attached by the notice just now: allow its first
          * election before giving up. */
-        for (int tries = 0; rc == EFS_OK && tries < 200; tries++) {
+        for (int tries = 0; tries < 200; tries++) {
             rc = host_propose_wait(h, EFS_RAFT_GROUP_SHARD2, scmd, (uint32_t)(13 + rlen), hint);
             if (rc != EFS_ERR_NOT_PRIMARY && rc != EFS_ERR_BUSY && rc != EFS_ERR_NO_QUORUM &&
                 rc != EFS_ERR_AGAIN && rc != EFS_ERR_NET)
+                break;
+            if (tries + 1 == 200 || !host_accepting(h))
                 break;
             usleep(50000);
         }
