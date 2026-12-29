@@ -26,7 +26,36 @@ of another build, so all servers change together; there is no rolling upgrade. A
 
 ## Reading
 
-**GAP: figures of the comparison with 1.0.2.**
+In a comparison with 1.0.2, reads of files that one mount has to itself were 1.4 to 7 times as fast. Measured: buffered
+`pread()`, each file read many times over; 3 servers and one mount on separate hosts, 2+1 copies, TCP (25 Gb/s) and RDMA.
+The figures are rates (medians of six runs each); the factor is the median of the six paired runs, not the quotient of the
+two medians. Other hardware and other reading patterns will differ.
+
+| Reading | TCP, 1.0.2 to 1.0.3 | factor | RDMA, 1.0.2 to 1.0.3 | factor |
+|---|---|---|---|---|
+| 4 KiB, own file, 1 thread (calls/s) | 11,579 to 85,098 | 7.2 | 11,338 to 82,089 | 7.1 |
+| 4 KiB, own file each, 8 threads (calls/s) | 54,230 to 334,623 | 6.2 | 63,250 to 323,972 | 5.1 |
+| 4 KiB, own file each, 32 threads (calls/s) | 118,846 to 278,688 | 2.4 | 133,431 to 268,559 | 2.0 |
+| 64 KiB, 8 readers, 8 files of 64 MiB in one directory (MiB/s) | 915 to 2,210 | 2.4 | 1,042 to 6,629 | 6.4 |
+| 64 KiB, 8 readers, 8 files in 8 directories (MiB/s) | 1,575 to 2,247 | 1.4 | 2,229 to 6,920 | 3.1 |
+| 64 KiB, 8 readers, one shared file (MiB/s) | 2,106 to 12,984 | 6.2 | 2,660 to 13,157 | 4.9 |
+| 4 KiB at random, 8 readers, 1,000 open files (calls/s) | 21,345 to 41,332 | 1.9 | 24,643 to 46,453 | 1.9 |
+
+- **A file that another mount also has open is not read faster** (1 and 8 threads, TCP: factors 1.01 and 1.00).
+- A sequential read of a 1 GiB file came out higher too (factors 1.68 TCP, 1.40 RDMA). It was measured only to see that it
+  did not get slower; no gain is claimed for it.
+
+### Slower in this comparison
+
+`rename()` by 16 processes over TCP went from 269 to 259 calls per second: median factor 0.958, the six paired runs 0.861
+to 1.100. The bar fixed beforehand was 0.97. `rename()` by one process was not slower. The 16-process case was not run over
+RDMA.
+
+**PLACE: the result of the further placement, 1.0.2 against itself beside it.**
+
+The other calls that change names (`creat()`, `stat()`, `unlink()`, `truncate()`, over TCP), small files and
+`pwrite()`+`fsync()` were not slower by the same bar. Details: [comparison page](../status/2026-12/speed-103-vs-102-20261229.md).
+
 
 - A file that only this mount has to itself asks the servers for its attributes at most about once per second while it
   reads, not at every `read()` (K668). A file read less often than once per second gains nothing. It applies to a
@@ -43,7 +72,8 @@ file it had to itself with older bytes. The check of the mount's right is at mos
 answered; the reply itself may come a little later. After that `read()` returns `EIO`. The longest time seen was 0.75 s
 from the return of another mount's `write()`, over four runs over TCP and one over RDMA on one host, on `77081af75f`,
 before the age limit below was added ([run page](../status/2026-12/k668-kept-view-20261229.md)). The same 1 s (`EFS_READ_KEPT_ATTR_MS`) limits how old the attributes a
-`read()` answers from may be. A page of an `mmap()` mapping that is read from the servers in that
+`read()` answers from may be. A program that reads an open file on such a mount learns of the shut-out from its next call that asks the servers, within
+1 s. A page of an `mmap()` mapping that is read from the servers in that
 time is such a `read()` (by reading the code, not run).
 
 `stat()` and `fstat()` on such a mount can answer from what it holds for up to 30 s, as in 1.0.2. No other mount sees wrong
@@ -66,19 +96,21 @@ stays: this release changes no server code and repairs none of those entries. On
 - **K672:** an `open()`, `stat()` or other call that is already waiting for a server when the mount is shut out returns -1 `EIO`
   only after up to 30 s. By the code it is the same in 1.0.2.
 
-**GAP:** whether the 1.0 limit on eight readers of eight files ([K424](../status/k/K424.md), L63 in the
-[1.0 notes](alpha-1.0.md)) still holds with 1.0.3 is not measured.
+Eight readers of eight files ([K424](../status/k/K424.md), L63 in the [1.0 notes](alpha-1.0.md)) were not measured in the
+conditions of that figure (64 KiB `O_DIRECT` reads over RDMA). The comparison above used buffered reads, so its rates are not
+comparable with L63's.
 
 ## What was tested
 
-The release run, on `fa53680e6c` (page `gate103-run-20261229.md`). **GAP: its results and the link to the page.**
+The release run, on `fa53680e6c` (page `gate103-run-20261229.md`). The TCP part (part 4): 28 of 28 gates passed.
+**PLACE: the RDMA part (part 5) and the link to the page.**
 
 - `make test-all` on one host, and the RDMA lines.
 - Q3T and Q3R with the POSIX suites.
 - K109; k14 over TCP and RDMA; c5.
 - The read rows K473 and K485/K482.
 
-The comparison with 1.0.2. **GAP: its results.**
+The comparison with 1.0.2: 24 of 24 runs counted; results under [Reading](#reading).
 
 Everything else is cited from 1.0.2, because no server, common, metadata or protocol code changed.
 
