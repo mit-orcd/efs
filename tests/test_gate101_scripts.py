@@ -185,6 +185,7 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(['bash', '-c', 'D=$1 full=$2\n' + step, '-', tmp, 'a' * 40], check=True)
     with tarfile.open(tmp + '/src.tar') as t:
         assert t.pax_headers.get('comment') == 'a' * 40 and t.getnames() == ['Makefile'], 'p1b retag: %s' % t.pax_headers
+assert 'runfresh="$STORE/$name" mountfresh="$(dirname "$MROOT")/$name"' in body, 'p1b: run and mount directory names'
 assert 'FULL=$full' in (gate / 'common.sh').read_text() and 'full=$FULL' in body, 'p1b: no commit id from the runner'
 
 print('PASS: gate101 readers check themselves (%d)' % (len(checks) + 8))

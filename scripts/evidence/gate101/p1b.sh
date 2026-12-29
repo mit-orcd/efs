@@ -20,8 +20,10 @@ with tarfile.open(sys.argv[2],"w",format=tarfile.PAX_FORMAT,pax_headers={"commen
     for m in s: d.addfile(m, s.extractfile(m) if m.isfile() else None)' "$D/tree.tar" "$D/src.tar" "$full" || return 1
     start=$(date +%s)
     # fresh children only: the run directory under the store, the mount beside the mount root, the work dir on the store
-    local runfresh="$STORE/fgrun" mountfresh
-    mountfresh="$(dirname "$MROOT")/fgrun-${C:0:6}-$RUNID"   # a mount root leftover of an earlier run must not refuse this one
+    # one name for both: run_fault_gate.py refuses a mount directory not named as the run directory; the run id keeps a
+    # leftover of an earlier run from refusing this one
+    local name="fgrun-${C:0:6}-$RUNID" runfresh mountfresh
+    runfresh="$STORE/$name" mountfresh="$(dirname "$MROOT")/$name"
     python3 scripts/run_fault_gate.py --archive "$D/src.tar" --commit "$full" \
         --run-dir "$runfresh" --mount-dir "$mountfresh" --work-dir "$STORE/fgwork" --jobs 8 \
         > "$D/p1b-run.out" 2>&1 || rc=$?
