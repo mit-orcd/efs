@@ -1396,6 +1396,23 @@ $(LIB): $(COMMON_OBJS)
 efsd: $(SERVER_OBJS) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(SERVER_OBJS) $(LIB) $(LDFLAGS)
 
+
+# D173 link proof only. No target in the normal build depends on this.
+META_EXCLUDED = src/server/store.o \
+                src/server/store_nvme.o \
+                src/server/put_fence.o \
+                src/server/put_upload.o \
+                src/server/put_orphan.o \
+                src/server/packer.o \
+                src/server/reclaim.o \
+                src/server/segment_store.o \
+                src/server/segment_rebuild.o \
+                src/server/recovery.o \
+                src/server/writer.o
+META_SERVER_OBJS = $(filter-out $(META_EXCLUDED),$(SERVER_OBJS)) src/server/storage_none.o
+efsd-meta: $(META_SERVER_OBJS) $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(META_SERVER_OBJS) $(LIB) $(LDFLAGS)
+
 efs-fuse: $(CLIENT_OBJS) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -o $@ $(CLIENT_OBJS) $(LIB) $(LDFLAGS) $(FUSE_LIBS)
 
