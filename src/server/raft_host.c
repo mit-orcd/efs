@@ -6396,7 +6396,7 @@ static int host_prepare_resendable(const uint8_t *cmd, uint32_t clen)
         return row == EFS_KV_KIND_CHUNK || row == EFS_KV_KIND_INODE;
     if (cmd[1] == EFS_TXN_GUARD)
         return row == EFS_KV_KIND_TRUNC_REQ;
-    if (cmd[1] != EFS_TXN_EXCL_VALUE || row != EFS_KV_KIND_LANE || n < 9)
+    if (cmd[1] != EFS_TXN_EXCL_VALUE || (row != EFS_KV_KIND_LANE && row != EFS_KV_KIND_DIR_LANE) || n < 9)
         return 0;
     uint32_t en = efs_load_be32(v + 1), vn = efs_load_be32(v + 5);
     if (en == EFS_TXN_ABSENT)
@@ -24167,8 +24167,8 @@ static int host_prep_lane_stamp(struct efs_raft_host *h, uint32_t shard,
     uint8_t lane = efs_kv_dir_lane(name);
     int rc;
 
-    rc = efs_kv_key_lane(efs_kv_lane_shard(dir->ino, lane), dir->ino,
-                         dir->generation, lane, key, &klen);
+    rc = efs_kv_key_dir_lane(efs_kv_lane_shard(dir->ino, lane), dir->ino,
+                             dir->generation, lane, key, &klen);
     if (rc != EFS_OK)
         return rc;
     memset(&red, 0, sizeof(red));

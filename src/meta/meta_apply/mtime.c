@@ -39,7 +39,7 @@ int efs_meta_capture_mtime(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
         uint32_t len;
         if (!(bits & (1ull << lane))) continue;
         image = &out->images[out->count++];
-        rc = resize_lane_read(kv, ino, generation, lane, coord, ctx,
+        rc = resize_lane_read(kv, directory, ino, generation, lane, coord, ctx,
                               &pending, image->expected, &len, &stamp);
         if (rc != EFS_OK) return rc;
         /* A lane ahead of the row signals an unfinished legacy fanout. */
@@ -54,7 +54,7 @@ int efs_meta_capture_mtime(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
         stamp.mtime_gen = next;
         stamp.max_mtime = 0; ++stamp.seq;
         pack_lane(image->value, &stamp);
-        rc = efs_kv_key_lane(efs_kv_lane_shard(ino, lane), ino, generation,
+        rc = (directory ? efs_kv_key_dir_lane : efs_kv_key_lane)(efs_kv_lane_shard(ino, lane), ino, generation,
                              lane, image->key, &image->klen);
         if (rc == EFS_OK) rc = resize_parts_add(&out->parts, efs_kv_lane_shard(ino, lane));
     }
@@ -118,7 +118,7 @@ int efs_meta_execute_mtime(const struct efs_meta_mtime_plan *plan,
             uint8_t lane = image->key[19];
             if (bits & (1ull << lane)) return EFS_ERR_INVAL;
             bits |= 1ull << lane;
-            rc = efs_kv_key_lane(efs_kv_lane_shard(before.ino, lane), before.ino,
+            rc = (S_ISDIR(before.mode) ? efs_kv_key_dir_lane : efs_kv_key_lane)(efs_kv_lane_shard(before.ino, lane), before.ino,
                                   before.generation, lane, key, &kl);
         }
         if (rc != EFS_OK || image->klen != kl || memcmp(key, image->key, kl))

@@ -2713,11 +2713,12 @@ static int cmd_raft_getattr(int argc, char **argv)
     close(fd);
     r = reply;
     printf("raft-getattr status=%u primary=%u ino=%llu mode=0%o nlink=%u "
-           "size=%llu mtime=%llu\n",
+           "size=%llu mtime=%llu mtime_ns=%u ctime=%llu ctime_ns=%u\n",
            r->status, r->primary_id,
            (unsigned long long)r->inode.ino, r->inode.mode, r->inode.nlink,
            (unsigned long long)r->inode.size,
-           (unsigned long long)r->inode.mtime);
+           (unsigned long long)r->inode.mtime, r->inode.mtime_nsec,
+           (unsigned long long)r->inode.ctime, r->inode.ctime_nsec);
     free(reply);
     return 0;
 }

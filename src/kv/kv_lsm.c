@@ -1268,7 +1268,8 @@ void efs_kv_lsm_cleanup_scope(int enter)
 static int cleanup_kind(const uint8_t *key, uint32_t len, uint8_t op)
 {
     return len>=3 && op==EFS_KV_DEL && (key[2]==EFS_KV_KIND_INODE ||
-           key[2]==EFS_KV_KIND_LANE || key[2]==EFS_KV_KIND_APPEND_CUR);
+           key[2]==EFS_KV_KIND_LANE || key[2]==EFS_KV_KIND_DIR_LANE ||
+           key[2]==EFS_KV_KIND_APPEND_CUR);
 }
 
 static unsigned ino_slot(uint64_t ino)
@@ -1282,7 +1283,7 @@ static void ino_dirty(struct kv_lsm *l, const uint8_t *key, uint32_t len)
 {
     uint32_t at;
     switch (key[2]) {
-    case EFS_KV_KIND_INODE: case EFS_KV_KIND_LANE: case EFS_KV_KIND_APPEND_CUR:
+    case EFS_KV_KIND_INODE: case EFS_KV_KIND_LANE: case EFS_KV_KIND_DIR_LANE: case EFS_KV_KIND_APPEND_CUR:
         at=3; break;
     case EFS_KV_KIND_INTENT: case EFS_KV_KIND_REDUCE:
         at=4; break;
@@ -1310,7 +1311,7 @@ static void metadata_dirty(struct kv_lsm *l, const uint8_t *key, uint32_t len,ui
         if(l->transaction_activity[slot]!=UINT64_MAX)l->transaction_activity[slot]++;
     }
     switch (key[2]) {
-    case EFS_KV_KIND_INODE: case EFS_KV_KIND_DENTRY: case EFS_KV_KIND_LANE:
+    case EFS_KV_KIND_INODE: case EFS_KV_KIND_DENTRY: case EFS_KV_KIND_LANE: case EFS_KV_KIND_DIR_LANE:
     case EFS_KV_KIND_INTENT: case EFS_KV_KIND_GUARD: case EFS_KV_KIND_REDUCE:
     case EFS_KV_KIND_DECISION: case EFS_KV_KIND_PVER: case EFS_KV_KIND_DSEQ:
     case EFS_KV_KIND_EXPORT: case EFS_KV_KIND_APPEND_CUR:

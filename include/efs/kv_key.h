@@ -47,6 +47,7 @@
 #define EFS_KV_KIND_DENTRY   3
 #define EFS_KV_KIND_CHUNK    4
 #define EFS_KV_KIND_LANE     5
+#define EFS_KV_KIND_DIR_LANE 70 /* a spread directory's dentry lane: LANE's key and value layout; metadata-only members host it */
 #define EFS_KV_KIND_OPID     6
 #define EFS_KV_KIND_VER      7  /* sidecar version of an exclusive key */
 #define EFS_KV_KIND_INTENT   8  /* exclusive intent, keyed by the data key */
@@ -121,6 +122,8 @@ int efs_kv_key_chunk(uint32_t shard, efs_ino_t ino, uint64_t gen, uint8_t lane,
                      uint32_t chunk_index, uint8_t *out, uint32_t *len);
 int efs_kv_key_lane(uint32_t shard, efs_ino_t ino, uint64_t gen, uint8_t lane,
                     uint8_t *out, uint32_t *len);
+int efs_kv_key_dir_lane(uint32_t shard, efs_ino_t ino, uint64_t gen, uint8_t lane,
+                        uint8_t *out, uint32_t *len);
 int efs_kv_key_opid(uint32_t shard, const uint8_t uuid[EFS_OPID_UUID_LEN],
                     uint32_t epoch, uint8_t *out, uint32_t *len);
 /* The blocking-WAIT window of one session epoch: same layout as the ordinary

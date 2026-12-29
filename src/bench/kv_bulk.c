@@ -172,7 +172,7 @@ static void put_lane(struct rows *rs, uint32_t s, uint64_t dir, uint8_t lane, co
     l.max_mtime = l.max_ctime = a->now;
     l.seq = a->n;
     pack_lane(v, &l);
-    OK(efs_kv_key_lane(s, dir, 1, lane, k, &kl));
+    OK(efs_kv_key_dir_lane(s, dir, 1, lane, k, &kl));
     row_add(rs, k, kl, v, sizeof(v), 1);
 }
 

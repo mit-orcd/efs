@@ -118,7 +118,6 @@ static inline int metadata_only_command_refused(const uint8_t *cmd, uint32_t len
     case EFS_MD_REQ_DELEGATION_ATTRS:
     case EFS_MD_REQ_DELEGATION_NEXT:
     case EFS_MD_REQ_SESSION_ADMIT_LIST: /* sent only by that status batch */
-    case EFS_MD_CMD_UTIMENS: /* proposed only for a file with data lanes */
     case EFS_MD_REQ_PUT_ORPHAN_PROOF:
     case EFS_MD_CMD_TRUNCATE:
     case EFS_MD_CMD_ACTIVATE_LANE:

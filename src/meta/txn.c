@@ -2339,7 +2339,8 @@ static int fold_reduce(struct res_acc *a, const uint8_t *key, uint32_t klen,
     if (rc == EFS_ERR_NOT_FOUND)
         cn = 0;
     switch (key[2]) {
-    case EFS_KV_KIND_LANE: {
+    case EFS_KV_KIND_LANE:
+    case EFS_KV_KIND_DIR_LANE: {
         /* MAX times + seq++ + mtime_gen MAX in place; max_end and the
          * owner's tail (fenced_epoch, append_bar, ...) are preserved. */
         uint8_t out[VAL_MAX];
