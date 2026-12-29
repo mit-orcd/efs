@@ -544,15 +544,17 @@ try:
             print(f'K106 accept starved: toggling 100 Hz for 5 s: {n} hand-overs, terms {before} -> {after} PASS', flush=True)
         elif s == 'prlimit':
             pid = c.procs[3].pid
-            used = {int(x) for x in os.listdir(f'/proc/{pid}/fd')}
             old = resource.prlimit(pid, resource.RLIMIT_NOFILE)
-            low = next(i for i in range(len(used) + 1) if i not in used)
-            since, cleared = count(3, r'accept-starved: set'), count(3, r'accept-starved: cleared')
-            emfile = count(3, r'accept-starved: set \(Too many open files')
+
             def starve():
                 # the lowest free number as the limit: a new descriptor is refused until a close frees a lower one
                 used = {int(x) for x in os.listdir(f'/proc/{pid}/fd')}
                 resource.prlimit(pid, resource.RLIMIT_NOFILE, (next(i for i in range(len(used) + 1) if i not in used), old[1]))
+
+            since, cleared = count(3, r'accept-starved: set'), count(3, r'accept-starved: cleared')
+            # the server logs a hand-over of group g by member 3 only while its flag is up: that line is the proof
+            handed0, handed2 = count(3, r'group=0 accept-starved: leadership handed to member'), count(3, r'group=2 accept-starved: leadership handed to member')
+            emfile = count(3, r'accept-starved: set \(Too many open files')
             starve()
             try:
                 poke(3, 3, True, since)
@@ -562,18 +564,19 @@ try:
                     time.sleep(0.1)
                     starve()
                 # both groups must move before the flag can fall: a freed descriptor is starved again at once, and one more
-                # dial is refused inside the wait, so the flag stays up while member 3 still leads a group
+                # dial is refused inside the wait; the loop ends only when both groups have a leader and neither is member 3
                 end = time.monotonic() + 20 * k.SLOW
-                while nid3 in leaders().values():
+                while True:
+                    ld = leaders(1)
+                    if {0, 2} <= set(ld) and nid3 not in ld.values():
+                        break
                     if time.monotonic() > end:
-                        raise AssertionError('the hand-over did not happen in 20 s\n' + c.last_run(3)[-2500:])
+                        raise AssertionError(f'the hand-over did not happen in 20 s: {ld}\n' + c.last_run(3)[-2500:])
                     starve()
                     poke(3, 1)
                     time.sleep(0.2)
-                # both groups left member 3 while its flag is up (set lines exceed cleared lines)
-                assert count(3, r'accept-starved: set') > count(3, r'accept-starved: cleared'), 'the flag is down when both groups have moved'
-                ld = leaders(1)
-                assert {0, 2} <= set(ld) and nid3 not in ld.values(), f'a group still led by member 3: {ld}'
+                assert count(3, r'group=0 accept-starved: leadership handed to member') > handed0, 'group 0 left member 3 without a hand-over while its flag was up'
+                assert count(3, r'group=2 accept-starved: leadership handed to member') > handed2, 'group 2 left member 3 without a hand-over while its flag was up'
             finally:
                 resource.prlimit(pid, resource.RLIMIT_NOFILE, old)
             wait(lambda: count(3, r'accept-starved: cleared') > cleared, 'the flag clearing after the limit was restored', 10)
