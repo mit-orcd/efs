@@ -13,6 +13,7 @@ struct efs_delegation_use {
      * the interval after a FUSE reply allows the description to close. */
     struct efs_file_delegation *file;
     int shared;
+    int owned; /* K668: admitted under the exclusive right: not blocked, not refused, both groups know the right */
     int writing; /* between efs_delegation_write_begin and _end */
     int reading; /* set before enter by a call that stores nothing: a flush refused for room does not refuse it */
 };

@@ -68,7 +68,7 @@ struct fuse_file_info { int unused; };
 struct efs_file_handle { struct efs_read_seq seq; };
 static struct efs_file_handle *efs_file_handle(struct fuse_file_info *fi){(void)fi;return NULL;}
 void efs_read_seq_request(struct efs_read_seq *q){(void)q;}
-struct efs_delegation_use { void *file; int shared, held, reading; };
+struct efs_delegation_use { void *file; int shared, owned, held, reading; };
 __thread int efs_client_read_right;
 int efs_client_session_usable(uint64_t age) { (void)age; return EFS_OK; }
 int efs_dcache_trace_on(void) { return 0; }
