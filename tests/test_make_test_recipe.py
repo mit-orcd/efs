@@ -17,7 +17,6 @@ pass silently.
 """
 # Python tests the recipe does not run, each with its reason.
 NOT_WIRED = {
-    'tests/test_k631_replay_zeros.py': 'K631 red unit: an image holding zeros assumed from "no row" takes the K88 base hint and is stored over confirmed bytes; red until repaired: make libefs.a && python3 tests/test_k631_replay_zeros.py',
     'tests/test_k629_mkfs_formed.py': 'K629 red unit: raft-mkfs is refused after 20 s for a cluster the automatic formation completed; red until fixed; by hand: python3 tests/test_k629_mkfs_formed.py',
     'tests/test_k510_truncate_mounted.py': 'K510 mounted arms A to K, 4 to 5 minutes, does not fit test-slow: by hand: gate102 part 7',
     'tests/test_k484_mount_full.py': 'K484 mounted cell (three daemons behind a proxy each and a FUSE mount, Linux), not in make test because it needs a mount and takes six cases on one cluster: by hand, make -j4 all then EFS_STORE_ROOT=<run dir> TMPDIR=<run dir> python3 tests/test_k484_mount_full.py [discovery|declare|full|full-daemon|hold|hold-other|hold-recovers|mute|late]',

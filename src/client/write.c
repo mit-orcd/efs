@@ -567,6 +567,7 @@ struct put_id {
     uint64_t delta_base_seq;
     uint64_t publish_epoch;
     uint32_t publish_flags;
+    uint8_t assumed_base; /* K631: efs_chunk_entry.assumed_base of this image */
     /* The admitted ticket that names gen (K13); REPORT carries it. */
     uint64_t put_seq;
     uint64_t file_generation;
@@ -727,6 +728,7 @@ static void putid_note(efs_ino_t ino, uint32_t ci, uint64_t gen, uint64_t seq,
     p->delta_len = delta_len;
     p->delta_base_n = delta_base_n;
     p->delta_base_seq = delta_base_seq;
+    p->assumed_base = obs && obs->assumed_base;
     p->publish_epoch = obs ? obs->read_view.fence_epoch : 0;
     p->publish_flags = EFS_CHUNK_REC_F_FRESH_OBJECT |
         (obs && obs->read_view.count ? EFS_CHUNK_REC_F_CAPTURED_EPOCH : 0);
@@ -920,7 +922,11 @@ static void cbase_apply(struct efs_chunk_rec *r)
         return;
     uint32_t s = cbase_slot(r->ino, r->chunk_index);
     pthread_mutex_lock(&g_putid_mu);
-    if (g_cbase[s].ino == r->ino && g_cbase[s].ci == r->chunk_index &&
+    /* K631: zeros assumed from "no row" never go over a remembered base, or they replace the bytes it holds. An image
+     * whose put entry is gone is not known to be free of them. */
+    const struct put_id *p = putid_find(r->ino, r->chunk_index);
+    if (p && p->gen == r->chunk_generation && !p->assumed_base &&
+        g_cbase[s].ino == r->ino && g_cbase[s].ci == r->chunk_index &&
         g_cbase[s].file_gen == r->file_generation &&
         g_cbase[s].gen != r->chunk_generation)
         r->base_gen = g_cbase[s].gen;
@@ -9480,12 +9486,14 @@ static int dcache_fetch_merge_base(efs_ino_t ino, uint32_t ci, uint8_t *base,
         if (base)
             memset(base, 0, len);
         memset(obs, 0, sizeof(*obs));
+        obs->assumed_base = base != NULL;
         *have_obs = 0;
         return EFS_OK;
     }
     if (!base) {
         memset(obs, 0, sizeof(*obs)); /* as fetch_published_once: one read of the row */
         *have_obs = export_chunk_copy(ino, ci, obs) == 0;
+        obs->assumed_base = 0; /* no byte of this image comes from a base */
         if (dcache_trace_on())
             fprintf(stderr, "dcache ino=%llu ci=%u base-skip gen=%llx\n", (unsigned long long)ino, ci,
                     (unsigned long long)obs->generation);
@@ -9493,6 +9501,8 @@ static int dcache_fetch_merge_base(efs_ino_t ino, uint32_t ci, uint8_t *base,
     }
     BASE_STEP(rc, efs_client_fetch_published_chunk_obs(ino, ci, base, len, obs,
                                                        have_obs));
+    if (rc == EFS_OK)
+        obs->assumed_base = !*have_obs;
     return rc;
 }
 
@@ -13084,6 +13094,7 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
     uint32_t span_off = 0, span_len = 0;
     struct efs_chunk_entry obs;
     int have_obs = 0;
+    int norow = absent; /* the base buffer is zeros because no row answered */
 
     if (!ino)
         return EFS_OK;
@@ -13171,6 +13182,7 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
             committed = have_fobs ? fobs.generation : 0;
             obs = fobs;
             have_obs = 1;
+            norow = !have_fobs;
         }
     }
     if (dcache_trace_on())
@@ -13264,6 +13276,7 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
         dcache_overlay_own(base, copy, own, len);
         bg = committed;
     }
+    obs.assumed_base = norow && !whole; /* K631: a whole write()'s image holds only its own bytes */
     rc = dcache_put_now(ino, ci, base, len, bg, seq, end, 0, 0,
                         have_obs ? &obs : NULL);
     pthread_mutex_lock(dcache_mu(s));

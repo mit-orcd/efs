@@ -52,6 +52,9 @@ struct efs_chunk_entry {
      * been installed since that commit. */
     uint64_t own_seq;
     uint8_t pull_first;
+    /* K631: client-local, set on a flush's or replay's observation: the image built on it holds zeros assumed from
+     * "no row", so it takes no base from memory (cbase_apply). */
+    uint8_t assumed_base;
 };
 
 /* A late fetch retains the identity it captured. Include every byte/view
