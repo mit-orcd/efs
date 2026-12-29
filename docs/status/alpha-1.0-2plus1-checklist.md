@@ -697,7 +697,7 @@ Historical October 22 legend (retained):
 | K571 | fsync() waits for data of other programs written to the same drive as a member's store | server, durability barrier (speed): the wait depends on data that is not EFS's | OPEN | no | [K571](k/K571.md) |
 | K572 | a member answers that a fence floor is sealed from a file whose directory sync never happened | server, storage fence durability (fragments); by reading, not reproduced | OPEN | no | [K572](k/K572.md) |
 | K573 | a file created and unlinked by a mount that is then killed keeps its metadata for good | metadata store, space never freed; no file data lost or held; shown on a mount with a test hold (`99b14b1145`) | OPEN | no | [K573](k/K573.md) |
-| K574 | an O_APPEND write() that was acknowledged is lost when it comes right after a write() into the same part returned EIO while an upload of it was out | client, append path; acknowledged bytes lost (write() returned its count, fsync() 0) | OPEN | unstated | [K574](k/K574.md) |
+| K574 | an O_APPEND write() that was acknowledged is lost when it comes right after a write() into the same part returned EIO while an upload of it was out | client, append path; acknowledged bytes lost (write() returned its count, fsync() 0) | FIXED | unstated | [K574](k/K574.md) |
 | K575 | bytes of a shared write() that returned -1 EIO can still be published when the background sweeper's upload of the part lands after the take-back | client, shared write path; bytes of a failed write() can become visible; red in a sliced unit, not seen on a mount | OPEN | no | [K575](k/K575.md) |
 | K576 | a member that cannot import a snapshot is sent the whole image again at once, back to back, for as long as it fails | server, raft snapshot send; wasted traffic while a member cannot import | OPEN | no | [K576](k/K576.md) |
 | K577 | the test runner rebuilds built targets while tests use them, so binaries of one tree can carry different build ids | test harness; a unit can start or link a file being rewritten, and ids can differ within one run | OPEN | no | [K577](k/K577.md) |
@@ -778,7 +778,7 @@ Historical October 22 legend (retained):
 | K652 | a rename(), link() or unlink() that was applied and is sent again returns ENOENT when another process removed the parent directory in between | error for a change that was made; in 1.0.1 by reading; by source, not run | OPEN | no | [K652](k/K652.md) |
 | K653 | the leader logs "voter node N answers again" for a member that is not running, when it begins to send that member a metadata image | server log, a wrong line; no call of a program is affected; also in 1.0.1 | OPEN | no | [K653](k/K653.md) |
 
-Current counts: 74 FIXED / 253 VERIFIED / 22 VERIFY / 21 CLOSED / 9 DECIDED / 274 OPEN (653 rows).
+Current counts: 75 FIXED / 253 VERIFIED / 22 VERIFY / 21 CLOSED / 9 DECIDED / 273 OPEN (653 rows).
 <!-- K-REGISTER:END -->
 
 

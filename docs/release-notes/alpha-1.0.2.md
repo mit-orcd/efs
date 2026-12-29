@@ -2,8 +2,8 @@
 
 **Alpha 1.0.2, tag `v1.0.2-alpha`.** Use disposable data on a trusted network, as with
 [alpha 1.0](alpha-1.0.md). The release tests ran on commit `7c714eee8060` (product code identical to `940b8f4070da`); the
-tagged commit differs from it in documents and one line of the test plan (`git diff --name-only 7c714eee8060 v1.0.2-alpha`
-lists files under `docs/` and `scripts/candidate_plan.tsv`). A build from the tag reports the tagged commit. What ran is under [What was tested](#what-was-tested). The
+tagged commit differs from it in documents and two lines of the test plan (`git diff --name-only 7c714eee8060 v1.0.2-alpha`
+lists files under `docs/`, `README.md` and `scripts/candidate_plan.tsv`). A build from the tag reports the tagged commit. What ran is under [What was tested](#what-was-tested). The
 [1.0.1 notes](alpha-1.0.1.md) stay true unless this page says otherwise.
 
 ## Upgrading from 1.0.1
@@ -157,7 +157,7 @@ Against 1.0.1 at `940b8f4070da`, three servers and two mounts on one host: no sl
   measurable difference in write speed in our test.
 - Over TCP ([K595](../status/k/K595.md)): one server with a full socket no longer delays the sends to the others; no
   measurable difference in write speed in our test, which had no such server.
-  Source: `scripts/evidence/k594/PLAN.md` at `128a40df6a12` (branch `claude/k594-runner`): 16 processes, three servers on the
+  Source: the measurement at commit `128a40df6a12`, which is not part of this release's files: 16 processes, three servers on the
   real network, six rounds, `f6cfa91a19` plus each change, not the release build. Where the copies were:
   [copies page](../status/2026-12/k594-rdma-send-copies.md).
 
@@ -184,7 +184,7 @@ Against 1.0.1 at `940b8f4070da`, three servers and two mounts on one host: no sl
 
 The limits of [1.0.1](alpha-1.0.1.md#known-limits) stay unless listed above as fixed.
 
-- [K652](../status/k/K652.md) (by reading; also in 1.0.1; release not decided): a `rename()`, `link()` or `unlink()` that was
+- [K652](../status/k/K652.md) (by reading; also in 1.0.1; planned for a later release): a `rename()`, `link()` or `unlink()` that was
   done can return `ENOENT` if another process removed the parent directory before the mount sent the request again, or
   `EBUSY` if the answering server stays busy until the call gives up.
 
@@ -204,7 +204,7 @@ The limits of [1.0.1](alpha-1.0.1.md#known-limits) stay unless listed above as f
   call took 0.62 s ([run page](../status/2026-12/gate102-run-20261229.md), part 7k122).
 - [K627](../status/k/K627.md) (also in 1.0.1): each 4 KiB `write()` with `O_APPEND` takes about 14 to 17 ms.
 - [K633](../status/k/K633.md): creating files in one directory gets slower as it grows: 159 files/s for 10,000 entries, 119
-  files/s for 100,000, on 1.0.1, one run each on shared hosts ([measurements](../status/2026-12/astra-measurements-20261228.md)).
+  files/s for 100,000, on 1.0.1, one run each on shared hosts ([measurements of Dec 28](../status/2026-12/astra-measurements-20261228.md)).
 - At its first start every server checks its drives before it confirms data. With three servers on one host, stopped by a
   kill, and 17,408 fragment files each, they were verified 6.6 to 7.2 s after their start with builds `6981ab7` and `7bb34f5`, not the release build
   ([take-over page](../status/2026-12/102-take-over-101-20261226.md)). A cold drive and larger stores were not measured.

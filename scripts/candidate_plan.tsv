@@ -340,6 +340,7 @@ K560	b	G	test_stale_pull_order	-	-	tcp	3	30
 K561	b	G	test_stale_pull_order	-	-	tcp	3	30
 K562	b	G	test_snap_cut_unsynced	-	-	tcp	3	30
 K566	b	G	test_k566_perror_export	-	-	tcp	3	30
+K574	b	G	test_append_taken_back,test_write_taken_back_exclusive,test_append_stage_order	-	-	tcp	3	30
 K490	b	G	test_k490_lost_copy,test_k490_member_mark,test_k490_rewrite_short,test_k490_truncate_unread	-	-	tcp	3	30
 K507	b	G	test_k507_damaged_apply,test_k507_mixed_builds,test_k507_import_halt,test_k507_damaged_member,test_k507_key_length,test_k507_apply_read,test_k507_apply_compact,test_k507_apply_time	-	-	tcp	3	30
 K510	b	G	test_k510_setattr_resend,test_k510_truncate_attr,test_k510_truncate_wire,test_k510_open_trunc_behaviour,test_k510_truncate_caller,test_k510_stale_resize_loop	-	-	tcp	3	30

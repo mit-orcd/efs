@@ -7,13 +7,13 @@ This reference lists the commands and settings of alpha 1.0.
 For setup and everyday use, start with the [user guide](alpha-1.0-guide.md).
 
 **Re-audited Nov 24 at devel `f6704c81d`** ([Stage 2 documents page](../status/2026-11/stage2-documents-20261124.md)):
-43 `efs-mgmt` commands, 11 `efsd` options and 9 `efs-fuse` options are in
+44 `efs-mgmt` commands, 14 `efsd` options and 9 `efs-fuse` options are in
 `include/efs/cli_help.h` and all are named here or in another user page
 (`python3 tests/test_cli_docs.py`, PASS). The seven rows that were *proposed* were decided on Nov 24 ([D61](../status/decisions.md#d61--alpha-10-surface-the-proposed-operator-commands-user-nov-24));
 see the [record](#decision-of-the-proposed-rows-nov-24) at the end of this page.
 
 [Alpha guide](alpha-1.0-guide.md) · [POSIX subset](alpha-1.0-posix.md) ·
-[Release notes draft](../release-notes/alpha-1.0.md) ·
+Release notes of [1.0](../release-notes/alpha-1.0.md), [1.0.1](../release-notes/alpha-1.0.1.md) and [1.0.2](../release-notes/alpha-1.0.2.md) ·
 [Findings](../status/2026-10/s-docs-alpha-1.0-20261024.md)
 
 The alpha profile (A2) is: Linux FUSE client, RDMA or TCP, direct fragment
@@ -45,6 +45,7 @@ build switch, no environment variable; findings F7 and F8 closed).
 | `efsd --init-cluster ADDR:PORT STORAGE` | in | Once, on an empty store: creates a cluster and exits (K498) |
 | `efsd ADDR:PORT STORAGE` | in | Starts or restarts the node of that store; refuses a store that names no member (K33, K498) |
 | `efsd --join [SEED] STORAGE` | in | Joins through SEED or local-subnet discovery, or restarts a joined store |
+| `efsd --rebuild-kv STORAGE` | in | Once, with the member stopped: replaces its damaged metadata engine with the other members' images and exits; refuses, changing nothing, unless a majority of the voters without this member is sound (K548, [steps](../operations/operations.md#a-member-whose-metadata-store-is-damaged)) |
 | `STORAGE` (1–24 roots, comma-separated) | in | Deployment input |
 | `--listen ADDR:PORT` | in | A joiner's own endpoint; needed when it cannot be derived (several nodes on one host) |
 | `--discovery-port N`, `--discover-on IFACE` | in | Deployment input for discovery (default UDP 17430; 0 turns it off) |
