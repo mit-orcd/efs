@@ -19,13 +19,15 @@ N=0
 on() { # host, command as typed; runs it from the installed tree
   N=$((N+1)); local h=$1 cmd=$2 out="$B/out/$N" o t=0
   echo "--- [$N] $h\$ $cmd"
-  sh1 "$h" "screen -dmS $RUN-$N bash -c '$PREP; cd $B/efs && { $cmd; echo rc=\$?; } > $out 2>&1'"
+  # The screen stays 20 minutes: server.sh leaves efsd in the shell's process group, so closing it would end efsd.
+  printf '%s\n' "$PREP" "cd $B/efs && { $cmd; echo rc=\$?; } > $out 2>&1" "sleep 1200" | "$ORCD" "$h" "cat > $B/cmd/$N && screen -dmS $RUN-$N bash $B/cmd/$N"
   while [ $t -lt 40 ]; do o=$(sh1 "$h" "cat $out" 2>/dev/null); grep -q '^rc=' <<<"$o" && break; sleep 5; t=$((t+1)); done
   echo "$o" | grep -v 'striped XFS' | cut -c1-400
   grep -q '^rc=0$' <<<"$o" || echo "!!! [$N] did not end with rc=0"
 }
 
-sh1 "$M" "test ! -e $B && mkdir -p $B/out && ln -s $TREES/old $B/efs && mkdir -p $(dirname $MNT) && mkdir $MNT" || { echo STOP setup; exit 1; }
+sh1 "$M" "test ! -e $B && mkdir -p $B/out $B/cmd && ln -s $TREES/old $B/efs && mkdir -p $(dirname $MNT) && mkdir $MNT" || { echo STOP setup; exit 1; }
+"$ORCD" "$M" "cat > $B/typed_tree.py" < "$(dirname "$0")/typed_tree.py" || exit 1
 IP=()
 for h in "${S[@]}"; do
   sh1 "$h" "mountpoint -q /data1/05 && test -w /data1/05 && mkdir /data1/05/$RUN && mkdir $STORE" || { echo "STOP slot on $h"; exit 1; }
