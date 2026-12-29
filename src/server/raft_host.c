@@ -4630,8 +4630,8 @@ static int snap_nothing_queued(struct host_group *g, uint64_t incl)
 {
     if (!g->snap_none_said) {
         g->snap_none_said = 1;
-        efs_telemetry_log(0, "raft-snap: no export queued group=%u incl=%llu: kv store busy, the snap point stays "
-                "and the log is not cut\n", g->group, (unsigned long long)incl);
+        efs_telemetry_log(0, "raft-snap: kv store busy, no image started group=%u incl=%llu\n", g->group,
+                (unsigned long long)incl);
     }
     return EFS_ERR_AGAIN;
 }
