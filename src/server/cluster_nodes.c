@@ -9,42 +9,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-void server_sync_local_membership(struct efsd_server *s)
-{
-    if (!s || s->id == 0)
-        return;
-    pthread_mutex_lock(&s->lock);
-    server_dedupe_nodes_locked(s);
-    struct efs_node *local = NULL;
-    for (uint32_t i = 0; i < s->node_count; i++) {
-        if (s->nodes[i].id == s->id) {
-            local = &s->nodes[i];
-            break;
-        }
-    }
-    if (!local) {
-        if (s->node_count >= EFS_MAX_NODES) {
-            pthread_mutex_unlock(&s->lock);
-            /* sync: startup, before the reporter exists */
-            fprintf(stderr, "Cannot insert local node %u: membership full\n",
-                    s->id);
-            return;
-        }
-        local = &s->nodes[s->node_count++];
-        memset(local, 0, sizeof(*local));
-        local->id = s->id;
-    }
-    strncpy(local->addr, s->addr, sizeof(local->addr) - 1);
-    local->addr[sizeof(local->addr) - 1] = '\0';
-    local->port = s->port;
-    server_format_storage_paths(s, local->storage_path, sizeof(local->storage_path));
-    local->quota = s->quota;
-    local->token = s->mstore.token;
-    /* used left as-is (usage.bin / prior counter). */
-    server_dedupe_nodes_locked(s);
-    pthread_mutex_unlock(&s->lock);
-}
-
 /* mkdir -p, leaf first. `path` is writable and is restored before return.
  * The top-down walk did mkdir("/data1"), mkdir("/data1/06"), ... on every
  * new fragment directory: 9 304 mkdir for 2 360 fragment writes in one
