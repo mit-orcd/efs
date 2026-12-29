@@ -340,7 +340,7 @@ static int set_commit(const struct efs_chunk_rec *a, uint64_t n)
 }
 static void set_arm(const char *kind)
 {
-    int span = !strcmp(kind, "span"), fold = !strcmp(kind, "fold");
+    int span = !strncmp(kind, "span", 4), fold = !strncmp(kind, "fold", 4), over_b = strstr(kind, "over B") != NULL;
     uint64_t base1 = setup();
     struct efs_meta_row row;
     CHECK(efs_meta_apply_get_inode(host.kv, ino, &row) == EFS_OK, "row");
@@ -364,6 +364,11 @@ static void set_arm(const char *kind)
     if (!getenv("K121_NO_STAMP"))
         stamp();
     int rb = report(94, &b0);
+    if (over_b) { /* A's record built over B's published image: nothing but the epoch is old */
+        a[0] = rec(93, 2, b0.chunk_generation, span ? 16 : 0);
+        a[0].chunk_index = 0;
+        { uint8_t u[16] = {93}; a[0].chunk_generation = efs_meta_candidate_gen(u, 1, 2, 0, 0); }
+    }
     admit(93, &a[0]);
     admit(93, &a[1]);
     int first = set_commit(a, 1), second = -1;
@@ -407,6 +412,8 @@ int main(void)
         set_arm("whole");
         set_arm("span");
         set_arm("fold");
+        set_arm("span over B");
+        set_arm("fold over B");
         own_order(1, 0, "cut, A admitted after B published");
         own_order(0, 0, "no cut, A admitted after B published");
         own_order(1, 1, "cut, A admitted before B published");
@@ -420,6 +427,8 @@ int main(void)
     set_arm("whole");
     set_arm("span");
     set_arm("fold");
+    set_arm("span over B");
+    set_arm("fold over B");
     /* 1: an uncut record whose lane is stamped is packed at the row's epoch and applies */
     uint64_t base = setup();
     struct efs_chunk_rec r = rec(93, 2, base, 0);

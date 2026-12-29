@@ -233,8 +233,11 @@ K106, K109 and the
 a mount keeps a low size; K628's new-epoch `write()` route on a mount (unit only); the by-receipt rule on a mount (no arm reaches it,
 below); per-record refusal counts and times.
 
-The `k208` pair is the mounted red and green for the repack: the same shrinks, refused and replayed by the client on the
+The test did not get its own commit: it went in with the `judge()` change (`43a29798ca`), and no rebase. Its zero-stale
+expectation rests on two runs and one more under a time-bounded repack loop. The `k208` pair is the mounted red and green for the repack: the same shrinks, refused and replayed by the client on the
 base, packed again by the server on the head (fcstor004, `cells` tree = base, three members and two mounts, TCP).
+
+Linux (`fcstor004`): `test_k121_repack.py` PASS, the five set arms as on the Mac; `k208` PASS in 23.9 s.
 
 ## Why `late_truncate` ended E, and what it can prove
 
@@ -256,10 +259,13 @@ between the two (a new fault hook, product code under `EFS_FAULTS`). Not built; 
 
 | mount B | result |
 |---|---|
-| does not have the file open (A owns it alone) | the order **cannot be made**: `truncate()` does not return while A's report is held (both calls EIO or done at about 30.7 s); the set itself is aborted by `txn-recover` at 7.6 s. By source a sole owner is recalled before the cut |
+| does not have the file open (A owns it alone) | the order **cannot be made**: `truncate()` does not return while A's report is held (both calls EIO or done at about 30.7 s); the set itself is aborted by `txn-recover` at 7.6 s. The lead's reading is that a sole owner is recalled before the cut; not checked here |
 | has it open for writing (`K121_SHARED=1`, `write()` publishes) | **PASS** 4 of 4: `truncate()` 0 at 7.0 to 9.0 s with the report held; `write()`+`fsync()` 0 at 7.1 to 9.2 s; size 1,048,576 on B, the write ordered after the cut (allowed: `write()` had not returned) |
 
-The base passes too: this is the parked-PREPARE condition (recovery, then the resend), not a red for the repair.
+The base passes too: this is the parked-PREPARE condition (recovery, then the resend), not a red for the repair. Measured
+7 to 9 s, against the "6 s" this replaces (which was read from constants). The held report is A's (B only holds the file
+open); it was dispatched at release, and no `report-stale` or `report-repack` line is in the members' logs. What the client
+heard and whether it replayed was not recorded.
 
 ## After the lead's reading of the cure and the third reading
 
@@ -297,22 +303,30 @@ the row's epoch. The set and the replay are below.
 
 **The same as a real set over two groups** (`ff9e64e15f`): A's two records through the real pack, chunk stages,
 inode pin, decision and resolve; a refused set is aborted and sent again at the row's epoch over what stands. A's chunk 0
-record as a whole image, a 16-byte span, and a fold.
+record as a whole image, a 16-byte span and a fold, and span and fold again built over B's image.
 
 ```
 this tree
 SET whole: B rc=0; A first rc=0 second rc=-1; chunk0 A's image + 0 span(s); chunk1 A's; size 4 chunks
 SET span: B rc=0; A first rc=-14 second rc=0; chunk0 B's image + 1 span(s); chunk1 A's; size 4 chunks
 SET fold: B rc=0; A first rc=-14 second rc=0; chunk0 A's image + 0 span(s); chunk1 A's; size 4 chunks
+SET span over B: B rc=0; A first rc=0 second rc=-1; chunk0 B's image + 1 span(s); chunk1 A's; size 4 chunks
+SET fold over B: B rc=0; A first rc=0 second rc=-1; chunk0 A's image + 0 span(s); chunk1 A's; size 4 chunks
 1.0.1
 SET whole: B rc=0; A first rc=-14 second rc=0; chunk0 A's image + 0 span(s); chunk1 A's; size 4 chunks
 SET span: B rc=0; A first rc=-14 second rc=0; chunk0 B's image + 1 span(s); chunk1 A's; size 4 chunks
 SET fold: B rc=0; A first rc=-14 second rc=0; chunk0 A's image + 0 span(s); chunk1 A's; size 4 chunks
+SET span over B: B rc=0; A first rc=-14 second rc=0; chunk0 B's image + 1 span(s); chunk1 A's; size 4 chunks
+SET fold over B: B rc=0; A first rc=-14 second rc=0; chunk0 A's image + 0 span(s); chunk1 A's; size 4 chunks
 ```
 
-Chunk 0, chunk 1 and the size end the same in all three. The span and the fold are refused first on **both** trees (their
-condition names the image B replaced) and are sent again over B's, so B's other bytes stay. The whole-image set is
-accepted at once here and on the second send on 1.0.1. Record generations, not file bytes: this unit holds no data.
+Chunk 0, chunk 1 and the size end the same on both trees in all five. A span or fold built over the seed image B then
+replaced is refused first on **both** trees and sent again over B's. The arms that reach the difference are **over B**: the
+record is built over B's published image and only its epoch is old. This tree accepts it at once; 1.0.1 refuses the set
+and accepts the second send; same bytes' records either way, so B's image stays under A's span. The whole-image replay is a
+new unconditional whole image at the row's epoch, as the client re-sends a full UNCOND body (`write.c` 2438-2443).
+Record generations, not file bytes: this unit holds no data. The first runs of these arms showed 66 chunks of size: the
+harness's stand-in for the stamp claimed a size, fixed to claim none past the cut.
 
 So the claim is: **a relabelled record replaces nothing that an unrelabelled record of the same writer would not replace on
 1.0.1.** A relabelled record's `expected_gen` is the generation the member read at the pack, where an unconditional image
@@ -345,15 +359,18 @@ its siblings. Not changed, not measured, no unit: whether a stamped PREPARE is s
   FUSE); no unit drives this server path with a lagging lane.
 - When the callback's read index answers NOT_PRIMARY with a hint the reply is BUSY without the hint. The read loop moves
   off a member after 3 hintless BUSY answers (K395, `RPC_BUSY_MOVE_N`), so it does not stay on the lagging one. By source.
-- How often the four tries ran out: **not counted**. The storm run had no detection, so this route used none there.
+- How often the four tries ran out: **not measured**. `efs_meta_stat_exhausted()` counts it and the read telemetry line
+  prints `stat_exhausted`, but no kept log of these runs holds that line. The storm run had no detection.
 
-**Callers of `efs_meta_apply_getattr`, `_rev`, `_cached`** (by source). Server, all in request handlers that already wait
-for proposals and read indexes through `host_txn_coord`, so none on the pump or an apply thread: `raft_host.c`
+**Callers of `efs_meta_apply_getattr`, `_rev`, `_cached`** (by source). `attr.c`'s two wrappers call `_rev` and add no caller. Server
+request paths, which already wait for proposals and read indexes through `host_txn_coord`: `raft_host.c`
 `server_raft_host_getattr`, `_hold`, `host_lookup_once`, `host_victim_check`, `host_unlink_txn` (also reached by the expiry
 delete through `server_raft_host_submit`), `host_utimens`, `host_truncate_lazy`, `server_raft_host_setattr`, `_link`,
-`_rename_at`, `_lookup_path`. Without the callback, so BUSY for a lane above the row: the query catalogue and disk
-builders (`query_catalog.c`, `query_disk.c`, `query_disk_incremental.h`), the bench tools, the simulator (which reads and
-retries itself). None of these function bodies takes a mutex, lock or hold before the call (scan of each body by source).
+`_rename_at`, `_lookup_path`. The callback is process-wide, so the **query thread** reaches it too
+(`host_query_thread` → the catalogue and disk builders): over a frozen snapshot it waits for one read index, the row
+cannot rise, and the build gets BUSY. By source, not run. Without a host there is no callback: the bench tools and the
+simulator (which reads and retries itself). No lock or hold is taken before the call in these bodies or in the frames that call them (`_submit`'s one mutex is
+released first): a scan by source for lock and hold calls, not a proof over every outer frame or thread.
 
 ## Point 1: what needs the captured epoch of an uncut record
 | place | needs it? | line |

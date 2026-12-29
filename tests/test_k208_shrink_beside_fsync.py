@@ -169,7 +169,7 @@ def main(c):
     print(f'run: {len(stale)} stale rounds on A, {repacks} report-repack lines on the members', flush=True)
     if stale:
         bad.append(f'A logged {len(stale)} stale rounds: the server packs such a report again itself')
-    if not repacks:
+    if not repacks and not stale:
         bad.append('no report-repack line on any member: the run tested nothing')
     for f, who in ((fd, 'A'), (cut, 'B')):
         try:
