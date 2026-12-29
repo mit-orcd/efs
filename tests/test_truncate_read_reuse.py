@@ -7,6 +7,9 @@ root = Path(__file__).resolve().parents[1]
 s = csrc.module('raft_host','EFS_TRUNCATE_HOST_SOURCE')
 a = s.index('static void host_truncate_lazy(')
 b = s.index('\nvoid server_raft_host_setattr(', a)
+# K628: the callback the library calls when a lane is above the inode row
+u = s.index('static int host_stat_lane_above(')
+above = s[u:s.index('\nstatic int host_read_inode_lanes_reuse(', u)]
 # K121: the precondition is to say whether it passed by receipt (`int *by_receipt`); until the header has it, the
 # stub cannot tell the handler, which is why the last case fails on today's handler.
 told = 'by_receipt' in (root / 'include/efs/meta_apply.h').read_text()
@@ -83,9 +86,17 @@ static int host_propose(struct efs_raft_host *p,uint8_t g,const uint8_t *cmd,uin
 static int host_wait_verdict(struct efs_raft_host *p,uint8_t g,uint64_t idx,uint64_t term,int *hint){(void)p;(void)g;(void)idx;(void)term;(void)hint;verdicts++;if(fail_verdict&&verdicts==1)return EFS_ERR_STALE;read_epoch++;return EFS_OK;}
 static void set_inode_rc(struct efs_msg_inode_reply *out,int rc,int hint){(void)hint;out->status=rc==EFS_OK?EFS_INODE_RPC_OK:rc==EFS_ERR_STALE?EFS_INODE_RPC_STALE:EFS_INODE_RPC_BUSY;}
 static void stat_to_inode(const struct efs_meta_stat *st,struct efs_inode *out){out->ino=st->ino;out->size=st->size;}
-''' + s[a:b] + r'''
+static uint64_t now_us_(void){return 1;}
+static int raft_dbg_on(void){return 0;}
+''' + above + s[a:b] + r'''
 static void reset(void){receipt_mode=captures=receipt_calls=0;gone_at=gone_calls=own_left=lock_finishes=finishes=reads[0]=reads[2]=collects=proposals=verdicts=forwarded=sess_rc=precond_rc=preconds=0;fail_group=-1;fail_verdict=post_error=0;read_epoch=1;hosted=1;}
 int main(void){
+ /* K628: the inode group's read index is taken anew, whatever the caller's read had covered; a refusal takes none */
+ {uint8_t ig=efs_raft_shard_group(efs_kv_inode_shard(1));
+  assert(host_stat_lane_above(NULL,1,3,2,1,0,0)==EFS_OK&&reads[ig]==1&&!reads[2-ig]);
+  assert(host_stat_lane_above(NULL,1,3,2,1,1,1)==EFS_ERR_BUSY&&reads[ig]==1);
+  fail_group=ig;assert(host_stat_lane_above(NULL,1,3,2,1,0,0)==EFS_ERR_BUSY);
+  puts("K628 lane above the row: inode group read again, refusal without one PASS");}
  struct efs_opid_req q={.id={.client_uuid={1},.session_epoch=1,.seq=1}};
  struct efs_msg_inode_reply out;
  struct efs_meta_trunc_expect ex={5,1,100,93};

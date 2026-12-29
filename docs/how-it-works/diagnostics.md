@@ -448,6 +448,7 @@ Found: 163 diagnostic keys in 416 (key, function) rows, 38 error codes; 508 `fpr
 | `shared-take-back` | `src/client/write.c` | `efs_dcache_take_back` | `client/write` |
 | `stage-evict` | `src/client/stage_evict.c` | `evict_cold_tabs` | `client/stage_evict` |
 | `stage-evict` | `src/client/stage_evict.c` | `evict_pass` | `client/stage_evict` |
+| `stat-lane-above` | `src/server/raft_host.c` | `host_stat_lane_above` | `server/raft_host` |
 | `stop-refused` | `src/client/efs_fuse/release.c` | `efs_control_drain` | `client/efs_fuse.release` |
 | `storage-budget` | `src/server/efsd.c` | `main` | `server/efsd` |
 | `storage-fence` | `src/server/raft_host.c` | `host_fence_drain` | `server/raft_host` |
