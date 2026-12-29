@@ -1,9 +1,15 @@
-/* Link probe only. File requests must have been refused before dispatch.
- * Keep the real member-table and GC health dependencies visible at link time.
- * In particular do not turn loading membership into a successful empty read. */
+/* Metadata-only daemon. Reject file requests before dispatch. */
 #include "storage_port.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+
+/* There is no fragment journal. Expiry still comes from the Raft host. */
+void server_reclaim_status(struct efsd_server *s, struct efs_reclaim_status *out)
+{
+    (void)s;
+    memset(out, 0, sizeof(*out));
+}
 
 static _Noreturn void unexpected_storage(const char *name)
 {

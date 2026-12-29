@@ -15,7 +15,6 @@ int server_compute_roots_usage(struct efsd_server *s, uint64_t *usage);
 struct efs_export *server_export_acquire_locked(struct efsd_server *s, efs_export_id_t id);
 struct efs_export *server_export_acquire_or_create_locked(struct efsd_server *s, efs_export_id_t id);
 void server_export_put(struct efsd_server *s, struct efs_export *ex);
-void server_gc_status(struct efsd_server *s, struct efs_msg_gc_status_reply *out);
 void server_put_sync_abandon(void);
 int server_put_sync_commit(struct efsd_server *s, uint32_t *roots);
 uint32_t server_put_sync_history(struct efs_data_commit_history *out);
@@ -55,6 +54,7 @@ int server_packer_start(struct efsd_server *s);
 void server_packer_stop(void);
 
 /* reclaim.c */
+void server_reclaim_status(struct efsd_server *s, struct efs_reclaim_status *out);
 int server_full_answer(struct efsd_server *s, int rc, struct efs_put_full *full);
 int server_reclaim_accept(struct efsd_server *s, const struct efs_reclaim_item *items, uint32_t n, int32_t *rc);
 int server_reclaim_init(struct efsd_server *s);

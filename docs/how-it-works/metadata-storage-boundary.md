@@ -26,7 +26,7 @@ The existing daemon skips storage workers and storage barriers in metadata
 mode. It still maintains a node table. A join changes peers, records their
 addresses and persists them. A restart loads them and may rejoin in the
 background. A heartbeat also reports GC activity and expiry. The following
-definitions in `store.c` need a common home before the file can be omitted.
+definitions were in `store.c` at the wire revision.
 
 - `server_dedupe_nodes_locked` – Merge repeated node IDs under the server lock.
 - `server_format_storage_paths` – Render the path field for the node record or HELLO.
@@ -39,12 +39,18 @@ definitions in `store.c` need a common home before the file can be omitted.
 - `server_save_nodes` – Save the peer list on join or startup.
 - `server_sync_local_membership` – Refresh the local node by ID.
 
-The probe target `make efsd-meta` deliberately leaves those symbols
-unresolved. A no-op for any of them would change the running mode.
-`storage_none.c` keeps the UUID and epoch validation from
-`put_fence.c:323–328` for local session revocation. There is no fragment
-certificate to write. An unexpected file operation reports its function
-and stops. The regular `efsd` target still uses its original objects.
+## Shared code on the 1.0.2 branch
+
+Both targets link the node and peer table routines in `cluster_nodes.c`,
+the background rejoin in `cluster.c` and the heartbeat in `server_health.c`.
+The heartbeat always samples expiry. Its storage call reads the live
+reclaim journal in `efsd`. In `efsd-meta`, `storage_none.c` returns zero
+reclaim counters because this mode has no fragment journal.
+
+The reduced daemon keeps the UUID and epoch check for local revocation.
+There is no fragment certificate to write. File operations must be
+refused before dispatch. An unexpected storage call reports its function
+and stops. The tables below describe the original wire revision.
 
 ## Call sites
 
