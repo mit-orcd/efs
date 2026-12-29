@@ -262,10 +262,11 @@ def k628(c, a, b, hold, gfile):
     and a truncate() on another mount stamps the lane. Then the program writes at the size fstat() returned. A mount
     sends GETATTR to the member that answered the last one, so both groups are on member 3 for the first fstat() and
     are moved off it before the held one."""
-    cut = 100
     for n, (ci, group) in enumerate((ci, g) for ci in (65, 66, 67, 68) for g in (0, 2)):
-        name, old = f'f{n}', (ci + 1) * CS
-        put(b.path / name, 0, b'0' * cut)
+        # the cut is inside the tail chunk, above all the other lane holds: the tail's lane left out gives less than both
+        name, old, cut = f'f{n}', (ci + 1) * CS, ci * CS + 1000
+        want = b'0' * 100 + bytes(ci * CS - 100) + b'x' * 1000
+        put(b.path / name, 0, b'0' * 100)
         put(b.path / name, ci * CS, b'x' * CS)
         both_groups_led(c, 3, 3)
         fd = os.open(a.path / name, os.O_RDONLY)  # a writable open may answer fstat() itself
@@ -309,8 +310,8 @@ def k628(c, a, b, hold, gfile):
         put(a.path / name, size, b'Z' * 10)
         fresh = k.Mount(c, 2, f'fresh{n}')
         got = get(fresh.path / name, 0, cut)
-        print(f'old bytes below the new size: {got.count(b"0")} of {cut}')
-        if size not in (old, cut) or got != b'0' * cut:
+        print(f'bytes below the new size that changed: {sum(x != y for x, y in zip(got, want)) + cut - len(got)} of {cut}')
+        if size not in (old, cut) or got != want:
             print('RESULT FAIL: fstat() answered neither size, and pwrite() at it replaced old bytes')
             return 1
         print('RESULT PASS: the state was met, the size is one of the two and the old bytes stand')
