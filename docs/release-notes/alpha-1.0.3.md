@@ -22,9 +22,9 @@ Change every mount with them: a 1.0.3 mount on 1.0.2 servers, or the reverse, ha
 
 - **Coming from 1.0.1:** follow the [1.0.2 steps](alpha-1.0.2.md#upgrading-from-101) with the 1.0.3 build, and read their
   warning first. There is no supported way back to 1.0.1.
-- **GAP: tested.** The upgrade from 1.0.2, and a return to 1.0.2, have not been run.
+- **GAP: tested.** The upgrade from 1.0.2 on kept stores. The way back to 1.0.2: not run.
 
-## Faster
+## Reading
 
 **GAP: figures of the comparison with 1.0.2.**
 
@@ -37,7 +37,8 @@ Change every mount with them: a 1.0.3 mount on 1.0.2 servers, or the reverse, ha
 ## One new limit
 
 A mount that an operator shuts out (`efs-mgmt raft-session ... fence`) **while it is still running** may answer `read()` of a
-file it had to itself with older bytes, for up to 1 s; after that `read()` returns `EIO`. The longest time seen was 0.75 s,
+file it had to itself with older bytes. The check of the mount's right is at most 1 s old when a `read()` begins to be
+answered; the reply itself may come a little later. After that `read()` returns `EIO`. The longest time seen was 0.75 s,
 from the return of another mount's `write()`, in one run over TCP with three servers and both mounts on one host
 (`77081af75f`, whose product code is that of this release). A page of an `mmap()` mapping that is read from the servers in that
 time is such a `read()` (by reading the code, not run).
@@ -61,3 +62,5 @@ stays: this release changes no server code and repairs none of those entries.
 ## What was tested
 
 **GAP: the release run and the comparison with 1.0.2.**
+
+- A `read()` held across another mount's recall of the file (K668): unit, no mounted form.

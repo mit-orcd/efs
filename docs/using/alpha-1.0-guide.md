@@ -53,9 +53,10 @@ Contributor test gates and measurement requirements are in
 
 The wrapper scripts run the binaries from the checkout (`./efsd`,
 `./efs-fuse`); start them from any directory, they change to the checkout.
-Servers and clients of a cluster must run the same build: a peer or client
-with another build identity is refused at connection. Upgrades therefore
-stop everything, replace all binaries and start again. A change of the store
+Run one build on all servers and clients. A server refuses another server with
+another build identity; mounts and servers refuse each other when their
+protocol numbers differ, so a mount of another build with the same number is
+not refused. Upgrades therefore stop everything, replace all binaries and start again. A change of the store
 format needs a fresh format; there is no migration. The one exception is
 1.0.1 to 1.0.2: a 1.0.2 server takes over a 1.0.1 store, with no way back.
 Follow [its steps](../release-notes/alpha-1.0.2.md#upgrading-from-101) before you start one. 1.0.3 uses the stores of 1.0.2
