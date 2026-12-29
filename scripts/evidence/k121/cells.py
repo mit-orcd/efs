@@ -152,13 +152,21 @@ def late(c, a, b):
 def coord(c, a, b, hold, leader):
     put(a.path / 'f', 0, b'0' * (4 * CS))
     fd = os.open(a.path / 'f', os.O_WRONLY)
-    assert os.pwrite(fd, b'1' * (4 * CS), 4 * CS) == 4 * CS   # past the end: one set over both groups
+    # K121_SHARED=1: mount b holds the file open for writing, so write() itself publishes (shared mode) and no recall
+    # stands before b's truncate(). The held call is then write(), still running when truncate() is called.
+    shared = os.environ.get('K121_SHARED') == '1'
+    if shared:
+        other = os.open(b.path / 'f', os.O_WRONLY)
+    else:
+        assert os.pwrite(fd, b'1' * (4 * CS), 4 * CS) == 4 * CS   # past the end: one set over both groups
     Path(hold).write_text('decide')
     res = {}
 
     def sync():
         t = time.monotonic()
         try:
+            if shared:
+                res['wrote'] = os.pwrite(fd, b'1' * (4 * CS), 4 * CS)
             os.fsync(fd)
             res['rc'] = 0
         except OSError as e:
@@ -179,6 +187,15 @@ def coord(c, a, b, hold, leader):
     print(f'DECIDE held by member {who}; asked arm: {"leader" if leader else "follower"}', flush=True)
     t0 = time.monotonic()
     c.stop(who, signal.SIGKILL)
+    # The survivors hold the writer's next report (EFS_MSG_REPORT_CHUNKS = 67) before dispatch: its resend
+    # cannot run until the truncate() has returned.
+    fifos = []
+    for i in (1, 2, 3):
+        if i != who:
+            fifo = f'{hold}.fifo{i}'
+            os.mkfifo(fifo)
+            Path(f'{hold}.report{i}').write_text(f'67 -1 0 {fifo}\n')
+            fifos.append((i, fifo))
     os.unlink(hold)
     mine = b.path / 'f'
     try:
@@ -187,21 +204,41 @@ def coord(c, a, b, hold, leader):
     except OSError as e:
         print(f'truncate() errno {errno.errorcode[e.errno]} after {time.monotonic() - t0:.2f} s')
     cut_at = time.monotonic()
+    held = [i for i, _ in fifos if 'HOLD_REQUEST_FILE holds type=67' in c.last_run(i)]
+    print(f'reports held at the truncate() return, by member: {held}', flush=True)
+    for i, fifo in fifos:
+        if os.path.exists(f'{hold}.report{i}'):
+            os.unlink(f'{hold}.report{i}')      # never fired: disarm
+        try:
+            os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))
+        except OSError:
+            pass                                # nobody is waiting on it
     th.join(120)
     if not th.is_alive():
         try:
             os.close(fd)        # or the dead member's mount cannot be unmounted
         except OSError:
             pass
-    print(f'writer fsync(): {res.get("rc", "still blocked")} after {res.get("s")} s')
+    print(f'writer {"write()+" if shared else ""}fsync(): {res.get("rc", "still blocked")} after {res.get("s")} s')
     show(c, r'txn-recover|applied truncate-lazy [^\n]*kind=1|K208 DECIDE held|report-busy')
     if res.get('rc') is not None and res['end'] < cut_at:
         print('RESULT NOTRUN: fsync() returned before the truncate() did: its resend did not cross the shrink')
         return 2
-    if res.get('rc') == 0 and res['s'] <= 30:
-        print('RESULT PASS: fsync() 0 within 30 s')
+    if not held:
+        print('RESULT NOTRUN: no resend was held: the order was not made')
+        return 2
+    want = 2 * CS + 100     # write() returned before truncate() was called: its bytes past the cut are gone
+    size, data = os.stat(mine).st_size, get(mine, 0, 8 * CS)
+    cut = size == want and data == b'0' * want
+    # a write() still running when truncate() was called may also be ordered after it
+    after = shared and size == 8 * CS and data == b'0' * want + bytes(4 * CS - want) + b'1' * (4 * CS)
+    print(f'second mount: size {size} (cut {want}), {"cut stands" if cut else "write after the cut" if after else "OTHER"}', flush=True)
+    if shared:
+        os.close(other)     # or mount b cannot be unmounted
+    if res.get('rc') == 0 and res['s'] <= 30 and (cut or after):
+        print(f'RESULT PASS: fsync() 0 within 30 s, {"the cut stands" if cut else "write() ordered after the cut"}')
         return 0
-    print('RESULT FAIL: fsync() did not return 0 within 30 s')
+    print('RESULT FAIL: fsync() did not return 0 within 30 s, or the cut did not stand')
     return 1
 
 
@@ -441,7 +478,10 @@ def main():
     c = k.Cluster(work, 'c', (1, 2, 3), env)
     try:
         for i in (1, 2, 3):
-            c.start(i, join=None if i == 1 else 1, extra_env=first if i == 3 else None)
+            extra = first if i == 3 else None
+            if arm == 'coord':
+                extra = {'EFS_FAULT_HOLD_REQUEST_FILE': f'{hold}.report{i}'}
+            c.start(i, join=None if i == 1 else 1, extra_env=extra)
         c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
         lead = 1 if arm == 'coord' and leader else 3
         # K628: a follower answers GETATTR itself only when no one member leads both groups

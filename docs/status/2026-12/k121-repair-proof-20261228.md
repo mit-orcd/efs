@@ -229,7 +229,7 @@ entry reaches `host_stat_lane_above` (the state needs the pause hook); its count
 K106, K109 and the
 `tests_for` lists were not run: the whole lists run on the joined head.
 
-**Carried by source only** (to the K row by name): the 6 s recovery of parked PREPAREs after a killed coordinator; how long
+**Carried by source only** (to the K row by name): how long
 a mount keeps a low size; K628's new-epoch `write()` route on a mount (unit only); the by-receipt rule on a mount (no arm reaches it,
 below); per-record refusal counts and times.
 
@@ -247,6 +247,19 @@ the state check. With `judge()` taught the two lines (self-test, 11 cases), head
 **This arm cannot reach the by-receipt rule on any tree.** That rule needs a receipt to appear between the probe and the
 capture of one call; the arm releases its copy long after the commit. A mounted red and green for it needs a test hold
 between the two (a new fault hook, product code under `EFS_FAULTS`). Not built; asked.
+
+## Coordinator killed across a shrink (the parked-PREPARE condition)
+
+**The order it needs:** the set PREPAREd and not decided, its member killed, and the writer's resend **not run** until the
+`truncate()` has applied. The arm holds the survivors' next `REPORT_CHUNKS` (`EFS_FAULT_HOLD_REQUEST_FILE`) until
+`truncate()` returns. `cells.py coord`, fcstor004, head and base, coordinator follower and leader:
+
+| mount B | result |
+|---|---|
+| does not have the file open (A owns it alone) | the order **cannot be made**: `truncate()` does not return while A's report is held (both calls EIO or done at about 30.7 s); the set itself is aborted by `txn-recover` at 7.6 s. By source a sole owner is recalled before the cut |
+| has it open for writing (`K121_SHARED=1`, `write()` publishes) | **PASS** 4 of 4: `truncate()` 0 at 7.0 to 9.0 s with the report held; `write()`+`fsync()` 0 at 7.1 to 9.2 s; size 1,048,576 on B, the write ordered after the cut (allowed: `write()` had not returned) |
+
+The base passes too: this is the parked-PREPARE condition (recovery, then the resend), not a red for the repair.
 
 ## After the lead's reading of the cure and the third reading
 
