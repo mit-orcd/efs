@@ -45,6 +45,7 @@ def main():
     c = k.Cluster(work, 'c', [1, 2, 3], env)
     verdict, detail = 'NOTRUN', ''
     m = None
+    fuse = None
     gdb = None
     logp = work / 'k614.log'
     try:
@@ -55,32 +56,26 @@ def main():
         mnt.mkdir(parents=True)
         cmdf = work / 'gdb.cmd'
         outf = work / 'gdb.out'
+        log = open(logp, 'w')
+        fuse = subprocess.Popen([str(k.FUSE), c.ep(1), str(mnt), '-f', '-ofsname=none,subtype=efs-fuse'],
+                                stdout=log, stderr=subprocess.STDOUT, env=env)
+        assert wait_for(lambda: fuse_type(mnt).startswith('fuse.efs'), 40), \
+            f'{mnt}: findmnt does not show fuse.efs*: ' + logp.read_text(errors='replace')[-1500:]
+        (mnt / 'f').write_bytes(b'k614' * 1024)
+        assert (mnt / 'f').read_bytes() == b'k614' * 1024
+        pid = fuse.pid
         script = work / 'gdb.script'
         script.write_text('set pagination off\nset confirm off\n'
                           'handle SIGTERM SIGHUP SIGINT nostop pass noprint\n'
                           'break efs_fuse_destroy\n'
-                          f'run 2> {logp}\n'
+                          'continue\n'
                           'printf "K614-STOPPED\\n"\n'
                           f'shell while [ ! -e {cmdf} ]; do sleep 0.1; done\n'
                           'continue\n'
                           'printf "K614-EXITED\\n"\n')
-        gdb = subprocess.Popen(['gdb', '-q', '-nx', '-batch', '-x', str(script),
-                                '--args', str(k.FUSE), c.ep(1), str(mnt), '-f', '-ofsname=none,subtype=efs-fuse'],
-                               stdin=subprocess.DEVNULL, stdout=open(outf, 'w'), stderr=subprocess.STDOUT, env=env)
-        assert wait_for(lambda: mnt.exists() and fuse_type(mnt).startswith('fuse.efs'), 40), \
-            f'{mnt}: findmnt does not show fuse.efs*: {outf.read_text()[-1500:]}'
-        (mnt / 'f').write_bytes(b'k614' * 1024)
-        assert (mnt / 'f').read_bytes() == b'k614' * 1024
-        pid = None
-        for p in Path('/proc').iterdir():
-            if p.name.isdigit():
-                try:
-                    cmd = (p / 'cmdline').read_bytes().split(b'\0')
-                except OSError:
-                    continue
-                if cmd and Path(cmd[0].decode(errors='replace')).name == 'efs-fuse' and str(mnt).encode() in cmd:
-                    pid = int(p.name)
-        assert pid, 'efs-fuse pid not found'
+        gdb = subprocess.Popen(['gdb', '-q', '-nx', '-batch', '-x', str(script), '-p', str(pid)],
+                               stdin=subprocess.DEVNULL, stdout=open(outf, 'w'), stderr=subprocess.STDOUT)
+        assert wait_for(lambda: 'Breakpoint 1' in outf.read_text(), 20), 'gdb did not attach: ' + outf.read_text()[-800:]
         os.kill(pid, signal.SIGTERM)
         if not wait_for(lambda: 'K614-STOPPED' in outf.read_text(), 90):
             detail = 'efs_fuse_destroy was not reached'
@@ -107,6 +102,8 @@ def main():
             verdict = 'OTHER'
         return report(verdict, detail, logp, outf)
     finally:
+        if fuse is not None and fuse.poll() is None and (gdb is None or gdb.poll() is not None):
+            fuse.kill()
         if gdb is not None and gdb.poll() is None:
             cmdf.write_text('go')
             try:
