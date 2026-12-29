@@ -757,8 +757,13 @@ Historical October 22 legend (retained):
 | K631 | a read over an older or half-written store during a snapshot import; after a resync it can cost confirmed bytes | server, metadata read beside snapshot import, and lost data; both red in units, never seen on a mount | OPEN | unstated | [K631](k/K631.md) |
 | K632 | a write() waits seconds while the client's write memory is full, with many readers and writers on one mount | client, write() latency; measured over TCP on a shared host; in 1.0.1 too | OPEN | unstated | [K632](k/K632.md) |
 | K633 | creating files in one directory gets slower as the directory grows | performance, create rate; measured once on shared hosts | OPEN | unstated | [K633](k/K633.md) |
+| K634 | LOOKUP does not use the stat cache, and a getattr that misses it reads every active lane twice | performance by reading, not measured | OPEN | no | [K634](k/K634.md) |
+| K635 | readdir on a member reads every name twice from the store and clears 128 KiB per scan | performance by reading, not measured | OPEN | no | [K635](k/K635.md) |
+| K636 | publishing a write reads the same ticket 7 to 11 times and hashes the record 3 to 4 times | performance by reading, not measured | OPEN | no | [K636](k/K636.md) |
+| K637 | `unlink()` and rename into another directory make the client rescan every entry of the directory and of each ancestor | performance by reading, not measured | OPEN | no | [K637](k/K637.md) |
+| K638 | LOOKUP, create and batch apply read the same parent, receipt, intent and session rows several times in one request | performance by reading, not measured | OPEN | no | [K638](k/K638.md) |
 
-Current counts: 73 FIXED / 253 VERIFIED / 18 VERIFY / 20 CLOSED / 9 DECIDED / 260 OPEN (633 rows).
+Current counts: 73 FIXED / 253 VERIFIED / 18 VERIFY / 20 CLOSED / 9 DECIDED / 265 OPEN (638 rows).
 <!-- K-REGISTER:END -->
 
 
