@@ -142,3 +142,28 @@ RDMA against RDMA members works on both builds. Its first gate attempt lacked
 Raw logs, not kept in Git: fcstor003 `~/orcd/scratch/efs/g3`; fcstor004
 `~/orcd/scratch/efs/{cells102-1838,fl-1902,fl2,k3,a3,killed,hf}`.
 The held-send runs used tree `ce73391a83fc` (tests only differ from the head).
+
+## The four in-flight kinds that did not engage
+
+None engaged on `778327aa985f` or on 1.0.1 (fcstor004, unchanged test). By source:
+
+| Kind | Why it did not engage | Now |
+| --- | --- | --- |
+| `create` | `open(O_CREAT)` sends `CREATE_RETAINED` (the `createfile` kind); `INODE_CREATE` is what `mkdir()` sends | load is `mkdir()` |
+| `readsegment` | `GET_SEGMENT` reads a file the packer has moved into a segment; the files were never packed | the test packs 12 small files in batches (fault build's packer waits) |
+| `putsegment` | `PUT_SEGMENT` is sent only between members (`packer.c`, `segment_rebuild.c`) | unchanged: no mount call waits on it |
+| `readpack` | `PACK_OBJECT_READ` is sent only between members (`raft_host.c`) | unchanged, the same |
+
+With the changed `tests/test_k106_inflight_live.py`, over TCP:
+
+| Kind | Head (2 runs) | 1.0.1 (1 run) |
+| --- | --- | --- |
+| `create` | ok in 6.16, 6.16 s | ok in 6.06 s |
+| `readsegment` | ok in 6.98, 4.04 s | ok in 7.03 s |
+
+```bash
+python3 tests/test_k106_inflight_live.py create readsegment
+```
+
+The changed test ran from a copy of its tree's `tests/` under `/data1/14/inf`,
+with the binaries fcstor004 had built for each version.
