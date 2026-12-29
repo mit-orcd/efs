@@ -1545,7 +1545,10 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
         goto out;
     }
 
-    if (fuse_session_mount(g_fuse_se, opts.mountpoint) != 0) {
+    /* Idle limits do not bound active request workers. Each worker owns
+     * a FUSE receive buffer, stack and TLS scratch outside the cache cap. */
+    config = efs_fuse_worker_config(&opts);
+    if (!config) {
         fuse_remove_signal_handlers(g_fuse_se);
         fuse_session_destroy(g_fuse_se);
         g_fuse_se = NULL;
@@ -1553,12 +1556,20 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
         goto out;
     }
 
-    /* Idle limits do not bound active request workers. Each worker owns
-     * a FUSE receive buffer, stack and TLS scratch outside the cache cap. */
-    config = efs_fuse_worker_config(&opts);
-    if (!config) {
+    /* K535: a start that will be refused is refused before it mounts. */
+    if (efs_stop_claim(opts.mountpoint) != 0) {
+        fprintf(stderr, "efs-fuse: cannot establish safe-stop control channel\n");
+        fuse_loop_cfg_destroy(config);
         fuse_remove_signal_handlers(g_fuse_se);
-        fuse_session_unmount(g_fuse_se);
+        fuse_session_destroy(g_fuse_se);
+        g_fuse_se = NULL;
+        ret = 1;
+        goto out;
+    }
+
+    if (fuse_session_mount(g_fuse_se, opts.mountpoint) != 0) {
+        fuse_loop_cfg_destroy(config);
+        fuse_remove_signal_handlers(g_fuse_se);
         fuse_session_destroy(g_fuse_se);
         g_fuse_se = NULL;
         ret = 1;
