@@ -411,6 +411,7 @@ test-report-pressure:
 	python3 tests/test_rdma_setup_reentry.py
 	python3 tests/test_rdma_handler_alignment.py
 	python3 tests/test_rdma_handoff.py
+	python3 tests/test_k588_pend_wakeup.py
 	python3 tests/test_rdma_registry_probe.py
 	python3 tests/test_heartbeat_shutdown.py
 	python3 tests/test_k423_band.py

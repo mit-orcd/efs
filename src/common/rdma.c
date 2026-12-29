@@ -824,6 +824,7 @@ static void pend_push(struct efs_rdma_conn *rc, int buf, uint32_t len)
         rc->pr_len[head] = len;
         __atomic_store_n(&rc->pr_head, next, __ATOMIC_RELEASE);
     }
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
     int empty_before = (head == __atomic_load_n(&rc->pr_tail,
                                                 __ATOMIC_ACQUIRE));
     /* W47: write the eventfd only when a waiter is (about to be) blocked
@@ -835,7 +836,6 @@ static void pend_push(struct efs_rdma_conn *rc, int buf, uint32_t len)
      * still-checking waiter (message progress) is unarmed and costs the
      * poller nothing. An error
      * (buf < 0) always writes: the broken flag has no ring entry. */
-    __atomic_thread_fence(__ATOMIC_SEQ_CST);
     if ((empty_before && __atomic_load_n(&rc->efd_armed, __ATOMIC_SEQ_CST)) ||
         buf < 0) {
         uint64_t one = 1;

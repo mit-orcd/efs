@@ -683,6 +683,7 @@ python3 tests/test_rdma_gid.py	30	1	fast suite, 30 s ceiling	test	common/rdma	De
 python3 tests/test_rdma_setup_reentry.py	30	1	fast suite, 30 s ceiling	test	server/handler	Compile the production setup dispatch: no raw TCP after an upgrade
 python3 tests/test_rdma_handler_alignment.py	30	1	fast suite, 30 s ceiling	test	server/handler	RDMA dispatch must align typed requests without dropping assembly ownership
 python3 tests/test_rdma_handoff.py	30	1	fast suite, 30 s ceiling	test	common/rdma	Production receive repost and provider CQ copy share one handoff lock
+python3 tests/test_k588_pend_wakeup.py	30	1	fast suite, 30 s ceiling	test	common/rdma	K588 pend_push keeps the idle waiter's wakeup
 python3 tests/test_rdma_registry_probe.py	30	1	fast suite, 30 s ceiling	test	common/rdma	Task AI RDMA registry collector guardrails
 python3 tests/test_heartbeat_shutdown.py	30	1	fast suite, 30 s ceiling	test	server/cluster,server/efsd	Interrupt the real heartbeat wait, but join in-flight work before host free
 python3 tests/test_k423_band.py	30	1	fast suite, 30 s ceiling	test	server/cluster,server/packer	K423: the usage band the heartbeat announces: 5% steps from 50 to 80% of the quota, up and down
