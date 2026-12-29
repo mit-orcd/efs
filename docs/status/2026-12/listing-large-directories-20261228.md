@@ -104,7 +104,7 @@ Head cells, all PASS on TCP and on RDMA: every name exactly once by `ls -f` and 
 forward; three listings while the other mount added and removed names; names created, removed and renamed between
 pages with the name the next page continues after removed 77 times (19,987 names, none missing or twice); two leader
 changes between pages; the member that served the last page stopped, later pages from another; two members stopped
-in the middle, `readdir()` failed with `EBUSY` and the same descriptor then returned the rest exactly once
+in the middle, `readdir()` failed with `EBUSY` (now `EIO` after 30 s, below) and the same descriptor then returned the rest exactly once
 (compared with the base below); two threads on one descriptor; `rm -r`; POSIX suite
 `--filter dir` 71 of 71 and `--filter readdir` 4 of 4. A member resumed after missing 3,000 creates, asked
 directly, did not end a listing early: on TCP it refused (`EFS_INODE_RPC_NOT_PRIMARY`), on RDMA it served all
@@ -141,17 +141,27 @@ mount creates 3,000 more. Later pages reached source 64. Both when the creates h
 while they ran: every one of the 3,000 first names exactly once, no name twice. The unit tests do not keep a client
 position across a real layout change; this cell is the proof.
 
-**What changes for a program when members stop** (`listing_cells.py outage`, TCP, members 2 and 3 stopped, 10,000
-names):
+**What changes for a program when members stop.** For the release notes: a started listing can fail part way after
+30 s if two of three servers are away; 1.0.1 served it from memory.
+
+A later page waits as the first one does: `dirh_page()` asks again until the request's end (30 s without progress,
+D64; each page a member serves renews it) and then `readdir()` returns `EIO`, never `EBUSY`; a killed caller leaves
+within a second. The request itself still stops at 16 attempts, which is why the earlier build (`4b60b87a91`)
+failed with `EBUSY` after 16 to 22 s. `test_k465_long_listing` covers it on a fake clock: busy for 25 s, then listed
+(before the repair `EBUSY` after 17.5 s); busy throughout, `EIO` at 30 s; a killed caller leaves.
+
+Measured with `listing_cells.py outage` (members 2 and 3 stopped, 10,000 names), repaired at `37cdde7e46` on TCP and
+on RDMA with the same figures, base on TCP:
 
 | Members stopped | base | repaired |
 |---|---|---|
 | before the first `readdir()` | `EIO` after 30.0 s | `EIO` after 30.0 s |
-| after the first `readdir()` | no error: all 10,000 names from the client's copy | `EBUSY` after 21.4 s, 256 names in; the same descriptor then returns the rest, each once |
+| after the first `readdir()` | no error: all 10,000 names from the client's copy | `EIO` after 30.0 s, 256 names in; the same descriptor then returns the rest, each once |
+| after it, for 25 s | (not run) | no error: all 10,000 names, 25.0 s |
 
-So a listing that has started can now fail part way, where before it could not. The 100,000 run and `listing_live`
-saw the same `EBUSY` after 22 s and 16.3 s. That is under the 30 s of D64; the bound is the READDIR request's
-existing one and was not changed here.
+At `37cdde7e46` the tests, slicers, ASan (7 run) and TSan (6 run) entries, the four mounted tests, `listing_live` on
+TCP and RDMA and both `spread` cells passed again. `test_env_inventory` passes on the Mac; on the host it is NOTRUN
+(the tree there has no `docs`).
 
 **Two other changes a program can see.**
 
