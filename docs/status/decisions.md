@@ -42,7 +42,7 @@ records it): asked "Do you take the corrected scope for 1.0.6 and 1.0.7?", Mike 
   `claude/fix-k517-2`), [K526](k/K526.md), [K412](k/K412.md) (after the choice of clock) and [K481](k/K481.md) (after 1.0.4,
   which works in the same file).
 
-Both start after 1.0.3 is tagged and 1.0.4 has ended (changed for 1.0.6, last paragraph). The yes is for the scope, not for
+Both start after 1.0.3 is tagged and 1.0.4 has ended (changed for both, later paragraphs). The yes is for the scope, not for
 starting or for who does the work.
 
 Not decided: [K639](k/K639.md) (a release of its own, after a design and Mike's decision) and [K672](k/K672.md) (a candidate
@@ -64,6 +64,15 @@ Dec 29, later: Mike asked the reviewer for a work package so that Grok does 1.0.
 [K608](k/K608.md), [K359](k/K359.md), [K654](k/K654.md) and, for a unit test only, [K637](k/K637.md). The proposal page let both releases wait for 1.0.4 because of shared files; the
 brief's file list answers that for 1.0.6 (`main.c` the operations table only, `ops.c` the rename path only). 1.0.7's start
 condition stays.
+
+Dec 29, later still: 1.0.7's start condition falls too (Mike to the reviewer, relayed to the tech lead). **Astra works on
+1.0.7 in parallel**, on branch `astra/107` from `b1e8ac72db`, by the brief `review-20261217/in/astra-107-brief-20261229.md`
+(outside Git): [K478](k/K478.md), [K517](k/K517.md), [K526](k/K526.md), [K412](k/K412.md) and [K481](k/K481.md), in that
+order. [K481](k/K481.md) is tests only until 1.0.4 has ended (`write.c`). [K412](k/K412.md) is changed only if a request
+that exists today can make the member stamp both times; if not, the row stops with its options. The clock itself was chosen
+on Dec 22 (the member's, K412's wave 1410), so "after the choice of clock" above no longer applies. The brief changes
+`namespace.c`, `lookup.c`, `ll_run.c` and `main.c`, which `grok/106` changes too; the tech lead joins the two branches.
+[K672](k/K672.md) is not in the brief.
 
 ## D244 (Dec 29, 2026): release 1.0.5, RDMA performance
 
