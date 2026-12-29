@@ -30,6 +30,6 @@ case "${2:-}" in ""|--small) HOST_ARG=node9901;; *) HOST_ARG=$2; set -- "$1" "${
 # twins of k13 and d5 in <gate>/run/tmp (fragment-integrity's own is <gate>/tmp, shorter)
 GATE_DEEPEST=/q3r/w/live/o/$(git -C "$GATE_ROOT" show "$1:scripts/qualify_matrix.json" | /usr/bin/python3 -c '
 import json,re,sys
-n=set(re.findall(r'"((?:k13|d5)-[a-z-]*-rdma)"', sys.stdin.read()))
+n=set(re.findall(r"\x22((?:k13|d5)-[a-z-]*-rdma)\x22", sys.stdin.read()))
 print(max(["k269-getattr-reuse/run"] + [x + "/run/tmp" for x in n], key=len))')
 gate_main p5 "$HOST_ARG" performance 78 "1.0.1 gate part 5: POSIX suites over RDMA (Q3R)" body "$@"

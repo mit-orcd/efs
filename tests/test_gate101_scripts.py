@@ -74,16 +74,28 @@ with tempfile.TemporaryDirectory() as tmp:
     r = subprocess.run(['bash', '-c', paths, 'paths', tmp, str(gate)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     if r.returncode:
         sys.exit('gate_sun_check: rc %d\n%s' % (r.returncode, r.stdout))
-# p4.sh, p5.sh and p10c.sh name qualify.py's longest live gate in GATE_DEEPEST: a longer one added there fails here
+# p4.sh and p10c.sh (TCP) name qualify.py's longest live gate in GATE_DEEPEST: a longer one added there fails here. The
+# gates that only an RDMA cell runs make no path there
 sys.path.insert(0, str(gate.parents[1]))
 import qualify
-live = [g.name for g in qualify.gates(qualify.default_plugins({}, [])) if g.fn.__qualname__.startswith('live_gate.')]
+live = [g.name for g in qualify.gates(qualify.default_plugins({}, [])) if g.fn.__qualname__.startswith('live_gate.')
+        and g.name not in getattr(qualify, 'RDMA_ONLY', ())]
 longest = max(map(len, live), default=0)
-for script in ('p4.sh', 'p5.sh', 'p10c.sh'):
+for script in ('p4.sh', 'p10c.sh'):
     named = re.search(r'^GATE_DEEPEST=\S*/live/o/([^/]+)/', (gate / script).read_text(), re.M)
     if not named or named[1] not in live or len(named[1]) < longest:
         sys.exit('%s: GATE_DEEPEST names %s; the longest live gate of qualify.py is %s (%d bytes)'
                  % (script, named and named[1], max(live, key=len, default=None), longest))
+# p5.sh (RDMA) computes it from the matrix: k269's, or a longer -rdma twin of k13 or d5, which runs in <gate>/run/tmp
+five = (gate / 'p5.sh').read_text()
+code = five[five.index('GATE_DEEPEST='):five.index('gate_main p5')]
+got = subprocess.run(['bash', '-c', 'GATE_ROOT=$1; set -- HEAD; ' + code + 'echo $GATE_DEEPEST', 'p5', str(gate.parents[2])],
+                     capture_output=True, text=True).stdout.strip()
+matrix = (gate.parents[1] / 'qualify_matrix.json').read_text()
+twins = [x + '/run/tmp' for x in re.findall(r'"((?:k13|d5)-[a-z-]*-rdma)"', matrix)]
+want = '/q3r/w/live/o/' + max(['k269-getattr-reuse/run'] + twins, key=len)
+if got != want:
+    sys.exit('p5.sh: GATE_DEEPEST is %r, the longest path of its matrix is %r' % (got, want))
 # p6d.sh's count of the K109 cell's outcome lines: the four forms as the cell prints them pass; a missing, repeated or
 # not-ok line, or a total that differs, does not
 count = re.search(r'^gate_count_k109\(\) \{\n.*?\n\}\n', (gate / 'p6d.sh').read_text(), re.M | re.S)[0]
