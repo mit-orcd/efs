@@ -304,7 +304,8 @@ int main(void) {
  return 0;
 }
 '''
-with tempfile.TemporaryDirectory(prefix='efs-storage-members-') as directory:
+from fixture_work import fixture_work
+with fixture_work(prefix='efs-storage-members-') as directory:
  for name,src in (('t',code),('r',reg)):
   p=Path(directory)/(name+'.c');p.write_text(src)
   subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-pthread']+cflags()+['-I'+str(root),'-I'+str(root/'include'),str(p),'-o',str(p.with_suffix(''))],check=True)

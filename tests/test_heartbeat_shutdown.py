@@ -191,7 +191,8 @@ int main(void)
  return 0;
 }
 '''
-with tempfile.TemporaryDirectory(prefix='efs-heartbeat-stop-') as directory:
+from fixture_work import fixture_work
+with fixture_work(prefix='efs-heartbeat-stop-') as directory:
     members = Path(directory) / 'sets.c'
     members.write_text(sets)
     subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + cflags() + [

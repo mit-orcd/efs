@@ -67,3 +67,7 @@ use `scripts/evidence/d173-night/cycle.sh` and
 `scripts/evidence/d173-bench/bench.py`. The interruption tests use
 `scripts/evidence/d173-night/interrupt.sh`. Inspect each named verdict
 in the output, including any skipped checks.
+
+For a shared host, `scripts/evidence/d173-night/checks.py` records both
+Make plans and runs a restricted set of unit checks. Its results table
+lists omitted commands. It cannot certify a full release run.

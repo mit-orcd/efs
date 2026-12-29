@@ -159,7 +159,8 @@ int main(void)
  return 0;
 }
 '''
-with tempfile.TemporaryDirectory(prefix='efs-k191-close-') as td:
+from fixture_work import fixture_work
+with fixture_work(prefix='efs-k191-close-') as td:
     p = Path(td) / 't.c'
     p.write_text(code)
     subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + cflags() + ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-Wno-unused-variable',  # devel's step calls fewer stubs

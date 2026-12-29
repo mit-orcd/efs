@@ -26,7 +26,8 @@ def check(tree):
 
 p = check(root)
 assert p.returncode == 0 and p.stdout.rstrip().endswith('PASS'), p.stdout[-2000:]
-with tempfile.TemporaryDirectory(prefix='efs-env-inventory-') as d:
+from fixture_work import fixture_work
+with fixture_work(prefix='efs-env-inventory-') as d:
     tree = Path(d)
     for sub in ('src', 'include'):
         shutil.copytree(root / sub, tree / sub)

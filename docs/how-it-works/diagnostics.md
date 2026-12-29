@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 161 diagnostic keys in 408 (key, function) rows, 38 error codes; 504 `fprintf(stderr` calls carry no key and are not listed.
+Found: 162 diagnostic keys in 409 (key, function) rows, 38 error codes; 512 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -176,8 +176,8 @@ Found: 161 diagnostic keys in 408 (key, function) rows, 38 error codes; 504 `fpr
 | `kv-snap` | `src/kv/kv_snap.c` | `import_barrier_item` | `kv/kv_snap` |
 | `kv-snap` | `src/kv/kv_snap.c` | `rd_head` | `kv/kv_snap` |
 | `kv-wal` | `src/kv/kv_wal.c` | `not_durable` | `kv/kv_wal` |
+| `metadata-only` | `src/client/efs_bench.c` | `discover_client` | `client/efs_bench` |
 | `metadata-only` | `src/client/efs_bench.c` | `main` | `client/efs_bench` |
-| `metadata-only` | `src/client/efs_bench.c` | `published_client_start` | `client/efs_bench` |
 | `metadata-only` | `src/client/efs_bench.c` | `put_chunk_fanout` | `client/efs_bench` |
 | `metadata-only` | `src/mgmt/efs_mgmt.c` | `send_recv` | `mgmt/efs_mgmt` |
 | `metadata-only` | `src/server/efsd.c` | `main` | `server/efsd` |
@@ -396,6 +396,7 @@ Found: 161 diagnostic keys in 408 (key, function) rows, 38 error codes; 504 `fpr
 | `rdma-trace` | `src/common/rdma.c` | `harvest_recv_wcs` | `common/rdma` |
 | `rdma-trace` | `src/server/handler.c` | `server_handle_conn` | `server/handler` |
 | `read-fragments` | `src/client/read.c` | `efs_client_decode_placed_chunk_attempts` | `client/read` |
+| `read-only` | `src/client/efs_bench.c` | `read_saved_paths` | `client/efs_bench` |
 | `read-prof` | `src/server/raft_host.c` | `read_prof_tick` | `server/raft_host` |
 | `read-proof` | `src/server/read_proof.c` | `read_proof_fault_hold` | `server/read_proof` |
 | `readdir-trace` | `src/common/protocol.c` | `efs_readdir_trace` | `common/protocol` |
