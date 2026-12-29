@@ -82,7 +82,7 @@ int main(void) {
  struct efs_meta_attrs at={.now=100};efs_ino_t want=sh+(1u<<EFS_KV_SHARD_BITS),ino=0;
  assert(!efs_meta_apply_create_file_captured(kv,&at,1,S_IFREG|0644,name,want,&capture,NULL,NULL,0,0,&ino)&&ino==want);
  uint8_t key[EFS_KV_KEY_MAX],val[LANE_VAL];uint32_t kn=0,vn=sizeof(val);struct lane_rec ln;
- assert(!efs_kv_key_lane(sh,1,1,efs_kv_dir_lane(name),key,&kn));assert(!efs_kv_get(kv,key,kn,val,&vn));assert(!unpack_lane(val,vn,&ln));
+ assert(!efs_kv_key_dir_lane(sh,1,1,efs_kv_dir_lane(name),key,&kn));assert(!efs_kv_get(kv,key,kn,val,&vn));assert(!unpack_lane(val,vn,&ln));
  assert(ln.mtime_gen==7&&ln.max_mtime==100&&ln.seq==1);
  uint64_t writes=efs_kv_mem_batches(kv);assert(efs_meta_apply_create_file_captured(kv,&at,1,S_IFREG|0644,name,want,&capture,NULL,NULL,0,0,&ino)==EFS_ERR_EXIST);assert(efs_kv_mem_batches(kv)==writes);
  /* Controlled receipt hit: production batch must return before namespace

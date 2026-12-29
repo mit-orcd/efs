@@ -2046,7 +2046,9 @@ static void commit_reduce(struct efs_kv *kv, uint8_t idb, efs_ino_t ino,
 
     memset(&t, 0, sizeof(t));
     t.bytes[0] = idb;
-    CHECK(efs_kv_key_lane(shard, ino, gen, lane, key, &klen) == EFS_OK, "lane key");
+    struct efs_meta_row of;
+    int dir = efs_meta_apply_get_inode(kv, ino, &of) == EFS_OK && S_ISDIR(of.mode); /* its own row kind (D173) */
+    CHECK((dir ? efs_kv_key_dir_lane : efs_kv_key_lane)(shard, ino, gen, lane, key, &klen) == EFS_OK, "lane key");
     CHECK(efs_txn_prepare_reduce(kv, &t, &p, key, klen, red) == EFS_OK, "prepare");
     if (decide)
         CHECK(efs_txn_decide(kv, efs_txn_coordinator(&t, &p), &t,
@@ -10430,7 +10432,7 @@ static void test_k136_create_captured_parent(void)
             "captured receipt replay");
         CHECK(efs_kv_mem_batches(replicas[i])==writes,"replay writes nothing");
         uint8_t key[EFS_KV_KEY_MAX], val[EFS_META_LANE_BYTES];uint32_t kn=0,vn=sizeof(val);
-        CHECK(efs_kv_key_lane(sh,EFS_ROOT_INO,1,efs_kv_dir_lane(name),key,&kn)==EFS_OK &&
+        CHECK(efs_kv_key_dir_lane(sh,EFS_ROOT_INO,1,efs_kv_dir_lane(name),key,&kn)==EFS_OK &&
               efs_kv_get(replicas[i],key,kn,val,&vn)==EFS_OK &&
               efs_load_be32(val+44)==7,"captured lane generation");
     }
