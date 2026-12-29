@@ -44,6 +44,7 @@ static struct efs_raft_host *g_host=&h;
 static unsigned reads[3],collects,proposals,verdicts,forwarded;
 static int fail_group=-1,fail_verdict,post_error,hosted=1;
 static uint64_t read_epoch;
+static int lag; /* a lane above this member's inode row after our commit: the reading answers BUSY (K628) */
 static unsigned captures,receipt_calls;static int receipt_mode; /* receipt_mode 1: the receipt for this identity is present */
 static uint8_t efs_raft_shard_group(uint32_t shard){return shard&1?0:2;}
 static int host_hosts(struct efs_raft_host *p,uint8_t g){(void)p;(void)g;return hosted;}
@@ -52,7 +53,7 @@ static int host_read_index(struct efs_raft_host *p,uint8_t g,int *hint){(void)p;
 int efs_meta_apply_get_inode_tx(struct efs_kv *kv,efs_ino_t ino,efs_txn_coord_fn co,void *ctx,struct efs_meta_row *row){(void)kv;(void)ino;(void)co;(void)ctx;memset(row,0,sizeof(*row));row->mode=S_IFREG|0644;row->generation=1;row->content_epoch=read_epoch;row->base_size=100;return EFS_OK;}
 static int host_read_inode_lanes_reuse(struct efs_raft_host *p,efs_ino_t ino,int *hint,uint8_t *covered){(void)ino;for(unsigned g=0;g<=2;g+=2)if(!(*covered&(1u<<g))){int rc=host_read_index(p,g,hint);if(rc)return rc;*covered|=1u<<g;}return EFS_OK;}
 static int __attribute__((unused)) host_read_inode_lanes(struct efs_raft_host *p,efs_ino_t ino,int *hint){uint8_t covered=0;return host_read_inode_lanes_reuse(p,ino,hint,&covered);}
-int efs_meta_apply_getattr_rev(struct efs_kv *kv,efs_ino_t ino,efs_txn_coord_fn co,void *ctx,struct efs_meta_stat *st,uint64_t *rev,uint64_t *epoch){*rev=7;if(epoch)*epoch=read_epoch;(void)kv;(void)co;(void)ctx;collects++;if(post_error&&proposals)return EFS_ERR_IO;memset(st,0,sizeof(*st));st->ino=ino;st->size=proposals?10:100;return EFS_OK;}
+int efs_meta_apply_getattr_rev(struct efs_kv *kv,efs_ino_t ino,efs_txn_coord_fn co,void *ctx,struct efs_meta_stat *st,uint64_t *rev,uint64_t *epoch){*rev=7;if(epoch)*epoch=read_epoch;(void)kv;(void)co;(void)ctx;collects++;if(post_error&&proposals)return EFS_ERR_IO;if(lag&&proposals)return EFS_ERR_BUSY;memset(st,0,sizeof(*st));st->ino=ino;st->size=proposals?10:100;return EFS_OK;}
 static void host_fwd_truncate_opid(struct efs_raft_host *p,efs_ino_t ino,uint64_t sz,uint64_t mt,uint32_t ns,const struct efs_meta_trunc_expect *ex,const struct efs_opid_req *q,struct efs_msg_inode_reply *out){(void)ex;(void)p;(void)ino;(void)sz;(void)mt;(void)ns;(void)q;forwarded++;out->status=EFS_INODE_RPC_BUSY;}
 static uint64_t now_ns(void){return 1;}
 /* K121 guard: this fixture has no lanes in the other group, so the pin path is never taken; the stand-ins only let the extracted function compile. */
@@ -101,7 +102,7 @@ static void stat_to_inode(const struct efs_meta_stat *st,struct efs_inode *out){
 static uint64_t now_us_(void){return 1;}
 static int raft_dbg_on(void){return 0;}
 ''' + above + s[a:b] + r'''
-static void reset(void){stamps=receipt_mode=captures=receipt_calls=0;gone_at=gone_calls=own_left=lock_finishes=finishes=reads[0]=reads[2]=collects=proposals=verdicts=forwarded=sess_rc=precond_rc=preconds=0;fail_group=-1;fail_verdict=post_error=0;read_epoch=1;hosted=1;}
+static void reset(void){stamps=receipt_mode=captures=receipt_calls=0;gone_at=gone_calls=own_left=lock_finishes=finishes=reads[0]=reads[2]=collects=proposals=verdicts=forwarded=sess_rc=precond_rc=preconds=0;fail_group=-1;fail_verdict=post_error=lag=0;read_epoch=1;hosted=1;}
 int main(void){
  /* K628: the inode group's read index is taken anew, whatever the caller's read had covered; a refusal takes none */
  {uint8_t ig=efs_raft_shard_group(efs_kv_inode_shard(1));
@@ -124,6 +125,12 @@ int main(void){
  assert(reads[0]==2&&reads[2]==2); /* K121: the retry's precondition follows a ReadIndex of its own attempt for both groups */
  for(int g=0;g<=2;g+=2){reset();fail_group=g;host_truncate_lazy(1,10,0,0,&ex,&q,&out);assert(out.status!=EFS_INODE_RPC_OK&&!proposals);fail_group=-1;host_truncate_lazy(1,10,0,0,&ex,&q,&out);assert(out.status==EFS_INODE_RPC_OK&&reads[g]==2);}
  reset();post_error=1;host_truncate_lazy(1,10,0,0,&ex,&q,&out);assert(proposals==1&&out.status!=EFS_INODE_RPC_OK);
+ /* Committed, then the reply's reading lags: BUSY, never a second cut. The resend under the same identity is answered
+  * from the receipt, BUSY while the reading lags and then the result. */
+ reset();lag=1;host_truncate_lazy(1,10,0,0,&ex,&q,&out);assert(out.status==EFS_INODE_RPC_BUSY&&proposals==1&&verdicts==1);
+ receipt_mode=1;{unsigned c=captures;host_truncate_lazy(1,10,0,0,&ex,&q,&out);assert(out.status==EFS_INODE_RPC_BUSY&&proposals==1&&captures==c);
+ lag=0;host_truncate_lazy(1,10,0,0,&ex,&q,&out);assert(out.status==EFS_INODE_RPC_OK&&out.inode.size==10&&proposals==1&&captures==c);}
+ puts("committed truncate, lagging lane: BUSY, the resend answered from the receipt, one entry PASS");
  reset();hosted=0;host_truncate_lazy(1,10,0,0,&ex,&q,&out);assert(forwarded==1&&!reads[0]&&!proposals);
  /* K121: a moved state or a revoked session is refused before anything is proposed, and nothing is retried. */
  reset();ex.epoch=read_epoch;precond_rc=EFS_ERR_STALE;host_truncate_lazy(1,10,0,0,&ex,&q,&out);assert(out.status!=EFS_INODE_RPC_OK&&!proposals&&preconds==1);
