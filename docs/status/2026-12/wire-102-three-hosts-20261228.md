@@ -31,7 +31,7 @@ carried other sessions' load.
 
 **Reproduce.** Hold the three hosts; build the tree as `~/orcd/scratch/efs/wire-<commit12>/tree`
 (`make libfuse && make efsd efs-fuse efs-mgmt`); copy `scripts/evidence/tests_transport/wire_member.sh` and
-`wire_data.py` beside it as `scripts_wire_member.sh` and `scripts_wire_data.py`; then on the controller
+`scripts/evidence/tests_transport/wire_data.py` beside it as `scripts_wire_member.sh` and `scripts_wire_data.py`; then on the controller
 `python3 scripts/evidence/tests_transport/wire_run.py COMMIT12 SRC_DIR rdma` (and `tcp`), `SRC_DIR` holding that
 commit's `tests/`. There is no ssh between the hosts, so the two-client suite's controller ran on the Mac through the
 `orcd` wrapper (its short remote workers are not in screens; daemons, mounts and the other cells are).
