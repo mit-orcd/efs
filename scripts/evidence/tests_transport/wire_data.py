@@ -45,14 +45,16 @@ def seen(ctl, name):
 
 
 def mark(ctl, name, text=''):
-    with open(os.path.join(ctl, name), 'w') as f:
+    tmp = os.path.join(ctl, '.tmp-' + name)
+    with open(tmp, 'w') as f:
         f.write(text)
+    os.rename(tmp, os.path.join(ctl, name))
 
 
 def wait(ctl, name, secs=120):
     end = time.time() + secs
     while not seen(ctl, name):
-        assert time.time() < end, 'no %s within %d s' % (name, secs)
+        assert time.time() < end and not seen(ctl, 'tr-stop'), 'no %s within %d s, or the cell was stopped' % (name, secs)
         time.sleep(0.05)
 
 
@@ -118,11 +120,14 @@ elif cmd == 'names':
         os.close(os.open(os.path.join(a[0], 'keep-%05d' % i), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644))
     print('%s kept names created' % a[1])
 elif cmd == 'churn':
+    def other(n):
+        return os.path.join(a[0], 'keep-%05d.x%07d' % (n * 613 % 10000, n))
+
     n = 0
     while not seen(os.path.dirname(a[1]), os.path.basename(a[1])):
-        os.close(os.open(os.path.join(a[0], 'other-%07d' % n), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644))
+        os.close(os.open(other(n), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644))
         if n >= 50:
-            os.unlink(os.path.join(a[0], 'other-%07d' % (n - 50)))
+            os.unlink(other(n - 50))
         n += 1
     print('churn: %d other names created, %d removed' % (n, max(0, n - 50)))
 elif cmd == 'list':
@@ -137,7 +142,7 @@ elif cmd == 'list':
         before = others
         print('pass %d: %d names, kept %d, missing %d, listed twice %d %s' %
               (p, len(names), len(keep) - missing, missing, len(twice), twice[:3]))
-        bad += bool(missing or twice or any(not n.startswith('other-') for n in others))
+        bad += bool(missing or twice or any('.x' not in n for n in others))
     assert moved, 'no pass saw the other names change: mount A was not writing during the listings'
     print('list: %d passes, %d bad, other names changed between %d' % (int(a[2]), bad, moved))
     sys.exit(1 if bad else 0)
@@ -164,7 +169,7 @@ elif cmd == 'twrite':
         last[str(i)] = put(i)
         if n % 4 == 0:
             mark(ctl, 'tr-n%06d' % n)
-        assert n < 20000, 'mount B never asked for the pause'
+        assert n < 20000 and not seen(ctl, 'tr-stop'), 'mount B never asked for the pause'
     mark(ctl, 'tr-paused')
     wait(ctl, 'tr-shrunk')
     final = {str(i): put(i) for i in range(0, CHUNKS, 3)}

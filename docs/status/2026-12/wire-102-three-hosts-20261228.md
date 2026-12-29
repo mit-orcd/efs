@@ -1,6 +1,7 @@
 # 1.0.2 joined head over a real wire: three hosts
 
-**Verdict: PASS, 14 of 14 cells (7 over RDMA, 7 over TCP). No failing line.** Correctness only; no rate claim.
+**Verdict: PASS, 14 of 14 cells run (7 over RDMA, 7 over TCP). No failing line.** The three cells added afterwards for the
+final head (below) are NOT RUN. Correctness only; no rate claim.
 For 1.0.2: K594, K598, K603 and K401 together with the members and mounts on different hosts.
 
 - Tested: `claude/102-decided` `71f6ff7dbf91` (tree `src/71f6ff7dbf91-tree`), plain build (no fault build), built once on
@@ -40,15 +41,18 @@ fails on a planted fault (a kept name removed; a byte after and a byte before th
 
 | Added cell | What it does | PASS |
 |---|---|---|
-| `k602-listing` | A makes 10,000 kept names, then creates and removes others while B lists the directory 5 times | every kept name once, no name twice, the other names differ between passes |
+| `k602-listing` | A makes 10,000 kept names, then creates and removes others sorting among them while B lists the directory 5 times | every kept name once, no name twice, the other names differ between passes |
 | `k121-truncate` | A writes whole 1 MiB chunks of a 64 MiB file, each `fsync()`ed, while B cuts it to 32 MiB + 5,000 and grows it back 40 times; A pauses, B does the last cut and grow, A writes every third chunk; both mounts compare | size 64 MiB; chunks written after the last cut exact; others their last `fsync()`ed content below the cut and zeros above |
 | `paths` | both mounts again with the path build's `efs-fuse`: 1 GiB written on A, strided 128 KiB reads on B | the two lines print, and over RDMA the held count is not 0 |
 
 **Path lines** (`PATHS` in the run's output): `efs-fuse: fault: RDMA fragment sends without copy=N copied=M` (the fault
 build's own K594 count) and `efs: map <asks dropped> <pulls on a read thread>` from the existing patch
 `scripts/evidence/k401/count_map.py`. **Limit:** the second is not a count of reads served by a read-ahead mapping (no
-such counter exists); it says how many mapping pulls the reads did themselves, to hold against the reader's count.
-No product counter was added. The other cells use the plain build.
+such counter exists): it counts asks dropped and pulls a read did itself, to hold against the reader's count, and the
+cell passes on any figures. So it does **not** show by itself that the K401 path was taken.
+No product counter was added. The other cells use the plain build. `tree-paths` has not been compiled (the patch was
+applied to `1029e4006e`'s `read.c` only); if it does not build, `paths` is missing from `RESULTS`. The member-stop cell
+now runs after the three added ones.
 
 **To run it** (hosts held, no other preparation): in a screen on a mount host
 `scripts/evidence/tests_transport/wire_build.sh TREE_REF COMMIT12`; copy `scripts/evidence/tests_transport/wire_member.sh`

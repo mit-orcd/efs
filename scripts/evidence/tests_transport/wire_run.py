@@ -118,11 +118,6 @@ try:
         time.sleep(10)
         print(ssh(A, 'cat %s/busy.log; ls %s | grep -x busy.rc && cat %s/busy.rc' % (CTL, CTL, CTL))[1].strip())
     cell('k401-reads', code)
-    code = step(A, 'stopwrite', '%s stopwrite %s/stopped stopped 4096 %s' % (DATA, MNT, CTL), 1800, 6)
-    if code == 0:
-        code = step(B, 'stopread', 'set -o pipefail; w=$(%s sha stopped 4096); g=$(dd if=%s/stopped bs=1M | sha256sum | cut -d" " -f1); '
-                    'echo want $w; echo got $g; [ $w = $g ]' % (DATA, MNT), 1800, 6)
-    cell('member-stop-write', code)
 
     # K602: 10,000 kept names listed on mount B while mount A creates and removes others
     code = step(A, 'names', '%s names %s/big 10000' % (DATA, MNT), 1200, 3)
@@ -140,8 +135,17 @@ try:
     for host, name in ((B, 'tcheck-b'), (A, 'tcheck-a')):
         if code == 0:
             code = step(host, name, '%s tcheck %s/trunc %s' % (DATA, MNT, CTL), 900, 8)
-    print(ssh(A, 'cat %s/twrite.log' % CTL)[1].strip())
+    ssh(A, 'touch %s/tr-stop' % CTL)  # ends the writer if the other side failed
+    time.sleep(10)
+    print(ssh(A, 'cat %s/twrite.log; cat %s/twrite.rc' % (CTL, CTL))[1].strip())
     cell('k121-truncate', code)
+
+    # last of the product cells: the restarted member is not checked for catch-up, so nothing that judges content follows it
+    code = step(A, 'stopwrite', '%s stopwrite %s/stopped stopped 4096 %s' % (DATA, MNT, CTL), 1800, 6)
+    if code == 0:
+        code = step(B, 'stopread', 'set -o pipefail; w=$(%s sha stopped 4096); g=$(dd if=%s/stopped bs=1M | sha256sum | cut -d" " -f1); '
+                    'echo want $w; echo got $g; [ $w = $g ]' % (DATA, MNT), 1800, 6)
+    cell('member-stop-write', code)
 
     # which paths ran: both mounts again, with the path build's efs-fuse (wire_build.sh): the fault build's K594 send
     # counts and scripts/evidence/k401/count_map.py's read-ahead line, both printed when the mount ends
