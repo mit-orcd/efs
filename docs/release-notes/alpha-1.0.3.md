@@ -1,6 +1,7 @@
 # EFS alpha 1.0.3: release notes
 
-**DRAFT: not released.** **GAP: release commit, the commit the release tests ran on, and their difference.**
+**DRAFT: not released.** The release head is `b1e8ac72db`. The release tests ran on `fa53680e6c`; `b1e8ac72db` changes tests only
+(`src` and `include` are the same tree).
 
 **Alpha 1.0.3, tag `v1.0.3-alpha`.** Use disposable data on a trusted network, as with [alpha 1.0](alpha-1.0.md). It is a
 performance release: two changes in the client's reading. The [1.0.2 notes](alpha-1.0.2.md) stay true unless this page says
@@ -62,13 +63,15 @@ stays: this release changes no server code and repairs none of those entries. On
   about an open file lasts at most 1 s longer than with 1.0.2. While a server takes over metadata from another it can give
   an older state; 1.0.2 asked again at the next `read()`, 1.0.3 may answer from what it noted. Seen in units only
   ([run page](../status/2026-12/k668-kept-view-20261229.md)).
+- **K672:** an `open()`, `stat()` or other call that is already waiting for a server when the mount is shut out returns -1 `EIO`
+  only after up to 30 s. By the code it is the same in 1.0.2.
 
 **GAP:** whether the 1.0 limit on eight readers of eight files ([K424](../status/k/K424.md), L63 in the
 [1.0 notes](alpha-1.0.md)) still holds with 1.0.3 is not measured.
 
 ## What was tested
 
-The release run (page `gate103-run-20261229.md`). **GAP: its commit, its results and the link to the page.**
+The release run, on `fa53680e6c` (page `gate103-run-20261229.md`). **GAP: its results and the link to the page.**
 
 - `make test-all` on one host, and the RDMA lines.
 - Q3T and Q3R with the POSIX suites.
