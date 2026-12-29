@@ -22,6 +22,8 @@ RUN = '%s-%s' % (CTL.parent.name, TRANSPORT)  # members' directories: new ones f
 CELLS = [('r128k1', 'rand', 1, 131072), ('r128k32', 'rand', 32, 131072), ('stride12', 'stride', 1, 12),
          ('seq64k1', 'seq', 1, 65536), ('seq32', 'seq', 32, 1048576), ('seq8', 'seq', 8, 1048576),
          ('r4k8', 'rand', 8, 4096)]
+CELLS = [c for c in CELLS if c[0] in os.environ.get('CELLS', ' '.join(x[0] for x in CELLS)).split()]
+assert CELLS, 'CELLS names none'
 steps = [0, 0, 0]
 
 
