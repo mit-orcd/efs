@@ -1022,10 +1022,6 @@ struct efs_meta_stat {
 /* GETATTR collects of this process that gave up after that many tries (answered BUSY). */
 uint64_t efs_meta_stat_exhausted(void);
 
-/* Same collect, also returning the K121 revision (1 + the sum of the lane
- * sequence numbers the validated collect saw, never zero) and the content
- * epoch of the row the size was reduced under (K185: a reply must not pair a
- * size with a later epoch). Either out pointer may be NULL. */
 /* K628: a file's lane at a higher epoch than the inode row this replica holds. efs_meta_apply_getattr* never answers a
  * size then: it asks fn to read the inode group's index anew and, on EFS_OK, reads row and lanes again. rises: how
  * often it did so for this call; refuse: the row is no newer than for the last ask, only say so. Without fn, or when fn
@@ -1033,6 +1029,10 @@ uint64_t efs_meta_stat_exhausted(void);
 typedef int (*efs_meta_stat_above_fn)(struct efs_kv *kv, efs_ino_t ino, uint8_t lane, uint64_t lane_epoch,
                                       uint64_t row_epoch, unsigned rises, int refuse);
 void efs_meta_stat_on_lane_above(efs_meta_stat_above_fn fn);
+/* Same collect, also returning the K121 revision (1 + the sum of the lane
+ * sequence numbers the validated collect saw, never zero) and the content
+ * epoch of the row the size was reduced under (K185: a reply must not pair a
+ * size with a later epoch). Either out pointer may be NULL. */
 int efs_meta_apply_getattr_rev(struct efs_kv *kv, efs_ino_t ino,
                                efs_txn_coord_fn coord, void *ctx,
                                struct efs_meta_stat *out, uint64_t *revision,

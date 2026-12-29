@@ -9394,9 +9394,6 @@ static int host_row_lanes_hosted(struct efs_raft_host *h, efs_ino_t ino,
     return 1;
 }
 
-/* covered belongs to this operation only: successful earlier ReadIndexes
- * already linearize reads of that group after this request arrived. Never
- * retain this mask across RPCs or use it for a group not actually fenced. */
 /* K628: the library met a lane above the inode row. The inode entry committed before that lane could take its epoch,
  * so a read index of the inode group taken now makes this replica's row as new; `covered` must not skip it. */
 static int host_stat_lane_above(struct efs_kv *kv, efs_ino_t ino, uint8_t lane, uint64_t lane_epoch,
@@ -9422,6 +9419,9 @@ static int host_stat_lane_above(struct efs_kv *kv, efs_ino_t ino, uint8_t lane, 
     return rc;
 }
 
+/* covered belongs to this operation only: successful earlier ReadIndexes
+ * already linearize reads of that group after this request arrived. Never
+ * retain this mask across RPCs or use it for a group not actually fenced. */
 static int host_read_inode_lanes_reuse(struct efs_raft_host *h, efs_ino_t ino,
                                  int *leader_hint, uint8_t *covered)
 {

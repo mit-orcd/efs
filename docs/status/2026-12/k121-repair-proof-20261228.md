@@ -233,6 +233,60 @@ K106, K109 and the
 a mount keeps a low size; K628's new-epoch `write()` route on a mount (unit only); the by-receipt rule on a mount (the
 `late_truncate` arms that would show it end E here); per-record refusal counts and times.
 
+## After the lead's reading of the cure and the third reading
+
+**Two writers, one own-group chunk** (`test_k121_repack.py`, real pack and apply, one record at a time, Mac). A holds
+whole images of chunk 0 (the inode's group) and chunk 1 (the other), B of chunk 0, one epoch; a third client cuts only past
+them; B's REPORT, then A's set. 1.0.1 is the same file over `156e831bb7bd` with `K121_ORDER=1 K121_NO_STAMP=1`.
+
+| arm | B `fsync()` | chunk 0, this tree and 1.0.1 |
+|---|---|---|
+| cut, A admitted after B published | 0 | A accepted, A's bytes |
+| no cut, the same | 0 | A accepted, A's bytes |
+| cut, A admitted before B published | 0 | A STALE (`late_image`), B's bytes |
+| no cut, the same | 0 | A STALE, B's bytes |
+
+One difference, in the first arm, chunk 1: 1.0.1 refuses A's record, so its set is lost and replayed; here it is accepted at
+the row's epoch. Not run: the set as a two-group transaction; A's replay on 1.0.1.
+
+So the claim is: **a relabelled record replaces nothing that an unrelabelled record of the same writer would not replace on
+1.0.1.** A relabelled record's `expected_gen` is the generation the member read at the pack, where an unconditional image
+takes whatever stands at apply (`publish.c` 371): no wider. Reachability: in shared mode `write()` publishes before it
+returns (`efs_fuse/write.c` 734, read); that only a single exclusive owner is recalled before the cut is the lead's
+reading, not checked here.
+
+**Conditions the code rests on.**
+- The stamp never raises a lane of the inode's own group: `efs_meta_capture_lane_pins` routes those to `own_mask`, not to
+  pins (`pins.c` 56), and the stamp walks pins. The packer takes a row and lane 0 from one log. Checked in `gfix_capture`
+  (`test_meta_apply`).
+- A same-group publication with an epoch **above** the row is not refused by the apply (`publish.c`, only below is). A
+  correct client cannot hold one; a refusal would give an entry of 1.0.1 another result, so there is none.
+
+**The stamp changes PREPARE bytes, and with them the resend.** `host_prepare_resendable` (`raft_host.c`, the lane branch)
+resends a lane PREPARE only if it writes what it expects. A stamped pin does not (and an absent lane becomes a PUT), so a
+truncate's lane PREPARE whose fate is unknown is **no longer sent again**: it waits, and it is forwarded in a batch with
+its siblings. Not changed, not measured, no unit: whether a stamped PREPARE is safe to resend is to be ruled.
+
+**What a program gets for the new BUSY.**
+- `stat()`, `fstat()`, `open()`, `lseek(SEEK_END)` (GETATTR) and LOOKUP have a time budget, not a count of answers
+  (`inode_rpc.c`, `rpc_send_recv_shard_once`, `own_end`). `test_k465_read_cap.py`, real loop: BUSY for 20 s then answered
+  gives 0 at 20.75 s; BUSY for ever ends at 30 s, `getattr` EIO, `lookup` EIO at the FUSE op (`k204_lookup_eio`).
+- After a committed `truncate()` the reply's reading can now answer BUSY. A resend under the same operation id is answered
+  from the receipt before any pin or entry (`raft_host.c`, "answered from receipt"), so no second cut; the client's end is
+  EIO, never EBUSY (`ll_run.c`, K510). `test_k510_truncate_caller.py` PASS; `test_k510_handler_receipt.py` NOTRUN (needs
+  FUSE); no unit drives this server path with a lagging lane.
+- When the callback's read index answers NOT_PRIMARY with a hint the reply is BUSY without the hint. The read loop moves
+  off a member after 3 hintless BUSY answers (K395, `RPC_BUSY_MOVE_N`), so it does not stay on the lagging one. By source.
+- How often the four tries ran out: **not counted**. The storm run had no detection, so this route used none there.
+
+**Callers of `efs_meta_apply_getattr`, `_rev`, `_cached`** (by source). Server, all in request handlers that already wait
+for proposals and read indexes through `host_txn_coord`, so none on the pump or an apply thread: `raft_host.c`
+`server_raft_host_getattr`, `_hold`, `host_lookup_once`, `host_victim_check`, `host_unlink_txn` (also reached by the expiry
+delete through `server_raft_host_submit`), `host_utimens`, `host_truncate_lazy`, `server_raft_host_setattr`, `_link`,
+`_rename_at`, `_lookup_path`. Without the callback, so BUSY for a lane above the row: the query catalogue and disk
+builders (`query_catalog.c`, `query_disk.c`, `query_disk_incremental.h`), the bench tools, the simulator (which reads and
+retries itself). That `h->mu` is never held across them was not checked call by call.
+
 ## Point 1: what needs the captured epoch of an uncut record
 | place | needs it? | line |
 |---|---|---|
