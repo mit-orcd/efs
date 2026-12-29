@@ -149,6 +149,7 @@ static int raft_status_fetch(const char *host, uint16_t port,
 struct status_health {
     uint32_t ngroups;
     uint8_t group[EFS_RAFT_HOST_MAX_GROUPS], judged[EFS_RAFT_HOST_MAX_GROUPS];
+    uint8_t ready[EFS_RAFT_HOST_MAX_GROUPS];
     uint32_t silent[EFS_RAFT_HOST_MAX_GROUPS];    /* no answer to the leader */
     uint32_t stuck[EFS_RAFT_HOST_MAX_GROUPS];     /* answers, lacks entries, no progress */
     uint32_t behind[EFS_RAFT_HOST_MAX_GROUPS];    /* only an image can bring it on */
@@ -172,6 +173,7 @@ static void status_voter_states(const struct efs_msg_raft_status_reply *r, uint3
         const struct efs_raft_group_status *lead = NULL;
         uint64_t top = 0;
         uint32_t lead_node = 0, claims = 0;
+        int has_root = 0;
         for (uint32_t i = 0; i < n; i++) {
             if (r[i].rc != EFS_OK || g >= r[i].ngroups)
                 continue;
@@ -186,6 +188,7 @@ static void status_voter_states(const struct efs_msg_raft_status_reply *r, uint3
             if (gs->role == EFS_RAFT_LEADER) {
                 lead = gs;
                 lead_node = r[i].node_id;
+                has_root = r[i].kv_has_root;
                 claims++;
             }
         }
@@ -217,6 +220,10 @@ static void status_voter_states(const struct efs_msg_raft_status_reply *r, uint3
             else if (ps->match_age != UINT64_MAX && ps->match_age >= EFS_RAFT_SILENT_TICKS)
                 h->stuck[g] |= bit;
         }
+        /* Only the unique highest-term leader can report a ready group. */
+        h->ready[g] = has_root && !lead->joint && __builtin_popcount(lead->voters) == 3 &&
+                      !(lead->voters & down) && !(h->pending[g] | h->silent[g] | h->stuck[g] |
+                      h->receiving[g] | h->importing[g] | h->behind[g] | h->stalled[g] | h->import_stalled[g]);
     }
 }
 
@@ -609,6 +616,14 @@ static int cmd_status(int argc, char **argv)
     for (uint32_t g = 0; g < health.ngroups; g++)
         unjudged |= !health.judged[g] || health.pending[g];
 
+    int metadata_ready[2] = {0, 0};
+    if (metadata_only) {
+        for (uint32_t g = 0; g < health.ngroups; ++g)
+            if (health.group[g] == 0 || health.group[g] == 2)
+                metadata_ready[health.group[g] / 2] = health.ready[g];
+        unjudged |= !metadata_ready[0] || !metadata_ready[1];
+    }
+
     /* 2+1 cluster EC: a chunk's three fragments sit on three distinct
      * nodes, so usable capacity is the 3-of-N bound in
      * efs_capacity_logical (2 × min quota on three nodes, Σ × 2/3 on N
@@ -676,6 +691,8 @@ static int cmd_status(int argc, char **argv)
     }
     if (metadata_only) {
         puts("Fragments: metadata only");
+        printf("Metadata groups: group 0 %s, group 2 %s\n",
+               metadata_ready[0] ? "ready" : "not ready", metadata_ready[1] ? "ready" : "not ready");
         goto build_identity;
     }
     /* Stripes acknowledged with two of three fragments, awaiting rebuild

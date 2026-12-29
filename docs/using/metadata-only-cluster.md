@@ -1,0 +1,56 @@
+# Run a metadata-only cluster
+
+Use three members to try the namespace and Raft without a mount or fragment
+stores. Run from the build directory. This example uses TCP on one machine.
+Set `A`, `B`, and `C` to distinct free loopback endpoints, such as
+`127.0.0.1:24650`, `127.0.0.1:24651` and `127.0.0.1:24652`. Set `R` to a
+private run directory on the data volume with three empty directories
+`n1`, `n2` and `n3`. Keep the same addresses and paths on every restart.
+
+## Create once
+
+Only the first member needs an identity before startup.
+
+```sh
+./scripts/server.sh init "$A" "$R/n1" --metadata-only --discovery-port 0
+```
+
+## Start or restart
+
+Wait for each member to listen before starting the next. The other two use
+the first member as their seed. Formation starts automatically.
+
+```sh
+./scripts/server.sh "$A" "$R/n1" --metadata-only --discovery-port 0
+./scripts/server.sh "$B" "$R/n2" "$A" --metadata-only --discovery-port 0
+./scripts/server.sh "$C" "$R/n3" "$A" --metadata-only --discovery-port 0
+./efs-mgmt status "$A"
+./efs-mgmt raft-status "$A"
+```
+
+Wait for `Fragments: metadata only` and `group 0 ready, group 2 ready`.
+Each group should have a leader, three voters (`0x7` here) and a root.
+Check a name after restart by looking up the same parent and name. Its
+inode number should match the one returned when it was created.
+
+## Stop and rejoin
+
+Pause writers before stopping the cluster. Check each stop returned zero.
+The record under each member's `mdraft/log/efsd.exit` should name that
+process and show `outcome=orderly` and `metadata_persist=done`.
+
+```sh
+./scripts/server.sh stop "$R/n3"
+./scripts/server.sh stop "$R/n2"
+./scripts/server.sh stop "$R/n1"
+```
+
+Repeat **Start or restart** to bring all three back. For a single absence,
+stop only member 3. The first two still form a quorum. Repeat just member
+3's start line with its original directory. Check both groups again.
+
+Use one directory per member. A quota suffix, multiple paths, fragment
+writer settings, a separate metadata root, profiling options and a join
+from a full member are refused. A file-data request cannot store content
+here. A mount is refused. Preserve the stores and logs if a stop reports a
+durability failure.

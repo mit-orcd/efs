@@ -115,7 +115,7 @@ class Status(unittest.TestCase):
             full = subprocess.run([str(exe)], text=True, capture_output=True)
         self.assertEqual(meta.returncode, 0, meta.stdout + meta.stderr)
         for line in ("  node 1: m:1  up  metadata only", "Usable (2+1 logical): metadata only",
-                     "Fragments: metadata only", "group 2 not ready", "Cluster state: OK (3 up, 0 down)"):
+                     "Fragments: metadata only", "group 2 not ready", "Cluster state: UNKNOWN (3 up, 0 down)"):
             self.assertIn(line, meta.stdout)
         for word in ("used=", "quota=", "recovery", "Degraded", "Protection", "Abandoned"):
             self.assertNotIn(word, meta.stdout)

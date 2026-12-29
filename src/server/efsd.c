@@ -1418,7 +1418,8 @@ int main(int argc, char **argv)
 
     const char *pos[2 + EFS_MAX_STORAGE_PATHS], *listen_ep = NULL;
     int join = 0, init_cluster = 0, npos = 0;
-    int metadata_only = 0, storage_options = 0;
+    int metadata_only = 0;
+    const char *storage_option = NULL;
     char seed_host[64] = "";
     uint16_t seed_port = 0;
     server.discovery_port = EFS_DISCOVERY_PORT;
@@ -1447,12 +1448,12 @@ int main(int argc, char **argv)
         } else if (strcmp(argv[i], "--discover-on") == 0 && i + 1 < argc) {
             snprintf(server.discover_on, sizeof(server.discover_on), "%s", argv[++i]);
         } else if (strcmp(argv[i], "--meta-storage") == 0 && i + 1 < argc) {
-            storage_options = 1;
+            storage_option = argv[i];
             strncpy(server.meta_storage, argv[++i],
                     sizeof(server.meta_storage) - 1);
             server.meta_storage[sizeof(server.meta_storage) - 1] = '\0';
         } else if (strcmp(argv[i], "--quota") == 0 && i + 1 < argc) {
-            storage_options = 1;
+            storage_option = argv[i];
             server.quota = efs_parse_quota(argv[++i]);
             if (server.quota == 0) {
                 /* sync: startup, before the reporter exists */
@@ -1461,7 +1462,7 @@ int main(int argc, char **argv)
                 return 1;
             }
         } else if (strcmp(argv[i], "--writers") == 0 && i + 1 < argc) {
-            storage_options = 1;
+            storage_option = argv[i];
             int n = atoi(argv[++i]);
             if (n < 0 || n > EFS_MAX_WRITERS) {
                 /* sync: startup, before the reporter exists */
@@ -1473,10 +1474,10 @@ int main(int argc, char **argv)
             server.nwriters = n;
             efs_setting_cmdline("--writers", (unsigned)n);
         } else if (strcmp(argv[i], "--perf") == 0) {
-            storage_options = 1;
+            storage_option = argv[i];
             server.perf = 1;
         } else if (strcmp(argv[i], "--strace") == 0) {
-            storage_options = 1;
+            storage_option = argv[i];
             server.strace = 1;
         } else if (strcmp(argv[i], "--help") == 0) {
             usage(argv[0]);
@@ -1568,8 +1569,9 @@ int main(int argc, char **argv)
         }
     }
     if (metadata_only) {
-        if (!*storage || storage_options || strchr(storage, ',') || strlen(storage) >= sizeof(server.meta_storage)) {
-            fprintf(stderr, "metadata-only mode requires one control root and no storage options\n");
+        if (!*storage || storage_option || strchr(storage, ',') || strlen(storage) >= sizeof(server.meta_storage)) {
+            fprintf(stderr, "--metadata-only requires one control root and no storage options: refused %s\n",
+                    storage_option ? storage_option : storage);
             return 1;
         }
         snprintf(server.meta_storage, sizeof(server.meta_storage), "%s", storage);

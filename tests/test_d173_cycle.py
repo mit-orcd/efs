@@ -60,24 +60,36 @@ def free_endpoints(base):
 
 
 class Cycle(Cluster):
-    def __init__(self, work, base, *, binary='efsd'):
+    def __init__(self, work, base, *, binary='efsd', wrapper=False):
         free_endpoints(base)
         self.work, self.base, self.members = work, base, {}
         self.env = dict(os.environ, EFS_TRANSPORT='tcp')
         self.binary = ROOT / binary
+        self.wrapper = wrapper
         self.names = {}
 
     def launch(self, i):
         directory = self.work / f'n{i}'
         directory.mkdir(exist_ok=True)
         opts = ['--metadata-only', '--discovery-port', '0']
-        if i == 1 and not (directory / 'mdraft/identity.bin').exists():
-            subprocess.run([self.binary, '--init-cluster', self.ep(i), directory, *opts],
-                           env=self.env, check=True, timeout=60)
-        argv = [self.ep(i)] if i == 1 else ['--join', self.ep(1), '--listen', self.ep(i)]
-        with (self.work / f'n{i}.log').open('a') as log:
-            self.members[i] = subprocess.Popen([self.binary, *argv, directory, *opts], env=self.env,
-                                               stdout=log, stderr=subprocess.STDOUT)
+        first = i == 1 and not (directory / 'mdraft/identity.bin').exists()
+        if self.wrapper:
+            script = ROOT / 'scripts/server.sh'
+            if first:
+                subprocess.run([script, 'init', self.ep(i), directory, *opts], env=self.env,
+                               check=True, timeout=60)
+            seed = [] if i == 1 else [self.ep(1)]
+            subprocess.run([script, self.ep(i), directory, *seed, *opts], env=self.env,
+                           check=True, timeout=100)
+            self.members[i] = int((directory / 'log/efsd.pid').read_text())
+        else:
+            if first:
+                subprocess.run([self.binary, '--init-cluster', self.ep(i), directory, *opts],
+                               env=self.env, check=True, timeout=60)
+            argv = [self.ep(i)] if i == 1 else ['--join', self.ep(1), '--listen', self.ep(i)]
+            with (self.work / f'n{i}.log').open('a') as log:
+                self.members[i] = subprocess.Popen([self.binary, *argv, directory, *opts], env=self.env,
+                                                   stdout=log, stderr=subprocess.STDOUT)
         self.listening(i)
 
     def bring_up(self):
@@ -100,20 +112,34 @@ class Cycle(Cluster):
                         return False
                 views.append(leaders)
             return views[0] if views[0] == views[1] == views[2] else False
-        return self.wait('both groups with three voters and agreed leaders', formed)
+        view = self.wait('both groups with three voters and agreed leaders', formed)
+        if self.wrapper:
+            def ready_status():
+                rc, out = self.mgmt('status', self.ep(1))
+                if rc == 0 and 'Fragments: metadata only' in out and 'group 0 ready, group 2 ready' in out:
+                    print('Both groups ready', flush=True)
+                    return True
+            self.wait('metadata status ready', ready_status)
+        return view
 
     def stop_members(self, ids=NODES):
         processes = {i: self.members[i] for i in ids if i in self.members}
-        for p in processes.values():
-            if p.poll() is None:
-                p.terminate()
-        results = {i: p.wait(timeout=100) for i, p in processes.items()}
-        for i, p in processes.items():
+        if self.wrapper:
+            stops = {i: subprocess.Popen([ROOT / 'scripts/server.sh', 'stop', self.work / f'n{i}'],
+                                         env=self.env) for i in processes}
+        else:
+            stops = processes
+            for p in processes.values():
+                if p.poll() is None:
+                    p.terminate()
+        results = {i: p.wait(timeout=100) for i, p in stops.items()}
+        for i in processes:
             del self.members[i]
         for i, p in processes.items():
+            pid = p if self.wrapper else p.pid
             record = (self.work / f'n{i}/mdraft/log/efsd.exit').read_text().splitlines()
-            assert results[i] == 0 and {f'pid={p.pid}', 'outcome=orderly', 'metadata_persist=done'} <= set(record), record
-            print('orderly stop', i, p.pid, flush=True)
+            assert results[i] == 0 and {f'pid={pid}', 'outcome=orderly', 'metadata_persist=done'} <= set(record), record
+            print('orderly stop', i, pid, flush=True)
 
     def same_rows(self):
         for g in GROUPS:
@@ -167,11 +193,14 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--base', type=int, default=24640)
     ap.add_argument('--binary', choices=('efsd', 'efsd-meta'), default='efsd')
+    ap.add_argument('--wrapper', action='store_true')
     args = ap.parse_args()
+    if args.wrapper and args.binary != 'efsd':
+        ap.error('server.sh starts efsd')
     os.environ['EFS_TRANSPORT'] = 'tcp'
     work = Path(tempfile.mkdtemp(prefix='cycle-', dir=store_root()))
     print('kept', work, flush=True)
-    c = Cycle(work, args.base, binary=args.binary)
+    c = Cycle(work, args.base, binary=args.binary, wrapper=args.wrapper)
     try:
         c.bring_up()
         c.populate('before')
