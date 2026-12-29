@@ -562,7 +562,7 @@ Historical October 22 legend (retained):
 | K436 | EFS_RAFT_OBS prints rtt_avg as if it were a round trip; it is the time of a whole batch divided by its frames | diagnostics, Raft sender statistics | FIXED | no | [K436](k/K436.md) |
 | K437 | test_bench_cli --smoke fails on Linux: a failing fsync stops efs-bench at store open, before the BENCH_FAIL line the test expects | test, benchmark failure report | FIXED | no | [K437](k/K437.md) |
 | K438 | a chunk retained under put quota backpressure is dropped: close() and unmount report nothing, the bytes are in no store and no line names them (1 round in 263) | client write path, data loss without an error | CLOSED | no | [K438](k/K438.md) |
-| K439 | write() can return EBUSY, which Linux does not list for a regular file, when it overlaps data the mount is discarding after a failed save | client, errno | OPEN | no | [K439](k/K439.md) |
+| K439 | write() that meets data the mount is still discarding after a failed save can fail with EIO (EAGAIN with O_NONBLOCK) after eight report rounds instead of waiting for it (from source, not reproduced) | client, errno | OPEN | no | [K439](k/K439.md) |
 | K440 | unmount waits up to 100 ms for the open-retry worker's sleep before the mount process exits | client, latency | FIXED | no | [K440](k/K440.md) |
 | K441 | close() of a read-only descriptor waits for an in-flight fsync() of the same file on the same mount (the kernel's fuse_flush takes the inode lock) | client, latency | CLOSED | no | [K441](k/K441.md) |
 | K442 | CLOSED, not a defect: a mount killed by the test fixture during a leaderless unmount wait left its session active (D150/K402) | client, unmount, session | CLOSED | no | [K442](k/K442.md) |
