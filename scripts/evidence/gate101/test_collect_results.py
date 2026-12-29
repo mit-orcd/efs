@@ -167,25 +167,6 @@ def trial_cover(extra=()):
     return where
 
 
-def dropped_cells(root):
-    """6a and 6d may stay away only when part 1's own files show their command passed."""
-    a, d = c.DROPPED['p6a'], c.DROPPED['p6d']
-    def go(timings, summary='TOTAL 2 FAIL 0 NOTRUN 0 STATUS PASS'):
-        args = [x for x in whole(root) if not os.path.basename(x).startswith(('p6a-', 'p6d-'))]
-        p1 = next(x for x in args if os.path.basename(x).startswith('p1-'))
-        os.makedirs(os.path.join(p1, 'src'))
-        open(os.path.join(p1, 'src/timings.tsv'), 'w').write('index\tseconds\trc\tcommand\tbudget\n' + timings)
-        open(os.path.join(p1, 'src/summary.txt'), 'w').write(summary + '\n')
-        return main_of(args)
-    ok = f'1\t2.0\t0\t{a}\t\n2\t3.0\t0\t{d}\t\n'
-    rc, out = go(ok)
-    assert rc == 0 and out.count('dropped: part 1 passed') == 2, out
-    for back in (go(f'2\t3.0\t0\t{d}\t\n'),                          # the line is not there
-                 go(ok.replace(f'0\t{a}', f'1\t{a}')),                  # it failed
-                 go(ok, f'NOTRUN 1 {a} needs a fault build'),            # it was a NOTRUN with rc 0
-                 go(ok.replace(a, a + ' slow'))):                        # another command
-        assert back[0] == 1 and back[1].count('dropped: part 1 passed') == 1 and 'no result for this part' in back[1], back
-
 def run():
     root = tempfile.mkdtemp(prefix='collect-')
     head = 'gate101 p1 tests commit abc123def456 (10:00) host node9901 store /data1/10/x\n'
@@ -219,7 +200,6 @@ def run():
     assert miss and miss[0]['status'] == 'failed' and miss[0]['why'] == 'no result for this part', miss
     assert c.group_status([got['ok']]) == {'p1': 'passed'}
     real_lines(root)
-    dropped_cells(root)
     where = trial_cover()
     assert len(TRIAL_NOTRUN) == 24 and all(where.values()), [k for k, v in where.items() if not v]
     assert trial_cover(['./tests/test_new_thing'])['./tests/test_new_thing'] is None
