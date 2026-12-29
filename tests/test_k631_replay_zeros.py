@@ -62,7 +62,7 @@ sub('static int dcache_trace_on(void){return 0;}',
 
 # the two flush calls, as they stand in write.c: run here as text, their place in the flush is not run
 calls = re.findall(r'efs_chunk_own_run\(&(\w+), own && [^;]*;', src)
-assert calls == ['obs', 'merge_obs', 'obs'], calls  # the detached flush, the slot flush, the replay
+assert calls[:2] == ['obs', 'merge_obs'], calls  # the detached flush, the slot flush; the replay's is run as code
 stmts = [m.group(0) for m in re.finditer(r'efs_chunk_own_run\(&\w+, own && [^;]*;', src)]
 flush = ''.join('static void %s(struct efs_chunk_entry *p,const uint64_t *own){struct efs_chunk_entry %s=*p;'
                 'uint32_t len=LEN,a0=0,n0=0;%s *p=%s;}\n' % (f, v, st, v)
