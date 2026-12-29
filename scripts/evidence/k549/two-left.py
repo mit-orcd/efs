@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """K549: what is left to a user with two damaged members, tried on a copy of a kept `upgrade.py ... two` cluster.
 
+  two-left.py KEPT_CLUSTER_DIR [mgmt]     mgmt: only what efs-mgmt reads through member 1
   two-left.py KEPT_CLUSTER_DIR     (this tree built with `make all`; EFS_STORE_ROOT set; KEPT_DIR is only read)
 
 Members 2 and 3 hold the hand-made pair, member 1 is sound. Says, and judges nothing: does --rebuild-kv on a damaged
@@ -108,7 +109,25 @@ print('files read', ok, 'failed', bad, 'marks with their bytes', marks, 'of 50; 
     m.close()
 
 
+def mgmt_reads(label, members):
+    """What efs-mgmt reads through member 1: metadata only (it has no command that returns a file's bytes)."""
+    stop()
+    start(*members)
+    print(f'{label}: member 1 sees {groups()}', flush=True)
+    for args in (('raft-readdir', c.ep(1), '1'), ('raft-lookup-path', c.ep(1), '/marks/f1'),
+                 ('raft-getattr', c.ep(1), '1')):
+        try:
+            rc, out = k.mgmt(c.env, *args)
+        except subprocess.TimeoutExpired:
+            rc, out = -1, 'no answer in 60 s'
+        print(f'{label}: efs-mgmt {args[0]} {args[2]}: rc={rc} {" | ".join(out.split(chr(10))[:4])[:300]}', flush=True)
+
+
 try:
+    if sys.argv[2:] == ['mgmt']:
+        mgmt_reads('member 1 alone', (1,))
+        mgmt_reads('all three running', (1, 2, 3))
+        sys.exit(0)
     rebuild(2, 'all stopped')
     rebuild(3, 'all stopped')
     start(1, 3)
