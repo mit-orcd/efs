@@ -762,8 +762,14 @@ Historical October 22 legend (retained):
 | K636 | publishing a write reads the same ticket 7 to 11 times and hashes the record 3 to 4 times | performance by reading, not measured | OPEN | no | [K636](k/K636.md) |
 | K637 | `unlink()` and rename into another directory make the client rescan every entry of the directory and of each ancestor | performance by reading, not measured | OPEN | no | [K637](k/K637.md) |
 | K638 | LOOKUP, create and batch apply read the same parent, receipt, intent and session rows several times in one request | performance by reading, not measured | OPEN | no | [K638](k/K638.md) |
+| K639 | the kernel caches no attributes, names or file data of a mount: every stat(), path lookup and read() reaches the mount process | performance by reading, not measured | OPEN | no | [K639](k/K639.md) |
+| K640 | a write() in shared mode drops cached chunks, pulls the mappings and publishes before it returns, one write per file at a time; a small write gets the exclusive right only at the file's third data operation | performance by reading, not measured | OPEN | no | [K640](k/K640.md) |
+| K641 | a read() in shared mode makes three metadata requests although its data is cached, and reads mappings again for every group it crosses | performance by reading, not measured | OPEN | no | [K641](k/K641.md) |
+| K642 | lookup and stat() of a regular file ask the servers twice, also on the mount that holds the file exclusively; truncate asks for attributes 3 to 5 times | performance by reading, not measured | OPEN | no | [K642](k/K642.md) |
+| K643 | the first open() of a file makes four requests after the lookup, and a create asks for its parent again | performance by reading, not measured | OPEN | no | [K643](k/K643.md) |
+| K644 | fsync() starts one thread per member on every call and shares no COMMIT between calls; a mapping pull over several groups starts up to 15 threads per call | performance by reading, not measured | OPEN | no | [K644](k/K644.md) |
 
-Current counts: 73 FIXED / 253 VERIFIED / 18 VERIFY / 20 CLOSED / 9 DECIDED / 265 OPEN (638 rows).
+Current counts: 73 FIXED / 253 VERIFIED / 18 VERIFY / 20 CLOSED / 9 DECIDED / 271 OPEN (644 rows).
 <!-- K-REGISTER:END -->
 
 
