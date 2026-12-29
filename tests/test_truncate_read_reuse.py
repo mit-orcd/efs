@@ -10,9 +10,9 @@ s = csrc.module('raft_host','EFS_TRUNCATE_HOST_SOURCE')
 # another route and have no caller in the server; a new one must first answer for that premise.
 import re
 FENCES = re.compile(r'\b(?:efs_meta_apply_content_fence|efs_meta_prepare_content_fence|efs_meta_encode_fence_prepare|'
-                    r'efs_meta_apply_fence_prepare|EFS_TXN_CONTENT_FENCE|efs_meta_apply_epoch_fence)\s*(?:\(|:|\))')
-found = sorted(f'{p.relative_to(root)}' for p in (root / 'src').rglob('*.c')
-               if 'meta_apply/lanes.c' not in str(p) for _ in FENCES.finditer(p.read_text()))
+                    r'efs_meta_apply_fence_prepare|EFS_TXN_CONTENT_FENCE|efs_meta_apply_epoch_fence)\b')
+found = sorted(str(p.relative_to(root)) for p in (root / 'src').rglob('*.[ch]')
+               if p.name != 'lanes.c' for _ in FENCES.finditer(re.sub(r'/\*.*?\*/|//[^\n]*', '', p.read_text(), flags=re.S)))
 known = ['src/meta/meta_apply/attr.c',   # the definition of epoch_fence
          'src/meta/txn.c', 'src/meta/txn.c',  # the PREPARE kind that applies a fence: no host code builds one
          'src/sim/sim_raft.c']
