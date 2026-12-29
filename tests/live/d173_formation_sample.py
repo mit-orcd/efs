@@ -42,15 +42,15 @@ def wait_for(processes, what, probe):
     raise TimeoutError(what)
 
 
-def listening(port):
+def listening(port, host='127.0.0.1'):
     try:
-        with socket.create_connection(('127.0.0.1', port), timeout=1):
+        with socket.create_connection((host, port), timeout=1):
             return True
     except OSError:
         return False
 
 
-def ready(mgmt, endpoints, work):
+def ready(mgmt, endpoints, work, *, stored=False):
     views = []
     for order, endpoint in enumerate(endpoints, 1):
         before = time.time_ns()
@@ -59,7 +59,7 @@ def ready(mgmt, endpoints, work):
             print(before, time.time_ns(), order, endpoint, p.returncode, file=log)
             print(p.stdout, p.stderr, file=log)
         member = view(p.stdout) if p.returncode == 0 else None
-        if not member:
+        if not member or (stored and not re.search(r'^ +formation_complete=1$', p.stdout, re.M)):
             return None
         views.append(member)
     if len({node for node, _ in views}) == 3 and all(v == views[0][1] for _, v in views):
@@ -86,9 +86,9 @@ def stop(processes, work, metadata):
             raise RuntimeError(f'failed stop at {root}, exit {rc}, {record}')
 
 
-def formation(args, work, base):
+def formation(args, work, base, *, host='127.0.0.1', observer=None, restart=False):
     work.mkdir()
-    endpoints = [f'127.0.0.1:{base + i}' for i in range(3)]
+    endpoints = [f'{host}:{base + i}' for i in range(3)]
     server = args.server_tree / args.binary
     metadata = args.binary == 'efsd-meta'
     options = ['--discovery-port', '0']
@@ -97,24 +97,28 @@ def formation(args, work, base):
     for port in range(base, base + 3):
         with socket.socket() as sock:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            sock.bind(('127.0.0.1', port))
+            sock.bind((host, port))
 
     processes = []
     try:
         for i, endpoint in enumerate(endpoints):
-            root = work / f'n{i + 1}'
-            root.mkdir()
+            root = (work.parent if restart else work) / f'n{i + 1}'
+            if not restart:
+                root.mkdir()
             with (work / f'n{i + 1}.log').open('x') as log:
-                if i == 0:
+                if i == 0 and not restart:
                     subprocess.run([server, '--init-cluster', endpoint, root, *options],
                                    stdout=log, stderr=subprocess.STDOUT, timeout=60, check=True)
                 argv = [endpoint] if i == 0 else ['--join', endpoints[0], '--listen', endpoint]
                 print(time.time_ns(), 'starting', endpoint, file=log, flush=True)
                 processes.append(subprocess.Popen([server, *argv, root, *options],
                                                   stdout=log, stderr=subprocess.STDOUT))
-            wait_for(processes, endpoint, lambda: listening(base + i))
-        nodes = wait_for(processes, 'leaders and voters',
-                         lambda: ready(args.server_tree / 'efs-mgmt', endpoints, work))
+            wait_for(processes, endpoint, lambda: listening(base + i, host))
+        if observer:
+            nodes = observer(base, restart)
+        else:
+            nodes = wait_for(processes, 'leaders and voters',
+                             lambda: ready(args.server_tree / 'efs-mgmt', endpoints, work))
         if args.heartbeat:
             # The full server emits one gc-health record every 15 seconds.
             for order in (1, 2, 3):
@@ -125,9 +129,10 @@ def formation(args, work, base):
                 print('heartbeat', order, wait_for(processes, 'heartbeat', health), flush=True)
     finally:
         print(time.time_ns(), 'stopping', work, flush=True)
-        stop(processes, work, metadata)
+        stop(processes, work.parent if restart else work, metadata)
 
-    stores = [work / f'n{i}/mdraft/kv' for i in (1, 2, 3)]
+    store_dir = work.parent if restart else work
+    stores = [store_dir / f'n{i}/mdraft/kv' for i in (1, 2, 3)]
     with (work / 'read.log').open('x') as log:
         result = subprocess.run([args.reader, *stores], stdout=subprocess.PIPE, stderr=log,
                                 text=True, check=True, timeout=90)
