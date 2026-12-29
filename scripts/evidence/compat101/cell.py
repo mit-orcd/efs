@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""1.0 stores opened by devel: private three-member TCP cluster on one host (docs/status/2026-12/compat-1.0-to-1.0.1-20261223.md).
+"""1.0.1 stores opened by devel: private three-member TCP cluster on one host (docs/status/2026-12/compat-1.0-to-1.0.1-20261223.md).
 
 cell.py populate | copy NAME [FROM] | control | a | c2 | b | d | snap | rev | finish CELL | down
 cell.py mpopulate | copy {mclean,mkill,mid} mbase | mclean [CELL [COMMIT]] | mkill | mstat CELL COMMIT [KILLED-CELL] | mid       (three storage roots per member)
 Trees: ~/orcd/scratch/efs/<commit>-compat101, built by build.sh. Every line names the build in use.
 Servers on three hosts: CELL_HOSTS, CELL_ADDRS, CELL_TRANSPORT=tcp|rdma, CELL_RPC and one `cell.py agent INDEX` per host (gate.sh
 starts them). Then only populate, copy, dnew, kill9, refuse, joiner and redcheck run, and each checks build ids and transport.
-Contents are judged against a local mirror that took the same calls; stat fields against 1.0's own remount."""
+Contents are judged against a local mirror that took the same calls; stat fields against 1.0.1's own remount."""
 import errno, glob, hashlib, json, os, random, re, shutil, socket, subprocess, sys, threading, time
 from multiprocessing import get_context
 
-OLD, NEW = 'd6c2a095ec2a', os.environ.get('CELL_NEW', 'a3cb44c19')   # the first seven cells ran with 5d9f52c40
+OLD, NEW = '156e831bb7bd', os.environ.get('CELL_NEW', 'a3cb44c19')   # the first seven cells ran with 5d9f52c40
 HOME = os.path.expanduser('~/orcd/scratch/efs')
 SUF = os.environ.get('CELL_SUF', 'compat101')                    # trees are <commit>-<SUF>
 W = os.environ.get('CELL_W', HOME + '/compat101')
@@ -92,7 +92,13 @@ def roots(cell, i):
 
 def m_server(i, ver, cell, join):
     args = ['./scripts/server.sh', ap(i), ','.join(roots(cell, i)) + ':500G']
-    if join:
+    if join == 'init':                     # 1.0.1: a new cluster's first member is initialised once, then started
+        for r in roots(cell, i):
+            os.makedirs(r, exist_ok=True)
+        rc, out = sh(ver, './scripts/server.sh', 'init', *args[1:3])
+        if rc:
+            return rc, out
+    elif join:
         args.append(ap(0))
     return sh(ver, *args, '--discovery-port', '0')
 
@@ -132,7 +138,7 @@ def wait_ok(ver, secs=60):
 
 
 def up(ver, cell, fresh=False):
-    ok = all([server(ver, cell, i, fresh and i > 0) == 0 for i in range(3)])
+    ok = all([server(ver, cell, i, fresh and (i > 0 or 'init')) == 0 for i in range(3)])
     if not (check(ok, '[%s] all three servers start on %s' % (ver, cell)) and wait_ok(ver)):
         return False
     if HOSTS:
@@ -329,7 +335,7 @@ def populate(base='base'):
     both(m, lambda root: [os.unlink('%s/d%02d/s%03d' % (root, d, k)) for d in range(50) for k in range(30, 34)])
     umount(OLD)
     m = mount(OLD, cell=base)                            # a fresh client: every byte from the servers
-    mirror_check('1.0 after a remount', m)
+    mirror_check('1.0.1 after a remount', m)
     json.dump(manifest(m), open(MAN, 'w'))
     umount(OLD)
     say(status(OLD))
@@ -354,7 +360,7 @@ def copy(name, src='base'):
 
 
 def opened(ver, client, cell):
-    """Open 1.0's stores with ver and compare everything."""
+    """Open 1.0.1's stores with ver and compare everything."""
     if not up(ver, cell):
         return None
     m = mount(client, cell=cell)
@@ -403,12 +409,12 @@ def cell_a():
         return
     m = mount(NEW, cell='a')
     mirror_check('[devel] after writes, unlink and restart', m)
-    m1 = mount(OLD, 'm1', cell='a')                        # (c) a 1.0 client on devel servers
+    m1 = mount(OLD, 'm1', cell='a')                        # (c) a 1.0.1 client on devel servers
     if m1:
-        mirror_check('(c) [1.0 client, devel servers]', m1)
+        mirror_check('(c) [1.0.1 client, devel servers]', m1)
         work(m1, 'oldclient', 70)
         umount(OLD, 'm1')
-        mirror_check('(c) what the 1.0 client wrote, read by devel', m)
+        mirror_check('(c) what the 1.0.1 client wrote, read by devel', m)
     umount(NEW)
     say(status(NEW))
     down(NEW, 'a')
@@ -421,26 +427,26 @@ def cell_c2():
         work(m, 'newclient', 60)
         umount(NEW)
         m = mount(OLD, cell='c2')
-        mirror_check('(c) what the devel client wrote on 1.0 servers, read by 1.0', m)
+        mirror_check('(c) what the devel client wrote on 1.0.1 servers, read by 1.0.1', m)
         umount(OLD)
     down(OLD, 'c2')
 
 
 def cell_d():
-    """Back to 1.0 on a copy of (a)'s stores: only what happens."""
+    """Back to 1.0.1 on a copy of (a)'s stores: only what happens."""
     global MIR
     MIR = RUN + '/mirror-a'
     if up(OLD, 'd'):
         m = mount(OLD, cell='d')
         if m:
-            mirror_check('(d) [1.0 on devel-written stores]', m)
+            mirror_check('(d) [1.0.1 on devel-written stores]', m)
             umount(OLD)
     say(status(OLD))
     down(OLD, 'd')
 
 
 def cell_b():
-    """One server after another to devel under a 1.0 mount that writes."""
+    """One server after another to devel under a 1.0.1 mount that writes."""
     if not up(OLD, 'b'):
         return
     m = mount(OLD, cell='b')
@@ -486,7 +492,7 @@ def cell_b():
                 errs['%s:%s' % (x[2], x[3])] = errs.get('%s:%s' % (x[2], x[3]), 0) + 1
         say('PHASE %s: %d rounds, errors %s, slowest call round %.1f s' % (name, len(rows), errs or 'none', max([x[1] for x in rows] or [0])))
     time.sleep(8)
-    phase('all 1.0', 0)
+    phase('all 1.0.1', 0)
     for i in (2, 1, 0):
         a = time.time() - T0
         stop_server(OLD, 'b', i)
@@ -502,11 +508,11 @@ def cell_b():
     wait_ok(NEW, 30)
     got = manifest(m)
     wrong = [k for k, v in good.items() if got.get(k, {}).get('data') != v]
-    check(not wrong, '(b) fsynced files read back through the 1.0 mount: %d of %d wrong or unreadable %s' % (
+    check(not wrong, '(b) fsynced files read back through the 1.0.1 mount: %d of %d wrong or unreadable %s' % (
         len(wrong), len(good), [(k, got.get(k)) for k in wrong[:3]]))
     old = {k: v for k, v in got.items() if not k.startswith('roll') and k != '.'}
     base.pop('.')
-    compare('(b) old files through the 1.0 mount', base, old)
+    compare('(b) old files through the 1.0.1 mount', base, old)
     json.dump(good, open(W + '/b-good.json', 'w'))
     umount(OLD)
     down(NEW, 'b')
@@ -548,32 +554,32 @@ def lead(to):
 
 
 def cell_snap():
-    """The group image between builds: 1.0 to 1.0 (control), 1.0 to devel, devel to 1.0."""
+    """The group image between builds: 1.0.1 to 1.0.1 (control), 1.0.1 to devel, devel to 1.0."""
     if not up(OLD, 'snap') or not mount(OLD, cell='snap'):
         return
     lead(0)
-    resync('snap', 2, OLD, 'control: 1.0 follower s3, 1.0 leader s1')
+    resync('snap', 2, OLD, 'control: 1.0.1 follower s3, 1.0.1 leader s1')
     stop_server(OLD, 'snap', 2)
     server(NEW, 'snap', 2)
     wait_ok(NEW)
     lead(0)
-    resync('snap', 2, NEW, 'devel follower s3, 1.0 leader s1')
+    resync('snap', 2, NEW, 'devel follower s3, 1.0.1 leader s1')
     say(status(NEW)[-900:])
     stop_server(NEW, 'snap', 2)                            # a restart alone does not cure it
     server(NEW, 'snap', 2)
     wait_ok(NEW, 20)
-    compare('(snap) old files through the 1.0 mount', {k: v for k, v in json.load(open(MAN)).items() if k != '.'},
+    compare('(snap) old files through the 1.0.1 mount', {k: v for k, v in json.load(open(MAN)).items() if k != '.'},
             {k: v for k, v in manifest(MNT + '/m').items() if k != '.' and not k.startswith('snap-')})
     umount(OLD)
     down(NEW, 'snap')
 
 
 def cell_rev():
-    """The other direction: a healthy devel leader s3 and a 1.0 follower s2 that asks for the image."""
+    """The other direction: a healthy devel leader s3 and a 1.0.1 follower s2 that asks for the image."""
     if not all([server(OLD, 'rev', 0) == 0, server(OLD, 'rev', 1) == 0, server(NEW, 'rev', 2) == 0]) or not wait_ok(NEW):
         return
     if mount(OLD, cell='rev') and lead(2):
-        resync('rev', 1, NEW, '1.0 follower s2, devel leader s3')
+        resync('rev', 1, NEW, '1.0.1 follower s2, devel leader s3')
         say([x for x in status(NEW).splitlines() if x.startswith(('Cluster state', 'Protection'))])
         umount(OLD)
     down(NEW, 'rev')
@@ -690,7 +696,7 @@ def transport_check(cell, members=True):
 
 
 def cell_kill9(cell):
-    """kill -9 of all three 1.0 servers and the mount under writes; devel takes over; the operator's fence."""
+    """kill -9 of all three 1.0.1 servers and the mount under writes; devel takes over; the operator's fence."""
     if not up(OLD, cell) or not mount(OLD, cell=cell):
         return
     m = MNT + '/m'
@@ -710,7 +716,7 @@ def cell_kill9(cell):
         w.is_alive() and w.kill()
     if not up(NEW, cell) or not mount(NEW, cell=cell):
         return
-    compare('[%s] entries 1.0 made, content and stat' % NEW, {k: v for k, v in json.load(open(MAN)).items() if k != '.'},
+    compare('[%s] entries 1.0.1 made, content and stat' % NEW, {k: v for k, v in json.load(open(MAN)).items() if k != '.'},
             {k: v for k, v in manifest(m).items() if k != '.' and k != 'live' and not k.startswith('live/')}, CONTENT)
     fence(cell, NEW)                                       # first: until then a file the dead mount held may answer EIO (P25)
     live_check(m, logs)
@@ -828,7 +834,7 @@ def fence(cell, ver):
     uuid = log.split('session uuid=')[-1].split()[0]
     for k in range(3):
         rc, out = sh(ver, './efs-mgmt', 'raft-session', ap(k), 'fence', uuid, timeout=60)
-        say('fence of the killed 1.0 mount\'s session %s, asked of s%d: rc=%s %s' % (uuid, k + 1, rc, ' | '.join(out.splitlines())[:300]))
+        say('fence of the killed 1.0.1 mount\'s session %s, asked of s%d: rc=%s %s' % (uuid, k + 1, rc, ' | '.join(out.splitlines())[:300]))
         if rc == 0:
             break
     t = time.time()
@@ -931,7 +937,7 @@ def rewrite(arg):
 
 
 def leftovers(ver, cell, m, was):
-    """Overwrite half of 1.0's files and delete the rest under ver; none of 1.0's fragments may stay on any root."""
+    """Overwrite half of 1.0.1's files and delete the rest under ver; none of 1.0.1's fragments may stay on any root."""
     names = sorted(os.path.relpath(os.path.join(d, x), MIR) for d, _, fs in os.walk(MIR) for x in fs)
     names = [x for x in names if not os.path.islink('%s/%s' % (MIR, x))]
     keep = [x for x in names if hash_(x) % 2 and x != 'sparse' and not x.startswith('links/') and os.path.getsize('%s/%s' % (MIR, x))]
@@ -954,7 +960,7 @@ def leftovers(ver, cell, m, was):
                 say('    %s left:' % what, by(f))
             time.sleep(5)
         check(False, '[%s] %s: %d left after %d s: %s; %s' % (ver, what, len(f), secs, by(f), sorted(f)[:6]))
-    say('1.0 wrote:', by(was))
+    say('1.0.1 wrote:', by(was))
     in_use = set()
 
     def left():
@@ -971,8 +977,8 @@ def leftovers(ver, cell, m, was):
                     in_use.add(k)
             f = {k: 0 for k in f if k not in in_use}
         return f
-    wait('files written by 1.0 that no live row names', left, 150)
-    say('    files written by 1.0 still in use as the base under newer spans:', by(in_use))
+    wait('files written by 1.0.1 that no live row names', left, 150)
+    say('    files written by 1.0.1 still in use as the base under newer spans:', by(in_use))
     mirror_check('[%s] after overwriting and deleting' % ver, m)
     now, ino = frags(cell), {}
     for d, ds, fs in os.walk(m):
@@ -985,7 +991,7 @@ def leftovers(ver, cell, m, was):
             continue
         name = ino.get(int(''.join(w[2:7])), 'no file')
         gens = {(q[1], q[2].split('.')[-1]) for q in by_frag(now).get((a, path.rsplit('.', 1)[0]), [])}
-        k = '%s, %s, %s' % ('of 1.0' if (a, b, path) in was else 'of this build', 'alone' if len(gens) == 1 else 'beside another generation',
+        k = '%s, %s, %s' % ('of 1.0.1' if (a, b, path) in was else 'of this build', 'alone' if len(gens) == 1 else 'beside another generation',
                             'no file' if name == 'no file' else ('truncate+write' if hash_(name) % 4 == 1 else 'pwrite in place'))
         kinds[k] = kinds.get(k, 0) + 1
         shown.setdefault(k, set()).add('%s(%s)' % (name, os.path.getsize('%s/%s' % (MIR, name)) if name != 'no file' else ''))
@@ -1036,7 +1042,7 @@ def own_mirror(cell):
 
 
 def cell_mclean(cell='mclean', ver=None):
-    """Orderly stop of 1.0, all on devel, three roots per member; then the leftovers."""
+    """Orderly stop of 1.0.1, all on devel, three roots per member; then the leftovers."""
     ver = ver or NEW
     was = frags(cell)
     if not up(ver, cell) or not mount(ver, cell=cell):
@@ -1072,7 +1078,7 @@ def unlink_live(m):
 
 
 def cell_mkill(cell='mkill'):
-    """kill -9 of all three 1.0 servers under a writing mount, then devel."""
+    """kill -9 of all three 1.0.1 servers under a writing mount, then devel."""
     if not up(OLD, cell) or not mount(OLD, cell=cell):
         return
     m = MNT + '/m'
@@ -1086,7 +1092,7 @@ def cell_mkill(cell='mkill'):
     t = time.time()
     [os.kill(p, 9) for p in ps]
     check(len(ps) == 3, 'kill -9 of %d servers within %.1f ms' % (len(ps), 1000 * (time.time() - t)))
-    for d in os.listdir('/proc'):                          # then the 1.0 mount of this cell, so that no call waits on
+    for d in os.listdir('/proc'):                          # then the 1.0.1 mount of this cell, so that no call waits on
         try:
             a = open('/proc/%s/cmdline' % d).read()
         except OSError:
@@ -1103,7 +1109,7 @@ def cell_mkill(cell='mkill'):
     for k in range(3):
         if server(OLD, cell + 'p', k) == 0:
             n[k + 1] = raft(OLD, k)
-            say('s%d alone on a copy, 1.0: {group: (applied, commit, last)} %s, unapplied %s' % (k + 1, n[k + 1], {g: x[2] - x[0] for g, x in n[k + 1].items()}))
+            say('s%d alone on a copy, 1.0.1: {group: (applied, commit, last)} %s, unapplied %s' % (k + 1, n[k + 1], {g: x[2] - x[0] for g, x in n[k + 1].items()}))
         [os.kill(p, 9) for p in pids(cell + 'p')]
         time.sleep(0.5)
     check(all(any(x[2] > x[0] for x in v.values()) for v in n.values()) and len(n) == 3, 'every member holds entries it had not applied durably')
@@ -1176,7 +1182,7 @@ def images(cell):
 
 
 def cell_mid(cell='mid'):
-    """kill -9 a 1.0 follower while it applies a 1.0 image, stop the rest, take over with devel."""
+    """kill -9 a 1.0.1 follower while it applies a 1.0.1 image, stop the rest, take over with devel."""
     if not up(OLD, cell) or not mount(OLD, cell=cell) or not lead(0):
         return
     m, log = MNT + '/m', roots(cell, 2)[0] + '/log/efsd.log'
@@ -1216,7 +1222,7 @@ def cell_mid(cell='mid'):
     say('image files on disk at the end:', images(cell))
 
 
-# --- the refusals the 1.0.1 cut asks for, and a 1.0 cluster taken over whole -------------------------------------------
+# --- the refusals the 1.0.1 cut asks for, and a 1.0.1 cluster taken over whole -------------------------------------------
 
 def m_stores(i, cell):
     root, f = roots(cell, i)[0], {}
@@ -1314,7 +1320,7 @@ def refused_mount(cli, name, cell):
 
 
 def cell_refuse(cell, srv, cli):
-    """Ten mounts by a cli binary on srv servers, on a copy of the 1.0-made stores."""
+    """Ten mounts by a cli binary on srv servers, on a copy of the 1.0.1-made stores."""
     if not up(srv, cell):
         return
     if not quiet(cell, srv):
@@ -1350,7 +1356,7 @@ def cell_refuse(cell, srv, cli):
 
 
 def cell_joiner(cell):
-    """A 1.0 server started while the two others of its cluster run the new build, a new mount writing through it."""
+    """A 1.0.1 server started while the two others of its cluster run the new build, a new mount writing through it."""
     if not check(all([server(NEW, cell, i) == 0 for i in (0, 1)]), '[%s] s1 and s2 start on %s' % (NEW, cell)):
         return
     time.sleep(30)
@@ -1372,25 +1378,25 @@ def cell_joiner(cell):
     time.sleep(30)
     s2 = stores(cell)
     say('30 s later s3 efsd alive: %d; s3 raft at start %s, 30 s later %s' % (len(mine()), r0, raft(OLD, 2) if mine() else None))
-    changes('30 s with the 1.0 member:', s1, s2, (0, 1, 2))
+    changes('30 s with the 1.0.1 member:', s1, s2, (0, 1, 2))
     n = loglines(cell, at)
     check(all(n.get(x, 0) > 0 for x in ('s1', 's2', 's3')), 'both sides logged a refused declaration: %s' % n)
-    check(r0 is not None and mine() and raft(OLD, 2) == r0, 'the 1.0 member\'s applied index did not move in 30 s: %s' % (r0,))
-    check(not [k for k in s2[2] if k.startswith('data/') and s2[2][k] != s1[2].get(k)], 'the 1.0 member got no fragment: nothing changed under data/')
+    check(r0 is not None and mine() and raft(OLD, 2) == r0, 'the 1.0.1 member\'s applied index did not move in 30 s: %s' % (r0,))
+    check(not [k for k in s2[2] if k.startswith('data/') and s2[2][k] != s1[2].get(k)], 'the 1.0.1 member got no fragment: nothing changed under data/')
     check(all(s1[i].keys() - s2[i].keys() == set() and not [k for k in s2[i] if not k.startswith('log/') and s2[i][k] != s1[i].get(k)]
               for i in (0, 1)), 'the two new members changed no file outside log/')
     say('s1/s2:', {k: str(v)[:300] for k, v in state(NEW, (0, 1)).items()})
     say('s3 status from its own build:', raft(OLD, 2) if mine() else None)
     for n in range(20):
         put(m, 'finish-mix-%d' % n, b'z' * 5000, sync=True)
-    check(all(open('%s/finish-mix-%d' % (m, n), 'rb').read() == b'z' * 5000 for n in range(20)), 'a mount made before the 1.0 member started writes, fsyncs and reads')
+    check(all(open('%s/finish-mix-%d' % (m, n), 'rb').read() == b'z' * 5000 for n in range(20)), 'a mount made before the 1.0.1 member started writes, fsyncs and reads')
     s3 = stores(cell)
     changes('s3 while s1 and s2 took 20 files:', s2, s3, (2,))
     check(not [k for k in s3[2] if k.startswith('data/') and s3[2][k] != s2[2].get(k)] and raft(OLD, 2) == r0,
-          'the 1.0 member got no fragment and no entry from the 20 writes')
+          'the 1.0.1 member got no fragment and no entry from the 20 writes')
     rc, out, up_ = refused_mount(NEW, 'joiner', cell)
     check(rc not in (0, None) and not up_ and 'refused protocol' in out,
-          'a mount STARTED while the 1.0 member is up fails and names the refusal: exit code %s, mounted %s' % (rc, up_))
+          'a mount STARTED while the 1.0.1 member is up fails and names the refusal: exit code %s, mounted %s' % (rc, up_))
     print('----- what it printed\n%s-----' % out[-3000:], flush=True)
     check(bool(re.search(r'node %s refused protocol \d+' % re.escape(ap(2)), out) and
                re.search(r'Cluster does not support client protocol \d+: upgrade the daemons before this client', out)),
@@ -1403,7 +1409,7 @@ def cell_joiner(cell):
 
 
 def cell_alone(cell):
-    """What an operator sees with one server still on 1.0: what it writes alone, status with it beside two new ones,
+    """What an operator sees with one server still on 1.0.1: what it writes alone, status with it beside two new ones,
     status with it down, and a new mount given its address."""
     s0 = stores(cell)
     check(server(OLD, cell, 2) == 0, '[%s] s3 starts alone' % OLD)
@@ -1438,7 +1444,7 @@ def cell_alone(cell):
 
 
 def cell_dnew(cell):
-    """The 1.0-made stores under the new build: plain starts, no init."""
+    """The 1.0.1-made stores under the new build: plain starts, no init."""
     snapshot_mirror(cell)
     m = opened(NEW, NEW, cell)
     if not m:

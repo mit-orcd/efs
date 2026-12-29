@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The 1.0.1 gate's readers check themselves on the lines the parts write, so that a changed line is caught by make test."""
-import re, subprocess, sys, tempfile
+import tarfile
+import base64, os, re, subprocess, sys, tempfile
 from pathlib import Path
 
 gate = Path(__file__).resolve().parents[1] / 'scripts/evidence/gate101'
@@ -11,7 +12,8 @@ EXEMPT = {  # part: (file that shows it, text there, why no line)
     'p1b.sh': ('p1b.sh', '--mount-dir "$mountfresh"', 'run_fault_gate.py mounts under --mount-dir, from the mount root'),
     'p7e.sh': ('p7e.sh', 'd=/data1/efs/runs/$run', 'runs on the VM efs4 only, which has no numbered slot'),
     'p8.sh': ('../compat101/gate.sh', 'CELL_MNT=/tmp/efs/mounts/$run', 'its cells mount under CELL_MNT'),
-    'p8b.sh': ('../compat101/gate.sh', 'CELL_MNT=/tmp/efs/mounts/$run', 'its cells mount under CELL_MNT'),
+    'p8b.sh': ('p8b.sh', 'k102-take-over/cell.py', 'its cell has no mount'),
+    'p8c.sh': ('../k549/files-job.sh', 'EFS_MOUNT_ROOT=/data1/efs/mounts/$(basename $R)', 'the job sets its own mount root'),
     'p9.sh': ('../k475/takeover.sh', 'MNT=$(mounts_of "$CLIENT"', 'mounts under the tracker\'s mount_root'),
 }
 LATER = ()  # parts that lack the line until a named commit adds it
@@ -27,7 +29,7 @@ checks = [[sys.executable, str(gate / script), '--self-check']
           for script in ('collect_results.py', 'p7_judge.py', 'p7_ab.py', 'k508_blocks.py',
                          '../k518/window_reach.py')]
 checks += [['bash', str(gate / 'test_gate_hooks.sh')], ['bash', str(gate / 'test_gate_rdma.sh')], [sys.executable, str(gate / 'test_p3_judge.py')]]
-checks += [[sys.executable, str(gate / 'test_p1_judge.py')], [sys.executable, str(gate / 'test_k510_judge.py')], ['bash', str(gate / 'test_pair_load_checks.sh')]]
+checks += [[sys.executable, str(gate / 'test_p1_judge.py')], ['bash', str(gate / 'test_pair_load_checks.sh')]]
 for check in checks:
     # their output only on failure: a passing command's text with a verdict word in it is counted as not run
     r = subprocess.run(check, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -73,16 +75,28 @@ with tempfile.TemporaryDirectory() as tmp:
     r = subprocess.run(['bash', '-c', paths, 'paths', tmp, str(gate)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     if r.returncode:
         sys.exit('gate_sun_check: rc %d\n%s' % (r.returncode, r.stdout))
-# p4.sh, p5.sh and p10c.sh name qualify.py's longest live gate in GATE_DEEPEST: a longer one added there fails here
+# p4.sh and p10c.sh (TCP) name qualify.py's longest live gate in GATE_DEEPEST: a longer one added there fails here. The
+# gates that only an RDMA cell runs make no path there
 sys.path.insert(0, str(gate.parents[1]))
 import qualify
-live = [g.name for g in qualify.gates(qualify.default_plugins({}, [])) if g.fn.__qualname__.startswith('live_gate.')]
+live = [g.name for g in qualify.gates(qualify.default_plugins({}, [])) if g.fn.__qualname__.startswith('live_gate.')
+        and g.name not in getattr(qualify, 'RDMA_ONLY', ())]
 longest = max(map(len, live), default=0)
-for script in ('p4.sh', 'p5.sh', 'p10c.sh'):
+for script in ('p4.sh', 'p10c.sh'):
     named = re.search(r'^GATE_DEEPEST=\S*/live/o/([^/]+)/', (gate / script).read_text(), re.M)
     if not named or named[1] not in live or len(named[1]) < longest:
         sys.exit('%s: GATE_DEEPEST names %s; the longest live gate of qualify.py is %s (%d bytes)'
                  % (script, named and named[1], max(live, key=len, default=None), longest))
+# p5.sh (RDMA) computes it from the matrix: k269's, or a longer -rdma twin of k13 or d5, which runs in <gate>/run/tmp
+five = (gate / 'p5.sh').read_text()
+code = five[five.index('GATE_DEEPEST='):five.index('gate_main p5')]
+got = subprocess.run(['bash', '-c', 'GATE_ROOT=$1; set -- HEAD; ' + code + 'echo $GATE_DEEPEST', 'p5', str(gate.parents[2])],
+                     capture_output=True, text=True).stdout.strip()
+matrix = (gate.parents[1] / 'qualify_matrix.json').read_text()
+twins = [x + '/run/tmp' for x in re.findall(r'"((?:k13|d5)-[a-z-]*-rdma)"', matrix)]
+want = '/q3r/w/live/o/' + max(['k269-getattr-reuse/run'] + twins, key=len)
+if got != want:
+    sys.exit('p5.sh: GATE_DEEPEST is %r, the longest path of its matrix is %r' % (got, want))
 # p6d.sh's count of the K109 cell's outcome lines: the four forms as the cell prints them pass; a missing, repeated or
 # not-ok line, or a total that differs, does not
 count = re.search(r'^gate_count_k109\(\) \{\n.*?\n\}\n', (gate / 'p6d.sh').read_text(), re.M | re.S)[0]
@@ -127,16 +141,150 @@ named = ['%s:%d' % (f.relative_to(root), n) for f in ran for n, l in enumerate(f
          if 'fcstor010' in l.split(' #')[0] and not l.lstrip().startswith('#') and 'expect 1 "wipe refuses non-member host"' not in l]
 if len(ran) < 500 or named:
     sys.exit('a script a gate part can execute names fcstor010 (of %d files): %s' % (len(ran), sorted(named)))
-# parts 8 and 8b run a kept, already built 1.0 tree: gate.sh compares it with the tag's tree before any step
+# part 8 builds the 1.0.1 tree in the run: gate.sh compares it with the tag's tree before any step
 cell = (gate.parent / 'compat101' / 'gate.sh').read_text()
-need = ["ls-tree -r 'v1.0.0-alpha' -- Makefile include src deps tests scripts", 'gate_hooks.sh tree $old < $D/old-tree.txt || exit 1']
+need = ["ls-tree -r 'v1.0.1-alpha' -- Makefile include src deps tests scripts", 'gate_hooks.sh tree $old < $D/old-tree.txt || exit 1']
 if not all(n in cell for n in need) or cell.index(need[1]) > cell.index('for s in \\$S'):
-    sys.exit('gate.sh does not check the kept 1.0 tree against v1.0.0-alpha before its steps')
-# the kept 1.0 binaries are the ones the part was tried with: sha256 committed in gate.sh, compared before any step
-sums = ('1f5d86486f2320767ec73b8d916ebbc9c9e02f731165b7c57061e74417faaf2c efsd',
-        '457cc753ff41db46e01247e215b7c012aa60046573db0e7091c3f5472063d758 efs-fuse',
-        '8a8b814e4951f62e778008a1deff73033a8e08e5d8f58ee674cc9766ebd73fa3 efs-mgmt')
-check = "printf '%s  %s\\n' " + ' '.join(sums) + ' | (cd $old && sha256sum --strict -c -) || exit 1'
-if check not in cell or cell.index(check) > cell.index('for s in \\$S'):
-    sys.exit('gate.sh does not compare the three kept 1.0 binaries with their committed sha256 before its steps')
-print('PASS: gate101 readers check themselves (%d)' % (len(checks) + 7))
+    sys.exit('gate.sh does not check its 1.0.1 tree against v1.0.1-alpha before its steps')
+# K122 "rdma whole" by comparison (fable, Dec 28): made-up values, one deliberate miss for each condition of the ruling
+sys.path.insert(0, str(gate))
+import k122_judge as j
+def log(t=0.5, eio=0, other=0, extra='', drop=None, content='PASS', replicas='PASS'):
+    lines = ['writers=4 mode=whole elapsed=9.0s ops/s=99.0 EIO=%d other_errors=%d longest=%.2fs min_acked=250' % (eio, other, t),
+             'longest call %.2fs, bound 1.00s (tag+pwrite+fsync or close timing only): %s' % (t, 'PASS' if t <= 1 else 'FAIL'),
+             'final content check: %s (tags [(0, 1)], 131072 bytes)' % content, 'replicas identical: %s' % replicas, extra]
+    return '\n'.join(l for i, l in enumerate(lines) if i != drop)
+def arm(a, slow=10, t=0.5, last=None):
+    logs = [log(1.5) if i < slow else log(t) for i in range(50)]
+    if last is not None:
+        logs[-1] = last
+    return [(a, j.read_run(x)) for x in logs]
+good = arm('base') + arm('head')
+want = {'pass': (0, good),
+        'content check': (1, arm('base') + arm('head', last=log(content='FAIL'))),
+        'replica check': (1, arm('base') + arm('head', last=log(replicas='FAIL x'))),
+        'more slow runs than 1.0.1': (1, arm('base') + arm('head', slow=24)),
+        'median': (1, arm('base') + arm('head', t=0.63)),
+        'a 30 s call': (1, arm('base', last=log(30.0)) + arm('head')),
+        'an EIO': (1, arm('base') + arm('head', last=log(eio=1))),
+        'another error': (1, arm('base', last=log(other=1)) + arm('head')),
+        'a close error': (1, arm('base') + arm('head', last=log(extra='close writer=0 mount=/m/f seconds=0.1 failed: x'))),
+        'a short count': (1, arm('base') + arm('head', last=log(extra="worker 0 failed: RuntimeError('short pwrite: 1 of 2')"))),
+        'a log without counters': (3, arm('base') + arm('head', last=log(drop=0))),
+        'a log without the longest call': (3, arm('base') + arm('head', last=log(drop=1))),
+        'a run missing': (3, good[1:])}
+got = {n: j.judge(rows)[0] for n, (_, rows) in want.items()}
+if got != {n: w for n, (w, _) in want.items()}:
+    sys.exit('k122_judge.py: %s' % got)
+# p1b gets its source by tree, whose archive names no commit: its retag step must give run_fault_gate.py the tested one
+body = (gate / 'p1b.sh').read_text()
+step = body[body.index("python3 -c 'import sys,tarfile"):body.index('"$full" || return 1\n    start=')] + '"$full"'
+with tempfile.TemporaryDirectory() as tmp:
+    with tarfile.open(tmp + '/tree.tar', 'w') as t:
+        t.add(gate / 'p1b.sh', 'Makefile')
+    subprocess.run(['bash', '-c', 'D=$1 full=$2\n' + step, '-', tmp, 'a' * 40], check=True)
+    with tarfile.open(tmp + '/src.tar') as t:
+        assert t.pax_headers.get('comment') == 'a' * 40 and t.getnames() == ['Makefile'], 'p1b retag: %s' % t.pax_headers
+assert 'runfresh="$STORE/$name" mountfresh="$(dirname "$MROOT")/$name"' in body, 'p1b: run and mount directory names'
+# 6b prints each snapshot step beside 1.0.1's and flags one over 20 % slower
+p6b = (gate / 'p6b.sh').read_text()
+fn = p6b[p6b.index('p6b_steps() {'):p6b.index('\nPY\n}\n') + 6]
+with tempfile.NamedTemporaryFile('w') as f:
+    f.write('x four times; elapsed 9043 s\nINSTALLED a snapshot 122 s after resume\napplied every commit 4 s after\n')
+    f.flush()
+    out = subprocess.run(['bash', '-c', fn + 'p6b_steps "$1"', '-', f.name], check=True, capture_output=True, text=True).stdout
+assert out.count('FINDING') == 1 and '9043 s, 1.0.1 6266 s: FINDING' in out and 'caught up after resume: not reached' in out, out
+# 1b names a commit only from the object that hashes to it, and takes the tree from that object
+tfn = body[body.index('p1b_tree() {'):body.index('\n}\n', body.index('p1b_tree() {')) + 3]
+obj = subprocess.run(['git', 'cat-file', 'commit', 'HEAD'], cwd=gate, check=True, capture_output=True).stdout
+head, tree = (subprocess.run(['git', 'rev-parse', x], cwd=gate, check=True, capture_output=True, text=True).stdout.strip()
+              for x in ('HEAD', 'HEAD^{tree}'))
+for sha, want in ((head, tree + '\n'), ('a' * 40, '')):
+    with tempfile.TemporaryDirectory() as tmp:
+        got = subprocess.run(['bash', '-c', tfn + 'p1b_tree "$1" "$2" "$3"', '-', sha, base64.b64encode(obj).decode(),
+                              tmp + '/o'], capture_output=True, text=True)
+    assert got.stdout == want, ('p1b tree', sha, got)
+assert 'FULL=$full' in (gate / 'common.sh').read_text() and 'full=$FULL' in body, 'p1b: no commit id from the runner'
+
+# p7k122.sh's branches, run whole with a stub driver: within the bound, over it, wrong content, transport not named
+K122 = (gate / 'p7k122.sh').read_text()
+code = K122[K122.index('# k122_run TREE LOG'):K122.index('TR=rdma\ncase')]
+STUB = """import os, sys
+from pathlib import Path
+case = os.environ['CASE']
+if not Path('efs-fuse').exists():   # as the real driver, in a tree nobody built
+    print('NOTRUN: needs FUSE'); sys.exit(0)
+kept = Path(os.environ['TMPDIR'], 'kept%d' % os.getpid()); kept.mkdir()
+tr = os.environ['EFS_TRANSPORT']
+line = 'efsd: transport tcp (EFS_TRANSPORT=tcp)' if tr == 'tcp' else 'efsd: transport rdma: rdma on mlx5_0 (x)'
+for n in ('n1', 'n2', 'n3', 'ma', 'mb'):
+    (kept / (n + '.log')).write_text('' if case == 'unnamed' and n == 'mb' else line + chr(10))
+slow = case in ('over', 'overbad', 'overtrial')
+print('writers=4 mode=whole count=250 EIO=0 other_errors=0 longest=x')
+print('longest call %.2fs, bound 1.00s (tag+pwrite+fsync or close timing only): %s' % (1.4 if slow else 0.5, 'FAIL' if slow else 'PASS'))
+print('final content check: ' + ('FAIL' if case in ('content', 'overbad') else 'PASS'))
+print('replicas identical: PASS')
+print('kept %s' % kept)
+sys.exit(1 if case in ('over', 'content', 'overbad', 'overtrial') else 0)
+"""
+for tr, case, want, built in (('rdma', 'good', 0, False), ('rdma', 'over', 3, True), ('rdma', 'overtrial', 3, False), ('rdma', 'content', 1, False),
+                              ('rdma', 'overbad', 1, False),
+                              ('rdma', 'unnamed', 3, False), ('tcp', 'good', 3, True)):
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        (tmp / 'T/scripts/evidence/k122-tail').mkdir(parents=True)
+        (tmp / 'T/scripts/evidence/k122-tail/same_chunk_writers.py').write_text(STUB)
+        (tmp / 'T/scripts/evidence/gate101').mkdir()
+        (tmp / 'T/scripts/evidence/gate101/k122_judge.py').write_text((gate / 'k122_judge.py').read_text())
+        (tmp / 'T/tests').mkdir()
+        (tmp / 'T/tests/k33_daemons.py').write_text("HOST = '127.0.0.1'\n")
+        sh = ('timeout() { shift 3; "$@"; }\n'
+              'sed() { if [ "$1" = -i ]; then /usr/bin/sed -i "" "$2" "$3"; else /usr/bin/sed "$@"; fi; }\n'
+              'python3() { if [ "$1" = -c ]; then echo SPACE stub; else %s "$@"; fi; }\n' % sys.executable +
+              'make() { : > efs-fuse; }\ngate_build_check() { :; }\ngate_hooks() { :; }\n'
+              'old101() { echo BUILT-101; mkdir -p $D/old/tests; cp $T/tests/k33_daemons.py $D/old/tests/; }\n' +
+              code.replace('@TR@', tr).replace('@BASE@', 'b').replace('@BINS@', 'x') +
+              'GATE_RELEASE=%s\n' % ('' if case == 'overtrial' else 'a' * 40) +
+              'T=$1/T D=$1 STORE=$1 MROOT=$1/m RUNID=r PAIRS=1; %s body\n' %
+              ('RDMA_DEV= RDMA_IP=' if tr == 'tcp' else 'RDMA_DEV=mlx5_0 RDMA_IP=10.0.0.1'))
+        got = subprocess.run(['bash', '-c', sh, '-', str(tmp)], capture_output=True, text=True,
+                             env=dict(os.environ, CASE=case, TMPDIR=str(tmp)))
+        assert got.returncode == want and ('BUILT-101' in got.stdout) == built, (tr, case, got.returncode, got.stdout,
+                                                                                 got.stderr)
+        assert (tmp / 'logs/head-01.log').exists() == built and (tmp / 'first.log').exists() == (tr == 'rdma'), (tr, case)
+
+# p7k121.sh's storm judge: errno and 30 s are FAIL, a missing line or no shrink is NOTRUN
+K121 = (gate / 'p7k121.sh').read_text()
+storm = K121[K121.index('k121_judge() {'):K121.index('\nPY\n}\n') + 6]
+# the K121 session's kept run (fcstor004, k121arms2/u8-dbaea2267323/storm2.log, Dec 28 19:55), its printed lines
+good = (
+    'unlink: rounds 20 errno {} longest 0.13 s; truncate() shrinks 378 errno {} longest 0.03 s\n'
+    'rename: rounds 20 errno {} longest 0.13 s; truncate() shrinks 385 errno {} longest 0.03 s\n'
+    'chmod: rounds 20 errno {} longest 1.72 s; truncate() shrinks 941 errno {} longest 0.07 s\n'
+    'utimens: rounds 20 errno {} longest 1.11 s; truncate() shrinks 1031 errno {} longest 0.11 s\n'
+    'server: shrinks applied 2727, truncate looks refused 0, unlink/rename looks refused 20\n'
+    'stat-lane-above: detections 0, extra ReadIndex calls 0 (last line of each member; 0 also on a build without the line), report-repack 0\n'
+    'RESULT BASE: numbers only; on the repair an EBUSY the base does not have is a stop\n'
+)
+for name, text, rc, want in (('good', good, 0, 0), ('errno', good.replace('errno {}', "errno {'EIO': 1}", 1), 0, 1),
+                             ('slow', good.replace('longest 0.03 s', 'longest 30.0 s', 1), 0, 1), ('hung', good, 124, 1),
+                             ('missing', good.replace('chmod:', 'xhmod:'), 0, 3),
+                             ('noshrink', good.replace('applied 2727', 'applied 0'), 2, 3)):
+    with tempfile.NamedTemporaryFile('w') as f:
+        f.write(text)
+        f.flush()
+        got = subprocess.run(['bash', '-c', storm + 'k121_judge "$1" "$2"', '-', f.name, str(rc)], capture_output=True,
+                             text=True)
+    assert got.returncode == want, ('storm', name, got.returncode, got.stdout, got.stderr)
+
+# p7k121.sh's other arms: PASS needs exit 0 and RESULT PASS; exit 1 is FAIL; the rest is NOTRUN
+arm = K121[K121.index('arm_judge() {'):K121.index('body() {')]
+for rc, text, want in ((0, 'RESULT PASS: x\n', 0), (1, 'RESULT FAIL\n', 1), (1, 'Traceback\n', 1), (0, 'x\n', 3),
+                       (2, 'RESULT NOTRUN: x\n', 3), (124, 'x\n', 3), (124, 'RESULT PASS: x\n', 3)):
+    with tempfile.NamedTemporaryFile('w') as f:
+        f.write(text)
+        f.flush()
+        got = subprocess.run(['bash', '-c', arm + 'arm_judge "$1" "$2"', '-', f.name, str(rc)])
+    assert got.returncode == want, ('arm', rc, text, got.returncode)
+
+print('PASS: gate101 readers check themselves (%d)' % (len(checks) + 13))

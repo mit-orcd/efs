@@ -1,14 +1,23 @@
 #!/bin/bash
-# Part 8b of the 1.0.1 gate: owned by the C1b session (local_a5dcbd9c). This wrapper runs COMMIT's own
-# compat101/gate.sh 9 (and cell.py), from the Mac. gate.sh takes the four holds itself and writes "RESULT p8b COMMIT ..." to
-# result.txt; it does not release the holds: release them from the Mac after reading the result (the tracker's /api/release).
-# Usage: p8b.sh COMMIT. gate.sh exit 0 means STARTED, not passed: the verdict is only the RESULT line in its result.txt
-# (NOTRUN is written there, not returned). A COMMIT without gate.sh prints a NOTRUN RESULT line and exits 3.
-set -u
-C=${1:?usage: p8b.sh COMMIT}
-ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-full=$(git -C "$ROOT" rev-parse --verify "$C^{commit}") || exit 2
-git -C "$ROOT" cat-file -e "$full:scripts/evidence/compat101/gate.sh" 2>/dev/null || { echo "RESULT p8b ${full:0:12} NOTRUN gate.sh not in the commit (rc 3, $(date +%H:%M))"; exit 3; }
-W=$(mktemp -d /private/tmp/claude-501/gate101-p8b.XXXXXX)
-git -C "$ROOT" archive "$full" scripts/evidence/compat101 scripts/evidence/gate101 | tar -x -C "$W"
-CELL_REPO=$ROOT bash "$W/scripts/evidence/compat101/gate.sh" 9 "$full"
+# Part 8b of the release gate: 1.0.1 stores taken over (scripts/evidence/k102-take-over/cell.py): three members on one
+# host, no mount, killed while writing (and killed again, stopped cleanly, cut in the first start). Host fcstor008.
+# Usage: GATE_SLOT=NN p8b.sh COMMIT [HOST]
+. "$(dirname "$0")/common.sh"
+. "$(dirname "$0")/old101.sh"
+body() {
+    export EFS_TRANSPORT=tcp
+    old101 @BASE@ "@BINS@" || return 1
+    local arm r rc=0
+    for arm in kill rekill clean cleancut; do
+        r=$STORE/$arm; mkdir -p $r/tmp && ln -s $D/old $r/old && ln -s $T $r/new || return 1
+        EFS_STORE_ROOT=$r/tmp TMPDIR=$r/tmp timeout -k 30 900 python3 $T/scripts/evidence/k102-take-over/cell.py $r 4 $arm > $D/$arm.log 2>&1
+        local x=$?
+        echo "ARM $arm rc=$x $(grep -E '^(CELL PASS|NOTRUN)' $D/$arm.log | tail -1)"
+        if [ $x = 77 ]; then echo "$arm: the kill did not reach the asked state" >> $D/notrun.txt; [ $rc = 1 ] || rc=3
+        elif [ $x != 0 ] || ! grep -q '^CELL PASS' $D/$arm.log; then rc=1; fi
+    done
+    return $rc
+}
+case "${2:-}" in ""|--small) HOST_ARG=fcstor008;; *) HOST_ARG=$2; set -- "$1" "${@:3}";; esac
+eval "$(declare -f body | sed "s/@BASE@/$BASE/g; s,@BINS@,$BINS,g")"
+gate_main p8b "$HOST_ARG" cluster 10 "1.0.2 gate part 8b: take-over of 1.0.1 stores" body "$@"

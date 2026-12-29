@@ -39,8 +39,8 @@ def real_lines(root):
     assert r['status'] == 'passed', r
     r = part(root, 'p7e', 'NOTRUN needs the VM, asked of Mike (K508)', 3)
     assert r['status'] == 'NOTRUN', r
-    for letter in 'abcdef':   # one part 7 letter missing
-        rows = [part(root, 'p7' + x, 'passed', 0) for x in 'abcdef' if x != letter]
+    for letter in 'abcdefg':   # one part 7 letter missing
+        rows = [part(root, 'p7' + x, 'passed', 0) for x in 'abcdefg' if x != letter]
         gone = [x['part'] for x in c.with_missing(rows, c.PARTS) if x['part'].startswith('p7') and x['status'] == 'failed']
         assert gone == ['p7' + letter], (letter, gone)
     assert [x['part'] for x in c.with_missing([part(root, 'p1', 'passed', 0)], c.PARTS) if x['part'] == 'p1b'] == ['p1b']

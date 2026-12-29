@@ -7,6 +7,7 @@
 . "$(dirname "$0")/common.sh"
 GATE_EXTRA=(p3_judge.py)
 body() {
+    export EFS_TRANSPORT=tcp   # 1.0.2: the part claims TCP only
     local rc=0
     case $STORE in /data1/[0-9][0-9]/*) export EFS_MOUNT_ROOT=/tmp/efs/mounts/p$RUNID; mkdir -p $EFS_MOUNT_ROOT;; esac   # D117
     if [ "$SMALL" = 1 ]; then
