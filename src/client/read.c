@@ -2893,6 +2893,7 @@ static int read_view_paired(efs_ino_t ino, uint64_t off, size_t size, struct efs
             /* The read takes its size and epoch from the row; nothing else of it. */
             *row = (struct efs_inode){.ino = ino, .generation = k.generation, .content_epoch = k.epoch,
                                       .size = k.size, .revision = k.revision};
+            efs_client_read_right = 2; /* this round is answered from the kept view */
             if (efs_dcache_trace_on())
                 fprintf(stderr, "read kept ino=%llu off=%llu\n", (unsigned long long)ino, (unsigned long long)off);
             return 1;
@@ -3734,15 +3735,20 @@ int efs_client_read_open(efs_ino_t ino, uint64_t offset, size_t size,
             return EFS_ERR_IO;
         struct efs_inode inode;
         int leased, moved = 0;
+        if (efs_client_read_right)
+            efs_client_read_right = 1;
         int rc = read_open_view(ino, offset, size, &inode, &leased);
         if (rc != EFS_OK)
             return EFS_ERR_IO;
         rc = client_read_run(ino, offset, size, buf, out_len, &moved,
                              leased ? NULL : &inode);
-        /* K668: a kept mapping may name fragments the servers have moved since: ask once, and only then fail */
+        /* K668: a kept mapping may name fragments the servers have moved since: ask once, and only then fail. Both
+         * rounds run under ll_read()'s one deadline, and client_read_run() starts no round after it. */
         if ((rc == EFS_ERR_NOT_FOUND || rc == EFS_ERR_DECODE || rc == EFS_ERR_CHECKSUM || rc == EFS_ERR_IO) &&
-            efs_client_read_right) {
+            efs_client_read_right == 2) {
             efs_client_read_right = 0;
+            efs_client_map_opened(ino); /* the held mapping is asked for again, whatever the revision says */
+            *out_len = 0;
             continue;
         }
         if (rc != EFS_OK)
