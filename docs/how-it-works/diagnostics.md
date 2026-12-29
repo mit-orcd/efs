@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 163 diagnostic keys in 418 (key, function) rows, 38 error codes; 508 `fprintf(stderr` calls carry no key and are not listed.
+Found: 163 diagnostic keys in 420 (key, function) rows, 38 error codes; 508 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -383,7 +383,9 @@ Found: 163 diagnostic keys in 418 (key, function) rows, 38 error codes; 508 `fpr
 | `raft-host` | `src/server/raft_host.c` | `snap_import_poll` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `trunc_stamps` | `server/raft_host` |
 | `raft-host` | `src/server/read_proof.c` | `host_read_index_admitted` | `server/read_proof` |
+| `raft-log` | `src/raft/raft_disk.c` | `efs_raft_disk_open` | `raft/raft_disk` |
 | `raft-log` | `src/raft/raft_log.c` | `open_refused` | `raft/raft_log` |
+| `raft-log` | `src/raft/raft_log.c` | `replay_read_refused` | `raft/raft_log` |
 | `raft-log` | `src/raft/raft_log.c` | `rotate_run` | `raft/raft_log` |
 | `raft-session` | `src/mgmt/efs_mgmt.c` | `cmd_raft_session` | `mgmt/efs_mgmt` |
 | `raft-snap` | `src/raft/raft_disk.c` | `raft_group_snap` | `raft/raft_disk` |
