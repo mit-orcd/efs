@@ -203,6 +203,7 @@ def slow_import(env, tmp, steps=False):
                 check('slow-install' if steps else 'slow-import', False,
                       f'no answer from node {f} to the leaders of both groups in 30 s; heard by {sorted(answered)}')
                 return
+            status(c, other)    # its reads are all a member taking an image answers with success; without them no ack
             answered |= heard(c, f)
             time.sleep(0.05)
         silent0 = lines(c, r'voter node . is silent')
