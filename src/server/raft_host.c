@@ -9397,6 +9397,31 @@ static int host_row_lanes_hosted(struct efs_raft_host *h, efs_ino_t ino,
 /* covered belongs to this operation only: successful earlier ReadIndexes
  * already linearize reads of that group after this request arrived. Never
  * retain this mask across RPCs or use it for a group not actually fenced. */
+/* K628: the library met a lane above the inode row. The inode entry committed before that lane could take its epoch,
+ * so a read index of the inode group taken now makes this replica's row as new; `covered` must not skip it. */
+static int host_stat_lane_above(struct efs_kv *kv, efs_ino_t ino, uint8_t lane, uint64_t lane_epoch,
+                                uint64_t row_epoch, unsigned rises, int refuse)
+{
+    static uint64_t detections, reads, said_us;
+    struct efs_raft_host *h = __atomic_load_n(&g_host, __ATOMIC_ACQUIRE);
+    uint64_t met = __atomic_add_fetch(&detections, !rises && !refuse, __ATOMIC_RELAXED);
+    uint64_t asked = __atomic_add_fetch(&reads, !refuse, __ATOMIC_RELAXED);
+    uint64_t now = now_us_(), last = __atomic_load_n(&said_us, __ATOMIC_RELAXED);
+    int hint = -1, rc = EFS_ERR_BUSY;
+
+    (void)kv;
+    if (raft_dbg_on() || (now - last >= 1000000 &&
+                          __atomic_compare_exchange_n(&said_us, &last, now, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)))
+        /* sync: at most one line a second unless raft debug is on */
+        fprintf(stderr, "raft-host: stat-lane-above ino=%llu lane=%u lane_epoch=%llu row_epoch=%llu refuse=%d "
+                        "detections=%llu readindex=%llu\n",
+                (unsigned long long)ino, (unsigned)lane, (unsigned long long)lane_epoch,
+                (unsigned long long)row_epoch, refuse, (unsigned long long)met, (unsigned long long)asked);
+    if (!refuse && h)
+        rc = host_read_index(h, efs_raft_shard_group(efs_kv_inode_shard(ino)), &hint);
+    return rc;
+}
+
 static int host_read_inode_lanes_reuse(struct efs_raft_host *h, efs_ino_t ino,
                                  int *leader_hint, uint8_t *covered)
 {
@@ -9418,6 +9443,10 @@ static int host_read_inode_lanes_reuse(struct efs_raft_host *h, efs_ino_t ino,
         return EFS_ERR_NOT_PRIMARY;
     if (rc != EFS_OK)
         return rc;
+#if EFS_FAULTS
+    /* K628 cell: this call has its row; the inode group may move and the lanes be read before it goes on. */
+    host_fault_hold_file("EFS_FAULT_STAT_LANES_HOLD_FILE");
+#endif
     bits = S_ISDIR(row.mode) && row.layout != EFS_META_LAYOUT_LOCAL
                ? row.used_shards
                : row.active_lanes;
@@ -16805,6 +16834,7 @@ int server_raft_host_start(struct efsd_server *s)
     read_proof_set_telemetry(&h->rp, h->telemetry);
     if (h->telemetry)
         __atomic_store_n(&g_host, h, __ATOMIC_RELEASE);
+    efs_meta_stat_on_lane_above(host_stat_lane_above);
     if (!h->telemetry || efsd_pthread_create(&h->tid, host_pump, h) != 0) {
         /* sync: startup, before the reporter exists */
         fprintf(stderr, "raft-host: required telemetry or pump thread unavailable; refusing startup\n");

@@ -1511,6 +1511,12 @@ static void check_row_lookup(struct efs_kv *kv, const char *name)
               "same live binding");
 }
 
+static int k628_no_txn(void *user, const struct efs_txid *t, uint32_t shard, int *decision)
+{
+    (void)user; (void)t; (void)shard; (void)decision;
+    return EFS_ERR_BUSY;
+}
+
 static void test_readdir_spread(void)
 {
     struct efs_kv *kv = efs_kv_mem_create();
@@ -1562,6 +1568,17 @@ static void test_readdir_spread(void)
     CHECK(efs_meta_dir_finish_hashed(kv, EFS_ROOT_INO) == EFS_OK, "HASHED");
     CHECK(efs_meta_apply_get_inode(kv, EFS_ROOT_INO, &r) == EFS_OK &&
               r.layout == EFS_META_LAYOUT_HASHED, "hashed");
+    { /* K628: a removed directory's lane is at epoch UINT64_MAX and is not "above the row" */
+        uint8_t key[EFS_KV_KEY_MAX], was[EFS_META_LANE_BYTES], gone[EFS_META_LANE_BYTES], lane = 0;
+        uint32_t kl = 0, wn = 0;
+        struct efs_meta_stat dst;
+        while (!(r.used_shards & (1ull << lane)))
+            lane++;
+        CHECK(efs_meta_capture_dir_retire_lane(kv, &r, lane, key, &kl, was, &wn, gone) == EFS_OK &&
+              efs_kv_put(kv, key, kl, gone, sizeof(gone)) == EFS_OK, "retired lane");
+        CHECK(efs_meta_apply_getattr(kv, EFS_ROOT_INO, k628_no_txn, NULL, &dst) == EFS_OK, "directory stat");
+        CHECK((wn == EFS_TXN_ABSENT ? efs_kv_del(kv, key, kl) : efs_kv_put(kv, key, kl, was, wn)) == EFS_OK, "restore");
+    }
 
     /* Fully hashed: the used-lane bitmap is now the only thing that tells
      * readdir where the entries are, so this is what a migrator that forgot
@@ -10110,6 +10127,26 @@ static void test_k121_design_own_cut_chunk(void)
     efs_kv_mem_free(l.f.kv);
 }
 
+/* K628: what the library hands the host's callback, and the read after it */
+static struct k628_ask {
+    struct k121_late *apply; /* non-null: the read index brings the inode entry here */
+    unsigned calls, refusals;
+} k628;
+static int k628_above(struct efs_kv *kv, efs_ino_t ino, uint8_t lane, uint64_t lane_epoch, uint64_t row_epoch,
+                      unsigned rises, int refuse)
+{
+    uint64_t e = 0;
+
+    (void)lane;
+    CHECK(kv && ino && lane_epoch > row_epoch && rises <= 1, "the callback's arguments");
+    k628.calls++;
+    k628.refusals += !!refuse;
+    if (!refuse && k628.apply)
+        CHECK(efs_meta_apply_truncate_guarded(k628.apply->f.kv, &k628.apply->f.t, &k628.apply->f.g, &e) == EFS_OK,
+              "the inode entry applies");
+    return EFS_OK;
+}
+
 /* a member whose lane group applied RESOLVE and whose inode group has not applied the entry: stat() must not
  * answer a size that is neither the old nor the new one */
 static void test_k121_stat_lagging_row(void)
@@ -10129,7 +10166,18 @@ static void test_k121_stat_lagging_row(void)
     int rc = efs_meta_apply_getattr_rev(l.f.kv, l.f.ino, coord_fn, &l.f.cc, &st, &rev, NULL);
     printf("K121 stat over a lagging row: rc=%d size=%llu before=%llu\n", rc, (unsigned long long)st.size,
            (unsigned long long)before.size);
-    CHECK(rc != EFS_OK || st.size == before.size, "old size or no answer");
+    CHECK(rc == EFS_ERR_BUSY, "no size without a way to read the index again");
+    memset(&k628, 0, sizeof(k628));
+    efs_meta_stat_on_lane_above(k628_above);
+    rc = efs_meta_apply_getattr_rev(l.f.kv, l.f.ino, coord_fn, &l.f.cc, &st, &rev, NULL);
+    CHECK(rc == EFS_ERR_BUSY && k628.calls == 2 && k628.refusals == 1,
+          "a row that stays behind: one read again, then busy");
+    memset(&k628, 0, sizeof(k628));
+    k628.apply = &l;
+    rc = efs_meta_apply_getattr_rev(l.f.kv, l.f.ino, coord_fn, &l.f.cc, &st, &rev, NULL);
+    CHECK(rc == EFS_OK && k628.calls == 1 && st.size == 64 * (uint64_t)EFS_MIN_CHUNK_SIZE + 100,
+          "the row caught up: the new size");
+    efs_meta_stat_on_lane_above(NULL);
     efs_kv_mem_free(l.f.kv);
 }
 
@@ -12078,6 +12126,83 @@ static void test_k019_sweep_refusal(void)
 }
 #endif
 
+/* K628: a member whose inode replica is behind its lane replica. The TRUNC_SWEEP (history from the truncate's
+ * committed inode entry) has applied on the lane, the inode entry has not applied here: the lane is at epoch e+1 and
+ * the row at e. stat() drops the lane and answers a size neither before nor after the truncate(); read() on a mount
+ * ends at that st_size. */
+static void test_k628_lane_above_row(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct coord_ctx cc = {kv, 0};
+    struct efs_meta_stat before, st;
+    struct efs_fence_history h;
+    struct efs_meta_row r;
+    efs_ino_t ino = 0;
+    uint64_t cs = EFS_MIN_CHUNK_SIZE, rev = 0, cut = cs + 100; /* the truncate() keeps less than the file holds */
+
+    CHECK(kv && efs_meta_apply_init(kv, T0) == EFS_OK, "init");
+    CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "k628", &ino) == EFS_OK, "create");
+    uint8_t other = 0;
+    while (efs_raft_shard_group(efs_kv_lane_shard(ino, other)) == efs_raft_shard_group(efs_kv_inode_shard(ino)))
+        other++;
+    pub(kv, ino, other + 64, (other + 64 + 1) * cs, 0xC1, 0, T0 + 1, "end of file on an other-group lane");
+    CHECK(efs_meta_apply_get_inode(kv, ino, &r) == EFS_OK, "row");
+    CHECK(efs_meta_apply_getattr_rev(kv, ino, coord_fn, &cc, &before, &rev, NULL) == EFS_OK &&
+          before.size == (other + 64 + 1) * cs, "size before");
+    memset(&h, 0, sizeof(h));
+    h.count = 1;
+    h.entries[0].epoch = r.content_epoch + 1;
+    h.entries[0].size = cut;
+    CHECK(efs_meta_apply_trunc_sweep(kv, ino, r.generation, other, r.content_epoch + 1, EFS_MIN_CHUNK_SIZE, &h) ==
+              EFS_OK, "swept");
+    int rc = efs_meta_apply_getattr_rev(kv, ino, coord_fn, &cc, &st, &rev, NULL);
+    printf("K628 lane above the row: rc=%d st_size=%llu before=%llu after=%llu\n", rc, (unsigned long long)st.size,
+           (unsigned long long)before.size, (unsigned long long)cut);
+    CHECK(rc == EFS_ERR_BUSY, "no size over a lane above the row");
+    efs_kv_mem_free(kv);
+}
+
+/* The same state by the other route: a write() made after the truncate(), at the new epoch, applies on the lane
+ * while the inode entry has not applied here. */
+static void test_k628_new_epoch_write_above_row(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct coord_ctx cc = {kv, 0};
+    struct efs_meta_stat before, st;
+    struct efs_meta_row r;
+    struct efs_meta_pub p;
+    efs_ino_t ino = 0;
+    uint64_t cs = EFS_MIN_CHUNK_SIZE, rev = 0;
+
+    CHECK(kv && efs_meta_apply_init(kv, T0) == EFS_OK, "init");
+    CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "k628w", &ino) == EFS_OK, "create");
+    uint8_t other = 0;
+    while (efs_raft_shard_group(efs_kv_lane_shard(ino, other)) == efs_raft_shard_group(efs_kv_inode_shard(ino)))
+        other++;
+    pub(kv, ino, other + 64, (other + 64 + 1) * cs, 0xC1, 0, T0 + 1, "end of file on an other-group lane");
+    CHECK(efs_meta_apply_get_inode(kv, ino, &r) == EFS_OK, "row");
+    CHECK(efs_meta_apply_getattr_rev(kv, ino, coord_fn, &cc, &before, &rev, NULL) == EFS_OK &&
+          before.size == (other + 64 + 1) * cs, "size before");
+    memset(&p, 0, sizeof(p));
+    p.ino = ino;
+    p.inode_gen = r.generation;
+    p.chunk_index = other;
+    p.new_size = (other + 1) * cs; /* smaller than the file: what the writer's truncate() left, plus its write */
+    p.candidate_gen = 0xC2;
+    p.coding_profile_id = EFS_META_PROFILE_K2F1;
+    p.content_epoch = r.content_epoch + 1;
+    p.lane_local = 1; /* another group's lane: its apply reads no inode row */
+    p.now = T0 + 2;
+    fill_ch(&p.ch);
+    int prc = efs_meta_apply_publish(kv, &p);
+    CHECK(prc == EFS_OK, "the new-epoch publication applies on the lane");
+    int rc = efs_meta_apply_getattr_rev(kv, ino, coord_fn, &cc, &st, &rev, NULL);
+    printf("K628 new-epoch write above the row: publish=%d rc=%d st_size=%llu before=%llu\n", prc, rc,
+           (unsigned long long)st.size, (unsigned long long)before.size);
+    CHECK(rc == EFS_ERR_BUSY, "no size over a lane above the row");
+    efs_kv_mem_free(kv);
+}
+
 int main(int argc, char **argv)
 {
     run_init(argc, argv);
@@ -12095,6 +12220,8 @@ int main(int argc, char **argv)
     RUN(test_k373_limit_purge);
     RUN(test_k373_limit_append);
     RUN(test_trunc_sweep);
+    RUN(test_k628_lane_above_row);
+    RUN(test_k628_new_epoch_write_above_row);
     RUN(test_truncate_lazy);
     RUN(test_k114_truncate_identity);
     RUN(test_k122_stamp_survives);
