@@ -1596,10 +1596,23 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
     efs_stop_detach();
     ll_inval_stop();
 
-    fuse_remove_signal_handlers(g_fuse_se);
+    /* K614: a second SIGTERM, SIGHUP or SIGINT while the unmount flushes, settles and revokes the session
+     * must not end the process before the revoke. Removing libfuse's handlers here would give those signals
+     * their default action; keeping them would let one call fuse_session_exit() on the session that
+     * fuse_session_destroy() frees. Ignore them until the finishing is over. */
+    {
+        struct sigaction ign;
+        memset(&ign, 0, sizeof ign);
+        ign.sa_handler = SIG_IGN;
+        sigemptyset(&ign.sa_mask);
+        (void)sigaction(SIGHUP, &ign, NULL);
+        (void)sigaction(SIGINT, &ign, NULL);
+        (void)sigaction(SIGTERM, &ign, NULL);
+    }
     fuse_session_unmount(g_fuse_se);
     fuse_session_destroy(g_fuse_se);
     efs_stop_finish();
+    fuse_remove_signal_handlers(g_fuse_se);
     g_fuse_se = NULL;
 
 out:
