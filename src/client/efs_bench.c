@@ -1487,10 +1487,19 @@ static void *fill_worker(void *arg)
         if (id < b->start || id >= b->end) continue;
         char name[32];
         snprintf(name, sizeof(name), "f%012u", id);
-        efs_ino_t ino = 0;
-        int rc = efs_client_create_result(b->parents[k % b->dirs], name, S_IFREG | 0644, 0, 0, 0, &ino);
-        if (rc != EFS_OK || !ino) {
-            fprintf(stderr, "create %s rc=%d inode=%llu\n", name, rc, (unsigned long long)ino);
+        /* The normal CREATE reply commits the empty inode. The wrapper for
+         * data writers would also queue a REPORT_CHUNKS for every file. */
+        efs_ino_t parent = b->parents[k % b->dirs];
+        struct efs_inode row = {0};
+        uint64_t prior = efs_client_rpc_deadline_ms();
+        if (!prior)
+            efs_client_rpc_set_deadline_ms((uint64_t)(now_sec() * 1000) + EFS_IO_TIMEOUT_MS);
+        int rc = efs_client_rpc_create(g_client.export_id, parent, name, S_IFREG | 0644,
+                                       0, 0, 0, NULL, &row);
+        efs_client_rpc_set_deadline_ms(prior);
+        if (rc != EFS_OK || !row.ino || row.parent != parent || !S_ISREG(row.mode) ||
+            row.size || strncmp(row.name, name, sizeof(row.name))) {
+            fprintf(stderr, "create %s rc=%d inode=%llu\n", name, rc, (unsigned long long)row.ino);
             __atomic_store_n(&b->failed, 1, __ATOMIC_RELAXED);
             break;
         }
