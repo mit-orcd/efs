@@ -63,6 +63,10 @@ int efs_rdma_message_ready(struct efs_rdma_conn *rc) { (void)rc; abort(); }
 int efs_rdma_message_wait(struct efs_rdma_conn *rc, int timeout_ms) { (void)rc; (void)timeout_ms; abort(); }
 void *efs_rdma_message_frame(struct efs_rdma_conn *rc, uint32_t *len) { (void)rc; (void)len; abort(); }
 void efs_rdma_message_release(struct efs_rdma_conn *rc) { (void)rc; abort(); }
+/* K594: protocol.c calls these three too; no RDMA channel here. */
+int efs_rdma_send_quiesce(struct efs_rdma_conn *rc) { (void)rc; abort(); }
+int efs_rdma_send_open(const struct efs_rdma_conn *rc) { (void)rc; abort(); }
+int efs_rdma_send_held(struct efs_rdma_conn *rc, uint8_t type, const void *p1, uint32_t l1, const void *p2, uint32_t l2) { (void)rc; (void)type; (void)p1; (void)l1; (void)p2; (void)l2; abort(); }
 void efs_rdma_message_place(struct efs_rdma_conn *rc, uint32_t h, void *b, uint32_t n) { (void)rc; (void)h; (void)b; (void)n; abort(); }
 const void *efs_rdma_message_placed(struct efs_rdma_conn *rc, uint32_t *n) { (void)rc; (void)n; abort(); }
 void *efs_rdma_message_take(struct efs_rdma_conn *rc) { (void)rc; abort(); }
