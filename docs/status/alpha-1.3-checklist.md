@@ -2,7 +2,7 @@
 
 Include work assigned to Alpha 1.3 by the latest decision or K-row placement, recording only the assigned part when a row spans releases.
 
-K359 moved to 1.0.6 ([D245](decisions.md)).
+K359 moved to 1.0.6 and was stopped there ([D245](decisions.md)); its release is not named.
 
 ## Packed containers
 

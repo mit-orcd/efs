@@ -2038,6 +2038,10 @@ on Dec 22 (the member's, K412's wave 1410), so "after the choice of clock" above
 `namespace.c`, `lookup.c`, `ll_run.c` and `main.c`, which `grok/106` changes too; the tech lead joins the two branches.
 [K672](../status/k/K672.md) is not in the brief.
 
+Dec 29, after Grok's first report ([review](../status/2026-12/grok-106-review-20261229.md)): **1.0.6 now consists of [K608](../status/k/K608.md)
+and [K637](../status/k/K637.md)'s unit test.** K608 goes on with its allowed files widened. [K359](../status/k/K359.md) is stopped with no code
+(release not named) and [K654](../status/k/K654.md) goes with [K639](../status/k/K639.md). K637's repair is the metadata track's.
+
 ### D244 (Dec 29, 2026): release 1.0.5, RDMA performance
 
 Mike's words of Dec 29, relayed by the reviewer (not typed in the session that records them): "place the most severe handful
