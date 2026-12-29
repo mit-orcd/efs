@@ -6546,7 +6546,8 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
                       (nodes[i] != before[i] && !(gone && (node_is_away(nodes[i]) || efs_client_node_is_down(nodes[i]))));
         /* A full member must be left out entirely (no degraded acknowledgement: ENOSPC); for hard failures two
          * slots that may answer are enough. */
-        if (usable < (gone ? 2 : EFS_NUM_FRAGMENTS)) {
+        /* The same three members again is no new placement (no spare for the one that failed). */
+        if (usable < (gone ? 2 : EFS_NUM_FRAGMENTS) || (gone && !memcmp(nodes, before, sizeof(before)))) {
             memcpy(nodes, before, sizeof(before));
             break;
         }
