@@ -6176,7 +6176,8 @@ static int put_full_member(efs_node_id_t id)
  * On EFS_OK seq/epoch hold each acknowledged slot's acknowledgement (0 for
  * the slot of a degraded acknowledgement) and *unreachable_mask the
  * missing slot when its member failed hard (connect, send, reply), not by
- * pressure or the local budget. */
+ * pressure or the local budget. On NO_QUORUM and NET it holds the slots
+ * that failed hard with no acknowledgement (K585). */
 static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
                                       const uint8_t *fragments[EFS_NUM_FRAGMENTS],
                                       uint32_t *quota_mask,
@@ -6381,6 +6382,8 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
                     (unsigned long long)ino, chunk_index, live,
                     (unsigned)EFS_NUM_FRAGMENTS);
             fflush(stderr);
+            for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
+                *unreachable_mask |= (failed[i] == 1 && !acked[i]) ? 1u << i : 0u;
             return EFS_ERR_NO_QUORUM;
         }
         /* K171: four attempts, and in a wait scope none after the PUT's own wait: each may take 30 s. */
@@ -6393,7 +6396,11 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
                 attempt, efs_strerror(rc), rc,
                 give_up ? " — giving up" : " — retrying");
         fflush(stderr);
-        if (give_up) return rc;
+        if (give_up) {
+            for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
+                *unreachable_mask |= (failed[i] == 1 && !acked[i]) ? 1u << i : 0u;
+            return rc;
+        }
         /* Exponential backoff + jitter instead of a fixed linear sleep. */
         if (hard_attempts < 4) {
             useconds_t base = 100000u << (hard_attempts - 1); /* 100,200,400ms */
@@ -6469,6 +6476,8 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
         rc = put_fragments_parallel_run(ticket, fragments, &quota_mask, ack_seq, ack_epoch,
                                         ack_pos, &away_mask, &own);
         efs_put_phase_end(run_phase,rc);
+        /* K585: under two acknowledgements, from this run and not from a later step. */
+        const int below = (rc == EFS_ERR_NET || rc == EFS_ERR_NO_QUORUM) && away_mask;
         int away_why = -2; /* unreachable: no re-place was tried (placement limit or deadline) */
         if (rc == EFS_OK && away_mask && placement < EFS_NUM_FRAGMENTS - 1 &&
             !efs_client_rpc_past_deadline()) {
@@ -6515,26 +6524,44 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
             efs_client_degraded_drop(ino, chunk_index, ticket->object);
         }
         efs_client_put_release(ticket->id.seq, 0);
-        if (rc != EFS_ERR_QUOTA || !quota_mask || placement >= EFS_NUM_FRAGMENTS - 1 ||
+        /* K585: members that failed hard are placed around as a full one is, inside this PUT's own wait. */
+        const int gone = below && !(efs_wait_current() && own_wait_expired(&own));
+        if ((!gone && (rc != EFS_ERR_QUOTA || !quota_mask)) || placement >= EFS_NUM_FRAGMENTS - 1 ||
             efs_client_rpc_past_deadline())
             break;
+        const uint32_t mask = gone ? away_mask : quota_mask;
         efs_node_id_t before[EFS_NUM_FRAGMENTS];
         memcpy(before, nodes, sizeof(before));
         for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
-            if (quota_mask & (1u << i))
-                node_note_full(nodes[i]);
+            if (mask & (1u << i)) {
+                if (gone)
+                    node_note_away(nodes[i]);
+                else
+                    node_note_full(nodes[i]);
+            }
         reroute_untried_fragments(ino, chunk_index, nodes);
-        int moved = 1;
+        int usable = 0;
         for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
-            if ((quota_mask & (1u << i)) && nodes[i] == before[i])
-                moved = 0;
-        if (!moved)
-            break; /* no member left that is not full: ENOSPC */
-        fprintf(stderr, "put_fragments ino=%llu chunk=%u: full member(s) %u,%u,%u "
-                "refused (mask %x); placing again on %u,%u,%u\n",
-                (unsigned long long)ino, chunk_index, (unsigned)before[0],
-                (unsigned)before[1], (unsigned)before[2], quota_mask,
-                (unsigned)nodes[0], (unsigned)nodes[1], (unsigned)nodes[2]);
+            usable += !(mask & (1u << i)) ||
+                      (nodes[i] != before[i] && !(gone && (node_is_away(nodes[i]) || efs_client_node_is_down(nodes[i]))));
+        /* A full member must be left out entirely (no degraded acknowledgement: ENOSPC); for hard failures two
+         * slots that may answer are enough. */
+        if (usable < (gone ? 2 : EFS_NUM_FRAGMENTS)) {
+            memcpy(nodes, before, sizeof(before));
+            break;
+        }
+        if (gone)
+            fprintf(stderr, "put_fragments ino=%llu chunk=%u: member(s) %u,%u,%u "
+                    "unreachable (mask %x); placing again on %u,%u,%u\n",
+                    (unsigned long long)ino, chunk_index, (unsigned)before[0],
+                    (unsigned)before[1], (unsigned)before[2], mask,
+                    (unsigned)nodes[0], (unsigned)nodes[1], (unsigned)nodes[2]);
+        else
+            fprintf(stderr, "put_fragments ino=%llu chunk=%u: full member(s) %u,%u,%u "
+                    "refused (mask %x); placing again on %u,%u,%u\n",
+                    (unsigned long long)ino, chunk_index, (unsigned)before[0],
+                    (unsigned)before[1], (unsigned)before[2], mask,
+                    (unsigned)nodes[0], (unsigned)nodes[1], (unsigned)nodes[2]);
         fflush(stderr);
         memset(ticket, 0, sizeof(*ticket));
         rc = EFS_OK;
