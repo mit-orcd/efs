@@ -1,0 +1,232 @@
+diff -ru a/src/client/efs_fuse/support.c b/src/client/efs_fuse/support.c
+--- a/src/client/efs_fuse/support.c	2026-12-28 22:47:07
++++ b/src/client/efs_fuse/support.c	2026-12-28 22:47:07
+@@ -440,6 +440,8 @@
+             pthread_mutex_unlock(&g_virtual_open_mu);
+             free(h->snapshot);
+         }
++        extern void efs_diag_read_print(void);
++        efs_diag_read_print();
+         pthread_mutex_destroy(&h->seq.mu);
+         free(h);
+         fi->fh = 0;
+diff -ru a/src/client/read.c b/src/client/read.c
+--- a/src/client/read.c	2026-12-28 22:47:07
++++ b/src/client/read.c	2026-12-28 22:47:07
+@@ -69,6 +69,45 @@
+ 
+ static void get_two_parallel(struct frag_get_job *jobs);
+ 
++/* seq8 measurement only (never lands): counters, printed cumulative at each file release. */
++#include <time.h>
++static uint64_t dg_map_sub, dg_map_drop, dg_map_run, dg_map_q_us, dg_map_q_max, dg_pull_miss, dg_pull_ahead,
++    dg_pull_view, dg_skip_calls, dg_steals, dg_steal_windows, dg_get_out, dg_get_max, dg_get_n, dg_get_us;
++#define DG_ADD(v, n) __atomic_add_fetch(&(v), (n), __ATOMIC_RELAXED)
++static uint64_t dg_now(void)
++{
++    struct timespec t;
++    clock_gettime(CLOCK_MONOTONIC, &t);
++    return (uint64_t)t.tv_sec * 1000000 + (uint64_t)t.tv_nsec / 1000;
++}
++static void dg_max(uint64_t *m, uint64_t v)
++{
++    uint64_t o = __atomic_load_n(m, __ATOMIC_RELAXED);
++    while (v > o && !__atomic_compare_exchange_n(m, &o, v, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
++        ;
++}
++static uint64_t dg_get_begin(void)
++{
++    dg_max(&dg_get_max, DG_ADD(dg_get_out, 1));
++    return dg_now();
++}
++static void dg_get_end(uint64_t t0)
++{
++    DG_ADD(dg_get_out, -1);
++    DG_ADD(dg_get_n, 1);
++    DG_ADD(dg_get_us, dg_now() - t0);
++}
++void efs_diag_read_print(void)
++{
++#define L(v) (unsigned long long)__atomic_load_n(&(v), __ATOMIC_RELAXED)
++    fprintf(stderr, "diag-read map_sub=%llu map_drop=%llu map_run=%llu map_q_us=%llu map_q_max_us=%llu "
++            "pull_miss=%llu pull_ahead=%llu pull_view=%llu skip_calls=%llu steals=%llu steal_windows=%llu "
++            "get_max=%llu get_n=%llu get_us=%llu\n", L(dg_map_sub), L(dg_map_drop), L(dg_map_run), L(dg_map_q_us),
++            L(dg_map_q_max), L(dg_pull_miss), L(dg_pull_ahead), L(dg_pull_view), L(dg_skip_calls), L(dg_steals),
++            L(dg_steal_windows), L(dg_get_max), L(dg_get_n), L(dg_get_us));
++#undef L
++}
++
+ static void *frag_get_thread(void *arg)
+ {
+     struct frag_get_job *j = arg;
+@@ -198,6 +237,7 @@
+ {
+     struct efs_conn *conns[2] = {NULL, NULL};
+     int pending[2] = {0, 0};
++    uint64_t dg_t0[2];
+     int i;
+ 
+     for (i = 0; i < 2; i++) {
+@@ -223,6 +263,7 @@
+         if (!get_pair_start(&jobs[i], &conns[i], &req, reserve))
+             continue;
+         pending[i] = 1;
++        dg_t0[i] = dg_get_begin();
+     }
+ 
+     {
+@@ -255,14 +296,14 @@
+                             efs_client_node_note_ok(jobs[i].node);
+                     }
+                     conns[i] = NULL;
+-                    pending[i] = 0;
++                    pending[i] = 0, dg_get_end(dg_t0[i]);
+                     continue;
+                 }
+                 if (w < 0) {
+                     efs_client_conn_drop(jobs[i].node, conns[i]);
+                     efs_client_node_note_fail(jobs[i].node);
+                     conns[i] = NULL;
+-                    pending[i] = 0;
++                    pending[i] = 0, dg_get_end(dg_t0[i]);
+                     continue;
+                 }
+                 pfds[np++] = (struct pollfd){ .fd = w, .events = POLLIN };
+@@ -284,7 +325,7 @@
+                     efs_client_conn_drop(jobs[i].node, conns[i]);
+                     efs_client_node_note_fail(jobs[i].node);
+                     conns[i] = NULL;
+-                    pending[i] = 0;
++                    pending[i] = 0, dg_get_end(dg_t0[i]);
+                 }
+                 break;
+             }
+@@ -297,6 +338,9 @@
+ 
+         }
+     }
++    for (i = 0; i < 2; i++)
++        if (pending[i])
++            dg_get_end(dg_t0[i]);
+ }
+ 
+ /* A partial TCP frame can turn readiness into a blocking receive. Keep the
+@@ -1035,11 +1079,13 @@
+          * caller's buffers — no malloc + 64 KiB memcpy per GET. */
+         uint8_t reply_type = 0;
+         uint8_t status = 0;
+-        if (efs_conn_send_msg(conn, EFS_MSG_GET_CHUNK, &req, sizeof(req)) != 0 ||
++        uint64_t dg_t0 = dg_get_begin();
++        int dg_bad = efs_conn_send_msg(conn, EFS_MSG_GET_CHUNK, &req, sizeof(req)) != 0 ||
+             efs_conn_recv_msg_into(conn, &reply_type, &status,
+                                    checksum, EFS_SUM_SIZE,
+-                                   data, expected_frag_len) != 0 ||
+-            reply_type != EFS_MSG_GET_CHUNK_REPLY) {
++                                   data, expected_frag_len) != 0;
++        dg_get_end(dg_t0);
++        if (dg_bad || reply_type != EFS_MSG_GET_CHUNK_REPLY) {
+             efs_client_conn_drop(node_id, conn);
+             efs_client_node_note_fail(node_id);
+             if (attempt < 3) {
+@@ -1265,7 +1311,10 @@
+     uint8_t *body = NULL;
+ 
+     rdcache_ensure();
++    DG_ADD(dg_steals, 1);
+     for (uint32_t i = 0; i < RDCACHE_SLOTS; i++) {
++        if (i % RDCACHE_STEAL_WINDOW == 0 && !(best_w >= 0 && (!best_waits || i >= RDCACHE_STEAL_WINDOWS * RDCACHE_STEAL_WINDOW)))
++            DG_ADD(dg_steal_windows, 1);
+         uint32_t s = (start + i) & (RDCACHE_SLOTS - 1);
+         pthread_mutex_t *mu = &g_rdcache.mu[s & (RDCACHE_STRIPES - 1)];
+ 
+@@ -1713,6 +1762,7 @@
+ }
+ 
+ struct chunk_get_job {
++    uint64_t dg_queued; /* measurement only */
+     efs_ino_t ino;
+     uint32_t ci;
+     int have_ce;
+@@ -2049,8 +2099,13 @@
+     efs_client_rpc_set_deadline_ms(deadline);
+     if (efs_client_rpc_past_deadline())
+         job->rc = EFS_ERR_BUSY;
+-    else if (job->map_end)
++    else if (job->map_end) {
++        uint64_t q = dg_now() - job->dg_queued;
++        DG_ADD(dg_map_run, 1);
++        DG_ADD(dg_map_q_us, q);
++        dg_max(&dg_map_q_max, q);
+         job->rc = efs_client_pull_chunks_range(job->ino, job->ci, job->map_end);
++    }
+     else
+         chunk_get_worker(job);
+     if (job->map_end) /* however it ended: a mark left set is a group never asked for again */
+@@ -2319,10 +2374,13 @@
+     job->ci = ci0;
+     job->map_end = ci1;
+     job->owned = 1;
++    job->dg_queued = dg_now();
+     if (get_pool_try_submit(job) != 0) {
++        DG_ADD(dg_map_drop, 1);
+         map_asked_done(ino, ci0);
+         free(job);
+-    }
++    } else
++        DG_ADD(dg_map_sub, 1);
+ }
+ 
+ static int rdcache_hit(efs_ino_t ino, uint32_t ci)
+@@ -2465,6 +2523,7 @@
+     uint32_t max_ci, want[EFS_READ_PREFETCH_DEPTH], n = 0;
+     uint32_t i;
+     uint64_t asked = 0; /* a stride: mappings asked for up to here */
++    int dg_skipped = 0;
+ 
+     if (!cs || !depth || file_size == 0)
+         return;
+@@ -2493,6 +2552,8 @@
+                                         NULL) == EFS_OK);
+         pthread_mutex_unlock(&g_client.idx_mu);
+         if (!have_ce) {
++            if (!dg_skipped)
++                dg_skipped = 1, DG_ADD(dg_skip_calls, 1);
+             /* A stride's chunks lie past the read's own mapping pull. Ask for this one's group off the read path
+              * (a full queue drops it): the read this rides on waits for nothing, a later read fetches the chunk. */
+             if (stride && ci >= asked) {
+@@ -2571,7 +2632,7 @@
+             pthread_mutex_unlock(&g_client.idx_mu);
+         }
+         if (a0 < max_ci && !have)
+-            (void)efs_client_pull_layout_miss(ino, a0, a0 + 1);
++            DG_ADD(dg_pull_ahead, 1), (void)efs_client_pull_layout_miss(ino, a0, a0 + 1);
+     }
+     prefetch_ahead(ino, next_ci, file_size, 0, 0);
+ }
+@@ -2876,7 +2937,7 @@
+         efs_node_id_t nid;
+         struct efs_conn *conn = efs_client_rpc_getattr_send(ino, &nid);
+         if (conn) {
+-            int map_rc = held ? EFS_OK : efs_client_pull_chunks_range(ino, ci0, ci1);
++            int map_rc = held ? EFS_OK : (DG_ADD(dg_pull_view, 1), efs_client_pull_chunks_range(ino, ci0, ci1));
+             int rc = efs_client_rpc_getattr_recv(ino, nid, conn, row);
+             ok = rc == EFS_OK && row->generation == k.generation && row->content_epoch == k.epoch &&
+                  off + size <= row->size;
+@@ -2886,7 +2947,7 @@
+                     efs_client_map_held(ino, ci0, ci1, asked);
+                 } else { /* changed: GETATTR then GETCHUNKS, tagged with what it just said */
+                     read_known_note(ino, k.opened, row);
+-                    map_rc = efs_client_pull_chunks_range(ino, ci0, ci1);
++                    DG_ADD(dg_pull_view, 1), map_rc = efs_client_pull_chunks_range(ino, ci0, ci1);
+                 }
+             }
+             uint64_t seen; /* the newest epoch of any reply, this GETCHUNKS included */
+@@ -3304,7 +3365,7 @@
+                     if (!jobs[i].have_ce)
+                         prc = efs_dcache_own_aside(ino, jobs[i].ci, chunk_size, &jobs[i].aside);
+                 if (prc == EFS_OK)
+-                    prc = efs_client_pull_chunks_range_mine(ino, miss0,
++                    DG_ADD(dg_pull_miss, 1), prc = efs_client_pull_chunks_range_mine(ino, miss0,
+                         refresh_end(miss0, miss1 + 1, want_pf, file_size), jobs[0].ci, batch, mine, &hits);
+                 for (uint32_t i = 0; i < batch; i++)
+                     if (i < 64 && (hits & (1ull << i)))

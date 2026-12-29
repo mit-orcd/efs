@@ -20,8 +20,10 @@ for f in agent.sh member.sh; do git -C $O show $K594:scripts/evidence/k594/$f | 
 $orcd $mh "cat > $S/netwatch.sh" < $E/netwatch.sh
 $orcd $mh "cat > $R/netrate.py" < $E/netrate.py
 $orcd $mh "cat > $R/netrun.sh" < $E/netrun.sh
+for a in ${ARMS:-}; do $orcd $mh "mkdir $R/$a && cp $BUILDS/$a/efs-fuse $R/$a/ && sha256sum $R/$a/efs-fuse"; done
+[ -z "${ARMS:-}" ] || $orcd $mh "cat > $R/seq8.py" < $E/seq8/seq8.py
 ip=(); for h in "${hosts[@]}"; do ip+=($($orcd $h "ip -4 -o addr show ibs1f0 | awk '{split(\$4,a,\"/\"); print a[1]}'")); done
-for t in tcp rdma; do
+for t in ${TRANSPORTS:-tcp rdma}; do
   base=22400; [ $t = rdma ] && base=22500
   eps="${ip[0]}:$base,${ip[1]}:$((base+1)),${ip[2]}:$((base+2))"; eval eps_$t=$eps
   for i in 0 1 2; do
@@ -31,5 +33,5 @@ for t in tcp rdma; do
       screen -dmS k401-a-$t-$i bash -c \"bash $S/scripts/evidence/k594/agent.sh $C $i ${ip[$i]} $((base+i)) ${ip[0]}:$base /data1 $slot $S mlx5_2 $S/base - - - 4000 > $C/m$i/agent.log 2>&1\""
   done
 done
-$orcd $mh "export SCREENDIR=$R/screen; screen -dmS k401net bash -c '${NET_ENV:-} bash $R/netrun.sh $R $S $eps_tcp $eps_rdma > $R/nohup 2>&1'"
+$orcd $mh "export SCREENDIR=$R/screen; screen -dmS k401net bash -c '${NET_ENV:-} bash $R/netrun.sh $R $S $eps_tcp ${eps_rdma:--} > $R/nohup 2>&1'"
 echo "launched $run: $mh reads $R/out; members ${hosts[*]}"
