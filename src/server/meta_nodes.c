@@ -55,3 +55,30 @@ struct efs_node *server_local_node(struct efsd_server *s)
     }
     return NULL;
 }
+
+void server_dedupe_nodes_locked(struct efsd_server *s)
+{
+    if (!s || s->node_count <= 1)
+        return;
+    struct efs_node *unique = malloc(sizeof(struct efs_node) * EFS_MAX_NODES);
+    if (!unique)
+        return;
+    memset(unique, 0, sizeof(struct efs_node) * EFS_MAX_NODES);
+    uint32_t unique_count = 0;
+    for (uint32_t i = 0; i < s->node_count && i < EFS_MAX_NODES; i++) {
+        if (s->nodes[i].id == 0)
+            continue;
+        int seen = 0;
+        for (uint32_t j = 0; j < unique_count; j++) {
+            if (unique[j].id == s->nodes[i].id) {
+                seen = 1;
+                break;
+            }
+        }
+        if (!seen)
+            unique[unique_count++] = s->nodes[i];
+    }
+    memcpy(s->nodes, unique, sizeof(s->nodes));
+    s->node_count = unique_count;
+    free(unique);
+}
