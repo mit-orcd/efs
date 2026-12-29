@@ -229,6 +229,7 @@ k474_nomem_unit|tests/test_k474_nomem_unit.py
 k474_bound_unit|tests/test_k474_bound_unit.py
 k171_setattr_wait|tests/test_k171_setattr_wait.py
 k465_read_cap|tests/test_k465_read_cap.py
+readdir_large|tests/test_readdir_large.py
 k518_lock_window|tests/test_k518_lock_window.py
 k150_collector|tests/test_k150_collector.py
 open_lease|tests/test_open_lease.py
@@ -468,6 +469,7 @@ k474_nomem_unit|tests/test_k474_nomem_unit.py
 k474_bound_unit|tests/test_k474_bound_unit.py
 k171_setattr_wait|tests/test_k171_setattr_wait.py
 k465_read_cap|tests/test_k465_read_cap.py
+readdir_large|tests/test_readdir_large.py
 k518_lock_window|tests/test_k518_lock_window.py
 k150_collector|tests/test_k150_collector.py
 open_lease|tests/test_open_lease.py
