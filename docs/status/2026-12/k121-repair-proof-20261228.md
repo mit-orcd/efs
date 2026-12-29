@@ -1,4 +1,4 @@
-# K121 (1.0.2): proposal A, what source and units show (no product code)
+# K121 (1.0.2): proposal A, what source and units show
 
 Ruled: stamp the other group's lanes in the shrink's pins; the host packs an uncut other-group record at the row's
 current epoch and judges and packs again itself when the stamp refuses it. Lines are of `f6cfa91a19`
@@ -9,7 +9,7 @@ current epoch and judges and packs again itself when the stamp refuses it. Lines
 
 ## Amendment: replayed truncate, newer-epoch images, the invariant (`5280541f88`)
 
-Where this differs from the sections below, this holds. **No product code; a fresh go is needed.**
+Where this differs from the sections below, this holds. The product code came after (see the section "The head" below).
 
 Base for the code and the units: `claude/102-decided` `72a451bd8f` (has `512c946f8be4`), merged into the unit branch.
 Source line numbers on this page are of `f6cfa91a19`.
@@ -220,18 +220,33 @@ K190 and W155 report entries); TSan 9 entries PASS (those that have a TSan form)
 | test | head | base `72a451bd8f`, same host and build |
 |---|---|---|
 | `k121_recapture`, `pin_recovery`, `dup_entry`, `decision_rows`, `fwd`, `log_counts`, `late_entry`, `k208_epoch_wait`, `k208_old_epoch_set` | PASS | not run |
-| `k121_late_truncate` slow, fenced, overwrite | **NOTRUN**: "RESULT E", data intact, no refusal line | the same |
-| `k121_late_truncate` session | PASS (late copy refused) | "RESULT E" |
-| `k208_shrink_beside_fsync` | **NOTRUN** as a test: see "Replays turn into repacks" | **NOTRUN** |
+| `k121_late_truncate` slow, overwrite / fenced | **R** / **B** with the taught `judge()` (first read E: [why](#why-late_truncate-ended-e-and-what-it-can-prove)) | the same |
+| `k121_late_truncate` session | B (late copy refused) | B with the taught `judge()` |
+| `k208_shrink_beside_fsync`, new expectation (now in `test-slow`) | **PASS** twice: 0 stale rounds, 5 and 8 `report-repack` lines, bytes right | **FAIL** twice: 4 and 9 stale rounds, no `report-repack` line |
 
-The `late_truncate` arms have budgets from fcstor005; why they end E on fcstor004 was not looked into. No TSan
+No TSan
 entry reaches `host_stat_lane_above` (the state needs the pause hook); its counters and rate stamp are atomics, by reading.
 K106, K109 and the
 `tests_for` lists were not run: the whole lists run on the joined head.
 
 **Carried by source only** (to the K row by name): the 6 s recovery of parked PREPAREs after a killed coordinator; how long
-a mount keeps a low size; K628's new-epoch `write()` route on a mount (unit only); the by-receipt rule on a mount (the
-`late_truncate` arms that would show it end E here); per-record refusal counts and times.
+a mount keeps a low size; K628's new-epoch `write()` route on a mount (unit only); the by-receipt rule on a mount (no arm reaches it,
+below); per-record refusal counts and times.
+
+The `k208` pair is the mounted red and green for the repack: the same shrinks, refused and replayed by the client on the
+base, packed again by the server on the head (fcstor004, `cells` tree = base, three members and two mounts, TCP).
+
+## Why `late_truncate` ended E, and what it can prove
+
+K510's receipt probe (`raft_host.c`, before any pin or entry) answers the released copy: it logs `truncate answered from
+receipt` when the session holds, and refuses a revoked session with rc=-27 and no refusal line. `judge()` knew neither, so
+a run with the data intact read E. The B results on fcstor005 are from before that probe: the call then failed at 8 s and
+the released copy reached the state check. Since K510 the client's second copy commits at 8 s, so this arm cannot reach
+the state check. With `judge()` taught the two lines (self-test, 11 cases), head: `slow` R, `fenced` B, `overwrite` R.
+
+**This arm cannot reach the by-receipt rule on any tree.** That rule needs a receipt to appear between the probe and the
+capture of one call; the arm releases its copy long after the commit. A mounted red and green for it needs a test hold
+between the two (a new fault hook, product code under `EFS_FAULTS`). Not built; asked.
 
 ## After the lead's reading of the cure and the third reading
 
@@ -309,7 +324,10 @@ its siblings. Not changed, not measured, no unit: whether a stamped PREPARE is s
   (`inode_rpc.c`, `rpc_send_recv_shard_once`, `own_end`). `test_k465_read_cap.py`, real loop: BUSY for 20 s then answered
   gives 0 at 20.75 s; BUSY for ever ends at 30 s, `getattr` EIO, `lookup` EIO at the FUSE op (`k204_lookup_eio`).
 - After a committed `truncate()` the reply's reading can now answer BUSY. A resend under the same operation id is answered
-  from the receipt before any pin or entry (`raft_host.c`, "answered from receipt"), so no second cut; the client's end is
+  from the receipt before any pin or entry (`raft_host.c`, "answered from receipt"), so no second cut. The client's side
+  (`test_k510_truncate_caller.py`, real loop): `truncate()` and `ftruncate()` refused BUSY for 10 s, then accepted, give 0 with
+  the same packet each time; BUSY for ever ends at 30 s. The same as before this change: only this reading's reason to
+  be BUSY is new. The client's end is
   EIO, never EBUSY (`ll_run.c`, K510). `test_k510_truncate_caller.py` PASS; `test_k510_handler_receipt.py` NOTRUN (needs
   FUSE); no unit drives this server path with a lagging lane.
 - When the callback's read index answers NOT_PRIMARY with a hint the reply is BUSY without the hint. The read loop moves
@@ -322,7 +340,7 @@ for proposals and read indexes through `host_txn_coord`, so none on the pump or 
 delete through `server_raft_host_submit`), `host_utimens`, `host_truncate_lazy`, `server_raft_host_setattr`, `_link`,
 `_rename_at`, `_lookup_path`. Without the callback, so BUSY for a lane above the row: the query catalogue and disk
 builders (`query_catalog.c`, `query_disk.c`, `query_disk_incremental.h`), the bench tools, the simulator (which reads and
-retries itself). That `h->mu` is never held across them was not checked call by call.
+retries itself). None of these function bodies takes a mutex, lock or hold before the call (scan of each body by source).
 
 ## Point 1: what needs the captured epoch of an uncut record
 | place | needs it? | line |

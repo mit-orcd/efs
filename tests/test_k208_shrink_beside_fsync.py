@@ -16,10 +16,11 @@ Cells (every write() is followed by fsync()):
   burst        B shrinks 30 times, 0.2 s apart; A writes 1 MiB blocks round the first 8 MiB until B is done and each
                block was written twice.
   chunk        the same with one-chunk writes round four chunks.
-Criteria: every pwrite() returns its count and every fsync(), close() and ftruncate() succeeds; no round A logs for a
-stale publication spent PULL_BOUND_MS or more before its replay (the old wait is 2.35 s or more); in every cell A was
-refused (at least BURST_REFUSED times in burst and chunk: else nothing was tested); at the end B reads A's last bytes
-everywhere and both mounts see the last size. The longest fsync() of each cell is printed, not judged. Skipped
+Criteria: every pwrite() returns its count and every fsync(), close() and ftruncate() succeeds; at the end B reads A's
+last bytes everywhere and both mounts see the last size. K121: a report refused only because the shrink raised the epoch
+is packed again by the server, so A logs no stale round at all, and some member logs `report-repack`: a run with neither
+tested nothing. No stale round may have spent PULL_BOUND_MS or more. The longest fsync() of each cell is printed, not
+judged. Skipped
 (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse.
 """
 import hashlib, os, re, shutil, sys, tempfile, threading, time
@@ -39,7 +40,7 @@ CHUNK, MIB, TOP, CUT = 128 * 1024, 1 << 20, 1 << 30, 4096
 # The two knobs are for measuring: the gap between shrinks in burst and chunk, and how long a storm lasts.
 GAP_S = float(os.environ.get('K208_GAP_S', 0.2))
 STORM_S = float(os.environ.get('K208_STORM_S', 2.0))
-SHRINKS, BURST_REFUSED, PULL_BOUND_MS = 30, 5, 2000
+SHRINKS, PULL_BOUND_MS = 30, 2000
 
 
 def content(n, size):
@@ -85,7 +86,9 @@ def main(c):
         except OSError as e:
             bad.append(f'ftruncate({size}): {e.strerror}')
 
-    def cell(name, body, refused=1):
+    stale = []
+
+    def cell(name, body):
         mark, n0, t0 = len(A.text()), len(fsync_s), time.monotonic()
         shrinks = body()
         text = A.text()[mark:]
@@ -95,8 +98,7 @@ def main(c):
         print(f'{name}: {len(mine)} fsync(), longest {max(mine, default=0):.3f} s; {shrinks} shrinks; {len(pulls)} '
               f'stale rounds, longest pull {max(pulls, default=0)} ms, {redone} chunks replayed; '
               f'{time.monotonic() - t0:.1f} s', flush=True)
-        if len(pulls) < refused:
-            bad.append(f'{name}: A logged {len(pulls)} stale rounds, under {refused}: the cell tested nothing')
+        stale.extend(pulls)
         if any(p >= PULL_BOUND_MS for p in pulls):
             bad.append(f'{name}: {sum(p >= PULL_BOUND_MS for p in pulls)} stale rounds spent {PULL_BOUND_MS} ms or '
                        f'more before their replay, longest {max(pulls)} ms')
@@ -161,8 +163,14 @@ def main(c):
     cell('storm first', storm(32 * MIB))
     cell('storm over', storm(8 * MIB))
     cell('storm mixed', storm(40 * MIB))  # one published chunk and seven never written, in one unit
-    cell('burst', burst(MIB, 8), BURST_REFUSED)
-    cell('chunk', burst(CHUNK, 4), BURST_REFUSED)
+    cell('burst', burst(MIB, 8))
+    cell('chunk', burst(CHUNK, 4))
+    repacks = sum(c.last_run(i).count('raft-host: report-repack ') for i in (1, 2, 3))
+    print(f'run: {len(stale)} stale rounds on A, {repacks} report-repack lines on the members', flush=True)
+    if stale:
+        bad.append(f'A logged {len(stale)} stale rounds: the server packs such a report again itself')
+    if not repacks:
+        bad.append('no report-repack line on any member: the run tested nothing')
     for f, who in ((fd, 'A'), (cut, 'B')):
         try:
             os.close(f)
