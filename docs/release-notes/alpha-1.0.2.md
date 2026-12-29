@@ -88,7 +88,7 @@ How each defect was shown before it was repaired:
   reading) and remove that file's data: `read()` could then return `EIO`. It now asks the other servers. One limit stays: if two
   of three have lost the same row, the data is still removed.
 - **One request without a client session is now refused** ([K547](../status/k/K547.md), by reading). This is the smaller part of
-  that row. The larger part, a server applying a write from a client that holds no right to the file, stays until 1.0.3; it needs
+  that row. The larger part, a server applying a write from a client that holds no right to the file, stays until a later release; it needs
   a damaged server first, and no call fails when it happens.
 
 ### Calls that failed or stopped
@@ -209,7 +209,7 @@ The limits of [1.0.1](alpha-1.0.1.md#known-limits) stay unless listed above as f
   kill, and 17,408 fragment files each, they were verified 6.6 to 7.2 s after their start with builds `6981ab7` and `7bb34f5`, not the release build
   ([take-over page](../status/2026-12/102-take-over-101-20261226.md)). A cold drive and larger stores were not measured.
 
-**Planned for 1.0.3:**
+**Repairs planned for a later release:**
 
 - **Wrong reads while a server takes over metadata from another** ([K631](../status/k/K631.md), by reading and small tests;
   not seen on a mount; also in 1.0.1). After `efs-mgmt raft-resync`, during recovery, or after a take-over that failed or was
