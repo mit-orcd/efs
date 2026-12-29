@@ -337,6 +337,7 @@ python3 tests/test_attribute_authority_errno.py	30	1	fast suite, 30 s ceiling	te
 python3 tests/test_read_errno.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.open	Exercise the production FUSE read handler with typed client failures
 python3 tests/test_opendir_authority_errno.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse	Exercise the production OPENDIR callback's metadata failure boundary
 python3 tests/test_xattr_names.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.ll_run	Actual xattr callbacks reject empty user namespace without issuing RPCs
+python3 tests/test_k478_errno.py	15	1	fast suite, 15 s ceiling	test	client/efs_fuse/ll_run,client/efs_fuse/namespace	K478: utimensat and xattr report EIO for BUSY after a flush or member request.
 python3 tests/test_unlink_authority_errno.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.namespace	Actual UNLINK/RMDIR callbacks preserve refusal of the namespace envelope
 python3 tests/test_fallocate_errno.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse	Actual FALLOCATE callback must reply with positive errno and preserve authority
 python3 tests/test_virtual_export_handles.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.support	Actual bounded virtual identities survive FORGET until safely recycled

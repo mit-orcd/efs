@@ -866,6 +866,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_read_errno.py
 	python3 tests/test_opendir_authority_errno.py
 	python3 tests/test_xattr_names.py
+	python3 tests/test_k478_errno.py
 	python3 tests/test_soak_store_usage.py
 	python3 tests/test_soak_work_paths.py
 	python3 tests/test_soak_symlink_probe.py

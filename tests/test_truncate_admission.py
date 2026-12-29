@@ -71,7 +71,7 @@ int main(void) {
  assert(efs_fuse_truncate_ino(1,-1,&fi)==-EINVAL);
  /* Real errno adapter: BUSY is distinct from already-expired admission. */
  stat_rc=EFS_ERR_BUSY;before=flushes;
- assert(efs_fuse_truncate_ino(1,0,NULL)==-EBUSY);
+ assert(efs_fuse_truncate_ino(1,0,NULL)==-EIO);
  assert(flushes==before&&!deadline);
  stat_rc=EFS_ERR_IO;
  assert(efs_fuse_truncate_ino(1,0,NULL)==-EIO);
@@ -83,8 +83,11 @@ int main(void) {
  truncate_rc=EFS_ERR_STALE;assert(efs_fuse_truncate_ino(1,0,&fi)==-EIO);truncate_rc=EFS_OK;
  /* a flush BUSY is not a cut: no truncate follows */
  flush_rc=EFS_ERR_BUSY;before=truncates;
- assert(efs_fuse_truncate_ino(1,0,&fi)==-EBUSY);
+ assert(efs_fuse_truncate_ino(1,0,&fi)==-EIO);
  assert(truncates==before&&!deadline);
+ flush_rc=EFS_OK;truncate_rc=EFS_ERR_BUSY;
+ assert(efs_fuse_truncate_ino(1,0,&fi)==-EIO);
+ assert(truncates==before+1&&!deadline);
  /* the truncate's own AGAIN passes through, and the barrier and the sequence are cleared */
  flush_rc=EFS_OK;truncate_rc=EFS_ERR_AGAIN;
  assert(efs_fuse_truncate_ino(1,0,&fi)==-EAGAIN);
