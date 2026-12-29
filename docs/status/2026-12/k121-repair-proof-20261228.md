@@ -230,7 +230,7 @@ K106, K109 and the
 `tests_for` lists were not run: the whole lists run on the joined head.
 
 **Carried by source only** (to the K row by name): how long
-a mount keeps a low size; K628's new-epoch `write()` route on a mount (unit only); the by-receipt rule on a mount (no arm reaches it,
+a mount keeps a low size; K628's new-epoch `write()` route on a mount (unit only); the by-receipt rule on a mount (ruled: units only,
 below); per-record refusal counts and times.
 
 The test did not get its own commit: it went in with the `judge()` change (`43a29798ca`), and no rebase. Its zero-stale
@@ -249,7 +249,43 @@ the state check. With `judge()` taught the two lines (self-test, 11 cases), head
 
 **This arm cannot reach the by-receipt rule on any tree.** That rule needs a receipt to appear between the probe and the
 capture of one call; the arm releases its copy long after the commit. A mounted red and green for it needs a test hold
-between the two (a new fault hook, product code under `EFS_FAULTS`). Not built; asked.
+between the two (a new fault hook, product code under `EFS_FAULTS`). **Ruled: no hook.** The by-receipt rule rests on its
+units: `design_replay_ruled`, and the K121 case of `test_truncate_read_reuse.py` on the real handler, which goes red
+(assertion `!k121_pins&&!proposals&&...`) with the `if (by_receipt)` block taken out of `raft_host.c`. **No mounted run; it
+protects against an order that only the stamp makes harmful** (the base has no stamp, so the same order cuts nothing there).
+
+## The original loss on a mount: red on the base, green on the head
+
+`scripts/evidence/k121/arms.py` with `hooks.py` (cell 1 of `k121-late-shrink-hides-publish-20261228.md`, branch
+`claude/k121-mounted-arms` `ee58f75126`; the script here also prints `report-repack` lines). fcstor004, three loopback
+members, two mounts, TCP, `EFS_FAULTS=1`, private libfuse 3.18.3, ten runs within six minutes, head and base mixed.
+
+| build | source plus `hooks.py` | efsd / efs-fuse (md5, first 12) |
+|---|---|---|
+| head | `fe45801e27` | `36ce0b4dc113` / `93042c0ec622` |
+| base | `ced9470a7e20` | `df0a5f170a94` / `6eae1eb25bcf` |
+
+The arms: `B` (held before the capture) and `B-propose` (after it), `K121_J` 1 and 3 (the other group's lanes, chunk 65 and
+67), `K121_GAP` 0.3 and 1 (REPORT released that long after the shrink applied). In all ten runs `truncate()` failed EIO at
+30 s, the REPORT was packed before the shrink applied (45 to 62 ms before) and applied after it.
+
+| build | runs | the held record | client | fresh mount |
+|---|---|---|---|---|
+| head | 8 of 8 (both arms, both lanes, both gaps) | STALE (`report-split ... rc=-14`), before any sweep | `replayed=1`, `fsync()` 0 | bytes there |
+| base | 2 of 2 (`B` lane 1 gap 0.3; `B-propose` lane 3 gap 1) | applied (`rc=0`) | no replay, `fsync()` 0 | **bytes gone** |
+
+The written chunk lies past the cut, so the head's answer is STALE and a client replay, not the server's repack
+(`report-repack` in none of the logs); the repack's mounted green is K208's. Not in these runs: a chunk below the cut on a
+lane of the other group, RDMA.
+
+```
+# from a tree of the commit: python3 scripts/evidence/k121/hooks.py .  then
+make -j4 EFS_FAULTS=1 FUSE_ROOTS=$HOME/efs/libfuse tests/faults/efsd efs-mgmt efs-fuse
+# EFS_STORE_ROOT, EFS_MOUNT_ROOT, TMPDIR, EFS_EVIDENCE_PORTS set
+K121_J=1 K121_GAP=0.3 python3 scripts/evidence/k121/arms.py B          # also J=3, GAP=1, B-propose
+```
+Logs and stores kept: fcstor004 `/data1/07/k121arms-20261228/tmp-orig`, run lines
+`/tmp/efs/runs/k121arms2/orig.txt`.
 
 ## The resend of a stamped PREPARE (ruled; lines at `ff64515413`)
 
