@@ -172,6 +172,18 @@ TEST_SRCS += tests/test_membership.c
 TEST_BINS += tests/test_membership
 TEST_SRCS += tests/test_d173_identity.c
 TEST_BINS += tests/test_d173_identity
+TEST_SRCS += tests/test_d173_data_gate.c
+TEST_BINS += tests/test_d173_data_gate
+TEST_SRCS += tests/test_d173_delegation.c
+TEST_BINS += tests/test_d173_delegation
+TEST_SRCS += tests/test_d173_discovery_mode.c
+TEST_BINS += tests/test_d173_discovery_mode
+TEST_SRCS += tests/test_d173_tool_refusal.c
+TEST_BINS += tests/test_d173_tool_refusal
+TEST_SRCS += tests/test_d173_hello.c
+TEST_BINS += tests/test_d173_hello
+TEST_SRCS += tests/test_d173_wire.c
+TEST_BINS += tests/test_d173_wire
 TEST_SRCS += tests/test_member_view.c
 TEST_BINS += tests/test_member_view
 TEST_SRCS += tests/test_directory_sync_group.c
@@ -1328,6 +1340,15 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_b_geometry
 	./tests/test_membership
 	./tests/test_d173_identity
+	./tests/test_d173_wire
+	./tests/test_d173_data_gate
+	./tests/test_d173_delegation
+	python3 tests/test_d173_lifecycle.py
+	python3 tests/test_d173_refusal_table.py
+	python3 tests/test_d173_full_member_only.py
+	./tests/test_d173_discovery_mode
+	./tests/test_d173_tool_refusal
+	./tests/test_d173_hello
 	python3 tests/test_err_values.py
 	./tests/test_member_view
 	./tests/test_lock
@@ -1546,6 +1567,18 @@ tests/test_telemetry: tests/test_telemetry.c $(LIB)
 
 tests/test_d173_identity: tests/test_d173_identity.c src/server/member_store.c src/server/member_store.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/server/member_store.c $(LIB) $(LDFLAGS)
+
+tests/test_d173_hello: tests/test_d173_hello.c include/efs/protocol.h include/efs/common.h
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LDFLAGS)
+
+tests/test_d173_tool_refusal: tests/test_d173_tool_refusal.c include/efs/protocol.h include/efs/common.h
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LDFLAGS)
+
+tests/test_d173_discovery_mode: tests/test_d173_discovery_mode.c include/efs/protocol.h include/efs/common.h
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LDFLAGS)
+
+tests/test_d173_data_gate: tests/test_d173_data_gate.c include/efs/protocol.h include/efs/common.h src/server/metadata_only.h include/efs/txn.h include/efs/meta_cmd.h
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LDFLAGS)
 
 tests/test_membership: tests/test_membership.c src/server/member_store.c src/server/member_store.h src/server/discovery.c src/server/discovery.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_membership.c src/server/member_store.c src/server/discovery.c $(LIB) $(LDFLAGS)
@@ -2285,6 +2318,9 @@ test-fault-units: export K416_CPPFLAGS := $(K416_CPPFLAGS)
 test-fault-units: $(FAULT_UNITS_DIR)/test_raft tests/faults/efsd efs-mgmt efs-fuse $(FAULT_UNITS_LIB)
 	python3 tests/test_fault_units.py
 	python3 tests/test_startup_signal.py
+	python3 tests/test_d173_start_order.py
+	python3 tests/test_d173_shutdown_barrier.py
+	python3 tests/test_d173_refusals.py
 	python3 tests/test_fault_linked.py $(FAULT_UNITS_LIB)
 
 # Everything the fault-build tests (G part 2) need, in one command and in a tree of their own.
@@ -2337,7 +2373,7 @@ tests/test_kv_seg_stdio: override LDFLAGS += -Wl,--wrap=malloc -Wl,--wrap=setvbu
 tests/test_kv_snap_import: override LDFLAGS += -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=free
 # Compiles the real raft_host.c in this TU, like tests/decoders/apply; --wrap lets the
 # test cancel an import from inside its open and see that the pass takes h->mu before its export.
-tests/test_snap_import_pump: override LDFLAGS += -Wl,--wrap=calloc -Wl,--wrap=efs_kv_import_step -Wl,--wrap=efs_kv_import_open -Wl,--wrap=efs_kv_lsm_flush -Wl,--wrap=pthread_mutex_lock -Wl,--wrap=efs_raft_snap_imported -Wl,--wrap=efs_raft_request_resync -Wl,--wrap=efs_raft_resync_pending -Wl,--wrap=efs_raft_applied -Wl,--wrap=efs_raft_snap_index -Wl,--wrap=efs_raft_voters -Wl,--wrap=efs_raft_role -Wl,--wrap=efs_raft_snap_import_drop -Wl,--wrap=efs_kv_lsm_sync_now -Wl,--wrap=pthread_cond_wait -Wl,--wrap=efs_raft_term -Wl,--wrap=efs_raft_commit -Wl,--wrap=efs_raft_leader -Wl,--wrap=efs_raft_read_round -Wl,--wrap=efs_raft_read_pending -Wl,--wrap=efs_raft_read_index -Wl,--wrap=efs_raft_read_context -Wl,--wrap=efs_raft_read_quorum -Wl,--wrap=efs_raft_read_proven -Wl,--wrap=fsync
+tests/test_snap_import_pump: override LDFLAGS += -Wl,--wrap=calloc -Wl,--wrap=efs_kv_import_step -Wl,--wrap=efs_kv_import_open -Wl,--wrap=efs_kv_lsm_flush -Wl,--wrap=pthread_mutex_lock -Wl,--wrap=efs_raft_snap_imported -Wl,--wrap=efs_raft_request_resync -Wl,--wrap=efs_raft_resync_pending -Wl,--wrap=efs_raft_applied -Wl,--wrap=efs_raft_snap_index -Wl,--wrap=efs_raft_voters -Wl,--wrap=efs_raft_role -Wl,--wrap=efs_raft_snap_import_drop -Wl,--wrap=efs_kv_lsm_sync_now -Wl,--wrap=pthread_cond_wait -Wl,--wrap=efs_raft_term -Wl,--wrap=efs_raft_commit -Wl,--wrap=efs_raft_leader -Wl,--wrap=efs_raft_read_round -Wl,--wrap=efs_raft_read_pending -Wl,--wrap=efs_raft_read_index -Wl,--wrap=efs_raft_read_context -Wl,--wrap=efs_raft_read_quorum -Wl,--wrap=efs_raft_read_proven -Wl,--wrap=fsync -Wl,--wrap=efs_raft_recv_batch -Wl,--wrap=efs_raft_allow_campaign -Wl,--wrap=efs_raft_step_down
 tests/test_snap_import_pump: tests/test_snap_import_pump.c tests/test_snap_import_host.c src/server/raft_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_snap_import_pump.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB) $(LDFLAGS)
 tests/test_snap_cut_unsynced: override LDFLAGS += -Wl,--wrap=fsync -Wl,--wrap=fdatasync -Wl,--wrap=efs_raft_log_new_bytes

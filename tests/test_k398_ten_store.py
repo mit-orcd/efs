@@ -7,14 +7,14 @@ import os, shutil, socket, struct, subprocess, tempfile, time
 from pathlib import Path
 import k33_daemons as k
 
-VERSION = 27
+VERSION = 31
 port, held = k.claim_port()
 endpoint = f'127.0.0.1:{port}'
 
 
 def declare(cluster):
     with socket.create_connection(('127.0.0.1', port), timeout=30) as s:
-        s.sendall(struct.pack('>IB', 25, 165) + b'EFSP' + struct.pack('=IQQ', 27, 0, 0)[:12] + struct.pack('=Q', cluster))
+        s.sendall(struct.pack('>IB', 25, 165) + b'EFSP' + struct.pack('=IQQ', VERSION, 0, 0)[:12] + struct.pack('=Q', cluster))
         reply = b''
         while len(reply) < 21 and (more := s.recv(21 - len(reply))):
             reply += more

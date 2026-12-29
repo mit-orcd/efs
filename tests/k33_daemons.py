@@ -315,7 +315,9 @@ class Cluster:
             argv += [str(store)]
         if quota:
             argv += ['--quota', quota]
-        argv += ['--writers', '2', '--discovery-port', str(self.disc_port), *args]
+        if '--metadata-only' not in args:   # D173: it takes no storage option
+            argv += ['--writers', '2']
+        argv += ['--discovery-port', str(self.disc_port), *args]
         if any(re.search(r'EFS_FAULT_.*(EXIT|CRASH|DIE)', k) and v not in ('', '0')
                for k, v in dict(self.env, **(extra_env or {})).items()):
             self.expected.add(i)   # a fault hook is armed: its exit is the test's doing

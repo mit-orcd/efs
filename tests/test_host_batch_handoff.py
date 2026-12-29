@@ -32,14 +32,21 @@ code=r'''
 #define EFS_RAFT_FOLLOWER 0
 #define EFS_OK 0
 #define EFS_ERR_INVAL -1
+#define EFS_ERR_METADATA_ONLY -39
 #define BO_ON() 0
 #define BO_COUNT(x) ((void)0)
 #define BO_HIST(x,y) ((void)(y))
 struct efs_raft {int group;};
-struct efs_raft_msg {int group;};
+#define EFS_RAFT_MSG_AE_REQ 1
+struct efs_raft_msg {int group,type;uint32_t nentries;struct {const uint8_t *cmd;uint32_t clen;} entries[1];};
 struct host_inbox_item {uint8_t *buf;uint32_t len;uint64_t queued_us;};
 struct group_views {int unused;}; /* the owner is stubbed: only the calls of the handoff are checked */
-struct efs_raft_host {pthread_mutex_t mu;struct {struct efs_raft*r;int hosted;}g[2];struct group_views gv;};
+/* D173: the stub member is zeroed, a normal member: the mode guards are compiled and never ask the predicate. */
+#define EFS_MEMBER_MODE_METADATA 1
+struct stub_member {uint32_t member_mode;};
+struct efs_raft_host;
+static int host_mode_inbox(struct efs_raft_host *h,const struct efs_raft_msg *m){(void)h;(void)m;assert(!"a normal member asked the mode predicate");return 1;}
+struct efs_raft_host {struct stub_member s[1];pthread_mutex_t mu;struct {struct efs_raft*r;int hosted;}g[2];struct group_views gv;};
 static unsigned batches,handoffs,published,wakes,active,fail_batch,probe_batches;
 static atomic_int observer_seen;
 static int kv_hold=1;
@@ -56,7 +63,7 @@ static int host_inbox_take(struct efs_raft_host*h,struct host_inbox_item*i){
  (void)h;for(unsigned j=0;j<5;j++){i[j]=(struct host_inbox_item){.buf=calloc(1,5),.len=5};assert(i[j].buf);i[j].buf[0]=(j%2)*2;}return 5;
 }
 static void host_note_queued_reads(struct efs_raft_host*h,struct host_inbox_item*i,int n){(void)h;(void)i;(void)n;}
-static int efs_wire_raft_decode(uint8_t*p,uint32_t n,struct efs_raft_msg*m,uint8_t*c,uint32_t cap){assert(n==5 && cap==1 && c);m->group=p[0];return 0;}
+static int efs_wire_raft_decode(uint8_t*p,uint32_t n,struct efs_raft_msg*m,uint8_t*c,uint32_t cap){assert(n==5 && cap==1 && c);m->group=p[0];m->type=EFS_RAFT_MSG_AE_REQ;m->nentries=1;return 0;}
 static int efs_raft_recv_batch(struct efs_raft*r,struct efs_raft_msg*m,uint32_t n){
  assert(n==1 && r->group==m->group && !active && kv_hold);active=1;batches++;published=0;
  /* Disk ACK/apply callback finishes or fences before returning. */

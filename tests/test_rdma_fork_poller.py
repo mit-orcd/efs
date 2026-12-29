@@ -49,7 +49,7 @@ bootstrap = body(fuse, 'static int efs_fuse_bootstrap_body(const char **nodes, u
 assert 'efs_transport_startup("efs-fuse")' in bootstrap
 boot_at = main_mt.index('efs_fuse_bootstrap(nodes, node_count)')
 assert main_mt.index('setsid();') < boot_at < sess_at
-for call in ('efs_client_discover_nodes(', 'protocol_check()',
+for call in ('efs_client_discover_mount_nodes(', 'protocol_check()',
              'raft_bootstrap_metadata()', 'efs_client_view_mount()'):
     assert call not in main, 'bootstrap connection before fork: ' + call
     assert call in bootstrap, 'missing serving-process bootstrap: ' + call

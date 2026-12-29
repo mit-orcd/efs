@@ -56,6 +56,13 @@ void efs_telemetry_log(int critical, const char *format, ...) {
 #define EFS_HANDLER_TLS_MAX (1024 * 1024)
 static __thread uint8_t *tls_payload;
 static __thread uint32_t tls_payload_cap;
+/* D173: a zeroed g_server is a normal member: the refusal branch is compiled and never taken. */
+#define EFS_MEMBER_MODE_METADATA 1
+static struct { uint32_t member_mode; } g_server[1];
+static int metadata_only_rpc_refused(uint8_t t, const void *p, uint32_t n)
+{ (void)t; (void)p; (void)n; assert(!"a normal member asked the mode predicate"); return 1; }
+int efs_conn_send_msg(struct efs_conn *c, uint8_t t, const void *p, uint32_t n)
+{ (void)c; (void)t; (void)p; (void)n; assert(!"a normal member sends no mode refusal"); return -1; }
 int efs_rdma_trace_on(void) { return 0; }
 int efs_conn_wait_request(struct efs_conn *c) { (void)c; return EFS_CONN_TCP; }
 int efs_rdma_message_wait(struct efs_rdma_conn *rc, int ms) { (void)rc; (void)ms; abort(); }

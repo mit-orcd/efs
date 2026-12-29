@@ -18,7 +18,7 @@ end = text.index('/* Rejoin thread:', start)
 rejoin = text[text.index('static void *rejoin_thread(', end):]
 efsd = (root / 'src/server/efsd.c').read_text()
 stop = efsd[efsd.index('static int sd_raft('):efsd.index('static int sd_peers(')]
-assert stop.index('server_stop_heartbeat(s)') < stop.index('server_raft_host_stop()')
+assert stop.index('server_stop_heartbeat(s)') < stop.index('server_raft_host_stop_checked()')
 code = r'''
 #include <assert.h>
 #include <errno.h>

@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 160 diagnostic keys in 401 (key, function) rows, 38 error codes; 499 `fprintf(stderr` calls carry no key and are not listed.
+Found: 161 diagnostic keys in 408 (key, function) rows, 38 error codes; 504 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -176,6 +176,12 @@ Found: 160 diagnostic keys in 401 (key, function) rows, 38 error codes; 499 `fpr
 | `kv-snap` | `src/kv/kv_snap.c` | `import_barrier_item` | `kv/kv_snap` |
 | `kv-snap` | `src/kv/kv_snap.c` | `rd_head` | `kv/kv_snap` |
 | `kv-wal` | `src/kv/kv_wal.c` | `not_durable` | `kv/kv_wal` |
+| `metadata-only` | `src/client/efs_bench.c` | `main` | `client/efs_bench` |
+| `metadata-only` | `src/client/efs_bench.c` | `published_client_start` | `client/efs_bench` |
+| `metadata-only` | `src/client/efs_bench.c` | `put_chunk_fanout` | `client/efs_bench` |
+| `metadata-only` | `src/mgmt/efs_mgmt.c` | `send_recv` | `mgmt/efs_mgmt` |
+| `metadata-only` | `src/server/efsd.c` | `main` | `server/efsd` |
+| `metadata-only` | `src/server/raft_host.c` | `host_gc_reap_pass` | `server/raft_host` |
 | `mtime-pin` | `src/client/write.c` | `efs_client_mtime_pin` | `client/write` |
 | `namespace-prof` | `src/server/raft_host.c` | `server_raft_host_mkdir` | `server/raft_host` |
 | `node-dial-silent` | `src/client/node_cache.c` | `efs_client_conn_get` | `client/node_cache` |
@@ -311,6 +317,7 @@ Found: 160 diagnostic keys in 401 (key, function) rows, 38 error codes; 499 `fpr
 | `raft-host` | `src/server/raft_host.c` | `host_member_thread` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_membership_reconcile` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_mkfs_committed` | `server/raft_host` |
+| `raft-host` | `src/server/raft_host.c` | `host_mode_refuse` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_namespace_capacity` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_opid_reply_ino` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_pack_retire_pass` | `server/raft_host` |

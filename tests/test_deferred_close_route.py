@@ -44,7 +44,11 @@ code = r'''
 static __thread int host_serving_forward;
 static __thread int host_wait_progress_only;
 static void host_wait_progress_restore(int *outer){host_wait_progress_only=*outer;}
-struct efs_raft_host {struct efs_kv *kv;int single;};
+/* D173: the stub member is zeroed, a normal member: the mode guards are compiled and never ask the predicate. */
+#define EFS_MEMBER_MODE_METADATA 1
+struct stub_member {uint32_t member_mode;};
+static int metadata_only_command_refused(const uint8_t *c,uint32_t n){(void)c;(void)n;assert(!"a normal member asked the mode predicate");return 1;}
+struct efs_raft_host {struct efs_kv *kv;int single;struct stub_member s[1];};
 static int host_hint_leader(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;return 0;}
 
 PLACE_POLICY

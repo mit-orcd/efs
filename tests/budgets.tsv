@@ -909,6 +909,18 @@ python3 tests/test_rename_budget.py	30	1	fast suite, 30 s ceiling	test	client/op
 ./tests/test_b_geometry	30	1	fast suite, 30 s ceiling	test	server/member_store	Alpha 1.0 checklist B1-B5 (docs/status/alpha-1.0-2plus1-checklist.md), the deterministic part: geometry,
 ./tests/test_membership	30	1	fast suite, 30 s ceiling	test	server/member_store,server/discovery	W153/K33: the committed membership (efs/membership.h) and the member store (src/server/member_store.c):
 ./tests/test_d173_identity	30	1	fast suite, 30 s ceiling	test	server/member_store	D173: persist both modes, allow an explicit joining retry and refuse an old identity without writes
+python3 tests/test_d173_start_order.py	30	1	Provisional. Adds refused joins, root checks and interrupted retries. Repeat on Linux.	test-long	server/efsd,server/member_store	Existing identity checked before any write; a new one only after storage init
+python3 tests/test_d173_shutdown_barrier.py	10	1	Provisional. Two modes, twice the prior 5 s budget. Repeat on Linux.	test-long	server/efsd,server/raft_host	A member that cannot persist its metadata at shutdown exits 4 with barrier-failed
+./tests/test_d173_hello	5	1	fast suite, standard placeholder	test	server/cluster,server/handler	HELLO accepts matching known modes and refuses mismatch and unknown modes
+./tests/test_d173_tool_refusal	5	1	fast suite, standard placeholder	test	common/protocol,client/efs_bench	Terminal mode refusal validates its code, length and echoed request
+./tests/test_d173_discovery_mode	5	1	fast suite, standard placeholder	test	client/node_cache,client/efs_fuse	LIST_NODES mode decides mount refusal without changing membership
+python3 tests/test_d173_refusal_table.py	5	1	fast suite, standard placeholder	test	server/handler,server/raft_host	Every command tag, row kind and message type is refused by the metadata-only table or listed as allowed
+python3 tests/test_d173_full_member_only.py	5	1	fast suite, standard placeholder	test	server/efsd	Read-repair start and the K494 unmarked-roots refusal stay behind !metadata_only
+python3 tests/test_d173_lifecycle.py	5	1	fast suite, standard placeholder	test	server/efsd,server/raft_host	Storage workers and fragment reclaim stay out of metadata-only lifecycle
+./tests/test_d173_data_gate	5	1	fast suite, standard placeholder	test	server/handler,server/raft_host	RPC and command guards separate ordinary namespace work from fragment mutations
+./tests/test_d173_delegation	5	1	fast suite, standard placeholder	test	meta/session,server/metadata_only	A metadata-only member writes no delegation row; a full member still does
+python3 tests/test_d173_refusals.py	30	1	Provisional. Prior standalone run took 22 s with client build. Repeat on Linux.	test-long	server/handler,server/cluster,client/efs_fuse	Three refusals: the mount, a raw data request, a full member joining a metadata-only cluster
+./tests/test_d173_wire	5	1	fast suite, standard placeholder	test	common/protocol	D173: refuse release protocol 27 and accept standalone protocol 31
 python3 tests/test_err_values.py	30	1	fast suite, 30 s ceiling	test	common	EFS error values are distinct
 ./tests/test_member_view	30	1	fast suite, 30 s ceiling	test	client/node_cache	K33 live client view (efs/member_view.h, src/client/node_cache.c): a mounted client installs a later
 ./tests/test_lock	30	1	fast suite, 30 s ceiling	test	meta/lock	Isolated POSIX lock SM. No sockets, no Raft

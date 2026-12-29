@@ -208,7 +208,7 @@ State: apply-result ring and `kv_incomplete`, `incompatible`, `incompat_*` field
 
 Entry points: none public. In file: `host_apply`, `host_apply_dispatch` (registered with each raft core).
 
-Functions: `host_fault_leader_apply_hold` `host_apply_dispatch` `host_mark_incompatible` `host_clear_incomplete` `host_kv_cursor` `host_fault_group_held` `host_apply` `host_group_incompatible`
+Functions: `host_fault_leader_apply_hold` `host_apply_dispatch` `host_mark_incompatible` `host_mode_refuse` `host_mode_inbox` `host_clear_incomplete` `host_kv_cursor` `host_fault_group_held` `host_apply` `host_group_incompatible`
 
 Logs: `txn-fault` (host_apply); `raft-host` lines from `host_mark_incompatible`, `host_clear_incomplete`, `host_apply`
 
@@ -558,9 +558,9 @@ Does: Starts and stops the host (threads, replicas, senders, workers, GC, query)
 
 State: `g_host` (the singleton: release-stored at start, set to NULL on a failed start and at stop); the thread ids `tid`, `query_tid`, `gc_tid`, `fin_tid`, `mb_tid`; the stop path takes `h->fin_mu`, `h->inbox_mu`, `h->mb_mu`, `h->mu`, `h->query_lock` and `h->wait_mu` in turn (not nested).
 
-Entry points: `server_raft_host_start` `server_raft_host_stop` `server_raft_host_submit` `server_raft_host_step_down` `server_raft_host_gc_running` `server_raft_host_kv`
+Entry points: `server_raft_host_start` `server_raft_host_stop` `server_raft_host_stop_checked` `server_raft_host_submit` `server_raft_host_step_down` `server_raft_host_gc_running` `server_raft_host_kv`
 
-Functions: `server_raft_host_start` `server_raft_host_stop` `host_put_ticket_batch_submit` `host_trunc_ask` `host_trunc_stamps_unready` `host_trunc_stamps_serve` `server_raft_host_submit` `host_ticket_status_admit` `server_raft_host_step_down` `server_raft_host_gc_running` `server_raft_host_kv`
+Functions: `server_raft_host_start` `server_raft_host_stop` `server_raft_host_stop_checked` `host_put_ticket_batch_submit` `host_trunc_ask` `host_trunc_stamps_unready` `host_trunc_stamps_serve` `server_raft_host_submit` `host_ticket_status_admit` `server_raft_host_step_down` `server_raft_host_gc_running` `server_raft_host_kv`
 
 Logs: `raft-host` lines from `server_raft_host_start`, `server_raft_host_submit`, `server_raft_host_step_down`
 

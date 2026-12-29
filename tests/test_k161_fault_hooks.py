@@ -47,7 +47,7 @@ def check(s):
         bad.append('the hold has no coded bound')
     if body.count('host_accepting(d->h)') < 2 or body.find('host_fin_add') < body.rfind('host_accepting(d->h)'):
         bad.append('host_fin_add is not guarded by host_accepting')
-    st = s.find('void server_raft_host_stop(void)')
+    st = s.find('int server_raft_host_stop_checked(void)')
     if not (st > 0 and 'g_fault_defer_live' in s[st:st + 1500] and 'usleep' in s[st:st + 1500]):
         bad.append('server_raft_host_stop does not wait for the live holders')
     if s.count('g_fault_defer_live') < 5:
