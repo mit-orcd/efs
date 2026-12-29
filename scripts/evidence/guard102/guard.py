@@ -15,6 +15,7 @@ PAIRS, MAX_ROUNDS = 6, 10
 # a dry run of the driver shrinks both; such a run is no figure and says so
 SCALE, WANT = float(os.environ.get('GUARD_SCALE', 1)), int(os.environ.get('GUARD_PAIRS', PAIRS))
 QUOTA, AGE, KB4, MiB = '20G', 60, 4096, 1 << 20
+OTHERS_MB = 5    # other EFS processes on the host writing more than this during a run drop the pair
 # cell: (operation, processes, count per process). All timings are seconds; head/base <= 1.03 is "not slower".
 CELLS = [('create1', 'create', 1, 10000), ('create16', 'create', 16, 625), ('stat', 'stat', 1, 10000),
          ('rename', 'rename', 1, 10000), ('unlink', 'unlink', 1, 10000), ('small1', 'small', 1, 4000),
@@ -194,6 +195,26 @@ def verdict(logs):
     return slower
 
 
+def others(mine):
+    """{pid: (CPU s, MB written)} of EFS processes that are not this series' (a live cluster on the host)."""
+    got = {}
+    for p in Path('/proc').glob('[0-9]*'):
+        try:
+            cmd = (p / 'cmdline').read_bytes().replace(b'\0', b' ').decode(errors='replace')
+            if mine in cmd or not re.search(r'efsd|efs-fuse|orcd-mini', cmd):
+                continue
+            stat = (p / 'stat').read_text().rsplit(')', 1)[1].split()
+            cpu = (int(stat[11]) + int(stat[12])) / os.sysconf('SC_CLK_TCK')
+        except OSError:
+            continue
+        try:
+            mb = int(re.search(r'^write_bytes: (\d+)', (p / 'io').read_text(), re.M)[1]) / 1e6
+        except OSError:
+            mb = float('nan')      # another user's process: printed as nan, judged by the drive's idle read
+        got[p.name] = (cpu, mb)
+    return got
+
+
 def series(base, head, logs):
     logs = Path(logs)
     logs.mkdir(parents=True, exist_ok=True)
@@ -206,7 +227,8 @@ def series(base, head, logs):
             for arm in ('base', 'head') if r % 2 else ('head', 'base'):
                 log = logs / f'{transport}-{r}-{arm}.log'
                 assert not log.exists(), f'{log}: a new series needs a new log directory'
-                wrote, t0 = written(), time.monotonic()
+                mine = str(Path(base).resolve().parent)
+                before, wrote, t0 = others(mine), written(), time.monotonic()
                 with open(log, 'w') as f:
                     try:
                         rc = subprocess.run([sys.executable, __file__, 'run', base if arm == 'base' else head],
@@ -214,9 +236,16 @@ def series(base, head, logs):
                                             stderr=subprocess.STDOUT, timeout=1800, close_fds=False).returncode
                     except subprocess.TimeoutExpired:
                         rc = 'timeout'
+                after = others(mine)
+                cpu, mb = (sum(after[p][i] - before.get(p, (0, 0))[i] for p in after) for i in (0, 1))
                 got = result(log)
+                if got and mb > OTHERS_MB:
+                    got['bad'].append(f'other EFS processes wrote {mb:.0f} MB')
+                    with open(log, 'a') as f:
+                        print('RESULT ' + json.dumps(got), file=f)
                 print(f'round {r} {transport} {arm}: rc={rc} {time.monotonic() - t0:.0f} s, drive wrote '
                       f'{written() - wrote:.0f} MB, load {os.getloadavg()[0]:.1f}, '
+                      f'others: {len(after)} processes, {cpu:.1f} CPU s, {mb:.1f} MB, '
                       f'{"no RESULT" if not got else got["bad"] or "valid"}', flush=True)
     print('DRY RUN, no figures' if (SCALE, WANT) != (1, PAIRS) else 'SERIES', 'SLOWER-OR-NOTRUN' if verdict(logs) else 'NOT SLOWER', flush=True)
 
