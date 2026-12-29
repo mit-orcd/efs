@@ -1529,6 +1529,7 @@ static void test_imported_intent_is_swept(void)
     fixture_free(&f);
 }
 
+#ifndef SNAP_PUMP_NO_MAIN /* tests/test_k631_resync_view.c includes this fixture */
 int main(void)
 {
     CHECK(snap_import_host_main() == 0, "tests/test_snap_import_host.c checks");
@@ -1580,3 +1581,4 @@ int main(void)
     printf("PASS K113: newer snapshot chunk keeps the import, the pump steps and installs it without a leader retry\n");
     return 0;
 }
+#endif
