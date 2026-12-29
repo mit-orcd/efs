@@ -454,6 +454,7 @@ before/after counts earlier on this page describe the original Oct 24 audit.
 | `ADDR:PORT` (positional) | efsd | this node's endpoint; creates or restarts | deployment input | every launch | Keep |
 | `STORAGE` (positional) | efsd | storage roots, comma separated | deployment input | every launch | Keep |
 | `--join [SEED]` | efsd | join the cluster at SEED or found by discovery | deployment input | launch, K33 tests | Keep |
+| `--rebuild-kv` | efsd | with the member stopped: replaces its metadata engine with the other members' images, then exits; refuses unless a majority without this member is sound (K548) | operator command | `efsd --rebuild-kv STORAGE` | Keep |
 | `--listen ADDR:PORT` | efsd | joiner's endpoint | deployment input | K33 tests | Keep |
 | `--discovery-port N` | efsd | 17430; `0` turns discovery off | deployment input | tests (`0`) | Keep |
 | `--discover-on IFACE` | efsd | all interfaces | deployment input | K33 tests (`lo`) | Keep |

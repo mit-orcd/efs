@@ -2,8 +2,9 @@
 
 Start with the [quick start](using/quickstart.md) to try EFS on one Linux
 machine, or the [user guide](using/alpha-1.0-guide.md) to operate a cluster.
-EFS alpha 1.0.1 is an early release; use disposable data and read the limitations of
-[1.0](release-notes/alpha-1.0.md) and [1.0.1](release-notes/alpha-1.0.1.md), which also says how to upgrade.
+EFS alpha 1.0.2 is an early release; use disposable data and read the limitations of
+[1.0](release-notes/alpha-1.0.md), [1.0.1](release-notes/alpha-1.0.1.md) and [1.0.2](release-notes/alpha-1.0.2.md), the
+last two of which also say how to upgrade.
 
 ## Use EFS
 

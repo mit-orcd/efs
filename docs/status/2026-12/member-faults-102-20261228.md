@@ -131,10 +131,10 @@ bash scripts/evidence/member-fault-102/killed.sh LOGDIR STOREDIR
 python3 scripts/evidence/member-fault-102/flock_intr.py live
 ```
 
-`gates.sh` builds under `$HOME/orcd/scratch/efs`, with stores under `/data1/14`, and
-has fcstor003's RDMA address. `cells.sh` writes its tree, logs, stores and
-temporary files under `/data1/14/RUN` (changed after the run: the scratch quota
-filled; it still reads `REF` from the repository on the scratch). In the run, `cells.sh` also started
+`gates.sh` and `cells.sh` write everything under `/data1/05/RUN` (changed after
+the run, which used the scratch and `/data1/14`: the scratch quota filled). Both
+still read `REF` from the repository on the scratch. `gates.sh` has fcstor003's
+RDMA address. In the run, `cells.sh` also started
 `test_k109_stalled_member_unmount` with the RDMA settings: its cluster stayed on
 TCP while its `efs-bench` load asked for RDMA, nothing was created, and the
 900 s limit ended it. That is the script's setup, not a result; `efs-bench` over
@@ -169,3 +169,27 @@ python3 tests/test_k106_inflight_live.py create readsegment
 
 The changed test ran from a copy of its tree's `tests/` under `/data1/14/inf`,
 with the binaries fcstor004 had built for each version.
+
+## Release run on 940b8f4070da (Dec 29, one run each)
+
+`cells.sh` on fcstor005 and `gates.sh` on fcstor003, run from commit
+`7f50b3a48a`, tree `940b8f4070da`, both hosts shared, everything under
+`/data1/05`. Builds rc=0.
+
+- Gates: PASS, TCP and RDMA. `fragment-integrity`, `k13-tickets` and `d5-expiry`
+  are NOTRUN over RDMA as above, although their second pass logs PASS.
+- Named tests and units: PASS as in the tables above, with
+  `test_k106_inflight_live` ok for 20 kinds and `putsegment`, `readpack` not
+  triggered (TCP).
+- **FAIL**: `test_k106_flock_guards` 3, TCP and RDMA, the recorded one:
+  `BlockingIOError: [Errno 11]` (log line 11; line 1 is the unmount of its
+  still busy mounts). Not rerun on 1.0.1.
+- NOTRUN: `test_k109_stalled_member_unmount` with RDMA settings (rc=124, empty
+  log, as above).
+- Held PUT: stop and kill PASS, one run each per transport. The fault build's
+  copy counter was not run on this tree.
+- `killed.sh` not run (not on the release run's plan); its result above is for
+  `778327aa985f`.
+
+Kept, not in Git: fcstor005 `/data1/05/mf940` (`log/`), `mf940.log`, `mf940.sh`;
+fcstor003 `/data1/05/g940` (`out/`), `g940.log`, `g940.sh`.

@@ -7,6 +7,33 @@ record once the user has typed it in that session; until then the rows below kee
 
 Written by fable from the rows and from the tech lead's lane message of the same day. Nothing here is built yet.
 
+**Dec 28 ([D227](../decisions.md)):** five items that had not started move to 1.0.3: [K567](../k/K567.md), [K550](../k/K550.md),
+[K547](../k/K547.md)'s rule for grant 0 (the refusal of a sessionless `ACTIVATE_LANE` stays), [K593](../k/K593.md)'s c1 and c5,
+and two small parts of [K584](../k/K584.md). The text below is as written on Dec 24.
+
+**Dec 28 ([D228](../decisions.md)):** [K594](../k/K594.md), [K595](../k/K595.md) and [K598](../k/K598.md) are added to 1.0.2:
+the copy of outgoing RDMA payloads, the client's wait for each socket in turn over TCP, and the member's copies of an incoming
+RDMA write.
+
+**Dec 28 ([D229](../decisions.md)):** five client items are added to 1.0.2: [K401](../k/K401.md), [K365](../k/K365.md),
+[K602](../k/K602.md), [K265](../k/K265.md) and [K603](../k/K603.md). K401's part A and K265's demand fix are already in local
+devel with landing 1.
+
+**Dec 28 ([D232](../decisions.md)):** fourteen errors, K522, K535, K536, K541, K578 to K580, K583, K585 and K587 to K591, are
+not repaired in 1.0.2. Where the text below counts K541 in, it no longer does; their repairs are kept on branches.
+
+**Dec 28 ([D233](../decisions.md)):** those fourteen go into 1.0.3. [K506](../k/K506.md) goes to 1.1, a design first, and
+[K527](../k/K527.md) leaves 1.0.2 (it stays 1.2); where the text below counts either in 1.0.2, it no longer does.
+
+**Dec 28 ([D241](../decisions.md)):** [K631](../k/K631.md)'s client repair is 1.0.2 work; its server repair goes into 1.0.3.
+
+**Dec 28 ([D238](../decisions.md)):** [K625](../k/K625.md), [K626](../k/K626.md), [K629](../k/K629.md) and a growing `fallocate()`'s 8 s limit
+([K541](../k/K541.md)) go into 1.0.3; 1.0.2 has them as known problems.
+
+**Dec 28 ([D236](../decisions.md)):** [K121](../k/K121.md)'s data loss is repaired in 1.0.2.
+
+**Dec 28 ([D237](../decisions.md)):** [K365](../k/K365.md) leaves 1.0.2 and goes to 1.1.
+
 ## Rules for this work
 
 - 1.0.1 stays frozen and its gate has the hosts first. Investigation runs on the Mac until the gate leaves a host.
@@ -87,6 +114,22 @@ are joined.
 | KV kinds | - | none | 70 `EFS_KV_KIND_DIR_LANE` | none |
 | `QUERY_DISK_FORMAT` | 7 | 7 | 8 | asked for at the join |
 | Durability record | `EFSDUR03` | `EFSDUR04` (K490) | `EFSDUR04` after the join | `EFSDUR04` |
+
+Dec 28: `EFS_ERR_NOT_RESIDENT` (D184 step 2, Astra's branch) gets -40; -38 is `EFS_ERR_STORE`'s. The next free error number is
+-41.
+
+Dec 28, MANIFEST reader bits: 16u is `EFS_KV_READER_LEVELS` (levels 2 and deeper; defined only in the commit that writes them)
+and 32u is kept for [K506](../k/K506.md).
+
+Dec 28 ([D239](../decisions.md)): D173 lands first and separately, not joined with C1b, C2 or C3 (the third column's head is
+older than this). Its numbers: `EFS_PROTOCOL_VERSION` 31, `IDENT_VERSION` 18, error -39, message 251 and refusal code 6,
+lane kind 70, `QUERY_DISK_FORMAT` 8.
+
+Release notes, owed (Dec 28, figures from the tech lead):
+
+- [K598](../k/K598.md): 7,692 instead of 8,171 PUTs of 64 KiB fit into the 512 MiB assembly budget.
+- [K595](../k/K595.md): with two or three TCP members full at the first look a write can take up to 300 ms at the send step;
+  1.0.1 takes about 100.
 
 ## The gate's source trees (fable, Dec 24)
 

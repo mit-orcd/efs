@@ -1,21 +1,25 @@
-# Alpha 1.0 — install, configure and operate
+# Alpha 1.0.2 — install, configure and operate
 
 This guide covers installing and operating EFS: a Linux filesystem with 2+1
 erasure coding on 3 to 16 storage servers. For a first local demo, use the
 [quick start](quickstart.md).
 
-**Alpha 1.0** was released on Dec 21, 2026. Use disposable data
-on a trusted network and read the [limitations](../release-notes/alpha-1.0.md).
+**Alpha 1.0.2** is the current release; this guide covers 1.0 with its repair releases 1.0.1 and 1.0.2. Use disposable
+data on a trusted network and read the limitations of [1.0](../release-notes/alpha-1.0.md),
+[1.0.1](../release-notes/alpha-1.0.1.md) and [1.0.2](../release-notes/alpha-1.0.2.md). The file keeps its 1.0 name.
 
 [Supported surface](alpha-1.0-surface.md) · [POSIX subset](alpha-1.0-posix.md) ·
-[Release notes](../release-notes/alpha-1.0.md) ·
+[Release notes of 1.0.2](../release-notes/alpha-1.0.2.md) ·
+[1.0.1](../release-notes/alpha-1.0.1.md) ·
+[1.0](../release-notes/alpha-1.0.md) ·
 [Operations reference](../operations/operations.md) ·
 [`.efs` commands](efs-commands.md)
 
 ## Supported topology
 
-- **Nodes:** at least 3, at most 16 storage nodes (`EFS_MAX_NODES`). Alpha 1.0 is
-  qualified at 3, 6 and 9 members ([D48](../status/decisions.md), [D60](../status/decisions.md) question 1);
+- **Nodes:** at least 3, at most 16 storage nodes (`EFS_MAX_NODES`). Alpha 1.0 was
+  qualified at 3, 6 and 9 members ([D48](../status/decisions.md), [D60](../status/decisions.md) question 1;
+  the 1.0.1 release suites ran with three, [D210](../status/decisions.md));
   a qualification run may place them on one host with private ports. A production
   cluster still wants one member per host: several daemons on one host are not
   independent failure domains.
@@ -52,10 +56,15 @@ Contributor test gates and measurement requirements are in
 
 The wrapper scripts run the binaries from the checkout (`./efsd`,
 `./efs-fuse`); start them from any directory, they change to the checkout.
-Servers and clients of a cluster must run the same build: a peer or client
-with another build identity is refused at connection. Upgrades therefore
-stop everything, replace all binaries and start again. A change of the store
-format needs a fresh format; there is no migration.
+Servers and clients of a cluster must run the same build. A server with another
+build identity is refused at connection. A mount's connection is checked for the
+protocol number and the cluster identity, not the build, so a successful mount
+does not show that it runs the same build: compare the version printed by
+`./efs-fuse --version` and `./efsd --version`. Upgrades stop everything, replace all binaries and start again
+([steps](../operations/operations.md#upgrade-steps)). A change of the store
+format needs a fresh format; there is no migration. The one exception is
+1.0.1 to 1.0.2: a 1.0.2 server takes over a 1.0.1 store, with no way back.
+Follow [its steps](../release-notes/alpha-1.0.2.md#upgrading-from-101) before you start one.
 
 ### The private libfuse (the default)
 
@@ -101,10 +110,11 @@ refused. The private build has the
 io_uring transport of libfuse 3.18 only if both the liburing and the libnuma
 development files are on the host when `make libfuse` runs (Debian and Ubuntu:
 `liburing-dev` and `libnuma-dev`; RHEL and Rocky: `liburing-devel` and
-`numactl-devel`); on nuc they were not, so it was built without. Its last
-lines say which. A libfuse built without them still accepts `-o io_uring` and
-only logs "fuse: failed to start io-uring" at mount, so that option and string
-do not show that a library has the transport.
+`numactl-devel`); on one test host they were not, so it was built without. Its last
+lines say which. `./efs-fuse --version` then prints `io_uring=no`, and
+`efs-fuse` refuses `-o io_uring` with that library (exit 1, naming the missing
+packages). A libfuse that `make libfuse` did not install shows `io_uring=unknown`:
+the option is then accepted and does not show that the library has the transport.
 
 ## Configuration
 
@@ -136,7 +146,7 @@ headroom; refusing startup`), for example a small tmpfs.
   active port; RoCE needs an active Ethernet verbs device and a nonzero GID
   (`EFS_RDMA_GID_INDEX` pins one). Set the same transport variables on every
   daemon and client. Task K records a scoped cross-host RDMA client run
-  (node9900 client to four node9901 daemons); Task M records single-host
+  (a client on one host, four daemons on another); Task M records single-host
   native RDMA. Full RDMA qualification with 3/4/>4 independent storage
   hosts remains NOTRUN; see the source-specific results in the
   [POSIX page](alpha-1.0-posix.md).
@@ -144,6 +154,13 @@ headroom; refusing startup`), for example a small tmpfs.
   `O_DIRECT` (D42), independent of the transport and of the client, which
   always bypasses the kernel page cache. `O_DIRECT` alone does not make a
   write durable; the explicit barriers remain (W71 power loss deferred).
+
+## A store's drive is for EFS alone
+
+Give each store a file system that nothing else writes to. A member makes data durable with `syncfs()`, which also
+writes back what other programs have in that file system: with one busy buffered writer on each member's drive, new
+files fell from 1,477 to 21 per second and one `fsync()` in a hundred took 36 s or more. No call failed
+([K571](../status/k/K571.md)).
 
 ## Striped XFS stores
 
@@ -376,7 +393,8 @@ holder=<uuid> ...`. Nothing expires the dead session by itself in alpha 1.0
 (the user decided on Nov 21: the operator fences it). The steps, in full in
 the [failure route](../how-it-works/failure-routes.md#append-foreign-open):
 
-1. Confirm that the owner is dead; the line alone does not prove it. On the
+1. Confirm that the owner is dead and that the session is that mount's
+   ([how to prove it](../operations/operations.md#the-session-of-a-crashed-mount)); the line alone does not prove it. On the
    host that ran the mount, the dead-client test of the failure route passes (no `efs-fuse`
    process for that mount point, and `stat MOUNTPOINT` fails with `Transport
    endpoint is not connected`). A host you cannot reach is not proof.
@@ -442,7 +460,7 @@ Mounted clients learn the new member without a remount. Online removal is
 not available in alpha. Loopback addition tests and the scoped four-member
 orcd-mini RDMA run in [Task K](../status/2026-10/k44-retired-replica-routing-20261026.md)
 pass. Task K has a cross-host client and management sweep, but all four
-daemons share node9901. Addition across distinct storage hosts, including
+daemons share one host. Addition across distinct storage hosts, including
 under client load, remains NOTRUN.
 
 **Management after addition (K44/W167):** the first member retires its local
@@ -479,8 +497,8 @@ handlers, flushes fragment syncs, the reclaim journal and usage, and writes
 `log/efsd.exit` with the outcome (`outcome=orderly rc=0`, the barriers
 `put_sync`, `reclaim_journal`, `usage_flush` each `done`). `server.sh stop`
 prints `efsd PID N stopped, orderly (rc 0; …)` and exits 0 only for an
-orderly stop; 3 means a forced exit (stores preserved) and 4 a failed
-barrier or an unknown outcome. A stop during the node's own verified
+orderly stop; 3 means a forced exit (stores preserved), 4 a failed
+barrier or an unknown outcome and 1 a daemon that did not stop (it is kept). A stop during the node's own verified
 recovery (below) ends with rc 4 (`put_sync failed`): the store is intact
 and the next start verifies it again. When a start finds the previous
 daemon still running it stops it first; if that stop is not orderly the
@@ -590,7 +608,7 @@ to PASS. See the [open defects](../release-notes/alpha-1.0.md#open-defects-and-k
 | The node returns | Rebuild on return (W154): each group leader rebuilds the missing fragment of every degraded stripe, at most 256 per pass, and clears its mark; degraded packed segments are rebuilt and verified the same way (K37), and the leader audits the returned member's segment fragments once its stores are settled | `Degraded chunks` and `Degraded segments` fall to 0, `rebuilt=` rises, `Protection: full`, `Cluster state: OK` (run: 33 chunks in 12 s, 1,515 chunks in 84 s on one host). No other repair exists |
 | A node lost for good | Degraded stripes stay degraded; there is no rebuild to another node and no removal. Do not join a new node in its place ([operations](../operations/operations.md#a-member-whose-store-is-lost)) | Data stays readable while every other node is up; a second loss then makes those stripes unreadable. `fsync` goes on, marking the stripes on that node degraded |
 | A metadata decoder refuses a stored row | The affected replica/group halts; healthy voters serve; operator `raft-resync` can heal an eligible follower as above | Halt diagnostic and frozen local apply cursor; resync is asynchronous. K48's intermittent incomplete healthy-quorum listing remains OPEN, not an accepted limitation |
-| A client is stopped while a node is down | K54 now seals a strict majority of configured storage members, with unchanged membership, before durable revocation; the earlier all-member failure is retained as baseline evidence | Clean unmount with one member down passed focused TCP/RDMA gates on intel1 and node9901. The real-host orcd-mini stage remains NOTRUN. Insufficient sealing still fails closed at `phase=storage-fence`; a failed revoke is never a clean stop. See [K54 evidence and remaining gate](../status/2026-10/k54-member-down-unmount-20261030.md) |
+| A client is stopped while a node is down | K54 now seals a strict majority of configured storage members, with unchanged membership, before durable revocation; the earlier all-member failure is retained as baseline evidence | Clean unmount with one member down passed focused TCP/RDMA gates on two test hosts. The real-host orcd-mini stage remains NOTRUN. Insufficient sealing still fails closed at `phase=storage-fence`; a failed revoke is never a clean stop. See [K54 evidence and remaining gate](../status/2026-10/k54-member-down-unmount-20261030.md) |
 | Two nodes down at once | Stripes with fragments on both are unreadable; a metadata group with two of its three voters down has no quorum | `EIO` or timeouts for the affected files; `fsync`/`fdatasync` of a file with such a stripe return `EIO` and the client log names the stripe (`1 of 3 durable; need 2`) until a node returns; with two of nodes 1–4 down in one group, metadata operations on that group stop until a node returns |
 | Client process dies | Writes it had not yet published are lost (D28); its abandoned uploads are collected | `Abandoned uploads` counters in `status` |
 | A client dies with a file open for append (K129) | Its OPEN append rows stay until an operator fences its session; no session expires by itself in alpha | Another client's append to that file gets `EIO` after about 26 s and logs `append-foreign-open`; see the section above |
@@ -608,8 +626,8 @@ degraded state on the mount itself (only in `status` and the client log), no
 two-loss protection on any cluster size, and a stripe that `fsync` left on two
 fragments survives no further loss until it is rebuilt.
 Stop daemons only with `server.sh stop` (or `SIGTERM`) and check that it
-exits 0. The [release notes draft](../release-notes/alpha-1.0.md) lists
-every alpha limitation.
+exits 0. The release notes of [1.0](../release-notes/alpha-1.0.md),
+[1.0.1](../release-notes/alpha-1.0.1.md) and [1.0.2](../release-notes/alpha-1.0.2.md) list the known limitations.
 
 ## Qualification and history
 
