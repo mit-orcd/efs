@@ -8,10 +8,10 @@ otherwise.
 
 ## Upgrading from 1.0.2
 
-Your 1.0.2 stores are used as they are: the store formats, the messages between the programs and the protocol number (28)
-are those of 1.0.2 (`git diff v1.0.2-alpha fa53680e6c -- src/common src/server src/meta include/efs/protocol.h` is empty).
-A server of another build is still refused by the others, so all servers change together; there is no rolling upgrade.
-Change every mount with them: a 1.0.3 mount on 1.0.2 servers, or the reverse, has not been run.
+Servers and stored format are unchanged since 1.0.2 (no source difference); only the mount program differs
+(`git diff v1.0.2-alpha fa53680e6c -- src/server src/common src/meta include/efs/protocol.h` is empty).
+A server refuses a server of another build, so all servers change together; there is no rolling upgrade. A mount is checked
+by its protocol number (28 in both), so a 1.0.2 mount is not refused: change every mount too.
 
 1. Unmount every mount, on every client host: `./scripts/client.sh stop /mnt/efs`.
 2. Stop every server, on every server host: `./scripts/server.sh stop /data/efs`.
@@ -22,7 +22,6 @@ Change every mount with them: a 1.0.3 mount on 1.0.2 servers, or the reverse, ha
 
 - **Coming from 1.0.1:** follow the [1.0.2 steps](alpha-1.0.2.md#upgrading-from-101) with the 1.0.3 build, and read their
   warning first. There is no supported way back to 1.0.1.
-- **GAP: tested.** The upgrade from 1.0.2 on kept stores. The way back to 1.0.2: not run.
 
 ## Reading
 
@@ -67,6 +66,15 @@ stays: this release changes no server code and repairs none of those entries. On
 
 ## What was tested
 
-**GAP: the release run and the comparison with 1.0.2.**
+The release run (page `gate103-run-20261229.md`). **GAP: its commit, its results and the link to the page.**
+
+- `make test-all` on one host, and the RDMA lines.
+- Q3T and Q3R with the POSIX suites.
+- K109; k14 over TCP and RDMA; c5.
+- The read rows K473 and K485/K482.
+
+The comparison with 1.0.2. **GAP: its results.**
+
+Everything else is cited from 1.0.2, because no server, common, metadata or protocol code changed.
 
 - A `read()` held across another mount's recall of the file (K668): unit, no mounted form ([run page](../status/2026-12/k668-kept-view-20261229.md)).
