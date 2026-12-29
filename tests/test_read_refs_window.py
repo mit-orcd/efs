@@ -7,6 +7,10 @@ if os.environ.get('K668_DROP') == 'age':
     drop = ' &&\n           k->sent_ms && now - k->sent_ms < EFS_READ_KEPT_ATTR_MS'
     assert s.count(drop) == 1
     s = s.replace(drop, ' && now != 0')
+if os.environ.get('K668_DROP') == 'renew':  # a kept round that renews the view's time
+    kept_round = '            efs_client_read_right = 2;\n'
+    assert s.count(kept_round) == 1
+    s = s.replace(kept_round, kept_round + '            read_known_slot(ino)->sent_ms = efs_client_boot_ms();\n')
 a=s.index('static int read_round_check(');b=s.index('\n}',s.index('int efs_client_read_refs(',a))+2
 ll = (root/'src/client/efs_fuse/ll_run.c').read_text()
 ll = ll[ll.index('#define LL_DATA_DEADLINE_MS'):ll.index('\nvoid ll_write_run(')]

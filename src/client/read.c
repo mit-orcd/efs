@@ -2897,7 +2897,9 @@ static int read_view_paired(efs_ino_t ino, uint64_t off, size_t size, struct efs
             /* The read takes its size and epoch from the row; nothing else of it. */
             *row = (struct efs_inode){.ino = ino, .generation = k.generation, .content_epoch = k.epoch,
                                       .size = k.size, .revision = k.revision};
-            efs_client_read_right = 2; /* this round is answered from the kept view */
+            /* This round is answered from the kept view. It notes nothing: a view that renewed its own time would never be
+             * asked for again, and a wrong answer noted once (K664) would stay. */
+            efs_client_read_right = 2;
             if (efs_dcache_trace_on())
                 fprintf(stderr, "read kept ino=%llu off=%llu\n", (unsigned long long)ino, (unsigned long long)off);
             return 1;
