@@ -12,7 +12,15 @@ body() {
     cp $STORE/*.log $D/
     grep -E ' rc=|mounts left|^done|no source' $D/job.log
     grep -q '^done' $D/job.log && grep -q '^mounts left: 0' $D/job.log && ! grep -qE 'rc=[1-9]' $D/job.log \
-        && [ "$(grep -cE '^(files|clean|upgrade|two)-(tcp|rdma) rc=0' $D/job.log)" = 8 ]
+        && [ "$(grep -cE '^(files|clean|upgrade|two)-(tcp|rdma) rc=0' $D/job.log)" = 8 ] && return 0
+    # files.py ends "NOTRUN; directory: ..." when 1.0.1 packed after the digest: NOTRUN only if every failed case says so
+    local n red=0 nr=0
+    for n in $(sed -n 's/^\([a-z]*-[a-z]*\) rc=[1-9].*/\1/p' $D/job.log); do
+        if grep -q '^NOTRUN; directory' $D/$n.log; then nr=1; else red=1; fi
+    done
+    [ $nr = 1 ] && [ $red = 0 ] && grep -q '^done' $D/job.log && grep -q '^mounts left: 0' $D/job.log \
+        && { echo "1.0.1 packed after the digest: see the case logs" > $D/notrun.txt; return 3; }
+    return 1
 }
 case "${2:-}" in ""|--small) HOST_ARG=fstor007;; *) HOST_ARG=$2; set -- "$1" "${@:3}";; esac
 gate_main p8c "$HOST_ARG" cluster 60 "1.0.2 gate part 8c: K549 upgrade from 1.0.1" body "$@"
