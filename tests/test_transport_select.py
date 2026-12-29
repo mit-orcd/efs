@@ -11,6 +11,9 @@ Usage: make efsd efs-fuse && python3 tests/test_transport_select.py"""
 from pathlib import Path
 import os, shutil, signal, socket, subprocess, sys, tempfile, time
 from store_root import store_root
+if os.environ.get('EFS_TRANSPORT') == 'rdma':
+    print('test_transport_select: NOTRUN (rdma asked; it tests the transport selection itself)')
+    raise SystemExit(0)
 root = Path(__file__).resolve().parents[1]
 efsd, fuse = root / 'efsd', root / 'efs-fuse'
 for b in (efsd, fuse):

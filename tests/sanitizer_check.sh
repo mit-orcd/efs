@@ -157,6 +157,8 @@ find_res_interface|tests/test_find_res_interface
 # Task U1: the real PUT window (counts, bounded wait, many inodes, concurrent churn) through put_window.h.
 put_window_interface|tests/test_put_window_interface
 u1_owned_write|tests/test_u1_owned_write.py
+# K595: the send loop over real sockets.
+k595_send_poll|tests/test_k595_send_poll.py
 u1_refusal_error|tests/test_u1_refusal_error.py
 # Task V3: the real group view (publish, coherent reader race, predicates, wait bracket) through group_view.h.
 group_view_interface|tests/test_group_view
@@ -206,6 +208,9 @@ k171_progress|tests/test_k171_progress.py
 k263_read_pair|tests/test_read_refs_window.py
 # K264: concurrent lanes of the decoded cache, placement and body reuse.
 k264_rdcache|tests/test_rdcache_steal.py
+# K401: several threads noting reads on one open file's cursors.
+k401_prefetch|tests/test_k401_prefetch.py
+k401_stale_image|tests/test_k401_stale_image.py
 # K262: read() against write() spans of one mount.
 k262_rw_span|tests/test_k262_rw_span.py
 # K473: read() beside PUT windows that never stop opening.
@@ -224,6 +229,7 @@ k474_nomem_unit|tests/test_k474_nomem_unit.py
 k474_bound_unit|tests/test_k474_bound_unit.py
 k171_setattr_wait|tests/test_k171_setattr_wait.py
 k465_read_cap|tests/test_k465_read_cap.py
+readdir_large|tests/test_readdir_large.py
 k518_lock_window|tests/test_k518_lock_window.py
 k150_collector|tests/test_k150_collector.py
 open_lease|tests/test_open_lease.py
@@ -433,6 +439,8 @@ find_res_interface|tests/test_find_res_interface
 # Task U1: the real PUT window (counts, bounded wait, many inodes, concurrent churn) through put_window.h.
 put_window_interface|tests/test_put_window_interface
 u1_owned_write|tests/test_u1_owned_write.py
+# K595: the send loop over real sockets.
+k595_send_poll|tests/test_k595_send_poll.py
 # K170: the real bufpool and write admission under drain-scratch exhaustion (16 writers).
 k170_drain_scratch|tests/test_k170_drain_scratch.py
 k170_open_flush|tests/test_k170_open_flush.py
@@ -461,6 +469,7 @@ k474_nomem_unit|tests/test_k474_nomem_unit.py
 k474_bound_unit|tests/test_k474_bound_unit.py
 k171_setattr_wait|tests/test_k171_setattr_wait.py
 k465_read_cap|tests/test_k465_read_cap.py
+readdir_large|tests/test_readdir_large.py
 k518_lock_window|tests/test_k518_lock_window.py
 k150_collector|tests/test_k150_collector.py
 open_lease|tests/test_open_lease.py
@@ -589,6 +598,9 @@ waiter_cut_full_flush|tests/test_node_waiter_cut.py full_flush
 put_retry_two_full|tests/test_put_retry_budget.py two_full
 put_retry_two_full_held|tests/test_put_retry_budget.py two_full_held
 put_retry_one_down_one_full|tests/test_put_retry_budget.py one_down_one_full
+# K401: several threads noting reads on one open file's cursors.
+k401_prefetch|tests/test_k401_prefetch.py
+k401_stale_image|tests/test_k401_stale_image.py
 # K344: the store's proof and durability cases (threaded sync roots).
 store_durability|tests/test_store_durability
 LEOF

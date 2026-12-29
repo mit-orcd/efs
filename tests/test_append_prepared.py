@@ -24,7 +24,23 @@ static int allocation_after=-1;
 static void efs_buf_fault_alloc_after(int count){allocation_after=count;}
 static int refuse_allocation(void){if(allocation_after<0)return 0;if(!allocation_after)return 1;allocation_after--;return 0;}
 static void *test_calloc(size_t n,size_t size){return refuse_allocation()?NULL:calloc(n,size);}
-static void *test_body(uint32_t n){return refuse_allocation()?NULL:efs_buf_alloc(n);}
+#if __has_include(<valgrind/memcheck.h>)
+#include <valgrind/memcheck.h>
+#else
+#define VALGRIND_MAKE_MEM_UNDEFINED(p,n) ((void)0)
+#define VALGRIND_CHECK_MEM_IS_DEFINED(p,n) 0
+#endif
+static uint8_t *bodies[64];static unsigned nbodies;static uint64_t cleared;
+static void *test_body(uint32_t n){
+ if(refuse_allocation())return NULL;
+ uint8_t *b=efs_buf_alloc(n);if(b){memset(b,0xA5,n);(void)VALGRIND_MAKE_MEM_UNDEFINED(b,n);bodies[nbodies++%64]=b;}return b;
+}
+/* K603: from the moment the cache can see a body, all of it is the append's bytes or zero. */
+static uint64_t want_at;static size_t want_len;static const uint8_t *want_src;static unsigned checked_takes;
+static void *counted_memset(void *d,int v,size_t n){
+ for(unsigned i=0;i<64;i++)if(bodies[i]&&(uint8_t*)d>=bodies[i]&&(uint8_t*)d<bodies[i]+EFS_CHUNK_SIZE){cleared+=n;break;}
+ return memset(d,v,n);
+}
 static void *test_meta(size_t n){return refuse_allocation()?NULL:efs_buf_metadata_alloc(n);}
 #define calloc test_calloc
 #define efs_buf_alloc test_body
@@ -63,7 +79,17 @@ static uint64_t export_chunk_gen_of(efs_ino_t ino,uint32_t ci){(void)ino;(void)c
 """
 c += '\n'+fn(w,'efs_dcache_drop_if_clean')+'\n'+fn(w,'dcache_unpublished')+'\n'+fn(w,'dcache_image_current')+'\n'+fn(w,'efs_dcache_overlay')
 a=w.index('/* Append admission has no fallible');b=w.index('/* The host committed OUR object',a)
-c+='\n'+w[a:b]
+c+=r"""
+static int checked_take(struct dcache_ent *e,efs_ino_t ino,uint32_t ci,uint8_t *chunk,uint32_t cs){
+ if(want_src){
+  uint64_t base=(uint64_t)ci*cs;
+  for(uint32_t j=0;j<cs;j++)assert(chunk[j]==(base+j>=want_at&&base+j<want_at+want_len?want_src[base+j-want_at]:0));
+  checked_takes++;
+ }
+ return dcache_take(e,ino,ci,chunk,cs);
+}
+"""
+c+='\n#undef memset\n#define memset counted_memset\n#define dcache_take checked_take\n'+w[a:b]+'\n#undef memset\n#undef dcache_take\n'
 c += r'''
 #define efs_export_set_size_norollup efs_export_set_size
 void efs_client_mark_ino_dirty(efs_ino_t ino){assert(ino==1);}
@@ -181,6 +207,64 @@ static void stage_queues_in_order(void){
  assert(norder==2&&order[0]==2&&order[1]==3&&!pub_queue);
  efs_client_append_stage_free(p);
 }
+/* K603: one append at `at` of `len` bytes into stale pool bodies: every byte of every body it wrote is the
+ * append's own or zero. Returns the body bytes cleared. */
+static uint8_t big[1<<20];
+static void check_bodies(uint64_t at,size_t len,const uint8_t *src){
+ for(uint32_t ci=at/EFS_CHUNK_SIZE;ci<=(at+len-1)/EFS_CHUNK_SIZE;ci++){
+  struct dcache_ent *e=entry(ci);assert(e&&e->data&&!e->have_base);
+  assert(!VALGRIND_CHECK_MEM_IS_DEFINED(e->data,EFS_CHUNK_SIZE));
+  uint64_t base=(uint64_t)ci*EFS_CHUNK_SIZE;
+  static uint8_t seen[EFS_CHUNK_SIZE];memset(seen,'P',sizeof(seen));efs_dcache_overlay(1,ci,seen,sizeof(seen));
+  for(uint32_t j=0;j<EFS_CHUNK_SIZE;j++){
+   int mine=base+j>=at&&base+j<at+len;
+   assert(e->data[j]==(mine?src[base+j-at]:0));
+   assert(seen[j]==(mine?src[base+j-at]:'P'));
+  }
+ }
+}
+static uint64_t append_at(uint64_t at,size_t len,int failed_first){
+ struct efs_append_stage *p=NULL;
+ clean();owner_end=at;memset(bodies,0,sizeof(bodies));
+ if(failed_first){
+  assert(!efs_client_append_stage_alloc(1,len,&p));assert(!efs_client_append_stage_enter(p));
+  efs_client_append_stage_free(p);
+  for(uint32_t ci=0;ci<=(at+len-1)/EFS_CHUNK_SIZE;ci++){struct dcache_ent *e=entry(ci);assert(!e||!e->data);}
+ }
+ cleared=0;want_at=at;want_len=len;want_src=big;
+ assert(!efs_client_append_stage_alloc(1,len,&p));assert(!efs_client_append_stage_enter(p));
+ if(failed_first==2){efs_client_append_stage_leave(p);assert(!cleared);assert(!efs_client_append_stage_enter(p));}
+ efs_client_append_stage_commit(p,at,big);efs_client_append_stage_free(p);
+ uint64_t did=cleared;want_src=NULL;
+ check_bodies(at,len,big);
+ return did;
+}
+static void appends_clear_only_the_rest(void){
+ const uint64_t cs=EFS_CHUNK_SIZE;
+ for(size_t i=0;i<sizeof(big);i++)big[i]=(uint8_t)(i%251+1);
+ uint64_t start=append_at(0,4096,0),middle=append_at(100,4096,0),end=append_at(cs-4096,4096,0),
+  across=append_at(cs-4,4096,0),grown=append_at(5*cs+7,4096,0),again=append_at(100,4096,1),retried=append_at(cs-4,4096,2),
+  mib=append_at(0,sizeof(big),0),mib_off=append_at(100,sizeof(big),0);
+ /* The chunk has a body already (append_at left it): the staged one is not used. */
+ append_at(100,4096,0);
+ struct efs_append_stage *p=NULL;cleared=0;
+ assert(!efs_client_append_stage_alloc(1,8,&p));
+ struct unit_ino *u=p->unit;u->n=0;
+ static uint8_t before[EFS_CHUNK_SIZE];memcpy(before,entry(0)->data,cs);
+ assert(!efs_client_append_stage_enter(p));efs_client_append_stage_commit(p,4196,big);efs_client_append_stage_free(p);
+ uint64_t held=cleared;
+ /* The held body: the append's bytes and nothing else changed. */
+ assert(!memcmp(entry(0)->data+4196,big,8));
+ memcpy(before+4196,big,8);assert(!memcmp(entry(0)->data,before,cs));
+ printf("cleared per append: 4KiB start=%llu middle=%llu end=%llu across=%llu grown=%llu after-failed=%llu "
+  "held-body=%llu; 1MiB aligned=%llu unaligned=%llu\n",(unsigned long long)start,(unsigned long long)middle,
+  (unsigned long long)end,(unsigned long long)across,(unsigned long long)grown,(unsigned long long)again,
+  (unsigned long long)held,(unsigned long long)mib,(unsigned long long)mib_off);
+ fflush(stdout);
+ assert(start==cs-4096&&middle==cs-4096&&end==cs-4096&&across==2*cs-4096&&grown==cs-4096&&again==cs-4096);
+ assert(!held&&!mib&&mib_off==cs&&retried==2*cs-4096&&checked_takes>=9);
+ clean();
+}
 int main(void){
  pthread_mutex_init(&g_client.dirty_mu,NULL);
  pthread_mutex_init(&g_client.idx_mu,NULL);
@@ -201,6 +285,7 @@ int main(void){
  clean();fail_copy=2;
  assert(efs_fuse_write_buf_admitted_run_inner(NULL,&input,0,&fi)==4&&owner_end==104&&reflected==104);
  struct dcache_ent *e=entry(0);assert(e&&!e->have_base&&dcache_range_covered(e,100,4)&&!dcache_range_covered(e,0,100));
+ check_bodies(100,4,(const uint8_t*)data);
  assert(!memcmp(e->data+100,data,4));
  uint8_t decoded[128];memset(decoded,'P',sizeof(decoded));
  efs_dcache_overlay(1,0,decoded,sizeof(decoded));
@@ -243,6 +328,7 @@ int main(void){
  assert(!efs_client_append_stage_enter(p));
  efs_client_append_stage_free(p);clean();
  stage_queues_in_order();clean();
+ appends_clear_only_the_rest();
  /* K272: bytes a pwrite() added past the end are unknown to the member until a REPORT applies them, so no
   * reservation is sent before: it would be granted at the old end. Appends alone never ask for that. */
  efs_buf_fault_alloc_after(-1);assert(efs_fuse_write_admitted_run_inner(NULL,data,8,0,&fi)==8&&reflected==108);
@@ -325,9 +411,9 @@ with tempfile.TemporaryDirectory(prefix='efs-append-prepared-') as tmp:
         for label, old, new in (
             ('exclusive admission', 'pub_slots[i].acceptors && !pub_slots[i].exclusive', 'pub_slots[i].acceptors'),
             ('slot watch released', 'efs_watch_drop(&pub_held[slot]);', ';'),
-            ('unit freeze', 'if (u->append_prepared) {', 'if (0) {'),
-            ('sparse range ownership', 'struct dcache_init in = {0, 0, 0, off, n};', 'struct dcache_init in = {1, 0, 1, off, n};'),
-            ('authoritative EOF', 'p->ino, offset + p->size);', 'p->ino, cur.size);'),
+            ('unit freeze', 'if (unit && u->append_prepared) {', 'if (0) {'),
+            ('sparse range ownership', 'struct dcache_init in = {0, 0, 0, off, n, 0, &p->own[i]};', 'struct dcache_init in = {1, 0, 1, off, n, 0, &p->own[i]};'),
+            ('authoritative EOF', 'efs_export_set_size(&g_client.export, p->ino, offset + p->size);', 'efs_export_set_size(&g_client.export, p->ino, cur.size);'),
         ):
             assert c.count(old) == 1, (label, c.count(old))
             p.write_text(c.replace(old, new))

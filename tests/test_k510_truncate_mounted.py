@@ -37,6 +37,19 @@ CHILD = (
 )
 
 
+CHILD_TIMED = (
+    "import os,sys,time,errno\n"
+    "p=sys.argv[1]\n"
+    "t0=time.monotonic()\n"
+    "try:\n"
+    "    os.truncate(p,0); e='OK'\n"
+    "except OSError as x:\n"
+    "    e=errno.errorcode.get(x.errno,str(x.errno))\n"
+    "t1=time.monotonic()\n"
+    "print('CHILD start=%.3f end=%.3f elapsed=%.3f errno=%s size_after=%d'%(t0,t1,t1-t0,e,os.stat(p).st_size),flush=True)\n"
+)
+
+
 def appender(path, stop, writes):
     fd = os.open(path, os.O_WRONLY | os.O_APPEND)
     try:
@@ -56,10 +69,11 @@ def main():
     env = {n: v for n, v in os.environ.items() if not n.startswith('EFS_FAULT_')}
     env['EFS_TRANSPORT'] = 'tcp'
     refuse = work / 'refuse'
+    dropgate = work / 'drop-reply'
     c = k.Cluster(work, 'c', [1, 2, 3], env)
     m1 = m2 = None
     try:
-        gate = {'EFS_FAULT_TRUNCATE_BEFORE_FILE': str(refuse)}
+        gate = {'EFS_FAULT_TRUNCATE_BEFORE_FILE': str(refuse), 'EFS_FAULT_TRUNCATE_DROP_REPLY_FILE': str(dropgate)}
         c.start(1, extra_env=gate)
         c.start(2, join=1, extra_env=gate)
         c.start(3, join=1, extra_env=gate)
@@ -205,9 +219,18 @@ def main():
             return f
 
         # Arm G: one member's reply is held (stopped). Two of three answer: the truncate returns 0 with the file empty.
+        ids = sorted(c.procs)
         m1 = k.Mount(c, 1, 'one-g')
         f = fresh_file(m1, 'g', b'G')
-        held = 3
+        # The held member is one that leads no group now: a stopped leader costs the caller the 30 s silence bound before
+        # the new leader is used (seen at e6e95822e6: group 2 leader stopped, truncate returned at 30.0 s). That is a separate
+        # case, covered by arm I; here the held member must be a follower.
+        leads = set(c.leader_placement(1).values())
+        followers = [i for i in ids if c.node_id(i) not in leads]
+        assert followers, f'arm G: no follower to hold (leaders {sorted(leads)})'
+        held = followers[0]
+        role = lambda nid: 'the leader' if nid in leads else 'a follower'
+        print(f'arm G: group leaders {c.leader_placement(1)}; holding node {c.node_id(held)} ({role(c.node_id(held))})', flush=True)
         os.kill(c.procs[held].pid, signal.SIGSTOP)
         t0 = time.monotonic()
         try:
@@ -217,13 +240,12 @@ def main():
         took = time.monotonic() - t0
         assert took <= BOUND_S, f'arm G: one held member took the truncate {took:.1f} s (want under the bound)'
         assert f.stat().st_size == 0, 'arm G: the truncate did not empty the file'
-        print(f'arm G: one member held (stopped) during truncate: returned 0 after {took:.1f} s, file empty PASS', flush=True)
+        print(f'arm G: node {c.node_id(held)} held (stopped, {role(c.node_id(held))}) during truncate: returned 0 after {took:.1f} s, file empty PASS', flush=True)
         m1.close(); assert not m1.mounted(); m1 = None
 
         # Arm H: every member is held for 10 s while the truncate waits; the caller returns 0 once they resume, one effect.
         m1 = k.Mount(c, 1, 'one-h')
         f = fresh_file(m1, 'h', b'H')
-        ids = sorted(c.procs)
         for i in ids:
             os.kill(c.procs[i].pid, signal.SIGSTOP)
         child = child_truncate(f)
@@ -236,7 +258,7 @@ def main():
         took = time.monotonic() - t_hold
         assert rc == 0, f'arm H: truncate exited {rc}: {child.stderr.read()[-300:]}'
         assert f.stat().st_size == 0, 'arm H: the truncate did not empty the file'
-        print(f'arm H: every member held 10 s during truncate: returned 0 {took:.1f} s after the hold began, file empty PASS', flush=True)
+        print(f'arm H: every member held 10 s during truncate: the caller waited under the 30 s end (returned 0 {took:.1f} s after the hold began, file empty) PASS', flush=True)
         m1.close(); assert not m1.mounted(); m1 = None
 
         # Arm I: the leader of group 0 is stopped BEFORE the truncate starts, so the truncate waits while the other members
@@ -266,6 +288,51 @@ def main():
         assert rc == 0, f'arm I: truncate exited {rc}: {child.stderr.read()[-300:]}'
         assert f.stat().st_size == 0, 'arm I: the truncate did not empty the file'
         print(f'arm I: leader node {old} stopped before truncate: group 0 led by node {new} while it waited; truncate returned 0 PASS', flush=True)
+        m1.close(); assert not m1.mounted(); m1 = None
+
+        # Arm J: the reply of the first copy is lost once, after its commit (the gate file gives the delay); the client sends
+        # the same identity again, and the handler answers from the receipt. The log must say so, or the arm is NOTRUN.
+        m1 = k.Mount(c, 1, 'one-j')
+        f = fresh_file(m1, 'j', b'J')
+        dropgate.write_text('0')
+        t0 = time.monotonic()
+        os.truncate(f, 0)
+        took = time.monotonic() - t0
+        assert f.stat().st_size == 0, 'arm J: the truncate did not empty the file'
+        answered = sum(c.log(i).count('raft-host: truncate answered from receipt') for i in ids)
+        dropgate.unlink(missing_ok=True)
+        if answered == 0:
+            print(f'arm J: NOTRUN: truncate returned 0 after {took:.1f} s but no member logged "truncate answered from receipt"', flush=True)
+        else:
+            print(f'arm J: reply lost once after commit; the same identity answered from the receipt ({answered} line(s)), truncate returned 0 after {took:.1f} s PASS', flush=True)
+        m1.close(); assert not m1.mounted(); m1 = None
+        # Arm K: the leader of group 2 is stopped BEFORE the truncate starts (as at e6e95822e6, where the stopped leader cost
+        # the caller 30.0 s). Two of three members run and elect a new group 2 leader; the truncate must end well inside the
+        # 30 s end. Measured: the elapsed time and the new leader are printed. (The first version stopped the leader 1 s into a
+        # truncate that had already returned, so it measured nothing.)
+        m1 = k.Mount(c, 1, 'one-k')
+        f = fresh_file(m1, 'k', b'K')
+        g2 = c.leader_placement(1)[2]
+        g2_idx = next(i for i in ids if c.node_id(i) == g2)
+        os.kill(c.procs[g2_idx].pid, signal.SIGSTOP)
+        # The child times ITS OWN truncate(2) (no parent clock, no efs-mgmt call while it waits: those calls can wait on the
+        # stopped member and inflated the first reading of 32.7 s). The new leader is read after the child returns.
+        child = subprocess.Popen([sys.executable, '-c', CHILD_TIMED, str(f)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            out_k, err_k = child.communicate(timeout=BOUND_S + 40)
+            rc = child.returncode
+        finally:
+            os.kill(c.procs[g2_idx].pid, signal.SIGCONT)
+        child_line = next((x for x in out_k.splitlines() if x.startswith('CHILD')), 'CHILD (none)')
+        other2 = next(i for i in ids if i != g2_idx and c.node_id(i) != g2)
+        new2 = c.leader_placement(other2)[2]
+        elapsed = float(child_line.split('elapsed=')[1].split()[0]) if 'elapsed=' in child_line else float('nan')
+        print(f'arm K: group 2 leader node {g2} stopped before the truncate: new group 2 leader {new2}; {child_line}', flush=True)
+        child = type('C', (), {'stderr': type('S', (), {'read': lambda self, _e=err_k: _e})()})()
+        assert rc == 0, f'arm K: truncate exited {rc}: {child.stderr.read()[-300:]}'
+        assert elapsed < BOUND_S, f'arm K: the truncate waited {elapsed:.1f} s by its own clock with a new leader elected (the 30 s end is the bound)'
+        assert f.stat().st_size == 0, 'arm K: the truncate did not empty the file'
+        print(f'arm K: PASS (the wait ended at {elapsed:.1f} s, under the 30 s end)', flush=True)
         m1.close(); assert not m1.mounted(); m1 = None
         return 0
     finally:

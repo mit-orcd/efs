@@ -17,6 +17,8 @@ pass silently.
 """
 # Python tests the recipe does not run, each with its reason.
 NOT_WIRED = {
+    'tests/test_k629_mkfs_formed.py': 'K629 red unit: raft-mkfs is refused after 20 s for a cluster the automatic formation completed; red until fixed; by hand: python3 tests/test_k629_mkfs_formed.py',
+    'tests/test_k510_truncate_mounted.py': 'K510 mounted arms A to K, 4 to 5 minutes, does not fit test-slow: by hand: gate102 part 7',
     'tests/test_k484_mount_full.py': 'K484 mounted cell (three daemons behind a proxy each and a FUSE mount, Linux), not in make test because it needs a mount and takes six cases on one cluster: by hand, make -j4 all then EFS_STORE_ROOT=<run dir> TMPDIR=<run dir> python3 tests/test_k484_mount_full.py [discovery|declare|full|full-daemon|hold|hold-other|hold-recovers|mute|late]',
     'tests/test_k498_lost_member.py': 'K495 walk, by hand: green since K475 (status says DEGRADED for a listed down member); nothing asserts a way back to three copies',
     'tests/test_k386_multi8_bound.py': 'K386 red-before of alpha 1.1 (D159): multi8 with its 8 s bound (four writers, or `two`), RED under load; by hand, the gate keeps test_k122_same_chunk.py multi8 without a time bound',
@@ -45,6 +47,7 @@ NOT_WIRED = {
     'tests/test_k274_two_mounts.py': 'K274 mounted case by hand (make EFS_FAULTS=1 all tests/faults/efsd, FUSE; 1000 rounds): the test-long total is 1679 of 1750 s at 8 jobs on devel, 71 s of room (measured Dec 18 by test_make_test_recipe); test_k274_skip_flush_read.py holds the red-before in make test',
     'tests/test_k274_lazy_two_mounts.py': 'K274 mounted case by hand (make EFS_FAULTS=1 all tests/faults/efsd, FUSE; 200 rounds a case): the test-long total is 1679 of 1750 s at 8 jobs on devel, 71 s of room (measured Dec 18 by test_make_test_recipe); test_k274_lazy_load.py holds the red-before in make test',
     'tests/test_k274_lazy_load.py': 'K274: run by test_writer_fence_merge.py (make test), the test-long total is 1679 of 1750 s at 8 jobs on devel, 71 s of room (measured Dec 18 by test_make_test_recipe); also tsan, asan and leak',
+    'tests/test_k401_remote.py': 'K401 mounted case by hand (make all efs-mgmt tests/faults/efsd, FUSE, EFS_STORE_ROOT; holds the GET replies of mount A in tests/faults/efsd): the test-long total is 1679 of 1750 s at 8 jobs on devel, 71 s of room (measured Dec 18 by test_make_test_recipe)',
     'tests/test_k274_skip_flush_read.py': 'K274: run by test_writer_fence_merge.py (make test), the test-long total is 1679 of 1750 s at 8 jobs on devel, 71 s of room (measured Dec 18 by test_make_test_recipe); also tsan, asan and leak',
     'tests/test_k272_append_second_fd.py': 'K272 mounted case by hand or as candidate group K272: the test-long total is 1679 of 1750 s at 8 jobs on devel, 71 s of room (measured Dec 18 by test_make_test_recipe); test_append_prepared.py and test_append_stage_order.py hold the red-before in make test',
     'tests/test_k280_same_size_truncate.py': 'candidate live group K280 (gate pool full)',
@@ -142,6 +145,12 @@ assert cross_modes and not [m for m in cross_modes if (m in cross_wired) == (m i
 assert not set(cross_reasons) - set(cross_modes), 'NOT_WIRED_MODES names no mode: %s' % (set(cross_reasons) - set(cross_modes))
 assert not unrun, 'Python tests never run by `make test-all` and not listed with a reason (W139): %s' % unrun
 stale = sorted(s for s in NOT_WIRED if s in tokens or not (root / s).exists())
+# C units kept out of make test because they are red on purpose (tech lead, 1.0.2).
+RED_C = {
+    'tests/test_k547_grant.c': 'red until K547 larger part, 1.0.3: a session without an open can still write, chmod and setxattr',
+    'tests/test_k548_resync.c': 'red: shows that a resync import leaves a damaged store wrong; efsd --rebuild-kv avoids the import',
+}
+assert not [s for s in RED_C if not (root / s).exists() or s[:-2] in (root / 'Makefile').read_text()], 'RED_C entry wired or gone'
 assert not stale, 'NOT_WIRED entries that are wired or gone: %s' % stale
 
 # A shell line that reads $? after a $( ) of the same command gets that substitution's status, not the command's:

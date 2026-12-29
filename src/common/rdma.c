@@ -66,12 +66,10 @@ static inline void cpu_relax(void)
 #define EFS_RDMA_SEND_WAIT_US  (5 * 1000 * 1000) /* a stuck send = dead QP */
 #define EFS_RDMA_CREDIT_SPIN_US 200 /* reap a busy control slot before deferring */
 
-/* Recv SGEs are posted this far into each recv buffer so the fragment data
- * of a PUT_CHUNK (5-byte frame header + EFS_PUT_HEADER_LEN) lands exactly on
- * a 4096 boundary. The server's O_DIRECT fragment write can then go
- * DMA->disk with no bounce-buffer copy (that copy was ~11% of efsd CPU
- * under a 9-client write load). Only PUT data needs the alignment; other
- * payloads simply sit at an unaligned offset, which they never notice. */
+/* Recv SGEs are posted this far into each recv buffer. It does NOT align
+ * any payload: every frame starts with the 32-byte segment envelope, and each
+ * message is copied into its own assembly buffer, where rdma_message.c puts a
+ * PUT_CHUNK's data on 4096 for the O_DIRECT write. */
 #define EFS_RDMA_RECV_ALIGN \
     ((4096 - ((5 + EFS_PUT_HEADER_LEN) % 4096)) % 4096)
 #define EFS_RDMA_RECV_STRIDE   4096 /* extra slack per recv buffer */
@@ -184,25 +182,25 @@ static int g_dev_count;
 static pthread_mutex_t g_dev_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_live_conns;
 
-/* W39: zero-copy send regions. A client bufpool slab (32 MiB) is named
- * once; each HCA registers it on the first send out of it (ibv_reg_mr of
- * 32 MiB pins the pages, ~ms, once per slab per device). The table is
- * append-only: base/len are read without the lock, the per-device MR
- * pointer is published with a release store after registration. A send
- * whose payload is not in any region (TLS parity buffers, malloc'd
- * records) copies into the pool buffer as before. Direct fill is disabled
- * (efs_rdma_send_buf), so the table only records regions; the per-device
- * lookup was removed with it. */
+/* W39/K594: zero-copy send regions. A client bufpool slab (32 MiB) is named
+ * once; the first held send out of it on an HCA starts a thread that
+ * registers it and is itself copied (ibv_reg_mr pins the pages: 0.6 ms
+ * touched, 7 ms untouched on fcstor008; not in a write()). The table is
+ * append-only: base/len are read without the lock, the per-device MR pointer
+ * is published with a release store after registration. A payload outside
+ * every region, or a region the HCA refused, is copied into the slot. */
 #define ZC_MAX_REGIONS 128
 struct zc_region {
     uint8_t *base;
     size_t len;
     struct ibv_mr *mr[4]; /* indexed like g_devs */
-    int failed[4];        /* registration failed: copy path, logged once */
+    int started[4];       /* registration asked for once; if it failed, sends stay copied */
 };
 static struct zc_region g_zc[ZC_MAX_REGIONS];
 static int g_zc_n;
 static pthread_mutex_t g_zc_lock = PTHREAD_MUTEX_INITIALIZER;
+static int g_zc_off[4];     /* a QP destroy failed on the device: copy from then on */
+static int g_zc_refused[4]; /* a refused registration was logged for the device */
 
 int efs_rdma_zc_region_add(void *base, size_t len)
 {
@@ -217,10 +215,44 @@ int efs_rdma_zc_region_add(void *base, size_t len)
     r->base = base;
     r->len = len;
     memset(r->mr, 0, sizeof(r->mr));
-    memset(r->failed, 0, sizeof(r->failed));
+    memset(r->started, 0, sizeof(r->started));
     __atomic_store_n(&g_zc_n, g_zc_n + 1, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&g_zc_lock);
     return 0;
+}
+
+static void *zc_register(void *arg)
+{
+    struct zc_region *r = &g_zc[(uintptr_t)arg / 4];
+    struct efs_rdma_dev *dev = &g_devs[(uintptr_t)arg % 4];
+    struct ibv_mr *mr = ibv_reg_mr(dev->pd, r->base, r->len, 0);
+    if (mr)
+        __atomic_store_n(&r->mr[(uintptr_t)arg % 4], mr, __ATOMIC_RELEASE);
+    else if (!__atomic_exchange_n(&g_zc_refused[(uintptr_t)arg % 4], 1, __ATOMIC_ACQ_REL))
+        efs_telemetry_log(0, "efs: RDMA cannot register a %zu-byte send region on %s (%s); its sends are copied\n",
+                          r->len, dev->name, strerror(errno));
+    return NULL;
+}
+
+/* The device's MR over the region holding [p, p+len); NULL: copy (also while it is being registered). */
+static struct ibv_mr *zc_mr(const struct efs_rdma_dev *dev, const void *p, size_t len)
+{
+    int d = (int)(dev - g_devs), n = __atomic_load_n(&g_zc_n, __ATOMIC_ACQUIRE);
+    const uint8_t *a = p;
+    if (__atomic_load_n(&g_zc_off[d], __ATOMIC_ACQUIRE))
+        return NULL;
+    for (int i = 0; i < n; i++) {
+        struct zc_region *r = &g_zc[i];
+        if (a < r->base || len > r->len || (size_t)(a - r->base) > r->len - len)
+            continue;
+        struct ibv_mr *mr = __atomic_load_n(&r->mr[d], __ATOMIC_ACQUIRE);
+        pthread_t t;
+        if (!mr && !__atomic_exchange_n(&r->started[d], 1, __ATOMIC_ACQ_REL) &&
+            pthread_create(&t, NULL, zc_register, (void *)(uintptr_t)(i * 4 + d)) == 0)
+            pthread_detach(t);
+        return mr;
+    }
+    return NULL;
 }
 
 /* Conn registry: recv WR wr_id = (gen << 32) | (reg_idx << 8) | buf_idx, so
@@ -729,6 +761,7 @@ struct efs_rdma_conn {
                    * even though the QP itself never errors when idle */
     uint32_t max_inline; /* actual QP inline cap (may be < EFS_RDMA_INLINE_MAX) */
     int zc_ok;           /* QP accepts 2 SGEs: W39 zero-copy sends allowed */
+    uint64_t held_wr;    /* n_posted after the last held send: open until n_reaped reaches it */
 };
 
 /* Message counters have one writer, the checked-out owner; efs_rdma_totals
@@ -1277,6 +1310,18 @@ int efs_rdma_server_accept(struct efs_conn *c, const void *payload,
     *reply_len=EFS_RMSG_SETUP_BYTES; setup_publish(c,rc);return 0;
 }
 
+/* K594: a QP that was not destroyed may still read a held source, so no more
+ * held sends on its device. Bytes changed under an open one are refused by the
+ * member before it stores them (put_upload.c: the ticket checksum is computed
+ * before the send), so nothing wrong is stored. */
+static void qp_destroy(struct efs_rdma_conn *rc)
+{
+    int e = ibv_destroy_qp(rc->qp);
+    if (e && !__atomic_exchange_n(&g_zc_off[rc->dev - g_devs], 1, __ATOMIC_ACQ_REL))
+        efs_telemetry_log(0, "efs: RDMA queue pair destroy failed on %s (errno %d, %s); sends are copied from now on\n",
+                          rc->dev->name, e, strerror(e));
+}
+
 void efs_rdma_conn_destroy(struct efs_rdma_conn *rc)
 {
     if (!rc)
@@ -1288,7 +1333,7 @@ void efs_rdma_conn_destroy(struct efs_rdma_conn *rc)
      * generation makes already-queued completions from the dead QP
      * recognizable as stale (they outlive the QP in the shared CQ). */
     if (rc->qp)
-        ibv_destroy_qp(rc->qp);
+        qp_destroy(rc);
     if (rc->reg_idx >= 0) {
         pthread_mutex_lock(&g_reg_lock);
         if (g_conn_reg[rc->reg_idx] == rc) {
@@ -1548,21 +1593,27 @@ static void send_fail_dump(struct efs_rdma_conn *rc, uint8_t type,
     }
 }
 
+/* extra: a second scatter entry the card reads after the slot's bytes (a held send), or NULL. */
 static int post_send(struct efs_rdma_conn *rc, uint64_t wr_id,
-                     const void *buf, uint32_t len, int inline_ok)
+                     const void *buf, uint32_t len, int inline_ok,
+                     const struct ibv_sge *extra)
 {
     rdma_memcheck_send(buf, len);
-    struct ibv_sge sge = {
+    struct ibv_sge sge[2] = {{
         .addr = (uintptr_t)buf,
         .length = len,
         .lkey = rc->send_mrs[wr_id & 0xffu]->lkey,
-    };
+    }};
+    if (extra) {
+        sge[1] = *extra;
+        rdma_memcheck_send((const void *)(uintptr_t)extra->addr, extra->length);
+    }
     struct ibv_send_wr wr = {
         .wr_id = wr_id,
         .opcode = IBV_WR_SEND,
         .send_flags = IBV_SEND_SIGNALED,
-        .num_sge = 1,
-        .sg_list = &sge,
+        .num_sge = extra ? 2 : 1,
+        .sg_list = sge,
     };
     if (inline_ok)
         wr.send_flags |= IBV_SEND_INLINE;
@@ -1597,7 +1648,7 @@ static int send_credit(struct efs_rdma_conn *rc)
     if (send_buf_prepare(rc,idx)<0) return -1;
     struct efs_rmsg_header h={EFS_RMSG_CREDIT,0,rc->reposted_data,0,0,0};
     if (efs_rmsg_encode(rc->send_bufs[idx],&h) ||
-        post_send(rc,SEND_WRID_POOL|idx,rc->send_bufs[idx],EFS_RMSG_ENVELOPE,0)) return -1;
+        post_send(rc,SEND_WRID_POOL|idx,rc->send_bufs[idx],EFS_RMSG_ENVELOPE,0,NULL)) return -1;
     rc->send_busy[idx]=1;rc->send_posted_us[idx]=now_us();
     rc->advertised_data=rc->reposted_data;rc->ctrl_tx++;return 0;
 }
@@ -1610,6 +1661,18 @@ int efs_rdma_send_quiesce(struct efs_rdma_conn *rc)
         if (rc->n_reaped<rc->n_posted && message_pause(rc,end)<0) return -1;
     }
     return rc->broken ? -1 : 0;
+}
+/* A free pool slot and a data credit, waiting for both until `end`. -1: no progress, the send fails. */
+static int send_slot_wait(struct efs_rdma_conn *rc, int64_t end)
+{
+    for (;;) {
+        if (message_progress(rc,rc->nrecv)<0 || now_us()>=end) return -1;
+        int idx=send_buf_pick(rc);
+        if (idx==-1) return -1;
+        if (idx>=0 && rc->credits.sent-rc->credits.returned<rc->credits.capacity) return idx;
+        OWNER_ADD(rc->credit_stalls, 1);
+        if (message_pause(rc,end)<0) return -1;
+    }
 }
 /* Copy only the current segment into a registered pool slot. Source p1/p2
  * may be reused on return, even if the last SEND CQE has not arrived. */
@@ -1625,14 +1688,8 @@ int efs_rdma_send_frame(struct efs_rdma_conn *rc, uint8_t type,
     int64_t end=now_us()+(int64_t)ms*1000;
     uint64_t id=++rc->tx_id;
     for (uint32_t off=0;off<total;) {
-        int idx;
-        for (;;) {
-            if (message_progress(rc,rc->nrecv)<0 || now_us()>=end) goto fail;
-            idx=send_buf_pick(rc);if (idx==-1) goto fail;
-            if (idx>=0 && rc->credits.sent-rc->credits.returned<rc->credits.capacity) break;
-            OWNER_ADD(rc->credit_stalls, 1);
-            if (message_pause(rc,end)<0) goto fail;
-        }
+        int idx=send_slot_wait(rc,end);
+        if (idx<0) goto fail;
         uint32_t n=total-off;if (n>rc->max_frame-EFS_RMSG_ENVELOPE) n=rc->max_frame-EFS_RMSG_ENVELOPE;
         struct efs_rmsg_header h={EFS_RMSG_DATA,off+n==total?EFS_RMSG_FINAL:0,id,total,off,n};
         uint8_t *b=rc->send_bufs[idx];if (efs_rmsg_encode(b,&h)) goto fail;
@@ -1645,7 +1702,7 @@ int efs_rdma_send_frame(struct efs_rdma_conn *rc, uint8_t type,
             dst+=take;left-=take;pos=0;
         }
         if (left || efs_rmsg_credit_take(&rc->credits)!=1 ||
-            post_send(rc,SEND_WRID_POOL|idx,b,n+EFS_RMSG_ENVELOPE,n+EFS_RMSG_ENVELOPE<=rc->max_inline)) goto fail;
+            post_send(rc,SEND_WRID_POOL|idx,b,n+EFS_RMSG_ENVELOPE,n+EFS_RMSG_ENVELOPE<=rc->max_inline,NULL)) goto fail;
         rc->send_busy[idx]=1;rc->send_posted_us[idx]=now_us();
         OWNER_ADD(rc->data_frames, 1);OWNER_ADD(rc->data_bytes, n+EFS_RMSG_ENVELOPE);off+=n;
     }
@@ -1653,12 +1710,87 @@ int efs_rdma_send_frame(struct efs_rdma_conn *rc, uint8_t type,
 fail:
     rc->broken=1;send_fail_dump(rc,type,"segmented send failed");return EFS_ERR_NET;
 }
-/* Initially disable direct-fill/W39 sources: every segmented send is copied
- * so TLS/client-slab lifetimes cannot outlive the operation. */
+#if EFS_FAULTS
+/* For the mounted cell: held-path sends that left without a copy, and that were copied; printed at unmount. */
+static uint64_t g_fault_held, g_fault_copied;
+void efs_rdma_fault_sends(uint64_t *held, uint64_t *copied)
+{
+    *held = __atomic_load_n(&g_fault_held, __ATOMIC_RELAXED);
+    *copied = __atomic_load_n(&g_fault_copied, __ATOMIC_RELAXED);
+}
+#endif
+/* efs_rdma_send_frame without copying p2 where that is possible: one segment, past the inline limit, p2 in a
+ * registered region. The card then reads p2 until the send's completion, so the caller keeps p2 unchanged until a
+ * reply is taken from this connection (conn_rdma_frame waits for the completion) or the connection is destroyed. */
+int efs_rdma_send_held(struct efs_rdma_conn *rc, uint8_t type,
+                       const void *p1, uint32_t l1,const void *p2,uint32_t l2)
+{
+    uint64_t total=5ull+l1+l2,wire=EFS_RMSG_ENVELOPE+total;
+    struct ibv_mr *mr=NULL;
+    if (!rc->broken && rc->zc_ok && p2 && (p1 || !l1) && rc->tx_id!=UINT64_MAX && wire<=rc->max_frame &&
+        wire>rc->max_inline && total<=rc->messages.logical_cap)
+        mr=zc_mr(rc->dev,p2,l2);
+    if (!mr) {
+#if EFS_FAULTS
+        __atomic_add_fetch(&g_fault_copied, 1, __ATOMIC_RELAXED);
+#endif
+        return efs_rdma_send_frame(rc,type,p1,l1,p2,l2);
+    }
+    int ms=efs_net_remaining_ms(EFS_RDMA_SEND_WAIT_US/1000);
+    if (!ms) return EFS_ERR_NET; /* as send_frame: nothing posted, the QP stays healthy */
+    int idx=send_slot_wait(rc,now_us()+(int64_t)ms*1000);
+    if (idx<0) goto fail;
+    uint8_t *b=rc->send_bufs[idx];
+    struct efs_rmsg_header h={EFS_RMSG_DATA,EFS_RMSG_FINAL,++rc->tx_id,(uint32_t)total,0,(uint32_t)total};
+    if (efs_rmsg_encode(b,&h) || efs_wire_frame_header(type,l1+l2,b+EFS_RMSG_ENVELOPE)) goto fail;
+    if (l1) memcpy(b+EFS_RMSG_ENVELOPE+5,p1,l1);
+    struct ibv_sge src={.addr=(uintptr_t)p2,.length=l2,.lkey=mr->lkey};
+    if (efs_rmsg_credit_take(&rc->credits)!=1 ||
+        post_send(rc,SEND_WRID_POOL|idx,b,EFS_RMSG_ENVELOPE+5+l1,0,&src)) goto fail;
+    rc->held_wr=rc->n_posted;
+#if EFS_FAULTS
+    __atomic_add_fetch(&g_fault_held, 1, __ATOMIC_RELAXED);
+#endif
+    rc->send_busy[idx]=1;rc->send_posted_us[idx]=now_us();
+    OWNER_ADD(rc->data_frames, 1);OWNER_ADD(rc->data_bytes, wire);
+    rc->app_tx++;rc->logical_tx+=total;return EFS_OK;
+fail:
+    rc->broken=1;send_fail_dump(rc,type,"held send failed");return EFS_ERR_NET;
+}
+/* 1 while the card may still read the last held send's source: its completion is not reaped. */
+int efs_rdma_send_open(const struct efs_rdma_conn *rc) { return rc->held_wr>rc->n_reaped; }
+/* A one-segment message filled in place: the caller writes the payload into the returned slot and commits it. The
+ * slot is the connection's and is reused only after its completion, so no caller's buffer is involved. NULL: build
+ * the message elsewhere and send it (too large for one segment, or the connection is broken). */
 void *efs_rdma_send_buf(struct efs_rdma_conn *rc,uint32_t n)
-{ (void)rc;(void)n;return NULL; }
+{
+    if (rc->broken || rc->reserved>=0 || rc->tx_id==UINT64_MAX ||
+        n>rc->max_frame-EFS_RMSG_ENVELOPE-5 || n>rc->messages.logical_cap-5) return NULL;
+    int ms=efs_net_remaining_ms(EFS_RDMA_SEND_WAIT_US/1000);
+    if (!ms) return NULL;
+    int idx=send_slot_wait(rc,now_us()+(int64_t)ms*1000);
+    if (idx<0) { rc->broken=1;send_fail_dump(rc,0,"no send slot");return NULL; }
+    rc->send_busy[idx]=1;rc->send_posted_us[idx]=0; /* held, not posted: never overdue */
+    rc->reserved=idx;
+    return rc->send_bufs[idx]+EFS_RMSG_ENVELOPE+5;
+}
 int efs_rdma_send_commit(struct efs_rdma_conn *rc,void *buf,uint8_t type,uint32_t n)
-{ (void)buf;(void)type;(void)n;rc->broken=1;return EFS_ERR_NET; }
+{
+    int idx=rc->reserved;
+    if (idx<0) goto fail;
+    rc->reserved=-1;rc->send_busy[idx]=0;
+    uint8_t *b=rc->send_bufs[idx];uint32_t total=5+n,wire=EFS_RMSG_ENVELOPE+total;
+    struct efs_rmsg_header h={EFS_RMSG_DATA,EFS_RMSG_FINAL,++rc->tx_id,total,0,total};
+    if (rc->broken || buf!=b+EFS_RMSG_ENVELOPE+5 || wire>rc->max_frame ||
+        efs_wire_frame_header(type,n,b+EFS_RMSG_ENVELOPE) || efs_rmsg_encode(b,&h) ||
+        efs_rmsg_credit_take(&rc->credits)!=1 ||
+        post_send(rc,SEND_WRID_POOL|idx,b,wire,wire<=rc->max_inline,NULL)) goto fail;
+    rc->send_busy[idx]=1;rc->send_posted_us[idx]=now_us();
+    OWNER_ADD(rc->data_frames, 1);OWNER_ADD(rc->data_bytes, wire);
+    rc->app_tx++;rc->logical_tx+=total;return EFS_OK;
+fail:
+    rc->broken=1;send_fail_dump(rc,type,"reply commit failed");return EFS_ERR_NET;
+}
 
 /* ---------------- recv path ---------------- */
 
@@ -1786,12 +1918,7 @@ const void *efs_rdma_message_placed(struct efs_rdma_conn *rc,uint32_t *body_len)
 void *efs_rdma_message_take(struct efs_rdma_conn *rc)
 {
     struct efs_rmsg_rx *r=&rc->messages;
-    if (!r->count || r->queue[r->head].body) return NULL; /* direct view: no buffer to hand over */
-    struct efs_rmsg_view *v=&r->queue[r->head];uint8_t *p=v->frame;
-    memmove(p,p+5,v->len-5);
-    r->used-=v->len;__atomic_fetch_sub(&r->global->used,v->len,__ATOMIC_RELAXED);
-    memset(v,0,sizeof(*v));r->head=(r->head+1)%r->capacity;r->count--;
-    return p; /* normal free() ownership; no second full allocation */
+    return efs_rmsg_rx_take(r);
 }
 uint64_t efs_rdma_assembly_bytes(void)
 { return __atomic_load_n(&g_assembly_budget.used,__ATOMIC_RELAXED); }
