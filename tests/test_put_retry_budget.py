@@ -93,7 +93,7 @@ static int put_full_slots_final(const efs_node_id_t *n,uint32_t mask){(void)n;as
 static unsigned backs;static void node_note_back(efs_node_id_t n){(void)n;backs++;}
 /* B5: a full member's slot moves to the spare (node 4) while one is left. */
 static unsigned aways,stripes,drops;static int stripe_rc=EFS_OK,degrade_hard;
-static void node_note_away(efs_node_id_t n){assert(n==3);aways++;}
+static void node_note_away(efs_node_id_t n){assert(n>=1&&n<=3);aways++;} /* K585: also the failed ones of a PUT under two acks */
 static void reroute_untried_fragments(efs_ino_t i,uint32_t c,efs_node_id_t *n){(void)i;(void)c;if((fulls||aways)&&spare_left&&n[2]==3){n[2]=4;spare_left--;}}
 /* K35: every acknowledged object is recorded with its acknowledgements. */
 static unsigned held; /* fragments the last recorded stripe has an acknowledgement for */
@@ -257,7 +257,7 @@ int main(int argc,char **argv){
  /* B5: one full member is never a degraded acknowledgement. With a spare
   * the object is placed again (new ticket, the refused one released) and
   * stored on three members; without one the write is QUOTA (ENOSPC). */
- g_client.node_count=4;calls=0;terminal=EFS_OK;full_slot=2;spare_left=1;fulls=0;before=admits;unsigned rel=releases,nb=notes;
+ g_client.node_count=4;calls=0;terminal=EFS_OK;full_slot=2;spare_left=1;fulls=0;aways=0;before=admits;unsigned rel=releases,nb=notes;
  deadline=report_clock_ms()+500;
  assert(PUT(&t)==EFS_OK);
  assert(admits==before+2&&admitted_on[before%8]==3&&admitted_on[(before+1)%8]==4);

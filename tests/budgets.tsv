@@ -714,6 +714,7 @@ python3 tests/test_get_pair_budget.py	30	1	fast suite, 30 s ceiling	test	client/
 python3 tests/test_get_pair_readiness.py	30	1	fast suite, 30 s ceiling	test	client/read	A control-only wake must not block a healthy parallel fragment reply
 python3 tests/test_put_reply_deadline.py	30	1	fast suite, 30 s ceiling	test	client/write	Actual parallel PUT reply/drain path with stalled descriptors and caller budget; two refusals and a silent third member end the attempt at once (K106)
 python3 tests/test_k35_placement.py	30	1	fast suite, 30 s ceiling	test	client/write,common/placement	K35 (D42): on four or more members, writes place all three fragments on available members, so a member that
+python3 tests/test_k585_replace_below_quorum.py	30	1	fast suite, 30 s ceiling	test	client/write,common/placement	K585: a PUT under two acknowledgements is placed again while members are left
 python3 tests/test_put_tcp_frame.py	30	1	fast suite, 30 s ceiling	test	common/protocol	Production TCP PUT frame watcher with real fragmented socket delivery
 python3 tests/test_put_window_deadline.py	30	1	fast suite, 30 s ceiling	test	client/put_window,client/write,client/progress	PUT window wait: own bound and caller deadline without a scope; in one (K171) it ends B after the progress of the windows open at entry; reader scope
 python3 tests/test_put_window_callers.py ok	5	1	5 s per scenario (Task V1)	test	client/put_window,client/write,client/progress	Task V1: a PUT that succeeds (pipeline and direct) closes its window

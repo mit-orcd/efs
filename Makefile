@@ -446,6 +446,7 @@ test-report-pressure:
 	python3 tests/test_get_pair_readiness.py
 	python3 tests/test_put_reply_deadline.py
 	python3 tests/test_k35_placement.py
+	python3 tests/test_k585_replace_below_quorum.py
 	python3 tests/test_put_tcp_frame.py
 	python3 tests/test_put_window_deadline.py
 	python3 tests/test_harness_build.py
