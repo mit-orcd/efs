@@ -503,6 +503,7 @@ test-fold-observation:
 	python3 tests/test_writer_admission_rpc.py
 	python3 tests/test_writer_deadline.py
 	python3 tests/test_truncate_admission.py
+	python3 tests/test_k526_size.py
 	python3 tests/test_truncate_read_reuse.py
 	python3 tests/test_truncate_prefix.py
 	python3 tests/test_truncate_capture.py
