@@ -96,6 +96,10 @@ static void test_policy(void)
     CHECK(efs_client_hello_check(&h, sizeof(h)) == EFS_ERR_PROTO, "newer version refused");
     h.version = EFS_PROTOCOL_VERSION - 1;
     CHECK(efs_client_hello_check(&h, sizeof(h)) == EFS_ERR_PROTO, "older version refused");
+    h.version = 27; /* D173: HELLO, LIST_NODES and message 251 changed; 27 and 31 must not meet */
+    CHECK(efs_client_hello_check(&h, sizeof(h)) == EFS_ERR_PROTO, "protocol 27 refused");
+    h.version = 31;
+    CHECK(efs_client_hello_check(&h, sizeof(h)) == EFS_OK, "protocol 31 served");
     h.version = 0;
     CHECK(efs_client_hello_check(&h, sizeof(h)) == EFS_ERR_PROTO, "version 0 refused");
     h.version = EFS_PROTOCOL_VERSION;

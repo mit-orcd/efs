@@ -33,12 +33,40 @@ static int parse_host_port(const char *str, char *host, size_t host_len, uint16_
     return efs_parse_host_port(str, host, host_len, port);
 }
 
+static const char *storage_request_name(uint8_t type)
+{
+    switch (type) {
+    case EFS_MSG_SYNC_STATS: return "SYNC_STATS";
+    case EFS_MSG_SHRINK_QUOTA: return "SHRINK_QUOTA";
+    case EFS_MSG_GC_STATUS: return "GC_STATUS";
+    case EFS_MSG_PACK_COMPACT: return "PACK_COMPACT";
+    case EFS_MSG_INODE_APPEND: return "INODE_APPEND";
+    case EFS_MSG_REPORT_CHUNKS: return "REPORT_CHUNKS";
+    case EFS_MSG_DATA_COMMIT: return "DATA_COMMIT";
+    case EFS_MSG_INODE_GETCHUNKS: return "INODE_GETCHUNKS";
+    default: return "request";
+    }
+}
+
 static int send_recv(int fd, uint8_t type, const void *send_payload, uint32_t send_len,
                      uint8_t *reply_type, void **reply_payload, uint32_t *reply_len)
 {
     if (efs_send_msg(fd, type, send_payload, send_len) != 0)
         return -1;
-    return efs_recv_msg(fd, reply_type, reply_payload, reply_len);
+    int rc = efs_recv_msg(fd, reply_type, reply_payload, reply_len);
+    if (rc != EFS_OK)
+        return rc;
+    rc = efs_mode_refusal_decode(*reply_type, *reply_payload, *reply_len, type);
+    if (rc != EFS_OK) {
+        free(*reply_payload);
+        *reply_payload = NULL;
+        *reply_len = 0;
+    }
+    if (rc == EFS_ERR_METADATA_ONLY) {
+        fprintf(stderr, "metadata-only cluster: %s is not available\n", storage_request_name(type));
+        exit(EXIT_FAILURE);
+    }
+    return rc;
 }
 
 static void format_bytes(uint64_t bytes, char *buf, size_t len)
@@ -429,6 +457,7 @@ static int cmd_status(int argc, char **argv)
         }
     }
 
+    int metadata_only = efs_list_nodes_mode_check(list) == EFS_ERR_METADATA_ONLY;
     int full_nodes = 0;
     int up_nodes = 0;
     int down_nodes = 0;
@@ -496,6 +525,12 @@ static int cmd_status(int argc, char **argv)
             down_nodes++;
         if (i < EFS_MAX_NODES)
             node_up[i] = (uint8_t)up;
+
+        if (metadata_only) { /* no drives: nothing to size or recover */
+            printf("  node %u: %s:%u  %s  metadata only\n", list->nodes[i].id,
+                   list->nodes[i].addr, list->nodes[i].port, up ? "up" : "DOWN");
+            continue;
+        }
 
         char used_str[32], quota_str[32];
         format_bytes(list->nodes[i].used, used_str, sizeof(used_str));
@@ -580,7 +615,9 @@ static int cmd_status(int argc, char **argv)
      * equal ones) — the same model FUSE df uses, over the nodes that are
      * up. Fewer than three up: nothing can be written; the state line
      * says why. */
-    if (all_have_capacity && ncap >= EFS_NUM_FRAGMENTS) {
+    if (metadata_only) {
+        puts("Usable (2+1 logical): metadata only");
+    } else if (all_have_capacity && ncap >= EFS_NUM_FRAGMENTS) {
         uint64_t usable_cap = efs_capacity_logical(cap_quota, ncap);
         uint64_t usable_free = efs_capacity_logical(cap_room, ncap);
         if (usable_free > usable_cap)
@@ -636,6 +673,10 @@ static int cmd_status(int argc, char **argv)
         if (!health.judged[g])
             printf("Group %u: its voters cannot be judged, no single member leads its highest term\n",
                    health.group[g]);
+    }
+    if (metadata_only) {
+        puts("Fragments: metadata only");
+        goto build_identity;
     }
     /* Stripes acknowledged with two of three fragments, awaiting rebuild
      * when the missing node is reachable (W154). Unknown until both
@@ -701,6 +742,7 @@ static int cmd_status(int argc, char **argv)
                (unsigned long long)orphan_collected, (unsigned long long)orphan_deleted,
                (unsigned long long)orphan_failed);
 
+build_identity:;
     uint32_t ncopy = list->node_count;
     if (ncopy > EFS_MAX_NODES)
         ncopy = EFS_MAX_NODES;
@@ -1334,6 +1376,9 @@ static int cmd_raft_status(int argc, char **argv)
                (unsigned long long)g->capacity_stepdowns,
                g->resync_pending ? " resync=1" : "", g->young ? " young=1" : "",
                (unsigned long long)g->log_floor);
+        if (g->refused_tag || g->refused_kind)
+            printf("    REFUSED tag=%u sub=%u kind=%u: replica halted, group not served\n", g->refused_tag,
+                   g->refused_sub, g->refused_kind);
         /* W145: replication progress per peer, as this node sees it. */
         for (uint32_t p = 0; g->hosted && g->role == EFS_RAFT_LEADER &&
                              p < g->npeers && p < EFS_RAFT_STATUS_PEERS; p++) {

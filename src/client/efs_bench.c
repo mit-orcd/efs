@@ -99,6 +99,25 @@ static int bench_node_index(efs_node_id_t nid)
     return -1;
 }
 
+static int bench_put_refused;
+
+static int bench_receive_put(struct efs_conn *conn, uint8_t *kind, uint8_t *status)
+{
+    void *payload = NULL;
+    uint32_t len = 0;
+    int rc = efs_conn_recv_msg(conn, kind, &payload, &len);
+    if (rc == EFS_OK)
+        rc = efs_mode_refusal_decode(*kind, payload, len, EFS_MSG_BENCH_PUT);
+    if (rc == EFS_OK) {
+        if (len != 1 || !payload)
+            rc = EFS_ERR_PROTO;
+        else
+            *status = *(const uint8_t *)payload;
+    }
+    free(payload);
+    return rc;
+}
+
 /* sticky_conns[membership_index] holds a checked-out pool conn for the
  * worker lifetime. Pass NULL to use short-lived borrows.
  * Success = ≥2 acks (same 2+1 quorum as the FUSE client PUT path). */
@@ -220,7 +239,8 @@ static int put_chunk_fanout(efs_ino_t ino, uint32_t chunk_index,
     int64_t deadline_ms = (int64_t)ts0.tv_sec * 1000 +
                           (int64_t)ts0.tv_nsec / 1000000 + EFS_IO_TIMEOUT_MS;
 
-    while (acks < 2) {
+    int refused = 0;
+    while (acks < 2 && !refused) {
         struct pollfd pfds[EFS_NUM_FRAGMENTS];
         int map[EFS_NUM_FRAGMENTS];
         int npoll = 0;
@@ -245,8 +265,12 @@ static int put_chunk_fanout(efs_ino_t ino, uint32_t chunk_index,
             efs_node_id_t nid = nodes[i];
             int idx = idxs[i];
             uint8_t reply_type = 0, status = 0;
-            if (efs_conn_recv_u8_reply(conns[i], &reply_type, &status) != 0 ||
-                reply_type != reply_type_want || status != ok_status) {
+            int rc = bench_receive_put(conns[i], &reply_type, &status);
+            if (rc == EFS_ERR_METADATA_ONLY) {
+                refused = 1;
+                break;
+            }
+            if (rc != EFS_OK || reply_type != reply_type_want || status != ok_status) {
                 efs_client_conn_drop(nid, conns[i]);
                 efs_client_node_note_fail(nid);
                 if (sticky_conns && idx >= 0)
@@ -265,7 +289,7 @@ static int put_chunk_fanout(efs_ino_t ino, uint32_t chunk_index,
             conns[i] = NULL;
             pending[i] = 0;
         }
-        if (acks >= 2)
+        if (acks >= 2 || refused)
             break;
         if (npoll == 0)
             break;
@@ -290,8 +314,12 @@ static int put_chunk_fanout(efs_ino_t ino, uint32_t chunk_index,
             efs_node_id_t nid = nodes[i];
             int idx = idxs[i];
             uint8_t reply_type = 0, status = 0;
-            if (efs_conn_recv_u8_reply(conns[i], &reply_type, &status) != 0 ||
-                reply_type != reply_type_want || status != ok_status) {
+            int rc = bench_receive_put(conns[i], &reply_type, &status);
+            if (rc == EFS_ERR_METADATA_ONLY) {
+                refused = 1;
+                break;
+            }
+            if (rc != EFS_OK || reply_type != reply_type_want || status != ok_status) {
                 efs_client_conn_drop(nid, conns[i]);
                 efs_client_node_note_fail(nid);
                 if (sticky_conns && idx >= 0)
@@ -319,11 +347,13 @@ static int put_chunk_fanout(efs_ino_t ino, uint32_t chunk_index,
             continue;
         efs_node_id_t nid = nodes[i];
         int idx = idxs[i];
-        if (acks >= 2) {
+        if (!refused && acks >= 2) {
             if (efs_conn_reply_watch(conns[i]) == EFS_CONN_REPLY_READY) {
                 uint8_t reply_type = 0, status = 0;
-                if (efs_conn_recv_u8_reply(conns[i], &reply_type, &status) == 0 &&
-                    reply_type == reply_type_want) {
+                int rc = bench_receive_put(conns[i], &reply_type, &status);
+                if (rc == EFS_ERR_METADATA_ONLY)
+                    refused = 1;
+                if (rc == EFS_OK && reply_type == reply_type_want) {
                     if (status == ok_status && idx >= 0 &&
                         (uint32_t)idx < EFS_MAX_NODES)
                         per_node_bytes[idx] += bench_frag_len;
@@ -339,7 +369,8 @@ static int put_chunk_fanout(efs_ino_t ino, uint32_t chunk_index,
                 sticky_conns[idx] = NULL;
         } else {
             efs_client_conn_drop(nid, conns[i]);
-            efs_client_node_note_fail(nid);
+            if (!refused)
+                efs_client_node_note_fail(nid);
             if (sticky_conns && idx >= 0)
                 sticky_conns[idx] = NULL;
         }
@@ -347,6 +378,11 @@ static int put_chunk_fanout(efs_ino_t ino, uint32_t chunk_index,
         pending[i] = 0;
     }
 
+    if (refused) {
+        if (!__atomic_exchange_n(&bench_put_refused, 1, __ATOMIC_RELAXED))
+            fprintf(stderr, "metadata-only cluster: BENCH_PUT is not available\n");
+        return EFS_ERR_METADATA_ONLY;
+    }
     return (acks >= 2) ? EFS_OK : EFS_ERR_NO_QUORUM;
 }
 
@@ -379,7 +415,7 @@ static void *worker_main(void *arg)
     for (int i = 0; i < EFS_MAX_NODES; i++)
         sticky[i] = NULL;
 
-    while (now_sec() < a->deadline) {
+    while (!__atomic_load_n(&bench_put_refused, __ATOMIC_RELAXED) && now_sec() < a->deadline) {
         uint64_t seq = next_chunk();
         uint32_t chunk_index = (uint32_t)(seq & 0xffffffffu);
         efs_ino_t net_ino = ino + (seq >> 20);
@@ -407,7 +443,7 @@ static void *worker_main(void *arg)
 
 /* Normal client lifecycle: committed membership, a session for identified
  * mutations/tickets, and the same dcache/REPORT batch machinery as FUSE. */
-static int published_client_start(const char *seed, const char *export_name)
+static int published_client_start(const char *seed, const char *export_name, int data)
 {
     char host[64]; uint16_t port;
     if (parse_host_port(seed, host, sizeof(host), &port)) return EFS_ERR_INVAL;
@@ -422,7 +458,13 @@ static int published_client_start(const char *seed, const char *export_name)
     g_client.export.root.shard_count = 1u << EFS_KV_SHARD_BITS;
     g_client.export.chunk_size = EFS_DEFAULT_CHUNK_SIZE;
     efs_client_setup_mount_token();
-    int rc = efs_client_discover_nodes(&g_client, host, port);
+    /* only a run that moves file bytes needs members with fragment storage (D173) */
+    int rc = data ? efs_client_discover_mount_nodes(&g_client, host, port)
+                  : efs_client_discover_nodes(&g_client, host, port);
+    if (rc == EFS_ERR_METADATA_ONLY) {
+        fprintf(stderr, "metadata-only cluster: efs-bench needs fragment storage\n");
+        return rc;
+    }
     if (rc == EFS_OK) rc = efs_client_view_mount();
     if (rc == EFS_OK) rc = efs_client_session_start();
     if (rc != EFS_OK) {
@@ -589,7 +631,7 @@ static int run_data_bench(const char *seed, const char *export_name, int reading
                           uint64_t id, double seconds, int want_perf)
 {
     double started = now_sec();
-    int rc = published_client_start(seed, export_name);
+    int rc = published_client_start(seed, export_name, 1);
     if (rc != EFS_OK) return 1;
     char name[80];
     snprintf(name, sizeof(name), "bench-data-%llu-w*/payload", (unsigned long long)id);
@@ -1005,7 +1047,7 @@ static int run_meta_bench(const char *seed, const char *export_name,
         return 1;
     }
 
-    if (published_client_start(seed, export_name) != EFS_OK) return 1;
+    if (published_client_start(seed, export_name, write_size != 0) != EFS_OK) return 1;
 
     if (nworkers < 1)
         nworkers = g_client.conn_pool_size;
@@ -1368,7 +1410,12 @@ int main(int argc, char **argv)
     memset(&g_client, 0, sizeof(g_client));
     pthread_mutex_init(&g_client.lock, NULL);
 
-    if (efs_client_discover_nodes(&g_client, host, port) != 0) {
+    int found = efs_client_discover_mount_nodes(&g_client, host, port);
+    if (found == EFS_ERR_METADATA_ONLY) {
+        fprintf(stderr, "metadata-only cluster: efs-bench needs fragment storage\n");
+        return 1;
+    }
+    if (found != 0) {
         fprintf(stderr, "Failed to discover cluster from %s:%u\n", host, port);
         return 1;
     }
@@ -1437,6 +1484,14 @@ int main(int argc, char **argv)
     for (int i = 0; i < nworkers; i++) {
         if (tids[i])
             pthread_join(tids[i], NULL);
+    }
+    if (__atomic_load_n(&bench_put_refused, __ATOMIC_RELAXED)) {
+        stop_perf_recorder();
+        free(zero_frag);
+        free(args);
+        free(tids);
+        efs_client_shutdown();
+        return 1;
     }
     double wall = now_sec() - t0;
     if (wall < 1e-6)

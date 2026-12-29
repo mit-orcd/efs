@@ -10,6 +10,12 @@ int main(void)
         fprintf(stderr, "D173: release declaration 27 returned %d, expected EFS_ERR_PROTO\n", rc);
         return 1;
     }
+    for (hello.version = 28; hello.version < 31; ++hello.version) {
+        if (efs_client_hello_check(&hello, sizeof(hello)) != EFS_ERR_PROTO) {
+            fprintf(stderr, "D173: unexpected acceptance of protocol %u\n", hello.version);
+            return 1;
+        }
+    }
     hello.version = 31;
     if (efs_client_hello_check(&hello, sizeof(hello)) != EFS_OK) {
         fputs("D173: standalone declaration 31 refused\n", stderr);
