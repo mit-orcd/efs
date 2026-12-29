@@ -5,6 +5,19 @@ import os, subprocess, tempfile
 import csrc
 root = Path(__file__).resolve().parents[1]
 s = csrc.module('raft_host','EFS_TRUNCATE_HOST_SOURCE')
+# K628/K121 premise: a lane's epoch rises only after the inode entry committed (the shrink's RESOLVE, the sweep of a
+# committed entry, a publication at the row's epoch). stat() and the REPORT pack trust it. These fences raise a lane by
+# another route and have no caller in the server; a new one must first answer for that premise.
+import re
+FENCES = re.compile(r'\b(?:efs_meta_apply_content_fence|efs_meta_prepare_content_fence|efs_meta_encode_fence_prepare|'
+                    r'efs_meta_apply_fence_prepare|EFS_TXN_CONTENT_FENCE|efs_meta_apply_epoch_fence)\s*(?:\(|:|\))')
+found = sorted(f'{p.relative_to(root)}' for p in (root / 'src').rglob('*.c')
+               if 'meta_apply/lanes.c' not in str(p) for _ in FENCES.finditer(p.read_text()))
+known = ['src/meta/meta_apply/attr.c',   # the definition of epoch_fence
+         'src/meta/txn.c', 'src/meta/txn.c',  # the PREPARE kind that applies a fence: no host code builds one
+         'src/sim/sim_raft.c']
+assert found == known, (f'a lane fence has a new caller: a lane\'s epoch rises only after the inode entry committed '
+                        f'(K628, K121). found {found}')
 a = s.index('static void host_truncate_lazy(')
 b = s.index('\nvoid server_raft_host_setattr(', a)
 # K628: the callback the library calls when a lane is above the inode row
