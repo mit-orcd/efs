@@ -200,6 +200,25 @@ def group_of(part):
     m = re.match(r'^(p6|p7|p10)[a-e]$', part)
     return m[1] if m else part
 
+# 1.0.2: a cell dropped because part 1 runs the same command (tech lead, Dec 28). It comes back, as a part without a
+# result, unless part 1 passed and the run directory's own files show that very command ran with rc 0 and no NOTRUN.
+DROPPED = {'p6a': 'python3 tests/test_k22_leader_admission.py',
+           'p6d': 'python3 tests/test_k109_stalled_member_unmount.py'}
+
+def dropped(rows):
+    """Adds a passed row for a dropped cell that was not run and that part 1's run covers."""
+    p1 = [r for r in rows if r['part'] == 'p1' and r['status'] == 'passed']
+    for part, cmd in DROPPED.items():
+        if not p1 or any(r['part'] == part for r in rows):   # a cell that ran is judged by its own result
+            continue
+        read = lambda f: (_read(os.path.join(p1[0]['dir'], 'src', f)) or '').splitlines()
+        ran = [f for f in (l.split('\t') for l in read('timings.tsv')) if len(f) > 3 and f[3] == cmd]
+        if ran and all(f[2] == '0' for f in ran) and not any(l.startswith('NOTRUN') and cmd in l
+                                                            for l in read('summary.txt')):
+            rows.append(dict(p1[0], part=part, rc=None, minutes=None, counts=[], ignored=[], notrun=[],
+                             why=f'dropped: part 1 passed {cmd}'))
+    return rows
+
 def with_missing(rows, expected):
     """A part with no result counts as failed: its row says so."""
     seen = {r['part'] for r in rows if r['part'] != '?'}
@@ -250,7 +269,7 @@ def main(argv):
     carried = {part: tuple(v.split(',')) for part, v in (x.split('=', 1) for x in a.carried)}
     rows = [collect_one(d) for d in a.dirs]
     notes = gate_rules(rows, a.trial, carried)   # before cover(): it asks for p1b and p1c at part 1's commit
-    rows = with_missing(cover(rows, notes=notes), PARTS)
+    rows = with_missing(dropped(cover(rows, notes=notes)), PARTS)
     if a.trial:
         print('TRIAL collection, not the gate')
     print('\n'.join(notes + [table(rows)]))
