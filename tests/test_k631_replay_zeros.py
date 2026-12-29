@@ -62,7 +62,8 @@ sub('static int dcache_trace_on(void){return 0;}',
 
 code += hint + '\n' + fn('dcache_fetch_merge_base') + r'''
 void k_truncate(int seen);
-#define own_run_of(o,own) do{uint32_t a0=0,n0=0;efs_chunk_own_run((o),dcache_one_run((own),LEN,&a0,&n0),a0,n0,LEN);}while(0)
+uint64_t k_object_of(uint64_t tag);
+#define own_run_of(o,own) do{uint32_t a0=0,n0=0;efs_chunk_own_run((o),dcache_one_run((own),LEN,&a0,&n0),&a0,&n0,LEN);}while(0)
 uint64_t k_setup(void);
 uint64_t k_committed(void);
 int k_apply(uint64_t base_gen,uint32_t n,uint64_t seq,uint32_t delta_off,uint32_t delta_len,uint64_t tag);
@@ -201,14 +202,14 @@ static int own_arms(void)
  struct efs_chunk_rec mine,first;uint64_t seq;int red=0;
  /* K88, short: the second image is PUT while the first one's REPORT is still out, so the entry is replaced */
  fresh(&mine);
- own_put(300,confirmed);record(&first,&seq);
- assert(k_apply(first.base_gen,0,0,0,0,++tag)==EFS_OK);
+ next_object=k_object_of(tag+1)-1;own_put(300,confirmed);record(&first,&seq);
+ assert(k_apply(first.base_gen,0,0,0,0,++tag)==EFS_OK&&k_committed()==first.chunk_generation);
  own_put(700,0);
  cbase_note(&first);
  red+=sent_stored("k88 short: own [0,700) after own [0,300) was committed",1,NULL);
  fresh(&mine);
- own_put(300,confirmed);record(&first,&seq);
- assert(k_apply(first.base_gen,0,0,0,0,++tag)==EFS_OK);
+ next_object=k_object_of(tag+1)-1;own_put(300,confirmed);record(&first,&seq);
+ assert(k_apply(first.base_gen,0,0,0,0,++tag)==EFS_OK&&k_committed()==first.chunk_generation);
  cbase_note(&first);
  own_put(200,0);
  red+=sent_stored("shorter than noted: own [0,200) after own [0,300)",0,NULL);

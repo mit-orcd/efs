@@ -58,10 +58,11 @@ struct efs_chunk_entry {
 };
 
 /* K631: what of the image built on `obs` is the program's own, before it is stored: `one` run of its bytes at [a, a+n)
- * of a chunk of `len`. Over a row (obs names one) only a whole cover counts: the other bytes are the row's. */
-static inline void efs_chunk_own_run(struct efs_chunk_entry *obs, int one, uint32_t a, uint32_t n, uint32_t len)
+ * of a chunk of `len` (pointers: the call that sets them sits in the same argument list). Over a row (obs names one) only a whole cover counts: the other bytes are the row's. */
+static inline void efs_chunk_own_run(struct efs_chunk_entry *obs, int one, const uint32_t *a, const uint32_t *n,
+                                     uint32_t len)
 {
-    obs->own_run = one && !a && (n == len || !obs->generation) ? n : 0;
+    obs->own_run = one && !*a && (*n == len || !obs->generation) ? *n : 0;
 }
 
 /* A late fetch retains the identity it captured. Include every byte/view

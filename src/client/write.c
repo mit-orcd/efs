@@ -9807,7 +9807,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
          * with the row. */
         if (obs_out && have_obs_out) {
             uint32_t a0 = 0, n0 = 0;
-            efs_chunk_own_run(&obs, own && dcache_one_run(own, len, &a0, &n0), a0, n0, len);
+            efs_chunk_own_run(&obs, own && dcache_one_run(own, len, &a0, &n0), &a0, &n0, len);
             *obs_out = obs;
             *have_obs_out = 1;
         }
@@ -10322,7 +10322,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
             merge_have_obs = 1;
         }
         uint32_t a0 = 0, n0 = 0;
-        efs_chunk_own_run(&merge_obs, own && dcache_one_run(own, len, &a0, &n0), a0, n0, len);
+        efs_chunk_own_run(&merge_obs, own && dcache_one_run(own, len, &a0, &n0), &a0, &n0, len);
         /* D1: a partial write is a span even when this client holds the
          * whole chunk. A full overwrite (UNCOND, no ranges) folds. */
         if (full)
@@ -13284,7 +13284,7 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
         bg = committed;
     }
     uint32_t a0 = 0, n0 = 0;
-    efs_chunk_own_run(&obs, own && dcache_one_run(own, len, &a0, &n0), a0, n0, len);
+    efs_chunk_own_run(&obs, own && dcache_one_run(own, len, &a0, &n0), &a0, &n0, len);
     if (whole)
         obs.own_run = len; /* every byte is the program's (K225) */
     rc = dcache_put_now(ino, ci, base, len, bg, seq, end, 0, 0,
