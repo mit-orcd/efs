@@ -10,7 +10,7 @@ O=$(git rev-parse --show-toplevel); E=$O/scripts/evidence/k401-102d
 orcd=$(git rev-parse --path-format=absolute --git-common-dir)/../.claude/coord-scripts/orcd
 K594=64cf68c975
 BUILDS=${BUILDS:-/data1/07/k401r}
-S='$HOME/orcd/scratch/efs/'$run R=/data1/$slot/$run
+S='$HOME/efs/k401-net/'$run R=/data1/$slot/$run   # small files only: steps, acks, logs, one efsd
 $orcd $mh "test ! -e $S && test ! -e $R && test ! -e /tmp/efs/mounts/$run && \
   mkdir -p $S/base $S/head $S/scripts/evidence/k594 $R/store $R/bin $R/screen /tmp/efs/mounts/$run && chmod 700 $R/screen && \
   ln -s /usr/bin/fusermount3 $R/bin/fusermount3 && cp -r $BUILDS/base/tests $R/ && mkdir $R/base $R/head && mv $R/tests $R/base/ && \

@@ -4,7 +4,8 @@
 netrate.py RUNDIR CTL TRANSPORT IP0:PORT,IP1:PORT,IP2:PORT      RUNDIR on the mount host holds base/{efs-fuse,
 efsd,efs-mgmt,tests}, head/efs-fuse and cells. Members are started by K594's agent.sh (one per member host) through
 numbered step files in CTL; netwatch.sh reports each member's drive there. SECS, ROUNDS, BIG_GIB: see below.
-The member stores are new directories; nothing is removed."""
+The member stores are new directories; nothing is removed. FAIL_ONCE=1 (dry pass only) makes the first counted
+r128k1 pair fail its leader check, to see the check and the replacement work."""
 import json, os, re, statistics, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
@@ -123,10 +124,13 @@ try:
                                           text=True).stdout)
             d1, g, at_end = drives(), gets() - g0, leaders()
             unmount(m)
+            if os.environ.get('FAIL_ONCE') and rnd == 1 and name == 'r128k1':
+                at_end = {}  # on purpose
             ok = ok and at_start == want and at_end == want
             got[t] = (j['gib_s'], g * 65536 / j['bytes'])
             print(json.dumps(dict(transport=TRANSPORT, round=rnd, cell=name, tree=t, gib_s=j['gib_s'],
-                                  get_bytes_per_byte=round(got[t][1], 3), leaders_start=at_start, leaders_end=at_end,
+                                  get_bytes_per_byte=round(got[t][1], 3), file_passes=round(j['bytes'] / BIG, 2),
+                                  leaders_start=at_start, leaders_end=at_end,
                                   drive_written_mib=[round((b[0] - a[0]) / 2048, 1) for a, b in zip(d0, d1)],
                                   efsd_on_host=[b[1] for b in d1])), flush=True)
         if rnd and ok:
