@@ -11,8 +11,10 @@ With the argument "row" the damage is a stored row that does not decode, which i
 (member 3 does not serve it), B stays served and the deleter removes the file. "leads" is the K545 step-down arm.
 "rebuild" is "leads" followed by K548: the member is brought back with `efsd --rebuild-kv`.
 No mount. NOTRUN states exit 2.
-Before member 3 is stopped its compaction must be idle and L0 below the trigger, so that the restart begins no merge over
-the damaged block; a compaction that reads it first anyway is a named NOTRUN. K102_FORCE_COMPACT=1 makes that happen.
+Before member 3 is stopped its compaction must be idle: as many merges ended as started, and no new start for 6 s. L0 may
+rest at the trigger or above (without a file that spans ranges a merge needs a range with two L0 files, the 1/8 rule or
+the byte cap), so no L0 count is asked. A merge that reads the damaged block after the restart is a named NOTRUN.
+K102_FORCE_COMPACT=1 makes that happen.
 """
 import datetime, hashlib, os, re, resource, signal, struct, subprocess, sys, time
 import k102_cluster as h
@@ -147,17 +149,19 @@ def compaction_first():
 
 
 def wait_compaction_idle():
-    """No merge running and L0 below the trigger for longer than the report period, or NOTRUN."""
-    end, since = time.monotonic() + 120 * h.k.SLOW, None
+    """Every merge ended and no new one started for 6 s, or NOTRUN. L0 need not be below the trigger: eight ranges with
+    one file each and none due by the 1/8 rule leave the compactor with nothing to pick, whatever the count."""
+    end, since, seen = time.monotonic() + 120 * h.k.SLOW, None, None
     while True:
-        idle = len(said('kv-compact: start')) == len(said('kv-compact: end')) and \
-            (l0_seen() if l0_seen() is not None else L0_TRIGGER) < L0_TRIGGER
-        since = (since or time.monotonic()) if idle else None
-        if since and time.monotonic() - since >= 6:
-            print(f'member 3 before its stop: compaction idle, l0={l0_seen()}')
+        starts = len(said('kv-compact: start'))
+        if starts != len(said('kv-compact: end')) or starts != seen:
+            since, seen = None, starts
+        since = since or time.monotonic()
+        if starts == len(said('kv-compact: end')) and time.monotonic() - since >= 6:
+            print(f'member 3 before its stop: compaction idle after {starts} merges, l0={l0_seen()}')
             return
         if time.monotonic() > end:
-            notrun(f'compaction of member 3 not idle below {L0_TRIGGER} L0 files: {said(" kv-obs: ")[-1:]}')
+            notrun(f'compaction of member 3 not idle: {starts} merges started: {said("kv-compact: ")[-1:]}')
         time.sleep(0.5)
 
 
