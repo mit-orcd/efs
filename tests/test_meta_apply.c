@@ -8639,11 +8639,23 @@ static void gfix_capture(struct gfix *f, uint8_t kind, uint64_t size, uint64_t s
         CHECK(efs_meta_pin_stamp(&f->plan, r.content_epoch + 1) == EFS_OK, "stamp");
 }
 
+/* For a COMMIT with no shrink entry behind it: stamped pins never meet one (the handler pins on a tuple match only). */
+static void gfix_unstamp(struct gfix *f)
+{
+    for (uint32_t i = 0; i < f->plan.npins; i++) {
+        struct efs_meta_mtime_image *im = &f->plan.pins[i];
+
+        im->new_len = im->expected_len;
+        if (im->expected_len != EFS_TXN_ABSENT)
+            memcpy(im->value, im->expected, im->expected_len);
+    }
+}
+
 static void gfix_pin(struct gfix *f)
 {
     for (uint32_t i = 0; i < f->plan.npins; i++) {
         const struct efs_meta_mtime_image *im = &f->plan.pins[i];
-        int absent = im->expected_len == EFS_TXN_ABSENT;
+        int absent = im->new_len == EFS_TXN_ABSENT; /* as host_mtime_prepare: a stamped absent lane is a PUT */
 
         CHECK(efs_txn_prepare_excl_value(f->kv, &f->txid, &f->plan.parts, im->key, im->klen,
                   im->expected, im->expected_len, absent ? EFS_TXN_DEL : EFS_TXN_PUT,
@@ -8701,6 +8713,7 @@ static void test_k204_req_guard(void)
               efs_txn_prepare_guard(f.kv, &first, &parts, key, kl, 0) == EFS_OK &&
               efs_txn_prepare_guard(f.kv, &second, &parts, key, kl, 0) == EFS_OK,
           "shared: a repeat and a second transaction prepare it");
+    gfix_unstamp(&f); /* the COMMIT below is of the guard; no entry applies */
     gfix_pin(&f);
     CHECK(efs_txn_resolve(f.kv, &first, sh, EFS_TXN_COMMIT) == EFS_OK, "commit resolve");
     CHECK(efs_kv_key_guard(key, kl, first.bytes, gk, &gl) == EFS_OK, "guard key");
@@ -8932,7 +8945,8 @@ static void test_k121_guard(void)
     }
     /* 3b the same identity retried under a NEW transaction (a client retry, a new capture and pin):
      * the receipt answers OK with no effect; the handler resolves every OK answer COMMIT, so the
-     * decision row is COMMIT too (the pins hold the lanes' own values: no row changes). */
+     * decision row is COMMIT too. The pins hold the lanes' own values here (no row changes): since K121 the handler
+     * pins nothing on a receipt, and a stamped pin meets only the entry that raises the row. */
     {
         struct efs_meta_row r1, r2;
         struct efs_txid first = f.txid;
@@ -8942,6 +8956,7 @@ static void test_k121_guard(void)
         f.t.q.id.seq = seq;
         f.t.q.ack = 0;
         CHECK(memcmp(f.txid.bytes, first.bytes, EFS_TXN_ID_LEN) != 0, "a new transaction");
+        gfix_unstamp(&f);
         gfix_pin(&f);
         CHECK(efs_meta_apply_get_inode(f.kv, f.ino, &r1) == EFS_OK, "row");
         CHECK(efs_meta_apply_truncate_guarded(f.kv, &f.t, &f.g, &e3) == EFS_OK && e3 == e,
@@ -9254,7 +9269,7 @@ static void test_k121_late_record_under_pins(void)
     efs_kv_mem_free(l.f.kv);
 }
 
-/* control, no late copy and no barrier: a truncate that succeeds, then a record still carrying the old epoch */
+/* no late copy and no barrier: a truncate that succeeds, then a record still carrying the old epoch */
 static void test_k121_shrink_then_record(void)
 {
     struct k121_late l;
@@ -9275,7 +9290,7 @@ static void test_k121_shrink_then_record(void)
     k121_look(l.f.kv, &l.f.cc, l.f.ino, &a);
     printf("K121 plain shrink then record: record rc=%d, size %llu, record ends at %llu\n", rc,
            (unsigned long long)a.size, (unsigned long long)l.end);
-    CHECK(rc == EFS_OK && a.size < l.end, "the apply layer alone does this after any shrink (arm 1 is no different)");
+    CHECK(rc == EFS_ERR_STALE && a.size < l.end, "the stamped lane refuses the old epoch");
     efs_kv_mem_free(l.f.kv);
 }
 
