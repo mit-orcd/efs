@@ -796,7 +796,7 @@ Historical October 22 legend (retained):
 | K670 | efs-bench over RDMA sets up no connection, and its last line still says BENCH_OK | benchmark tool; no mount is affected | OPEN | no | [K670](k/K670.md) |
 | K671 | eight readers are slower on eight files of one directory than on one shared file: 0.764 against 1.404 GiB/s (RDMA, 64 KiB reads) | client read path, many files | OPEN | no | [K671](k/K671.md) |
 | K672 | open() or stat() of a name that is already waiting when the mount learns it is shut out returns EIO only after its full 30 s | client, time to an error on a fenced mount | OPEN | no | [K672](k/K672.md) |
-| K673 | in a directory past 65,536 entries a server wrote about 360 to 400 KB of its find and statistics catalogue per file created or deleted, averaged over 2,000 calls (all writes per create were 2.9 KB below that size) | metadata database, the .efs query catalogue; drive bytes | OPEN | no | [K673](k/K673.md) |
+| K673 | two 2,000-call windows in a directory past 65,536 entries had a server writing about 360 to 400 KB of its find and statistics catalogue per call; three later windows of creates wrote none | metadata database, the .efs query catalogue; drive bytes | OPEN | no | [K673](k/K673.md) |
 | K674 | in efs_export_unlink_name_ex() an `if (ptab != dtab)` has lost its body, so removing a name whose rows share one table runs on into the flat-table path | client metadata table, dead or misleading control flow | OPEN | no | [K674](k/K674.md) |
 
 Current counts: 79 FIXED / 273 VERIFIED / 19 VERIFY / 24 CLOSED / 9 DECIDED / 270 OPEN (674 rows).
