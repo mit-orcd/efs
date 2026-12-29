@@ -709,6 +709,40 @@ static void test_k567_apply_waits_for_own_sync(void)
     for(int i=0;i<3;i++){efs_raft_free(n.r[i]);efs_raft_mem_free(store[i]);}
 }
 
+/* A truncation must lower the leader's synced mark: the mark left above the cut tail lets a later leadership count its
+ * own vote for entries it has not synced, so one follower's copy is then the only synced one. */
+static void test_truncate_lowers_durable_mark(void)
+{
+    struct net n={.n=3};struct app app[3]={0};struct efs_raft_store *store[3];
+    struct efs_raft_cfg cfg={0};cfg.n=3;cfg.send=send_now;cfg.net=&n;
+    cfg.apply=apply_cmd;cfg.heartbeat_ticks=1;
+    for(int i=0;i<3;i++) {
+        store[i]=efs_raft_mem_create();cfg.id=i;cfg.store=store[i];cfg.store_ctx=store[i];
+        cfg.election_ticks=4+i*4;cfg.app=&app[i];n.r[i]=test_raft_new(&cfg);
+    }
+    CHECK(elect(&n,20)==1,"mark fixture elects");
+    int a=leader_id(&n),f=(a+1)%3,g=(a+2)%3;uint64_t high=0,index=0;uint8_t cmd='M';
+    efs_raft_arm_durable(n.r[a]);
+    n.drop[f]=n.drop[g]=1;
+    for(int j=0;j<10;j++)CHECK(efs_raft_propose_local(n.r[a],&cmd,1,&high)==EFS_OK,"mark tail");
+    CHECK(efs_raft_note_durable(n.r[a],high)==EFS_OK,"tail synced on the old leader only");
+    n.drop[f]=n.drop[g]=0;n.drop[a]=1;n.isolate[a]=1;
+    elect(&n,80);
+    CHECK(leader_id(&n)>=0 && leader_id(&n)!=a,"the other two elect");
+    n.drop[a]=0;n.isolate[a]=0;elect(&n,8);
+    int b=leader_id(&n);
+    CHECK(b>=0 && b!=a && efs_raft_transfer(n.r[b],a)==EFS_OK,"hand back");
+    elect(&n,8);
+    CHECK(leader_id(&n)==a,"old leader leads again");
+    n.drop[g]=1; /* one follower is behind: the quorum is this leader plus f */
+    CHECK(efs_raft_propose_local(n.r[a],&cmd,1,&index)==EFS_OK && index<=high,"new entry below the old mark");
+    CHECK(efs_raft_submit(n.r[a],index)==EFS_OK && efs_raft_flush(n.r[a])==EFS_OK,"mark send");
+    elect(&n,3);
+    CHECK(efs_raft_commit(n.r[a])<index,"one synced copy of three does not commit");
+    CHECK(efs_raft_durable(n.r[a],index)==EFS_OK && efs_raft_commit(n.r[a])>=index,"the own sync then commits");
+    for(int i=0;i<3;i++){efs_raft_free(n.r[i]);efs_raft_mem_free(store[i]);}
+}
+
 static void test_second_ack_commit_probe(void)
 {
     struct net n={.n=3};struct app app[3]={0};struct efs_raft_store *store[3];
@@ -6137,6 +6171,7 @@ int main(int argc, char **argv)
         RUN(test_wall_heartbeat_coarse_pump);
         RUN(test_note_durable_without_apply);
         RUN(test_k567_apply_waits_for_own_sync);
+        RUN(test_truncate_lowers_durable_mark);
         RUN(test_second_ack_commit_probe);
         RUN(test_readindex_control);
         RUN(test_read_quorum_before_apply);
