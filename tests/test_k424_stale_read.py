@@ -59,18 +59,19 @@ def change(case, path, n, expect):
 
 
 def wrong(fd, expect, at):
-    """None, or how the first wrong read differs: the changed range, across the end, a whole part, the whole file."""
-    size = len(expect)
+    """Makes all its reads, each a use that brings the next ask nearer. None, or how the first wrong read differs: the changed range, across the end, a whole part, the whole file."""
+    size, first = len(expect), None
     for off, ln in ((max(0, at - 100), 4096), (max(0, size - 100), 4096), (PART, PART), (0, size + 4096)):
         want = bytes(expect[off:off + ln])
         try:
             got = os.pread(fd, ln, off)
         except OSError as e:
-            return f'pread({ln}, {off}) errno {e.errno}'
+            first = first or f'pread({ln}, {off}) errno {e.errno}'
+            continue
         if got != want:
             bad = next((i for i, (x, y) in enumerate(zip(got, want)) if x != y), min(len(got), len(want)))
-            return f'pread({ln}, {off}): {len(got)} bytes for {len(want)}, first difference at {off + bad}'
-    return None
+            first = first or f'pread({ln}, {off}): {len(got)} bytes for {len(want)}, first difference at {off + bad}'
+    return first
 
 
 def main():
@@ -90,14 +91,16 @@ def main():
         a, b = Mount(c, 1, 'a', env=env), Mount(c, 2, 'b', env=env)
 
         def await_held(ino, fd, expect, at):
-            """Read until A holds the right. The first wrong read, or None."""
+            """Read until A holds the right, then once more under it. The first wrong read, or None; one made under
+            the right is named so, since a wrong read before the right is back proves nothing about that phase."""
             end = time.time() + 10
-            while True:
-                bad = wrong(fd, expect, at)
-                if bad or held(a.text(), ino):
-                    return bad
-                assert time.time() < end, f'mount A did not get the exclusive right to ino {ino} in 10 s'
-                time.sleep(0.05)
+            first = None
+            while not held(a.text(), ino):
+                first = first or wrong(fd, expect, at)
+                assert time.time() < end, f'mount A did not get the exclusive right to ino {ino} in 10 s ({first})'
+                time.sleep(0.01)
+            bad = wrong(fd, expect, at)
+            return f'under the right: {bad}' if bad else first
 
         for case in CASES:
             for n in range(ROUNDS):
