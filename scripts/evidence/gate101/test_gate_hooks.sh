@@ -37,12 +37,16 @@ rm -f $R
 G=$(cd "$(dirname "$0")" && pwd); W=$(mktemp -d) || exit 1; mkdir $W/api
 echo '[{"name": "h", "store_root": "/tmp/s/<run>", "mount_root": "/tmp/m/<run>"}]' > $W/api/host; echo 'exit 0' > $W/ok
 printf '#!/bin/sh\necho 1111111111111111111111111111111111111111\n' > $W/git; chmod +x $W/git   # the hosts' trees have no .git
-for p in $(grep -l '^gate_main p' $G/p*.sh | grep -v '/p7.sh$'); do
+# chk SCRIPT ARG...: its run script is written, parses, and holds every function the script defines
+chk() {
+    local p=$1 f; shift
     PATH=$W:$PATH GATE_COORD=$W GATE_RELEASE= GATE_HOST=h GATE_TRACKER=file://$W GATE_SEND=$W/ok GATE_CHECKOUT=$W/ok GATE_DRY=$W/run CLAUDE_CODE_HOST_SESSION_ID=x \
-        bash $p HEAD > $W/out 2>&1 && bash -n $W/run || { echo "FAIL no run script from $p: $(tail -2 $W/out)"; bad=1; continue; }
+        bash $p "$@" > $W/out 2>&1 && bash -n $W/run || { echo "FAIL no run script from $p $*: $(tail -2 $W/out)"; bad=1; return; }
     for f in $(sed -n 's/^\([a-z_0-9]*\)() .*/\1/p' $p); do grep -q "^$f ()" $W/run || { echo "FAIL $p: $f is not in the run script"; bad=1; }; done
     rm -f $W/run
-done
+}
+for p in $(grep -l '^gate_main p' $G/p*.sh | grep -v -e '/p7.sh$' -e '/pcells.sh$'); do chk $p HEAD; done
+for g in k14c5 ot; do chk $G/pcells.sh $g HEAD; done
 PATH=$W:$PATH GATE_COORD=$W GATE_RELEASE=r GATE_HOST=h GATE_TRACKER=file://$W GATE_SEND=$W/ok GATE_CHECKOUT=$W/ok GATE_DRY=$W/run CLAUDE_CODE_HOST_SESSION_ID=x \
     bash $G/p6e.sh HEAD > $W/out 2>&1; grep -q 'books its hosts at the tracker only' $W/out && [ ! -e $W/run ] || { echo "FAIL a release run took another tracker"; bad=1; }
 rm -f $W/api/host $W/ok $W/git $W/out; rmdir $W/api $W
