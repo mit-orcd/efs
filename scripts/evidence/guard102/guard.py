@@ -5,13 +5,16 @@ Needs EFS_STORE_ROOT, TMPDIR, EFS_MOUNT_ROOT (fcstor). Deletes nothing.
   guard.py series BASE_TREE HEAD_TREE LOGDIR     ten valid pairs of the lengthened cells and six of the others over
                                                  TCP, six of the fsync cells over RDMA (EFS_RDMA_DEV set); more in
                                                  steps of ten, to 40, while a cell is not decided
-  GUARD_CELLS=long guard.py series ...           the lengthened cells alone; A/A: the same tree twice
+  GUARD_CELLS=long guard.py series ...           the lengthened cells alone; or a comma list of cells (TCP only)
+  GUARD_UPTO=N guard.py series ...               stop at N valid pairs on this host; a later, larger N goes on in the
+                                                 same LOGDIR (two hosts, or an A/A: the same tree twice)
   guard.py run TREE [SCALE]                      one arm (EFS_TRANSPORT tcp or rdma); SCALE shrinks the counts
   GUARD_SCALE=0.05 GUARD_PAIRS=1 guard.py series ...   a dry run of the driver
-  guard.py verdict LOGDIR                        the verdict again, from the logs
+  guard.py verdict LOGDIR[,AA_LOGDIR] ...        the verdict from the logs, one argument per host. With its A/A given, a
+                                                 host's pairs count for a cell only if that median is within 0.98-1.02
   guard.py selftest
 """
-import hashlib, json, math, os, re, statistics, subprocess, sys, tempfile, time
+import hashlib, itertools, json, math, os, re, statistics, subprocess, sys, tempfile, time
 from pathlib import Path
 
 PAIRS, LONG_PAIRS = 6, 10
@@ -19,7 +22,11 @@ PAIRS, LONG_PAIRS = 6, 10
 STEP, CAP, MAX_ROUNDS = 10, 40, 48
 # a dry run of the driver shrinks counts and pairs; such a run is no figure and says so
 SCALE, DRY_PAIRS = float(os.environ.get('GUARD_SCALE', 1)), int(os.environ.get('GUARD_PAIRS', 0))
-ONLY_LONG = os.environ.get('GUARD_CELLS') == 'long'     # the lengthened cells alone, over TCP
+ONLY = os.environ.get('GUARD_CELLS', '')     # 'long' or cell names: those alone, over TCP
+UPTO = int(os.environ.get('GUARD_UPTO', 0))
+AA_PAIRS, AA_LOW, AA_HIGH = 10, 0.98, 1.02
+# before each cell: at most QUIET_MB written to the store's drive in the last QUIET_S, waited for up to QUIET_LIMIT
+QUIET_MB, QUIET_S, QUIET_LIMIT = 4, 5, 60
 QUOTA, AGE, KB4, MiB = '20G', 60, 4096, 1 << 20
 OTHERS_MB = 5    # other EFS processes on the host writing more than this during a run drop the pair
 # cell: (operation, processes, count per process, passes). A cell's figure is the seconds of its passes added up;
@@ -34,7 +41,8 @@ RENAMED, SETS = 2, 4    # rename takes create1's first RENAMED sets; unlink take
 
 
 def cells_of(transport):
-    return [c for c in CELLS if (transport == 'tcp' or c[0] in FSYNC) and (c[0] in LONG or not ONLY_LONG)]
+    named = LONG if ONLY == 'long' else ONLY.split(',') if ONLY else None
+    return [c for c in CELLS if (transport == 'tcp' or c[0] in FSYNC) and (not named or c[0] in named)]
 
 
 def want(transport, cell):
@@ -99,6 +107,19 @@ def timed(op, d, procs, n):
     return max(t[1] for t in ts) - min(t[0] for t in ts)
 
 
+def quiet(written):
+    """(seconds waited, MB of the last QUIET_S, was it quiet). Dirty pages not yet written back are not seen."""
+    t0, seen = time.monotonic(), [written()]
+    while True:
+        time.sleep(1)
+        seen.append(written())
+        mb = seen[-1] - seen[-1 - QUIET_S] if len(seen) > QUIET_S else None
+        if mb is not None and mb <= QUIET_MB:
+            return time.monotonic() - t0, mb, True
+        if mb is not None and time.monotonic() - t0 >= QUIET_LIMIT:
+            return time.monotonic() - t0, mb, False
+
+
 def transport_ok(text, transport, dev):
     if transport == 'tcp':
         return 'transport tcp (EFS_TRANSPORT=tcp)' in text
@@ -115,7 +136,7 @@ def run(tree, scale=SCALE):
     transport, dev = os.environ.get('EFS_TRANSPORT') or 'tcp', os.environ.get('EFS_RDMA_DEV', '')
     env = {x: v for x, v in os.environ.items() if not x.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
     c = k.Cluster(Path(tempfile.mkdtemp(prefix='g-', dir=os.environ.get('TMPDIR'))), 'c', [1, 2, 3], env)
-    out = {'tree': tree.name, 'transport': transport, 'cells': {}, 'bad': []}
+    out = {'tree': tree.name, 'transport': transport, 'cells': {}, 'bad': [], 'loud': []}
     try:
         born = time.monotonic()
         c.start(1, quota=QUOTA)
@@ -135,6 +156,9 @@ def run(tree, scale=SCALE):
         mounts = [a]
         for cell, op, procs, count, passes in cells_of(transport):
             n, sec = max(1, int(count * scale)), 0
+            waited, mb, was_quiet = quiet(written)
+            if not was_quiet:
+                out['loud'].append(cell)
             for s in range(passes):
                 how = op
                 if op in ('create', 'small', 'pwrite', 'trunc'):
@@ -152,7 +176,8 @@ def run(tree, scale=SCALE):
                         os.fsync(f.fileno())
                 sec += timed(how, d, procs, n)
             out['cells'][cell] = sec
-            print(f'CELL {cell} {sec:.3f} s ({passes} x {procs} x {n})', flush=True)
+            print(f'CELL {cell} {sec:.3f} s ({passes} x {procs} x {n}), waited {waited:.0f} s, {mb:.1f} MB in the last '
+                  f'{QUIET_S} s{"" if was_quiet else " NOT QUIET"}', flush=True)
         end = c.leader_placement(1)
         want = {0: c.node_id(1), 2: c.node_id(1)}
         print(f'leaders at end {end}', flush=True)
@@ -239,15 +264,40 @@ def valid_pairs(logs, transport):
     return pairs
 
 
-def verdict(logs):
-    logs, failed = Path(logs), False
+def pooled(hosts):
+    """The hosts' pairs, round by round, so that a step takes as many from each."""
+    return [p for row in itertools.zip_longest(*hosts) for p in row if p]
+
+
+def aa_median(aa, transport, cell):
+    pairs = cell_pairs(valid_pairs(Path(aa), transport), cell)[:AA_PAIRS]
+    return statistics.median(h / b for b, h in pairs) if len(pairs) == AA_PAIRS else None
+
+
+def verdict(*hosts):
+    """hosts: 'LOGDIR' or 'LOGDIR,AA_LOGDIR', one per host."""
+    hosts, failed = [h.split(',') for h in hosts], False
     for transport in ('tcp', 'rdma'):
-        pairs = valid_pairs(logs, transport)
-        if not list(logs.glob(f'{transport}-*.log')):
+        if not any(Path(h[0]).glob(f'{transport}-*.log') for h in hosts):
             continue
         for cell, *_ in cells_of(transport):
-            v, med, ratios = settle(cell_pairs(pairs, cell), want(transport, cell))
-            got = cell_pairs(pairs, cell)[:len(ratios)]
+            use = []
+            for logs, *aa in hosts:
+                if aa:
+                    m = aa_median(aa[0], transport, cell)
+                    ok = m is not None and AA_LOW <= m <= AA_HIGH
+                    print(f'{transport} {cell}: A/A of {logs} median {m and f"{m:.3f}"}, '
+                          f'{"in" if ok else "NOT in, pairs left out"}')
+                    if not ok:
+                        continue
+                use.append(cell_pairs(valid_pairs(Path(logs), transport), cell))
+            if not use:
+                failed = True
+                print(f'{transport} {cell}: NOT JUDGED, no host passed its A/A')
+                continue
+            pairs = pooled(use)
+            v, med, ratios = settle(pairs, want(transport, cell))
+            got = pairs[:len(ratios)]
             failed |= v != 'NOT SLOWER' and v != 'GAIN'
             ends = interval(ratios) if med else None
             base, head = (statistics.median(p[i] for p in got) if got else 0 for i in (0, 1))
@@ -277,18 +327,29 @@ def others(mine):
     return got
 
 
+def room(root):
+    """Stores are kept: a fifth of the drive plus 100 GB stays free."""
+    st = os.statvfs(root)
+    free, floor = st.f_bavail * st.f_frsize, st.f_blocks * st.f_frsize / 5 + 100e9
+    assert free >= floor, f'{root}: {free / 1e9:.0f} GB free, under the floor of {floor / 1e9:.0f} GB'
+
+
 def series(base, head, logs):
     logs = Path(logs)
     logs.mkdir(parents=True, exist_ok=True)
-    dev = None if ONLY_LONG else os.environ.get('EFS_RDMA_DEV')
+    dev = None if ONLY else os.environ.get('EFS_RDMA_DEV')
     for r in range(1, MAX_ROUNDS + 1):
-        todo = [t for t in (['tcp', 'rdma'] if dev else ['tcp']) if unsettled(logs, t)]
+        todo = [t for t in (['tcp', 'rdma'] if dev else ['tcp'])
+                if (len(valid_pairs(logs, t)) < UPTO if UPTO else unsettled(logs, t))]
         if not todo:
             break
         for transport in todo:
+            if all(result(logs / f'{transport}-{r}-{a}.log') for a in ('base', 'head')):
+                continue      # an earlier call ran this pair
             for arm in ('base', 'head') if r % 2 else ('head', 'base'):
                 log = logs / f'{transport}-{r}-{arm}.log'
                 assert not log.exists(), f'{log}: a new series needs a new log directory'
+                room(os.environ['EFS_STORE_ROOT'])
                 mine = str(Path(base).resolve().parent)
                 before, wrote, t0 = others(mine), written(), time.monotonic()
                 with open(log, 'w') as f:
@@ -309,7 +370,7 @@ def series(base, head, logs):
                       f'{written() - wrote:.0f} MB, load {os.getloadavg()[0]:.1f}, '
                       f'others: {len(after)} processes, {cpu:.1f} CPU s, {mb:.1f} MB, '
                       f'{"no RESULT" if not got else got["bad"] or "valid"}', flush=True)
-    print('DRY RUN, no figures' if SCALE != 1 or DRY_PAIRS else 'SERIES', 'NOT PASSED' if verdict(logs) else 'NOT SLOWER', flush=True)
+    print('DRY RUN, no figures' if SCALE != 1 or DRY_PAIRS else 'SERIES', 'NOT PASSED' if verdict(str(logs)) else 'NOT SLOWER', flush=True)
 
 
 def written():
@@ -344,6 +405,14 @@ def selftest():
                 (Path(d) / f'tcp-{r}-{arm}.log').write_text('RESULT ' + json.dumps({'cells': {'x': r}, 'bad': bad}))
         got = valid_pairs(Path(d), 'tcp')
         assert [x['x'] for x, _ in got] == [1, 3, 4, 5, 6, 7], got               # the unplaced pair is not counted
+    assert pooled([[1, 2, 3], [4]]) == [1, 4, 2, 3]
+    mb = iter([0, 9, 9, 9, 9, 9, 9, 9])                  # quiet once the burst has left the last QUIET_S seconds
+    sleep, time.sleep = time.sleep, lambda s: None
+    try:
+        assert quiet(lambda: next(mb))[2]
+        assert next(mb, None) == 9                        # the sixth look was not quiet, the seventh was
+    finally:
+        time.sleep = sleep
     print('selftest: PASS')
 
 
@@ -356,6 +425,6 @@ if __name__ == '__main__':
     elif cmd == 'series':
         series(*args)
     elif cmd == 'verdict':
-        sys.exit(1 if verdict(args[0]) else 0)
+        sys.exit(1 if verdict(*args) else 0)
     else:
         selftest()
