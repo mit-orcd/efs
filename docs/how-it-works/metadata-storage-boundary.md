@@ -251,3 +251,30 @@ both modes but currently lives in a storage file.
 | `writer.c:468` `submit_and_wait` | S → M | `iostats.c` `efs_iostats_now_us` | No writer worker or data operation here | storage |
 | `writer.c:472` `submit_and_wait` | S → M | `iostats.c` `efs_iostats_now_us` | No writer worker or data operation here | storage |
 | `writer.c:530` `server_writer_pool_start` | S → M | `thread.c` `efsd_pthread_create` | No writer worker or data operation here | storage |
+
+## Inspect a closed source
+
+Build with `make efs-meta-inspect`. Stop writers or use an immutable copy.
+Run `./efs-meta-inspect KV-DIR` on a directory containing its MANIFEST,
+segments and complete numbered WAL. Use `--unopened-bulk` only on the
+original segment output of the bulk writer before its first open. It
+requires at least one segment and no WAL file. Do not use that switch to
+recover a store with a missing log. This MANIFEST has no WAL watermark
+that could prove whether older WAL files were lost.
+
+The inspector opens the files for reading. It does no log repair, orphan
+collection, checkpointing or compaction. It reports each nonempty
+(group, kind) in numeric order. Each winning live row contributes its key
+and then its value in key order. Each field starts with its four-byte
+big-endian length. The count is unsigned 64-bit. The checksum is BLAKE3.
+An identity, a replicated membership row or a local record disqualifies
+the source. A successful census does not validate allocator high-water
+marks or certify a seed.
+
+On a formed metadata member after an orderly stop with successful metadata
+persistence, the owner checks the membership row for each assigned group
+while holding the store lock. It refuses missing, malformed or divergent
+rows before clearing the exit record or advancing the boot counter.
+The rule does not apply to an interrupted formation or an unclean stop.
+The identity can legitimately run ahead of a joining member's local KV.
+No new persistent marker distinguishes those states.
