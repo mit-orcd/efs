@@ -65,6 +65,7 @@ Earlier, at `1a153a2405`, against the product of `baf6b2dd31`, before the empty-
 - mounted, before and after: 0 STALE rounds, 0 replays. This says nothing about the hint: 16 pwrite()+fsync() per
   chunk make spans, which never take it, and the sequential file met no "no row" answer. K88's live test is made to
   send full images at base 0, but whether its second image reaches the hint was not observed.
+  The mounted counts are from `scripts/evidence/k631/cost.py` (`make all`, `EFS_STORE_ROOT` and `TMPDIR` set).
 
 The unit cuts the product functions out of `write.c` and runs them against the product's publication apply. It runs
 the text of the two flush calls of `efs_chunk_own_run()`, not their place in the flush paths, and not `span_of()`,
