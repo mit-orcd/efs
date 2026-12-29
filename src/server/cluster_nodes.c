@@ -1,4 +1,4 @@
-/* Peer identities and addresses are shared by both server modes. */
+/* Directory helpers for peer tables and full-server fragment paths. */
 #include "server_internal.h"
 #include "storage_port.h"
 #include "efs/telemetry.h"
@@ -77,75 +77,4 @@ void make_dir_for_file_hint(const char *path, int force)
 void make_dir_for_file(const char *path)
 {
     make_dir_for_file_hint(path, 0);
-}
-
-void server_load_nodes(struct efsd_server *s)
-{
-#ifdef EFS_BENCH_BUILD
-    (void)s;
-    return;
-#else
-
-    char path[8192];
-    uint32_t nroots = s->storage_path_count ? s->storage_path_count : 1;
-    FILE *f = NULL;
-    for (uint32_t ri = 0; ri < nroots; ri++) {
-        nodes_path_at(s, ri, path, sizeof(path));
-        f = fopen(path, "rb");
-        if (f)
-            break;
-    }
-    if (!f)
-        return;
-
-    char magic[4];
-    if (fread(magic, 4, 1, f) != 1 || memcmp(magic, EFS_NODES_MAGIC, 4) != 0) {
-        fclose(f);
-        return;
-    }
-
-    uint32_t version;
-    uint32_t node_count;
-    if (fread(&version, sizeof(version), 1, f) != 1 || version != EFS_NODES_VERSION ||
-        fread(&node_count, sizeof(node_count), 1, f) != 1 ||
-        node_count == 0 || node_count > EFS_MAX_NODES) {
-        fclose(f);
-        return;
-    }
-
-    EFS_NODE_TABLE(loaded);
-    EFS_NODE_TABLE(unique);
-    if (!loaded || !unique || fread(loaded, sizeof(struct efs_node), node_count, f) != node_count) {
-        fclose(f);
-        return;
-    }
-    fclose(f);
-
-    /* Deduplicate by node id, keeping the first occurrence. */
-    uint32_t unique_count = 0;
-    for (uint32_t i = 0; i < node_count; i++) {
-        int seen = 0;
-        for (uint32_t j = 0; j < unique_count; j++) {
-            if (unique[j].id == loaded[i].id) {
-                seen = 1;
-                break;
-            }
-        }
-        if (!seen)
-            unique[unique_count++] = loaded[i];
-    }
-
-    pthread_mutex_lock(&s->lock);
-    memcpy(s->nodes, unique, sizeof(*unique) * EFS_MAX_NODES);
-    s->node_count = unique_count;
-    server_heartbeat_apply_locked(s);
-    pthread_mutex_unlock(&s->lock);
-
-    printf("Loaded %u persisted cluster node(s) from %s\n",
-           unique_count, path);
-    for (uint32_t i = 0; i < unique_count; i++) {
-        printf("  persisted node %u: %s:%u\n",
-               unique[i].id, unique[i].addr, unique[i].port);
-    }
-#endif
 }

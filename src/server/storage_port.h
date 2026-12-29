@@ -5,22 +5,6 @@
  * common server declarations. The full implementation is unchanged. */
 #include "server_internal.h"
 
-#include <stdio.h>
-
-#define EFS_NODES_MAGIC "EFSN"
-#define EFS_NODES_VERSION 2 /* K33: struct efs_node carries the store token */
-
-#ifndef EFS_BENCH_BUILD
-static inline void nodes_path_at(struct efsd_server *s, uint32_t root_idx,
-                          char *path, size_t path_len)
-{
-    if (s->member_mode == EFS_MEMBER_MODE_METADATA)
-        snprintf(path, path_len, "%s/mdraft/cluster_nodes.bin", s->meta_storage);
-    else
-        snprintf(path, path_len, "%s/meta/cluster_nodes.bin", s->storage_paths[root_idx]);
-}
-#endif
-
 /* Directory creation shared by the peer table and fragment writers. */
 void make_dir_for_file_hint(const char *path, int force);
 void make_dir_for_file(const char *path);

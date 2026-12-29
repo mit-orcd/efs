@@ -1454,7 +1454,7 @@ $(LIB): $(COMMON_OBJS)
 
 # Shared metadata code is linkable without building client or FUSE objects.
 META_LIB = libefs-meta.a
-META_MEMBER_OBJS = src/server/meta_nodes.o
+META_MEMBER_OBJS = src/server/meta_nodes.o src/server/cluster_nodes.o
 META_CORE_OBJS = $(filter-out src/client/%,$(COMMON_OBJS))
 $(META_LIB): $(META_MEMBER_OBJS) $(META_CORE_OBJS)
 	$(AR) rcs $@ $^
