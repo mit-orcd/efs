@@ -752,8 +752,9 @@ Historical October 22 legend (retained):
 | K626 | unlink() of a last link on the transaction path can delete the row under a descriptor another client opens meanwhile | metadata, unlink beside open(); shown on a mount with a test hook, and without a hold for files moved across groups | OPEN | no | [K626](k/K626.md) |
 | K627 | every write() with O_APPEND of 4 KiB costs about 14 to 17 ms | performance, client and metadata; measured on 1.0.1 and on the 1.0.2 trial | OPEN | no | [K627](k/K627.md) |
 | K628 | stat() or read() beside a truncate() on another mount can see a size smaller than both the old and the new one | server, what another mount reads during truncate(); shown by a unit on 1.0.1's code, not on a mount | OPEN | unstated | [K628](k/K628.md) |
+| K629 | efs-mgmt raft-mkfs that arrives while the cluster forms by itself is refused after 20 s as "not formed" | server, administration; a false refusal; seen once, cause by source | OPEN | unstated | [K629](k/K629.md) |
 
-Current counts: 73 FIXED / 253 VERIFIED / 18 VERIFY / 20 CLOSED / 9 DECIDED / 255 OPEN (628 rows).
+Current counts: 73 FIXED / 253 VERIFIED / 18 VERIFY / 20 CLOSED / 9 DECIDED / 256 OPEN (629 rows).
 <!-- K-REGISTER:END -->
 
 
