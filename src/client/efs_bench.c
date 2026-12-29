@@ -1,6 +1,7 @@
 #include "../common/parse_host_port.h"
 #include "efs/cli_help.h"
 #include "client_internal.h"
+#include "progress.h"
 #include "efs/tmpdir.h"
 #include "../bench/bench_local.h"
 #include "../bench/blake3_bench.h"
@@ -502,6 +503,53 @@ struct data_worker {
     int reading, rc;
 };
 
+/* K578: with members gone some library calls end only after minutes (no quorum: the put pool, REPORT and shutdown's
+ * flush join), so the run ends itself when nothing has been stored or read between two alarms this long apart, twice
+ * the 30 s clock. It leaves the session for the servers to expire. */
+#define BENCH_STALL_S 60
+static volatile sig_atomic_t g_bench_said; /* the result line is out */
+static void bench_stalled(int sig)
+{
+    static const char line[] = "BENCH_FAIL kind=data rc=-1 stalled: nothing stored or read for 60 s\n";
+    static uint64_t puts_seen;
+    (void)sig;
+    uint64_t puts = efs_dcache_puts_done(); /* one relaxed atomic load: safe here */
+    if (puts != puts_seen) {
+        puts_seen = puts;
+        alarm(BENCH_STALL_S);
+        return;
+    }
+    if (!g_bench_said && write(STDOUT_FILENO, line, sizeof(line) - 1) < 0) _exit(2);
+    _exit(1);
+}
+
+/* K578: efs_client_write() takes no pool room of its own (a mount's write() reserves it above the library). Hold the
+ * request before the write, with the library's own waiter; a writer that finds none REPORTs its file first. In a wait
+ * scope the wait ends BUSY after 30 s without movement. */
+static int bench_room(efs_ino_t ino, size_t n)
+{
+    uint64_t chunks = (n + EFS_CHUNK_SIZE - 1) / EFS_CHUNK_SIZE + 2;
+    uint64_t bytes = chunks * 4 * EFS_CHUNK_SIZE, meta = chunks * EFS_DCACHE_ENTRY_BUDGET;
+    int rc = efs_buf_reserve_request(bytes, meta);
+    if (rc != EFS_ERR_BUSY) return rc;
+    struct efs_buf_pressure_waiter waiter = {0};
+    efs_buf_pressure_begin(&waiter);
+    efs_buf_pressure_need(bytes, meta);
+    for (;;) {
+        efs_buf_pressure_reset();
+        rc = efs_client_report_dirty_ino(ino, 1);
+        if (rc != EFS_OK) break;
+        efs_rdcache_trim();
+        efs_dcache_trim_metadata();
+        rc = efs_buf_reserve_request(bytes, meta);
+        if (rc != EFS_ERR_BUSY) break;
+        rc = efs_buf_pressure_wait(0);
+        if (rc != EFS_OK) break;
+    }
+    efs_buf_pressure_end(&waiter);
+    return rc;
+}
+
 static void *data_worker_main(void *arg)
 {
     struct data_worker *w = arg;
@@ -563,16 +611,27 @@ ready:
                     for (size_t j = 0; j < n; j++)
                         if (buf[j] != 'A') { w->rc = EFS_ERR_IO; break; }
                 }
-            } else w->rc = efs_client_write(ino, offset, n, buf);
+            } else {
+                struct efs_wait_scope scope; /* K578: as a mount's write(): ends 30 s after the last progress */
+                efs_wait_scope_enter(&scope, 0);
+                w->rc = bench_room(ino, n);
+                if (w->rc == EFS_OK) w->rc = efs_client_write(ino, offset, n, buf);
+                efs_buf_unreserve();
+                efs_wait_scope_leave(&scope);
+            }
             if (w->rc != EFS_OK) break;
             offset += n; w->bytes += n;
+            if (w->reading) alarm(BENCH_STALL_S); /* a write()'s progress is a stored PUT: the handler looks */
         }
         if (w->rc || !w->reading || !deadline) break;
     } while (now_sec() < deadline);
     if (!w->reading && w->rc == EFS_OK) {
+        struct efs_wait_scope scope;
+        efs_wait_scope_enter(&scope, 0);
         w->rc = efs_client_report_dirty_ino(ino, 1);
         if (efs_wb_description_sync(wb, 0) && w->rc == EFS_OK)
             w->rc = EFS_ERR_IO;
+        efs_wait_scope_leave(&scope);
     }
 done:
     if (wb) efs_wb_description_close(wb);
@@ -582,6 +641,16 @@ done:
     }
     free(buf);
     return NULL;
+}
+
+static void bench_result(int reading, uint64_t bytes, double wall, unsigned nw, uint64_t id, int rc, const char *name)
+{
+    char rate[64] = ""; /* K578: a failed run has no rate */
+    if (!rc) snprintf(rate, sizeof(rate), " logical_GiB_s=%.6f", bytes/(1073741824.0*wall));
+    printf("BENCH_%s kind=%s logical_bytes=%llu wall_s=%.6f%s workers=%u id=%llu rc=%d path=/%s\n",
+           rc ? "FAIL" : "OK", reading ? "read" : "write", (unsigned long long)bytes, wall, rate,
+           nw, (unsigned long long)id, rc, name);
+    fflush(stdout);
 }
 
 static int run_data_bench(const char *seed, const char *export_name, int reading,
@@ -603,6 +672,8 @@ static int run_data_bench(const char *seed, const char *export_name, int reading
     pthread_t threads[64]; struct data_worker workers[64];
     struct data_gate gate = {.mu=PTHREAD_MUTEX_INITIALIZER, .cv=PTHREAD_COND_INITIALIZER};
     unsigned launched = 0;
+    signal(SIGALRM, bench_stalled);
+    alarm(BENCH_STALL_S);
     for (unsigned i = 0; rc == EFS_OK && i < nw; i++) {
         workers[i] = (struct data_worker){.id=i, .limit=total/nw+(i<total%nw),
             .io_size=io_size, .run_id=id, .reading=reading, .gate=&gate};
@@ -629,17 +700,19 @@ static int run_data_bench(const char *seed, const char *export_name, int reading
     }
     pthread_cond_destroy(&gate.cv);
     pthread_mutex_destroy(&gate.mu);
+    if (!bytes || (!seconds && total && bytes != total)) rc = EFS_ERR_IO;
+    /* K578: a failed run says so before the teardown, which may not end by itself. */
+    if (rc) {
+        bench_result(reading, bytes, now_sec()-started, nw, id, rc, name);
+        g_bench_said = 1;
+    }
     if (efs_dcache_flush_all() != EFS_OK || efs_client_report_dirty(1) != EFS_OK)
         rc = EFS_ERR_IO;
     efs_client_view_stop();
     if (efs_client_shutdown() != EFS_OK) rc = EFS_ERR_IO;
+    alarm(0);
     stop_perf_recorder();
-    if (!bytes || (!seconds && total && bytes != total)) rc = EFS_ERR_IO;
-    double wall = now_sec()-started;
-    printf("BENCH_%s kind=%s logical_bytes=%llu wall_s=%.6f logical_GiB_s=%.6f "
-           "workers=%u id=%llu rc=%d path=/%s\n", rc ? "FAIL" : "OK",
-           reading ? "read" : "write", (unsigned long long)bytes, wall,
-           bytes/(1073741824.0*wall), nw, (unsigned long long)id, rc, name);
+    if (!g_bench_said) bench_result(reading, bytes, now_sec()-started, nw, id, rc, name);
     return rc ? 1 : 0;
 }
 
