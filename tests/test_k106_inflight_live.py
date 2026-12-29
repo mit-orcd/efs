@@ -150,21 +150,24 @@ def k_read(m, rd):
 
 
 # GET_SEGMENT is the read of a file the packer has moved into a segment. The hold is on node 1 only and a read asks two of
-# the three members, so several small files are read: placement puts a data fragment of some of them on node 1.
-SMALL = {f's{i}': DATA[i:i + 16384] for i in range(8)}
+# the three members, so several segments are built (a batch at a time): placement puts a data fragment of one of them on node 1.
+SMALL = {f's{i}': DATA[i:i + 16384] for i in range(12)}
+BATCH = 2
 
 
 @kind('readsegment', 'EFS_MSG_GET_SEGMENT')
 def k_readsegment(m, rd):
-    for n, d in SMALL.items():
-        (m.path / n).write_bytes(d)
-    end = time.monotonic() + 60
     def packed():  # the last packed_total of each (member, group, term)
         return sum({(i, g, t): int(n) for i in (1, 2, 3)
                     for g, t, n in re.findall(r'packer: group=(\d+) term=(\d+) .*?packed_total=(\d+)', m.cluster.last_run(i))}.values())
-    while packed() < len(SMALL):
-        assert time.monotonic() < end, 'the packer did not pack the small files'
-        time.sleep(0.2)
+    names = list(SMALL)
+    for at in range(0, len(names), BATCH):
+        for n in names[at:at + BATCH]:
+            (m.path / n).write_bytes(SMALL[n])
+        end = time.monotonic() + 60
+        while packed() < at + BATCH:  # this batch is in a segment before the next one is written
+            assert time.monotonic() < end, 'the packer did not pack the small files'
+            time.sleep(0.2)
     return (lambda: all((rd.path / n).read_bytes() == d for n, d in SMALL.items())), lambda v: v is True
 
 
