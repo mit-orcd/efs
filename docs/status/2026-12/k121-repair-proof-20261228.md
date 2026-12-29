@@ -193,6 +193,21 @@ in a loop and was not placed: 63677 looks, 340 shrinks, no size that was neither
 | append, base and head | 1144 `append()` with `fsync()` on each, 220 / 240 shrinks, no errno, both mounts read the same bytes, **0 chunks replayed on either**: `truncate()` recalls the writer first, so no record crossed a shrink |
 | late record; coordinator killed | **NOTRUN**, as on the base |
 
+**Sanitizers**, product source of `dbaea22673`: ASan 14 entries PASS (`meta_apply`, `sim`, the report-wait, report-loop,
+K190 and W155 report entries); TSan 9 entries PASS (those that have a TSan form).
+
+**Existing truncate tests** on the same build (`make EFS_FAULTS=1 all tests/faults/efsd`):
+
+| test | head | base `72a451bd8f`, same host and build |
+|---|---|---|
+| `k121_recapture`, `pin_recovery`, `dup_entry`, `decision_rows`, `fwd`, `log_counts`, `late_entry`, `k208_epoch_wait`, `k208_old_epoch_set` | PASS | not run |
+| `k121_late_truncate` slow, fenced, overwrite | **NOTRUN**: "RESULT E", data intact, no refusal line | the same |
+| `k121_late_truncate` session | PASS (late copy refused) | "RESULT E" |
+| `k208_shrink_beside_fsync` | **NOTRUN**: the writer logs too few stale rounds ("the cell tested nothing") | the same, other sub-cells |
+
+The `late_truncate` arms have budgets from fcstor005; why they end E on fcstor004 was not looked into. K106, K109 and the
+`tests_for` lists were not run: the whole lists run on the joined head.
+
 **Carried by source only** (to the K row by name): the 6 s recovery of parked PREPAREs after a killed coordinator; how long
 a mount keeps a low size; K628's new-epoch `write()` route on a mount (unit only); a relabelled record on a mount (no
 order reaches it).
