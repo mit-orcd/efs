@@ -19,7 +19,8 @@ def function(name):
 forward = ''
 if 'static int host_cohort_group_prepare(' in s:
     start = s.index('static int host_cohort_group_prepare(', s.index('/* Forward only a same-transaction'))
-    forward = (function('static int host_prepare_resendable(')
+    forward = ('static int efs_meta_pin_stamped(const uint8_t *a, const uint8_t *b, uint32_t n) { (void)a; (void)b; (void)n; return 0; }\n'
+               + function('static int host_prepare_resendable(')
                + function('const uint8_t *server_raft_host_prepare_txid(')
                + s[start:s.index('\n}', start) + 2] + '\n')
 

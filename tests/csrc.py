@@ -248,7 +248,8 @@ def forward_prepare(s):
         a = s.index(head)
         return s[a:s.index('\n}\n', a) + 3]
     a = s.index('#define HOST_TXN_BATCH_BYTES')
-    out = (cut('static int host_prepare_resendable(') + command_cohort(s, forward_prepare_fixture=True)
+    stub = 'int efs_meta_pin_stamped(const uint8_t *a, const uint8_t *b, uint32_t n) { (void)a; (void)b; (void)n; return 0; }\n'
+    out = (stub + cut('static int host_prepare_resendable(') + command_cohort(s, forward_prepare_fixture=True)
            + s[a:s.index('static int host_txn_commit_ex(', a)])
     if 'static int host_cohort_group_prepare(' in s:
         at = s.index('static int host_cohort_group_prepare(', s.index('/* Forward only a same-transaction'))

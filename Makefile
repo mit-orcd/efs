@@ -2329,6 +2329,7 @@ tests/test_k543_overlap_line: tests/test_k543_overlap_line.c $(LIB)
 .PHONY: test-slow
 test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k543_overlap_line tests/test_k506_wrap_len tests/test_k506_wrap_compact tests/test_k506_lastkey_fault tests/test_k507_apply_read tests/test_k507_apply_compact tests/test_k507_apply_time tests/test_k507_key_length tests/test_k543_lastkey_fault tests/test_k549_pair_merge
 	python3 tests/test_readdir_large.py
+	python3 tests/test_k631_replay_zeros.py
 	./tests/test_k543_lastkey_fault
 	./tests/test_k543_overlap_line
 	python3 tests/test_append_prepared.py --mutations
@@ -2347,6 +2348,8 @@ test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k543_overlap_lin
 	python3 tests/test_k33_growth.py
 	python3 tests/test_k35_fsync_degraded.py
 	python3 tests/test_k121_late_entry.py
+	python3 tests/test_k121_repack.py
+	python3 tests/test_k208_shrink_beside_fsync.py
 	python3 tests/test_mount_silent_member.py
 	python3 tests/test_k38_shared_chunk_pressure.py
 	EFS_B6_MODES=slow python3 tests/test_b6_unavailable.py

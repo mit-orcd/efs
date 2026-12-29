@@ -39,6 +39,9 @@ import k33_daemons as k  # noqa: E402
 root = Path(__file__).resolve().parents[1]
 REFUSED_BY_STATE = re.compile(r'truncate refused: state moved')
 REFUSED_BY_SESSION = 'truncate refused: session not established'
+# K510's receipt probe answers a late copy before the state check: it logs `answered from receipt` when the session
+# holds, and refuses a revoked session with rc=-27 (EFS_ERR_FENCED) and no refusal line of its own.
+FENCED_AT_PROBE = re.compile(r'truncate not applied ino=\d+ rc=-27\b')
 
 
 def judge(mode, got, want, lines, commits):
@@ -49,7 +52,7 @@ def judge(mode, got, want, lines, commits):
         # An unrelated entry (session, lease, background work) can commit in the same window and move the
         # index (seen on nuc, wave 88: [71, 72, 72] with the handler's refusal line present), so a moved
         # index alone is not a proposal of the held copy: D needs the index moved AND no handler refusal.
-        refused = re.search(r'truncate refused: (state moved|session not established)', lines)
+        refused = re.search(r'truncate refused: (state moved|session not established)', lines) or FENCED_AT_PROBE.search(lines)
         proposed = len(set(commits)) != 1 and not refused
         return ('B' if not proposed else 'E') if got == want else 'D'
     # R the late copy was answered from the receipt of its committed identity (nothing cut); B the state check
@@ -58,12 +61,12 @@ def judge(mode, got, want, lines, commits):
     # replay line: red, and the log does not say whether an entry was proposed.
     if got != want:
         return 'D'
-    replay = 'truncate replayed from receipt' in lines
+    replay = 'truncate replayed from receipt' in lines or 'truncate answered from receipt' in lines
     if replay and not REFUSED_BY_STATE.search(lines):
         return 'R'
     if REFUSED_BY_STATE.search(lines):
         return 'B'
-    if mode == 'fenced' and REFUSED_BY_SESSION in lines:
+    if mode == 'fenced' and (REFUSED_BY_SESSION in lines or FENCED_AT_PROBE.search(lines)):
         return 'B'
     if 'truncate abandoned, its caller is gone' in lines:
         return 'A'
@@ -81,6 +84,10 @@ if sys.argv[1:2] == ['--judge-selftest']:
         ('session', SESSION, [71, 72, 72], 'B'),
         ('session', '', [71, 72, 72], 'E'),
         ('session', '', [5, 5], 'B'),
+        ('slow', 'truncate answered from receipt ino=1\n', [5, 5], 'R'),
+        ('fenced', 'truncate not applied ino=1 rc=-27\n', [5, 5], 'B'),
+        ('slow', 'truncate not applied ino=1 rc=-27\n', [5, 5], 'E'),
+        ('fenced', 'truncate not applied ino=1 rc=-14\n', [5, 5], 'E'),
     ]
     bad = [(m, l, c, want, judge(m, 'x', 'x', l, c)) for m, l, c, want in cases if judge(m, 'x', 'x', l, c) != want]
     assert not bad, bad
