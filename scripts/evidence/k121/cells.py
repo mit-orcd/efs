@@ -95,9 +95,10 @@ def storm(c, a, b):
         print(f'{call}: rounds {ROUNDS} errno {errs} longest {longest:.2f} s; truncate() shrinks {shrinks} errno {terrs} '
               f'longest {tlong} s', flush=True)
         bad |= not shrinks
-    print(f'server: shrinks applied {lines(c, r"applied truncate-lazy [^\n]*kind=1 rc=0")}, truncate looks refused '
-          f'{lines(c, "truncate refused: state moved")}, unlink/rename looks refused '
-          f'{lines(c, "victim refused: moved since")}')
+    applied = lines(c, r'applied truncate-lazy [^\n]*kind=1 rc=0')
+    refused = lines(c, 'truncate refused: state moved')
+    victims = lines(c, 'victim refused: moved since')
+    print(f'server: shrinks applied {applied}, truncate looks refused {refused}, unlink/rename looks refused {victims}')
     print('detections n/a, extra ReadIndex calls n/a: the repair is to count them (no counter on this build)')
     if bad:
         print('RESULT NOTRUN: no truncate() shrank')
