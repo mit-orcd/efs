@@ -794,7 +794,7 @@ Historical October 22 legend (retained):
 | K668 | a read() answered from the mount's own cache still asks a server for the file's attributes first: about 100 of 103 µs for 4 KiB | performance, measured | VERIFY | no | [K668](k/K668.md) |
 | K669 | creating a file sends the create request to the server twice, first only to ask whether it is already known | performance, measured | OPEN | no | [K669](k/K669.md) |
 | K670 | efs-bench over RDMA sets up no connection, and its last line still says BENCH_OK | benchmark tool; no mount is affected | OPEN | no | [K670](k/K670.md) |
-| K671 | eight readers are slower on eight files than on one shared file: 0.764 GiB/s in one directory, 1.155 in eight, against 1.404 GiB/s on one file (RDMA, 64 KiB reads) | client read path, many files | OPEN | no | [K671](k/K671.md) |
+| K671 | eight readers are slower on eight files of one directory than on one shared file: 0.764 against 1.404 GiB/s (RDMA, 64 KiB reads) | client read path, many files | OPEN | no | [K671](k/K671.md) |
 
 Current counts: 79 FIXED / 273 VERIFIED / 19 VERIFY / 22 CLOSED / 9 DECIDED / 269 OPEN (671 rows).
 <!-- K-REGISTER:END -->
