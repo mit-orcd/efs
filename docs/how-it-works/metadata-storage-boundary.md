@@ -41,8 +41,10 @@ definitions were in `store.c` at the wire revision.
 
 ## Shared code on the 1.0.2 branch
 
-Both targets link the node and peer table routines in `cluster_nodes.c`,
-the background rejoin in `cluster.c` and the heartbeat in `server_health.c`.
+Both targets link `libefs-meta.a`. It contains the node and peer table
+routines in `meta_nodes.c`, directory helpers in `cluster_nodes.c`,
+background rejoin in `meta_rejoin.c` and heartbeat in `server_health.c`.
+The archive excludes client objects. The caller supplies storage hooks.
 The heartbeat always samples expiry. Its storage call reads the live
 reclaim journal in `efsd`. In `efsd-meta`, `storage_none.c` returns zero
 reclaim counters because this mode has no fragment journal.
