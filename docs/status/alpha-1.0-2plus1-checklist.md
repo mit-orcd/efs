@@ -244,7 +244,7 @@ Historical October 22 legend (retained):
 | K118 | Local fragment rebuild skipped the degraded-mark check and retire mark | server / rebuild onto the rebuilding node (rest of K61) | VERIFIED | no | [K118](k/K118.md) |
 | K119 | A failed snapshot import blocks the member until a leader sends an image | server / Raft snapshot import, failed state | VERIFIED | no | [K119](k/K119.md) |
 | K120 | A blocking FLOCK that is sent again queues a second waiter | client, metadata / file locks under retry | VERIFIED | no | [K120](k/K120.md) |
-| K121 | A mutation the caller gave up on can still be applied later | client, metadata / late execution after a failed retry | OPEN | yes | [K121](k/K121.md) |
+| K121 | A mutation the caller gave up on can still be applied later | client, metadata / late execution after a failed retry | VERIFY | yes | [K121](k/K121.md) |
 | K122 | A late REPORT copy can publish a superseded object over a newer one | client, metadata / publication under retry | VERIFY | no | [K122](k/K122.md) |
 | K123 | TSan lane: packer moves none of the refused files after a member returns | test lane / packer after a member returns (TSan only) | VERIFIED | no | [K123](k/K123.md) |
 | K124 | TSan: unsynchronized retire counters (finisher against recovery thread) | data race on statistics counters (TSan lane) | VERIFIED | no | [K124](k/K124.md) |
@@ -751,7 +751,7 @@ Historical October 22 legend (retained):
 | K625 | on a full store an append is refused at close() and its bytes come later; meanwhile another mount sees the new size without the bytes | client, full store, what another mount reads; seen in two of three runs | OPEN | no | [K625](k/K625.md) |
 | K626 | unlink() of a last link on the transaction path can delete the row under a descriptor another client opens meanwhile | metadata, unlink beside open(); shown on a mount with a test hook, and without a hold for files moved across groups | OPEN | no | [K626](k/K626.md) |
 | K627 | every write() with O_APPEND of 4 KiB costs about 14 to 17 ms | performance, client and metadata; measured on 1.0.1 and on the 1.0.2 trial | OPEN | no | [K627](k/K627.md) |
-| K628 | stat() or read() beside a truncate() on another mount can see a size smaller than both the old and the new one | server, what another mount reads during truncate(); shown by a unit on 1.0.1's code, not on a mount | OPEN | unstated | [K628](k/K628.md) |
+| K628 | stat() or read() beside a truncate() on another mount can see a size smaller than both the old and the new one | server, what another mount reads during truncate(); shown by a unit on 1.0.1's code | VERIFY | unstated | [K628](k/K628.md) |
 | K629 | efs-mgmt raft-mkfs that arrives while the cluster forms by itself is refused after 20 s as "not formed" | server, administration; a false refusal; seen once, cause by source | OPEN | unstated | [K629](k/K629.md) |
 | K630 | efsd started by server.sh ends by SIGHUP when the terminal ends, if server.sh was the terminal's first program | server start script; the server ends uncleanly; shown with `script -qec` | OPEN | unstated | [K630](k/K630.md) |
 | K631 | a read over an older or half-written store during a snapshot import; after a resync it can cost confirmed bytes | server, metadata read beside snapshot import, and lost data; both red in units, never seen on a mount | OPEN | unstated | [K631](k/K631.md) |
@@ -776,7 +776,7 @@ Historical October 22 legend (retained):
 | K650 | a member starts a thread for every accepted connection and one per peer in every heartbeat round | performance by reading, not measured | OPEN | no | [K650](k/K650.md) |
 | K651 | every metadata read on a member waits for a round with a majority of the members, because leader leases based on clocks are not allowed | performance, a design choice on record; read in source, not measured | OPEN | no | [K651](k/K651.md) |
 
-Current counts: 73 FIXED / 253 VERIFIED / 18 VERIFY / 21 CLOSED / 9 DECIDED / 277 OPEN (651 rows).
+Current counts: 73 FIXED / 253 VERIFIED / 20 VERIFY / 21 CLOSED / 9 DECIDED / 275 OPEN (651 rows).
 <!-- K-REGISTER:END -->
 
 
