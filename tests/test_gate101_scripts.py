@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The 1.0.1 gate's readers check themselves on the lines the parts write, so that a changed line is caught by make test."""
 import tarfile
-import base64, re, subprocess, sys, tempfile
+import base64, os, re, subprocess, sys, tempfile
 from pathlib import Path
 
 gate = Path(__file__).resolve().parents[1] / 'scripts/evidence/gate101'
@@ -206,4 +206,46 @@ for sha, want in ((head, tree + '\n'), ('a' * 40, '')):
     assert got.stdout == want, ('p1b tree', sha, got)
 assert 'FULL=$full' in (gate / 'common.sh').read_text() and 'full=$FULL' in body, 'p1b: no commit id from the runner'
 
-print('PASS: gate101 readers check themselves (%d)' % (len(checks) + 10))
+# p7k122.sh's branches, run whole with a stub driver: within the bound, over it, wrong content, transport not named
+K122 = (gate / 'p7k122.sh').read_text()
+code = K122[K122.index('# k122_run TREE LOG'):K122.index('TR=rdma\ncase')]
+STUB = """import os, sys
+from pathlib import Path
+case = os.environ['CASE']
+kept = Path(os.environ['TMPDIR'], 'kept%d' % os.getpid()); kept.mkdir()
+tr = os.environ['EFS_TRANSPORT']
+line = 'efsd: transport tcp (EFS_TRANSPORT=tcp)' if tr == 'tcp' else 'efsd: transport rdma: rdma on mlx5_0 (x)'
+for n in ('n1', 'n2', 'n3', 'ma', 'mb'):
+    (kept / (n + '.log')).write_text('' if case == 'unnamed' and n == 'mb' else line + chr(10))
+slow = case == 'over'
+print('writers=4 mode=whole count=250 EIO=0 other_errors=0 longest=x')
+print('longest call %.2fs, bound 1.00s (tag+pwrite+fsync or close timing only): %s' % (1.4 if slow else 0.5, 'FAIL' if slow else 'PASS'))
+print('final content check: ' + ('FAIL' if case == 'content' else 'PASS'))
+print('replicas identical: PASS')
+print('kept %s' % kept)
+sys.exit(1 if case in ('over', 'content') else 0)
+"""
+for tr, case, want, built in (('rdma', 'good', 0, False), ('rdma', 'over', 3, True), ('rdma', 'content', 1, False),
+                              ('rdma', 'unnamed', 3, False), ('tcp', 'good', 0, False)):
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        (tmp / 'T/scripts/evidence/k122-tail').mkdir(parents=True)
+        (tmp / 'T/scripts/evidence/k122-tail/same_chunk_writers.py').write_text(STUB)
+        (tmp / 'T/scripts/evidence/gate101').mkdir()
+        (tmp / 'T/scripts/evidence/gate101/k122_judge.py').write_text((gate / 'k122_judge.py').read_text())
+        (tmp / 'T/tests').mkdir()
+        (tmp / 'T/tests/k33_daemons.py').write_text("HOST = '127.0.0.1'\n")
+        sh = ('timeout() { shift 3; "$@"; }\n'
+              'sed() { if [ "$1" = -i ]; then /usr/bin/sed -i "" "$2" "$3"; else /usr/bin/sed "$@"; fi; }\n'
+              'python3() { if [ "$1" = -c ]; then echo SPACE stub; else %s "$@"; fi; }\n' % sys.executable +
+              'old101() { echo BUILT-101; mkdir -p $D/old/tests; cp $T/tests/k33_daemons.py $D/old/tests/; }\n' +
+              code.replace('@TR@', tr).replace('@BASE@', 'b').replace('@BINS@', 'x') +
+              'T=$1/T D=$1 STORE=$1 MROOT=$1/m RUNID=r PAIRS=1; %s body\n' %
+              ('RDMA_DEV= RDMA_IP=' if tr == 'tcp' else 'RDMA_DEV=mlx5_0 RDMA_IP=10.0.0.1'))
+        got = subprocess.run(['bash', '-c', sh, '-', str(tmp)], capture_output=True, text=True,
+                             env=dict(os.environ, CASE=case, TMPDIR=str(tmp)))
+        assert got.returncode == want and ('BUILT-101' in got.stdout) == built, (tr, case, got.returncode, got.stdout,
+                                                                                 got.stderr)
+        assert (tmp / 'logs/head-01.log').exists() == built, (tr, case)
+
+print('PASS: gate101 readers check themselves (%d)' % (len(checks) + 11))
