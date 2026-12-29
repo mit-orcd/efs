@@ -28700,7 +28700,7 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
         struct host_mtime_ctx pctx;
         uint64_t idx = 0, term = 0;
         uint32_t clen = HOST_TRUNC_LAZY_LEN, glen = 0;
-        int captured;
+        int captured, by_receipt = 0;
 
         if (attempt)
             usleep(1000u << (attempt < 6 ? attempt : 6));
@@ -28782,12 +28782,18 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
         }
         if (rc == EFS_OK)
             rc = efs_meta_apply_truncate_precond(h->kv, ino, q, ex, rev,
-                                                 row.content_epoch, st.size);
+                                                 row.content_epoch, st.size, &by_receipt);
         if (rc == EFS_ERR_STALE)
             APPLY_LOG("raft-host: truncate refused: state moved since the caller looked ino=%llu\n",
                       (unsigned long long)ino);
         if (rc != EFS_OK)
             break;
+        /* K121: pins go out only on a tuple match (a stamped pin of a copy the apply answers from its receipt would
+         * raise a lane above the row). A receipt that appeared since the early read: the next attempt's read answers. */
+        if (by_receipt) {
+            rc = EFS_ERR_BUSY;
+            continue;
+        }
         /* Checked before anything of another copy is touched and before anything is proposed. */
         if (host_caller_gone(ino)) {
             rc = EFS_ERR_BUSY;
@@ -28810,6 +28816,9 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
         t.kind = size >= st.size && size >= row.base_size ?
                  EFS_META_TRUNCATE_EXTEND : EFS_META_TRUNCATE_SHRINK;
         t.q = *q;
+        if (t.kind == EFS_META_TRUNCATE_SHRINK &&
+            (rc = efs_meta_pin_stamp(plan, row.content_epoch + 1)) != EFS_OK)
+            break;
         cmd[0] = EFS_MD_CMD_TRUNCATE;
         cmd[1] = t.kind;
         wr64be(cmd + 2, t.ino);

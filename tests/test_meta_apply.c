@@ -8237,7 +8237,7 @@ static int k121_precond(struct efs_kv *kv, struct coord_ctx *cc, efs_ino_t ino,
     q.ack = ack;
     k121_look(kv, cc, ino, &now);
     return efs_meta_apply_truncate_precond(kv, ino, &q, &ex, now.rev, now.epoch,
-                                           now.size);
+                                           now.size, NULL);
 }
 
 static void test_k121_truncate_precond(void)
@@ -8635,6 +8635,8 @@ static void gfix_capture(struct gfix *f, uint8_t kind, uint64_t size, uint64_t s
     memcpy(f->t.q.id.client_uuid, f->uuid, sizeof(f->uuid));
     f->t.q.id.session_epoch = 1;
     f->t.q.id.seq = seq;
+    if (kind == EFS_META_TRUNCATE_SHRINK) /* as the handler */
+        CHECK(efs_meta_pin_stamp(&f->plan, r.content_epoch + 1) == EFS_OK, "stamp");
 }
 
 static void gfix_pin(struct gfix *f)
@@ -9426,17 +9428,7 @@ static void test_k121_order_unconditional_span(void)
  * real PREPARE, entry, RESOLVE and publish over it. They are green today: they test the design, not product code. */
 static void k121_stamp(struct k121_late *l)
 {
-    for (uint32_t i = 0; i < l->f.plan.npins; i++) {
-        struct efs_meta_mtime_image *im = &l->f.plan.pins[i];
-        struct lane_rec ln;
-
-        memset(&ln, 0, sizeof(ln));
-        if (im->expected_len != EFS_TXN_ABSENT)
-            CHECK(unpack_lane(im->expected, im->expected_len, &ln) == EFS_OK, "pinned row");
-        (void)lane_adopt(&ln, l->f.t.expect_epoch + 1);
-        pack_lane(im->value, &ln);
-        im->new_len = LANE_VAL;
-    }
+    CHECK(efs_meta_pin_stamp(&l->f.plan, l->f.t.expect_epoch + 1) == EFS_OK, "stamp");
 }
 
 static void k121_stamped_pin(struct k121_late *l)
@@ -9937,7 +9929,7 @@ static int k121_by_receipt(struct k121_late *l, const struct efs_opid_req *q)
 {
     struct efs_meta_trunc_expect none = {0};
 
-    return efs_meta_apply_truncate_precond(l->f.kv, l->f.ino, q, &none, 1, 1, 1) == EFS_OK;
+    return efs_meta_apply_truncate_precond(l->f.kv, l->f.ino, q, &none, 1, 1, 1, NULL) == EFS_OK;
 }
 
 /* B captures; A (same request) applies as an EXTEND; a write takes size past T; B sees SHRINK and passes on A's
@@ -9973,7 +9965,7 @@ static void k121_replay_order(const char *name, int early)
 
     CHECK(efs_meta_apply_getattr_rev(l.f.kv, l.f.ino, coord_fn, &l.f.cc, &st, &rev, NULL) == EFS_OK && st.size > T,
           "B sees a shrink");
-    CHECK(efs_meta_apply_truncate_precond(l.f.kv, l.f.ino, &bt.q, &ex, rev, l.old_epoch, st.size) == EFS_OK &&
+    CHECK(efs_meta_apply_truncate_precond(l.f.kv, l.f.ino, &bt.q, &ex, rev, l.old_epoch, st.size, NULL) == EFS_OK &&
               k121_by_receipt(&l, &bt.q), "B passes, by receipt");
     if (early) { /* B goes on: pins and entry */
         l.f.plan = bplan, l.f.g = bg, l.f.t = bt, l.f.txid = bid;

@@ -10,9 +10,6 @@ b = s.index('\nvoid server_raft_host_setattr(', a)
 # K628: the callback the library calls when a lane is above the inode row
 u = s.index('static int host_stat_lane_above(')
 above = s[u:s.index('\nstatic int host_read_inode_lanes_reuse(', u)]
-# K121: the precondition is to say whether it passed by receipt (`int *by_receipt`); until the header has it, the
-# stub cannot tell the handler, which is why the last case fails on today's handler.
-told = 'by_receipt' in (root / 'include/efs/meta_apply.h').read_text()
 code = r'''
 #include "efs/meta_apply.h"
 #include "efs/protocol.h"
@@ -59,6 +56,8 @@ static int host_resize_resolve(void *u,const struct efs_txid *t,const struct efs
 static int host_resize_resolve_at(void *u,const struct efs_txid *t,const struct efs_txn_parts *pp,uint32_t c,int d){(void)u;(void)t;(void)pp;(void)c;(void)d;return EFS_OK;}
 uint32_t efs_txn_coordinator(const struct efs_txid *t,const struct efs_txn_parts *pp){extern int k121_coord(void);(void)t;(void)pp;return k121_coord();}
 int efs_meta_capture_lane_pins(struct efs_kv *kv,efs_ino_t ino,efs_txn_coord_fn co,void *ctx,struct efs_meta_pin_plan *out){captures++;(void)kv;(void)ino;(void)co;(void)ctx;memset(out,0,sizeof(*out));{extern int k121_npins_now(void);out->npins=k121_npins_now();}return EFS_OK;}
+static unsigned stamps;
+int efs_meta_pin_stamp(struct efs_meta_pin_plan *p,uint64_t epoch){(void)p;assert(epoch>1);stamps++;return EFS_OK;}
 int efs_meta_pin_row(const struct efs_meta_pin_cmp *c,struct efs_meta_row *out){(void)c;(void)out;return EFS_OK;}
 int efs_meta_pin_guard_pack(const struct efs_meta_pin_guard *g,uint8_t *out,uint32_t cap,uint32_t *len){(void)g;assert(cap>=33);memset(out,0,33);*len=33;return EFS_OK;} /* the guard of a truncate without pins is 33 bytes (test_k121_guard asserts it), so the entry is 94 + 33 */
 #define APPLY_LOG(...) do {} while (0)
@@ -78,7 +77,7 @@ static int host_caller_gone(efs_ino_t ino){(void)ino;return ++gone_calls>=gone_a
 static int host_trunc_own_marks(struct efs_raft_host *p,efs_ino_t ino,const struct efs_opid_req *q,const struct efs_meta_pin_plan *plan,int *hint){(void)p;(void)ino;(void)q;(void)plan;(void)hint;if(!own_left)return 0;own_left--;return 1;}
 static int host_trunc_req_prepare(struct host_mtime_ctx *c,const struct efs_txid *t,const struct efs_txn_parts *pp,efs_ino_t ino,const struct efs_opid_req *q){(void)c;(void)t;(void)pp;(void)ino;(void)q;return EFS_OK;}
 static int host_sess_gate(struct efs_raft_host *p,efs_ino_t ino,const uint8_t *u,uint32_t e){(void)p;(void)ino;(void)u;(void)e;return sess_rc;}
-int efs_meta_apply_truncate_precond(struct efs_kv *kv,efs_ino_t ino,const struct efs_opid_req *q,const struct efs_meta_trunc_expect *ex,uint64_t revision,uint64_t epoch,uint64_t size''' + (',int *by_receipt' if told else '') + r'''){''' + ('*by_receipt=by_rcpt!=0;' if told else '') + 'if(by_rcpt==3&&preconds){preconds++;return EFS_ERR_STALE;}if(by_rcpt)receipt_mode=by_rcpt==1?1:by_rcpt==2?4:0;' + r'''(void)kv;(void)ino;(void)q;(void)size;preconds++;(void)epoch;assert(ex->revision==5&&revision==7);return precond_rc;}
+int efs_meta_apply_truncate_precond(struct efs_kv *kv,efs_ino_t ino,const struct efs_opid_req *q,const struct efs_meta_trunc_expect *ex,uint64_t revision,uint64_t epoch,uint64_t size,int *by_receipt){''' + '*by_receipt=by_rcpt!=0;' + 'if(by_rcpt==3&&preconds){preconds++;return EFS_ERR_STALE;}if(by_rcpt)receipt_mode=by_rcpt==1?1:by_rcpt==2?4:0;' + r'''(void)kv;(void)ino;(void)q;(void)size;preconds++;(void)epoch;assert(ex->revision==5&&revision==7);return precond_rc;}
 /* K510: the handler's receipt read (raft_host.c): no receipt for this identity in this harness */
 int efs_meta_apply_truncate_receipt(struct efs_kv *kv,efs_ino_t ino,const struct efs_opid_req *q,struct efs_opid_reply *rep){(void)kv;(void)q;receipt_calls++;if(receipt_mode==4){memset(rep,0,sizeof(*rep));rep->rc=EFS_ERR_STALE;return 1;}if(receipt_mode!=1)return 0;memset(rep,0,sizeof(*rep));rep->ino=ino;rep->rc=EFS_OK;return 1;}
 static void wr64be(uint8_t *p,uint64_t v){for(int i=7;i>=0;i--){p[i]=v;v>>=8;}}
@@ -89,7 +88,7 @@ static void stat_to_inode(const struct efs_meta_stat *st,struct efs_inode *out){
 static uint64_t now_us_(void){return 1;}
 static int raft_dbg_on(void){return 0;}
 ''' + above + s[a:b] + r'''
-static void reset(void){receipt_mode=captures=receipt_calls=0;gone_at=gone_calls=own_left=lock_finishes=finishes=reads[0]=reads[2]=collects=proposals=verdicts=forwarded=sess_rc=precond_rc=preconds=0;fail_group=-1;fail_verdict=post_error=0;read_epoch=1;hosted=1;}
+static void reset(void){stamps=receipt_mode=captures=receipt_calls=0;gone_at=gone_calls=own_left=lock_finishes=finishes=reads[0]=reads[2]=collects=proposals=verdicts=forwarded=sess_rc=precond_rc=preconds=0;fail_group=-1;fail_verdict=post_error=0;read_epoch=1;hosted=1;}
 int main(void){
  /* K628: the inode group's read index is taken anew, whatever the caller's read had covered; a refusal takes none */
  {uint8_t ig=efs_raft_shard_group(efs_kv_inode_shard(1));
@@ -103,7 +102,8 @@ int main(void){
  reset();host_truncate_lazy(1,10,0,0,&ex,&q,&out);
  assert(out.status==EFS_INODE_RPC_OK&&out.inode.size==10&&out.inode.content_epoch==2);
  assert(reads[0]==1&&reads[2]==1&&collects==2&&proposals==1&&finishes==1&&lock_finishes==1);
- for(uint64_t size=100;size<=200;size+=100){reset();host_truncate_lazy(1,size,0,0,&ex,&q,&out);assert(proposals==1&&!finishes&&lock_finishes==1);} /* not a shrink */
+ assert(stamps==1); /* K121: a shrink stamps its pins */
+ for(uint64_t size=100;size<=200;size+=100){reset();host_truncate_lazy(1,size,0,0,&ex,&q,&out);assert(proposals==1&&!finishes&&lock_finishes==1&&!stamps);} /* not a shrink */
  /* A second RPC must obtain both fences again. */
  host_truncate_lazy(1,10,0,0,&ex,&q,&out);assert(reads[0]==2&&reads[2]==2);
  reset();fail_verdict=1;host_truncate_lazy(1,10,0,0,&ex,&q,&out);

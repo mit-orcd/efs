@@ -96,6 +96,27 @@ int efs_meta_capture_lane_pins(struct efs_kv *kv, efs_ino_t ino,
     return efs_meta_capture_lane_pins_own(kv, ino, coord, ctx, out, 0);
 }
 
+/* K121: a shrink's pins carry the epoch it moves to, so COMMIT's RESOLVE fences the other group's lanes with it
+ * before any record of an older epoch can reach them (that group's apply reads no inode row). */
+int efs_meta_pin_stamp(struct efs_meta_pin_plan *plan, uint64_t epoch)
+{
+    for (uint32_t i = 0; plan && i < plan->npins; i++) {
+        struct efs_meta_mtime_image *im = &plan->pins[i];
+        struct lane_rec ln;
+
+        memset(&ln, 0, sizeof(ln));
+        if (im->expected_len != EFS_TXN_ABSENT) {
+            int rc = unpack_lane(im->expected, im->expected_len, &ln);
+            if (rc != EFS_OK)
+                return rc;
+        }
+        (void)lane_adopt(&ln, epoch);
+        pack_lane(im->value, &ln);
+        im->new_len = LANE_VAL;
+    }
+    return plan ? EFS_OK : EFS_ERR_INVAL;
+}
+
 int efs_meta_pin_row(const struct efs_meta_pin_cmp *cmp, struct efs_meta_row *out)
 {
     return cmp && out ? unpack_inode(cmp->row, INO_VAL, out) : EFS_ERR_INVAL;

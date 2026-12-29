@@ -330,7 +330,7 @@ int efs_meta_apply_truncate_precond(struct efs_kv *kv, efs_ino_t ino,
                                     const struct efs_opid_req *q,
                                     const struct efs_meta_trunc_expect *e,
                                     uint64_t revision, uint64_t epoch,
-                                    uint64_t size)
+                                    uint64_t size, int *by_receipt)
 {
     uint8_t k_rc[EFS_KV_KEY_MAX], v_rc[EFS_OPID_VAL_MAX];
     uint32_t krc = 0, vrc = sizeof(v_rc);
@@ -349,6 +349,8 @@ int efs_meta_apply_truncate_precond(struct efs_kv *kv, efs_ino_t ino,
     if (rc == 1 && getenv("EFS_FAULT_TRUNC_RECEIPT_MISS")) /* K121 receipt arm (test only): no receipt found */
         rc = 0;
 #endif
+    if (by_receipt)
+        *by_receipt = rc == 1;
     if (rc == 1)
         return EFS_OK;
     if (!e->revision || e->revision != revision || e->epoch != epoch ||

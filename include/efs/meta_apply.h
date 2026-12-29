@@ -1341,6 +1341,9 @@ int efs_meta_capture_lane_pins(struct efs_kv *kv, efs_ino_t ino,
 int efs_meta_capture_lane_pins_own(struct efs_kv *kv, efs_ino_t ino,
                                    efs_txn_coord_fn coord, void *ctx,
                                    struct efs_meta_pin_plan *out, int want_own);
+/* K121: a SHRINK's pins only: each pinned lane's new value is its captured one fenced at `epoch` (the row's
+ * epoch + 1); an absent lane gets a row. Never lowers a fence. */
+int efs_meta_pin_stamp(struct efs_meta_pin_plan *plan, uint64_t epoch);
 /* The inode row the plan captured (so the entry is built from exactly what it will compare). */
 int efs_meta_pin_row(const struct efs_meta_pin_cmp *cmp, struct efs_meta_row *out);
 /* The decision entry's compare, on the inode group's own state: OK when the
@@ -1384,12 +1387,13 @@ struct efs_meta_trunc_expect {
  * the identity already has a receipt (the apply answers the recorded result)
  * or when all three still equal what the caller observed; otherwise STALE,
  * with nothing written, so the caller refreshes and resends under a new
- * identity. A zero revision is never a match. */
+ * identity. A zero revision is never a match. `*by_receipt` (may be NULL) is 1 when the OK
+ * is the receipt's: the tuple was not compared, so nothing may be pinned on it. */
 int efs_meta_apply_truncate_precond(struct efs_kv *kv, efs_ino_t ino,
                                     const struct efs_opid_req *q,
                                     const struct efs_meta_trunc_expect *e,
                                     uint64_t revision, uint64_t epoch,
-                                    uint64_t size);
+                                    uint64_t size, int *by_receipt);
 /* K510: the handler's receipt read before any pin or proposal: 1 when this identity has a receipt (*rep holds its
  * recorded result), 0 when none, negative on error. The apply itself is unchanged (1.0.1 order). */
 int efs_meta_apply_truncate_receipt(struct efs_kv *kv, efs_ino_t ino, const struct efs_opid_req *q,
