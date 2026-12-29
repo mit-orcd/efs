@@ -4,7 +4,8 @@
 # and every efsd's and mount's log naming the transport is PASS, and 1.0.1 is not built. Over 1.00 s with nothing else
 # wrong: build 1.0.1 and run 50 pairs, the order swapped in every second pair, judged by k122_judge.py; the first run is
 # printed, not counted. Wrong content, a failed call or a call of 30 s: FAIL, no pairs. Transport not named: NOTRUN.
-# TRANSPORT rdma (default) runs on the card's address; tcp, for an over-bound TCP reading of part 1, on loopback. Every
+# A trial (no GATE_RELEASE) never starts the pairs. TRANSPORT rdma (default) runs on the card's address; tcp answers an
+# over-bound TCP reading of part 1: no first run, the pairs straight away, on loopback. Every
 # run's directory is kept (about 40 MB each). About 9 s a run. PAIRS=1 is the dry pass of the pairs (judge: NOTRUN).
 # Usage: p7k122.sh COMMIT [HOST] [rdma|tcp]
 . "$(dirname "$0")/common.sh"
@@ -69,11 +70,14 @@ print("SPACE free %.0f GB of %.0f GB, needs %.0f GB" % (u.free / 1e9, u.total / 
     case $STORE in /data1/[0-9][0-9]/*) export EFS_MOUNT_ROOT=/tmp/efs/mounts/p$RUNID ;; *) export EFS_MOUNT_ROOT=$MROOT ;; esac
     mkdir -p $EFS_MOUNT_ROOT || return 1
     local k122_rc k122_unnamed= rc
-    k122_run $D/head $D/first.log
-    k122_first $D/first.log $k122_rc "$k122_unnamed" > $D/first.out; rc=$?
-    cat $D/first.out
-    [ $rc = 3 ] && cp $D/first.out $D/notrun.txt
-    [ $rc = 2 ] || return $rc
+    if [ @TR@ = rdma ]; then   # tcp answers part 1's over-bound reading: straight to the pairs
+        k122_run $D/head $D/first.log
+        k122_first $D/first.log $k122_rc "$k122_unnamed" > $D/first.out; rc=$?
+        cat $D/first.out
+        [ $rc = 3 ] && cp $D/first.out $D/notrun.txt
+        [ $rc = 2 ] || return $rc
+        [ -n "$GATE_RELEASE" ] || { echo "over the bound in a trial: the pairs are not started" | tee $D/notrun.txt; return 3; }
+    fi
     old101 @BASE@ "@BINS@" || return 1
     mkdir -p $D/old/scripts/evidence/k122-tail \
         && cp $T/scripts/evidence/k122-tail/same_chunk_writers.py $D/old/scripts/evidence/k122-tail/ || return 1

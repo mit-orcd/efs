@@ -217,17 +217,17 @@ tr = os.environ['EFS_TRANSPORT']
 line = 'efsd: transport tcp (EFS_TRANSPORT=tcp)' if tr == 'tcp' else 'efsd: transport rdma: rdma on mlx5_0 (x)'
 for n in ('n1', 'n2', 'n3', 'ma', 'mb'):
     (kept / (n + '.log')).write_text('' if case == 'unnamed' and n == 'mb' else line + chr(10))
-slow = case in ('over', 'overbad')
+slow = case in ('over', 'overbad', 'overtrial')
 print('writers=4 mode=whole count=250 EIO=0 other_errors=0 longest=x')
 print('longest call %.2fs, bound 1.00s (tag+pwrite+fsync or close timing only): %s' % (1.4 if slow else 0.5, 'FAIL' if slow else 'PASS'))
 print('final content check: ' + ('FAIL' if case in ('content', 'overbad') else 'PASS'))
 print('replicas identical: PASS')
 print('kept %s' % kept)
-sys.exit(1 if case in ('over', 'content', 'overbad') else 0)
+sys.exit(1 if case in ('over', 'content', 'overbad', 'overtrial') else 0)
 """
-for tr, case, want, built in (('rdma', 'good', 0, False), ('rdma', 'over', 3, True), ('rdma', 'content', 1, False),
+for tr, case, want, built in (('rdma', 'good', 0, False), ('rdma', 'over', 3, True), ('rdma', 'overtrial', 3, False), ('rdma', 'content', 1, False),
                               ('rdma', 'overbad', 1, False),
-                              ('rdma', 'unnamed', 3, False), ('tcp', 'good', 0, False)):
+                              ('rdma', 'unnamed', 3, False), ('tcp', 'good', 3, True)):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         (tmp / 'T/scripts/evidence/k122-tail').mkdir(parents=True)
@@ -241,12 +241,13 @@ for tr, case, want, built in (('rdma', 'good', 0, False), ('rdma', 'over', 3, Tr
               'python3() { if [ "$1" = -c ]; then echo SPACE stub; else %s "$@"; fi; }\n' % sys.executable +
               'old101() { echo BUILT-101; mkdir -p $D/old/tests; cp $T/tests/k33_daemons.py $D/old/tests/; }\n' +
               code.replace('@TR@', tr).replace('@BASE@', 'b').replace('@BINS@', 'x') +
+              'GATE_RELEASE=%s\n' % ('' if case == 'overtrial' else 'a' * 40) +
               'T=$1/T D=$1 STORE=$1 MROOT=$1/m RUNID=r PAIRS=1; %s body\n' %
               ('RDMA_DEV= RDMA_IP=' if tr == 'tcp' else 'RDMA_DEV=mlx5_0 RDMA_IP=10.0.0.1'))
         got = subprocess.run(['bash', '-c', sh, '-', str(tmp)], capture_output=True, text=True,
                              env=dict(os.environ, CASE=case, TMPDIR=str(tmp)))
         assert got.returncode == want and ('BUILT-101' in got.stdout) == built, (tr, case, got.returncode, got.stdout,
                                                                                  got.stderr)
-        assert (tmp / 'logs/head-01.log').exists() == built, (tr, case)
+        assert (tmp / 'logs/head-01.log').exists() == built and (tmp / 'first.log').exists() == (tr == 'rdma'), (tr, case)
 
 print('PASS: gate101 readers check themselves (%d)' % (len(checks) + 11))
