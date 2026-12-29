@@ -116,6 +116,7 @@ static int check_cb(void *user, const uint8_t *key, uint32_t klen,
     rc = efs_meta_apply_get_inode(c->kv, d.ino, &r);
     if (rc == EFS_ERR_NOT_FOUND) {
         c->rc = EFS_ERR_IO; /* I9 */
+        efs_meta_apply_rows_ino = d.ino;
         return 1;
     }
     if (rc != EFS_OK) {

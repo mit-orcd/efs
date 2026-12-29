@@ -6,7 +6,7 @@
  * The new-low-row arms also write one row below the old segment, so rewritten rows are looked up in it.
  *
  * The faults are injected under kv_seg.c alone and only while kv_seg_last_key() is on the stack:
- * link with -Wl,--wrap=pread -Wl,--wrap=malloc (macOS: compile kv_seg.c with -Dpread=__wrap_pread
+ * link with -Wl,--wrap=pread -Wl,--wrap=malloc -Wl,--wrap=fsync (macOS: compile kv_seg.c with -Dpread=__wrap_pread
  * -Dmalloc=__wrap_malloc). */
 #include "efs/common.h"
 #include "efs/kv.h"
@@ -15,6 +15,9 @@
 #include <assert.h>
 #include <dirent.h>
 #include <fcntl.h>
+#include <signal.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
 #include <errno.h>
 #include <execinfo.h>
 #include <stdio.h>
@@ -29,6 +32,7 @@
 static struct efs_kv_lsm_cfg cfg = {.sync_mode = EFS_KV_LSM_NOSYNC, .memtable_max = 64u << 20, .l0_max = 512};
 static _Atomic int fail_read, fail_alloc, fail_l1_only; /* _Atomic: arms E set them under a running compactor */
 static _Atomic unsigned failed_reads, failed_allocs;
+static _Atomic int fail_merge; /* reads of a level 1 input outside kv_seg_last_key: the merge's own */
 static _Atomic int outside_open; /* arms E: allocations still to fail in the compaction's reads of the last block */
 
 #ifdef __APPLE__
@@ -69,9 +73,26 @@ static int in_last_key(void)
     return in ? 1 + open : 0; /* 2: inside an open */
 }
 
+static int fail_fsync; /* errno every fsync fails with: the segment writers', on their finish threads */
+int __real_fsync(int fd);
+int __wrap_fsync(int fd)
+{
+    int err = __atomic_load_n(&fail_fsync, __ATOMIC_ACQUIRE);
+    if (err) {
+        errno = err;
+        return -1;
+    }
+    return __real_fsync(fd);
+}
+
 ssize_t __wrap_pread(int fd, void *p, size_t n, off_t off)
 {
     if (fail_read && in_last_key() && (!fail_l1_only || level1(fd))) {
+        failed_reads++;
+        errno = EIO;
+        return -1;
+    }
+    if (fail_merge && !in_last_key() && level1(fd)) {
         failed_reads++;
         errno = EIO;
         return -1;
@@ -167,6 +188,14 @@ static int arm(const char *root, const char *name, int at_open, int enomem, int 
     printf("K543-lastkey %-26s compaction rc %d (%s), %u reads and %u allocations failed\n", name, rc,
            rc == EFS_OK ? "success" : "failed", failed_reads, failed_allocs);
     bad = look(kv, name, "after it");
+    if (!at_open) { /* only the new file fails: it must not replace the old ones */
+        int refused = rc != EFS_OK && efs_kv_lsm_store_bad(kv) == !enomem;
+        if (enomem) /* a passing cause: the same store merges again */
+            refused &= efs_kv_lsm_compact(kv) == EFS_OK && !look(kv, name, "merged again");
+        printf("K543-lastkey %-26s unreadable output %s, store_bad %d\n", name, refused ? "refused" : "ACCEPTED",
+               efs_kv_lsm_store_bad(kv));
+        bad |= !refused;
+    }
     efs_kv_lsm_close(kv);
     kv = efs_kv_lsm_open(dir, &cfg);
     assert(kv);
@@ -175,10 +204,121 @@ static int arm(const char *root, const char *name, int at_open, int enomem, int 
     return bad;
 }
 
+/* The merge cannot READ a block of an input: a failed store, and no output. */
+static int merge_read_arm(const char *root)
+{
+    char dir[EFS_TEST_PATH + 64];
+    uint8_t k[EFS_KV_KEY_MAX], v[VAL];
+    uint32_t kl = 0;
+
+    snprintf(dir, sizeof(dir), "%s/M-merge-input-EIO", root);
+    struct efs_kv *kv = efs_kv_lsm_open(dir, &cfg);
+    assert(kv);
+    for (uint32_t i = 0; i < ROWS; i++) {
+        row(i, k, &kl, v, 'o');
+        assert(efs_kv_put(kv, k, kl, v, VAL) == EFS_OK);
+    }
+    assert(efs_kv_lsm_flush(kv) == EFS_OK && efs_kv_lsm_compact(kv) == EFS_OK);
+    for (uint32_t i = 0; i < 2 * GONE; i++) {
+        row(i, k, &kl, v, 'n');
+        assert(efs_kv_put(kv, k, kl, v, VAL) == EFS_OK);
+    }
+    assert(efs_kv_lsm_flush(kv) == EFS_OK);
+    failed_reads = 0;
+    fail_merge = 1;
+    int rc = efs_kv_lsm_compact(kv);
+    fail_merge = 0;
+    int bad = efs_kv_lsm_store_bad(kv);
+    printf("K543-lastkey %-26s compaction rc %d, %u reads failed, store_bad %d\n", "M-merge-input-EIO", rc, failed_reads, bad);
+    efs_kv_lsm_close(kv);
+    return !(failed_reads && rc != EFS_OK && bad);
+}
+
+/* The flush cannot read its own new file back: refused, the log stays, every row is served and comes back. */
+static int flush_read_arm(const char *root)
+{
+    char dir[EFS_TEST_PATH + 64], path[EFS_TEST_PATH + 384];
+    uint8_t k[EFS_KV_KEY_MAX], v[VAL], got[VAL];
+    uint32_t kl = 0, served = 0, back = 0;
+    off_t wal = 0;
+
+    snprintf(dir, sizeof(dir), "%s/L-flush-readback-EIO", root);
+    struct efs_kv *kv = efs_kv_lsm_open(dir, &cfg);
+    assert(kv);
+    for (uint32_t i = 0; i < ROWS; i++) {
+        row(i, k, &kl, v, 'o');
+        assert(efs_kv_put(kv, k, kl, v, VAL) == EFS_OK);
+    }
+    failed_reads = 0;
+    fail_read = 1;
+    int rc = efs_kv_lsm_flush(kv);
+    if (rc == EFS_OK)
+        rc = efs_kv_lsm_quiesce(kv);
+    fail_read = 0;
+    int bad = efs_kv_lsm_store_bad(kv);
+    for (uint32_t i = 0; i < ROWS; i++) {
+        size_t n = sizeof(got);
+        row(i, k, &kl, v, 'o');
+        served += efs_kv_get(kv, k, kl, got, &n) == EFS_OK && !memcmp(got, v, VAL);
+    }
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    assert(d);
+    while ((e = readdir(d))) {
+        struct stat st;
+        snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
+        if (strstr(e->d_name, "wal") && !stat(path, &st))
+            wal += st.st_size;
+    }
+    closedir(d);
+    efs_kv_lsm_close(kv);
+    kv = efs_kv_lsm_open(dir, &cfg);
+    assert(kv);
+    for (uint32_t i = 0; i < ROWS; i++) {
+        size_t n = sizeof(got);
+        row(i, k, &kl, v, 'o');
+        back += efs_kv_get(kv, k, kl, got, &n) == EFS_OK && !memcmp(got, v, VAL);
+    }
+    efs_kv_lsm_close(kv);
+    int ok = failed_reads && rc != EFS_OK && bad && wal >= ROWS * VAL && served == ROWS && back == ROWS;
+    printf("K543-lastkey %-26s flush rc %d, store_bad %d, log %lld bytes, %u served, %u back: %s\n",
+           "L-flush-readback-EIO", rc, bad, (long long)wal, served, back, ok ? "PASS" : "FAIL");
+    return !ok;
+}
+
+/* The merge's range step cannot read a level 0 file's last key: a failed store, as for any input it cannot read. */
+static int range_read_arm(const char *root)
+{
+    char dir[EFS_TEST_PATH + 64];
+    uint8_t k[EFS_KV_KEY_MAX], v[VAL];
+    uint32_t kl = 0;
+
+    snprintf(dir, sizeof(dir), "%s/R-level0-last-key-EIO", root);
+    struct efs_kv *kv = efs_kv_lsm_open(dir, &cfg);
+    assert(kv);
+    for (uint32_t i = 0; i < ROWS; i++) {
+        row(i, k, &kl, v, 'o');
+        assert(efs_kv_put(kv, k, kl, v, VAL) == EFS_OK);
+    }
+    assert(efs_kv_lsm_flush(kv) == EFS_OK);
+    efs_kv_lsm_close(kv);
+    failed_reads = 0;
+    fail_read = 1;
+    kv = efs_kv_lsm_open(dir, &cfg);
+    assert(kv);
+    int rc = efs_kv_lsm_compact(kv);
+    fail_read = 0;
+    int bad = efs_kv_lsm_store_bad(kv);
+    printf("K543-lastkey %-26s compaction rc %d, %u reads failed, store_bad %d\n", "R-level0-last-key-EIO", rc,
+           failed_reads, bad);
+    efs_kv_lsm_close(kv);
+    return !(failed_reads && rc != EFS_OK && bad);
+}
+
 /* The last block does not PARSE: bit 20 of the value length of its middle entry. The walk stops there and the
  * entry before becomes the last key, with no error. Rows of the first blocks are then deleted or rewritten: the
  * compaction must not answer success with a deleted row back or an old value. */
-static void damage(const char *dir)
+static void damage(const char *dir, int tail)
 {
     char path[EFS_TEST_PATH + 384] = "";
     DIR *d = opendir(dir);
@@ -205,6 +345,27 @@ static void damage(const char *dir)
     for (o = off; o < off + len; n++)
         o += 9 + efs_load_le32(b + o + 1) + efs_load_le32(b + o + 5);
     o = off;
+    if (tail == 2) { /* a middle record swallows its neighbour exactly, so the walk goes on; a later record is damaged */
+        for (uint32_t i = 0; i < n / 2; i++)
+            o += 9 + efs_load_le32(b + o + 1) + efs_load_le32(b + o + 5);
+        uint32_t here = 9 + efs_load_le32(b + o + 1) + efs_load_le32(b + o + 5);
+        uint32_t next = 9 + efs_load_le32(b + o + here + 1) + efs_load_le32(b + o + here + 5);
+        uint32_t far = o + here + next;
+        far += 9 + efs_load_le32(b + far + 1) + efs_load_le32(b + far + 5);
+        uint32_t vl = efs_load_le32(b + o + 5) + next;
+        uint8_t le[4] = {(uint8_t)vl, (uint8_t)(vl >> 8), (uint8_t)(vl >> 16), (uint8_t)(vl >> 24)}, op = 0x7f;
+        assert(pwrite(fd, le, 4, o + 5) == 4 && pwrite(fd, &op, 1, far) == 1 && close(fd) == 0);
+        return;
+    }
+    if (tail) { /* the last record but one swallows the last but 4 bytes: every length up to there is in bounds */
+        for (uint32_t i = 0; i < n - 2; i++)
+            o += 9 + efs_load_le32(b + o + 1) + efs_load_le32(b + o + 5);
+        uint32_t vl = efs_load_le32(b + o + 5) + (off + len - (o + 9 + efs_load_le32(b + o + 1) +
+                                                             efs_load_le32(b + o + 5))) - 4;
+        uint8_t le[4] = {(uint8_t)vl, (uint8_t)(vl >> 8), (uint8_t)(vl >> 16), (uint8_t)(vl >> 24)};
+        assert(pwrite(fd, le, 4, o + 5) == 4 && close(fd) == 0);
+        return;
+    }
     for (uint32_t i = 0; i < n / 2; i++)
         o += 9 + efs_load_le32(b + o + 1) + efs_load_le32(b + o + 5);
     uint8_t c = b[o + 7] ^ 0x10;
@@ -226,7 +387,7 @@ static int parse_arm(const char *root)
     }
     assert(efs_kv_lsm_flush(kv) == EFS_OK && efs_kv_lsm_compact(kv) == EFS_OK);
     efs_kv_lsm_close(kv);
-    damage(dir);
+    damage(dir, 0);
     kv = efs_kv_lsm_open(dir, &cfg);
     assert(kv);
     for (uint32_t i = 0; i < 2 * GONE; i++) {
@@ -323,12 +484,159 @@ static int background_arm(const char *root, const char *name, int nfail, int eio
     int put = efs_kv_put(kv, k, kl, v, VAL);
     printf("K543-lastkey %-26s %u allocations failed, flush rc %d, quiesce rc %d, then put() rc %d\n", name,
            failed_allocs, flush, quiesce, put);
-    int bad = look(kv, name, "after it") | (said != want);
+    /* K545: only an unreadable segment or EIO makes the store bad; a failed malloc does not. */
+    printf("K543-lastkey %-26s store_bad %d, expected %d\n", name, efs_kv_lsm_store_bad(kv), eio);
+    int bad = look(kv, name, "after it") | (said != want) | (efs_kv_lsm_store_bad(kv) != eio);
     efs_kv_lsm_close(kv);
     kv = efs_kv_lsm_open(dir, &cfg);
     assert(kv);
     printf("K543-lastkey %-26s after reopen put() rc %d\n", name, efs_kv_put(kv, k, kl, v, VAL));
     bad |= look(kv, name, "after reopen");
+    efs_kv_lsm_close(kv);
+    return bad;
+}
+
+/* K545: a flush refused room (the file size limit standing in for a full drive: EFBIG) fails the flush and takes no
+ * more writes, but says nothing against the store. */
+static int full_arm(const char *root)
+{
+    char dir[EFS_TEST_PATH + 64];
+    uint8_t k[EFS_KV_KEY_MAX], v[VAL];
+    uint32_t kl = 0;
+    struct rlimit was, small;
+
+    snprintf(dir, sizeof(dir), "%s/full", root);
+    struct efs_kv *kv = efs_kv_lsm_open(dir, &cfg);
+    assert(kv);
+    for (uint32_t i = 0; i < ROWS; i++) {
+        row(i, k, &kl, v, 'o');
+        assert(efs_kv_put(kv, k, kl, v, VAL) == EFS_OK);
+    }
+    signal(SIGXFSZ, SIG_IGN);
+    assert(!getrlimit(RLIMIT_FSIZE, &was));
+    small = was;
+    small.rlim_cur = 4096;
+    fflush(stdout);
+    assert(!setrlimit(RLIMIT_FSIZE, &small));
+    int rc = efs_kv_lsm_flush(kv);
+    if (rc == EFS_OK)
+        rc = efs_kv_lsm_quiesce(kv);
+    assert(!setrlimit(RLIMIT_FSIZE, &was));
+    int bad = rc == EFS_OK || efs_kv_lsm_store_bad(kv);
+    printf("K543-lastkey %-26s flush rc %d, store_bad %d\n", "F-no-room", rc, efs_kv_lsm_store_bad(kv));
+    efs_kv_lsm_close(kv);
+    /* a full drive met by the log itself is not a bad store either */
+    snprintf(dir, sizeof(dir), "%s/full-log", root);
+    kv = efs_kv_lsm_open(dir, &cfg);
+    assert(kv);
+    small.rlim_cur = 1u << 20;
+    assert(!setrlimit(RLIMIT_FSIZE, &small));
+    int put = EFS_OK;
+    for (uint32_t i = 0; i < 100000 && put == EFS_OK; i++) {
+        row(i, k, &kl, v, 'o');
+        put = efs_kv_put(kv, k, kl, v, VAL);
+    }
+    assert(!setrlimit(RLIMIT_FSIZE, &was));
+    printf("K543-lastkey %-26s put rc %d, store_bad %d\n", "F-no-room-log", put, efs_kv_lsm_store_bad(kv));
+    bad |= put == EFS_OK || efs_kv_lsm_store_bad(kv);
+    efs_kv_lsm_close(kv);
+    return bad;
+}
+
+/* K545: a segment's write fails. EIO, and EROFS (a file system turned read-only), make the store bad; no space does
+ * not. Keys of several shards give several ranges, so the segments finish on threads of their own, whose errno the
+ * flush thread never sees. */
+static int write_arm(const char *root, const char *name, int err, int want)
+{
+    char dir[EFS_TEST_PATH + 64];
+    uint8_t k[EFS_KV_KEY_MAX], v[VAL];
+    uint32_t kl = 0;
+
+    snprintf(dir, sizeof(dir), "%s/%s", root, name);
+    struct efs_kv *kv = efs_kv_lsm_open(dir, &cfg);
+    assert(kv);
+    memset(v, 'o', VAL);
+    for (uint32_t i = 0; i < 64; i++) {
+        assert(efs_kv_key_inode((uint16_t)(i % 16 * 256), i + 10, k, &kl) == EFS_OK);
+        assert(efs_kv_put(kv, k, kl, v, VAL) == EFS_OK);
+    }
+    __atomic_store_n(&fail_fsync, err, __ATOMIC_RELEASE);
+    int rc = efs_kv_lsm_flush(kv);
+    if (rc == EFS_OK)
+        rc = efs_kv_lsm_quiesce(kv);
+    __atomic_store_n(&fail_fsync, 0, __ATOMIC_RELEASE);
+    int bad = rc == EFS_OK || efs_kv_lsm_store_bad(kv) != want;
+    printf("K543-lastkey %-26s flush rc %d, store_bad %d, expected %d\n", name, rc, efs_kv_lsm_store_bad(kv), want);
+    efs_kv_lsm_close(kv);
+    return bad;
+}
+
+static int count_cb(void *u, const uint8_t *k, uint32_t kl, const uint8_t *v, uint32_t vl)
+{
+    (void)k; (void)kl; (void)v; (void)vl;
+    ++*(uint32_t *)u;
+    return 0;
+}
+
+/* The last block parses short. A get of a row behind the damage, a scan and a merge each fail: never "absent", never
+ * fewer rows with success. */
+static int short_arm(const char *root, const char *name, int tail)
+{
+    char dir[EFS_TEST_PATH + 64];
+    uint8_t k[EFS_KV_KEY_MAX], v[VAL], got[VAL];
+    static uint8_t wide[1u << 16];
+    uint32_t kl = 0, seen = 0;
+    size_t n = sizeof(got);
+
+    snprintf(dir, sizeof(dir), "%s/%s", root, name);
+    struct efs_kv *kv = efs_kv_lsm_open(dir, &cfg);
+    assert(kv);
+    for (uint32_t i = 0; i < ROWS; i++) {
+        row(i, k, &kl, v, 'o');
+        assert(efs_kv_put(kv, k, kl, v, VAL) == EFS_OK);
+    }
+    assert(efs_kv_lsm_flush(kv) == EFS_OK && efs_kv_lsm_compact(kv) == EFS_OK);
+    efs_kv_lsm_close(kv);
+    damage(dir, tail);
+    kv = efs_kv_lsm_open(dir, &cfg);
+    assert(kv);
+    row(ROWS - 1, k, &kl, v, 'o');
+    int get = efs_kv_get(kv, k, kl, got, &n);
+    int scan = efs_kv_scan(kv, count_cb, &seen);
+    struct efs_kv_lsm_snapshot *snap = NULL;
+    uint32_t snapped = 0;
+    assert(efs_kv_lsm_snapshot_pin(kv, 1u << 20, &snap) == EFS_OK);
+    int sscan = efs_kv_lsm_snapshot_scan(snap, (const uint8_t *)"", 0, NULL, 0, count_cb, &snapped);
+    /* a key the live get refuses must not be answered through a snapshot's point get */
+    int sget = 0;
+    for (uint32_t i = 0; i < ROWS; i++) {
+        uint32_t m = sizeof(wide);
+        size_t ln = sizeof(wide);
+        row(i, k, &kl, v, 'o');
+        int live = efs_kv_get(kv, k, kl, wide, &ln);
+        int g = efs_kv_lsm_snapshot_get(snap, k, kl, wide, &m);
+        if (live != EFS_OK && live != EFS_ERR_NOT_FOUND && (g == EFS_OK || g == EFS_ERR_NOT_FOUND) && !sget++)
+            printf("K543-lastkey %-26s row %u: live get rc %d, snapshot get rc %d, %u bytes (%u written)\n", name, i,
+                   live, g, g ? 0 : m, VAL);
+    }
+    efs_kv_lsm_snapshot_release(snap);
+    printf("K543-lastkey %-26s snapshot scan rc %d after %u rows\n", name, sscan, snapped);
+    for (uint32_t i = 0; i < ROWS / 2; i++) { /* enough new rows that the merge is due and reads the old file */
+        row(i, k, &kl, v, 'n');
+        assert(efs_kv_put(kv, k, kl, v, VAL) == EFS_OK);
+    }
+    assert(efs_kv_lsm_flush(kv) == EFS_OK);
+    int merge = efs_kv_lsm_compact(kv);
+    assert(merge != EFS_ERR_BUSY); /* a merge that is not due proves nothing */
+    if (merge == EFS_OK) {
+        uint32_t after = 0;
+        int rc = efs_kv_scan(kv, count_cb, &after);
+        printf("K543-lastkey %-26s the merge PUBLISHED: then scan rc %d, %u of %u rows\n", name, rc, after, ROWS);
+    }
+    fflush(stdout);
+    int bad = get == EFS_OK || get == EFS_ERR_NOT_FOUND || scan == EFS_OK || sscan == EFS_OK || sget || merge == EFS_OK;
+    printf("K543-lastkey %-26s get rc %d, scan rc %d after %u of %u rows, merge rc %d: %s\n", name, get, scan, seen,
+           ROWS, merge, bad ? "FAIL" : "PASS");
     efs_kv_lsm_close(kv);
     return bad;
 }
@@ -347,9 +655,19 @@ int main(void)
     failed |= arm(root, "A-EIO-new-low-row", 1, 0, 1);
     failed |= arm(root, "C-ENOMEM-new-low-row", 1, 1, 1);
     failed |= parse_arm(root);
+    failed |= short_arm(root, "D-short-get-scan-merge", 0);
+    failed |= short_arm(root, "D-tail-get-scan-merge", 1);
+    failed |= short_arm(root, "D-swallow-get-scan-merge", 2);
     failed |= background_arm(root, "E1-ENOMEM-once", 1, 0);
     failed |= background_arm(root, "E2-ENOMEM-twice", 2, 0);
     failed |= background_arm(root, "E3-EIO", 0, 1);
+    failed |= full_arm(root);
+    failed |= merge_read_arm(root);
+    failed |= flush_read_arm(root);
+    failed |= range_read_arm(root);
+    failed |= write_arm(root, "W-EIO", EIO, 1);
+    failed |= write_arm(root, "W-EROFS", EROFS, 1);
+    failed |= write_arm(root, "W-ENOSPC", ENOSPC, 0);
     printf("K543-lastkey %s\n", failed ? "FAIL" : "PASS");
     return failed;
 }

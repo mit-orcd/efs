@@ -14,7 +14,10 @@ __thread int efs_tls_path_hint,efs_tls_path_used;
 __thread const struct efs_put_first_ctx *efs_tls_put_first_ctx; /* K340 */
 __thread uint64_t efs_tls_retire_mark=EFS_RETIRE_MARK_NONE;
 uint64_t server_fragment_retire_mark(efs_export_id_t e,efs_ino_t i,uint32_t c,uint32_t f){(void)e;(void)i;(void)c;(void)f;return 17;}
+#ifndef K490_OWN_STORE_PROVE /* test_k490_member_mark.c brings its own verdicts */
 int server_store_prove(struct efsd_server *s,struct efs_export *ex,struct server_prove_item *it,uint32_t n){(void)s;(void)ex;(void)it;(void)n;return EFS_ERR_IO;} /* K344: not under test here */
+int server_raft_host_recovery_mark(const struct efs_meta_degraded *d){(void)d;return EFS_ERR_IO;} /* K490: the member mark test has its own */
+#endif
 /* K34: 1 = stopping before the PUT, 2 = the stop begins during the store. */
 static int stopping;
 int server_stop_requested(void){return stopping==1;}
@@ -61,6 +64,12 @@ int main(void)
  assert(!efs_put_ticket_from_pub(&p,&expected));assert(!efs_put_ticket_encode(&expected,expected_wire));
  assert(!efs_put_upload_header(&expected,1,0,frame));uint8_t path=0;
  assert(server_put_upload(&server,frame,bytes-1,&path)==EFS_ERR_INVAL&&path==255&&!stores&&!authorities);
+ /* K598: shorter than the header, the header alone, one data byte: refused, each from a block of its own size. */
+ const uint32_t shorts[]={0,1,EFS_PUT_UPLOAD_HEADER_LEN-1,EFS_PUT_UPLOAD_HEADER_LEN,EFS_PUT_UPLOAD_HEADER_LEN+1};
+ for(unsigned i=0;i<sizeof(shorts)/sizeof(*shorts);i++) {
+  uint8_t *cut=malloc(shorts[i]?shorts[i]:1);assert(cut);memcpy(cut,frame,shorts[i]);
+  assert(server_put_upload(&server,cut,shorts[i],&path)==EFS_ERR_INVAL&&path==255&&!stores&&!authorities);free(cut);
+ }
  assert(server_put_upload(&server,frame,bytes+1,&path)==EFS_ERR_INVAL&&!stores);
  frame[3]=2;assert(server_put_upload(&server,frame,bytes,&path)==EFS_ERR_INVAL&&!stores);frame[3]=1;
  frame[7]=1;assert(server_put_upload(&server,frame,bytes,&path)==EFS_ERR_INVAL&&!stores);frame[7]=0;

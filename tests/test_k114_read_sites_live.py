@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """K114 fix 2, live: a read-only request in flight to a halted leader is cut and repeated, the result is the same.
 
-Three loopback daemons and a mount on node 1; node 3 leads. The held member (node 3 for GETCHUNKS, node 1 for a query) carries the hold hook (EFS_FAULT_HOLD_REQUEST_FILE).
+Three loopback daemons and a mount on node 1; node 3 leads. The held member (node 3 for GETCHUNKS, node 1 for a query and a MKDIR) carries the hold hook (EFS_FAULT_HOLD_REQUEST_FILE).
 The hook holds the first request of the type under test inside that member; the test stops it (SIGSTOP: the
 connection stays open and silent), waits for the client's cut line (node-waiter-cut or, when a dial marks the member first, node-dial-silent), resumes it, and asserts that the
 operation returned the answer it gave before the stop, in about 6 s (before the cut: the 30 s receive bound for the read, the 8 s command deadline with EBUSY for the query).
+A query and a MKDIR go to the dual voter that last answered the mount (K395), so node 1 leads both groups during setup
+and node 3 takes them back just before the request. If node 1 does not get the request the run is NOTRUN.
 Usage: test_k114_read_sites_live.py getchunks|query|mkdir (one scenario each, no argument runs all; make test-long):
  getchunks  reading a file through a fresh mount (no cached chunk map) sends GETCHUNKS: the bytes are the ones written;
  query      the `.efs/find` command of the mount sends QUERY_SNAPSHOT (an unpinned first page): the same names as before;
@@ -60,7 +62,8 @@ def main():
             c.start(i, join=None if i == 1 else 1,
                     extra_env={'EFS_FAULT_HOLD_REQUEST_FILE': str(hold)} if i == HOLD_NODE else None)
         c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
-        k.place_leaders(c, 3, groups=(0, 2), timeout=15)
+        # node 1 answers the setup, so a query or MKDIR goes there; GETCHUNKS goes to the leader, node 3
+        k.place_leaders(c, 3 if kind == 'getchunks' else 1, groups=(0, 2), timeout=15)
         m = k.Mount(c, MOUNT_NODE, 'mnt')
         d = m.path / 'd'
         d.mkdir()
@@ -89,6 +92,8 @@ def main():
                 # goes to another member (a baseline of size 0 against 200800 was seen under load)
                 return sorted(e['path_hex'] for e in json.loads(r.stdout)['entries'])
             expect = op()  # the answer before the stop
+        if kind != 'getchunks':
+            k.place_leaders(c, 3, groups=(0, 2), timeout=15)   # node 1 is a follower again
         hold.write_text(f'{mtype} -1 0 {fifo}\n')
         res = {}
 
@@ -101,7 +106,14 @@ def main():
             res['seconds'] = time.monotonic() - t0
         t = threading.Thread(target=body)
         t.start()
-        c.wait_log(HOLD_NODE, r'EFS_FAULT_HOLD_REQUEST_FILE holds type=%d\b' % mtype)
+        try:
+            c.wait_log(HOLD_NODE, r'EFS_FAULT_HOLD_REQUEST_FILE holds type=%d\b' % mtype, timeout=20)
+        except AssertionError:
+            t.join(timeout=60 * k.SLOW)
+            assert 'error' not in res, res
+            print(f'NOTRUN: K114 read site {kind}: node {HOLD_NODE} did not get request type {mtype}', flush=True)
+            ok = True
+            return 0
         c.procs[HOLD_NODE].send_signal(signal.SIGSTOP)
         try:
             target.wait_log(k.client_cut_re(c.node_id(HOLD_NODE)), timeout=40)

@@ -412,9 +412,9 @@ int efs_conn_wait_request(struct efs_conn *c)
     }
 }
 
-int efs_conn_send_msg_parts(struct efs_conn *c, uint8_t type,
-                            const void *part1, uint32_t part1_len,
-                            const void *part2, uint32_t part2_len)
+static int conn_send_parts(struct efs_conn *c, uint8_t type,
+                           const void *part1, uint32_t part1_len,
+                           const void *part2, uint32_t part2_len, int held)
 {
     uint32_t n1 = (part1_len > 0 && part1) ? part1_len : 0;
     uint32_t n2 = (part2_len > 0 && part2) ? part2_len : 0;
@@ -430,8 +430,8 @@ int efs_conn_send_msg_parts(struct efs_conn *c, uint8_t type,
             return EFS_ERR_NET;
         /* No silent TCP fallback on send error: the QP is broken; the pool
          * drops and reconnects the conn. */
-        if (efs_rdma_send_frame(c->rc, type, part1, n1,
-                                part2, n2) != 0)
+        if ((held ? efs_rdma_send_held : efs_rdma_send_frame)(c->rc, type, part1, n1,
+                                                              part2, n2) != 0)
             return EFS_ERR_NET;
         c->recv_chan = EFS_CONN_RDMA;
         efs_conn_note_ok(c);
@@ -443,6 +443,21 @@ int efs_conn_send_msg_parts(struct efs_conn *c, uint8_t type,
         return EFS_ERR_NET;
     efs_conn_note_ok(c);
     return EFS_OK;
+}
+
+int efs_conn_send_msg_parts(struct efs_conn *c, uint8_t type,
+                            const void *part1, uint32_t part1_len,
+                            const void *part2, uint32_t part2_len)
+{
+    return conn_send_parts(c, type, part1, part1_len, part2, part2_len, 0);
+}
+
+/* Over RDMA part2 may go out without a copy: it stays unchanged until a reply is taken from c, or c is destroyed. */
+int efs_conn_send_msg_held(struct efs_conn *c, uint8_t type,
+                           const void *part1, uint32_t part1_len,
+                           const void *part2, uint32_t part2_len)
+{
+    return conn_send_parts(c, type, part1, part1_len, part2, part2_len, 1);
 }
 
 int efs_conn_send_msg(struct efs_conn *c, uint8_t type, const void *payload,
@@ -470,6 +485,11 @@ static int conn_rdma_frame(struct efs_conn *c, uint8_t *type,
     }
     if (wr != 0)
         return EFS_ERR_NET;
+    /* K594: the caller may reuse a held send's source once it has the reply, so its completion comes first. */
+    if (efs_rdma_send_open(c->rc) && efs_rdma_send_quiesce(c->rc) != 0) {
+        efs_rdma_message_release(c->rc);
+        return EFS_ERR_NET;
+    }
     uint32_t flen = 0;
     uint8_t *frame = efs_rdma_message_frame(c->rc, &flen);
     if (!frame || flen < 5) {
@@ -972,8 +992,9 @@ static void gate_refuse_log(int fd, const char *what, unsigned detail)
     char who[64];
     if (n <= 10 || !(n % 1000))
         efs_telemetry_log(0, "handler: refused %s %u from %s; this daemon serves only after a "
-                        "protocol %u declaration; closing (%llu so far)\n",
-                what, detail, peer_name(fd, who), EFS_PROTOCOL_VERSION, (unsigned long long)n);
+                        "protocol %u declaration; closing (%llu so far)%s\n",
+                what, detail, peer_name(fd, who), EFS_PROTOCOL_VERSION, (unsigned long long)n,
+                detail == EFS_PROTOCOL_VERSION ? "" : ": install the same build on both ends");
 }
 
 #if EFS_FAULTS

@@ -9,6 +9,7 @@ Not covered here: the Raft core retry loop and service refusal on a running
 host (proposal/read gates are checked by source shape only).
 """
 from sanitize_env import libefs  # K416: the libefs.a this harness links
+from sanitize_env import cflags  # a sanitized libefs.a needs the flags here too
 from pathlib import Path
 import os, re, shlex, subprocess, tempfile
 import csrc
@@ -79,6 +80,7 @@ code = '#define EFS_FAULTS 0\n#define HOST_APPLY_RC_RING 16\n#define HOST_APPLY_
 void fail_batch(struct efs_kv *);
 #include "efs/txn.h"
 #include "../src/server/apply_ring.h"
+#include "efs/protocol.h" /* EFS_HALT_REBUILD_WHY */
 #include <assert.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -99,9 +101,13 @@ struct host_group {
     uint32_t damaged_key_len;uint8_t damaged_key[EFS_KV_KEY_MAX];
     uint64_t incompat_index,incompat_term;uint32_t incompat_len;uint8_t incompat_tag,incompat_sub;
     int halt_txn;uint32_t halt_shard;struct efs_txid halt_txid;
+    uint64_t rows_index;
     struct efs_raft *r;struct efs_raft_host *host;struct efs_arc_slot arc[HOST_APPLY_RC_RING];
 };
 struct efs_raft_host {struct efs_kv *kv;int snap_batch;uint64_t apply_extra,obs_apply_cnt,obs_apply_cycle_us,apply_progress;uint32_t full_shard;struct efs_txid full_txid;};
+static void host_set_halt(struct host_group *g,int why){g->halt_txn=why;} /* the rule: test_k545_halted_member */
+static void host_store_damaged(struct host_group *g,int why){g->damaged_row=2;g->halt_txn=why;}
+static const char *host_store_why(const struct efs_raft_host *h){(void)h;return EFS_HALT_REBUILD_WHY;} /* the choice: test_wal_failed_halt */
 static int write_prof_on(void){return 0;}
 static uint64_t wprof_now(void){return 0;}
 static void wprof_add(int k,uint64_t v){(void)k;(void)v;}
@@ -123,7 +129,7 @@ static int host_apply_dispatch(struct efs_raft_host *h,uint64_t index,uint64_t t
     efs_meta_gc_pending_note(1, 1); /* visible hint beside the staged row */
     return verdict;
 }
-''' + function('static void host_kv_cursor(') + '\n' + function('static void host_mark_incompatible(') + '\n' \
+''' + function('static void host_kv_cursor(') + '\n' + function('static void host_note_verdict(') + '\n' + function('static void host_mark_incompatible(') + '\n' \
     + function('static int host_apply(void *app') + r'''
 static int has(struct efs_kv *kv,const uint8_t *key,uint32_t kl){uint8_t v[32];uint32_t vl=sizeof(v);return efs_kv_get(kv,key,kl,v,&vl)==EFS_OK;}
 static int row(struct efs_kv *kv,uint64_t index){uint8_t key[3]={0x10,0,(uint8_t)index};return has(kv,key,3);}
@@ -169,6 +175,7 @@ int main(int argc,char **argv){
         create[0]=(uint8_t)tags[t];
         for(unsigned f=0;f<sizeof(failures)/sizeof(failures[0]);f++) {
             verdict=failures[f];
+            /* EIO the store did not mark reaches raft as the rows verdict; the entry is not applied either way. */
             assert(host_apply(&g0,at,3,create,40)==verdict);
             assert(!row(kv,at) && cursor_at(kv,0,at-1) && !g0.incompatible);
             efs_kv_lsm_close(kv);kv=efs_kv_lsm_open(argv[1],&cfg);assert(kv);
@@ -348,7 +355,9 @@ int main(void){
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-apply-unsupported-') as d:
-    d = Path(d); cc = shlex.split(os.environ.get('CC', 'cc'))
+    d = Path(d); cc = shlex.split(os.environ.get('CC', 'cc')) + cflags()
+    if '-fsanitize=thread' in cc:
+        cc.append('-Wno-error=tsan')  # gcc cannot instrument apply_ring.h's fence (as test_apply_ring.py)
     flags = ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-D_GNU_SOURCE', '-I'+str(root/'include'), '-I'+str(root/'src/common')]
     (d/'apply.c').write_text(code)
     (d/'fault.c').write_text('#include "../src/kv/kv_lsm_internal.h"\nvoid fail_batch(struct efs_kv *kv) { ((struct kv_lsm *)kv->ctx)->fail_next_batch=1; }\n')

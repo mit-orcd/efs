@@ -69,10 +69,10 @@ def prlimit(on_dial):
             raise AssertionError(what)
 
     proc = type('P', (), {'pid': 1})
-    ns = {'c': type('C', (), {'procs': {3: proc}}), 'os': type('O', (), {'listdir': staticmethod(lambda d: ['0'])}),
+    ns = {'c': type('C', (), {'procs': {3: proc}}), 'os': type('O', (), {'environ': {}, 'listdir': staticmethod(lambda d: ['0'])}),
           'resource': type('R', (), {'RLIMIT_NOFILE': 7, 'prlimit': staticmethod(lambda *a: (9, 9))}),
           'poke': poke, 'wait': wait, 'count': lambda i, pat: len(re.findall(pat, text[0])), 're': re,
-          'leaders': lambda: {0: 1, 2: 1}, 'nid3': 3, 'print': lambda *a, **k: None}
+          'leaders': lambda *a: {0: 1, 2: 1}, 'nid3': 3, 'time': time, 'k': type('K', (), {'SLOW': 1}), 'print': lambda *a, **k: None}
     try:
         exec(compile(ast.Module(block, []), 'prlimit', 'exec'), ns)
     except AssertionError as e:
@@ -80,7 +80,9 @@ def prlimit(on_dial):
     return None
 
 
-assert prlimit(SET + CLEARED) is None, prlimit(SET + CLEARED)
+HANDED = ''.join(f'group={g} accept-starved: leadership handed to member 1\n' for g in (0, 2))
+assert prlimit(SET + HANDED + CLEARED) is None, prlimit(SET + HANDED + CLEARED)
 assert prlimit('') == 'the real EMFILE raising the flag', ('the limit raised nothing', prlimit(''))
-assert prlimit(SET) == 'the flag clearing after the limit was restored', ('raised and never cleared', prlimit(SET))
+assert prlimit(SET + HANDED) == 'the flag clearing after the limit was restored', ('raised and never cleared', prlimit(SET + HANDED))
+assert 'without a hand-over' in prlimit(SET + CLEARED), ('leaders moved with no hand-over line', prlimit(SET + CLEARED))
 print('K106 poke wait: a flag shorter than the poll is seen; lines of earlier scenarios are not taken: PASS')

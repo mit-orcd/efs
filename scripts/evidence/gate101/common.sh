@@ -93,7 +93,8 @@ gate_group() {
 }
 
 # gate_rdma DIR DEV: every member and mount of the Q3R cell under DIR/q3r/o came up on RDMA DEV (candidate_run.py's own
-# proof), or 1. The three steps named run on TCP: their harnesses have no RDMA mode (qualify_matrix.json, "rdma")
+# proof), or 1. The three steps named run on TCP: k13-tickets and d5-expiry run again as -rdma steps of their own,
+# fragment-integrity has no RDMA mode
 gate_rdma() {
     PYTHONPATH=scripts python3 - "$1" "$2" <<'PY'
 import sys
@@ -104,7 +105,7 @@ why = cr.cell_unshown(d, 'Q3R', dev)
 gates = sorted(x.parent.name for x in (d / 'q3r/o/gates').glob('*/result.json'))
 tcp = [g for g in ('k13-tickets', 'fragment-integrity', 'd5-expiry') if g in gates and why(g) == 'the gate runs on tcp']
 bad = [f'{g}: {why(g)}' for g in gates if g not in tcp and why(g)]
-print(f"TRANSPORT rdma on {dev}: {len(gates) - len(tcp) - len(bad)} steps, on tcp, no RDMA mode: {' '.join(tcp) or '-'}, not shown: {'; '.join(bad) or '-'}")
+print(f"TRANSPORT rdma on {dev}: {len(gates) - len(tcp) - len(bad)} steps, on tcp: {' '.join(tcp) or '-'} (k13-tickets and d5-expiry have -rdma steps of their own, fragment-integrity has no RDMA mode), not shown: {'; '.join(bad) or '-'}")
 sys.exit(0 if gates and not bad else 1)
 PY
 }
@@ -117,6 +118,8 @@ gate_main() {
     [ -n "$commit" ] || gate_fail "usage: $part.sh COMMIT [--small]"
     C12=$(git -C "$GATE_ROOT" rev-parse --verify --short=12 "$commit^{commit}" 2>/dev/null) || gate_fail "no commit $commit"
     local full; full=$(git -C "$GATE_ROOT" rev-parse "$commit^{commit}")
+    # send-src.sh puts a commit's tree, not always its id, in the shared repository: the host names the source by tree
+    local ref; ref=$(git -C "$GATE_ROOT" rev-parse "$full^{tree}")
     local TAG=" TRIAL, rows not checked"
     if [ -n "${GATE_RELEASE:-}" ]; then
         [ "$GATE_TRACKER" = http://127.0.0.1:8765 ] || gate_fail "GATE_TRACKER is $GATE_TRACKER: a release run books its hosts at the tracker only"
@@ -167,7 +170,7 @@ h=h[0]; print(h.get('store_root') or ''); print(h.get('mount_root') or ''); prin
     local rs; rs=$(mktemp -t gate101-run.XXXXXX)
     {
         echo '#!/bin/bash'
-        echo "PART=$part; C=$C12; RUNID=$runid; SMALL=$SMALL; STORE='$STORE'; MROOT='$MROOT'; RDMA_DEV='$rdev'; RDMA_IP='$rip'; GATE_RELEASE='${GATE_RELEASE:+$full}'"
+        echo "PART=$part; C=$C12; RUNID=$runid; SMALL=$SMALL; STORE='$STORE'; MROOT='$MROOT'; RDMA_DEV='$rdev'; RDMA_IP='$rip'; GATE_RELEASE='${GATE_RELEASE:+$full}'; REF=$ref; FULL=$full; COMMIT_OBJ='$(git -C "$GATE_ROOT" cat-file commit $full | base64 | tr -d '\n')'"
         echo "D=\$HOME/orcd/scratch/efs/gate101/\$C/\$PART/\$RUNID; T=\$D/src; mkdir -p \$D \$STORE/tmp || exit 9"
         echo 'export TMPDIR=$STORE/tmp EFS_STORE_ROOT=$STORE'
         # every member and mount binary must carry this commit's build id (HELLO refuses a peer that differs)
@@ -179,15 +182,15 @@ h=h[0]; print(h.get('store_root') or ''); print(h.get('mount_root') or ''); prin
             cat "$GATE_DIR/$f"
             echo "GATE_EOF"
         done
-        echo "git -C \$HOME/orcd/scratch/efs/efs-src.git cat-file -e $full^{commit} || { echo \"RESULT \$PART \$C failed no source on this host\" | tee -a \$D/result.txt; exit 1; }"
-        echo "rm -rf \$T && mkdir -p \$T && git -C \$HOME/orcd/scratch/efs/efs-src.git archive $full | tar -x -C \$T"
+        echo "git -C \$HOME/orcd/scratch/efs/efs-src.git cat-file -e $ref^{tree} || { echo \"RESULT \$PART \$C failed no source on this host\" | tee -a \$D/result.txt; exit 1; }"
+        echo "rm -rf \$T && mkdir -p \$T && git -C \$HOME/orcd/scratch/efs/efs-src.git archive $ref | tar -x -C \$T"
         echo "echo \"gate101 \$PART tests commit \$C (\$(date +%H:%M)) host \$(hostname -s) store \$STORE\" | tee -a \$D/log.txt"
         declare -f $(declare -F | awk '$3 != "gate_main" {print $3}')   # every helper, and every function of the part script
         echo 'FAULTS=""'
         echo "rc=0; (cd \$T && $bodyfn) >> \$D/log.txt 2>&1 || rc=\$?"
         echo "gate_build_check >> \$D/log.txt 2>&1 || { [ \$rc -eq 0 ] && rc=1; }   # a build id that differs fails the part"
         # what was built is the commit's own source, in the tree and in its fault copy
-        echo "for t in \$T \$D/faults; do [ ! -d \$t ] || git -C \$HOME/orcd/scratch/efs/efs-src.git -c core.quotepath=false ls-tree -r $full -- Makefile include src deps tests scripts | gate_tree_check \$t >> \$D/log.txt 2>&1 || { [ \$rc -eq 0 ] && rc=1; }; done"
+        echo "for t in \$T \$D/faults; do [ ! -d \$t ] || git -C \$HOME/orcd/scratch/efs/efs-src.git -c core.quotepath=false ls-tree -r $ref -- Makefile include src deps tests scripts | gate_tree_check \$t >> \$D/log.txt 2>&1 || { [ \$rc -eq 0 ] && rc=1; }; done"
         echo 'case $rc in 0) st="passed$([ -s $D/allowed.txt ] && echo " $(cat $D/allowed.txt)")";; 3) st="NOTRUN $(cat $D/notrun.txt 2>/dev/null)";; *) st=failed;; esac'
         echo '[ $rc -eq 0 ] && [ -s $D/tocover.txt ] && st="passed, $(cat $D/tocover.txt)"'
         echo "echo \"RESULT \$PART \$C \$st$TAG (rc \$rc, \$(date +%H:%M)) log \$D\" | tee -a \$D/result.txt"

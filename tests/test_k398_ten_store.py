@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""K398/1.0.1: a store a 1.0 server wrote is a member's at the first start of 1.0.1.
+"""K398: a store a 1.0 server wrote is a member's at the first start of 1.0.1, and of 1.0.2 (D219: not told apart).
 
 tests/fixtures/k498-10-seed was written by v1.0.0-alpha (seed at 127.0.0.1:18111, cluster 1c1f232398438619). The
 daemon names that cluster in its declaration reply from the stored identity alone, and refuses another one.
@@ -8,12 +8,12 @@ import os, shutil, socket, struct, subprocess, sys, tempfile, time
 from pathlib import Path
 import k33_daemons as k
 
-CLUSTER, VERSION = 0x1c1f232398438619, 27
+CLUSTER, VERSION = 0x1c1f232398438619, 28
 
 
 def declare(cluster):
     with socket.create_connection(('127.0.0.1', 18111), timeout=30) as s:
-        s.sendall(struct.pack('>IB', 25, 165) + b'EFSP' + struct.pack('=IQQ', 27, 0, 0)[:12] + struct.pack('=Q', cluster))
+        s.sendall(struct.pack('>IB', 25, 165) + b'EFSP' + struct.pack('=IQQ', 28, 0, 0)[:12] + struct.pack('=Q', cluster))
         reply = b''
         while len(reply) < 21 and (more := s.recv(21 - len(reply))):
             reply += more

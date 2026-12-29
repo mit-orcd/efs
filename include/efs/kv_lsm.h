@@ -94,6 +94,17 @@ int efs_kv_lsm_flush(struct efs_kv *kv);
  * rows, and its export waits until they are durable. The raft pump uses this. */
 int efs_kv_lsm_flush_nowait(struct efs_kv *kv);
 int efs_kv_lsm_compact(struct efs_kv *kv);
+
+/* K549: two level 1 segments (their numbers) that both hold keys in lo..hi, so reads there can miss rows. nth counts
+ * the pairs from 0; EFS_ERR_NOT_FOUND past the last. The server does not use the range: any pair halts both groups. */
+struct efs_kv_lsm_overlap {
+    uint64_t a, b;
+    uint8_t lo[EFS_KV_KEY_MAX], hi[EFS_KV_KEY_MAX];
+    uint32_t lo_len, hi_len;
+};
+int efs_kv_lsm_overlap(struct efs_kv *kv, uint32_t nth, struct efs_kv_lsm_overlap *out);
+/* 1 if the store holds any such pair: the server reads it at attach. */
+int efs_kv_lsm_damaged(struct efs_kv *kv);
 int efs_kv_lsm_seg_count(struct efs_kv *kv, uint32_t *l0, uint32_t *l1);
 /* Shape snapshot for the pump's `kv-obs` line (the W23 stalled-compactor
  * test samples it). mt_bytes grows past memtable_max while L0 stays hot
@@ -140,6 +151,8 @@ int efs_kv_lsm_sync_prefix(struct efs_kv *kv,uint64_t prefix);
 int efs_kv_lsm_sync_now(struct efs_kv *kv);
 /* Nonblocking probe of the actual durable WAL frontier. Unknown/future
  * prefixes and sticky storage failures never produce covered=true. */
+/* K545: a flush or merge failed for an unreadable segment or EIO (not for no space or no memory). Lock-free. */
+int efs_kv_lsm_store_bad(struct efs_kv *kv);
 int efs_kv_lsm_sync_covered(struct efs_kv *kv,uint64_t prefix,int *covered);
 
 /* One bounded Raft entry: reads/scans see this thread's staged changes;
@@ -149,7 +162,18 @@ int efs_kv_lsm_sync_covered(struct efs_kv *kv,uint64_t prefix,int *covered);
  * At most EFS_KV_APPLY_KEYS effect keys / EFS_KV_APPLY_BYTES plus one cursor, independent of filesystem size. A
  * batch past either is EFS_ERR_TXN_FULL, now and on every replay, and end returns it with nothing committed.
  * Non-LSM stores return INVAL; begin/end must run on the same thread. */
+/* K507: the block read apply last failed on in this process (pass 0: none). */
+struct efs_kv_read_state {
+    uint32_t pass, err;
+    uint64_t off;
+    char file[64];
+};
+void efs_kv_lsm_read_state(struct efs_kv_read_state *out);
 int efs_kv_lsm_apply_begin(struct efs_kv *kv);
+/* K507: a failing read of the store's own block is EFS_ERR_IO (retried) until it has failed on every attempt for
+ * this long, at least three of them; then EFS_ERR_STORE. 0 = 2000, four default election timeouts. Tests shorten
+ * it; not a field of the cfg, which many callers initialize by position. */
+void efs_kv_lsm_set_apply_io_dwell(struct efs_kv *kv, uint32_t ms);
 int efs_kv_lsm_apply_end(struct efs_kv *kv, const struct efs_kv_item *cursor);
 
 /* A pinned view is the segment set at pin time. Flush and compaction

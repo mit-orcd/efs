@@ -27,6 +27,7 @@ import time
 source = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(source/'tests/live'))
 import ticket_put
+from k33_daemons import transport_lines  # noqa: E402
 class Get(c.Structure):
     _fields_ = [('eid', c.c_uint32), ('ino', c.c_uint64), ('ci', c.c_uint32),
                 ('fi', c.c_uint32), ('gen', c.c_uint64)]
@@ -39,10 +40,10 @@ def exact(sock, length):
         result += part
     return result
 
-HELLO=struct.pack('>IB',25,165)+b'EFSP'+struct.pack('=IQQ',27,2,0)  # CLIENT_HELLO, EFS_PROTOCOL_VERSION 27
+HELLO=struct.pack('>IB',25,165)+b'EFSP'+struct.pack('=IQQ',28,2,0)  # CLIENT_HELLO, EFS_PROTOCOL_VERSION 28
 def declare(sock):
     sock.sendall(HELLO);n=struct.unpack('>I',exact(sock,4))[0];reply=exact(sock,n)
-    assert n==17 and reply[0]==166 and struct.unpack('=iI',reply[1:9])==(0,27),('declaration refused',reply)
+    assert n==17 and reply[0]==166 and struct.unpack('=iI',reply[1:9])==(0,28),('declaration refused',reply)
 
 @contextlib.contextmanager
 def fixture_work():
@@ -199,7 +200,11 @@ def main():
                     path.write_bytes(original);good()
                 finally:
                     cluster.close()
+                transport_lines([Path(work)/f'n{i+1}.log' for i in range(3)], False)  # before the logs go with the directory
     print('Fragment corruption: O_DIRECT, one/two roots PASS',flush=True)
 
 if __name__ == '__main__':
+    if os.environ.get('EFS_TRANSPORT') == 'rdma':
+        print('fragment_integrity: NOTRUN (rdma asked; its probes send their PUTs over its own TCP sockets)')
+        raise SystemExit(0)
     main()

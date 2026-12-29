@@ -23,8 +23,8 @@ def body(signature):
     return s[a:s.index('\n}\n', a)]
 
 # The production loops call the helper on every NOT_PRIMARY they follow.
-shard = body('static void rpc_unbind_request_end(') + body('static int rpc_send_recv_shard_once(')
-hinted = shard[:shard.index('target = r->primary_id;\n    }\nexhausted:')]
+shard = body('static int rpc_send_recv_shard_once(')
+hinted = shard[:shard.index('target = r->primary_id;\n        if (rpc_writer_retry_pause(')]
 assert re.search(r'rpc_forget_leader\(efs_raft_shard_group\(shard\), nid, r->primary_id\);\s*$', hinted), \
     'shard loop: a hinted NOT_PRIMARY must forget the old leader'
 nohint = shard[shard.index('if (r->primary_id == 0 || r->primary_id == nid) {'):]
@@ -50,7 +50,7 @@ static int efs_client_node_is_down(efs_node_id_t n) { (void)n; return 0; } /* no
 static struct efs_conn *efs_client_conn_get(efs_node_id_t n) { if (n == 3) asked_halted++; conns[n].node = n; return &conns[n]; }
 static struct efs_conn *rpc_primary_conn(efs_node_id_t *nid) { *nid = 1; return &conns[1]; }
 ''' + fn('static uint32_t raft_group_voters(') + '''
-static efs_node_id_t g_group_leader[2];
+static efs_node_id_t g_group_leader[2]; static efs_node_id_t g_last_ok[2] __attribute__((unused)); static void __attribute__((unused)) rpc_note_ok(uint8_t g, efs_node_id_t n){(void)g;(void)n;} enum { RPC_BUSY_MOVE_N = 3 };
 static void (*efs_client_leader_moved)(void);
 static unsigned moves;
 static void on_move(void) { moves++; }

@@ -28,7 +28,7 @@ code = r'''
 #include <time.h>
 #define DCACHE_SHARDS 64
 #define DCACHE_SLOTS 64
-struct dcache_ent { efs_ino_t ino; uint32_t ci, len; uint8_t *data; int dirty, have_base, reclaim_claimed; uint64_t *own; uint64_t base_gen; struct dcache_ent *next, *dirty_next; };
+struct dcache_ent { efs_ino_t ino; uint32_t ci, len; uint8_t *data; int dirty, have_base, sent_object, reclaim_claimed; uint64_t *own; uint64_t base_gen; struct dcache_ent *next, *dirty_next; };
 static struct { uint64_t dirty_bytes; pthread_mutex_t shard[DCACHE_SHARDS]; struct dcache_ent *dirty_head[DCACHE_SHARDS], e[2]; } g_dcache;
 static pthread_mutex_t slot_mu = PTHREAD_MUTEX_INITIALIZER, ev_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t ev = PTHREAD_COND_INITIALIZER;
@@ -82,6 +82,8 @@ static int dcache_retire_gone(efs_ino_t ino, uint32_t x, int rc) {
     return 1;
 }
 #define EFS_ERR_DRAIN_BUDGET (-1000)
+static int crowded; /* K531: every ticket stream stands at its mark: an upload is refused, and stays dirty */
+int efs_client_put_stream_crowded(efs_ino_t i, uint32_t x) { (void)i; (void)x; return crowded; }
 struct chunk_put_job { efs_ino_t ino; uint32_t ci; int reclaim_take, take_rc, rc; };
 /* The pool runs each job's take then PUT, as chunk_put_worker's reclaim_take. */
 static int put_pool_run(struct chunk_put_job *jobs, uint32_t n) {
@@ -133,7 +135,7 @@ static void after_add(void) {
 #define __atomic_fetch_sub(p, v, o) (rival((void *)(p)), __atomic_fetch_sub((p), (v), (o)))
 #define __atomic_compare_exchange_n(p, e, d, w, s, f) (rival((void *)(p)), __atomic_compare_exchange_n((p), (e), (d), (w), (s), (f)))
 ''' + s[a:b] + r'''
-static void dcache_reclaim_start(void) {}
+static void dcache_reclaim_start(void) { (void)reclaim_retired; }
 ''' + s[c:d] + r'''
 #undef pthread_cond_wait
 #undef pthread_mutex_unlock
@@ -253,6 +255,21 @@ int main(int argc, char **argv) {
         until(&parks, p + 1);
         expect(argv[1], 0, 2);
         expect(argv[1], 1, !refused); /* refused as full: nothing is given back (K176) */
+    } else if (!strcmp(argv[1], "stream-full")) {
+        /* Over the dirty cap, and the only chunk's upload refused at its stream's mark: one upload, then the park.
+         * A retired ticket (the kick) brings one more, and no writer is needed. */
+        crowded = 1;
+        put_rc = EFS_ERR_BUSY;
+        fail_put[0] = 1000000;
+        dirty_chunk(0);
+        __atomic_store_n(&g_dcache.dirty_bytes, g_reclaim.lim * 2, __ATOMIC_SEQ_CST);
+        start_walk(1);
+        until(&parks, p + 1);
+        expect("stream-full", 0, 1);
+        p = parks_now();
+        reclaim_kick();
+        until(&parks, p + 1);
+        expect("stream-full", 0, 2);
     } else if (!strcmp(argv[1], "taken-by-another")) {
         /* Nothing was lost: no count comes back, so no walk follows the two claims. */
         gone[0] = 1;
@@ -313,7 +330,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k171-count-') as td:
                     '-Wextra', '-Werror', '-I' + str(csrc.root / 'include'), str(p), '-o', str(p.with_suffix(''))],
                    check=True)
     bad = [n for n in ('behind', 'half-kicked', 'stale', 'claim', 'last-count', 'put-failed', 'take-failed',
-                                  'refused', 'once-per-stored', 'taken-by-another', 'gone')
+                                  'refused', 'once-per-stored', 'taken-by-another', 'gone', 'stream-full')
            if subprocess.run([str(p.with_suffix('')), n], timeout=20).returncode]
     if bad:
         raise SystemExit('K171 reclaim count FAIL: ' + ' '.join(bad))

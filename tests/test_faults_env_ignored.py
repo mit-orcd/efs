@@ -10,6 +10,7 @@ tests/test_env_removed.py).
 
 Usage: make libefs.a && python3 tests/test_faults_env_ignored.py"""
 from sanitize_env import libefs  # K416: the libefs.a this harness links
+from sanitize_env import cflags  # a sanitized libefs.a needs the flags here too
 from pathlib import Path
 import os, subprocess, sys, tempfile
 import csrc
@@ -33,7 +34,7 @@ with tempfile.TemporaryDirectory(prefix='efs-faults-env-') as d:
     p = Path(d) / 't.c'
     p.write_text(code)
     exe = str(p.with_suffix(''))
-    subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-I' + str(root / 'include'),
+    subprocess.run(['cc', *cflags(), '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-I' + str(root / 'include'),
                     str(p), libefs(), '-pthread', '-lm', '-o', exe], check=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith(('EFS_FAULT', 'EFS_KV_'))}
     r = subprocess.run([exe], env=env, capture_output=True, text=True, check=True)

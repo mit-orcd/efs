@@ -61,6 +61,7 @@ static __attribute__((unused)) int shared_take_back_chunk(efs_ino_t i,uint32_t c
 static int dcache_snapshot_committed_after(efs_ino_t ino,uint32_t ci,uint64_t seq) { (void)ino;(void)ci;(void)seq;return 0; }
 static int put_win_open(efs_ino_t ino, uint32_t ci, uint64_t q) { (void)ino;(void)ci;(void)q;windows++;return 0; }
 static void put_win_close(efs_ino_t ino, uint32_t ci) { (void)ino;(void)ci;windows--; }
+int efs_client_put_stream_crowded(efs_ino_t i,uint32_t c){(void)i;(void)c;return 0;} /* K531: a small stream */
 static void put_win_failed(efs_ino_t ino, uint32_t ci) { (void)ino;(void)ci; } /* K249: no flush of fsync()/close() runs here */
 static __attribute__((unused)) void report_idle_ask(efs_ino_t ino) { (void)ino; }
 int put_win_busy(efs_ino_t ino) { (void)ino;return windows!=0; }

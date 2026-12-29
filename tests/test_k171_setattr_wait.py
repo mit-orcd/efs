@@ -33,6 +33,8 @@ uint64_t efs_wait_now_ms(void) { return now_ms; }
 int efs_wait_sleep(pthread_cond_t *c, pthread_mutex_t *m, uint64_t until)
 { (void)c; (void)m; (void)until; abort(); }
 uint64_t efs_net_deadline_ms(void) { return deadline; } /* progress.c */
+void efs_client_rpc_set_deadline_ms(uint64_t mono_ms) { deadline = mono_ms; }
+uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
 int efs_client_rpc_past_deadline(void) { return deadline && now_ms >= deadline; }
 static unsigned sends, naps, nap_us[16];
 static int nap(unsigned us) { assert(naps < 16); nap_us[naps++] = us; return 0; }
@@ -67,6 +69,7 @@ static int rpc_send_recv_admitted(uint32_t shard, const struct efs_opid *id, uin
 }
 static void vic_mut(efs_ino_t i) { (void)i; }
 static __thread int rpc_tl_busy_to_caller;
+static __thread __attribute__((unused)) struct { unsigned run; efs_node_id_t nid, skip; } rpc_busy_call;
 static int efs_client_rpc_getattr_permissions(efs_export_id_t e, efs_ino_t i, struct efs_inode *o)
 { (void)e; (void)i; (void)o; abort(); } /* K410's probe: no caller here is unbounded */
 static int rpc_writer_retry_pause(unsigned attempt) { (void)attempt; abort(); }

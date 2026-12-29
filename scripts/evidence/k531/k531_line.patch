@@ -1,0 +1,33 @@
+--- a/src/client/put_ticket_owner.c
++++ b/src/client/put_ticket_owner.c
+@@ -353,7 +353,22 @@
+     struct stream_wait **at = &g_ledger.refused;
+     while (*at != me) at = &(*at)->next;
+     *at = me->next;
++    pthread_mutex_unlock(&g_ledger.mu);
++}
++
++/* K531: an admission that waited for room in its stream and got none; names the stream and the ticket at its head. */
++static void stream_full_report(const struct efs_put_ticket *t, int rc)
++{
++    uint32_t shard = ticket_shard(t), live = 0;
++    struct efs_put_ticket head = {0};
++    pthread_mutex_lock(&g_ledger.mu);
++    for (uint32_t i = g_ledger.head; i < g_ledger.end; i++)
++        if (!g_ledger.e[i].gone && ticket_shard(&g_ledger.e[i].ticket) == shard && !live++)
++            head = g_ledger.e[i].ticket;
+     pthread_mutex_unlock(&g_ledger.mu);
++    fprintf(stderr, "put-stream-full shard=%u live=%u head_ino=%llu head_ci=%u head_object=%llu ino=%llu ci=%u rc=%d\n",
++            shard, live, (unsigned long long)head.ino, head.ci, (unsigned long long)head.object,
++            (unsigned long long)t->ino, t->ci, rc);
+ }
+ 
+ /* EFS_OK: a ticket older than me's was retired, ask again. K347: on any lane shard, not only me's stream: the
+@@ -622,6 +637,7 @@
+     if (enlisted) {
+         efs_wait_end(&wait, NULL);
+         stream_unlist(&full);
++        if (rc != EFS_OK) stream_full_report(out, rc);
+     }
+     if (rc == EFS_OK && state != EFS_PUT_TICKET_ADMITTED) rc = EFS_ERR_STALE;
+     if (rc != EFS_OK) efs_client_put_release(out->id.seq, 0);

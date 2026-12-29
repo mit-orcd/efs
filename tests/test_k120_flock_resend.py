@@ -106,7 +106,7 @@ class Driver:
 with tempfile.TemporaryDirectory(prefix='efs-k120-', dir=os.environ.get('TMPDIR')) as w:
     work = Path(w)
     env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
-    env['EFS_TRANSPORT'] = 'tcp'
+    env['EFS_TRANSPORT'] = k.run_transport(env)
     k.EFSD = root / 'tests/faults/efsd'
     c = k.Cluster(work, 'cluster', (1, 2, 3), env)
     d = None

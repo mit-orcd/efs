@@ -46,11 +46,16 @@ import candidate_run as cr  # noqa: E402
 import k33_daemons as k  # noqa: E402
 
 assert [k.run_transport(e) for e in ({}, {'EFS_TRANSPORT': ''}, {'EFS_TRANSPORT': 'rdma'})] == ['tcp', 'tcp', 'rdma']
-for name in ('ao_readdir_live', 'dir_ops_busy', 'k22_leader_admission', 'k22_snapshot_import', 'w130_dir_fault'):
+for name in ('ao_readdir_live', 'dir_ops_busy', 'k22_leader_admission', 'k22_snapshot_import', 'w130_dir_fault',
+             'k114_false_cut', 'k120_flock_resend', 'k142_ordered_wait', 'k146_flock_release_retry',
+             'k146_unlock_refused_window', 'k21_flock_admission', 'k226_lock_release_mounted', 'k226_waiter_owed_mounted',
+             'k227_partial_unlock_mounted', 'k228_setlkw_open', 'k235_ofd_release_mounted'):
     text = (root / 'tests' / f'test_{name}.py').read_text()
     assert 'run_transport(' in text and not re.search(r'''(EFS_TRANSPORT['"\]]*|transport)\s*=\s*['"](tcp|rdma)''', text), name
 
-def proof(*said):
+os.environ.pop('EFS_TRANSPORT', None)  # the cases below say when a run asks for rdma
+
+def proof(*said, batch=True):
     """What the fixture's own stop_all() prints for members whose logs say these lines."""
     with tempfile.TemporaryDirectory(prefix='efs-proof-') as d:
         c = object.__new__(k.Cluster)  # no daemon: only what stop_all() reads
@@ -59,10 +64,14 @@ def proof(*said):
         c.unmount_failures = []
         for i, line in enumerate(said, 1):
             (c.dir / f'n{i}.log').write_text(line + '\n')
-        os.environ['MEMBER_PROOF'], err = '1', io.StringIO()
-        with contextlib.redirect_stderr(err):
-            c.stop_all()
-        del os.environ['MEMBER_PROOF']
+        err = io.StringIO()
+        if batch:
+            os.environ['MEMBER_PROOF'] = '1'
+        try:
+            with contextlib.redirect_stderr(err):
+                c.stop_all()
+        finally:
+            os.environ.pop('MEMBER_PROOF', None)
     return err.getvalue()
 
 def stop_order():
@@ -105,6 +114,31 @@ rdma, tcp = 'efsd: transport rdma: rdma on mlx5_0 (TCP carries setup)', 'efsd: t
 assert cr.rep_unshown(proof(rdma, rdma), 'mlx5_0') == ''
 assert 'transport tcp' in cr.rep_unshown(proof(rdma, tcp), 'mlx5_0')
 print('test transport: TCP by default, the run\'s when set, a TCP member refuses an RDMA repetition PASS')
+
+# A run that asks for rdma: stop_all itself fails a cluster that did not use it (a test that set TCP, or lost the setting).
+def asked_rdma(*lines):
+    os.environ['EFS_TRANSPORT'] = 'rdma'
+    try:
+        proof(*lines, batch=False)
+    except AssertionError as e:
+        return str(e)
+    finally:
+        del os.environ['EFS_TRANSPORT']
+    return ''
+
+auto = 'efsd: transport auto: rdma on mlx5_0 (TCP carries setup)'
+assert asked_rdma(rdma, rdma) == ''
+assert 'transport tcp' in asked_rdma(rdma, tcp)  # asked rdma, given tcp
+assert 'transport auto' in asked_rdma(rdma, auto)
+assert 'MEMBER-TRANSPORT-NONE' in asked_rdma(rdma, '')
+os.environ['EFS_TRANSPORT'] = 'rdma'
+try:
+    proof(rdma, tcp)  # a batch runner (MEMBER_PROOF) does not switch the failure off
+    raise SystemExit('a TCP member passed an rdma batch repetition')
+except AssertionError:
+    pass
+del os.environ['EFS_TRANSPORT']
+print('test transport: rdma asked and not given fails the test itself PASS')
 
 def answer(fuse, client):
     os.access, shutil.which, k.FUSE = (lambda *a: fuse), (lambda name: name if fuse else None), client

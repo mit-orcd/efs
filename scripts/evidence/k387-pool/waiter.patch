@@ -1,0 +1,110 @@
+diff -ru a/src/client/efs_fuse/write.c b/src/client/efs_fuse/write.c
+--- a/src/client/efs_fuse/write.c	2026-12-28 20:12:26
++++ b/src/client/efs_fuse/write.c	2026-12-28 20:12:27
+@@ -44,6 +44,10 @@
+     return rc;
+ }
+ 
++static __thread int diag_refused;
++static __thread unsigned diag_waits, diag_drained, diag_sel, diag_cont;
++static __thread uint64_t diag_puts, diag_admit_ms;
++
+ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *waiter)
+ {
+     uint64_t cs = fuse_chunk_size();
+@@ -103,7 +107,19 @@
+                 meta + meta_reserved + chunks * EFS_DCACHE_ENTRY_BUDGET > meta_limit
+                     ? "metadata" : "body");
+     }
++    /* K387 measurement only: who holds at the first refusal, and what the trim gives back. */
++    extern void efs_diag_rdcache(uint64_t *, uint64_t *, uint64_t *);
++    uint64_t ci_[3], l0, l1;
++    efs_diag_rdcache(&ci_[0], &ci_[1], &ci_[2]);
++    efs_buf_budget_stats(&l0, &reserved, &backing, &limit);
+     efs_rdcache_trim();
++    efs_buf_budget_stats(&l1, &reserved, &backing, &limit);
++    diag_refused = 1;
++    diag_puts = efs_dcache_puts_done();
++    fprintf(stderr, "diag-hold tid=%lx live=%llu rdcache_idle=%llu rdcache_pinned=%llu rdcache_pending=%llu "
++            "other=%llu trimmed=%lld\n", (unsigned long)pthread_self(), (unsigned long long)l0,
++            (unsigned long long)ci_[0], (unsigned long long)ci_[1], (unsigned long long)ci_[2],
++            (unsigned long long)(l0 - ci_[0] - ci_[1] - ci_[2]), (long long)(l0 - l1));
+     efs_dcache_trim_metadata();
+     admission = efs_buf_reserve_request(bytes, chunks * EFS_DCACHE_ENTRY_BUDGET);
+     /* K176: the store is full for good. One write() per resend interval runs the
+@@ -263,6 +279,7 @@
+         efs_client_put_full_asked(); /* a waiting writer is not asking */
+         int wait_rc = efs_buf_pressure_wait(wait_deadline);
+         waits++;
++        diag_waits = waits, diag_drained = drained, diag_sel = selections, diag_cont = contended;
+         if (wait_rc == EFS_ERR_BUSY ||
+             (wait_deadline && stats_now_ms() >= wait_deadline))
+             goto pressure_exhausted;
+@@ -298,7 +315,20 @@
+     struct efs_buf_pressure_waiter waiter = { 0 };
+     int rc;
+     pthread_cleanup_push(efs_buf_pressure_end, &waiter);
++    uint64_t diag_t0 = stats_now_ms();
++    diag_refused = 0, diag_waits = diag_drained = diag_sel = diag_cont = 0;
+     rc = fuse_write_admit_run(size, &waiter);
++    uint64_t diag_ms = stats_now_ms() - diag_t0;
++    diag_admit_ms += diag_ms;
++    if (diag_refused) {
++        uint64_t live, reserved, backing, limit;
++        efs_buf_budget_stats(&live, &reserved, &backing, &limit);
++        fprintf(stderr, "diag-admit tid=%lx ms=%llu rc=%d waits=%u own_flushes=%u drained=%u contended=%u "
++                "puts_done=%llu live=%llu reserved=%llu backing=%llu\n", (unsigned long)pthread_self(),
++                (unsigned long long)diag_ms, rc, diag_waits, diag_sel, diag_drained, diag_cont,
++                (unsigned long long)(efs_dcache_puts_done() - diag_puts), (unsigned long long)live,
++                (unsigned long long)reserved, (unsigned long long)backing);
++    }
+     efs_client_put_full_asked();
+     if (!rc && efs_client_rpc_past_deadline()) {
+         efs_buf_unreserve();
+@@ -1049,6 +1079,8 @@
+ int efs_fuse_write_buf(fuse_ino_t ino, struct fuse_bufvec *buf,
+                               off_t offset, struct fuse_file_info *fi)
+ {
++    uint64_t diag_t0 = stats_now_ms();
++    diag_admit_ms = 0;
+     uint64_t previous = efs_client_rpc_deadline_ms();
+     /* K171: no total of its own: waits of this thread and its jobs end by lack of
+      * progress; a caller's deadline is still the scope's end. */
+@@ -1094,6 +1126,10 @@
+         efs_delegation_flush_unknown(fi, shared_cookie);
+     efs_delegation_leave(&use);
+     efs_wait_scope_leave(&scope);
++    if (stats_now_ms() - diag_t0 >= 1000)
++        fprintf(stderr, "diag-write tid=%lx ms=%llu admit_ms=%llu rc=%d off=%lld\n", (unsigned long)pthread_self(),
++                (unsigned long long)(stats_now_ms() - diag_t0), (unsigned long long)diag_admit_ms, rc,
++                (long long)offset);
+     return rc;
+ }
+ 
+diff -ru a/src/client/read.c b/src/client/read.c
+--- a/src/client/read.c	2026-12-28 20:12:26
++++ b/src/client/read.c	2026-12-28 20:12:27
+@@ -1174,6 +1174,23 @@
+ 
+ /* Pressure can discard only reproducible, unpinned clean read bodies.
+  * Pending fetches and zero-copy reply pins retain their owner. */
++/* K387 measurement only: the read cache's bytes, by whether a trim may free them. */
++void efs_diag_rdcache(uint64_t *idle, uint64_t *pinned, uint64_t *pending)
++{
++    *idle = *pinned = *pending = 0;
++    rdcache_ensure();
++    for (uint32_t sh = 0; sh < RDCACHE_STRIPES; sh++) {
++        pthread_mutex_lock(&g_rdcache.mu[sh]);
++        for (uint32_t s = sh; s < RDCACHE_SLOTS; s += RDCACHE_STRIPES)
++            for (uint32_t w = 0; w < RDCACHE_WAYS; w++) {
++                struct rdcache_ent *e = &g_rdcache.e[s][w];
++                if (e->data)
++                    *(e->pending ? pending : e->pins ? pinned : idle) += e->len;
++            }
++        pthread_mutex_unlock(&g_rdcache.mu[sh]);
++    }
++}
++
+ void efs_rdcache_trim(void)
+ {
+     rdcache_ensure();

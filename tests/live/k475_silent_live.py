@@ -69,6 +69,19 @@ def leaders(c):
     return led
 
 
+def heard(c, f):
+    """The groups whose leader has an append reply from node f younger than 100 ticks."""
+    got = set()
+    for n in (1, 2, 3):
+        if n == f:
+            continue
+        for g, block in re.findall(r'^  group (\d+) (.*(?:\n    .*)*)', raft_status(c, n), re.M):
+            if 'role=LEADER' in block and any(
+                    int(a) < 100 for a in re.findall(rf'peer {f - 1} .* ack_age=(\d+)', block)):
+                got.add(int(g))
+    return got
+
+
 def cluster(env, holds):
     work = Path(tempfile.mkdtemp(prefix='efs-k475-', dir=os.environ.get('TMPDIR')))
     c = k.Cluster(work, 'k475', [1, 2, 3], env)
@@ -154,8 +167,12 @@ def slow_import(env, tmp, steps=False):
     """7. a follower behind the log floor gets an image and its import is held for EFS_K475_HOLD seconds (8):
     status says it is being imported, never stalled, and the leader hears a reply throughout.
     8. STEPS: instead the install itself is slowed to one step per 150 ms, from the start to its end: the same, never
-    silent either."""
+    silent either.
+    New silent lines count from the first reply of each group's leader on, which also covers an import begun before it.
+    No longer covered: a silent line between the restarted process's start and its first reply.
+    EFS_K475_STOP=1 (off by default) runs arm 8 alone and stops the member for 3 s in the install: it must FAIL."""
     hold = tmp / f'import-hold{int(steps)}'
+    stop = frozen = None
     c = cluster(dict(env, EFS_FAULT_SNAP_BYTES=str(1 << 20), EFS_FAULT_IMPORT_HOLD_FILE=str(hold)),
                 {n: tmp / f'ihold{int(steps)}{n}' for n in (1, 2, 3)})
     try:
@@ -176,12 +193,31 @@ def slow_import(env, tmp, steps=False):
             if len(floors) == 2 and min(floors) > 20000:
                 break
         hold.write_text('steps' if steps else '')
-        silent0 = lines(c, r'voter node . is silent')
         c.start(f)
         start, seen, ages, acks, stalled = time.time(), set(), [], [], []
+        # a silence about the time f was stopped may be logged late: count only once both leaders have heard it.
+        # Latched per group, as a member moving an image may answer no append again.
+        answered, due = set(), time.time() + 30
+        while not {0, 2} <= answered:
+            if time.time() > due:
+                check('slow-install' if steps else 'slow-import', False,
+                      f'no answer from node {f} to the leaders of both groups in 30 s; heard by {sorted(answered)}')
+                return
+            status(c, other)    # its reads are all a member taking an image answers with success; without them no ack
+            answered |= heard(c, f)
+            time.sleep(0.05)
+        silent0 = lines(c, r'voter node . is silent')
         limit = float(os.environ.get('EFS_K475_HOLD', '8'))
         first_import = None
+        stop = steps and os.environ.get('EFS_K475_STOP')
         while time.time() - start < 120:
+            if stop and first_import:
+                if frozen is None:
+                    c.procs[f].send_signal(signal.SIGSTOP)
+                    frozen = time.time()
+                elif time.time() - frozen >= 3:
+                    c.procs[f].send_signal(signal.SIGCONT)
+                    stop = None
             for n in (1, 2, 3):
                 if n != f:
                     for l in re.findall(rf'peer {f - 1} .*image=3', raft_status(c, n)):
@@ -200,23 +236,36 @@ def slow_import(env, tmp, steps=False):
             time.sleep(0.2)
         held = first_import and time.time() - first_import
         applied = re.findall(r'import applied .*steps=\d+ step_max_us=\d+ total_ms=\d+', c.log(f))
+        fell_silent = lines(c, r'voter node . is silent') - silent0
         check('slow-install' if steps else 'slow-import',
               first_import is not None and held >= limit and not stalled and bool(applied)
-              and lines(c, r'voter node . is silent') == silent0
+              and fell_silent == 0
               and 'Cluster state: OK' in out and max(ages, default=999) < 100
               and lines(c, r'an image, stalled') == 0,
               f'held {limit} s, back to OK {held and round(held, 1)} s after the first import line; lines seen='
               f'{sorted(seen)}; stalled={stalled[:1]}; longest gap between replies={max(ages, default=None)} ticks '
-              f'of 5 ms over {len(ages)} samples, since the last append reply at most {max(acks, default=None)}; {applied}')
+              f'of 5 ms over {len(ages)} samples, since the last append reply at most {max(acks, default=None)}; '
+              f'new silent lines={fell_silent}; {applied}')
     finally:
         hold.unlink(missing_ok=True)
+        if frozen and stop:     # left the loop while the member was still stopped
+            c.procs[f].send_signal(signal.SIGCONT)
         c.stop_all()
+
+
+def summary():
+    bad = [a for a, ok in RESULT if not ok]
+    print(f'K475 live: {len(RESULT) - len(bad)}/{len(RESULT)} arms passed' + (f'; failed: {bad}' if bad else ''))
+    return 1 if bad else 0
 
 
 def main():
     env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
     env['EFS_TRANSPORT'] = 'tcp'
     tmp = Path(tempfile.mkdtemp(prefix='efs-k475-h-', dir=os.environ.get('TMPDIR')))
+    if os.environ.get('EFS_K475_STOP'):     # the forced red of arm 8, alone
+        slow_import(env, tmp, steps=True)
+        return summary()
     holds = {n: tmp / f'hold{n}' for n in (1, 2, 3)}
     c = cluster(env, holds)
     try:
@@ -312,9 +361,7 @@ def main():
     emptied_seed(env, holds)
     slow_import(env, tmp)
     slow_import(env, tmp, steps=True)
-    bad = [a for a, ok in RESULT if not ok]
-    print(f'K475 live: {len(RESULT) - len(bad)}/{len(RESULT)} arms passed' + (f'; failed: {bad}' if bad else ''))
-    return 1 if bad else 0
+    return summary()
 
 
 if __name__ == '__main__':

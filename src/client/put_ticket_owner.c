@@ -54,6 +54,9 @@ static struct {
               .room = EFS_LINE_INIT(NULL, 0), .retired = EFS_CV_INIT};
 /* Caller holds g_ledger.mu. */
 static uint64_t g_by_object[1u << OBJECT_BITS];
+/* K531: live tickets by lane-shard stream, under g_ledger.mu: one more at the insert in ledger_add, one less in
+ * ledger_remove, the only way out. The peak is printed at unmount. */
+static uint32_t g_stream_live[EFS_KV_SHARD_MASK + 1u], g_stream_peak, g_stream_peak_shard;
 
 static int ledger_has_room(const void *arg)
 {
@@ -201,6 +204,7 @@ static int ledger_remove(struct ledger_entry *e)
     *at = e->same_next;
     e->gone = 1;
     g_ledger.n--;
+    g_stream_live[ticket_shard(&e->ticket)]--;
     while (g_ledger.head < g_ledger.end && g_ledger.e[g_ledger.head].gone) g_ledger.head++;
     while (g_ledger.end > g_ledger.head && g_ledger.e[g_ledger.end - 1].gone) g_ledger.end--;
     if (g_ledger.head == g_ledger.end) g_ledger.head = g_ledger.end = 0;
@@ -241,6 +245,70 @@ __thread const struct efs_chunk_rec *efs_replay_source;
 
 /* Build the immutable ticket and append it in sequence order. The sequence
  * is allocated under the ledger lock, so the ledger stays sorted. */
+/* K531: the last places of a stream are a flush's (one per PUT pool thread). From the mark on, an upload that can stay
+ * dirty is refused and a stored full image is recorded although a newer take passed it. */
+#define PUT_FLUSH_PLACES ((uint32_t)EFS_WRITE_PIPELINE)
+#define PUT_STREAM_MARK (EFS_PUT_TICKET_MAX - PUT_FLUSH_PLACES)
+__thread int efs_put_background;
+void (*efs_client_put_retired)(void); /* K531: the sweeper, parked at a stream's mark */
+
+/* 1 while the chunk's ticket stream has n tickets or more in this ledger. Under g_ledger.mu. */
+static int stream_at(uint32_t shard, uint32_t n)
+{
+    return g_stream_live[shard] >= n;
+}
+
+#ifdef EFS_PUT_STREAM_CHECK /* a unit's build only: the streams whose count is not what a walk of the ledger finds */
+uint32_t efs_put_stream_count_diff(void)
+{
+    static uint32_t walked[EFS_KV_SHARD_MASK + 1u];
+    uint32_t diff = 0;
+    pthread_mutex_lock(&g_ledger.mu);
+    memset(walked, 0, sizeof(walked));
+    for (uint32_t i = g_ledger.head; i < g_ledger.end; i++)
+        if (!g_ledger.e[i].gone) walked[ticket_shard(&g_ledger.e[i].ticket)]++;
+    for (uint32_t s = 0; s <= EFS_KV_SHARD_MASK; s++)
+        diff += walked[s] != g_stream_live[s];
+    pthread_mutex_unlock(&g_ledger.mu);
+    return diff;
+}
+#endif
+
+static uint64_t g_pass_walks, g_pass_walked, g_pass_ns; /* stream_pass's walks, entries read and time, under g_ledger.mu */
+
+/* The one place left below the mark: it goes to a full image of the chunk at the stream's head, whose record frees the
+ * stream with no flush. Another chunk's, or a span's, would free nothing. Under g_ledger.mu. */
+static int stream_pass(uint32_t shard, efs_ino_t ino, uint32_t ci, uint32_t delta_len)
+{
+    if (delta_len || stream_at(shard, PUT_STREAM_MARK))
+        return 0;
+    /* shortcut: walks to the stream's head, up to the whole ledger (65,536), for each background full image that
+     * arrives at one place under the mark: 1.54 s in 165 s of writing at a stream of 128, none at 4,096 (stream not
+     * reached). Keep a head per stream if the walk time printed at unmount passes 1 % of a run. */
+    struct timespec from, to;
+    int head = 0;
+    clock_gettime(CLOCK_MONOTONIC, &from);
+    g_pass_walks++;
+    for (uint32_t i = g_ledger.head; i < g_ledger.end; i++) {
+        g_pass_walked++;
+        if (!g_ledger.e[i].gone && ticket_shard(&g_ledger.e[i].ticket) == shard) {
+            head = g_ledger.e[i].ticket.ino == ino && g_ledger.e[i].ticket.ci == ci;
+            break;
+        }
+    }
+    clock_gettime(CLOCK_MONOTONIC, &to);
+    g_pass_ns += (uint64_t)((to.tv_sec - from.tv_sec) * 1000000000ll + (to.tv_nsec - from.tv_nsec));
+    return head;
+}
+
+int efs_client_put_stream_crowded(efs_ino_t ino, uint32_t ci)
+{
+    pthread_mutex_lock(&g_ledger.mu);
+    int at = stream_at(efs_kv_lane_shard(ino, ci % EFS_META_LANES), PUT_STREAM_MARK - 1);
+    pthread_mutex_unlock(&g_ledger.mu);
+    return at;
+}
+
 static int ledger_add(efs_ino_t ino, uint32_t ci, uint64_t gen,
                       const efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
                       const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE],
@@ -285,6 +353,13 @@ static int ledger_add(efs_ino_t ino, uint32_t ci, uint64_t gen,
             return waited;
         }
     }
+    /* Under the insert's own lock, so uploads under way cannot pass the mark together. At once, not waiting: a
+     * waiting background upload would hold a pool thread a flush needs. */
+    const uint32_t shard = efs_kv_lane_shard(ino, ci % EFS_META_LANES);
+    if (efs_put_background && stream_at(shard, PUT_STREAM_MARK - 1) && !stream_pass(shard, ino, ci, delta_len)) {
+        pthread_mutex_unlock(&g_ledger.mu);
+        return EFS_ERR_BUSY;
+    }
     int rc = ledger_make_slot();
     if (rc == EFS_OK) rc = efs_client_put_id(&p.put_id);
     if (rc == EFS_OK) {
@@ -306,6 +381,10 @@ static int ledger_add(efs_ino_t ino, uint32_t ci, uint64_t gen,
     g_ledger.n++;
     memset(e, 0, sizeof(*e));
     e->ticket = *out;
+    if (++g_stream_live[shard] > g_stream_peak) {
+        g_stream_peak = g_stream_live[shard];
+        g_stream_peak_shard = shard;
+    }
     e->putting = 1;
     uint64_t *bucket = object_bucket(out->object);
     e->same_next = *bucket;
@@ -354,6 +433,21 @@ static void stream_unlist(struct stream_wait *me)
     while (*at != me) at = &(*at)->next;
     *at = me->next;
     pthread_mutex_unlock(&g_ledger.mu);
+}
+
+/* K531: an admission that waited for room in its stream and got none; names the stream and the ticket at its head. */
+static void stream_full_report(const struct efs_put_ticket *t, int rc)
+{
+    uint32_t shard = ticket_shard(t), live = 0;
+    struct efs_put_ticket head = {0};
+    pthread_mutex_lock(&g_ledger.mu);
+    for (uint32_t i = g_ledger.head; i < g_ledger.end; i++)
+        if (!g_ledger.e[i].gone && ticket_shard(&g_ledger.e[i].ticket) == shard && !live++)
+            head = g_ledger.e[i].ticket;
+    pthread_mutex_unlock(&g_ledger.mu);
+    fprintf(stderr, "put-stream-full shard=%u live=%u head_ino=%llu head_ci=%u head_object=%llu ino=%llu ci=%u rc=%d\n",
+            shard, live, (unsigned long long)head.ino, head.ci, (unsigned long long)head.object,
+            (unsigned long long)t->ino, t->ci, rc);
 }
 
 /* EFS_OK: a ticket older than me's was retired, ask again. K347: on any lane shard, not only me's stream: the
@@ -622,6 +716,7 @@ int efs_client_put_admit(efs_ino_t ino, uint32_t ci,
     if (enlisted) {
         efs_wait_end(&wait, NULL);
         stream_unlist(&full);
+        if (rc != EFS_OK) stream_full_report(out, rc);
     }
     if (rc == EFS_OK && state != EFS_PUT_TICKET_ADMITTED) rc = EFS_ERR_STALE;
     if (rc != EFS_OK) efs_client_put_release(out->id.seq, 0);
@@ -638,7 +733,8 @@ void efs_client_put_release(uint64_t seq, int landed)
     struct ledger_entry *e = ledger_find(seq);
     if (e && !landed && !e->sent) {
         /* Never offered to any server: nothing to settle. One a broken index
-         * keeps stays `putting`, which no settle sweeps. */
+         * keeps stays `putting`, which no settle sweeps. No efs_client_put_retired here (K531): this ends a failed
+         * admission, no progress, and failing sweeps would wake each other (K176); the sent tickets call it. */
         if (ledger_remove(e)) efs_line_wake(&g_ledger.room);
     } else if (e) {
         e->putting = 0;
@@ -788,6 +884,9 @@ static int settle_forget(const struct efs_put_ticket *t, uint32_t n, uint32_t ma
     if (freed) efs_line_wake(&g_ledger.room);
     if (renewed) efs_cv_broadcast(&g_ledger.retired);
     pthread_mutex_unlock(&g_ledger.mu);
+    void (*retired)(void) = __atomic_load_n(&efs_client_put_retired, __ATOMIC_ACQUIRE);
+    if (freed && retired)
+        retired();
     return freed;
 }
 
@@ -1051,4 +1150,10 @@ void efs_client_put_settle_stop(void)
     int rc = efs_client_put_settle();
     fprintf(stderr, "efs: put tickets outstanding at unmount: %u (settle rc=%d)\n",
             efs_client_put_outstanding(), rc);
+    pthread_mutex_lock(&g_ledger.mu);
+    uint32_t peak = g_stream_peak, shard = g_stream_peak_shard;
+    uint64_t walks = g_pass_walks, walked = g_pass_walked, ns = g_pass_ns;
+    pthread_mutex_unlock(&g_ledger.mu);
+    fprintf(stderr, "efs: put stream peak: %u tickets (shard %u), %llu head walks of %llu entries in %llu ms\n", peak,
+            shard, (unsigned long long)walks, (unsigned long long)walked, (unsigned long long)(ns / 1000000u));
 }

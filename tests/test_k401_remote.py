@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """K401: a mount's read-ahead beside another mount's change. Two mounts on one host, three loopback members, TCP.
 
-usage: test_k401_remote.py [TREE]   (TREE: built with make all efsd efs-mgmt; K401T_ROUNDS=5)
+usage: test_k401_remote.py [TREE]   (TREE: built with make all efs-mgmt tests/faults/efsd; K401T_ROUNDS=5)
 
 Mount A reads a new file in order, or 128 KiB every 12th chunk ("stride"), until it has fetched chunks it was not
 asked for. Mount B then changes a range ahead of A, fsync()s and closes. Cases:
@@ -11,7 +11,8 @@ asked for. Mount B then changes a range ahead of A, fsync()s and closes. Cases:
              B's bytes (POSIX; docs/using/alpha-1.0-posix.md P21, K236 D74: a mount caches writes only while no other
              mount has the file open; that page says its verification is owed).
   held-truncate        A keeps its descriptor open; B truncates shorter. A read() beyond the new end returns nothing.
-  inflight-*           the reply to a read-ahead GET of A is held (tests/k401_getlog.c) from before B's change until
+  inflight-*           the reply to a read-ahead GET of A is held (the member's fault build,
+                       src/server/handler.c) from before B's change until
                        after B's fsync() and close; A then opens again and reads (overwrite, truncate).
   inflight-first-*     the same, but A opens and begins a read of the changed chunk while the reply is still held (it
                        waits for that fetch), and reads again after it has come in.
@@ -33,7 +34,7 @@ import k33_daemons as k
 
 here = Path(__file__).resolve().parent
 tree = Path(sys.argv[1] if len(sys.argv) > 1 else here.parent).resolve()
-k.EFSD, k.FUSE, k.MGMT = tree / 'efsd', tree / 'efs-fuse', tree / 'efs-mgmt'
+k.EFSD, k.FUSE, k.MGMT = tree / 'tests/faults/efsd', tree / 'efs-fuse', tree / 'efs-mgmt'
 if not k.EFSD.exists() or not k.fuse_ok():
     print('NOTRUN: K401 remote needs FUSE and make all efsd efs-mgmt')
     raise SystemExit(0)
@@ -42,11 +43,10 @@ CS, CHUNKS, STEP = 128 * 1024, 384, 12
 SIZE = CS * CHUNKS
 ROUNDS = int(os.environ.get('K401T_ROUNDS', '5'))
 work = Path(tempfile.mkdtemp(prefix='efs-k401r-', dir=os.environ.get('TMPDIR')))
-shim, getlog, hold = work / 'getlog.so', work / 'a.gets', work / 'hold'
+getlog, hold = work / 'gets', work / 'hold'
 holdlog = Path(str(getlog) + '.hold')
-subprocess.run(['cc', '-shared', '-fPIC', '-O2', '-I', str(tree / 'include'), '-o', str(shim),
-                str(here / 'k401_getlog.c'), '-ldl'], check=True)
-env = dict(os.environ, EFS_TRANSPORT='tcp')
+env = dict(os.environ, EFS_TRANSPORT=os.environ.get('EFS_TRANSPORT') or 'tcp')
+fault = {'EFS_FAULT_GET_LOG': str(getlog), 'EFS_FAULT_GET_HOLD_FILE': str(hold)}
 c = k.Cluster(work, 'c', [1, 2, 3], env)
 
 # shape: chunks A reads, then the changed range [lo, hi) in chunks, ahead of every one of them
@@ -55,13 +55,23 @@ SHAPES = {'seq': (list(range(16)), 20, 64),
 
 
 since = 0
+ports = set()
+
+
+def a_ports():
+    """Every TCP port mount A has had open so far (over RDMA the setup socket stays): how a member's line names A."""
+    out = subprocess.run(['ss', '-tnpH'], capture_output=True, text=True, check=True).stdout
+    ports.update(f[3].rsplit(':', 1)[1] for f in (x.split() for x in out.splitlines())
+                 if 'pid=%d,' % a.p.pid in f[-1])
+    return ports
 
 
 def fetched(ino):
     """Chunks of INO that A has sent a fragment GET for since the round began (an earlier round's inode number may
     come back, so older lines do not count)."""
     text = getlog.read_text()[since:] if getlog.exists() else ''
-    return {int(ci) for i, ci in (line.split() for line in text.splitlines()) if int(i) == ino}
+    mine = a_ports()
+    return {int(ci) for p, i, ci in (line.split() for line in text.splitlines()) if p in mine and int(i) == ino}
 
 
 def settle(ino):
@@ -111,7 +121,7 @@ def one_round(case, shape, i, a, b):
     inflight = case.startswith('inflight')
     if inflight:  # hold whatever the last read's read-ahead asks for: chunks A has not asked for yet
         holdlog.unlink(missing_ok=True)
-        hold.write_text(''.join('%d ' % ci for ci in range(lo, CHUNKS)))
+        hold.write_text(' %s \n %s \n' % (' '.join(sorted(a_ports())), ' '.join(map(str, range(lo, CHUNKS)))))
     check(fd, old, reads[-1:], name + ' before the change')  # a last read just before B: A's mappings are young
     ahead = {ci for ci in settle(ino) if lo <= ci < CHUNKS} - set(reads)
     if not case.startswith('held'):
@@ -194,13 +204,12 @@ def one_round(case, shape, i, a, b):
 
 
 try:
-    c.start(1, quota='4G')
-    c.start(2, join=1, quota='4G')
-    c.start(3, join=1, quota='4G')
+    c.start(1, quota='4G', extra_env=fault)
+    c.start(2, join=1, quota='4G', extra_env=fault)
+    c.start(3, join=1, quota='4G', extra_env=fault)
     for n in (1, 2, 3):
         c.wait_log(n, r'raft-host: formed: 3 members')
-    a = k.Mount(c, 1, 'a', env=dict(env, LD_PRELOAD=str(shim), K401_GETLOG=str(getlog),
-                                  K401_HOLD=str(hold)))
+    a = k.Mount(c, 1, 'a', env=env)
     b = k.Mount(c, 1, 'b', env=env)
     missed = []
     for case in os.environ.get('K401T_CASES', 'overwrite truncate held held-truncate inflight-overwrite inflight-truncate '

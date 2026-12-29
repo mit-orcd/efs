@@ -11,7 +11,11 @@ def cut(t, x, y):
     i = t.index(x)
     while t.index('{', i) > t.index(';', i) or t[t.rindex('\n', 0, i) + 1:i].strip(): i = t.index(x, i + 1)
     return t[i:t.index(y, i)]
-dual = (cut(r, 'static int rpc_identified(', '/* G1/G4') + cut(r, 'static int rpc_type_mutates(', 'static int rpc_send_recv_shard_once(') +
+# K395's skip rule, from the source, with its per-call record.
+busy_skip = ('static uint32_t raft_group_voters(uint8_t g, int n) { (void)g; (void)n; return 7; }\n' +
+             r[r.index('struct rpc_busy_skip {'):r.index('\n}', r.index('void rpc_busy_skip_ends('))+3])
+busy_skip = 'struct efs_client g_client = { .node_count = 4 };\nint efs_client_node_is_down(efs_node_id_t n) { (void)n; return 0; }\n' + busy_skip
+dual = busy_skip + (cut(r, 'static int rpc_identified(', '/* G1/G4') + cut(r, 'static int rpc_type_mutates(', 'static int rpc_send_recv_shard_once(') +
         cut(r, 'static int rpc_send_recv_dual_once(', 'static int rpc_send_recv_dual('))
 SKIP = 'skip = nid; /* the re-pick must not land on the member that just refused */'
 assert dual.count(SKIP) == 1
@@ -24,6 +28,9 @@ code = r'''
 static int past, nrecv, picked[8], npick, skips[8];
 static __thread uint64_t rpc_tl_sent;static __thread __attribute__((unused)) uint32_t rpc_tl_answer_nid, rpc_tl_answer_status; /* K237 */ static __thread unsigned rpc_tl_lost;
 static __thread efs_node_id_t rpc_tl_avoid __attribute__((unused));
+static efs_node_id_t g_last_ok[2] __attribute__((unused)); static void __attribute__((unused)) rpc_note_ok(uint8_t g, efs_node_id_t n){(void)g;(void)n;} enum { RPC_BUSY_MOVE_N = 3 };
+enum { EFS_RAFT_GROUP_SHARD = 0, EFS_RAFT_GROUP_SHARD2 = 2 };
+
 static struct efs_conn c1, c2;
 static int rpc_prof_enabled(void){return 0;}
 static unsigned long long rpc_prof_now_us(void){return 0;}

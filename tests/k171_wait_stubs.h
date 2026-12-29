@@ -35,7 +35,7 @@ static inline int fake_stalled(void)
     return fake_stall;
 }
 #define efs_wait_done fake_wait_done
-#define efs_wait_begin(w) ((void)(w))
+#define efs_wait_begin(w) ((void)(*(w) = (struct efs_wait){0})) /* the real efs_wait_end reads it (K561 gate) */
 #define efs_wait_current() fake_current()
 #define efs_client_rpc_bounded() (fake_scope || efs_client_rpc_deadline_ms() != 0)
 #define efs_wait_over(w) ((void)(w), fake_scope ? fake_stalled() : efs_client_rpc_past_deadline() || fake_end_passed())

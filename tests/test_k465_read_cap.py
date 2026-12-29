@@ -21,12 +21,13 @@ def fn(src, prefix, last=False):
 
 
 parts = [fn(rpc, 'static int rpc_writer_retry_pause(', True)]
+parts += [rpc[rpc.index('#define RPC_BUSY_MOVE_N'):rpc.index('\n}', rpc.index('static void rpc_note_ok('))+3]]  # K395 client rule
 parts += [fn(rpc, p) for p in (
     'static void rpc_forget_leader(', 'static void rpc_retry_peer(')]
 # The send loop's per-thread BUSY settings, as the source declares them.
 parts += re.findall(r'^static __thread \w+ rpc_tl_busy\w*;.*\n', rpc, re.M)
 parts += [fn(rpc, p) for p in (
-    'static void rpc_busy_answered(', 'static int rpc_type_mutates(',
+    'static int rpc_type_mutates(',
     'static int rpc_identified(', 'static const char *rpc_req_ident(',
     'static uint64_t rpc_resolve_ms(', 'static void rpc_unbind_request_end(', 'static int rpc_send_recv_shard_once(',
     'static int rpc_resolve_identified(', 'static int rpc_send_recv_shard(',
@@ -77,6 +78,7 @@ static unsigned g_group_leader[2];
 static struct { unsigned node_count; } g_client = { 3 };
 static struct efs_meta_read_routes g_read_routes = { .mu = PTHREAD_MUTEX_INITIALIZER };
 static int efs_client_node_is_down(efs_node_id_t n) { (void)n; return 0; }
+static uint32_t raft_group_voters(uint8_t g, int n) { (void)g; (void)n; return 7; }
 static uint64_t checkout_deadline; /* what a connection checkout inside the loop was bounded by */
 static struct efs_conn *efs_client_conn_get(efs_node_id_t n) { connection.node = n; checkout_deadline = deadline; sends += w.refused; return w.refused ? NULL : &connection; }
 static efs_node_id_t getattr_route(efs_export_id_t e, efs_ino_t i) { (void)e; (void)i; return 0; }

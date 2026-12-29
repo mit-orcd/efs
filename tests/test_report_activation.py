@@ -45,11 +45,12 @@ int main(void){struct efs_raft_host h={0};struct efs_opid id={.session_epoch=42}
   assert(apply_activate_lane_cmd(&h,at,44,1,0)==EFS_ERR_PROTO && !effects);
   at_rc=EFS_ERR_STALE;assert(apply_activate_lane_cmd(&h,at,45,1,0)==EFS_ERR_STALE && !effects);
   at_rc=EFS_OK;assert(!apply_activate_lane_cmd(&h,at,45,1,0) && effects==1);
-  assert(!apply_activate_lane_cmd(&h,at,25,1,0) && effects==2);}
+  /* K547: no sender, no activation */
+  assert(apply_activate_lane_cmd(&h,at,25,1,0)==EFS_ERR_PROTO && effects==1);}
  return 0;}
 '''
 with tempfile.TemporaryDirectory(prefix='efs-report-activation-') as d:
  p=Path(d)/'t.c';p.write_text(code)
  subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(p),'-o',str(p.with_suffix(''))],check=True)
  subprocess.run([str(p.with_suffix(''))],check=True,timeout=5)
-print('REPORT activation: epoch-checked shape only, legacy forms refused, revoked/missing floors and routing PASS')
+print('REPORT activation: epoch-checked shape with its session only, other forms refused, revoked/missing floors and routing PASS')

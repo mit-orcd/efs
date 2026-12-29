@@ -30,9 +30,14 @@ static uint32_t data_chunk_size(void){return 131072;}
 void efs_buf_free(void*p,uint32_t n){(void)n;__sync_fetch_and_add(&frees,1);free(p);}
 '''+block('get_batch')+block('chunk_get_job')+r'''
 static unsigned held_ms; /* how long a mapping job's answer takes (K263, K401) */
-int efs_client_pull_chunks_range(efs_ino_t i,uint32_t a,uint32_t b){(void)i;(void)a;(void)b;assert(held_ms);usleep(held_ms*1000);return 0;}
+static int pull_rc; /* what that answer says */
+static int silent; /* no answer: the call returns when the caller's deadline passes, as the socket does */
+int efs_client_pull_chunks_range(efs_ino_t i,uint32_t a,uint32_t b){(void)i;(void)a;(void)b;if(silent){while(!efs_client_rpc_past_deadline())usleep(1000);return EFS_ERR_BUSY;}assert(held_ms);usleep(held_ms*1000);return pull_rc;}
 static unsigned marks_done; /* K401: a mapping job ends its group's outstanding mark, however it ends */
-static void map_asked_done(efs_ino_t i,uint32_t c){(void)i;(void)c;__sync_fetch_and_add(&marks_done,1);}
+#define map_asked_done slot_done /* the real slot functions, behind the counter */
+'''+s[s.index('static uint64_t g_map_asked'):s.index('/* A pool batch owns its jobs', s.index('static uint64_t g_map_asked'))]+r'''
+#undef map_asked_done
+static void map_asked_done(efs_ino_t i,uint32_t c){slot_done(i,c);__sync_fetch_and_add(&marks_done,1);}
 static void *chunk_get_worker(void*p){struct chunk_get_job*j=p;assert(deadline&&!efs_client_rpc_past_deadline());__sync_fetch_and_add(&reads,1);usleep(1000);j->rc=EFS_OK;return NULL;}
 '''+fn('static int read_retry_pause(')+fn('static uint64_t get_budget_deadline(')+fn('static int get_wait_budget(')+fn('static void *get_job_run(')+'\n'+s[a:b].replace('#define GET_POOL_QDEPTH 32','#define GET_POOL_QDEPTH 1').replace('#define GET_POOL_N 64','#define GET_POOL_N 2\n#define GET_MAP_WORKERS 2u')+fn('static void *get_pool_thread(')+fn('static int get_pool_ensure(void)')+fn('void efs_client_read_pools_stop(void)')+fn('static int get_pool_shard(')+s[s.index('static int get_pool_try_submit('):s.index('\n}',s.index('static int get_pool_try_submit('))+2].replace('GET_POOL_QDEPTH / 2','GET_POOL_QDEPTH')+fn('static void read_ahead_group(')+fn('static int get_pool_run_budgeted(')+fn('static int get_pool_run(')+r'''
 #define RDCACHE_STRIPES 1
@@ -94,7 +99,13 @@ static void scenario(unsigned which){
   assert(!rdcache_acquire(42,3,dst,sizeof(dst),&published)&&!published);return;
  }
  if(which==9){ /* K401: a mapping job past its deadline asks nothing and still ends the mark */
-  struct chunk_get_job m={0};m.map_end=64;m.deadline=1;get_job_run(&m);assert(m.rc==EFS_ERR_BUSY&&marks_done==1);return;
+  struct chunk_get_job m={0};m.map_end=64;m.deadline=1;get_job_run(&m);assert(m.rc==EFS_ERR_BUSY&&marks_done==1);
+  struct chunk_get_job f={0};f.map_end=64;held_ms=1;pull_rc=EFS_ERR_NET;get_job_run(&f);assert(f.rc==EFS_ERR_NET&&marks_done==2); /* a failed pull too */
+  uint64_t key,*slot=map_asked_slot(1,64,&key);__atomic_store_n(slot,key,__ATOMIC_RELAXED);
+  struct chunk_get_job g={0};g.ino=1;g.ci=64;g.map_end=128;g.deadline=now_ms()+40;silent=1;
+  uint64_t t0=now_ms();get_job_run(&g);
+  /* never answered: the deadline ends the job and the slot is free for the next ask */
+  assert(g.rc==EFS_ERR_BUSY&&now_ms()-t0>=30&&!*slot&&marks_done==3&&!deadline);return;
  }
  if(which==8){ /* K401: every worker that takes mapping jobs waits for an answer: fetches are still served */
   assert(!get_pool_ensure()&&g_get_pool.nworkers==2);held_ms=600;

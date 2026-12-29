@@ -5,20 +5,23 @@ servers into one filesystem that applications access through a FUSE mount.
 Data is spread across the servers, with two data fragments and one parity
 fragment per chunk (2+1 erasure coding).
 
-**Alpha 1.0.1 (tag `v1.0.1-alpha`) is the current release. Use disposable data
-on a trusted network.** Power loss and host failure were not tested. Its release
-tests did not pass as a whole: see [Tested](#tested).
+**Alpha 1.0.2 (tag `v1.0.2-alpha`) is the current release. Use disposable data
+on a trusted network.** Power loss and host failure were not tested. What its
+release tests ran and what did not pass is in the
+[release notes](docs/release-notes/alpha-1.0.2.md#what-was-tested).
 
 Where to start:
 
 - **Trying EFS:** the [quick start](docs/using/quickstart.md) runs three servers
   and one mount on one Linux machine.
-- **Upgrading from 1.0:** your stores stay; all servers and mounts change
-  together, with no rolling upgrade and no supported way back. Tested over TCP,
-  not over RDMA. Follow the [upgrade steps](docs/operations/operations.md#upgrade-steps)
-  (their order for a crashed mount replaces the one in the
-  [release notes](docs/release-notes/alpha-1.0.1.md#upgrading-from-10)).
+- **Upgrading from 1.0.1:** your stores are taken over; all servers and mounts
+  change together, with no rolling upgrade and no way back. Follow the
+  [1.0.2 upgrade steps](docs/release-notes/alpha-1.0.2.md#upgrading-from-101).
+- **Upgrading from 1.0:** read the
+  [1.0.1 upgrade steps](docs/operations/operations.md#upgrade-steps) and the
+  [1.0.1 release notes](docs/release-notes/alpha-1.0.1.md#upgrading-from-10).
 - **Choosing a workload:** read the known limits of
+  [1.0.2](docs/release-notes/alpha-1.0.2.md), of
   [1.0.1](docs/release-notes/alpha-1.0.1.md#known-limits) and of
   [1.0](docs/release-notes/alpha-1.0.md#limitations) first.
 

@@ -36,7 +36,7 @@ static struct efs_conn *efs_client_conn_get(efs_node_id_t id) {
 static uint8_t efs_raft_shard_group(uint32_t s) { (void)s; return 0; }
 static efs_node_id_t rpc_leader_of(uint8_t g) { (void)g; return noted; }
 static struct efs_conn *rpc_primary_conn(efs_node_id_t *n) { (void)n; return NULL; }
-''' + fn('static uint32_t raft_group_voters(') + walk + r'''
+''' + fn('static uint32_t raft_group_voters(') + src[src.index('#define RPC_BUSY_MOVE_N'):src.index('\n}', src.index('static void rpc_note_ok('))+3] + walk + r'''
 int main(void) {
     efs_node_id_t nid = 0;
     noted = 1;

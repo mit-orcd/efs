@@ -57,6 +57,21 @@ struct efs_raft_host { int running; pthread_mutex_t mu; int raft_id; uint32_t si
 ''' + section(HOST, '/* K475: one line when a voter', 'static void *host_pump(') + r'''
 struct efs_raft_host *g_host;
 ''' + section(HOST, 'uint32_t server_raft_host_unresponsive_voters(', '/* Commit index of a group') + section(MGMT, '/* K475: the voters each', '/* A9/D42:') + r'''
+/* both of status's halted lines, sliced from the source */
+static void print_halted(uint8_t why)
+{
+    struct efs_msg_raft_status_reply one = { .ngroups = 1 }, *r = &one;
+    struct { unsigned id; } nodes[1] = { { 2 } };
+    unsigned i = 0;
+    one.groups[0].group = 2;
+    one.groups[0].halted = why;
+    {
+        struct efs_raft_group_status *g = &one.groups[0];
+''' + section(MGMT, '        if (g->halted)\n            printf', '        /* W145: replication progress') + r'''
+    }
+    for (uint32_t g = 0; g < 1; g++)
+''' + section(MGMT, '            if (r->groups[g].halted)\n', '        if (r->kv_read_pass)') + r'''
+}
 static struct efs_msg_raft_status_reply r[3];
 static struct status_health h;
 /* Three members; node 1 leads both groups at term 4; everyone has answered and lacks nothing. */
@@ -115,6 +130,8 @@ int main(int argc, char **argv)
     if (argc > 1) return full_pipe();
 #endif
     (void)argc;
+    for (uint8_t why = 1; why <= 3; why++)
+        print_halted(why);
     base(); status_voter_states(r, 3, 0, &h);
     assert(h.ngroups == 2 && h.judged[0] && h.judged[1]);
     assert(!(h.silent[0] | h.stuck[0] | h.behind[0] | h.receiving[0] | h.pending[0]));
@@ -259,6 +276,10 @@ with tempfile.TemporaryDirectory() as d:
     out = subprocess.run([exe], capture_output=True, text=True)
     sys.stdout.write(out.stdout)
     assert out.returncode == 0, out.stderr
+    rebuild = 'store failed, not leading, still voting; rebuild from a sound member: efsd --rebuild-kv'
+    said = [f'damaged KV store; {rebuild}', 'entry or row it cannot apply', rebuild]
+    halted = [l for l in out.stdout.splitlines() if 'halted' in l]
+    assert halted == [x for w in said for x in (f'    halted: {w}', f'  node 2: BAD: group 2 halted: {w}')], halted
     prot = [l for l in out.stdout.splitlines() if l.startswith('Protection:')]
     tail = 'its copies are not checked and one more failure may lose access'
     counts = ' (0 chunks and 0 packed segments marked degraded)'

@@ -93,6 +93,7 @@ static int fuse_stat_errno(int rc){return rc;}
 static __attribute__((unused)) uint32_t data_frag_size(void){return CS/2;}
 static __attribute__((unused)) int direct_puts;
 static __attribute__((unused)) __thread uint64_t efs_put_snap_order;
+__thread int efs_put_background; /* K531: put_ticket_owner.c's */
 static __attribute__((unused)) struct {struct efs_node nodes[3];uint32_t node_count;} g_client;
 static __attribute__((unused)) int efs_bytes_are_zero(const void *p,size_t n){assert(p && n==CS);return 0;}
 static __attribute__((unused)) void efs_hash_zero_fragment_len(size_t n,uint8_t *o){(void)n;(void)o;assert(0);}

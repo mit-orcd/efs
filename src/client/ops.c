@@ -1,5 +1,6 @@
 #include "efs/settings.h"
 #include "client_internal.h"
+#include "progress.h"
 #include "efs/protocol.h"
 #include <stdio.h>
 #include <string.h>
@@ -2206,8 +2207,18 @@ static int resize_file(efs_ino_t ino, uint64_t size, int grow_only)
      * it, with no effect and no receipt, when that state moved; the caller
      * then looks again and resends under a NEW identity. A refused copy
      * that is applied later, after this call returned an error, therefore
-     * cannot cut data written since. Bounded by the caller's deadline;
-     * without one a refusal is returned as it is. */
+     * cannot cut data written since. Bounded by the caller's deadline or,
+     * with none, the request's end (K510); outside both a refusal is
+     * returned as it is. */
+    /* The loop's bound is the request's end as of the last real move of the file (K510, D64). Every answered RPC renews
+     * the request's end (inode_rpc.c), a STALE answer too, so reading that end on each turn never ends a loop of
+     * refusals. A move is a change of revision, content_epoch or size in the GETATTR just taken; that GETATTR renewed the
+     * end, and the bound stays there until the next move. A refusal with no move since the last look is no progress and
+     * does not renew the bound: the loop ends at it with the refusal. The first resend is at once; later ones pause with
+     * the client's pace (efs_client_retry_pause). A caller's own deadline bounds the loop as before. */
+    uint64_t bound = 0, prev[3] = {0, 0, 0};
+    int looked = 0;
+    unsigned stale = 0;
     for (;;) {
         struct efs_inode seen;
         uint64_t expect[3];
@@ -2222,11 +2233,20 @@ static int resize_file(efs_ino_t ino, uint64_t size, int grow_only)
         expect[0] = seen.revision;
         expect[1] = seen.content_epoch;
         expect[2] = seen.size;
+        if (!looked || memcmp(prev, expect, sizeof(prev)) != 0) {
+            bound = efs_request_end_ms();
+            memcpy(prev, expect, sizeof(prev));
+            looked = 1;
+        }
         rc = efs_client_rpc_setattr(g_client.export_id, ino,
                                     EFS_SETATTR_SIZE | EFS_SETATTR_MTIME,
                                     0, 0, 0, size, sec, nsec, 0, 0, expect, &out);
-        if (rc != EFS_ERR_STALE || !efs_client_rpc_deadline_ms() ||
-            efs_client_rpc_past_deadline())
+        if (rc != EFS_ERR_STALE)
+            break;
+        uint64_t limit = efs_client_rpc_deadline_ms() ? efs_client_rpc_deadline_ms() : bound;
+        if (!limit || efs_wait_now_ms() >= limit || efs_client_rpc_past_deadline())
+            break;
+        if (++stale > 1 && efs_client_retry_pause(stale - 2) != EFS_OK)
             break;
     }
     if (rc != EFS_OK) {

@@ -1731,15 +1731,18 @@ struct chunk_get_job {
     uint64_t deadline;
 };
 
-/* K401: one mapping job outstanding per chunk group for the strided read-ahead. A slot holds the group asked for
- * until its job ends or is dropped; two groups sharing a slot only cost a second job. The key keeps the inode's low
- * 32 bits: of two files that differ only above them, the second waits out the first's job for that group. */
-static uint64_t g_map_asked[64];
+/* K401: one mapping job outstanding per chunk group, for the strided read-ahead and the ask one group ahead. A slot
+ * holds the group asked for until its job ends or is dropped; two groups in one slot can cost a job per ask, when
+ * their readers alternate. The multiplicative hash keeps eight readers a power of two of groups apart in different
+ * slots; other distances, 4181 groups for one, can put all of them in one, which costs a job per ask, as with a guard
+ * per file alone. The key keeps the inode's low 32 bits: of two files that differ only above them, the second waits out
+ * the first's job for that group. */
+static uint64_t g_map_asked[1024]; /* 8 KiB */
 static uint64_t *map_asked_slot(efs_ino_t ino, uint32_t ci, uint64_t *key)
 {
     uint64_t group = ci / EFS_CHUNK_GROUP_SIZE;
     *key = ((uint64_t)ino << 32 | group) + 1;
-    return &g_map_asked[(ino * 31 + group) % 64];
+    return &g_map_asked[(*key * 0x9E3779B97F4A7C15ull) >> 54]; /* the top 10 bits */
 }
 static void map_asked_done(efs_ino_t ino, uint32_t ci)
 {
@@ -2845,7 +2848,11 @@ static void read_ahead_map(efs_ino_t ino, uint32_t ci, const struct read_known *
         return;
     pthread_mutex_lock(&read_known_mu);
     struct read_known *slot = read_known_slot(ino);
-    int mine = slot->ino == ino && slot->ahead != group + 1;
+    /* `ahead` is one per file: readers in different groups overwrite it, so the group's own slot decides. It is set
+     * only for a slot taken here: a job still out may be of an older view or a shorter range. */
+    uint64_t key, *asked = map_asked_slot(ino, (uint32_t)first, &key);
+    int mine = slot->ino == ino && slot->ahead != group + 1 &&
+               __atomic_exchange_n(asked, key, __ATOMIC_RELAXED) != key;
     if (mine)
         slot->ahead = group + 1;
     pthread_mutex_unlock(&read_known_mu);

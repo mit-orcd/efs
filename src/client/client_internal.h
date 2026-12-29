@@ -492,6 +492,10 @@ int efs_client_put_admit(efs_ino_t ino, uint32_t ci,
                          uint32_t frag_len, uint32_t delta_off, uint32_t delta_len,
                          struct efs_put_ticket *out);
 void efs_client_put_release(uint64_t seq, int landed);
+int efs_client_put_stream_crowded(efs_ino_t ino, uint32_t ci);
+extern void (*efs_client_put_retired)(void); /* K531: called after a settle retired a ticket */
+/* K531: set round an upload whose failure leaves the chunk dirty for a flush: it keeps off the flush's places. */
+extern __thread int efs_put_background;
 /* K32: admissions group-commit per Raft group (one ADMIT_BATCH entry for
  * every ticket queued while the previous one is in flight). A cohort is a
  * set of concurrently running PUT jobs (one put_pool_run): the thread that
@@ -636,9 +640,6 @@ struct efs_ino_size_rec;
 void efs_client_rpc_set_deadline_ms(uint64_t mono_ms);
 uint64_t efs_client_rpc_deadline_ms(void);
 int efs_client_rpc_past_deadline(void);
-/* K335: monotonic ms the thread deadline moves to when a member answers a SETATTR BUSY for a lock or pin on the
- * file (the reply's file_held). 0 clears. */
-void efs_client_rpc_set_busy_end_ms(uint64_t mono_ms);
 /* NULL, or called when the noted leader of a metadata group changes, from the
  * thread that read the reply: it must not block. */
 extern void (*efs_client_leader_moved)(void);
@@ -903,6 +904,10 @@ int efs_dcache_drain_pending(void);
 int efs_dcache_flush_pressure_ino(efs_ino_t ino);
 uint64_t efs_dcache_puts_done(void); /* snapshots whose PUT succeeded, process-wide */
 int efs_dcache_flush_ino(efs_ino_t ino);
+/* K490: a truncate's flush steps past a chunk whose old data cannot be read (scope), and after the cut drops the
+ * unflushed bytes of it at and past `size`. */
+void efs_dcache_truncate_scope(int on);
+void efs_dcache_truncate_unread(efs_ino_t ino, uint64_t size);
 void efs_dcache_reclaim_stop(void);
 /* Drop a cached chunk only if it is not dirty (peer layout change). */
 void efs_dcache_drop_if_clean(efs_ino_t ino, uint32_t ci);

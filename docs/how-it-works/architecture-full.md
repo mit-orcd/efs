@@ -1993,6 +1993,11 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D242 (Dec 29, 2026): 1.0.2 is released with K461 as a stated known problem
+
+The user, typed in the tech lead's session, answering "Release 1.0.2 with K461 listed as a known problem?": "Yes, list it".
+The release of K461's repair was not part of the answer.
+
 ### D241 (Dec 28, 2026): K631's client repair goes into 1.0.2, its server repair into 1.0.3
 
 The user, typed in the tech lead's session, answering the tech lead's question: "do as you recommend".

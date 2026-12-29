@@ -66,6 +66,36 @@ static int apply_staging(struct kv_lsm *l)
 { return apply_scope.owner == l && !apply_scope.committing; }
 
 
+/* K507: a read that fails while apply is staging is this member's failure, not
+ * the command's verdict. Like lsm_decode_error, poison the scope, so apply_end
+ * refuses the cursor whatever the command did with the code. A block that does
+ * not validate is EFS_ERR_STORE at once. A read error stays IO (the core retries
+ * the entry) until the same block has failed on every attempt across
+ * apply_io_dwell_ms, at least KV_APPLY_IO_PASSES of them: an error of a moment
+ * must not halt a group, and a member that retries for ever looks alive and
+ * applies nothing. */
+#define KV_APPLY_IO_PASSES 3
+#define KV_APPLY_IO_DWELL_MS 2000u
+static int apply_read_failed(struct kv_lsm *l, int rc, const uint8_t *key, uint32_t klen)
+{
+    if (!apply_staging(l) || rc >= 0 || rc == EFS_ERR_NOT_FOUND || rc == EFS_ERR_NOMEM)
+        return rc;
+    if (!apply_scope.failed) {
+        uint64_t ms = 0;
+        unsigned passes = rc == EFS_ERR_IO ? kv_seg_apply_io_failed(&ms) : 0;
+        uint32_t dwell = l->apply_io_dwell_ms ? l->apply_io_dwell_ms : KV_APPLY_IO_DWELL_MS;
+        int lasting = passes >= KV_APPLY_IO_PASSES && ms >= dwell;
+        apply_scope.failed = rc == EFS_ERR_IO && !lasting ? EFS_ERR_IO : EFS_ERR_STORE;
+        if (rc == EFS_ERR_IO && passes)
+            efs_telemetry_log(0, "kv-store: apply read error, pass %u over %llu ms%s\n", passes,
+                              (unsigned long long)ms, lasting ? ", lasting" : ", retried");
+        if (apply_scope.failed == EFS_ERR_STORE)
+            efs_telemetry_log(0, "kv-store: apply read failed rc=%d key_len=%u key=%02x%02x%02x\n", rc, klen,
+                              klen > 0 ? key[0] : 0, klen > 1 ? key[1] : 0, klen > 2 ? key[2] : 0);
+    }
+    return apply_scope.failed;
+}
+
 void kv_seg_path(const struct kv_lsm *l, int level, uint64_t seq, char *out,
                  size_t n)
 {
@@ -456,6 +486,28 @@ static struct manifest_snap *manifest_take(const struct kv_lsm *l)
  * count or hash that does not match its rows, and is refused. */
 #define MANIFEST_FNV_BASIS 1469598103934665603ull
 #define MANIFEST_FNV_PRIME 1099511628211ull
+/* K549: pair number nth of level 1 segments over one key range, by their places in l1: a starts first and reaches
+ * into b. A segment whose last key cannot be read is not counted here (it has its own line at the open). */
+int kv_l1_pair(const struct kv_lsm *l, uint32_t nth, uint32_t *a, uint32_t *b)
+{
+    const uint8_t *fk, *lk, *hi = NULL;
+    uint32_t fl, ll, hil = 0, at = 0;
+
+    for (uint32_t i = 0; i < l->n_l1; i++) {
+        if (hi && kv_seg_first_key(l->l1[i].seg, &fk, &fl) == EFS_OK && kv_key_cmp(fk, fl, hi, hil) <= 0 && !nth--) {
+            *a = at;
+            *b = i;
+            return 1;
+        }
+        if (kv_seg_last_key(l->l1[i].seg, &lk, &ll) == EFS_OK && (!hi || kv_key_cmp(lk, ll, hi, hil) > 0)) {
+            hi = lk;
+            hil = ll;
+            at = i;
+        }
+    }
+    return 0;
+}
+
 /* K543: level 1 segments are disjoint, and a point get reads only one of them. Two over one range, left by a
  * compaction of an earlier version, hide rows and can bring deleted ones back: name them. A segment whose last key
  * cannot be read hides its pair from that test, and is the likely damaged one: it gets its own line. */
@@ -492,7 +544,7 @@ static uint64_t manifest_fnv(uint64_t h, const char *s)
     return h;
 }
 
-static int manifest_store(const char *dir, const struct manifest_snap *m)
+static int manifest_store(const char *dir, const struct manifest_snap *m, int *bad)
 {
     char path[KV_LSM_PATH_MAX + 32];
     char tmp[KV_LSM_PATH_MAX + 32];
@@ -505,8 +557,10 @@ static int manifest_store(const char *dir, const struct manifest_snap *m)
     snprintf(path, sizeof(path), "%s/MANIFEST", dir);
     snprintf(tmp, sizeof(tmp), "%s/MANIFEST.tmp", dir);
     f = fopen(tmp, "wb");
-    if (!f)
+    if (!f) {
+        kv_note_bad(bad);
         return EFS_ERR_IO;
+    }
     snprintf(hdr, sizeof(hdr), "KVLSM2 %llu %u\n", (unsigned long long)m->next_seq, m->required);
     if (fputs(hdr, f) < 0)
         goto fail;
@@ -522,16 +576,21 @@ static int manifest_store(const char *dir, const struct manifest_snap *m)
     if (fflush(f) != 0 || fsync(fileno(f)) != 0)
         goto fail;
     if(fclose(f)!=0) {
-        unlink(tmp);return EFS_ERR_IO;
+        kv_note_bad(bad);unlink(tmp);return EFS_ERR_IO;
     }
     (void)query_checkpoint_write(dir,m->lineage,m->revision,tmp);
     if (rename(tmp, path) != 0) {
+        kv_note_bad(bad);
         unlink(tmp);
         return EFS_ERR_IO;
     }
-    return kv_sync_dir(dir);
+    int rc = kv_sync_dir(dir);
+    if (rc != EFS_OK)
+        kv_note_bad(bad);
+    return rc;
 
 fail:
+    kv_note_bad(bad);
     fclose(f);
     unlink(tmp);
     return EFS_ERR_IO;
@@ -540,7 +599,7 @@ fail:
 int kv_manifest_write(struct kv_lsm *l)
 {
     struct manifest_snap *m = manifest_take(l);
-    int rc = m ? manifest_store(l->dir, m) : EFS_ERR_NOMEM;
+    int rc = m ? manifest_store(l->dir, m, &l->store_bad) : EFS_ERR_NOMEM;
     free(m);
     return rc;
 }
@@ -556,11 +615,11 @@ int kv_manifest_publish(struct kv_lsm *l, int drop_mu)
     int rc;
     if (drop_mu) {
         lsm_unlock(l);
-        rc = manifest_store(l->dir, m);
+        rc = manifest_store(l->dir, m, &l->store_bad);
         lsm_lock(l);
     } else {
         int yielded = lsm_view_yield(l);
-        rc = manifest_store(l->dir, m);
+        rc = manifest_store(l->dir, m, &l->store_bad);
         lsm_view_reclaim(l, yielded);
     }
     l->manifest_busy = 0;
@@ -923,6 +982,7 @@ static int lookup(struct kv_lsm *l, const uint8_t *key, uint32_t klen,
 {
     int guard = 0;
     int kr = kv_key_range(key, klen);
+    kv_seg_apply_io_forget(); /* only this call's failed read may be counted */
     if (apply_staging(l)) {
         int found;
         uint32_t at = kv_mtab_pos(&apply_scope.mt, key, klen, &found);
@@ -977,6 +1037,8 @@ static int lookup(struct kv_lsm *l, const uint8_t *key, uint32_t klen,
             if (shared)
                 pthread_rwlock_rdlock(&l->view_rw);
             if (rc != EFS_OK) {
+                /* counted under the pin: a compaction during the pread leaves it the only reference */
+                rc = apply_read_failed(l, rc, key, klen);
                 kv_seg_unpin(s);
                 return rc;
             }
@@ -1105,8 +1167,10 @@ static int merge_scan(struct kv_lsm *l, int private_read,
     struct kv_candidates candidates, sizing;
     int src_heap = 0;
     int rc = EFS_OK;
+    int from_cb = 0;
 
     t_scan_stats.scans++;
+    kv_seg_apply_io_forget();
     kv_candidates_init(l, &candidates, seek, seek_len, prefix, plen, 0, private_read);
     sizing = candidates;
     if (private_read) {
@@ -1220,8 +1284,10 @@ static int merge_scan(struct kv_lsm *l, int private_read,
             t_scan_stats.emitted++;
             rc = cb(user, src[win].key, src[win].klen, src[win].val,
                     src[win].vlen);
-            if (rc != 0)
+            if (rc != 0) {
+                from_cb = 1;
                 goto out;
+            }
         } else {
             t_scan_stats.tombstones++;
         }
@@ -1248,6 +1314,8 @@ static int merge_scan(struct kv_lsm *l, int private_read,
     }
 
 out:
+    if (!from_cb)
+        rc = apply_read_failed(l, rc, seek, seek_len);
     for (i = 0; i < nsrc; i++)
         kv_seg_iter_close(src[i].it);
     if (src_heap)
@@ -1256,6 +1324,7 @@ out:
 }
 
 /* --- efs_kv_ops ------------------------------------------------------ */
+
 
 /* Depth of the calling thread's dead-inode cleanup scope; see kv_lsm.h. */
 static __thread unsigned lsm_cleanup_depth;
@@ -1506,7 +1575,7 @@ static int lsm_get(void *ctx, const uint8_t *key, uint32_t klen, uint8_t *val,
         return EFS_ERR_INVAL;
     struct kv_buf *buf = get_buf();
     int shared = lsm_rlock(l);
-    rc = lookup(l, key, klen, buf, &op);
+    rc = apply_read_failed(l, lookup(l, key, klen, buf, &op), key, klen);
     if (rc == EFS_OK && op == KV_OP_DEL)
         rc = EFS_ERR_NOT_FOUND;
     if (rc == EFS_OK) {
@@ -1535,7 +1604,7 @@ static int lsm_del(void *ctx, const uint8_t *key, uint32_t klen)
     if (!l || !key || klen == 0)
         return EFS_ERR_INVAL;
     int shared = lsm_rlock(l);
-    rc = lookup(l, key, klen, get_buf(), &op);
+    rc = apply_read_failed(l, lookup(l, key, klen, get_buf(), &op), key, klen);
     lsm_runlock(l, shared);
     if (rc == EFS_OK && op == KV_OP_DEL)
         rc = EFS_ERR_NOT_FOUND;
@@ -1935,6 +2004,39 @@ int efs_kv_lsm_flush_nowait(struct efs_kv *kv)
     return lsm_flush(kv, 0);
 }
 
+int efs_kv_lsm_overlap(struct efs_kv *kv, uint32_t nth, struct efs_kv_lsm_overlap *out)
+{
+    const uint8_t *k;
+    uint32_t n, a, b;
+
+    if (!kv || kv->ops != &lsm_ops || !out)
+        return EFS_ERR_INVAL;
+    struct kv_lsm *l = kv->ctx;
+    int shared = lsm_rlock(l), rc = EFS_ERR_NOT_FOUND;
+    if (kv_l1_pair(l, nth, &a, &b) && kv_seg_first_key(l->l1[b].seg, &k, &n) == EFS_OK) {
+        out->a = l->l1[a].seq;
+        out->b = l->l1[b].seq;
+        memcpy(out->lo, k, out->lo_len = n);
+        /* the shared range ends at the nearer of the two last keys; both were read by kv_l1_pair */
+        const uint8_t *k2;
+        uint32_t n2;
+        if (kv_seg_last_key(l->l1[a].seg, &k, &n) == EFS_OK) {
+            if (kv_seg_last_key(l->l1[b].seg, &k2, &n2) == EFS_OK && kv_key_cmp(k2, n2, k, n) < 0)
+                k = k2, n = n2;
+            memcpy(out->hi, k, out->hi_len = n);
+            rc = EFS_OK;
+        }
+    }
+    lsm_runlock(l, shared);
+    return rc;
+}
+
+int efs_kv_lsm_damaged(struct efs_kv *kv)
+{
+    struct efs_kv_lsm_overlap o;
+    return efs_kv_lsm_overlap(kv, 0, &o) == EFS_OK;
+}
+
 int efs_kv_lsm_compact(struct efs_kv *kv)
 {
     struct kv_lsm *l;
@@ -2105,6 +2207,12 @@ int efs_kv_lsm_apply_room(struct efs_kv *kv, int admit)
     return rc;
 }
 
+void efs_kv_lsm_set_apply_io_dwell(struct efs_kv *kv, uint32_t ms)
+{
+    if (kv && kv->ops == &lsm_ops && kv->ctx)
+        ((struct kv_lsm *)kv->ctx)->apply_io_dwell_ms = ms;
+}
+
 int efs_kv_lsm_apply_begin(struct efs_kv *kv)
 {
     if (!kv || kv->ops!=&lsm_ops || !kv->ctx) return EFS_ERR_INVAL;
@@ -2191,6 +2299,14 @@ int efs_kv_lsm_sync_now(struct efs_kv *kv)
     if(!kv || kv->ops!=&lsm_ops || !kv->ctx)return EFS_OK;
     struct kv_lsm *l=kv->ctx;
     return l->magic!=KV_LSM_MAGIC || !l->wal?EFS_OK:kv_wal_sync_now(l->wal);
+}
+
+int efs_kv_lsm_store_bad(struct efs_kv *kv)
+{
+    if (!kv || kv->ops != &lsm_ops || !kv->ctx)
+        return 0;
+    struct kv_lsm *l = kv->ctx;
+    return __atomic_load_n(&l->store_bad, __ATOMIC_ACQUIRE) || kv_wal_bad(l->wal);
 }
 
 int efs_kv_lsm_sync_covered(struct efs_kv *kv,uint64_t prefix,int *covered)

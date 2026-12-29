@@ -9,6 +9,9 @@ import tempfile
 import threading
 import time
 
+if os.environ.get('EFS_TRANSPORT') == 'rdma':
+    print('server_shutdown: NOTRUN (rdma asked; it sends partial TCP frames)')
+    raise SystemExit(0)
 source=Path(__file__).resolve().parents[2]
 for repeat in range(3):
     with tempfile.TemporaryDirectory(prefix='efs-shutdown-') as work:

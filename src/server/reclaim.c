@@ -36,6 +36,8 @@
 #include "efs/checksum.h"
 #include "efs/storage_capacity.h"
 #include "efs/pack_mapping.h"
+#include "efs/kv_key.h"
+#include "efs/raft.h"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -63,6 +65,21 @@
  * an older (self-consistent) copy of meta/ shows up as missing segments. */
 #define RJ_STATE_FILE ".efs-reclaim-state"
 #define RJ_RECOVERING_FILE ".efs-reclaim-recovering" /* K229: present while a rebuild has not finished */
+/* K546: inodes and segments a rebuild could not judge. They are not journaled: they fence nothing, and a later
+ * real reclaim is not their duplicate. Header, records, sum; replaced whole. Missing or damaged = walk again. */
+#define RJ_UNDECIDED_FILE ".efs-reclaim-undecided"
+#define RJ_UND_MAGIC "EFSUND01"
+#define RJ_UND_HDR 16u /* magic, version, count */
+#define RJ_UND_REC 24u /* kind, pad, eid, ino, generation */
+#ifndef RJ_UND_CAP
+#define RJ_UND_CAP 65536u /* 1.5 MiB; past it the walk waits */
+#endif
+#ifndef RJ_UND_SETTLE
+#define RJ_UND_SETTLE 600 /* rounds of 100 ms before the rest is listed */
+#endif
+#ifndef RJ_UND_RETRY_MS
+#define RJ_UND_RETRY_MS 5000 /* between askings once writes are admitted */
+#endif
 #define RJ_REC_TAG 0x52524543u /* "RREC" */
 #define RJ_SEG_RECORDS 16384u
 #define RJ_CAP (1u << 18)       /* unretired records per node */
@@ -537,7 +554,7 @@ static int segment_acceptable(const struct efs_reclaim_item *it)
     struct efs_pack_object *o = malloc(sizeof(*o));
     if (!o) return EFS_ERR_NOMEM;
     int rc = server_raft_host_pack_object(it->export_id & 0xffu, it->ino, it->generation, o);
-    if (rc == EFS_OK && o->ledger.phase == EFS_PACK_ACTIVE) rc = EFS_ERR_BUSY;
+    if (rc == EFS_OK && o->ledger.phase == EFS_PACK_ACTIVE) rc = EFS_ERR_EXIST; /* decided: BUSY is "no answer" */
     if (rc == EFS_ERR_NOT_FOUND) rc = EFS_OK;
     free(o);
     return rc;
@@ -613,6 +630,8 @@ static int accept_internal(const struct efs_reclaim_item *items, uint32_t n, int
         fence_insert_locked(it->export_id, it->ino);
         pthread_rwlock_unlock(&fence_mu);
         server_inode_gc_epoch_bump();
+        if (it->kind == EFS_RECLAIM_SEGMENT)
+            server_segment_fence_note(it->export_id & 0xffu, it->ino);
         pthread_rwlock_unlock(g);
     }
     pthread_mutex_unlock(&rj.mu);
@@ -703,7 +722,9 @@ static void *deleter_main(void *arg)
             uint64_t counted = 0;
             /* Directory syncs are deferred to retirement (retire_some). */
             int rc;
-            if (copy.kind == EFS_RECLAIM_SUPERSEDED) {
+            if (server_raft_host_store_failed()) {
+                rc = EFS_ERR_BUSY; /* K545: kept in the journal */
+            } else if (copy.kind == EFS_RECLAIM_SUPERSEDED) {
                 rc = server_gc_superseded_delete(rj.s, copy.eid, copy.ino, copy.ci, copy.fi,
                                                  copy.gen, copy.sum, 0);
             } else if (copy.kind == EFS_RECLAIM_SEGMENT) {
@@ -1022,6 +1043,70 @@ static int load_segment(uint64_t seq, int last)
     return 0;
 }
 
+/* The list: only the recovery thread (and init, before it starts) touches it; status reads the count. */
+static struct efs_reclaim_item und[RJ_UND_CAP];
+static uint32_t nund;
+static uint64_t ndecided;
+static void und_count_set(uint32_t n) { __atomic_store_n(&nund, n, __ATOMIC_RELEASE); }
+
+static int und_write(void)
+{
+    size_t n = RJ_UND_HDR + (size_t)nund * RJ_UND_REC;
+    uint8_t *b = calloc(1, n + EFS_HASH_SIZE);
+    if (!b) return EFS_ERR_NOMEM;
+    memcpy(b, RJ_UND_MAGIC, 8);
+    put32(b + 8, 1);
+    put32(b + 12, nund);
+    for (uint32_t i = 0; i < nund; i++) {
+        uint8_t *r = b + RJ_UND_HDR + (size_t)i * RJ_UND_REC;
+        r[0] = (uint8_t)und[i].kind;
+        put32(r + 4, und[i].export_id);
+        put64(r + 8, und[i].ino);
+        put64(r + 16, und[i].generation);
+    }
+    efs_hash(b, n, b + n);
+    char path[4200], tmp[4300];
+    snprintf(path, sizeof(path), "%s/" RJ_UNDECIDED_FILE, rj.root);
+    snprintf(tmp, sizeof(tmp), "%s/" RJ_UNDECIDED_FILE ".tmp", rj.root);
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    int rc = fd < 0 ? EFS_ERR_IO : write_all(fd, b, n + EFS_HASH_SIZE);
+    if (rc == EFS_OK) rc = fsync_fd(fd);
+    if (fd >= 0 && close(fd)) rc = EFS_ERR_IO;
+    if (rc == EFS_OK && rename(tmp, path)) rc = EFS_ERR_IO;
+    if (rc == EFS_OK) rc = fsync_dir(rj.root);
+    free(b);
+    return rc;
+}
+
+/* EFS_OK: the list is loaded. Anything else: missing, short or a wrong sum, never "none undecided". */
+static int und_read(void)
+{
+    char path[4200];
+    snprintf(path, sizeof(path), "%s/" RJ_UNDECIDED_FILE, rj.root);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return EFS_ERR_IO;
+    size_t cap = RJ_UND_HDR + (size_t)RJ_UND_CAP * RJ_UND_REC + EFS_HASH_SIZE, got = 0;
+    uint8_t *b = malloc(cap + 1), sum[EFS_HASH_SIZE];
+    for (ssize_t r; b && got <= cap && (r = read(fd, b + got, cap + 1 - got)) > 0;)
+        got += (size_t)r;
+    close(fd);
+    uint32_t n = b && got >= RJ_UND_HDR ? get32(b + 12) : 0;
+    size_t len = RJ_UND_HDR + (size_t)n * RJ_UND_REC;
+    int ok = b && n <= RJ_UND_CAP && got == len + EFS_HASH_SIZE && !memcmp(b, RJ_UND_MAGIC, 8) && get32(b + 8) == 1;
+    if (ok) {
+        efs_hash(b, len, sum);
+        ok = !memcmp(sum, b + len, sizeof(sum));
+    }
+    for (uint32_t i = 0; ok && i < n; i++) {
+        const uint8_t *r = b + RJ_UND_HDR + (size_t)i * RJ_UND_REC;
+        und[i] = (struct efs_reclaim_item){.kind = r[0], .export_id = get32(r + 4), .ino = get64(r + 8),
+                                           .generation = get64(r + 16)};
+    }
+    if (ok) und_count_set(n);
+    free(b);
+    return ok ? EFS_OK : EFS_ERR_IO;
+}
+
 static int verify_and_replay(void)
 {
     int st = state_read();
@@ -1049,7 +1134,7 @@ static int verify_and_replay(void)
         if (any_seg) return -1; /* segments without a state record */
         if (mkdir(rj.dir, 0755) && errno != EEXIST) return -1;
         uint64_t epoch = ((uint64_t)time(NULL) << 20) ^ (uint64_t)getpid() ^ now_us();
-        return state_write(epoch, 0, 0) == EFS_OK ? 0 : -1;
+        return und_write() == EFS_OK && state_write(epoch, 0, 0) == EFS_OK ? 0 : -1;
     }
     if (max_seen == rj.next + 1) {
         /* Crash between creating segment `next` and advancing the state. No
@@ -1098,6 +1183,122 @@ static void recover_flush(struct efs_reclaim_item *batch, uint32_t *nb)
     }
     *nb = 0;
 }
+/* d[i]: 1 proven dead (reclaim it). 0: live, or not this node's to judge. -1: cannot tell yet. The inodes are asked
+ * in one call. Only the recovery thread comes here; n <= 1024. */
+static void und_decide(const struct efs_reclaim_item *it, uint32_t n, int8_t *d)
+{
+    static efs_ino_t ino[1024];
+    static uint32_t at[1024];
+    static int rc[1024];
+    static uint8_t dead[1024];
+    uint32_t ni = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        d[i] = -1;
+        if (server_raft_host_store_failed()) continue; /* K545: a failed store gives no verdicts */
+        if (it[i].kind == EFS_RECLAIM_SEGMENT) {
+            int r = segment_acceptable(&it[i]);
+            d[i] = r == EFS_OK ? 1 : r == EFS_ERR_EXIST || r == EFS_ERR_INVAL ? 0 : -1;
+        } else {
+            at[ni] = i;
+            ino[ni++] = it[i].ino;
+        }
+    }
+    if (!ni) return;
+    server_raft_host_inodes_reaped(ino, ni, rc, dead);
+    for (uint32_t k = 0; k < ni; k++)
+        d[at[k]] = rc[k] == EFS_OK ? !!dead[k] : rc[k] == EFS_ERR_INVAL ? 0 : -1;
+}
+
+static void und_nap(uint32_t ms)
+{
+    for (; ms && !__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE); ms -= ms < 100 ? ms : 100) {
+        struct timespec ts = {0, (ms < 100 ? ms : 100) * 1000 * 1000};
+        nanosleep(&ts, NULL);
+    }
+}
+
+/* Ask about every listed entry once; the dead are journaled before they leave the list. Returns how many left. */
+static uint32_t und_round(void)
+{
+    static struct efs_reclaim_item dead[1024];
+    static int8_t d[1024];
+    uint32_t nd = 0, keep = 0, n = nund;
+    for (uint32_t base = 0, k; base < n; base += k) {
+        k = n - base < 1024 ? n - base : 1024;
+        if (__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE)) memset(d, -1, k);
+        else und_decide(&und[base], k, d);
+        for (uint32_t i = 0; i < k; i++) {
+            if (d[i] < 0) { und[keep++] = und[base + i]; continue; }
+            ndecided++;
+            if (d[i]) {
+                dead[nd] = und[base + i];
+                if (++nd == 1024) recover_flush(dead, &nd);
+            }
+        }
+    }
+    recover_flush(dead, &nd);
+    und_count_set(keep);
+    return n - keep;
+}
+
+static int und_listed(const struct efs_reclaim_item *it)
+{
+    /* shortcut: linear; a hash when a list of RJ_UND_CAP entries shows in a profile. */
+    for (uint32_t i = 0; i < nund; i++)
+        if (und[i].kind == it->kind && und[i].ino == it->ino && und[i].export_id == it->export_id)
+            return 1;
+    return 0;
+}
+
+/* K545 x K546: the walk left files unvisited or unlisted for a failed store. That store may work again before the
+ * checks after the walk, so the walk says it itself. Recovery thread only. */
+static int walk_cut;
+
+static void und_add(const struct efs_reclaim_item *it)
+{
+    if (und_listed(it)) return;
+    for (int said = 0; nund == RJ_UND_CAP && !__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE) && !server_raft_host_store_failed();) {
+        if (und_round()) continue;
+        /* The entry waiting for room may be decidable itself: the list need not be what frees the walk. */
+        int8_t d;
+        und_decide(it, 1, &d);
+        if (d >= 0) {
+            struct efs_reclaim_item one = *it;
+            uint32_t n = d;
+            ndecided++;
+            recover_flush(&one, &n);
+            return;
+        }
+        if (!said++)
+            efs_telemetry_log(0, "reclaim: recovery cannot judge %u entries, the list is full: waiting\n", nund);
+        und_nap(100);
+    }
+    if (nund == RJ_UND_CAP) { walk_cut = 1; return; } /* stopping or a failed store: the walk runs again */
+    und[nund] = *it;
+    und_count_set(nund + 1);
+}
+
+/* The walk's files wait here, per metadata group, so that each question to another voter is a full one. */
+static struct efs_reclaim_item cand[2][1024];
+static uint32_t ncand[2];
+
+/* What cannot be told is listed and asked again, never skipped. An inode this node cannot judge (its group is not
+ * hosted here) stays unfenced: a leaked fragment, never a lost live one. */
+static void walk_judge(unsigned g, struct efs_reclaim_item *batch, uint32_t *nb)
+{
+    static int8_t d[1024];
+    uint32_t n = ncand[g];
+    ncand[g] = 0;
+    und_decide(cand[g], n, d);
+    for (uint32_t i = 0; i < n; i++) {
+        if (d[i] < 0) { und_add(&cand[g][i]); continue; }
+        ndecided++;
+        if (!d[i]) continue;
+        batch[*nb] = cand[g][i];
+        if (++*nb == 1024) recover_flush(batch, nb);
+    }
+}
+
 static void recover_walk(const char *path, int level, uint64_t prefix, uint32_t eid,
                          struct efs_reclaim_item *batch, uint32_t *nb)
 {
@@ -1105,6 +1306,7 @@ static void recover_walk(const char *path, int level, uint64_t prefix, uint32_t 
     if (!d) return;
     struct dirent *de;
     while ((de = readdir(d)) && !__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE)) {
+        if (server_raft_host_store_failed()) { walk_cut = 1; break; }
         uint64_t v;
         if (decode_seg4(de->d_name, &v)) continue;
         uint64_t p = prefix * 10000ull + v;
@@ -1113,20 +1315,10 @@ static void recover_walk(const char *path, int level, uint64_t prefix, uint32_t 
         if (level < 4) { recover_walk(child, level + 1, p, eid, batch, nb); continue; }
         efs_ino_t ino = (efs_ino_t)p;
         if (ino <= EFS_ROOT_INO || efs_ino_is_meta_table(ino)) continue;
-        int dead = 0;
-        /* Transient doubt (no quorum yet) is retried; an inode this node
-         * cannot judge (its group is not hosted here) stays unfenced, which
-         * risks only a leaked fragment, never a lost live one. */
-        for (int tries = 0; tries < 600 && !__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE); tries++) {
-            int rc = server_raft_host_inode_reaped(ino, &dead);
-            if (rc == EFS_OK || rc == EFS_ERR_INVAL) break;
-            dead = 0;
-            struct timespec ts = {0, 100 * 1000 * 1000};
-            nanosleep(&ts, NULL);
-        }
-        if (!dead) continue;
-        batch[*nb] = (struct efs_reclaim_item){.export_id = eid, .ino = ino, .generation = 0};
-        if (++*nb == 1024) recover_flush(batch, nb);
+        struct efs_reclaim_item it = {.export_id = eid, .ino = ino, .generation = 0};
+        unsigned g = efs_raft_shard_group(efs_kv_inode_shard(ino)) == EFS_RAFT_GROUP_SHARD2;
+        cand[g][ncand[g]] = it;
+        if (++ncand[g] == 1024) walk_judge(g, batch, nb);
     }
     closedir(d);
 }
@@ -1142,27 +1334,44 @@ static void recover_segment(void *arg, uint32_t group, uint64_t id, uint64_t gen
     for (uint32_t i = 0; i < *rs->nb; i++)
         if (rs->batch[i].kind == it.kind && rs->batch[i].ino == id && rs->batch[i].export_id == it.export_id)
             return; /* another fragment of the same segment */
-    int rc = EFS_ERR_BUSY;
-    for (int tries = 0; tries < 600 && !__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE); tries++) {
-        rc = segment_acceptable(&it);
-        if (rc == EFS_OK || rc == EFS_ERR_BUSY || rc == EFS_ERR_INVAL) break;
-        struct timespec ts = {0, 100 * 1000 * 1000};
-        nanosleep(&ts, NULL);
-    }
-    if (rc != EFS_OK) return;
+    int8_t dead;
+    und_decide(&it, 1, &dead);
+    if (dead < 0) { und_add(&it); return; }
+    ndecided++;
+    if (!dead) return;
     rs->batch[*rs->nb] = it;
     if (++*rs->nb == 1024) recover_flush(rs->batch, rs->nb);
 }
 static void *recover_main(void *arg)
 {
     (void)arg;
-    while (!server_raft_host_active() && !__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE)) {
+again:
+    /* K545: a failed store gives no verdicts; wait, and scan from the start once it works. */
+    while ((!server_raft_host_active() || server_raft_host_store_failed()) &&
+           !__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE)) {
         struct timespec ts = {0, 200 * 1000 * 1000};
         nanosleep(&ts, NULL);
     }
     struct efs_reclaim_item *batch = malloc(1024 * sizeof(*batch));
     uint32_t nb = 0;
     if (!batch) return NULL;
+    if (!rj.recovering) goto reask; /* writes are admitted; only the listed entries are left */
+    /* One provable read before anything is judged, so a member cut off from every majority lists nothing. */
+    for (int said = 0; !__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE) && !server_raft_host_store_failed();) {
+        int answered = 0, asked = 0;
+        for (efs_ino_t ino = EFS_ROOT_INO + 1; !answered && ino <= EFS_ROOT_INO + 64; ino++) {
+            int dead, rc = efs_ino_is_meta_table(ino) ? EFS_ERR_INVAL : server_raft_host_inode_reaped(ino, &dead);
+            answered = rc == EFS_OK;
+            asked += rc != EFS_OK && rc != EFS_ERR_INVAL;
+        }
+        if (answered || !asked) break;
+        if (!said++)
+            efs_telemetry_log(0, "reclaim: recovery waits for a metadata majority before it walks\n");
+        und_nap(200);
+    }
+    und_count_set(0); /* the walk finds them again */
+    ncand[0] = ncand[1] = 0;
+    walk_cut = 0;
     for (uint32_t r = 0; r < (rj.s->storage_path_count ? rj.s->storage_path_count : 1); r++) {
         char base[4200];
         snprintf(base, sizeof(base), "%s/data/exports", rj.s->storage_paths[r]);
@@ -1179,23 +1388,48 @@ static void *recover_main(void *arg)
         }
         closedir(d);
     }
+    for (unsigned g = 0; g < 2; g++)
+        walk_judge(g, batch, &nb);
     struct recover_seg rs = {batch, &nb};
     server_segment_scan(rj.s, recover_segment, &rs);
     recover_flush(batch, &nb);
-    free(batch);
-    if (__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE)) return NULL; /* still fail closed */
+    if (__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE)) { free(batch); return NULL; } /* still fail closed */
+    if (walk_cut || server_raft_host_store_failed()) { free(batch); goto again; }
+    /* Give the listed entries their time. With nothing decided at all, that is no majority, not a hidden row. */
+    for (int round = 0; nund && !__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE) && !server_raft_host_store_failed();
+         round++) {
+        if (round >= RJ_UND_SETTLE && ndecided) break;
+        und_nap(100);
+        (void)und_round();
+    }
+    if (__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE)) { free(batch); return NULL; } /* still fail closed */
+    if (server_raft_host_store_failed()) { free(batch); goto again; }
+    if (und_write() != EFS_OK) { /* before the marker goes: still fail closed */
+        efs_telemetry_log(0, "reclaim: cannot write %s/" RJ_UNDECIDED_FILE " (errno=%d); data PUTs stay refused\n",
+                rj.root, errno);
+        free(batch);
+        return NULL;
+    }
     if (recovering_clear() != EFS_OK) { /* still fail closed: the next start rebuilds again */
         efs_telemetry_log(0, "reclaim: recovery scan finished but %s/" RJ_RECOVERING_FILE " could not be removed (errno=%d); data PUTs stay refused\n",
                 rj.root, errno);
+        free(batch);
         return NULL;
     }
-    efs_telemetry_log(0, "reclaim: recovery complete, %llu dead inodes fenced; writes re-admitted\n",
-            (unsigned long long)__atomic_load_n(&rj.recovered, __ATOMIC_RELAXED));
+    efs_telemetry_log(0, "reclaim: recovery complete, %llu dead inodes fenced, %u undecided; writes re-admitted\n",
+            (unsigned long long)__atomic_load_n(&rj.recovered, __ATOMIC_RELAXED), nund);
     pthread_mutex_lock(&rj.mu);
     rj.recovering = 0;
     pthread_mutex_unlock(&rj.mu);
     __atomic_store_n(&rj.s->reclaim_fail_closed, 0, __ATOMIC_RELEASE);
     server_inode_gc_epoch_bump();
+reask:
+    free(batch);
+    while (nund && !__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE)) {
+        und_nap(RJ_UND_RETRY_MS);
+        if (server_raft_host_active() && und_round() && und_write() != EFS_OK)
+            efs_telemetry_log(0, "reclaim: cannot rewrite %s/" RJ_UNDECIDED_FILE " (errno=%d)\n", rj.root, errno);
+    }
     return NULL;
 }
 
@@ -1216,6 +1450,17 @@ int server_reclaim_init(struct efsd_server *s)
     mkdir(meta, 0755);
     if (verify_and_replay() == 0) {
         int resume = recovering_present();
+        if (!resume && und_read() != EFS_OK) {
+            /* No marker means the last rebuild finished and left this file: without it, judge the disks again. */
+            if (s->put_record_old)
+                efs_telemetry_log(0, "reclaim: first start on a 1.0.1 store: %s/" RJ_UNDECIDED_FILE " is not there "
+                                  "yet; judging the drives, data writes are refused until that ends\n", rj.root);
+            else
+                efs_telemetry_log(0, "reclaim: %s/" RJ_UNDECIDED_FILE " is missing or damaged (expected if the first "
+                                  "start on a 1.0.1 store did not finish)\n", rj.root);
+            if (recovering_set() != EFS_OK) return EFS_ERR_IO;
+            resume = 1;
+        }
         for (uint64_t i = rj.head; i < rj.tail; i++) {
             struct rj_rec *r = rec_at(i);
             if (r->kind != EFS_RECLAIM_SUPERSEDED) fence_insert_locked(r->eid, r->ino);
@@ -1265,7 +1510,7 @@ int server_reclaim_init(struct efsd_server *s)
     for (int i = 0; i < RJ_DELETERS; i++)
         if (pthread_create(&rj.del[i], NULL, deleter_main, NULL)) return EFS_ERR_IO;
     rj.threads = 1;
-    if (rj.recovering) {
+    if (rj.recovering || nund) {
         if (pthread_create(&rj.rec_tid, NULL, recover_main, NULL)) return EFS_ERR_IO;
         rj.rec_started = 1;
     }
@@ -1308,6 +1553,7 @@ void server_reclaim_status(struct efsd_server *s, struct efs_reclaim_status *out
     out->journal_epoch = rj.epoch;
     out->recovering = (uint32_t)rj.recovering;
     out->recovered = __atomic_load_n(&rj.recovered, __ATOMIC_RELAXED);
+    out->undecided = __atomic_load_n(&nund, __ATOMIC_ACQUIRE);
     pthread_mutex_unlock(&rj.mu);
     out->busy = __atomic_load_n(&rj.busy, __ATOMIC_RELAXED);
     out->credited_bytes = __atomic_load_n(&rj.credited, __ATOMIC_RELAXED);

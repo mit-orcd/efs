@@ -16,6 +16,8 @@ code=r'''
 #include <stdio.h>
 struct efs_conn {unsigned node;};
 static struct {unsigned node_count;} g_client={4};
+static efs_node_id_t g_last_ok[2] __attribute__((unused)); static void __attribute__((unused)) rpc_note_ok(uint8_t g, efs_node_id_t n){(void)g;(void)n;} enum { RPC_BUSY_MOVE_N = 3 };
+
 static struct efs_conn conns[5]={{0},{1},{2},{3},{4}};
 static unsigned scenario,calls[5],sent,received;
 static int past;

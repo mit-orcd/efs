@@ -56,6 +56,9 @@ def span(src, start, end):
 
 
 internal = (root / 'src/client/client_internal.h').read_text()
+# K395's skip rule, from the source, with its per-call record.
+busy_skip = ('static uint32_t raft_group_voters(uint8_t g, int n) { (void)g; (void)n; return 7; }\n' +
+             cli[cli.index('struct rpc_busy_skip {'):cli.index('\n}', cli.index('void rpc_busy_skip_ends('))+3])
 client = ''.join([
     fn(internal, 'struct efs_unknown_report {') + ';\n',
     fn(cli, 'static int rpc_status_to_efs('),
@@ -66,6 +69,7 @@ client = ''.join([
     fn(cli, 'static int rpc_type_mutates('),
     fn(cli, 'static int rpc_reply_wait_cut('),
     fn(cli, 'static int rpc_resolve_identified('),
+    'static int efs_client_node_is_down(efs_node_id_t n) { (void)n; return 0; }\n' + busy_skip,
     fn(cli, 'static int rpc_send_recv_dual_once(', 2),
     span(cli, 'static int rpc_send_recv_dual(uint8_t type, const void *req, uint32_t req_len,\n'
               '                              uint8_t expect, void *reply, uint32_t reply_len,\n'
@@ -90,6 +94,8 @@ for n in (1, 2, 3):
 
 code = r'''
 #include "efs/busy_pace.h"
+#include "efs/raft.h"
+static efs_node_id_t g_last_ok[2] __attribute__((unused)); static void __attribute__((unused)) rpc_note_ok(uint8_t g, efs_node_id_t n){(void)g;(void)n;} enum { RPC_BUSY_MOVE_N = 3 };
 #include "efs/protocol.h"
 static void vic_mut(uint64_t i) __attribute__((unused));static void vic_mut(uint64_t i){(void)i;}
 static void vic_note(const struct efs_inode *n) __attribute__((unused));static void vic_note(const struct efs_inode *n){(void)n;}

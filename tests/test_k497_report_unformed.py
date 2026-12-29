@@ -17,7 +17,8 @@ def cut(t, x, y):
     i = t.index(x)
     while t.index('{', i) > t.index(';', i) or t[t.rindex('\n', 0, i) + 1:i].strip(): i = t.index(x, i + 1)
     return t[i:t.index(y, i)]
-dual = (cut(r, 'static int rpc_identified(', '/* G1/G4') + cut(r, 'static int rpc_type_mutates(', 'static int rpc_send_recv_shard_once(') +
+dual = (r[r.index('#define RPC_BUSY_MOVE_N'):r.index('\n}', r.index('static void rpc_note_ok('))+3] +
+        cut(r, 'static int rpc_identified(', '/* G1/G4') + cut(r, 'static int rpc_type_mutates(', 'static int rpc_send_recv_shard_once(') +
         cut(r, 'static struct efs_conn *raft_dual_voter_conn(', 'static struct efs_conn *rpc_owner_conn_shard(') +
         cut(r, 'static int rpc_send_recv_dual_once(', 'static int rpc_send_recv_dual('))
 code = r'''

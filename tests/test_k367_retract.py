@@ -15,6 +15,8 @@ root = Path(__file__).resolve().parents[1]
 s = csrc.module('raft_host')
 core = (root / 'src/raft/raft.c').read_text()
 assert 'cfg.retract = host_beat_retract;' in s and 'cfg.net = h;' in s, 'attach_replica no longer wires the retraction'
+# the snap-cut units set cfg.snap_barrier themselves and the core takes NULL as no barrier: only this sees it go
+assert 'cfg.snap_barrier = host_snap_barrier;' in s, 'attach_replica no longer wires the snapshot barrier'
 
 
 def fn(name):

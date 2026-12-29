@@ -139,7 +139,17 @@ static int row_apply(void *app, uint64_t index, uint64_t term, const uint8_t *cm
     return EFS_OK;
 }
 
-static int no_send(void *net, const struct efs_raft_msg *m) { (void)net; (void)m; return EFS_OK; }
+static uint32_t start_voters = 1; /* test_snap_offered_unsynced.c: a follower of 3 */
+
+static unsigned image_acks; /* replies that say "I hold the state at ROWS" */
+
+static int no_send(void *net, const struct efs_raft_msg *m)
+{
+    (void)net;
+    if (m->type == EFS_RAFT_MSG_SNAP_REP && m->success && m->vote_granted && m->match_index == ROWS)
+        image_acks++;
+    return EFS_OK;
+}
 
 static struct efs_raft_disk *start(struct efs_raft_host *h, const char *root)
 {
@@ -163,8 +173,8 @@ static struct efs_raft_disk *start(struct efs_raft_host *h, const char *root)
     h->g[0].group = EFS_RAFT_GROUP_SHARD;
     h->g[0].hosted = 1;
     h->g[0].snap_fd = -1;
-    cfg.n = 1;
-    cfg.voters = 1;
+    cfg.n = (int)start_voters;
+    cfg.voters = (1u << start_voters) - 1;
     cfg.election_ticks = 5;
     cfg.heartbeat_ticks = 1;
     cfg.boot_id = 1;
@@ -178,6 +188,7 @@ static struct efs_raft_disk *start(struct efs_raft_host *h, const char *root)
     cfg.snap_open = host_snap_open;
     cfg.snap_read = host_snap_read;
     cfg.snap_close = host_snap_close;
+    cfg.snap_barrier = host_snap_barrier;
     MUST((h->g[0].r = efs_raft_new(&cfg)) != NULL);
     return d;
 }

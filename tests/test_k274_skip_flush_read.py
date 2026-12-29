@@ -87,6 +87,7 @@ static int dcache_retire_gone(efs_ino_t i, uint32_t c, int rc) { (void)i; (void)
 static int shared_take_back_chunk(efs_ino_t i, uint32_t c) { (void)i; (void)c; assert(0); return 0; }
 static int put_win_open(efs_ino_t i, uint32_t c, uint64_t q) { (void)i; (void)c; (void)q; return 0; }
 static void put_win_close(efs_ino_t i, uint32_t c) { (void)i; (void)c; }
+int efs_client_put_stream_crowded(efs_ino_t i,uint32_t c){(void)i;(void)c;return 0;} /* K531: a small stream */
 static void put_win_failed(efs_ino_t i, uint32_t c) { (void)i; (void)c; }
 static int put_win_busy(efs_ino_t i) { (void)i; return 0; }
 static void meta_flush_queue(efs_ino_t i, unsigned d) { (void)i; (void)d; }

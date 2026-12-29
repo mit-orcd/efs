@@ -23,7 +23,7 @@ code=r'''
 #undef EFS_IO_TIMEOUT_MS
 static int io_timeout_ms=300; /* production: 30 s */
 #define EFS_IO_TIMEOUT_MS io_timeout_ms
-struct efs_conn {void *rc;int fd;};
+struct efs_conn {void *rc;int fd;int open;}; /* K594: open = the card may still read this conn's fragment */
 static struct efs_conn conns[3];
 static struct {uint32_t export_id;} g_client;
 static uint64_t deadline;
@@ -42,13 +42,14 @@ static int test_poll(struct pollfd *f,nfds_t n,int t){if(t>asked_ms)asked_ms=t;r
 static void *setter(void *a){(void)a;usleep(60000);down3=1;return NULL;}
 static struct efs_conn *efs_client_conn_get(efs_node_id_t n){if(mode==15&&n!=3)return NULL;if(n==3)dials3++;checkouts++;return &conns[n-1];}
 #define efs_client_node_full_unheld(n) 0
-static void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;if(c==&conns[2])dropped3++;drops++;plain++;}
-static void efs_client_conn_drop_one(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;drops++;ones++;}
-static void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;releases++;}
+static void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;if(c==&conns[2])dropped3++;drops++;plain++;c->open=0;} /* destroyed: nothing is read any more */
+static void efs_client_conn_drop_one(efs_node_id_t n,struct efs_conn *c){(void)n;c->open=0;drops++;ones++;}
+static void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){(void)n;assert(!c->open);releases++;} /* K594: never pooled open */
 static void efs_client_node_note_reply(efs_node_id_t n){(void)n;}
 static void efs_client_node_note_fail(efs_node_id_t n){(void)n;fails++;}
 int efs_put_ticket_encode(const struct efs_put_ticket *t,uint8_t out[EFS_PUT_TICKET_WIRE_LEN]){assert(t->ino==1);memset(out,7,EFS_PUT_TICKET_WIRE_LEN);return 0;}
 int efs_conn_send_msg_parts(struct efs_conn *c,uint8_t t,const void *a,uint32_t an,const void *b,uint32_t bn){(void)c;(void)b;assert(t==EFS_MSG_PUT_CHUNK&&an==EFS_PUT_UPLOAD_HEADER_LEN&&bn==1&&efs_put_upload_rd32(a)==1);sends++;return 0;}
+int efs_conn_send_msg_held(struct efs_conn *c,uint8_t t,const void *a,uint32_t an,const void *b,uint32_t bn){c->open=1;return efs_conn_send_msg_parts(c,t,a,an,b,bn);}
 int efs_conn_reply_watch_quick(struct efs_conn *c){if(c==&conns[2]&&dropped3)touched3++;if(mode==23)return c==&conns[2]?(w23++>=1?EFS_CONN_REPLY_READY:c->fd):EFS_CONN_REPLY_READY;if(mode==24)return c==&conns[2]?c->fd:EFS_CONN_REPLY_READY;if(mode==21)return c==&conns[2]?(w21++>=2?EFS_CONN_REPLY_READY:c->fd):EFS_CONN_REPLY_READY;if(mode==20)return c==&conns[2]?(down3?EFS_CONN_REPLY_READY:c->fd):EFS_CONN_REPLY_READY;if(mode==18||mode==19)return c==&conns[2]?c->fd:EFS_CONN_REPLY_READY;if(mode==12)return c==&conns[2]?-1:EFS_CONN_REPLY_READY;if(mode==13||mode==16)return c==&conns[2]?c->fd:EFS_CONN_REPLY_READY;if(mode==15)return wcalls++>=1?EFS_CONN_REPLY_READY:c->fd;if(mode==17)return c==&conns[0]?EFS_CONN_REPLY_READY:c==&conns[1]?(w1++>=1?EFS_CONN_REPLY_READY:c->fd):c->fd;if(mode==14)return c==&conns[0]?EFS_CONN_REPLY_READY:c->fd;return ((mode==22 && c!=&conns[2]) || (mode==1 && c!=&conns[2]) || (mode==3 && c==&conns[0]) || mode==4 || mode==5 || mode==6 || mode==7 || mode==8 || mode==10 || mode==11)?EFS_CONN_REPLY_READY:c->fd;}
 int efs_conn_reply_watch_us(struct efs_conn *c,int budget){(void)budget;return efs_conn_reply_watch_quick(c);}
 int efs_conn_put_reply_watch(struct efs_conn *c,int budget){(void)budget;return efs_conn_reply_watch_quick(c);}
@@ -61,12 +62,12 @@ static unsigned accepts,refusals;
 static void put_full_accepted(efs_node_id_t n){(void)n;accepts++;}
 static int put_full_refused(efs_node_id_t n,const struct efs_put_full *a){(void)n;(void)a;refusals++;return 0;}
 static uint64_t noted;static uint64_t efs_client_commit_note(efs_node_id_t n){(void)n;return ++noted;}
-int efs_conn_recv_put_reply(struct efs_conn *c,uint8_t *t,uint8_t *status,uint8_t *path,uint64_t *epoch,uint64_t *ack,struct efs_put_full *full){(void)c;(void)full;*epoch=123;*ack=0;*t=EFS_MSG_PUT_CHUNK_REPLY;*status=(mode==23||mode==24)?EFS_PUT_CHUNK_QUOTA_EXCEEDED:mode==11 && c==&conns[2]?EFS_PUT_CHUNK_QUOTA_EXCEEDED:(mode==8 && c==&conns[1]) || (mode==10 && c==&conns[2])?EFS_PUT_CHUNK_STALE:mode==6 && c==&conns[2]?EFS_PUT_CHUNK_BUSY:mode==7 && c!=&conns[0]?EFS_PUT_CHUNK_BUSY:mode==13 && c!=&conns[2]?EFS_PUT_CHUNK_BUSY:mode==14 && c==&conns[0]?EFS_PUT_CHUNK_BUSY:(mode==16||mode==18||mode==19||mode==20||mode==21) && c==&conns[1]?EFS_PUT_CHUNK_BUSY:mode==17 && c!=&conns[2]?EFS_PUT_CHUNK_BUSY:mode==4?EFS_PUT_CHUNK_QUOTA_EXCEEDED:mode==5?EFS_PUT_CHUNK_BUSY:EFS_PUT_CHUNK_OK;*path=0xff;return 0;}
+int efs_conn_recv_put_reply(struct efs_conn *c,uint8_t *t,uint8_t *status,uint8_t *path,uint64_t *epoch,uint64_t *ack,struct efs_put_full *full){c->open=0;(void)full; /* K594: a reply is taken after the send ended */*epoch=123;*ack=0;*t=EFS_MSG_PUT_CHUNK_REPLY;*status=(mode==23||mode==24)?EFS_PUT_CHUNK_QUOTA_EXCEEDED:mode==11 && c==&conns[2]?EFS_PUT_CHUNK_QUOTA_EXCEEDED:(mode==8 && c==&conns[1]) || (mode==10 && c==&conns[2])?EFS_PUT_CHUNK_STALE:mode==6 && c==&conns[2]?EFS_PUT_CHUNK_BUSY:mode==7 && c!=&conns[0]?EFS_PUT_CHUNK_BUSY:mode==13 && c!=&conns[2]?EFS_PUT_CHUNK_BUSY:mode==14 && c==&conns[0]?EFS_PUT_CHUNK_BUSY:(mode==16||mode==18||mode==19||mode==20||mode==21) && c==&conns[1]?EFS_PUT_CHUNK_BUSY:mode==17 && c!=&conns[2]?EFS_PUT_CHUNK_BUSY:mode==4?EFS_PUT_CHUNK_QUOTA_EXCEEDED:mode==5?EFS_PUT_CHUNK_BUSY:EFS_PUT_CHUNK_OK;*path=0xff;return 0;}
 '''+reply_fn+drain_fn+pollfds_fn+early_fn+f+r'''
 int main(void){
  int pp[2];assert(!pipe(pp));
  /* Task DZ: an RDMA conn's wait also polls its TCP socket, mapped to the same slot. */
- {struct pollfd pf[6];int map[6];struct efs_conn r={(void *)1,7},t={0,8};
+ {struct pollfd pf[6];int map[6];struct efs_conn r={(void *)1,7,0},t={0,8,0};
   int n=put_reply_pollfds(&r,40,2,pf,map,0);n=put_reply_pollfds(&t,8,0,pf,map,n);
   assert(n==3&&pf[0].fd==40&&pf[1].fd==7&&map[0]==2&&map[1]==2&&pf[2].fd==8&&map[2]==0);}
  for(unsigned i=0;i<3;i++){conns[i].rc=(void *)1;conns[i].fd=pp[0];}
@@ -81,6 +82,8 @@ int main(void){
   int acked[3]={mode==9,mode==9,0},quota[3]={0,0,0};uint64_t seq[3]={0,0,0},epoch[3]={0,0,0},pos[3]={0,0,0};
   stamps=0;
   int rc=put_fragments_parallel_once(&ticket,fragments,failed,acked,quota,seq,epoch,pos);
+  /* K594: the caller frees the fragments now: no conn may still be reading them. */
+  assert(!conns[0].open&&!conns[1].open&&!conns[2].open);
   /* K171: one stamp for each new acknowledgement; none for a carried one, a
    * BUSY, QUOTA or STALE reply, or a silent member. */
   assert(stamps==(unsigned)(acked[0]+acked[1]+acked[2])-(mode==9?2:0));

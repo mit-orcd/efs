@@ -14,7 +14,8 @@
  * everything above it — so the ONE rule a caller owes is:
  *
  *   never call efs_raft_snapshot() until the applied KV is durable through
- *   last_applied (efs_kv_lsm_flush()). The snapshot drops the log prefix
+ *   last_applied (efs_kv_lsm_flush()); struct efs_raft_cfg.snap_barrier is where
+ *   the core asks for it. The snapshot drops the log prefix
  *   outside the retained window (EFS_RAFT_SNAP_BYTES); a follower still
  *   inside that window is served from the log.
  *
