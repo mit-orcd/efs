@@ -353,6 +353,9 @@ struct replay_reader {
     uint64_t base;
     size_t len;
     uint8_t data[RAFT_REPLAY_WINDOW];
+    const struct efs_raft_disk *d; /* K663: for the message of a failed read */
+    uint64_t fail_off;             /* where the failed pread began */
+    int fail_errno;
 };
 
 static int replay_read(struct replay_reader *r, uint8_t *p, size_t n,
@@ -363,8 +366,11 @@ static int replay_read(struct replay_reader *r, uint8_t *p, size_t n,
             ssize_t got;
             do { got = pread(r->fd, r->data, sizeof(r->data), (off_t)off); }
             while (got < 0 && errno == EINTR);
-            if (got < 0)
+            if (got < 0) {
+                r->fail_off = off;
+                r->fail_errno = errno;
                 return EFS_ERR_IO;
+            }
             if (!got)
                 return EFS_ERR_NOT_FOUND;
             r->base = off;
@@ -538,9 +544,18 @@ static int finish_replay(struct efs_raft_disk *d, uint64_t good)
     return EFS_OK;
 }
 
+/* K663: a read error while the log is replayed at open names errno and the offset it began at. */
+static int replay_read_refused(const struct replay_reader *r, int rc)
+{
+    if (rc == EFS_ERR_IO)
+        fprintf(stderr, "raft-log: open refused: %s/raft.log: read failed at offset %llu (errno %d, %s)\n",
+                r->d->dir, (unsigned long long)r->fail_off, r->fail_errno, strerror(r->fail_errno));
+    return rc;
+}
+
 int raft_log_replay(struct efs_raft_disk *d)
 {
-    struct replay_reader reader = {.fd = d->fd};
+    struct replay_reader reader = {.fd = d->fd, .d = d};
     uint8_t hdr[RAFT_DISK_HDR_LEN];
     uint8_t *buf = NULL;
     uint64_t off = RAFT_DISK_HDR_LEN;
@@ -566,7 +581,7 @@ int raft_log_replay(struct efs_raft_disk *d)
         return EFS_ERR_PROTO;
     rc = replay_read(&reader, hdr, sizeof(hdr), 0);
     if (rc != EFS_OK)
-        return rc == EFS_ERR_NOT_FOUND ? EFS_ERR_PROTO : rc;
+        return rc == EFS_ERR_NOT_FOUND ? EFS_ERR_PROTO : replay_read_refused(&reader, rc);
     if (efs_load_be32(hdr) != RAFT_DISK_MAGIC || efs_load_be32(hdr + 4) != RAFT_DISK_VERSION)
         return EFS_ERR_PROTO;
     if (back_put(d, &back, hdr, sizeof(hdr)) != EFS_OK)
@@ -577,7 +592,7 @@ int raft_log_replay(struct efs_raft_disk *d)
 
         rc = replay_read(&reader, fr, sizeof(fr), off);
         if (rc != EFS_OK) {
-            if (rc != EFS_ERR_NOT_FOUND) { free(buf); return rc; }
+            if (rc != EFS_ERR_NOT_FOUND) { free(buf); return replay_read_refused(&reader, rc); }
             break;
         }
         crc = efs_load_be32(fr);
@@ -598,7 +613,7 @@ int raft_log_replay(struct efs_raft_disk *d)
         }
         rc = replay_read(&reader, buf, paylen, off + 8);
         if (rc != EFS_OK) {
-            if (rc != EFS_ERR_NOT_FOUND) { free(buf); return rc; }
+            if (rc != EFS_ERR_NOT_FOUND) { free(buf); return replay_read_refused(&reader, rc); }
             break;
         }
         if (efs_crc32(buf, paylen) != crc)

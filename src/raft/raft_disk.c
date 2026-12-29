@@ -726,8 +726,16 @@ struct efs_raft_disk *efs_raft_disk_open(const char *dir, int sync_mode)
         efs_raft_disk_close(d);
         return NULL;
     }
-    if (fstat(d->fd, &st) == 0)
-        d->bytes = (uint64_t)st.st_size;
+    /* K663: a failed fstat() is not a new, empty log: that would write a new header over the log. */
+    if (fstat(d->fd, &st) != 0) {
+        int e = errno;
+
+        fprintf(stderr, "raft-log: open refused: %s/raft.log: fstat failed (errno %d, %s)\n", d->dir, e,
+                strerror(e));
+        efs_raft_disk_close(d);
+        return NULL;
+    }
+    d->bytes = (uint64_t)st.st_size;
     if (raft_log_replay(d) != EFS_OK) {
         efs_raft_disk_close(d);
         return NULL;
