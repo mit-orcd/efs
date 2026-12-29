@@ -1,0 +1,34 @@
+/* K631: the publication apply side of test_k631_replay_zeros.py, on test_pub_stage.c's fixtures (real
+ * efs_meta_apply_publish on a memory KV). One file, chunk 0: the confirmed full image is what setup() publishes. */
+#define main pub_stage_main
+#include "test_pub_stage.c"
+#undef main
+
+static struct fixture f;
+
+/* A fresh store; the committed generation of the confirmed bytes. */
+uint64_t k_setup(void)
+{
+    setup(&f);
+    return gen_of(&f, 0);
+}
+
+uint64_t k_committed(void)
+{
+    return gen_of(&f, 0);
+}
+
+/* The record's compare fields, as host_pub_pack_inner() copies them; `tag` is the ticket sequence (same session as
+ * the confirmed image, admitted later). */
+int k_apply(uint64_t base_gen, uint32_t delta_base_n, uint64_t delta_base_seq, uint32_t delta_off, uint32_t delta_len,
+            uint64_t tag)
+{
+    struct efs_meta_pub p = pub_of(&f, 0, 0, tag);
+
+    p.expected_gen = base_gen;
+    p.delta_base_n = delta_base_n;
+    p.delta_base_seq = delta_base_seq;
+    p.delta_off = delta_off;
+    p.delta_len = delta_len;
+    return efs_meta_apply_publish(f.kv, &p);
+}
