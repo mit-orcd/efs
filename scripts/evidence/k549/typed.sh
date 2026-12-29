@@ -63,7 +63,7 @@ on $M "./scripts/client.sh $A1 $MNT"
 on $M "python3 $B/typed_tree.py check $MNT $B/list.json"
 on $M "python3 $B/typed_tree.py after $MNT"
 for i in 0 1 2; do on ${S[$i]} "grep -hE 'transport |first start on a|unclean stop|recovery uncertain|missing or damaged|INCOMPATIBLE' $STORE/log/efsd.log | cut -c1-200"; done
-on $M "grep -h 'transport ' /tmp/efs-fuse*.log $MNT.log 2>/dev/null | tail -3; true"
+on $M "grep -h 'efs-fuse: transport ' ${MNT%/*}/efs-fuse-mnt.log; true"
 echo "=== after the run: unmount and stop"
 on $M "./scripts/client.sh stop $MNT"
 for h in "${S[@]}"; do on $h "./scripts/server.sh stop $STORE"; done
