@@ -112,6 +112,7 @@ static void admit(uint8_t who, const struct efs_chunk_rec *r)
     CHECK(efs_put_ticket_from_pub(&t, &k) == EFS_OK && efs_put_ticket_admit(host.kv, &k) == EFS_OK, "admit");
 }
 
+static uint64_t claim_override;
 /* One pack and, if something was packed, its apply. */
 static int report_row(uint8_t who, const struct efs_chunk_rec *r, struct efs_meta_row *cached)
 {
@@ -122,7 +123,7 @@ static int report_row(uint8_t who, const struct efs_chunk_rec *r, struct efs_met
     memset(&packed, 0, sizeof packed);
     struct efs_ino_size_rec claim; /* a REPORT carries the size its writer saw: here the end of what the record wrote */
     memset(&claim, 0, sizeof claim);
-    claim.ino = r->ino; claim.size = (uint64_t)(r->chunk_index + 1) * CSZ;
+    claim.ino = r->ino; claim.size = claim_override ? claim_override : (uint64_t)(r->chunk_index + 1) * CSZ;
     int rc = host_pub_pack(&host, r, &claim, &hint, 0, cached, &s, 0, cmd, &len, &lg);
     if (rc != EFS_OK || !len)
         return rc;
@@ -200,7 +201,9 @@ static void stamp(void)
     struct efs_put_ticket k;
     CHECK(host_report_ticket(&r, &s, &t) == EFS_OK && efs_put_ticket_from_pub(&t, &k) == EFS_OK &&
           efs_put_ticket_admit(host.kv, &k) == EFS_OK, "stamp ticket");
+    claim_override = CSZ; /* the stamp stands for RESOLVE: it must not move the size */
     int rc = report(94, &r);
+    claim_override = 0;
     CHECK(rc == EFS_OK, "stamp rc %d", rc);
 }
 static uint64_t row_epoch(void)
@@ -260,9 +263,150 @@ static void own_order(int cut, int early, const char *name)
     efs_kv_mem_free(host.kv);
 }
 
+/* The same two writers, A's two records as one set over both groups: real pack, then the real chunk stages, the inode pin
+ * and the commit on both shards. kind: A's chunk 0 is a whole image, a span (16 bytes) or a fold (conditional on the image
+ * it was built over). A refused set publishes nothing; A then sends it again as the client does: at the row's epoch, over
+ * the image that stands. */
+static int coord_fn(void *ctx, const struct efs_txid *t, uint32_t shard, int *dec)
+{ return efs_txn_decision_get(ctx, shard, t, dec); }
+static int set_abort(const struct efs_txid *t, const struct efs_txn_parts *parts, int why)
+{
+    uint32_t coord = efs_txn_coordinator(t, parts);
+    CHECK(efs_txn_decide(host.kv, coord, t, EFS_TXN_ABORT) == EFS_OK &&
+          efs_meta_apply_txn_resolve(host.kv, t, parts->shard[0], EFS_TXN_ABORT) == EFS_OK &&
+          efs_meta_apply_txn_resolve(host.kv, t, parts->shard[1], EFS_TXN_ABORT) == EFS_OK, "abort");
+    return why;
+}
+static int set_commit(const struct efs_chunk_rec *a, uint64_t n)
+{
+    struct efs_opid s = session(93);
+    struct efs_meta_pub pub[2];
+    struct efs_meta_row row;
+    struct efs_txid t;
+    struct efs_txn_parts parts;
+    uint32_t ish = efs_kv_inode_shard(ino), lsh = efs_kv_lane_shard(ino, 1), kl = 0;
+    uint8_t key[EFS_KV_KEY_MAX], cmd[4096], lg;
+    int rc = EFS_OK, hint = 0, dec = 0;
+
+    host_pub_unit_other = 1;
+    for (int i = 0; i < 2 && rc == EFS_OK; i++) {
+        struct efs_ino_size_rec claim;
+        uint32_t len = 0;
+        memset(&claim, 0, sizeof claim);
+        claim.ino = ino; claim.size = 2ull * CSZ;
+        memset(&packed, 0, sizeof packed);
+        rc = host_pub_pack(&host, &a[i], &claim, &hint, 0, NULL, &s, 0, cmd, &len, &lg);
+        pub[i] = packed;
+        if (rc != EFS_OK)
+            printf("    set refused: pack of record %d rc=%d\n", i, rc);
+        if (rc == EFS_OK && !len)
+            rc = EFS_ERR_PROTO;
+    }
+    host_pub_unit_other = 0;
+    if (rc != EFS_OK)
+        return rc;
+    memset(&parts, 0, sizeof parts);
+    memcpy(t.bytes, &n, 8); memcpy(t.bytes + 8, &n, 8);
+    parts.n = 2;
+    uint32_t at = efs_txn_hash(&t) % 2;
+    parts.shard[at] = ish; parts.shard[1 - at] = lsh;
+    for (int i = 0; i < 2; i++) {
+        uint8_t pay[EFS_PUB_STAGE_PREPARE_LEN];
+        uint8_t lane = (uint8_t)a[i].chunk_index;
+        memset(pay, 0, sizeof pay);
+        CHECK(efs_meta_pub_stage_encode(&pub[i], &s, pay) == EFS_OK &&
+              efs_kv_key_chunk(efs_kv_lane_shard(ino, lane), ino, pub[i].inode_gen, lane, a[i].chunk_index, key, &kl) == EFS_OK,
+              "stage encode");
+        rc = efs_txn_apply_prepare(host.kv, EFS_TXN_PUBLISH, &t, &parts, key, kl, pay, sizeof pay);
+        if (rc != EFS_OK) {
+            printf("    set refused: stage of record %d rc=%d\n", i, rc);
+            return set_abort(&t, &parts, rc);
+        }
+    }
+    uint8_t pin[EFS_PUB_PIN_LEN];
+    CHECK(efs_meta_apply_get_inode(host.kv, ino, &row) == EFS_OK && efs_kv_key_inode(ish, ino, key, &kl) == EFS_OK, "pin key");
+    efs_meta_pub_pin_encode(row.generation, pub[0].content_epoch, 2ull * CSZ, pin);
+    rc = efs_txn_apply_prepare(host.kv, EFS_TXN_PUBLISH, &t, &parts, key, kl, pin, sizeof pin);
+    if (rc != EFS_OK) {
+        printf("    set refused: pin rc=%d\n", rc);
+        return set_abort(&t, &parts, rc);
+    }
+    uint32_t coord = efs_txn_coordinator(&t, &parts);
+    CHECK(efs_txn_decide(host.kv, coord, &t, EFS_TXN_COMMIT) == EFS_OK &&
+          efs_txn_decision_get(host.kv, coord, &t, &dec) == EFS_OK && dec == EFS_TXN_COMMIT, "decide");
+    CHECK(efs_meta_apply_txn_resolve(host.kv, &t, lsh, EFS_TXN_COMMIT) == EFS_OK &&
+          efs_meta_apply_txn_resolve(host.kv, &t, ish, EFS_TXN_COMMIT) == EFS_OK, "resolve");
+    return EFS_OK;
+}
+static void set_arm(const char *kind)
+{
+    int span = !strcmp(kind, "span"), fold = !strcmp(kind, "fold");
+    uint64_t base1 = setup();
+    struct efs_meta_row row;
+    CHECK(efs_meta_apply_get_inode(host.kv, ino, &row) == EFS_OK, "row");
+    CHECK(efs_meta_apply_activate_lanes_at(host.kv, ino, 1, row.content_epoch) == EFS_OK, "lane 0");
+    struct efs_chunk_rec far = rec(94, 2, 0, 0), seed = whole(94, 3, 0); /* a long file, and an image in chunk 0 */
+    far.chunk_index = 1 + 2 * EFS_META_LANES;
+    { uint8_t u[16] = {94}; far.chunk_generation = efs_meta_candidate_gen(u, 1, 2, far.chunk_index, 0); }
+    admit(94, &far);
+    CHECK(report(94, &far) == EFS_OK, "far chunk");
+    admit(94, &seed);
+    CHECK(report(94, &seed) == EFS_OK, "seed chunk 0");
+    struct efs_chunk_rec a[2] = {whole(93, 2, 0), whole(93, 3, 1)}, b0 = whole(94, 4, 0);
+    if (span || fold) {
+        a[0] = rec(93, 2, seed.chunk_generation, span ? 16 : 0);
+        a[0].chunk_index = 0;
+        { uint8_t u[16] = {93}; a[0].chunk_generation = efs_meta_candidate_gen(u, 1, 2, 0, 0); }
+    }
+    (void)base1;
+    admit(94, &b0);
+    shrink(4 * CSZ);
+    if (!getenv("K121_NO_STAMP"))
+        stamp();
+    int rb = report(94, &b0);
+    admit(93, &a[0]);
+    admit(93, &a[1]);
+    int first = set_commit(a, 1), second = -1;
+    if (first != EFS_OK) { /* the client's replay: the set again at the row's epoch over what stands */
+        struct efs_meta_chunk c0;
+        memset(&c0, 0, sizeof c0);
+        CHECK(efs_meta_apply_get_chunk(host.kv, ino, 0, &c0) == EFS_OK, "chunk 0");
+        struct efs_chunk_rec r[2] = {span ? rec(93, 5, c0.generation, 16) : fold ? rec(93, 5, c0.generation, 0) : whole(93, 5, 0),
+                                     whole(93, 6, 1)};
+        r[0].chunk_index = 0;
+        { uint8_t u[16] = {93}; r[0].chunk_generation = efs_meta_candidate_gen(u, 1, 5, 0, 0); }
+        admit(93, &r[0]);
+        admit(93, &r[1]);
+        a[0] = r[0]; a[1] = r[1];
+        second = set_commit(a, 2);
+    }
+    struct efs_meta_chunk c0;
+    struct efs_meta_delta ds[EFS_CHUNK_DELTA_MAX];
+    struct efs_meta_stat st;
+    uint32_t nd = 0, live = 0;
+    uint64_t newest = 0;
+    memset(&c0, 0, sizeof c0);
+    (void)efs_meta_apply_get_chunk(host.kv, ino, 0, &c0);
+    (void)efs_meta_apply_get_chunk_deltas(host.kv, ino, 0, ds, EFS_CHUNK_DELTA_MAX, &nd, &newest);
+    for (uint32_t i = 0; i < nd; i++) live += ds[i].len != 0;
+    CHECK(efs_meta_apply_getattr(host.kv, ino, coord_fn, host.kv, &st) == EFS_OK, "size");
+    const char *base0 = c0.generation == b0.chunk_generation ? "B's image" : c0.generation == a[0].chunk_generation ? "A's image" : "other";
+    printf("SET %s: B rc=%d; A first rc=%d second rc=%d; chunk0 %s + %u span(s); chunk1 %s; size %llu chunks\n", kind, rb, first,
+           second, base0, live, chunk().generation == a[1].chunk_generation ? "A's" : "not A's", (unsigned long long)(st.size / CSZ));
+    char what[96];
+    snprintf(what, sizeof what, "set over two groups ends as 1.0.1 does: %s", kind);
+    /* 1.0.1 (K121_NO_STAMP): refused once, then these same bytes */
+    WANT((first == EFS_OK || second == EFS_OK) && st.size == 4ull * CSZ && chunk().generation == a[1].chunk_generation &&
+         (span ? c0.generation == b0.chunk_generation && live == 1 : c0.generation == a[0].chunk_generation && !live), what);
+    efs_kv_mem_free(host.kv);
+}
+
 int main(void)
 {
     if (getenv("K121_ORDER")) {
+        set_arm("whole");
+        set_arm("span");
+        set_arm("fold");
         own_order(1, 0, "cut, A admitted after B published");
         own_order(0, 0, "no cut, A admitted after B published");
         own_order(1, 1, "cut, A admitted before B published");
@@ -273,6 +417,9 @@ int main(void)
     own_order(0, 0, "no cut, A admitted after B published");
     own_order(1, 1, "cut, A admitted before B published");
     own_order(0, 1, "no cut, A admitted before B published");
+    set_arm("whole");
+    set_arm("span");
+    set_arm("fold");
     /* 1: an uncut record whose lane is stamped is packed at the row's epoch and applies */
     uint64_t base = setup();
     struct efs_chunk_rec r = rec(93, 2, base, 0);
