@@ -14,7 +14,8 @@ TREE = BASE + '/tree'
 # member: (host, its ibs1f0 address, store volume); WIRE_MEMBERS="host,ip,vol host,ip,vol host,ip,vol" names another set
 M = dict(enumerate((tuple(x.split(',')) for x in os.environ.get('WIRE_MEMBERS', 'fcstor003,172.16.223.57,/data1/12 '
      'fcstor004,172.16.223.58,/data1/14 fcstor006,172.16.223.60,/data1/12').split()), 1))
-A, B = 'fcstor006', 'fcstor004'
+A, B = os.environ.get('WIRE_MOUNTS', 'fcstor006 fcstor004').split()  # the two mount hosts
+NEW = os.environ.get('WIRE_NEW')  # only the K602, K121 and path cells
 MNT = '/tmp/efs/mounts/%s/m' % RUN
 PORT = 25140 if T == 'rdma' else 25150
 SEED = '%s:%d' % (M[1][1], PORT + 1)
@@ -83,41 +84,43 @@ try:
         raise SystemExit('cluster did not form')
     mount(A, 'a')
     mount(B, 'b')
-    cell('posix-core', step(A, 'posix-core', 'cd %s && python3 tests/posix/posix_suite.py %s --suite core' % (TREE, MNT), 1500, 30))
-    persist = 'cd %s && python3 tests/posix/posix_persist.py %s --tag wire --phase ' % (TREE, MNT)
-    code = step(A, 'persist-prepare', persist + 'prepare', 600)
-    if code == 0:
-        umount(A)
-        mount(A, 'a2')
-        code = step(A, 'persist-verify', persist + 'verify', 600)
-    cell('durability', code)
-    code = step(A, 'two-prepare', 'cd %s && python3 tests/posix/posix_2client.py --prepare %s --parent two' % (TREE, MNT), 300)
-    if code == 0:
-        umount(B)
-        mount(B, 'b2')
-        r = subprocess.run([sys.executable, SRC + '/tests/posix/posix_2client.py', '--remote', A, B, '--mnt', MNT, '--parent', 'two',
-                            '--ssh', ORCD, '--remote-script-a', TREE + '/tests/posix/posix_2client.py',
-                            '--remote-script-b', TREE + '/tests/posix/posix_2client.py'], capture_output=True, text=True, timeout=1800)
-        ssh(A, 'cat > %s/two-client.log' % CTL, data=r.stdout + r.stderr)
-        print('\n'.join(l[:220] for l in (r.stdout + r.stderr).splitlines() if 'FAIL' in l or 'ERROR' in l or 'pass' in l.lower() and 'fail' in l.lower()))
-        code = r.returncode
-    cell('posix-2client', code)
-    for bs in ('1M', '64K'):
-        name = 'big-' + bs
-        code = step(A, name + '-write', 'set -o pipefail; %s gen %s 4096 | dd of=%s/%s bs=%s iflag=fullblock conv=fsync' %
-                    (DATA, name, MNT, name, bs), 1800, 4)
+    if not NEW:
+        cell('posix-core', step(A, 'posix-core', 'cd %s && python3 tests/posix/posix_suite.py %s --suite core' % (TREE, MNT), 1500, 30))
+        persist = 'cd %s && python3 tests/posix/posix_persist.py %s --tag wire --phase ' % (TREE, MNT)
+        code = step(A, 'persist-prepare', persist + 'prepare', 600)
         if code == 0:
-            code = step(B, name + '-read', 'set -o pipefail; w=$(%s sha %s 4096); g=$(dd if=%s/%s bs=%s | sha256sum | cut -d" " -f1); '
-                        'echo want $w; echo got $g; ls -l %s/%s; [ $w = $g ]' % (DATA, name, MNT, name, bs, MNT, name), 1800, 6)
-        cell('4GiB-' + bs, code)
+            umount(A)
+            mount(A, 'a2')
+            code = step(A, 'persist-verify', persist + 'verify', 600)
+        cell('durability', code)
+        code = step(A, 'two-prepare', 'cd %s && python3 tests/posix/posix_2client.py --prepare %s --parent two' % (TREE, MNT), 300)
+        if code == 0:
+            umount(B)
+            mount(B, 'b2')
+            r = subprocess.run([sys.executable, SRC + '/tests/posix/posix_2client.py', '--remote', A, B, '--mnt', MNT, '--parent', 'two',
+                                '--ssh', ORCD, '--remote-script-a', TREE + '/tests/posix/posix_2client.py',
+                                '--remote-script-b', TREE + '/tests/posix/posix_2client.py'], capture_output=True, text=True, timeout=1800)
+            ssh(A, 'cat > %s/two-client.log' % CTL, data=r.stdout + r.stderr)
+            print('\n'.join(l[:220] for l in (r.stdout + r.stderr).splitlines() if 'FAIL' in l or 'ERROR' in l or 'pass' in l.lower() and 'fail' in l.lower()))
+            code = r.returncode
+        cell('posix-2client', code)
+        for bs in ('1M', '64K'):
+            name = 'big-' + bs
+            code = step(A, name + '-write', 'set -o pipefail; %s gen %s 4096 | dd of=%s/%s bs=%s iflag=fullblock conv=fsync' %
+                        (DATA, name, MNT, name, bs), 1800, 4)
+            if code == 0:
+                code = step(B, name + '-read', 'set -o pipefail; w=$(%s sha %s 4096); g=$(dd if=%s/%s bs=%s | sha256sum | cut -d" " -f1); '
+                            'echo want $w; echo got $g; ls -l %s/%s; [ $w = $g ]' % (DATA, name, MNT, name, bs, MNT, name), 1800, 6)
+            cell('4GiB-' + bs, code)
     code = step(A, 'k401-write', 'set -o pipefail; %s gen k401 1024 | dd of=%s/k401 bs=1M iflag=fullblock conv=fsync' % (DATA, MNT), 900, 3)
-    if code == 0:
+    if code == 0 and not NEW:
         screen(A, 'busy', '%s busy %s/other %s/busy-stop' % (DATA, MNT, CTL))
         code = step(B, 'k401-reads', '%s reads %s/k401 k401 1024' % (DATA, MNT), 1800, 10)
         ssh(A, 'touch %s/busy-stop' % CTL)
         time.sleep(10)
         print(ssh(A, 'cat %s/busy.log; ls %s | grep -x busy.rc && cat %s/busy.rc' % (CTL, CTL, CTL))[1].strip())
-    cell('k401-reads', code)
+    if not NEW:
+        cell('k401-reads', code)
 
     # K602: 10,000 kept names listed on mount B while mount A creates and removes others
     code = step(A, 'names', '%s names %s/big 10000' % (DATA, MNT), 1200, 3)
@@ -132,20 +135,21 @@ try:
     # K121: fsync()ed chunks on mount A against shrink and grow on mount B
     screen(A, 'twrite', '%s twrite %s/trunc %s' % (DATA, MNT, CTL))
     code = step(B, 'tshrink', '%s tshrink %s/trunc %s' % (DATA, MNT, CTL), 900, 4)
-    for host, name in ((B, 'tcheck-b'), (A, 'tcheck-a')):
-        if code == 0:
-            code = step(host, name, '%s tcheck %s/trunc %s' % (DATA, MNT, CTL), 900, 8)
+    if code == 0:  # both mounts are compared even when the first one differs
+        rcs = [step(host, name, '%s tcheck %s/trunc %s' % (DATA, MNT, CTL), 900, 8) for host, name in ((B, 'tcheck-b'), (A, 'tcheck-a'))]
+        code = next((r for r in rcs if r != 0), 0)
     ssh(A, 'touch %s/tr-stop' % CTL)  # ends the writer if the other side failed
     time.sleep(10)
     print(ssh(A, 'cat %s/twrite.log; cat %s/twrite.rc' % (CTL, CTL))[1].strip())
     cell('k121-truncate', code)
 
-    # last of the product cells: the restarted member is not checked for catch-up, so nothing that judges content follows it
-    code = step(A, 'stopwrite', '%s stopwrite %s/stopped stopped 4096 %s' % (DATA, MNT, CTL), 1800, 6)
-    if code == 0:
-        code = step(B, 'stopread', 'set -o pipefail; w=$(%s sha stopped 4096); g=$(dd if=%s/stopped bs=1M | sha256sum | cut -d" " -f1); '
-                    'echo want $w; echo got $g; [ $w = $g ]' % (DATA, MNT), 1800, 6)
-    cell('member-stop-write', code)
+    if not NEW:
+        # last of the product cells: the restarted member is not checked for catch-up, so nothing that judges content follows it
+        code = step(A, 'stopwrite', '%s stopwrite %s/stopped stopped 4096 %s' % (DATA, MNT, CTL), 1800, 6)
+        if code == 0:
+            code = step(B, 'stopread', 'set -o pipefail; w=$(%s sha stopped 4096); g=$(dd if=%s/stopped bs=1M | sha256sum | cut -d" " -f1); '
+                        'echo want $w; echo got $g; [ $w = $g ]' % (DATA, MNT), 1800, 6)
+        cell('member-stop-write', code)
 
     # which paths ran: both mounts again, with the path build's efs-fuse (wire_build.sh): the fault build's K594 send
     # counts and scripts/evidence/k401/count_map.py's read-ahead line, both printed when the mount ends
