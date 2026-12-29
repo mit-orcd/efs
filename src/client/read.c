@@ -1733,9 +1733,10 @@ struct chunk_get_job {
 
 /* K401: one mapping job outstanding per chunk group, for the strided read-ahead and the ask one group ahead. A slot
  * holds the group asked for until its job ends or is dropped; two groups in one slot can cost a job per ask, when
- * their readers alternate. The multiplicative hash spreads readers in their own lanes, near or far apart. The key keeps
- * the inode's low 32 bits: of two files that differ only above them, the second waits out the first's job for that
- * group. */
+ * their readers alternate. The multiplicative hash keeps eight readers a power of two of groups apart in different
+ * slots; other distances, 4181 groups for one, can put all of them in one, which costs a job per ask, as with a guard
+ * per file alone. The key keeps the inode's low 32 bits: of two files that differ only above them, the second waits out
+ * the first's job for that group. */
 static uint64_t g_map_asked[1024]; /* 8 KiB */
 static uint64_t *map_asked_slot(efs_ino_t ino, uint32_t ci, uint64_t *key)
 {
