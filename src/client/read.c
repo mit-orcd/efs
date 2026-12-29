@@ -2783,7 +2783,8 @@ static struct read_known *read_known_slot(efs_ino_t ino)
 
 /* K668: whether a read() of [off, off + size) may take the kept view k without asking for the file's attributes; the
  * caller also needs a session proof younger than EFS_READ_KEPT_ATTR_MS. right: the read was admitted under this
- * mount's exclusive right. opened: the file's open fence, which every hand-back of the right moves. newest: the newest
+ * mount's exclusive right (a second line: a shared read goes to efs_client_read() by efs_client_strict_ino and never gets
+ * here). opened: the file's open fence, which every hand-back of the right moves. newest: the newest
  * truncate epoch any reply showed. held: the view's mappings cover the range. An end of file is never answered. */
 static int read_view_kept(const struct read_known *k, efs_ino_t ino, uint64_t off, size_t size, int right,
                           uint64_t opened, int unsaved, uint64_t newest, int held)

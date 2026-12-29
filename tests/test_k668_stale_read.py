@@ -82,9 +82,10 @@ def change(case, path, n, expect):
 
 
 def wrong(fd, expect, at):
-    """Makes all its reads, each a use that brings the next ask nearer. None, or how the first wrong read differs: the changed range, across the end, a whole part, the whole file."""
+    """Makes all its reads, each a use that brings the next ask nearer. None, or how the first wrong read differs: the changed range, across the end, a whole part, the whole file, the first 4 KiB."""
     size, first = len(expect), None
-    for off, ln in ((max(0, at - 100), 4096), (max(0, size - 100), 4096), (PART, PART), (0, size + 4096)):
+    # (0, 4096) ends inside every file here: the one read a shortened file can answer from the kept view
+    for off, ln in ((max(0, at - 100), 4096), (max(0, size - 100), 4096), (PART, PART), (0, size + 4096), (0, 4096)):
         want = bytes(expect[off:off + ln])
         try:
             got = os.pread(fd, ln, off)
