@@ -92,3 +92,41 @@ All three branches exist locally (28c9d46d50, 2cc5a335d0, b92d7f241c; checked by
 
 No row beyond its head lines; no source; no host. Whether a session I do not know of has one of these rows in work is
 for the tech lead to say. Gains are not promised: three of the five 1.0.6 items have no figure yet.
+
+## 1.0.8 and 1.0.9, prepared and not started (fable, Dec 29, later the same day)
+
+Mike asked for two more packages picked from rows nobody works on, with as little conflict with running work as
+possible. Both are drafts: no branch, no session, no decision number. Mike on 1.0.8: "we dont move anything, i
+simply wont start 1.0.8 just yet"; on 1.0.9: "prepare and document 1.0.9 also".
+
+**1.0.8: many readers on one mount (speed, one file: `src/client/read.c`).** Text:
+`review-20261217/in/grok-108-brief-20261229.md`.
+
+| Row | What is slow |
+|---|---|
+| [K604](../k/K604.md) | batches of chunk fetches use 15 of the 64 fetch workers (by source) |
+| [K607](../k/K607.md) | `read()` of a file with holes asks three times for the same two answers (from a review; checked first) |
+| [K665](../k/K665.md) | 32 sequential readers are slower in total than 16; the larger part of the cause is not known |
+| [K667](../k/K667.md) | an in-order reader loses its read-ahead beside twenty other reads on the same open file; a change only if K401's tests stay green |
+| [K322](../k/K322.md) | a counter shared by all readers; measurement only |
+
+Open before it starts (tech lead): two other rows are in the same file, K671 in 1.0.5 (waiting for the 1.0.3 tag)
+and K559, proposed for 1.0.4 but not named in its text. Mike moved neither.
+
+**1.0.9: a member's housekeeping, and three test tools.** Text: `review-20261217/in/rel-109-brief-20261229.md`, no
+worker named. Files: `src/server/reclaim.c`, `recovery.c`, `put_fence.c` and test files; checked against the
+branches in work on Dec 29: only `put_fence.c` is touched elsewhere (six lines on the metadata branch).
+
+| Row | What it is | State of work |
+|---|---|---|
+| [K534](../k/K534.md) | the telemetry unit test asks for more than the interface promises | written, `2e34ca094d`, never landed |
+| [K597](../k/K597.md) | the transport bench uses a wrong inline size and receive depth | written, `claude/xprt-bench-boundary`, never landed |
+| [K530](../k/K530.md) | two options of the release test driver end in a NameError | to do |
+| [K435](../k/K435.md) | one small file per ended client session is kept for good and read at every start | by reading only; count first |
+| [K356](../k/K356.md) | freeing space uses four threads per member however many drives it has | measurement first; kept at 1.5 times with the most drives |
+| [K380](../k/K380.md) | after a lost reclaim journal a member keeps removed data of groups it does not host | by source only; show it first |
+
+Five releases already start from the same commit (1.0.4 to 1.0.7 in work, 1.0.8 drafted); each costs about half a
+day of hosts to join and run. The tech lead would not open another before one has come in.
+
+Not checked for 1.0.9: the rows beyond their summary lines; that the two written repairs apply on today's base.
