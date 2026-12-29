@@ -47,8 +47,9 @@ Both start after 1.0.3 is tagged and 1.0.4 has ended. The yes is for the scope, 
 Not decided: [K639](k/K639.md) (a release of its own, after a design and Mike's decision) and [K672](k/K672.md) (a candidate
 for 1.0.7, named after the question was asked; its release stays not named).
 
-Not in it: [K451](k/K451.md) (nothing to repair; its mounted case has passed) and [K439](k/K439.md), which the page left out
-until the row was rewritten. It is rewritten since: a program never gets `EBUSY` there.
+Not in it: [K451](k/K451.md) (nothing to repair; its mounted case passed on Dec 22, the row waits for its closing) and [K439](k/K439.md), which the page left out
+until the row was rewritten. It is rewritten since: a program never gets `EBUSY` there; its
+release is not decided.
 
 Changed by this: [D229](#d229-dec-28-2026-seven-client-rows-go-into-12-the-five-most-severe-client-findings-go-into-102)
 put [K608](k/K608.md) into 1.2; it is now 1.0.6. [K517](k/K517.md), [K526](k/K526.md), [K478](k/K478.md),
