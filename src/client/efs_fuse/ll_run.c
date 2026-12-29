@@ -589,7 +589,7 @@ void ll_fallocate_run(fuse_req_t req, fuse_ino_t ino, int mode, off_t offset,
     rc = efs_append_flush_report("fallocate", (efs_ino_t)ino);
     if (rc != EFS_OK) {
         t_req = NULL;
-        fuse_reply_err(req, -efs_rc_to_errno(rc));
+        fuse_reply_err(req, rc == EFS_ERR_BUSY ? EIO : -efs_rc_to_errno(rc));
         return;
     }
     struct efs_metadata_barrier barrier = {0};
@@ -599,7 +599,7 @@ void ll_fallocate_run(fuse_req_t req, fuse_ino_t ino, int mode, off_t offset,
     if (rc == EFS_OK)
         rc = efs_client_rpc_getattr(g_client.export_id, ino, &row);
     if (rc != EFS_OK)
-        rc = fuse_stat_errno(rc);
+        rc = rc == EFS_ERR_BUSY ? -EIO : fuse_stat_errno(rc);
     else if (efs_mode_is_dir(row.mode))
         rc = -EISDIR;
     else if (end > row.size && mode & FALLOC_FL_KEEP_SIZE)
@@ -612,15 +612,18 @@ void ll_fallocate_run(fuse_req_t req, fuse_ino_t ino, int mode, off_t offset,
         efs_client_rpc_set_deadline_ms(previous && previous < deadline ? previous : deadline);
         efs_client_metadata_seq = barrier.id.seq;
         rc = fuse_kill_privileges(ino);
-        if (!rc)
-            rc = efs_rc_to_errno(efs_client_extend(ino, end));
+        if (!rc) {
+            rc = efs_client_extend(ino, end);
+            rc = rc == EFS_ERR_BUSY ? -EIO : efs_rc_to_errno(rc);
+        } else if (rc == -EBUSY)
+            rc = -EIO;
         efs_client_metadata_seq = 0;
         efs_client_rpc_set_deadline_ms(previous);
     }
     (void)fi;
     int end_rc = efs_metadata_end(&barrier);
     if (!rc)
-        rc = efs_rc_to_errno(end_rc);
+        rc = end_rc == EFS_ERR_BUSY ? -EIO : efs_rc_to_errno(end_rc);
     t_req = NULL;
     fuse_reply_err(req, rc ? -rc : 0);
 }
@@ -982,6 +985,12 @@ static int xattr_user_name(const char *name)
     return 0;
 }
 
+/* K478: a members' BUSY answer to an xattr call is EIO; efs_rc_to_errno keeps EBUSY for the other callers */
+static int xattr_rc_to_errno(int rc)
+{
+    return rc == EFS_ERR_BUSY ? -EIO : efs_rc_to_errno(rc);
+}
+
 void ll_setxattr_run(fuse_req_t req, fuse_ino_t ino, const char *name,
                         const char *value, size_t size, int flags)
 {
@@ -1010,7 +1019,7 @@ void ll_setxattr_run(fuse_req_t req, fuse_ino_t ino, const char *name,
                                       (uint16_t)strlen(name), value, (uint32_t)size,
                                       NULL, NULL);
             if (rc)
-                rc = efs_rc_to_errno(rc);
+                rc = xattr_rc_to_errno(rc);
         }
     }
     t_req = NULL;
@@ -1037,7 +1046,7 @@ void ll_getxattr(fuse_req_t req, fuse_ino_t ino, const char *name,
                                       EFS_XATTR_GET, 0, name,
                                       (uint16_t)strlen(name), NULL, 0, buf, &n);
             if (rc)
-                rc = efs_rc_to_errno(rc);
+                rc = xattr_rc_to_errno(rc);
         }
     }
     t_req = NULL;
@@ -1068,7 +1077,7 @@ void ll_listxattr(fuse_req_t req, fuse_ino_t ino, size_t size)
             rc = efs_client_rpc_xattr(g_client.export_id, (efs_ino_t)ino,
                                       EFS_XATTR_LIST, 0, NULL, 0, NULL, 0, buf, &n);
             if (rc)
-                rc = efs_rc_to_errno(rc);
+                rc = xattr_rc_to_errno(rc);
         }
     }
     t_req = NULL;
@@ -1099,7 +1108,7 @@ void ll_removexattr_run(fuse_req_t req, fuse_ino_t ino, const char *name)
                                       EFS_XATTR_REMOVE, 0, name,
                                       (uint16_t)strlen(name), NULL, 0, NULL, NULL);
             if (rc)
-                rc = efs_rc_to_errno(rc);
+                rc = xattr_rc_to_errno(rc);
         }
     }
     t_req = NULL;

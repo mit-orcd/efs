@@ -151,16 +151,16 @@ int main(void) {
     arm("to 0, a readable chunk after the lost one", 4096, CS, 0, EFS_ERR_IO, EFS_OK, 0, 0, 1);
     arm("inside the lost chunk: bytes below the end stay", 4096, 0, 2048, EFS_ERR_DECODE, EFS_OK, 0, 2048, 0);
     arm("past the lost chunk: all its bytes stay", 4096, 0, 2 * (uint64_t)CS, EFS_ERR_DECODE, EFS_OK, 0, 4096, 0);
-    arm("refused truncate drops nothing", 4096, 0, 0, EFS_ERR_DECODE, EFS_ERR_BUSY, -16, 4096, 0);
-    arm("a busy read is not an unreadable chunk", 4096, 0, 0, EFS_ERR_BUSY, EFS_OK, -16, 4096, 0);
+    arm("refused truncate drops nothing", 4096, 0, 0, EFS_ERR_DECODE, EFS_ERR_BUSY, -EIO, 4096, 0);
+    arm("a busy read is not an unreadable chunk", 4096, 0, 0, EFS_ERR_BUSY, EFS_OK, -EIO, 4096, 0);
     arm("readable chunk (control)", 4096, 0, 0, EFS_OK, EFS_OK, 0, 0, 0);
     /* The verdict is the latest failure's: an earlier unreadable one must not let a busy flush pass. */
     was_unread = 1;
-    arm("busy after an earlier unreadable read", 4096, 0, 0, EFS_ERR_BUSY, EFS_OK, -16, 4096, 0);
+    arm("busy after an earlier unreadable read", 4096, 0, 0, EFS_ERR_BUSY, EFS_OK, -EIO, 4096, 0);
     was_unread = 0;
     /* The drop leaves writer-state entries, so the flush must not step past one. */
     owned = was_unread = 1;
-    arm("a writer-state entry is not stepped past", 4096, 0, 0, EFS_ERR_DECODE, EFS_OK, -16, 4096, 0);
+    arm("a writer-state entry is not stepped past", 4096, 0, 0, EFS_ERR_DECODE, EFS_OK, -EIO, 4096, 0);
     owned = was_unread = 0;
     printf("K490 truncate over unreadable bytes %s\n", bad ? "FAIL" : "PASS");
     free(g_dcache.e[0].data); free(g_dcache.e[1].data);
