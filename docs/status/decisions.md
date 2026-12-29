@@ -68,8 +68,10 @@ own condition (the counter's line holds 0.01 / 0.02 % of the client's samples at
 [K641](k/K641.md) (closing GETATTR 25 % of a shared read) and [K643](k/K643.md) (attributes of the parent 4.98 % of
 `creat()`; its `open()` part 10 %) are not planned.
 
-Item 3 of the list falls out by the 5 % rule after it was approved ([K669](k/K669.md): the first request is 4.1 % of `creat()`
-over TCP, 2.9 % over RDMA); it stays open, no release planned. Mike is told on Dec 29.
+Items 3 and 4 fall out by the 5 % rule after the list was approved, and Mike is told on Dec 29: [K669](k/K669.md) (the first
+request is 4.1 % of `creat()` over TCP, 2.9 % over RDMA) and [K642](k/K642.md) (`truncate()` by path has one GETATTR of four
+that can go, 4.1 % / 3.5 %; `ftruncate()` none). Both stay open, no release planned. The 1.0.3 list is now K668 and K424's
+1,024 remembered views.
 
 The split, 1.0.3 for speed and 1.0.4 for repairs, is the relayed word; the list is the typed one.
 
