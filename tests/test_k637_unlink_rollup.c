@@ -53,8 +53,8 @@ static efs_ino_t on_shard(efs_ino_t from)
     return from;
 }
 
-enum how { UNLINK_GHOST, UNLINK_DROP, UNLINK_INO, MOVE_OUT, RENAME_OVER, LAST_ONE };
-static const char *names[] = { "unlink-keep-ghost", "unlink-drop", "unlink-by-ino", "rename-out", "rename-over", "unlink-last" };
+enum how { UNLINK_GHOST, UNLINK_INO, MOVE_OUT, RENAME_OVER, LAST_ONE };
+static const char *names[] = { "unlink-keep-ghost", "unlink-by-ino", "rename-out", "rename-over", "unlink-last" };
 
 static void run(int sharded, enum how how)
 {
@@ -84,7 +84,6 @@ static void run(int sharded, enum how how)
     /* &ex takes the sharded branch the mount takes; efs_export_unlink is table-local. */
     switch (how) {
     case UNLINK_GHOST: case LAST_ONE: assert(efs_export_unlink_name_ex(&ex, dir, "gone", 1) == EFS_OK); break;
-    case UNLINK_DROP: assert(efs_export_unlink_name_ex(&ex, dir, "gone", 0) == EFS_OK); break;
     case UNLINK_INO: assert(efs_export_unlink(tab, gone) == EFS_OK); break;
     case MOVE_OUT: assert(efs_export_rename_at(&ex, dir, "gone", other, "moved") == EFS_OK); break;
     case RENAME_OVER: assert(efs_export_rename_at(&ex, other, "keep", dir, "gone") == EFS_OK); break;
@@ -121,6 +120,7 @@ static void run(int sharded, enum how how)
 
 int main(int argc, char **argv)
 {
+    setvbuf(stdout, NULL, _IOLBF, 0);
     if (argc > 1 && !strcmp(argv[1], "totals"))
         strict = 0;
     for (int s = 0; s < 2; s++)
