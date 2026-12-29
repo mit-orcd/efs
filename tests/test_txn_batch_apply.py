@@ -606,7 +606,8 @@ static void test_k205_prepare_replay(void)
     }
 }
 
-/* K121: the stamp of an existing lane row may be sent again. The values are the real stamp's (efs_meta_pin_stamp). */
+/* K121: the stamp of an existing lane row may be sent again. The values are the real stamp's (efs_meta_pin_stamp).
+ * The lane rows are made up and there is no inode row: each case checks the row's bytes, not the file's size. */
 #define LANE_N 96
 static void lane_bytes(uint8_t *v, uint64_t end, uint64_t seq, uint64_t fence)
 {
@@ -664,10 +665,9 @@ static void test_k121_stamp_resend(void)
         if (end != 1) CHECK(retire(&u) == EFS_OK, "retire");
         CHECK(lane_is(&u, 8, end == 0 ? to : was), "the row after the verdict");
         int rc = apply_copy(&u, &c);
-        CHECK(end == 0 ? rc == EFS_ERR_STALE : rc == EFS_OK || rc == EFS_ERR_STALE || rc == EFS_ERR_BUSY,
-              "the late copy's answer");
+        CHECK(rc == (end == 0 ? EFS_ERR_STALE : EFS_OK), "the late copy: STALE after COMMIT, parks after ABORT");
         CHECK(lane_is(&u, 8, end == 0 ? to : was), "a late PREPARE writes no row");
-        if (end && rc == EFS_OK) { /* a stray intent: another transaction on the lane waits for it */
+        if (end) { /* a stray intent: another transaction on the lane waits for it */
             struct unit next = u;
             unit_mint(&next, 32);
             pack_value(&other, &next, 8, was, LANE_N, to, LANE_N);

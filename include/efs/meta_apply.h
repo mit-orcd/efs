@@ -1345,7 +1345,7 @@ int efs_meta_capture_lane_pins_own(struct efs_kv *kv, efs_ino_t ino,
  * epoch + 1); an absent lane gets a row. Never lowers a fence. */
 int efs_meta_pin_stamp(struct efs_meta_pin_plan *plan, uint64_t epoch);
 /* 1 when `value` is, byte for byte, lane row `expected` adopted to a higher epoch: what the stamp writes over an
- * existing row. An append's capture can write the same form, by the same adoption. */
+ * existing row. */
 int efs_meta_pin_stamped(const uint8_t *expected, const uint8_t *value, uint32_t len);
 /* The inode row the plan captured (so the entry is built from exactly what it will compare). */
 int efs_meta_pin_row(const struct efs_meta_pin_cmp *cmp, struct efs_meta_row *out);

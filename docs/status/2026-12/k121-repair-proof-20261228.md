@@ -257,10 +257,12 @@ A stamped pin over an **existing** lane is sent again: `efs_meta_pin_stamped` (`
 adopted to a higher epoch, never `UINT64_MAX`; only the lane branch of `host_prepare_resendable` (`raft_host.c` 6487) uses
 it. Same bytes on the wire, no new tag.
 
-**Overlap, to be ruled:** an append's capture builds the same form for a lane behind the row's epoch (`append.c`, the
-`lane_adopt(&stamp, row.content_epoch)` capture) and sends it as a plain exact write (`host_append_batch_prepare`), so it is
-now resent too. Bytes cannot tell the two apart. The safety argument below uses only the bytes, so it covers both; a
-proposer's mark would have to pass from the batch builder to the forwarder and was not built.
+**No other proposed write has that form** (read, not run): every other `EXCL_VALUE` lane writer also moves a second field.
+An append's reservation puts its bar on every lane image (`append_bar_put`, which counts `bar_gen` up; the plan check at
+`append.c` 1020 requires it) and sends `_ONCE` kinds; its close and fence paths change a lane only through the same bar
+step; an mtime barrier counts `mtime_gen` and `seq` again (`mtime.c` 40-56); a directory's retired lane takes
+`UINT64_MAX`, refused by name. The content-fence and writer-resize writers in `lanes.c` run inside apply, not as this
+`EXCL_VALUE` PREPARE.
 
 | held-copy `ftruncate()` (`forced_prepare.py <tree> stopped-truncate`, fcstor004, three runs each) | seconds |
 |---|---|
@@ -269,7 +271,8 @@ proposer's mark would have to pass from the batch builder to the forwarder and w
 | with the resend | 0.57, 0.80, 0.55 |
 
 `after-abort-truncate` (the second copy held until recovery recorded ABORT): PASS three times; first call 6.5, 7.7, 7.8 s,
-the second `ftruncate()` 6 to 7 ms; in one of the three its `open()` waited 5.0 s first.
+the second `ftruncate()` 6 to 7 ms; in one of the three its `open()` waited 5.0 s first. 1.0.1 (three runs): first call 6.4, 7.2,
+7.2 s, second `ftruncate()` 7 ms, its `open()` 5.0 s in all three, so that wait is not new.
 
 **Why a late first copy changes no row.** An exact-value PREPARE parks only while the row's bytes equal the expected ones
 (`txn.c` 499, `efs_txn_prepare_excl_value`). After COMMIT the lane's fence is above them and no lane write lowers it
@@ -280,15 +283,17 @@ After ABORT the bytes can match and the copy parks an intent, which must end as 
 |---|---|
 | recovery pass, on the member that leads the shard, also after a coordinator leader change | `host_txn_recover_one` (`raft_host.c` 12656) proposes DECIDE ABORT to the coordinator group and resolves with its answer. A retired decision answers from its tombstone (`dec_lookup`, `txn.c` 1500); one reclaimed below the floor is STALE and the intent is dropped, never applied |
 | a reader meeting the intent | `host_txn_coord` (`raft_host.c` 9035) reads the coordinator group after a read index. No decision is "undecided", ask again; the bound is the recovery pass, `HOST_REC_AGE_NS` 5 s (measured above: `age=7.6s`) |
-| a member installed from a snapshot | decisions, tombstones, floor and intents are KV rows of their shard, and both paths above read the applied coordinator group after a read index. The snapshot's export filter was not read for this |
+| a member installed from a snapshot | decisions, tombstones, floor and intents are KV rows of their shard, and both paths above read the applied coordinator group after a read index. A group image keeps every key whose shard is in the group (`efs_kv_lsm_view_export_from`, `kv_key_in_group`); read, not run |
 
 A retired transaction **can** be answered COMMIT there (DECIDE ABORT returns PROTO), only for a transaction that committed;
 a stray stamp intent cannot park after a COMMIT (bytes above), so it is not reachable for one. Unit
 (`test_txn_batch_apply.py`, `test_k121_stamp_resend`): late copy after COMMIT, after ABORT, after ABORT and RETIRE, with
-the row checked each time and another row written between the two sends; a second transaction on the lane is BUSY behind the
+the row's bytes checked each time (made-up lane rows with no inode row, so no size invariant) and another row written between
+the two sends, which are one buffer, as `host_remote_cmd` resends it (`raft_host.c` 6667-6685); a second transaction on the lane is BUSY behind the
 stray intent and goes in after recovery; seven planted other values are refused.
 
-**Limits.** An **absent** lane keeps the long wait: the row can be absent again after the file is removed, and a late copy
+**Limits.** An **absent** lane keeps the long wait (on 1.0.1 its pin was resent): this is an active lane of the other group
+with no row yet, one activated that nothing has published to. It waits because the row can be absent again after the file is removed, and a late copy
 resolved by a COMMIT would write a lane of a removed file. A `TXN_BATCH` is resent only if every member qualifies
 (shown in the unit), so one pin over an absent lane keeps that group's whole PREPARE batch on the long wait. A batch of one
 goes out as a plain PREPARE (`host_txn_batch_close`, `raft_host.c` 23789). Truncate pins go through this batch builder, not
@@ -297,7 +302,7 @@ goes out as a plain PREPARE (`host_txn_batch_close`, `raft_host.c` 23789). Trunc
 **From the second reading of `8a5d334244`.** The pack's read-index branch for a row behind its lane had no production
 caller and is gone: it answers STALE, and `host_report_repack_epoch` takes the read index. The **first** repack needs no
 rise of the epoch (`tried` starts at 0), only a STALE and a non-zero row epoch. The BUSY wait loop runs after the repack
-loop, so a STALE that follows a BUSY reaches the client unrepacked and is replayed as before. A set's txid hashes its
+loop, so a STALE that follows a BUSY reaches the client unrepacked and is replayed as before. By the second reader's reading a set's txid hashes its
 command bytes, which hold the content epoch, so a repack at a higher epoch is a new transaction (`raft_host.c` 32495-32515).
 An image landing between the pack and the apply is in `test_k121_repack.py` ("write 2 stands between pack and apply").
 
