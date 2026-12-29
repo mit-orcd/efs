@@ -308,7 +308,7 @@ K121 miss ino=5532 ci=65 dirty=0 stalled=0 snapshots=0 owned=0 keep=0 object=b75
   same client.
 - **Why no put identity:** the OK of the REPORT just above dropped it (`putid_drop_snapshot`), and the cache entry's
   object is that committed one, so `dcache_object_of` does not name it either. By source, the mark is the one the
-  replay's own PUT set on the chunk after this round's snapshot was taken.
+  replay's own PUT set (`write.c` 7633, in `dcache_put_now_budgeted`) after this round's snapshot was taken.
 - **What becomes of it:** `report_retry_without_identity` sets the mark again only if `dcache_pending_of` holds (dirty,
   stalled, snapshots, writer-owned or an unpublished object); none holds, so nothing more is sent for it.
 - **Why `fsync()` 0 is right:** the object holding the written bytes (`seq` 6, the newest snapshot) was answered `rc=0`
@@ -318,15 +318,24 @@ K121 miss ino=5532 ci=65 dirty=0 stalled=0 snapshots=0 owned=0 keep=0 object=b75
 
 The eight head logs of "The original loss on a mount" agree (kept on fcstor004,
 `/data1/07/k121arms-20261228/tmp-orig/k121-B-*/c/w.log`): each has one line, `n=1`, non-zero `nodes=`, `ci=` the replayed
-chunk (65 on lane 1, 67 on lane 3), about 1 ms after that record's second `report pub ... rc=0` on the member. No K208 log
-of the base was kept.
+chunk (65 on lane 1, 67 on lane 3). They do **not** by themselves show that the REPORT answered OK first: the member's
+`report pub ... rc=0` is the pack's result, and the refused first REPORT printed it too. The OK before the line is shown
+by the two traced runs above (`K121 send ... rc=0`). No K208 log of the base was kept.
 
-**OK never covers a record that was left out** (source, lines at `eafb1a0118`). A REPORT reply carries one status, not one
-per record; on OK the mount retires every record it sent (`write.c` 4301). A record reaches OK without a command of its own
-only when its ticket is already `PUBLISHED` (`raft_host.c` 32030 and 32048; a mapping that names the object under an
-unpublished ticket is `PROTO`, 32056), or when its inode no longer exists and the record captured no FileID (34102-34107;
-with a FileID it is STALE). A record refused at pack or in the activation pass (34172, 34270, 34338), at apply (32309-32332)
-or in a unit (34453) makes the whole answer STALE (34471); resolve returns that verdict or BUSY, never OK for STALE.
+**Can OK cover a record that was left out** (source, lines at `eafb1a0118`). A REPORT reply is one status, not one per
+record (`report_send_records`; part of the set sent and answered OK is turned into STALE there); on OK the mount retires
+every record it sent (`write.c` 4301). On the paths read, a record reaches OK without a publish command of its own only:
+
+- when its ticket is already `PUBLISHED` (`raft_host.c` 32030, 32048; a mapping that names the object under an
+  unpublished ticket is `PROTO`, 32056);
+- when its inode is gone: pack turns it into a command that rejects the ticket (32061, `HOST_PUB_F_REJECT_GONE`), and
+  the row cache passes over it if it captured no FileID (34102-34107; with one it is STALE).
+
+A record refused at pack or in the activation pass (34172, 34270, 34338), at apply (32309-32332) or lost with a unit
+(34453) makes the answer STALE (34471); resolve returns that verdict or BUSY. A REPORT with no chunk records answers OK.
+**Not read:** what a receipt replay answers when the mount reuses an id (`host_report_exec`, `efs_receipt_run`), the
+verdict a leader returns for a forwarded batch, and the kept units of `host_pub_narrow` / `host_pub_units_publish`
+beyond their `lost` count.
 
 ## A chunk below the cut on the other group's lane
 
@@ -334,7 +343,9 @@ or in a unit (34453) makes the whole answer STALE (34471); resolve returns that 
 that does not hold the inode). fcstor006, same hooked tree, both PASS: `fsync()` 0, the bytes on a fresh mount.
 
 - `B`, `J=1`, gap 0.3 (the server's repack did the work): `raft-host: report-repack ino=4596 nrec=1 epoch=1`, after
-  `report-phases nrec=1 total_us=365144 ... rc=-14`; the client's one send answered `rc=0`, no `report-stale` line.
+  `report-phases nrec=1 total_us=365144 ... rc=-14`; the client's one send answered `rc=0`, no `report-stale` line. The
+  repack line names no chunk; the lines either side of it do: `report pub ino=4596 ci=1 sz=151072 rc=0` at 03:34:57.081
+  before and at .082 after, and the client's `send ino=4596 ci=1 ... rc=0`.
 - `B-propose`, `J=3`, gap 1: **no repack.** The first pass spent 1,067 ms in the hold, past the repack's limit of
   `HOST_READ_TRIES x HOST_TICK_US` = 400 ms from the request's arrival, so the record went to the client: `report-stale
   ... replayed=1`, then `rc=0`. The limit is as designed; a REPORT older than 400 ms costs one replay.
@@ -346,13 +357,16 @@ K208's mounted green does not show this: its `report-repack` line names no chunk
 - **The content-fence writers in `lanes.c` cannot lower a fence.** Both demand `epoch == expected_epoch + 1` (102, 226)
   and that the stored fence equals `expected_epoch` (142; 266, with the lane's `seq`), so each only raises it by one; the
   prepare also compares the exact old bytes. No server code calls either today: the apply of a fence prepare
-  (`txn.c` 1204) is the only product reference, and only tests encode one.
+  (`txn.c` 1204) is the only product reference, and only tests encode one. The third write of a lane fence, lane
+  bootstrap (648, which the server does send), demands a present lane's epoch equal the authority's (534) and the
+  stored one (628), so it writes the same value, or raises an absent lane's.
 - **One member goes out as a plain PREPARE** (`host_txn_batch_close`, `raft_host.c` 23789; a batch of one is refused,
   4145), so the resend rule applies to it.
 - **A parked intent's BUSY time, from the constants.** Recovery takes a record at `HOST_REC_AGE_NS` = 5 s, on a pass that
   follows the last one by `GC_LOOP_MS` = 1 s. A shard looked at while the record was still young is armed again for 5 s,
   so the bound is about 11 s plus the decide and resolve commits, with no more than 64 due shards and 32 records a shard
-  in a pass. A `write()` or `fsync()` has 30 s (`EFS_IO_TIMEOUT_MS`). The coordinator arm measured 7.2 to 8.8 s.
+  in a pass. The sweeper skip (`pin_only`, `txn.c` 2613) is for a publication stage pin, not this lane intent. A
+  `write()` or `fsync()` has 30 s (`EFS_IO_TIMEOUT_MS`). The coordinator arm measured 7.2 to 8.8 s.
 - **A stamp over a lane row of 24 to 48 bytes is not resent** (`efs_meta_pin_stamped` and `host_prepare_resendable` want
   equal lengths, `LANE_VAL`). If its reply is lost the call waits for recovery: the unresent run below answered
   `ftruncate()` 0 after 8.0 s. `pack_lane` writes `LANE_VAL` only, so a freshly formatted cluster has no such row.
