@@ -1377,6 +1377,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_k580_flush_error merge
 	./tests/test_k580_flush_error nothread
 	./tests/test_k580_flush_error listalloc
+	./tests/test_k580_flush_error nomemread
 	./tests/test_k503_export_memory
 	./tests/test_k503_merge
 	./tests/test_k507_damaged_apply
@@ -1803,7 +1804,7 @@ tests/test_k503_export_memory: tests/test_k503_export_memory.c src/kv/kv_lsm.c s
 tests/test_kv_seg_open_errno: tests/test_kv_seg_open_errno.c src/kv/kv_lsm_internal.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
 
-tests/test_k580_flush_error: override LDFLAGS += -Wl,--wrap=calloc -Wl,--wrap=fsync -Wl,--wrap=pthread_create
+tests/test_k580_flush_error: override LDFLAGS += -Wl,--wrap=calloc -Wl,--wrap=fsync -Wl,--wrap=pthread_create -Wl,--wrap=malloc -Wl,--wrap=efs_txn_key_exclusive
 tests/test_k580_flush_error: tests/test_k580_flush_error.c src/kv/kv_lsm_internal.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
 

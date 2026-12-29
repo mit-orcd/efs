@@ -7,6 +7,7 @@
 #include "efs/kv_lsm.h"
 #include "efs/meta_apply.h"
 #include "efs/put_ticket.h"
+#include "efs/kv_key.h"
 #include "efs/session.h"
 #include "../src/kv/kv_lsm_internal.h"
 #include <errno.h>
@@ -38,6 +39,30 @@ void *__wrap_calloc(size_t a, size_t b)
         return NULL;
     }
     return __real_calloc(a, b);
+}
+
+
+/* K580: the chunk's intent read cannot allocate its block. */
+void *__real_malloc(size_t);
+int __real_efs_txn_key_exclusive(struct efs_kv *, const uint8_t *, uint32_t);
+static __thread int refuse_intent, refuse_block;
+static int intent_refused;
+void *__wrap_malloc(size_t n)
+{
+    if (refuse_block) {
+        refuse_block = 0;
+        intent_refused++;
+        return NULL;
+    }
+    return __real_malloc(n);
+}
+int __wrap_efs_txn_key_exclusive(struct efs_kv *kv, const uint8_t *key, uint32_t klen)
+{
+    refuse_block = refuse_intent;
+    refuse_intent = 0;
+    int rc = __real_efs_txn_key_exclusive(kv, key, klen);
+    refuse_block = 0;
+    return rc;
 }
 
 /* One raft apply: the entry's batches and the cursor row commit as one. */
@@ -83,6 +108,133 @@ static int sweep_entry(struct efs_kv *kv, void *p)
     struct sweep *s = p;
     return efs_meta_apply_trunc_sweep(kv, s->ino, s->gen, 0, s->h.entries[s->h.count - 1].epoch,
                                       EFS_MIN_CHUNK_SIZE, &s->h);
+}
+
+struct dump { uint8_t *p; size_t n, cap; unsigned keys; };
+
+static int dump_row(void *user, const uint8_t *k, uint32_t kl, const uint8_t *v, uint32_t vl)
+{
+    struct dump *d = user;
+    size_t need = d->n + 8 + kl + vl;
+    if (need > d->cap)
+        CHECK((d->p = realloc(d->p, d->cap = 2 * need)) != NULL, "dump");
+    memcpy(d->p + d->n, &kl, 4);
+    memcpy(d->p + d->n + 4, &vl, 4);
+    memcpy(d->p + d->n + 8, k, kl);
+    memcpy(d->p + d->n + 8 + kl, v, vl);
+    d->n = need;
+    d->keys++;
+    return 0;
+}
+
+static int same_rows(struct efs_kv *a, struct efs_kv *b)
+{
+    struct dump x = {0}, y = {0};
+    CHECK(efs_kv_scan_prefix(a, (const uint8_t *)"", 0, dump_row, &x) == EFS_OK &&
+          efs_kv_scan_prefix(b, (const uint8_t *)"", 0, dump_row, &y) == EFS_OK && x.keys, "scan");
+    int same = x.n == y.n && !memcmp(x.p, y.p, x.n);
+    printf("rows: A %u keys, B %u keys, %s\n", x.keys, y.keys, same ? "identical" : "DIFFERENT");
+    free(x.p);
+    free(y.p);
+    return same;
+}
+
+static char path_b[EFS_TEST_PATH];
+static struct efs_kv *open_b(void)
+{
+    efs_test_path(path_b, sizeof(path_b), "efs-k580b-XXXXXX");
+    CHECK(efs_test_mkdtemp(path_b), "tmpdir B");
+    struct efs_kv_lsm_cfg cfg = {.sync_mode = EFS_KV_LSM_NOSYNC};
+    struct efs_kv *kv = efs_kv_lsm_open(path_b, &cfg);
+    CHECK(kv != NULL, "open B");
+    return kv;
+}
+
+/* A resolved intent leaves a tombstone in a segment, so the read of the absent intent loads a block. */
+static void intent_tombstone(struct efs_kv *kv, efs_ino_t ino, uint64_t gen)
+{
+    uint8_t lk[EFS_KV_KEY_MAX], ik[EFS_KV_KEY_MAX + 8];
+    uint32_t lkl = 0, il = 0;
+    CHECK(efs_kv_key_lane(efs_kv_lane_shard(ino, 0), ino, gen, 0, lk, &lkl) == EFS_OK &&
+          efs_kv_key_intent(lk, lkl, ik, &il) == EFS_OK, "intent key");
+    /* A segment of its own: its block is not the cached one of the lane row. */
+    CHECK(efs_kv_lsm_flush(kv) == EFS_OK, "flush before the tombstone");
+    CHECK(efs_kv_put(kv, ik, il, (const uint8_t *)"x", 1) == EFS_OK && efs_kv_del(kv, ik, il) == EFS_OK, "tombstone");
+}
+
+/* The setup of sweep_case, for the store at path, with the intent tombstone. */
+static struct efs_kv *nomemread_setup(struct efs_kv *kv, const char *path, struct sweep *out)
+{
+    const struct efs_meta_attrs at = {1000, 1000, T0};
+    const uint64_t cs = EFS_MIN_CHUNK_SIZE;
+    struct sweep s = {0};
+    struct efs_meta_row r;
+    snprintf(dir, sizeof(dir), "%s", path);
+    CHECK(efs_meta_apply_init(kv, T0) == EFS_OK, "init");
+    CHECK(efs_meta_apply_create_file(kv, &at, EFS_ROOT_INO, S_IFREG | 0644, "f", &s.ino) == EFS_OK, "create");
+    for (uint32_t k = 0; k <= ROWS; k++) {
+        struct efs_meta_pub p = {0};
+        CHECK(efs_meta_apply_get_inode(kv, s.ino, &r) == EFS_OK, "row");
+        p.ino = s.ino;
+        p.chunk_index = k * EFS_META_LANES;
+        p.new_size = (p.chunk_index + 1ull) * cs;
+        p.candidate_gen = 0x100 + k;
+        p.coding_profile_id = EFS_META_PROFILE_K2F1;
+        p.content_epoch = r.content_epoch;
+        p.now = T0 + 1;
+        for (int i = 0; i < EFS_NUM_FRAGMENTS; i++) {
+            p.ch.nodes[i] = (efs_node_id_t)(i + 1);
+            p.ch.checksums[i][0] = (uint8_t)(0x10 + i);
+        }
+        CHECK(efs_meta_apply_publish(kv, &p) == EFS_OK, "publish");
+    }
+    struct efs_meta_truncate_lazy t = {0};
+    uint64_t epoch = 0;
+    CHECK(efs_meta_apply_get_inode(kv, s.ino, &r) == EFS_OK, "row");
+    t.ino = s.ino;
+    t.inode_gen = s.gen = r.generation;
+    t.expect_epoch = r.content_epoch;
+    t.expect_base_size = r.base_size;
+    t.size = 100;
+    t.mtime_ns = T0 + 100;
+    t.kind = EFS_META_TRUNCATE_SHRINK;
+    t.q.id.client_uuid[15] = 9;
+    t.q.id.session_epoch = 1;
+    t.q.id.seq = 1;
+    CHECK(efs_session_create(kv, t.q.id.client_uuid, 1) == EFS_OK, "session");
+    uint32_t sh = efs_kv_inode_shard(s.ino);
+    CHECK(efs_session_register(kv, t.q.id.client_uuid, 1, sh) == EFS_OK &&
+          efs_session_establish(kv, sh, t.q.id.client_uuid, 1) == EFS_OK, "establish");
+    CHECK(efs_meta_apply_truncate_lazy(kv, &t, &epoch) == EFS_OK, "truncate");
+    CHECK(efs_meta_get_fence_history(kv, s.ino, s.gen, EFS_META_FENCE_INODE, &s.h) == EFS_OK && s.h.count, "history");
+    intent_tombstone(kv, s.ino, s.gen);
+    kv = reopen_small(kv);
+    *out = s;
+    return kv;
+}
+
+static void nomemread_case(struct efs_kv *kv)
+{
+    struct sweep s;
+    static char path_a[EFS_TEST_PATH];
+    snprintf(path_a, sizeof(path_a), "%s", dir);
+    struct efs_kv *b = open_b();
+    kv = nomemread_setup(kv, path_a, &s);
+    b = nomemread_setup(b, path_b, &s);
+    CHECK(apply(kv, sweep_entry, &s) == EFS_OK, "sweep A");
+    refuse_intent = 1;
+    int rc = apply(b, sweep_entry, &s);
+    printf("first apply rc=%d refused=%d\n", rc, intent_refused);
+    if (intent_refused != 1) {
+        printf("NOTRUN k580: the refusal did not fire\n");
+        exit(2);
+    }
+    if (rc != EFS_OK)
+        CHECK(apply(b, sweep_entry, &s) == EFS_OK, "second apply");
+    CHECK(same_rows(kv, b), "both members hold the same rows");
+    CHECK(rc == EFS_ERR_NOMEM, "the refused read refused the apply with NOMEM");
+    efs_kv_lsm_close(b);
+    efs_kv_lsm_close(kv);
 }
 
 static void sweep_case(struct efs_kv *kv)
@@ -299,7 +451,7 @@ static void drain_case(struct efs_kv *kv)
 
 int main(int argc, char **argv)
 {
-    CHECK(argc == 2, "usage: test_k580_flush_error sweep|drain|merge|nothread|listalloc");
+    CHECK(argc == 2, "usage: test_k580_flush_error sweep|drain|merge|nothread|listalloc|nomemread");
     efs_test_path(dir, sizeof(dir), "efs-k580-XXXXXX");
     CHECK(efs_test_mkdtemp(dir), "tmpdir");
     struct efs_kv_lsm_cfg cfg = {.sync_mode = EFS_KV_LSM_NOSYNC};
@@ -313,6 +465,8 @@ int main(int argc, char **argv)
         nothread_case(kv);
     else if (!strcmp(argv[1], "listalloc"))
         listalloc_case(kv);
+    else if (!strcmp(argv[1], "nomemread"))
+        nomemread_case(kv);
     else
         drain_case(kv);
     printf("PASS k580 %s\n", argv[1]);
