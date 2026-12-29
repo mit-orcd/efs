@@ -424,7 +424,7 @@ cannot rise, and the build gets BUSY. By source, not run. Without a host there i
 simulator (which reads and retries itself). No lock or hold is taken before the call in these bodies or in the frames that call them (`_submit`'s one mutex is
 released first): a scan by source for lock and hold calls, not a proof over every outer frame or thread.
 
-**Readers that judge a lane's epoch against its inode row** (by source; a lane above the row is what a member behind on
+**Readers that judge a lane's epoch against its inode row** (lines at `ff64515413`; by source; a lane above the row is what a member behind on
 the inode group sees). The stamp also zeroes the lane's `max_end`.
 
 | place | a lane above the row | note |
@@ -531,7 +531,7 @@ writes. No row. (`:13235` rests on "no record means every byte was written here"
 | K38 under relabel | with `unconditional` left at 1 the span is replaced; conditional keeps it. This is at apply level, so the first stays a documenting cell; the red that the product turns green has to slice the pack | `publish.c:495` | `order_unconditional_span`, `design_conditional` |
 | set with one cut record | the whole set goes back, as today | `raft_host.c:33977`, `host_pub_unit_stage` | |
 | own-group records of a relabelled set | packed after I, so after it in the same log: the row check accepts them; a later shrink judges them by history; conditional like the others | `publish.c:319`-`331` | `design_conditional` (own lane) |
-| standing set stage and the shrink's pin (unit `design_standing_stage`) | the stage keeps other writers off the chunk key, so the **lane** pin goes in beside it. A product set also holds a pin on the **inode**, and the shrink's entry is BUSY while one stands (`append.c` 418, `efs_meta_pub_pinned`): the shrink is aborted and the set commits. The unit's first case (no inode pin: set BUSY until RESOLVE, then applies and takes no size) is the apply layer alone | `pub_stage.c:207`, `:604`; `publish.c:410`, `:504` | `design_standing_stage`, both cases |
+| standing set stage and the shrink's pin (unit `design_standing_stage`) | the stage keeps other writers off the chunk key, so the **lane** pin goes in beside it. A product set also holds a pin on the **inode**, and the shrink's entry is BUSY while one stands (`append.c` 418 at `ff64515413`, `efs_meta_pub_pinned`): the shrink is aborted and the set commits. The unit's first case (no inode pin: set BUSY until RESOLVE, then applies and takes no size) is the apply layer alone | `pub_stage.c:207`, `:604`; `publish.c:410`, `:504` | `design_standing_stage`, both cases |
 | client wait | unchanged; renewed while the epoch rises | `write.c:4177`, `report_waits_on_epoch` | |
 | rename over an open file (own line) | a leased last link keeps an `nlink = 0` row, so a late publication stays readable through the descriptor; from reading | `raft_host.c` rename prepare, `efs_lease_any` | none |
 
