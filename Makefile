@@ -216,7 +216,7 @@ TEST_BINS += tests/test_k176_full_verdict
 
 SERVER_SRCS = src/server/put_fence.c src/server/put_upload.c src/server/put_orphan.c src/server/efsd.c src/server/store.c src/server/store_nvme.c src/server/storage_roots.c \
               src/server/handler.c \
-              src/server/cluster.c \
+              src/server/cluster.c src/server/cluster_nodes.c \
               src/server/peer_pool.c src/server/writer.c \
               src/server/iostats.c src/server/thread.c \
               src/server/raft_host.c src/server/append_queue.c src/server/group_view.c src/server/read_proof.c src/server/reclaim.c src/server/segment_store.c src/server/segment_rebuild.c \
@@ -248,7 +248,7 @@ $(SIM_OBJS): $(wildcard include/efs/*.h) src/sim/sim_internal.h .build_id.stamp
 BENCH_CLIENT_SRC = src/client/efs_bench.c src/bench/bench_local.c src/bench/blake3_bench.c src/bench/io_bench.c src/bench/storage_principles.c
 # Reuse production storage/writer code without linking daemon/network startup.
 # Separate sectioned objects let the linker discard unrelated server functions.
-BENCH_STORE_OBJS = src/bench/store.o src/bench/store_nvme.o src/bench/storage_roots.o \
+BENCH_STORE_OBJS = src/bench/store.o src/bench/cluster_nodes.o src/bench/store_nvme.o src/bench/storage_roots.o \
                    src/bench/writer.o src/bench/iostats.o src/bench/thread.o src/bench/reclaim.o
 src/bench/%.o: src/server/%.c .build_id.stamp
 	$(CC) $(CFLAGS) $(INCLUDES) -DEFS_BENCH_BUILD -ffunction-sections -fdata-sections -c -o $@ $<
@@ -1556,30 +1556,30 @@ $(CLIENT_OBJS): $(wildcard src/client/efs_fuse/*.h) src/client/reply_buffers.h s
 $(META_APPLY_SRCS:.c=.o): $(wildcard src/meta/meta_apply/*.h)
 src/raft/raft_disk.o src/raft/raft_log.o: src/raft/raft_disk_internal.h
 
-tests/test_store_durability: tests/test_store_durability.c src/server/store.c src/server/reclaim.c src/server/segment_store.c src/server/storage_roots.c src/server/server_internal.h src/bench/writer.o $(LIB)
+tests/test_store_durability: tests/test_store_durability.c src/server/store.c src/server/cluster_nodes.c src/server/reclaim.c src/server/segment_store.c src/server/storage_roots.c src/server/server_internal.h src/bench/writer.o $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/bench/writer.o $(LIB) $(LDFLAGS)
 
-tests/test_verification_matrix: tests/test_verification_matrix.c src/server/store.c src/server/reclaim.c src/server/segment_store.c src/server/storage_roots.c src/server/server_internal.h src/bench/writer.o $(LIB)
+tests/test_verification_matrix: tests/test_verification_matrix.c src/server/store.c src/server/cluster_nodes.c src/server/reclaim.c src/server/segment_store.c src/server/storage_roots.c src/server/server_internal.h src/bench/writer.o $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/bench/writer.o $(LIB) $(LDFLAGS)
 
 # K598: the handler's RDMA dispatch lines, as they are, for test_store_overwrite's copy count.
 tests/k598_dispatch.inc: src/server/handler.c
 	sed -n '/^ *type = frame\[4\];/,/^ *rdma_frame = 1;/p' $< > $@
 
-tests/test_store_overwrite: tests/test_store_overwrite.c tests/k598_dispatch.inc src/common/rdma_message.c src/server/store.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/bench/writer.o src/bench/storage_roots.o $(LIB)
+tests/test_store_overwrite: tests/test_store_overwrite.c tests/k598_dispatch.inc src/common/rdma_message.c src/server/store.c src/server/cluster_nodes.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/bench/writer.o src/bench/storage_roots.o $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -U_FORTIFY_SOURCE -Dmemcpy=k598_memcpy -Dmemmove=k598_memmove -c -o $@_rmsg.o src/common/rdma_message.c
 	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< $@_rmsg.o src/bench/writer.o src/bench/storage_roots.o $(LIB) $(LDFLAGS)
 
-tests/test_store_gc: tests/test_store_gc.c src/server/store.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB)
+tests/test_store_gc: tests/test_store_gc.c src/server/store.c src/server/cluster_nodes.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB) $(LDFLAGS)
 
-tests/test_reclaim: tests/test_reclaim.c src/server/store.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/bench/writer.o src/bench/storage_roots.o $(LIB)
+tests/test_reclaim: tests/test_reclaim.c src/server/store.c src/server/cluster_nodes.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/bench/writer.o src/bench/storage_roots.o $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/bench/writer.o src/bench/storage_roots.o $(LIB) $(LDFLAGS)
 
-tests/test_ba_delete_accounting: tests/test_ba_delete_accounting.c src/server/store.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/bench/writer.o $(LIB)
+tests/test_ba_delete_accounting: tests/test_ba_delete_accounting.c src/server/store.c src/server/cluster_nodes.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/bench/writer.o $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/bench/writer.o $(LIB) $(LDFLAGS)
 
-tests/test_ba_upload_retire: tests/test_ba_upload_retire.c tests/test_reclaim.c src/server/store.c src/server/store_nvme.c src/server/put_upload.c src/server/put_fence.c src/server/reclaim.c src/server/segment_store.c src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB)
+tests/test_ba_upload_retire: tests/test_ba_upload_retire.c tests/test_reclaim.c src/server/store.c src/server/cluster_nodes.c src/server/store_nvme.c src/server/put_upload.c src/server/put_fence.c src/server/reclaim.c src/server/segment_store.c src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB) $(LDFLAGS)
 
 tests/test_k462_drive_spread: tests/test_k462_drive_spread.c src/server/server_internal.h
@@ -1803,7 +1803,7 @@ tests/test_put_storage_fence: tests/test_put_storage_fence.c src/server/put_fenc
 	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< $(LIB) $(LDFLAGS)
 
 # K133: per-stream sequence floor of a storage member (real certificates, real lock).
-tests/test_k340_first_write: tests/test_k340_first_write.c src/server/store.c src/server/store_nvme.c src/server/put_fence.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB)
+tests/test_k340_first_write: tests/test_k340_first_write.c src/server/store.c src/server/cluster_nodes.c src/server/store_nvme.c src/server/put_fence.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB) $(LDFLAGS)
 
 tests/test_put_seq_floor: tests/test_put_seq_floor.c src/server/put_fence.c src/server/server_internal.h $(LIB)

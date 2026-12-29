@@ -9,6 +9,7 @@
 static int accounting_fsync(int);
 #define fsync(fd) accounting_fsync(fd)
 #include "../src/server/store.c"
+#include "../src/server/cluster_nodes.c"
 #undef fsync
 #include "../src/server/reclaim.c"
 int server_raft_host_store_failed(void){return 0;}
