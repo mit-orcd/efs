@@ -385,6 +385,25 @@ K208's mounted green does not show this: its `report-repack` line names no chunk
   equal lengths, `LANE_VAL`). If its reply is lost the call waits for recovery: the unresent run below answered
   `ftruncate()` 0 after 8.0 s. `pack_lane` writes `LANE_VAL` only, so a freshly formatted cluster has no such row.
 
+## Runs on this product (source of `eafb1a0118`; `src` and `include` unchanged since)
+
+fcstor006 (mounted, three-member loopback clusters, TCP, `EFS_FAULTS=1`, private libfuse 3.18.3, stores under
+`/data1/07/k121s-20261228`) and fcstor012 (no-mount work). Trees from `send-src.sh`; runs in
+`/tmp/efs/runs/k121s-20261228` on each, kept.
+
+| what | result |
+|---|---|
+| `tests_for` of `meta/meta_apply`, `server/raft_host`, `sim/sim_raft`: 277 commands without a mount by the selection | 274 exit 0 on fcstor012; K168's count (fixed) and `test_k122_same_chunk.py` twice (below) |
+| the same subsystems' 97 mounted commands, one at a time | 96 exit 0; `test_k211_turn_content.py` red, known ([K388](../k/K388.md)) |
+| `test_k122_same_chunk.py`, plain and `multi2`, on fcstor006 | PASS, longest call 0.88 s (bound 1.00) and 2.01 s (bound 8.00) |
+| `test_k168_hint_writers.py`, fixed, on fcstor006 | PASS (253 sinks) |
+| `tsan-check`, entries that use the touched files | PASS 35 of 35 (fcstor012), 20 of 20 binaries and 20 of 20 mounted (fcstor006) |
+| `asan-check`, the same | PASS 44 of 44 (fcstor012), 27 of 27 binaries and 16 of 16 mounted (fcstor006) |
+| `cells.py coord`, `K121_SHARED=1`, follower and leader | PASS 4 of 4 |
+
+The sanitizer entries were chosen by what each one compiles or runs; no whole list was run. `test_k122_same_chunk.py`
+mounts and was first run on fcstor012, a server-only host, by a fault in the selection; those results are not counted.
+
 ## Named limits
 
 | limit | unit that covers it |
