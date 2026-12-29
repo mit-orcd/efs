@@ -1,6 +1,6 @@
 # Test plan: alpha, beta, production
 
-Written Dec 19, 2026. Status: the alpha rule is the user's. The beta and production
+Written Dec 19, 2026; the chain was replaced on Dec 29, 2026 (change, group, release). Status: the alpha rule is the user's. The beta and production
 tiers are a proposal and wait for his decision. Nothing in the driver, the group
 table or a run book was changed for this page.
 
@@ -55,34 +55,51 @@ Using the medium clusters as clusters, with members on their nodes and a mount f
 What works now with the same run time: the two sides on the four mount-capable
 hosts, TCP on fcstor003 and fcstor004, RDMA on fcstor005 and fcstor006.
 
-## The chain, agreed Dec 19, 2026
+## The chain: change, group, release (Dec 29, 2026)
 
-The user's words: "the tech lead keeps two ordc medium clusters running one tcp and
-one rdma. workers fix problems run the fast posix suite on smaller clusters (mini)
-and then they move up in the chain to standing workers the tcp and rdma tester", and
-on the chart: "yes this looks good and 3a and 3b do not block by using fstor007 for
-mounting at the same time. and we don't need to run the candidate release testing
-all the time. only if we think everything of a version has been achieved, one gate
-for it all".
+The user (Dec 28, 2026): "make sure no sub sessions are testing more than they need, that is according to the test
+process", and (Dec 29, 2026): "I think code changes can be made in a couple of areas and then grouped for testing".
+The chain of Dec 19 ran every single change through the unit lists, the POSIX suites on a small cluster and the POSIX
+suites over TCP and over RDMA, and the release gate ran them once more. This section replaces it. The chart is in the
+EFS tracker at `/ui/board/test-chain.svg`.
 
-1. The machine that implements the fix: the fix and its regression test, red on the old
-   code and green on the change, then `make test` (the fast unit tests). For threaded code also the
-   thread-sanitizer entries of the touched files.
-2. Worker: `make test-long` (the slow unit tests, which start their own small
-   clusters), then the four POSIX suites on the standing cluster `orcd-mini-chain` on
-   node9900 and node9901 (user: "lets also add a standing cluster to worker (2) for
-   testing node9900/node9901", and "New one beside it": a new cluster beside the live
-   `orcd-mini`, which stays untouched; stores under `/data1/efs/runs/chain-mini/`).
-   Result on the board.
-3. Two standing testers, at the same time: 3a on the TCP medium cluster, 3b on the
-   RDMA medium cluster. Each deploys the commit, mounts from `fstor007`, runs the POSIX
-   suites and the regression test, and posts the result in the same thread. Both mount
-   from `fstor007` at once; neither waits for the other. The tech lead keeps both
-   clusters running.
-4. Fable reviews. 5. The user says yes. 6. The tech lead merges into devel.
-7. Release gate, once per version: only when everything planned for the version is
-   merged, the alpha set runs once, TCP and RDMA at the same time. No candidate runs
-   in between.
+A test runs at the lowest level that can show what it has to show, and once there.
+
+| level | when | what runs, once | who |
+| --- | --- | --- | --- |
+| 1. Change | every change, before it is handed over | its regression test, red on the base commit and green on the change; the tests that name a changed file or subsystem (`scripts/tests_for.py`, and the tests that slice a changed function); for threaded code the thread-sanitizer entries of the touched files (`EFS_SAN_ONLY`) | the session that makes the change |
+| 2. Group | when the changes planned together are joined on one branch; they may come from several areas | `make test` and `make test-long`; one mounted run of each changed path; the four POSIX suites over TCP and over RDMA at the same time | one worker for the group |
+| 3. Release | once per version, when everything planned for it is merged | the release gate: the alpha set, TCP and RDMA at the same time | the gate sessions |
+
+Between the levels: Fable reviews each change (code, its red and its green) and the group's results, and the tech lead
+merges into local devel at a commit with Fable's go ([D206](../status/decisions.md)). The user decides what is his:
+release scope, pushes, deletions.
+
+**What a group is.** The changes meant for one release or one landing, made in one or several areas, joined on one
+branch. A change waits for its group; it does not get the group's tests alone. One change can be a group of its own when
+nothing else is ready and it should not wait.
+
+**No test twice.** A test that has a result on a commit is not run again on that commit. A test runs again only for one
+of these reasons, and the reason is written beside the run:
+
+- the code it tests changed since its last result;
+- it failed and the failure has to be placed (test, host or product);
+- it never ran to an end (NOTRUN), and the cause is removed.
+
+A repeat to get a green, a second series beside a first, a rehearsal on a head that is not the final one, and a whole
+list run beside the gate part that holds the same tests are not reasons.
+
+**After a late repair.** When a failure at level 2 or 3 is repaired, the repair is a change of its own (level 1), and
+then only the failed test and the tests of the files the repair touched run again on the new head. The rest of the
+group's or gate's results stand, with the commit they ran on named beside them.
+
+**The release gate and level 2.** A part of the gate whose tests ran at level 2 on the very commit the gate runs on is
+not repeated; the gate cites that result. A gate script that changed and has no whole result of its own is tried once
+before the gate; a script that did not change is not.
+
+**Hosts.** The tracker alone says which hosts and clusters are free. Mounts only on the hosts it lists as mount
+clients. The standing clusters of the Dec 19 chain (`orcd-mini-chain`, `orcd-medium1`, `orcd-medium2`) are not kept
+running; a group starts its own members.
 
 When a test finds an issue (user, Dec 19, 2026: "the test runnners report found issues
 to tech lead. and finish the testing. tech lead kicks of new worker to fix the found
@@ -90,15 +107,20 @@ issues and coordinates with fable wuestions"):
 
 - A. The test runner reports the issue to the tech lead: test, first error line,
   commit, run directory. It then finishes the rest of its testing. It fixes nothing.
-- B. The tech lead records the issue and starts a new worker to fix it. Open questions
-  go to fable, who rules or asks the user.
-- C. The new worker fixes the issue and enters the chain at step 1 like any other
-  change. Its regression test is the test that found the issue.
+- B. The tech lead searches the register, places the failure as a test fault, a host fault or a product defect, and
+  starts a worker to fix it where a fix is due. Open questions go to fable, who rules or asks the user.
+- C. The worker fixes the issue as a change at level 1. Its regression test is the test that found the issue. The
+  repair joins the group it was found in, or the next one.
 
-The chart is
-in the EFS tracker at `/ui/board/test-chain.svg`. Not built yet: tests that run
-against a standing cluster with members on separate nodes (step 3); until then step
-3 runs on fcstor003/004 (TCP) and fcstor005/006 (RDMA).
+### The chain of Dec 19, 2026 (replaced)
+
+Kept for the record. Per change: (1) the fix, its regression test and `make test`; (2) `make test-long` and the four
+POSIX suites on the standing cluster `orcd-mini-chain`; (3) the POSIX suites again on a TCP and on an RDMA standing
+cluster; (4) fable's review; (5) the user's yes for each merge; (6) the merge; (7) the release gate once per version.
+The user's words then: "workers fix problems run the fast posix suite on smaller clusters (mini) and then they move up in
+the chain to standing workers the tcp and rdma tester", and "we don't need to run the candidate release testing all the
+time. only if we think everything of a version has been achieved, one gate for it all". The last sentence still holds.
+The merge on the user's yes was replaced by D206 on Dec 24.
 
 ## Trial: finishing alpha 1.0 by this plan
 
@@ -166,8 +188,8 @@ The user's rule (Dec 19, 2026): "you need to come up with a plan, that makes tes
 code change fast, our posix suites have broad coverage, the regression test for the
 specific fix."
 
-A change is tested by these steps, with `make test` after step 2 and `make test-long`
-before step 3 (see The chain), and nothing else holds it:
+Since Dec 29, 2026 steps 1 and 2 are run for every change, and step 3 with `make test` and `make test-long`
+once for the group the change belongs to (see The chain). Nothing else holds a change:
 
 | step | what | time |
 | --- | --- | --- |
@@ -220,7 +242,8 @@ Decided Dec 19, 2026. The user first answered "No, only at the gate" to whether 
 unit tests run for every change, then, on learning that they need no standing
 cluster, set this instead: "make test is run by the machine that implements the fix
 (1) make test-long is run by machine worker (2), then posix suites are run". So the
-unit tests stay per change, split over steps 1 and 2 of the chain. The full
+unit tests stayed per change, split over steps 1 and 2 of the chain, until Dec 29, 2026: since then a change runs
+the tests of what it touched, and the whole unit lists run once per group. The full
 sanitizer lists are at the release gate only. One exception, decided the same day
 (user: "Yes, add it", to the tech lead's proposal after K397): a change to threaded
 code also runs, in step 1, the thread-sanitizer entries for the files it touched
