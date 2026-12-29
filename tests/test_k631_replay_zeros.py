@@ -17,7 +17,7 @@ and the span arm must be accepted at once.
 
 usage: test_k631_replay_zeros.py  (needs libefs.a)"""
 from pathlib import Path
-import os, shlex, subprocess, sys, tempfile
+import os, re, shlex, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[1]
 k38 = root / 'tests' / 'test_k38_stale_span_replay.py'
