@@ -175,6 +175,9 @@ struct efs_raft_store {
     /* Optional. Bytes of log commands with index > snap_idx. The host
      * snapshots when this reaches EFS_RAFT_SNAP_BYTES. */
     uint64_t (*log_new_bytes)(void *ctx);
+    /* Optional. Highest index this store has synced. Nothing above it is applied: applied rows must never outlive
+     * their log entry across a power cut (K567). Absent means every appended entry is durable. */
+    uint64_t (*durable_index)(void *ctx);
 };
 
 /* Snapshot once the log has grown by this many command bytes, and keep

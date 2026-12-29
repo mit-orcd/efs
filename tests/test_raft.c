@@ -676,6 +676,39 @@ static void test_note_durable_without_apply(void)
  * heartbeat (50 ms of apply-sleep per forwarded command on a loopback
  * cluster with the two metadata leaders on different nodes). Its own ack
  * must carry the commit to it. */
+/* K567: a member applies no further than its own store has synced, whoever committed the entry. */
+static struct efs_raft_store k567_store[3];
+static uint64_t k567_synced[3];
+static uint64_t k567_get(int i){return k567_synced[i];}
+static uint64_t k567_d0(void *c){(void)c;return k567_get(0);}
+static uint64_t k567_d1(void *c){(void)c;return k567_get(1);}
+static uint64_t k567_d2(void *c){(void)c;return k567_get(2);}
+static void test_k567_apply_waits_for_own_sync(void)
+{
+    static uint64_t (*const d[3])(void *)={k567_d0,k567_d1,k567_d2};
+    struct net n={.n=3};struct app app[3]={0};struct efs_raft_store *store[3];
+    struct efs_raft_cfg cfg={0};cfg.n=3;cfg.send=send_now;cfg.net=&n;
+    cfg.apply=apply_cmd;cfg.heartbeat_ticks=1;
+    for(int i=0;i<3;i++) {
+        store[i]=efs_raft_mem_create();k567_store[i]=*store[i];k567_store[i].durable_index=d[i];
+        k567_synced[i]=UINT64_MAX;cfg.id=i;cfg.store=&k567_store[i];cfg.store_ctx=store[i];
+        cfg.election_ticks=4+i*4;cfg.app=&app[i];n.r[i]=test_raft_new(&cfg);
+    }
+    CHECK(elect(&n,20)==1,"k567 fixture elects");
+    for(int who=0;who<2;who++) { /* 0: the leader's own sync is late; 1: a follower's */
+        int lid=leader_id(&n),m=who?(lid+1)%3:lid,before=app[m].n;uint64_t index=0;uint8_t cmd='K';
+        k567_synced[m]=efs_raft_applied(n.r[m]);
+        CHECK(efs_raft_propose(n.r[lid],&cmd,1,&index)==EFS_OK,"k567 propose");
+        elect(&n,3);
+        CHECK(efs_raft_commit(n.r[m])>=index,"k567 committed");
+        CHECK(efs_raft_applied(n.r[m])<index && app[m].n==before,
+              who?"follower applies nothing it has not synced":"leader applies nothing it has not synced");
+        k567_synced[m]=UINT64_MAX;elect(&n,3);
+        CHECK(efs_raft_applied(n.r[m])>=index && app[m].n==before+1,"the sync releases the apply");
+    }
+    for(int i=0;i<3;i++){efs_raft_free(n.r[i]);efs_raft_mem_free(store[i]);}
+}
+
 static void test_second_ack_commit_probe(void)
 {
     struct net n={.n=3};struct app app[3]={0};struct efs_raft_store *store[3];
@@ -6097,6 +6130,7 @@ int main(int argc, char **argv)
     for (ack_window_fixture_mode=0;ack_window_fixture_mode<(g_list?1:2);ack_window_fixture_mode++) {
         RUN(test_wall_heartbeat_coarse_pump);
         RUN(test_note_durable_without_apply);
+        RUN(test_k567_apply_waits_for_own_sync);
         RUN(test_second_ack_commit_probe);
         RUN(test_readindex_control);
         RUN(test_read_quorum_before_apply);
