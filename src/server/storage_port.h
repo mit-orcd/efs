@@ -5,6 +5,10 @@
  * common server declarations. The full implementation is unchanged. */
 #include "server_internal.h"
 
+/* Directory creation shared by the peer table and fragment writers. */
+void make_dir_for_file_hint(const char *path, int force);
+void make_dir_for_file(const char *path);
+
 /* store.c */
 uint64_t server_compute_local_usage(struct efsd_server *s);
 int server_compute_roots_usage(struct efsd_server *s, uint64_t *usage);
@@ -12,9 +16,6 @@ struct efs_export *server_export_acquire_locked(struct efsd_server *s, efs_expor
 struct efs_export *server_export_acquire_or_create_locked(struct efsd_server *s, efs_export_id_t id);
 void server_export_put(struct efsd_server *s, struct efs_export *ex);
 void server_gc_status(struct efsd_server *s, struct efs_msg_gc_status_reply *out);
-void server_load_nodes(struct efsd_server *s);
-void server_nodes_flush_dirty(struct efsd_server *s);
-void server_nodes_mark_dirty(struct efsd_server *s);
 void server_put_sync_abandon(void);
 int server_put_sync_commit(struct efsd_server *s, uint32_t *roots);
 uint32_t server_put_sync_history(struct efs_data_commit_history *out);
@@ -25,7 +26,6 @@ int server_put_sync_settled(void);
 void server_put_sync_stats(struct efsd_server *s, struct efs_msg_sync_stats_reply *out);
 int server_put_sync_stop(struct efsd_server *s);
 int server_rejoin_cluster(struct efsd_server *s);
-void server_save_nodes(struct efsd_server *s);
 int server_storage_direct_io_check(const char *dir, char *why, size_t why_len);
 void server_usage_flush_dirty(struct efsd_server *s);
 void server_usage_save(struct efsd_server *s);
