@@ -9,9 +9,10 @@ and EFS_EVIDENCE_PORTS set:
           FAIL: A's bytes replaced B's. NOTRUN: A's bytes were published before the truncate() (the order is not made).
   coord   a publication set is PREPAREd and not decided, the member that runs it is killed, another mount shrinks.
           K121_KILL=follower (default) or leader. Head condition: the writer's fsync() returns 0 within 30 s.
-  k628    stat() on a follower's mount while another mount write()s and truncate()s. Sizes must be the end of the last
-          write or of the last truncate(). The hook that holds the state (EFS_FAULT_STAT_LANES_HOLD_FILE, between the
-          inode row's read and the lanes' ReadIndex) does not exist before the repair: without it a clean run is NOTRUN.
+  sizes   stat() in a loop on a follower's mount while another mount write()s and truncate()s: only sizes of a write()'s
+          end or of a truncate().
+  k628    fstat() held after its inode row's read (EFS_FAULT_STAT_LANES_HOLD_FILE) while that member stops applying the
+          inode group and another mount truncate()s; pwrite() at the size returned; old bytes read on a fresh mount.
 Exit 0 PASS or BASE, 1 FAIL, 2 NOTRUN."""
 import errno, multiprocessing, os, re, signal, sys, tempfile, threading, time
 from pathlib import Path
@@ -19,7 +20,6 @@ sys.path.insert(0, str(Path.cwd() / 'tests'))
 import k33_daemons as k  # noqa: E402
 
 CS = 131072
-HOOK = 'EFS_FAULT_STAT_LANES_HOLD_FILE'
 ROUNDS = int(os.environ.get('K121_ROUNDS', '20'))
 
 
@@ -69,7 +69,7 @@ def shrinker(path, stop, out):
 def storm(c, a, b):
     mp = multiprocessing.get_context('fork')
     bad = False
-    for call in ('unlink', 'rename'):
+    for call in ('unlink', 'rename', 'chmod', 'utimens'):
         errs, longest, shrinks, terrs, tlong = {}, 0.0, 0, {}, 0.0
         for r in range(ROUNDS):
             name = f'{call}{r}'
@@ -79,12 +79,20 @@ def storm(c, a, b):
             p = mp.Process(target=shrinker, args=(b.path / name, stop, out))
             p.start()
             time.sleep(0.3)
-            t = time.monotonic()
-            try:
-                os.unlink(a.path / name) if call == 'unlink' else os.rename(a.path / (name + '.new'), a.path / name)
-            except OSError as e:
-                errs[errno.errorcode[e.errno]] = errs.get(errno.errorcode[e.errno], 0) + 1
-            longest = max(longest, time.monotonic() - t)
+            for j in range(1 if call in ('unlink', 'rename') else 10):
+                t = time.monotonic()
+                try:
+                    if call == 'unlink':
+                        os.unlink(a.path / name)
+                    elif call == 'rename':
+                        os.rename(a.path / (name + '.new'), a.path / name)
+                    elif call == 'chmod':
+                        os.chmod(a.path / name, 0o600 if j & 1 else 0o644)
+                    else:
+                        os.utime(a.path / name, (1000 + j, 2000 + j))
+                except OSError as e:
+                    errs[errno.errorcode[e.errno]] = errs.get(errno.errorcode[e.errno], 0) + 1
+                longest = max(longest, time.monotonic() - t)
             stop.set()
             n, te, tl = out.get(timeout=120)
             p.join()
@@ -99,7 +107,10 @@ def storm(c, a, b):
     refused = lines(c, 'truncate refused: state moved')
     victims = lines(c, 'victim refused: moved since')
     print(f'server: shrinks applied {applied}, truncate looks refused {refused}, unlink/rename looks refused {victims}')
-    print('detections n/a, extra ReadIndex calls n/a: the repair is to count them (no counter on this build)')
+    seen = [tuple(map(int, m)) for i in (1, 2, 3)
+            for m in re.findall(r'stat-lane-above .*detections=(\d+) readindex=(\d+)', c.last_run(i))[-1:]]
+    print(f'stat-lane-above: detections {sum(x for x, _ in seen)}, extra ReadIndex calls {sum(y for _, y in seen)} '
+          f'(last line of each member; 0 also on a build without the line), report-repack {lines(c, "report-repack ")}')
     if bad:
         print('RESULT NOTRUN: no truncate() shrank')
         return 2
@@ -192,7 +203,7 @@ def coord(c, a, b, hold, leader):
     return 1
 
 
-def k628(c, a, b):
+def sizes(c, a, b):
     big = 66 * CS
     stop = threading.Event()
 
@@ -227,25 +238,92 @@ def k628(c, a, b):
     if not seen:
         print('RESULT NOTRUN: no shrink was observed')
         return 2
-    if HOOK not in Path('src/server/raft_host.c').read_text():
-        print(f'RESULT NOTRUN: this build has no {HOOK}; a clean loop does not show the state was met')
-        return 2
-    print('RESULT NOTRUN: the hook is in the build and this arm does not arm it yet')
+    print('RESULT PASS: every stat() answered a size of before or after')
+    return 0
+
+
+def release(fifo):
+    for _ in range(100):
+        try:
+            os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))
+            break
+        except OSError:
+            time.sleep(0.05)
+    os.unlink(fifo)
+
+
+def k628(c, a, b, hold, gfile):
+    """fstat() on a follower's mount is held after its inode row's read; meanwhile that member stops applying the inode
+    group and a truncate() on another mount stamps the lane. Then the program pwrite()s at the size fstat() returned."""
+    cut = 100
+    for n, (ci, group) in enumerate((ci, g) for ci in (65, 66, 67, 68) for g in (0, 2)):
+        name, old = f'f{n}', (ci + 1) * CS
+        put(b.path / name, 0, b'0' * cut)
+        put(b.path / name, ci * CS, b'x' * CS)
+        fd = os.open(a.path / name, os.O_RDWR)
+        assert os.fstat(fd).st_size == old
+        os.mkfifo(hold)
+        res = {}
+        th = threading.Thread(target=lambda: res.update(size=os.fstat(fd).st_size), daemon=True)
+        held = len(re.findall('STAT_LANES_HOLD_FILE held', c.last_run(1)))
+        th.start()
+        end = time.monotonic() + 10
+        while time.monotonic() < end and len(re.findall('STAT_LANES_HOLD_FILE held', c.last_run(1))) == held:
+            time.sleep(0.05)
+        Path(gfile).write_text(str(group))
+        t = threading.Thread(target=os.truncate, args=(b.path / name, cut), daemon=True)
+        t.start()
+        t.join(10)
+        time.sleep(1.0)
+        before = len(re.findall('stat-lane-above', c.last_run(1)))
+        release(hold)
+        end = time.monotonic() + 3
+        while time.monotonic() < end and th.is_alive() and \
+                len(re.findall('stat-lane-above', c.last_run(1))) == before:
+            time.sleep(0.05)
+        met = len(re.findall('stat-lane-above', c.last_run(1))) > before
+        os.unlink(gfile)
+        th.join(60)
+        t.join(60)
+        size = res.get('size')
+        if not met and size in (old, cut):
+            os.close(fd)
+            continue
+        print(f'tail chunk {ci}, apply of group {group} held: fstat() answered {size}; before {old}, after {cut}')
+        show(c, 'stat-lane-above', 2)
+        if size is None:
+            print('RESULT FAIL: fstat() did not return')
+            return 1
+        os.pwrite(fd, b'Z' * 10, size)
+        os.fsync(fd)
+        os.close(fd)
+        fresh = k.Mount(c, 2, f'fresh{n}')
+        got = get(fresh.path / name, 0, cut)
+        print(f'old bytes below the new size: {got.count(b"0")} of {cut}')
+        if size not in (old, cut) or got != b'0' * cut:
+            print('RESULT FAIL: fstat() answered neither size, and pwrite() at it replaced old bytes')
+            return 1
+        print('RESULT PASS: the state was met, the size is one of the two and the old bytes stand')
+        return 0
+    print('RESULT NOTRUN: no held fstat() met a lane above its row')
     return 2
 
 
 def main():
     arm = sys.argv[1]
-    assert arm in ('storm', 'late', 'coord', 'k628'), arm
+    assert arm in ('storm', 'late', 'coord', 'k628', 'sizes'), arm
     work = Path(tempfile.mkdtemp(prefix=f'k121-{arm}-', dir=os.environ['TMPDIR']))
     hold = str(work / 'h_decide')
     env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
     env.update(EFS_TRANSPORT='tcp', EFS_RAFT_DBG='1', EFS_FAULT_RESOLVE_HOLD_FILE=hold)
+    stat_hold, group_hold = str(work / 'h_stat'), str(work / 'h_group')
+    first = dict(EFS_FAULT_STAT_LANES_HOLD_FILE=stat_hold, EFS_FAULT_GROUP_APPLY_FILE=group_hold) if arm == 'k628' \
+        else None
     leader = os.environ.get('K121_KILL') == 'leader'
     c = k.Cluster(work, 'c', (1, 2, 3), env)
     try:
         for i in (1, 2, 3):
-            c.start(i, join=None if i == 1 else 1)
+            c.start(i, join=None if i == 1 else 1, extra_env=first if i == 1 else None)
         c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
         lead = 1 if arm == 'coord' and leader else 3
         print(f'arm {arm} work {work} leaders {k.place_leaders(c, lead, groups=(0, 2), timeout=30)} asked member {lead}')
@@ -258,7 +336,7 @@ def main():
             return late(c, a, b)
         if arm == 'coord':
             return coord(c, a, b, hold, leader)
-        return k628(c, a, b)
+        return k628(c, a, b, stat_hold, group_hold) if arm == 'k628' else sizes(c, a, b)
     finally:
         if os.path.exists(hold):
             os.unlink(hold)
