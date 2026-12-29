@@ -2,7 +2,7 @@
 """K668: the product's decision to read() from a kept view (src/client/read.c read_view_kept), cut out of the source.
 
 Every condition alone turns the answer off, so a build without it fails here. K668_DROP=NAME compiles the function
-with that condition removed, to see its red."""
+with that condition removed, to see its red (owned_refused, owned_mirror, owned_blocked: a part of use->owned)."""
 import os, re, subprocess, sys, tempfile
 from pathlib import Path
 
@@ -74,8 +74,46 @@ int main(void)
     if (!bad)
 ''')
 
+# What efs_delegation_enter() says of a read it admits: use->owned, the "right" above. Cut out of delegation.c.
+deleg = (SRC_H / 'efs_fuse/delegation.c').read_text()
+admit = re.search(r'        use->shared = !cached.*?use->owned = .*?;\n', deleg, re.S).group(0)
+PARTS = {'owned_refused': ' && !f->refused', 'owned_mirror': ' && !f->mirror_due', 'owned_blocked': ' && !f->blocked'}
+if os.environ.get('K668_DROP') in PARTS:
+    part = PARTS[os.environ['K668_DROP']]
+    assert admit.count(part) == 1, part
+    admit = admit.replace(part, '')
+
+ADMIT = r'''
+#include <stdio.h>
+struct file { int exclusive, blocked, refused, mirror_due; };
+struct use { int shared, owned; };
+static int owned(int cached, struct file state)
+{
+    struct file *f = &state;
+    struct use u = {0, 0}, *use = &u;
+''' + admit + r'''    return use->owned;
+}
+int main(void)
+{
+    int bad = 0;
+#define IS(want, name, cached, ...) if (owned(cached, (struct file){__VA_ARGS__}) != (want)) { printf("FAIL: %s\n", name); bad = 1; }
+    IS(1, "the right", 0, .exclusive = 1)
+    IS(0, "shared", 0, .exclusive = 0)
+    IS(0, "blocked", 0, .exclusive = 1, .blocked = 1)
+    IS(0, "refused", 0, .exclusive = 1, .refused = 1)
+    IS(0, "a reader let in beside a refused flush", 1, .exclusive = 1, .blocked = 1, .refused = 1)
+    IS(0, "mirror_due", 0, .exclusive = 1, .mirror_due = 1)
+    if (!bad)
+        puts("PASS: K668 admission: the right is owned only when exclusive, not blocked, not refused and mirrored");
+    return bad;
+}
+'''
+
+rc = 0
 with tempfile.TemporaryDirectory() as d:
-    c = Path(d, 't.c')
-    c.write_text(PROGRAM)
-    subprocess.run([os.environ.get('CC', 'cc'), '-std=gnu11', '-Wall', '-Wno-unused-variable', '-o', f'{d}/t', str(c)], check=True)
-    sys.exit(subprocess.run([f'{d}/t']).returncode)
+    for name, program in (('view', PROGRAM), ('admit', ADMIT)):
+        c = Path(d, name + '.c')
+        c.write_text(program)
+        subprocess.run([os.environ.get('CC', 'cc'), '-std=gnu11', '-Wall', '-Wno-unused-variable', '-o', f'{d}/{name}', str(c)], check=True)
+        rc |= subprocess.run([f'{d}/{name}']).returncode
+sys.exit(rc)
