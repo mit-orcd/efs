@@ -755,8 +755,9 @@ Historical October 22 legend (retained):
 | K629 | efs-mgmt raft-mkfs that arrives while the cluster forms by itself is refused after 20 s as "not formed" | server, administration; a false refusal; seen once, cause by source | OPEN | unstated | [K629](k/K629.md) |
 | K630 | efsd started by server.sh ends by SIGHUP when the terminal ends, if server.sh was the terminal's first program | server start script; the server ends uncleanly; shown with `script -qec` | OPEN | unstated | [K630](k/K630.md) |
 | K631 | a read over an older or half-written store during a snapshot import; after a resync it can cost confirmed bytes | server, metadata read beside snapshot import, and lost data by source; red in a unit, never seen on a mount | OPEN | unstated | [K631](k/K631.md) |
+| K632 | a write() waits seconds while the client's write memory is full, with many readers and writers on one mount | client, write() latency; measured over TCP on a shared host; in 1.0.1 too | OPEN | unstated | [K632](k/K632.md) |
 
-Current counts: 73 FIXED / 253 VERIFIED / 18 VERIFY / 20 CLOSED / 9 DECIDED / 258 OPEN (631 rows).
+Current counts: 73 FIXED / 253 VERIFIED / 18 VERIFY / 20 CLOSED / 9 DECIDED / 259 OPEN (632 rows).
 <!-- K-REGISTER:END -->
 
 
