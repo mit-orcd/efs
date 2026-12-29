@@ -768,8 +768,14 @@ Historical October 22 legend (retained):
 | K642 | lookup and stat() of a regular file ask the servers twice, also on the mount that holds the file exclusively; truncate asks for attributes 3 to 5 times | performance by reading, not measured | OPEN | no | [K642](k/K642.md) |
 | K643 | the first open() of a file makes four requests after the lookup, and a create asks for its parent again | performance by reading, not measured | OPEN | no | [K643](k/K643.md) |
 | K644 | fsync() starts one thread per member on every call and shares no COMMIT between calls; a mapping pull over several groups starts up to 15 threads per call | performance by reading, not measured | OPEN | no | [K644](k/K644.md) |
+| K645 | a scan of the metadata store holds the shared lock across its disk reads, so a waiting apply and every reader behind it wait for the scan's disk; each key costs two passes over the sources | performance by reading, not measured | OPEN | no | [K645](k/K645.md) |
+| K646 | every RDMA message except a PUT is copied into a send buffer, and a received one is allocated, copied and, where the caller takes it, moved by 5 bytes | performance by reading, not measured | OPEN | no | [K646](k/K646.md) |
+| K647 | a flush of the metadata store writes and syncs one file for every key range it touched, up to 512 | performance by reading, not measured | OPEN | no | [K647](k/K647.md) |
+| K648 | the packer's paged scans sleep 1 ms after every page of 128 or 4,096 keys, whether or not a writer waits | performance by reading, not measured | OPEN | no | [K648](k/K648.md) |
+| K649 | every publish of the metadata store rewrites the whole manifest with 3 syncs, and the checkpoint's result is discarded | performance by reading, not measured | OPEN | no | [K649](k/K649.md) |
+| K650 | a member starts a thread for every accepted connection and one per peer in every heartbeat round | performance by reading, not measured | OPEN | no | [K650](k/K650.md) |
 
-Current counts: 73 FIXED / 253 VERIFIED / 18 VERIFY / 21 CLOSED / 9 DECIDED / 270 OPEN (644 rows).
+Current counts: 73 FIXED / 253 VERIFIED / 18 VERIFY / 21 CLOSED / 9 DECIDED / 276 OPEN (650 rows).
 <!-- K-REGISTER:END -->
 
 
