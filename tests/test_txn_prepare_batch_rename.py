@@ -241,6 +241,9 @@ static int host_opid_replay(struct efs_raft_host *h,uint32_t shard,const struct 
  (void)h;(void)shard;(void)q;(void)rep;return 0;}
 static void host_opid_reply_ino(struct efs_raft_host *h,efs_ino_t parent,const char *name,const struct efs_opid_reply *rep,
  int x,struct efs_msg_inode_reply *out){(void)h;(void)parent;(void)name;(void)rep;(void)x;(void)out;abort();}
+static int host_k652_receipt_gone(struct efs_raft_host *h,efs_ino_t parent,const char *name,int remove,
+ const struct efs_opid_req *q,int *hint,struct efs_msg_inode_reply *out){
+ (void)h;(void)parent;(void)name;(void)remove;(void)q;(void)hint;(void)out;return 0;}
 static int host_receipt_after_name_check(struct efs_raft_host *h,uint32_t shard,efs_ino_t parent,const char *name,
  const struct efs_opid_req *q,int remove,int hint,struct efs_msg_inode_reply *out){
  (void)h;(void)shard;(void)parent;(void)name;(void)q;(void)remove;(void)hint;(void)out;return 0;}
