@@ -52,7 +52,22 @@ struct efs_chunk_entry {
      * been installed since that commit. */
     uint64_t own_seq;
     uint8_t pull_first;
+    /* K631: client-local, on a flush's or replay's observation (efs_chunk_own_run): the image holds the program's own
+     * bytes from 0 this far and either covers the chunk or was built on a truly empty row, so zeros follow. 0: anything
+     * else, taken as assumed bytes. */
+    uint32_t own_run;
 };
+
+/* K631: what of the image built on `obs` is the program's own, before it is stored: `one` run of its bytes at [a, a+n)
+ * of a chunk of `len` (pointers: the call that sets them sits in the same argument list). A part run counts only over a
+ * truly empty row (no base generation, no span, not packed); any of those holds bytes the image carries beyond the run,
+ * so only a whole cover counts there. */
+static inline void efs_chunk_own_run(struct efs_chunk_entry *obs, int one, const uint32_t *a, const uint32_t *n,
+                                     uint32_t len)
+{
+    obs->own_run = one && !*a &&
+                   (*n == len || (!obs->generation && !obs->ndelta && !obs->packed.segment_id)) ? *n : 0;
+}
 
 /* A late fetch retains the identity it captured. Include every byte/view
  * dependency, not only the newest span, so an old completion cannot match a
