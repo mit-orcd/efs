@@ -128,6 +128,8 @@ def main(how):
             print('HELD mount: ' + line, flush=True)
         rc = 0 if good else 1
         m.close()
+        for line in re.findall(r'fragment sends without copy=.*', m.text()):   # EFS_FAULTS=1 builds only
+            print('HELD counter: ' + line, flush=True)
     except AssertionError as e:
         print('HELD SETUP: %s; %s' % (str(e)[:600], json.dumps(out)), flush=True)
     finally:
