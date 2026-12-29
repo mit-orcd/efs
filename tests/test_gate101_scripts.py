@@ -90,7 +90,9 @@ for script in ('p4.sh', 'p10c.sh'):
 # p5.sh (RDMA) computes it from the matrix: k269's, or a longer -rdma twin of k13 or d5, which runs in <gate>/run/tmp
 five = (gate / 'p5.sh').read_text()
 code = five[five.index('GATE_DEEPEST='):five.index('gate_main p5')]
-got = subprocess.run(['bash', '-c', 'GATE_ROOT=$1; set -- HEAD; ' + code + 'echo $GATE_DEEPEST', 'p5', str(gate.parents[2])],
+# the gate's own tree is a git archive without .git: p5's one `git show` is answered from the tree's matrix file
+show = 'git() { [ "$3 $4" = "show HEAD:scripts/qualify_matrix.json" ] && cat "$2/scripts/qualify_matrix.json"; }; '
+got = subprocess.run(['bash', '-c', show + 'GATE_ROOT=$1; set -- HEAD; ' + code + 'echo $GATE_DEEPEST', 'p5', str(gate.parents[2])],
                      capture_output=True, text=True).stdout.strip()
 matrix = (gate.parents[1] / 'qualify_matrix.json').read_text()
 twins = [x + '/run/tmp' for x in re.findall(r'"((?:k13|d5)-[a-z-]*-rdma)"', matrix)]
@@ -196,9 +198,13 @@ with tempfile.NamedTemporaryFile('w') as f:
 assert out.count('FINDING') == 1 and '9043 s, 1.0.1 6266 s: FINDING' in out and 'caught up after resume: not reached' in out, out
 # 1b names a commit only from the object that hashes to it, and takes the tree from that object
 tfn = body[body.index('p1b_tree() {'):body.index('\n}\n', body.index('p1b_tree() {')) + 3]
-obj = subprocess.run(['git', 'cat-file', 'commit', 'HEAD'], cwd=gate, check=True, capture_output=True).stdout
-head, tree = (subprocess.run(['git', 'rev-parse', x], cwd=gate, check=True, capture_output=True, text=True).stdout.strip()
-              for x in ('HEAD', 'HEAD^{tree}'))
+with tempfile.TemporaryDirectory() as tmp:   # a commit of its own: the tree under test may have no .git
+    git = lambda *x: subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *x], cwd=tmp, check=True,
+                                    capture_output=True).stdout
+    git('init', '-q', '.')
+    git('commit', '-q', '--allow-empty', '-m', 'one')
+    obj = git('cat-file', 'commit', 'HEAD')
+    head, tree = (git('rev-parse', x).decode().strip() for x in ('HEAD', 'HEAD^{tree}'))
 for sha, want in ((head, tree + '\n'), ('a' * 40, '')):
     with tempfile.TemporaryDirectory() as tmp:
         got = subprocess.run(['bash', '-c', tfn + 'p1b_tree "$1" "$2" "$3"', '-', sha, base64.b64encode(obj).decode(),
