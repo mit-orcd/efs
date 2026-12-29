@@ -221,7 +221,7 @@ static void lead(struct efs_raft *r)
 }
 
 /* `passes` pump cycles' cut: rc[] gets the first and last answer; returns how many of the lines with `needle` were
- * logged. A queued export is written between two cycles, as the GC thread does. */
+ * logged. No export pass here: an export waits for the flusher, which the caller is holding. */
 static unsigned cut_logged(struct efs_raft_host *h, unsigned passes, const char *needle, int *rc)
 {
     char path[EFS_MAX_PATH + 16], line[256];
@@ -231,8 +231,6 @@ static unsigned cut_logged(struct efs_raft_host *h, unsigned passes, const char 
     MUST(err >= 0 && out >= 0 && dup2(out, 2) == 2);
     for (unsigned i = 0; i < passes; i++) {
         rc[i ? 1 : 0] = host_maybe_snapshot(h, 0);
-        h->gc_running = 1;
-        host_snap_export_pass(h);
     }
     MUST(dup2(err, 2) == 2);
     close(err);
@@ -283,9 +281,10 @@ static unsigned scenario(int cut, unsigned *bad)
         window_full = 0;
         printf("cut=%d: cut returned %d then %d, snap=%llu, lines logged=%u\n", cut, rc[0], rc[1],
                (unsigned long long)efs_raft_snap_index(h.g[0].r), said);
-        /* 5: the refused freeze answers first; the barrier is never reached */
-        int want = cut == 3 ? EFS_ERR_IO : EFS_ERR_AGAIN;
-        if (rc[0] != want || rc[1] != want || efs_raft_snap_index(h.g[0].r) != 0 || said != (cut == 3 ? 1u : 0u))
+        /* 3: the export is queued, the barrier fails, the next cycle finds the export queued and does nothing.
+         * 5: the refused freeze answers first; the barrier is never reached. */
+        int first = cut == 3 ? EFS_ERR_IO : EFS_ERR_AGAIN, next = cut == 3 ? EFS_OK : EFS_ERR_AGAIN;
+        if (rc[0] != first || rc[1] != next || efs_raft_snap_index(h.g[0].r) != 0 || said != (cut == 3 ? 1u : 0u))
             (*bad)++;
     } else if (cut == 4) {
         window_full = 1;
