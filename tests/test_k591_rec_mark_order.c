@@ -119,7 +119,7 @@ int main(void)
     static const struct efs_kv_lsm_cfg cfg = {EFS_KV_LSM_NOSYNC, 0, 1u << 20, 0};
     char dir[512];
     snprintf(dir, sizeof(dir), "%s/efs-k591-XXXXXX", efs_test_tmpdir());
-    assert(mkdtemp(dir));
+    assert(efs_test_mkdtemp(dir));
     H = calloc(1, sizeof(*H)); assert(H);
     assert(!pthread_mutex_init(&H->mu, NULL) && !pthread_mutex_init(&H->wait_mu, NULL) &&
            !pthread_mutex_init(&H->rec_mu, NULL));
