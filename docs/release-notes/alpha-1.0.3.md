@@ -8,10 +8,10 @@ otherwise.
 
 ## Upgrading from 1.0.2
 
-Servers and stored format are unchanged since 1.0.2 (no source difference); only the mount program differs
-(`git diff v1.0.2-alpha fa53680e6c -- src/server src/common src/meta include/efs/protocol.h` is empty).
-A server refuses a server of another build, so all servers change together; there is no rolling upgrade. A mount is checked
-by its protocol number (28 in both), so a 1.0.2 mount is not refused: change every mount too.
+Servers and stored format are unchanged since 1.0.2 (no source difference); only the mount program differs (`git diff
+v1.0.2-alpha fa53680e6c -- src/server src/common src/meta include/efs/protocol.h` is empty). A server refuses a server
+of another build, so all servers change together; there is no rolling upgrade. A mount is checked by its protocol number
+(28 in both), so a 1.0.2 mount is not refused: change every mount too. A 1.0.3 mount on 1.0.2 servers has not been run.
 
 1. Unmount every mount, on every client host: `./scripts/client.sh stop /mnt/efs`.
 2. Stop every server, on every server host: `./scripts/server.sh stop /data/efs`.
@@ -28,10 +28,12 @@ by its protocol number (28 in both), so a 1.0.2 mount is not refused: change eve
 **GAP: figures of the comparison with 1.0.2.**
 
 - A file that only this mount has to itself asks the servers for its attributes at most about once per second while it
-  reads, not at every `read()` (K668). A file read less often than once per second gains nothing. It applies to a `read()` that ends inside the file, when the mount holds the data's places already and has nothing
-  unsaved for the file; otherwise the mount asks as 1.0.2 did. A file that several mounts have open is read as before.
-- A mount remembers 1,024 files it has read instead of 64 ([K424](../status/k/K424.md), first part). The memory for this
-  grows from 3.5 KiB to 56 KiB per mount.
+  reads, not at every `read()` (K668). A file read less often than once per second gains nothing. It applies to a
+  `read()` that ends inside the file, when the mount holds the data's places already and has nothing unsaved for the
+  file; otherwise the mount asks as 1.0.2 did. A file that several mounts have open is read as before.
+- A mount remembers up to 1,024 files it has read instead of 64 ([K424](../status/k/K424.md), first part). The memory
+  for this grows from 3.5 KiB to 56 KiB per mount. Two files can still share a place, by their inode numbers, and push
+  each other out.
 
 ## One new limit
 
