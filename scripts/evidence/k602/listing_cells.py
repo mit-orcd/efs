@@ -6,7 +6,10 @@ and the errno and name counts are printed. It runs on a build with or without th
 spread: a directory changes from local to spread layout between two pages of one listing; needs the fault
 build (EFS_FAULT_DIR_SPREAD_MIN).
 removed: the other mount empties and removes a half-read directory; prints what the program's next calls get,
-by getdents64() and by the C library's readdir(). Environment and RDMA options as for listing_live.py.
+by getdents64() and by the C library's readdir().
+locked: what else waits while a listing does: members 2 and 3 stopped, then creat() and stat() of another name in
+the listed directory and in a neighbouring one, timed (--base: the listing stopped before its first page, the
+only page that build asks for). Environment and RDMA options as for listing_live.py.
 """
 import argparse
 import errno
@@ -26,7 +29,7 @@ VOTERS = {0: (1, 7), 2: (1, 7)}
 
 def main():
     a = argparse.ArgumentParser(description=__doc__)
-    a.add_argument('cell', choices=('outage', 'spread', 'removed'))
+    a.add_argument('cell', choices=('outage', 'spread', 'removed', 'locked'))
     a.add_argument('--work', type=Path, required=True)
     a.add_argument('--bind', default='127.0.0.1')
     a.add_argument('--base', action='store_true')
@@ -127,6 +130,52 @@ def main():
                 expect = errno.ENOENT if how == 'getdents64' and not a.base else None
                 check(f'directory removed during a listing, {how}', failed_with == expect
                       and (sorted(seen) == sorted(want) if a.base else len(seen) < len(want)))
+        elif a.cell == 'locked':
+            for ops in (('creat', 'stat'), ('stat',)):
+                tag = '-'.join(ops)
+                dirs = {}
+                for where in ('same', 'near'):
+                    d, _ = made(f'{where}-{tag}', 10000 if where == 'same' else 1)
+                    os.close(os.open(m2.path / d.name / 'other', os.O_CREAT | os.O_WRONLY, 0o644))  # not cached here
+                    dirs[where] = os.open(d, os.O_RDONLY | os.O_DIRECTORY)
+                listing = os.open(m1.path / f'same-{tag}', os.O_RDONLY | os.O_DIRECTORY)
+                if not a.base:
+                    getdents(listing)
+                took = {}
+
+                def timed(what, call):
+                    t, err = time.monotonic(), None
+                    try:
+                        call()
+                    except OSError as e:
+                        err = errno.errorcode.get(e.errno)
+                    took[what] = (round(time.monotonic() - t, 1), err)
+
+                calls = {'creat': lambda fd: os.close(os.open(f'new', os.O_CREAT | os.O_WRONLY, 0o644, dir_fd=fd)),
+                         'stat': lambda fd: os.stat('other', dir_fd=fd)}
+                threads = [threading.Thread(target=timed, args=('listing', lambda: drain(listing)))]
+                threads += [threading.Thread(target=timed, args=(f'{op} {where}', lambda op=op, fd=fd: calls[op](fd)))
+                            for op in ops for where, fd in dirs.items()]
+                for i in (2, 3):
+                    c.procs[i].send_signal(signal.SIGSTOP)
+                back = threading.Timer(90, lambda: [c.procs[i].send_signal(signal.SIGCONT) for i in (2, 3)])
+                back.start()
+                try:
+                    threads[0].start()
+                    for th in threads[1:]:
+                        time.sleep(1)       # the listing holds the directory; a creat() queues before the stat()
+                        th.start()
+                    for th in threads:
+                        th.join(300)
+                finally:
+                    back.cancel()
+                    for i in (2, 3):
+                        c.procs[i].send_signal(signal.SIGCONT)
+                for fd in [listing, *dirs.values()]:
+                    os.close(fd)
+                c.wait_voters((1, 2, 3), lambda i, v: v == VOTERS)
+                print(f'LOCKED {tag}: ' + ', '.join(f'{k_} {s_} s {e}' for k_, (s_, e) in sorted(took.items())), flush=True)
+                check(f'calls beside a waiting listing ended, {tag}', len(took) == len(threads))
         else:
             def sources(d):
                 ino = os.stat(d).st_ino
