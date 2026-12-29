@@ -951,6 +951,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_not_running_answer.py
 	python3 tests/test_not_running_reply.py
 	python3 tests/test_remote_cmd_stopping_leader.py
+	python3 tests/test_k589_stopped_forward.py
+	python3 tests/test_k589_ticket_admit_eio.py
 	python3 tests/test_dual_ladder_not_primary.py
 	python3 tests/test_k497_report_unformed.py
 	python3 tests/test_k497_second_copy.py

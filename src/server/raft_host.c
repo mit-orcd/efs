@@ -19255,7 +19255,8 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
                     out->rc=EFS_ERR_NOT_PRIMARY;out->leader_hint=hint;return;
                 }
                 rc=host_remote_cmd(h,group,cmd,clen,out,hint);
-                if(rc!=EFS_OK)out->rc=rc;
+                /* K589: this member's stop cut the forward, so there is no verdict; a ticket command may be sent again. */
+                if(rc!=EFS_OK)out->rc=host_submit_stopped?EFS_ERR_NOT_PRIMARY:rc;
                 return;
             }
         }
