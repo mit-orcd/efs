@@ -114,7 +114,7 @@ def main(work):
         for option, value in (("--writers", "1"), ("--quota", "1G"), ("--meta-storage", str(full))):
             out = subprocess.run([*command(meta, True), option, value], env=env,
                                  capture_output=True, text=True, timeout=20)
-            assert out.returncode == 1 and "no storage options" in out.stderr, out.stderr
+            assert out.returncode == 1 and option in out.stderr and "no storage options" in out.stderr, out.stderr
             assert not snapshot(meta)
         serves(meta, True)
 

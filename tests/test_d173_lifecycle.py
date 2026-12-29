@@ -9,6 +9,20 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class MetadataLifecycle(unittest.TestCase):
+    def test_control_root_and_conflicts(self):
+        self.assertIn("--metadata-only", (ROOT / "include/efs/cli_help.h").read_text())
+        with fixture_work() as work:
+            for suffix, opt in ((":1G", ":quota"), (",second", ","), ("", "--perf")):
+                target = str(Path(work) / "control")
+                cmd = ["bash", str(ROOT / "scripts/server.sh"), "127.0.0.1:24610",
+                       target + suffix, "--metadata-only"]
+                if not suffix:
+                    cmd.append(opt)
+                out = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+                self.assertNotEqual(out.returncode, 0)
+                self.assertIn(opt, out.stderr)
+                self.assertFalse(Path(target).exists())
+
     def test_daemon_gates(self):
         src = (ROOT / "src/server/efsd.c").read_text()
         self.assertIn("!metadata_only && server_writer_pool_start", src)
@@ -101,7 +115,7 @@ class Status(unittest.TestCase):
             full = subprocess.run([str(exe)], text=True, capture_output=True)
         self.assertEqual(meta.returncode, 0, meta.stdout + meta.stderr)
         for line in ("  node 1: m:1  up  metadata only", "Usable (2+1 logical): metadata only",
-                     "Fragments: metadata only", "Cluster state: OK (3 up, 0 down)"):
+                     "Fragments: metadata only", "group 2 not ready", "Cluster state: OK (3 up, 0 down)"):
             self.assertIn(line, meta.stdout)
         for word in ("used=", "quota=", "recovery", "Degraded", "Protection", "Abandoned"):
             self.assertNotIn(word, meta.stdout)
