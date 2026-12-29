@@ -5,15 +5,16 @@ Two mounts of one cluster, three loopback members (TCP). Per file:
   warm    mount A creates the file, writes it, fsync()s it and reads it. A's trace must show it holds the exclusive
           right (`phase=2 ... owner=1`, EFS_DCACHE_TRACE), so these reads are the ones a mount may answer from what it
           remembers, and the bytes are in A's cache.
-  change  mount B changes the file and does NOT fsync(): a whole 128 KiB part, a small unaligned range, an append,
-          ftruncate() shorter or longer, truncate(path) shorter.
+  change  mount B changes the file and does NOT fsync(): a whole 128 KiB part, a small unaligned range, a write at the end,
+          an O_APPEND write(), ftruncate() shorter or longer, truncate(path) shorter.
   read    phase "open": B still holds its descriptor, so A reads in shared mode.
           phase "regained": B has closed; A reads until it holds the right again, checking every read.
 Every read() on A that starts after B's call returned must give the new bytes and the new end of file.
 Rule (docs/using/alpha-1.0-posix.md P21, D74, K236): a mount caches writes only while no other mount uses the file, so
 B's write() and ftruncate() are stored when they return, without fsync().
 
-The cell proves a case only if scripts/evidence/k424/reuse_any.patch (reuse with no look at the right) fails it.
+The cell proves a condition of the reuse only if scripts/evidence/k424/reuse_wrong.patch with that condition's
+EFS_K424_WRONG bit fails it.
 Both phases run per file; a failed file is counted and the run goes on, so one run shows every case and phase.
 usage: test_k424_stale_read.py [FILES_PER_CASE]   (default 5). K424_CASES limits the cases. Needs FUSE.
 """
@@ -24,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from k33_daemons import Cluster, Mount, fuse_ok
 
 PART, SIZE = 128 * 1024, 512 * 1024
-ALL = ('part', 'small', 'append', 'shrink', 'grow', 'shrink-path')
+ALL = ('part', 'small', 'append', 'oappend', 'shrink', 'grow', 'shrink-path')
 CASES = tuple(os.environ.get('K424_CASES', ','.join(ALL)).split(','))
 ROUNDS = int(sys.argv[1]) if len(sys.argv) > 1 else 5
 
@@ -44,8 +45,12 @@ def change(case, path, n, expect):
     if case == 'shrink-path':
         os.truncate(path, PART + 100)
         return None, new[:PART + 100], PART + 100
-    fd = os.open(path, os.O_RDWR)
-    if case in ('part', 'small', 'append'):
+    fd = os.open(path, os.O_RDWR | (os.O_APPEND if case == 'oappend' else 0))
+    if case == 'oappend':
+        at, data = SIZE, payload(1000 + n, 5000)
+        assert os.write(fd, data) == len(data)
+        new += data
+    elif case in ('part', 'small', 'append'):
         at, ln = {'part': (PART, PART), 'small': (PART + 1000 + n, 3000), 'append': (SIZE, 5000)}[case]
         data = payload(1000 + n, ln)
         assert os.pwrite(fd, data, at) == ln
