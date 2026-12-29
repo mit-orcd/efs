@@ -126,6 +126,16 @@ branches in work on Dec 29: only `put_fence.c` is touched elsewhere (six lines o
 | [K356](../k/K356.md) | freeing space uses four threads per member however many drives it has | measurement first; kept at 1.5 times with the most drives |
 | [K380](../k/K380.md) | after a lost reclaim journal a member keeps removed data of groups it does not host | by source only; show it first |
 
+**Correction (tech lead, checked by me):** "only `put_fence.c` is touched elsewhere" looked at the 1.0.x and
+metadata branches only. The paused 1.1 work changes all three server files: `put_fence.c` on `claude/landing-3b`
+(+241 -48) and `claude/c3-land-prep-2`, `reclaim.c` on `claude/k585-join` (+288 -31), `recovery.c` on
+`claude/c3-land-prep-2` (128 lines). So a change for K435, K356 or K380 would be redone at the joins of 1.1. K356 and
+K380 are also named for 1.1 by decisions (D113/D158; the wave 1092 list), and K597 has Mike's word of Dec 28 that
+nothing goes ahead of landings 1 to 3: moving any of the three needs his word and a decision number.
+What is left without conflict: the three test tools, and for K435, K356 and K380 the measurements and the red
+tests only, with no change in the members. That is a package without a release of its own; its results are what
+1.1 needs. The draft text is marked accordingly.
+
 Five releases already start from the same commit (1.0.4 to 1.0.7 in work, 1.0.8 drafted); each costs about half a
 day of hosts to join and run. The tech lead would not open another before one has come in.
 
