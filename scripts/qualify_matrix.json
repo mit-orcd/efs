@@ -369,11 +369,11 @@
    "skip": [
     "append-failover",
     "k14-torn-read",
-    "k13-tickets",
+    "k13-tickets", "k13-tickets-rdma",
     "fragment-integrity",
     "gc-reclamation",
     "ao-readdir",
-    "d5-expiry",
+    "d5-expiry", "d5-expiry-rdma",
     "soak"
    ],
    "shape": {
@@ -456,11 +456,11 @@
    "skip": [
     "append-failover",
     "k14-torn-read",
-    "k13-tickets",
+    "k13-tickets", "k13-tickets-rdma",
     "fragment-integrity",
     "gc-reclamation",
     "ao-readdir",
-    "d5-expiry",
+    "d5-expiry", "d5-expiry-rdma",
     "soak"
    ],
    "shape": {

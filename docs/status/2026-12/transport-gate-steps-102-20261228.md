@@ -26,6 +26,11 @@ fcstor006, `mlx5_2`, held alone, activity cluster. sha256: `efsd` `37df27e1fe71`
 Transport lines, every passing step: `k13` 4, `d5` 5; TCP steps all `tcp`, `-rdma` steps all `rdma on mlx5_2`. The
 failed step's kept daemon logs are `tcp`.
 
+**K629** (tech lead): `efs-mgmt raft-mkfs` that meets the automatic formation is refused after 20 s for a cluster that
+is formed; no file data is touched. No product change now, and no retry in `raft_form.py`. **A red of this exact kind in
+the release run is named by K629 only when the seed log shows `formed:` before the refusal.** Red unit:
+`python3 tests/test_k629_mkfs_formed.py` (`server_raft_host_mkfs` cut from the source over stubs).
+
 **The failure**, `d5-expiry`, 3 members, 23:41:15:
 `RuntimeError: raft-mkfs 127.0.0.1:24340 failed (rc 1): raft-mkfs rc=-29 (cluster not formed (run efs-mgmt raft-mkfs))`.
 The seed logged `formed: 4 members` at 23:40:55.301, and at 23:41:15.308
@@ -38,11 +43,9 @@ for a formed cluster. `tests/live/raft_form.py` retries only rc=-15. The same re
 **Kept for this open finding**, on fcstor006: `/data1/12/de42r2/n3/o/gates/d5-expiry/` (seed log
 `harness/r1/gc-f7hnp8fp/n1.log`).
 
-**For a ruling: the matrix at 6 and 9 members.** `loopback-6` and `-9` have `k13-tickets`, `fragment-integrity` and
-`d5-expiry` in `skip` ("they run once, in `loopback-3`"), but this branch lists the two `-rdma` steps in their
-`rdma_gates`, so a release run's `Q6R` and `Q9R` cells repeat the RDMA steps and not the TCP ones, about 160 s each.
-Adding the two names to `skip` would match the TCP steps. `loopback-4` lists no `k13` step. Here the TCP steps at 6 and 9
-were forced with `--skip soak`.
+**Matrix at 6 and 9 members** (tech lead's ruling, after these runs): `k13-tickets-rdma` and `d5-expiry-rdma` are in
+`skip` of `loopback-6` and `-9`, like their TCP twins, which run once in `loopback-3`. The shapes were run here once.
+`loopback-4` is unchanged and lists no `k13` step. Here the TCP steps at 6 and 9 were forced with `--skip soak`.
 
 Left on fcstor006: `/data1/12/de42r2`, `/tmp/efs/runs/de42r2`, `/tmp/efs/logs/de42r2`, `/tmp/efs/mounts/de42r2`. No `de42r2` process or mount after the runs.
 
