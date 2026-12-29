@@ -1,12 +1,11 @@
 # EFS alpha 1.0.3: release notes
 
 **Alpha 1.0.3, tag `v1.0.3-alpha`.** Use disposable data on a trusted network, as with [alpha 1.0](alpha-1.0.md). It is a
-performance release: two changes in the client's reading. The code tested is that of commit `b1e8ac72db`: the release tests
-ran on `fa53680e6cfe`, which has the same `src` and `include` (`b1e8ac72db` changes tests only, with their lines in the `Makefile` and the
-test budgets). The tagged commit differs
-from `b1e8ac72db` in files under `docs/` and `scripts/` and in `README.md`. A build from the tag reports the tagged commit.
-What ran is under [What was tested](#what-was-tested). The [1.0.2 notes](alpha-1.0.2.md) stay true unless this page says
-otherwise.
+performance release: two changes in the client's reading. The code tested is that of commit `b1e8ac72db`: the release
+tests ran on `fa53680e6cfe`, which has the same `src` and `include` (`b1e8ac72db` changes tests only, with their lines in
+the `Makefile` and the test budgets). The tagged commit differs from `b1e8ac72db` in files under `docs/` and `scripts/`
+and in `README.md`. A build from the tag reports the tagged commit. What ran is under [What was tested](#what-was-tested).
+The [1.0.2 notes](alpha-1.0.2.md) stay true unless this page says otherwise.
 
 ## Upgrading from 1.0.2
 
@@ -29,9 +28,9 @@ of another build, so all servers change together; there is no rolling upgrade. A
 
 In a comparison with 1.0.2, repeated reads of files that one mount has to itself were 1.4 to 7 times as fast. Measured:
 buffered `pread()`, each file read many times over (each 64 MiB file 16 to 32 times); a single pass of those files was not
-timed (the one single pass that was timed is the sequential read below, with no gain claimed). 3 servers and one mount on separate hosts, 2+1 copies, TCP (25 Gb/s) and RDMA.
-The figures are rates (medians of six runs each); the factor is the median of the six paired runs, not the quotient of the
-two medians. Other hardware and other reading patterns will differ.
+timed (the one single pass that was timed is the sequential read below, with no gain claimed). 3 servers and one mount on
+separate hosts, 2+1 copies, TCP (25 Gb/s) and RDMA. The figures are rates (medians of six runs each); the factor is the
+median of the six paired runs, not the quotient of the two medians. Other hardware and other reading patterns will differ.
 
 | Reading | TCP, 1.0.2 to 1.0.3 | factor | RDMA, 1.0.2 to 1.0.3 | factor |
 |---|---|---|---|---|
@@ -63,9 +62,9 @@ one call.
 
 - This comparison: 269 to 259 calls per second, median factor 0.958, the six paired runs 0.861 to 1.100. The bar fixed
   beforehand was 0.97.
-- The further one, with three times the calls and its rules fixed beforehand, the mount on another client host and no second mount, the cell alone and first after setup: median
-  factor 1.019 (six pairs, 0.960 to 1.115). 1.0.2 against itself in the same run gave 1.007 (0.888 to 1.056). Both
-  versions sent the same requests per `rename()`.
+- The further one had three times the calls and its rules fixed beforehand. The mount was on another client host with no
+  second mount, and the cell ran alone, first after setup: median factor 1.019 (six pairs, 0.960 to 1.115). 1.0.2 against
+  itself in the same run gave 1.007 (0.888 to 1.056). Both versions sent the same requests per `rename()`.
 
 The same build against itself ranged from 0.888 to 1.056 in the six rounds, so this cell cannot show a difference of 4 %
 with six rounds. No gain is claimed for `rename()`.
@@ -77,13 +76,13 @@ write were not slower by the same bar. Details: [comparison page](../status/2026
 
 ## One new limit
 
-A mount that an operator shuts out (`efs-mgmt raft-session ... fence`) **while it is still running** may answer `read()` of a
-file it had to itself with older bytes. The check of the mount's right is at most 1 s old when a `read()` begins to be
-answered; the reply itself may come a little later. After that `read()` returns `EIO`. The longest time seen was 0.75 s
+A mount that an operator shuts out (`efs-mgmt raft-session ... fence`) **while it is still running** may answer `read()`
+of a file it had to itself with older bytes. The check of the mount's right is at most 1 s old when a `read()` begins to
+be answered; the reply itself may come a little later. After that `read()` returns `EIO`. The longest time seen was 0.75 s
 from the return of another mount's `write()`, over four runs over TCP and one over RDMA on one host, on `77081af75f`,
-before the age limit below was added ([run page](../status/2026-12/k668-kept-view-20261229.md)). The same 1 s (`EFS_READ_KEPT_ATTR_MS`) limits how old the attributes a
-`read()` answers from may be. A page of an `mmap()` mapping that is read from the servers in that
-time is such a `read()` (by reading the code, not run).
+before the age limit below was added ([run page](../status/2026-12/k668-kept-view-20261229.md)). The same 1 s
+(`EFS_READ_KEPT_ATTR_MS`) limits how old the attributes a `read()` answers from may be. A page of an `mmap()` mapping that
+is read from the servers in that time is such a `read()` (by reading the code, not run).
 
 `stat()` and `fstat()` on such a mount can answer from what it holds for up to 30 s, as in 1.0.2. No other mount sees wrong
 data ([POSIX subset](../using/alpha-1.0-posix.md), P40).
@@ -102,8 +101,8 @@ stays: this release changes no server code and repairs none of those entries. On
   about an open file lasts at most 1 s longer than with 1.0.2. While a server takes over metadata from another it can give
   an older state; 1.0.2 asked again at the next `read()`, 1.0.3 may answer from what it noted. Seen in units only
   ([run page](../status/2026-12/k668-kept-view-20261229.md)).
-- **K672:** an `open()`, `stat()` or other call that is already waiting for a server when the mount is shut out returns -1 `EIO`
-  only after up to 30 s. By the code it is the same in 1.0.2.
+- **K672:** an `open()`, `stat()` or other call that is already waiting for a server when the mount is shut out returns -1
+  `EIO` only after up to 30 s. By the code it is the same in 1.0.2.
 
 Eight readers of eight files ([K424](../status/k/K424.md), L63 in the [1.0 notes](alpha-1.0.md)) were not measured in the
 conditions of that figure (64 KiB `O_DIRECT` reads over RDMA). The comparison above used buffered reads, so its rates are not
@@ -118,10 +117,11 @@ The release run, on `fa53680e6cfe` ([run page](../status/2026-12/gate103-run-202
   `test_k398_reader_pass.py`. 16 tests did not run there; the run page says where they ran.
 - The RDMA lines and the other lines of that part (1c): 21 of 21.
 - Over TCP, the POSIX suites among its 28 gates (Q3T): 28 of 28.
-- Over RDMA (Q3R): 31 of 31 gates, the four POSIX suites among them; 28 ran on `mlx5_2`, and `k13-tickets`,
-  `fragment-integrity` and `d5-expiry` run over TCP by design. The one skipped case is `mmap_write_read`, a writable
-  shared mapping, which EFS does not support (L11 of the [1.0 notes](alpha-1.0.md)), as in 1.0.2. One gate, adding a
-  node, first ran on the host's other card, as written down beforehand, and passed again on `mlx5_2`.
+- Over RDMA (Q3R): 31 of 31 gates, the four POSIX suites among them; 28 ran on `mlx5_2`. The base steps of `k13-tickets`
+  and `d5-expiry` run over TCP and have RDMA steps of their own, which passed; `fragment-integrity` runs over TCP only.
+  The one skipped case is `mmap_write_read`, a writable shared mapping, which EFS does not support (L11 of the [1.0
+  notes](alpha-1.0.md)), as in 1.0.2. One gate, adding a node, first ran on the host's other card, as written down
+  beforehand, and passed again on `mlx5_2`.
 - Two client tests on a fault build of `b1e8ac72db` (K249, K252) and the test of the cluster stop script: passed.
 - K109 (four forms), k14 over TCP and RDMA, c5: passed.
 - The read rows K473 and K485/K482 and five two-mount items (K284, K236, Hb, Hi, K403-latch): passed, over TCP.
@@ -131,4 +131,5 @@ The comparison with 1.0.2: 24 of 24 runs counted, and 24 of 24 in the further on
 
 Everything else is cited from 1.0.2, because no server, common, metadata or protocol code changed.
 
-- A `read()` held across another mount's recall of the file (K668): unit, no mounted form ([run page](../status/2026-12/k668-kept-view-20261229.md)).
+- A `read()` held across another mount's recall of the file (K668): unit, no mounted form ([run
+  page](../status/2026-12/k668-kept-view-20261229.md)).
