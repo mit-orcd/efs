@@ -751,7 +751,7 @@ Historical October 22 legend (retained):
 | K625 | on a full store an append is refused at close() and its bytes come later; meanwhile another mount sees the new size without the bytes | client, full store, what another mount reads; seen in two of three runs | OPEN | no | [K625](k/K625.md) |
 | K626 | unlink() of a last link on the transaction path can delete the row under a descriptor another client opens meanwhile | metadata, unlink beside open(); shown on a mount with a test hook, and without a hold for files moved across groups | OPEN | no | [K626](k/K626.md) |
 | K627 | every write() with O_APPEND of 4 KiB costs about 14 to 17 ms | performance, client and metadata; measured on 1.0.1 and on the 1.0.2 trial | OPEN | no | [K627](k/K627.md) |
-| K628 | stat() or read() beside a truncate() on another mount can see a size smaller than both the old and the new one | server, what another mount reads during truncate(); by reading, not shown on a mount | OPEN | unstated | [K628](k/K628.md) |
+| K628 | stat() or read() beside a truncate() on another mount can see a size smaller than both the old and the new one | server, what another mount reads during truncate(); shown by a unit on 1.0.1's code, not on a mount | OPEN | unstated | [K628](k/K628.md) |
 
 Current counts: 73 FIXED / 253 VERIFIED / 18 VERIFY / 20 CLOSED / 9 DECIDED / 255 OPEN (628 rows).
 <!-- K-REGISTER:END -->
