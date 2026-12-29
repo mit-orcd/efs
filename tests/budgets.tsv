@@ -1343,3 +1343,6 @@ python3 tests/test_d173_spread_dir.py --full	120	1	Provisional. Same check with 
 python3 tests/test_d173_direct.py bench	180	1	Provisional. Three members without a mount.	test-long	client/efs_bench	D173: standalone bench on a fresh metadata cluster
 python3 tests/test_d173_direct.py mgmt	360	1	Provisional. Three members without a mount.	test-long	mgmt/efs_mgmt	D173: standalone mgmt on a fresh metadata cluster
 python3 tests/test_d173_direct.py close	180	1	Provisional. Three members without a mount.	test-long	client/inode_rpc	D173: standalone close on a fresh metadata cluster
+python3 tests/test_d173_interrupt.py kill --base 24610	480	1	Provisional. Includes bounded client and catchup waits.	test-long	client/efs_bench,server/raft_host	D173: confirm durable namespace after kill
+python3 tests/test_d173_interrupt.py transfer --base 24620	480	1	Provisional. Includes bounded client and catchup waits.	test-long	client/efs_bench,server/raft_host	D173: confirm durable namespace after transfer
+python3 tests/test_d173_interrupt.py image --base 24630	480	1	Provisional. Includes bounded client and catchup waits.	test-long	client/efs_bench,server/raft_host	D173: confirm durable namespace after image

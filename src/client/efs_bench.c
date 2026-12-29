@@ -729,6 +729,10 @@ struct meta_file {
     char path[META_PATH_LEN];
 };
 
+/* The interruption driver needs a record of every positive reply even
+ * if a later operation fails. stdout is line buffered by main. */
+static int meta_confirm;
+
 struct meta_state {
     char root_name[64];
     char root_path[128];
@@ -865,6 +869,9 @@ static void *meta_worker(void *arg)
                 continue;
             }
             st->dirs[i].ino = ino;
+            if (meta_confirm && printf("confirmed %llu %s %llu\n",
+                    (unsigned long long)EFS_ROOT_INO, st->dirs[i].name, (unsigned long long)ino) < 0)
+                a->fail++;
             a->ops++;
         }
         break;
@@ -884,6 +891,9 @@ static void *meta_worker(void *arg)
                 a->fail++;
                 continue;
             }
+            if (meta_confirm && printf("confirmed %llu %s %llu\n",
+                    (unsigned long long)st->dirs[di].ino, st->files[i].name, (unsigned long long)ino) < 0)
+                a->fail++;
             __atomic_store_n(&st->files[i].ino, ino, __ATOMIC_RELEASE);
             st->files[i].dir_idx = di;
             if (write) {
@@ -1521,6 +1531,8 @@ int main(int argc, char **argv)
                                 "readdir,setattr,rename,unlink,all)\n");
                 return 1;
             }
+        } else if (strcmp(argv[i], "--confirm") == 0) {
+            meta_confirm = 1;
         } else if (strcmp(argv[i], "--read-only") == 0 && i + 1 < argc && !paths) {
             paths = argv[++i];
         } else if (strcmp(argv[i], "--rate") == 0 && i + 1 < argc) {
@@ -1562,6 +1574,11 @@ int main(int argc, char **argv)
         mode = size_bytes ? BENCH_MODE_WRITE : have_time ? BENCH_MODE_NET : BENCH_MODE_NONE;
     if (!seed || mode == BENCH_MODE_NONE) {
         usage(argv[0]);
+        return 1;
+    }
+    if (meta_confirm && (mode != BENCH_MODE_META || !meta_keep ||
+            meta_phases != META_PHASE_CREATE || paths || size_bytes)) {
+        fprintf(stderr, "--confirm needs --meta --keep --phases create and no data writes\n");
         return 1;
     }
     if (paths) {

@@ -2327,6 +2327,9 @@ test-fault-units: $(FAULT_UNITS_DIR)/test_raft tests/faults/efsd efs-mgmt efs-fu
 	python3 tests/test_d173_direct.py bench
 	python3 tests/test_d173_direct.py mgmt
 	python3 tests/test_d173_direct.py close
+	python3 tests/test_d173_interrupt.py kill --base 24610
+	python3 tests/test_d173_interrupt.py transfer --base 24620
+	python3 tests/test_d173_interrupt.py image --base 24630
 	python3 tests/test_fault_linked.py $(FAULT_UNITS_LIB)
 
 # Everything the fault-build tests (G part 2) need, in one command and in a tree of their own.
