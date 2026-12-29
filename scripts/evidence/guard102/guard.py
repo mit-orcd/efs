@@ -3,24 +3,27 @@
 Needs EFS_STORE_ROOT, TMPDIR, EFS_MOUNT_ROOT (fcstor). Deletes nothing.
 
   guard.py series BASE_TREE HEAD_TREE LOGDIR     ten valid pairs of the lengthened cells and six of the others over
-                                                 TCP, six of the fsync cells over RDMA (EFS_RDMA_DEV set)
+                                                 TCP, six of the fsync cells over RDMA (EFS_RDMA_DEV set); more in
+                                                 steps of ten, to 40, while a cell is not decided
   GUARD_CELLS=long guard.py series ...           the lengthened cells alone; A/A: the same tree twice
   guard.py run TREE [SCALE]                      one arm (EFS_TRANSPORT tcp or rdma); SCALE shrinks the counts
   GUARD_SCALE=0.05 GUARD_PAIRS=1 guard.py series ...   a dry run of the driver
   guard.py verdict LOGDIR                        the verdict again, from the logs
   guard.py selftest
 """
-import hashlib, json, os, re, statistics, subprocess, sys, tempfile, time
+import hashlib, json, math, os, re, statistics, subprocess, sys, tempfile, time
 from pathlib import Path
 
-PAIRS, LONG_PAIRS, MAX_ROUNDS = 6, 10, 16
+PAIRS, LONG_PAIRS = 6, 10
+# a cell not decided gets further pairs, STEP at a time to CAP; MAX_ROUNDS leaves room for dropped pairs
+STEP, CAP, MAX_ROUNDS = 10, 40, 48
 # a dry run of the driver shrinks counts and pairs; such a run is no figure and says so
 SCALE, DRY_PAIRS = float(os.environ.get('GUARD_SCALE', 1)), int(os.environ.get('GUARD_PAIRS', 0))
 ONLY_LONG = os.environ.get('GUARD_CELLS') == 'long'     # the lengthened cells alone, over TCP
 QUOTA, AGE, KB4, MiB = '20G', 60, 4096, 1 << 20
 OTHERS_MB = 5    # other EFS processes on the host writing more than this during a run drop the pair
 # cell: (operation, processes, count per process, passes). A cell's figure is the seconds of its passes added up;
-# head/base <= 1.03 is "not slower". Each pass has a fresh set of names (stat: a fresh mount); stat, rename and unlink
+# judge() says what head/base means against the bar of 1.03. Each pass has a fresh set of names (stat: a fresh mount); stat, rename and unlink
 # work on create1's sets.
 CELLS = [('create1', 'create', 1, 10000, 4), ('create16', 'create', 16, 625, 3), ('stat', 'stat', 1, 10000, 8),
          ('rename', 'rename', 1, 10000, 2), ('unlink', 'unlink', 1, 10000, 4), ('small1', 'small', 1, 8000, 1),
@@ -168,16 +171,56 @@ def run(tree, scale=SCALE):
     print('RESULT ' + json.dumps(out), flush=True)
 
 
+def interval(ratios):
+    """(low, high): the order statistics that hold the median with at least 95 %; None below six ratios."""
+    x, n, k = sorted(ratios), len(ratios), 0
+    while 2 * sum(math.comb(n, i) for i in range(k + 1)) <= 0.05 * 2 ** n:
+        k += 1
+    return (x[k - 1], x[n - k]) if k else None
+
+
 def judge(pairs, need=PAIRS):
-    """pairs: [(base_seconds, head_seconds)] of the valid pairs. (verdict, median head/base, ratios)"""
+    """pairs: [(base_seconds, head_seconds)] of the valid pairs. (verdict, median head/base, ratios)
+    Passes when the upper end of the median's interval is at most 1.03, fails when the lower end is above it."""
     ratios = [h / b for b, h in pairs]
     if len(ratios) < need:
         return 'NOTRUN', None, ratios
-    med = statistics.median(ratios)
-    if med > 1.03:
+    med, ends = statistics.median(ratios), interval(ratios)
+    if ends and ends[0] > 1.03:
         return 'SLOWER', med, ratios
+    if not ends or ends[1] > 1.03:
+        return 'NOT DECIDED', med, ratios
     gain = statistics.median(1 / r for r in ratios) >= 1.03 and sum(r < 1 for r in ratios) >= len(ratios) * 5 / 6
     return 'GAIN' if gain else 'NOT SLOWER', med, ratios
+
+
+def steps(first):
+    return [DRY_PAIRS] if DRY_PAIRS else [*range(first, CAP, STEP), CAP]
+
+
+def settle(pairs, first):
+    """judge() at the first step that decides; the pairs are looked at only at the steps."""
+    got = judge(pairs[:first], first)
+    for n in steps(first)[1:]:
+        if got[0] != 'NOT DECIDED' or len(pairs) < n:
+            break
+        got = judge(pairs[:n], n)
+    return got
+
+
+def cell_pairs(pairs, cell):
+    return [(x[cell], y[cell]) for x, y in pairs]
+
+
+def unsettled(logs, transport):
+    """Does a cell of this transport still want a pair?"""
+    pairs = valid_pairs(logs, transport)
+    for cell, *_ in cells_of(transport):
+        first = want(transport, cell)
+        v = settle(cell_pairs(pairs, cell), first)[0]
+        if v == 'NOTRUN' or v == 'NOT DECIDED' and len(pairs) < steps(first)[-1]:
+            return True
+    return False
 
 
 def result(log):
@@ -197,19 +240,21 @@ def valid_pairs(logs, transport):
 
 
 def verdict(logs):
-    logs, slower = Path(logs), False
+    logs, failed = Path(logs), False
     for transport in ('tcp', 'rdma'):
         pairs = valid_pairs(logs, transport)
         if not list(logs.glob(f'{transport}-*.log')):
             continue
         for cell, *_ in cells_of(transport):
-            got = [(x[cell], y[cell]) for x, y in pairs][:want(transport, cell)]
-            v, med, ratios = judge(got, want(transport, cell))
-            slower |= v != 'NOT SLOWER' and v != 'GAIN'
+            v, med, ratios = settle(cell_pairs(pairs, cell), want(transport, cell))
+            got = cell_pairs(pairs, cell)[:len(ratios)]
+            failed |= v != 'NOT SLOWER' and v != 'GAIN'
+            ends = interval(ratios) if med else None
             base, head = (statistics.median(p[i] for p in got) if got else 0 for i in (0, 1))
-            print(f'{transport} {cell}: {v} median head/base {med and f"{med:.3f}"}; base {base:.2f} s, head '
+            print(f'{transport} {cell}: {v} median head/base {med and f"{med:.3f}"}, 95 % '
+                  f'{ends and f"{ends[0]:.3f} to {ends[1]:.3f}"}, {len(ratios)} pairs; base {base:.2f} s, head '
                   f'{head:.2f} s (medians); ratios {" ".join(f"{r:.3f}" for r in ratios)}')
-    return slower
+    return failed
 
 
 def others(mine):
@@ -237,7 +282,7 @@ def series(base, head, logs):
     logs.mkdir(parents=True, exist_ok=True)
     dev = None if ONLY_LONG else os.environ.get('EFS_RDMA_DEV')
     for r in range(1, MAX_ROUNDS + 1):
-        todo = [t for t in (['tcp', 'rdma'] if dev else ['tcp']) if len(valid_pairs(logs, t)) < max(want(t, c[0]) for c in cells_of(t))]
+        todo = [t for t in (['tcp', 'rdma'] if dev else ['tcp']) if unsettled(logs, t)]
         if not todo:
             break
         for transport in todo:
@@ -264,7 +309,7 @@ def series(base, head, logs):
                       f'{written() - wrote:.0f} MB, load {os.getloadavg()[0]:.1f}, '
                       f'others: {len(after)} processes, {cpu:.1f} CPU s, {mb:.1f} MB, '
                       f'{"no RESULT" if not got else got["bad"] or "valid"}', flush=True)
-    print('DRY RUN, no figures' if SCALE != 1 or DRY_PAIRS else 'SERIES', 'SLOWER-OR-NOTRUN' if verdict(logs) else 'NOT SLOWER', flush=True)
+    print('DRY RUN, no figures' if SCALE != 1 or DRY_PAIRS else 'SERIES', 'NOT PASSED' if verdict(logs) else 'NOT SLOWER', flush=True)
 
 
 def written():
@@ -275,14 +320,20 @@ def written():
 
 
 def selftest():
+    assert interval(range(1, 11)) == (2, 9) and interval(range(1, 41)) == (14, 27) and interval(range(5)) is None
     assert judge([(1.0, 1.02)] * 6)[0] == 'NOT SLOWER'
     assert judge([(1.0, 1.04)] * 6)[0] == 'SLOWER'
-    assert judge([(1.0, 1.04)] * 3 + [(1.0, 1.0)] * 3)[0] == 'NOT SLOWER'    # median 1.02
-    assert judge([(1.0, 0.9)] * 5 + [(1.0, 1.1)])[0] == 'GAIN'
-    assert judge([(1.0, 0.9)] * 4 + [(1.0, 1.01)] * 2)[0] == 'NOT SLOWER'    # 4 of 6 is no gain
+    assert judge([(1.0, 0.9)] * 6)[0] == 'GAIN'
+    assert judge([(1.0, 0.9)] * 5 + [(1.0, 1.1)])[0] == 'NOT DECIDED'    # six pairs: one over the bar is enough
     assert judge([(1.0, 1.0)] * 5)[0] == 'NOTRUN'
     assert judge([(1.0, 1.0)] * 9, 10)[0] == 'NOTRUN'
-    assert judge([(1.0, 0.9)] * 8 + [(1.0, 1.01)] * 2, 10)[0] == 'NOT SLOWER'    # 8 of 10 is no gain
+    assert judge([(1.0, 1.0)] * 9 + [(1.0, 1.5)], 10)[0] == 'NOT SLOWER'
+    open10 = [(1.0, 1.0)] * 8 + [(1.0, 1.5)] * 2
+    assert judge(open10, 10)[0] == 'NOT DECIDED'
+    if not DRY_PAIRS:
+        assert steps(10) == [10, 20, 30, 40] and steps(6) == [6, 16, 26, 36, 40]
+        assert len(settle(open10 + [(1.0, 1.0)] * 9, 10)[2]) == 10           # 19 pairs: no look between steps
+        assert settle(open10 + [(1.0, 1.0)] * 10, 10)[0] == 'NOT SLOWER'
     assert (want('tcp', 'stat'), want('tcp', 'trunc'), want('rdma', 'small1')) == (10, 6, 6) or DRY_PAIRS
     assert transport_ok('efsd: transport rdma: rdma on mlx5_2 (TCP carries setup)', 'rdma', 'mlx5_2')
     assert not transport_ok('efsd: transport auto: tcp (no usable RDMA device)', 'rdma', 'mlx5_2')
