@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Three hosts, a real wire: one member each on fcstor003, 004, 006; mount A on 006, mount B on 004. Run on the controller
+(the Mac) with all three hosts checked out: wire_run.py COMMIT12 SRC_DIR rdma|tcp. SRC_DIR holds tests/ of that commit for
+the two-client suite. Each step is a screen on its host; its log and rc are in the run directory on the shared home.
+Removes nothing; unmounts its own mounts and ends its own daemons."""
+import subprocess, sys, time
+
+ORCD = '/Users/mike/git/efs/.claude/coord-scripts/orcd'
+C, SRC, T = sys.argv[1], sys.argv[2], sys.argv[3]
+RUN = 'wire-%s-%s' % (C, T)
+HOME = '/home/erbmi1/orcd/scratch/efs'
+BASE, CTL = '%s/wire-%s' % (HOME, C), '%s/wire-%s/%s' % (HOME, C, T)
+TREE = BASE + '/tree'
+M = {1: ('fcstor003', '172.16.223.57', '/data1/12'), 2: ('fcstor004', '172.16.223.58', '/data1/14'),
+     3: ('fcstor006', '172.16.223.60', '/data1/12')}
+A, B = 'fcstor006', 'fcstor004'
+MNT = '/tmp/efs/mounts/%s/m' % RUN
+PORT = 25140 if T == 'rdma' else 25150
+SEED = '%s:%d' % (M[1][1], PORT + 1)
+ENV = 'export EFS_TRANSPORT=%s EFS_RDMA_DEV=mlx5_2;' % T
+DATA = 'python3 %s/scripts_wire_data.py' % BASE
+results = []
+
+
+def ssh(host, cmd, data=None, timeout=120):
+    r = subprocess.run([ORCD, host, cmd], input=data, capture_output=True, text=True, timeout=timeout)
+    return r.returncode, r.stdout + r.stderr
+
+
+def screen(host, name, script):
+    rc, out = ssh(host, 'cat > %s/%s.sh && screen -dmS %s-%s bash -c "bash %s/%s.sh > %s/%s.log 2>&1; echo \\$? > %s/%s.rc"'
+                  % (CTL, name, RUN, name, CTL, name, CTL, name, CTL, name), data=script)
+    assert rc == 0, out
+
+
+def step(host, name, script, limit, show=12):
+    """Run script in a screen on host and wait for it. Returns its rc, None if it did not end in time."""
+    screen(host, name, script)
+    end = time.time() + limit
+    while time.time() < end:
+        time.sleep(3)
+        rc, out = ssh(host, 'ls %s | grep -qx %s.rc && cat %s/%s.rc' % (CTL, name, CTL, name))
+        if rc == 0 and out.strip():
+            code = int(out.split()[-1])
+            break
+    else:
+        code = None
+    print('STEP %s %s on %s rc=%s' % (T, name, host, code))
+    print(ssh(host, 'tail -n %d %s/%s.log | cut -c1-220' % (show, CTL, name))[1].rstrip(), flush=True)
+    return code
+
+
+def cell(name, code):
+    results.append((name, code))
+    print('CELL %s %s: %s' % (T, name, 'PASS' if code == 0 else 'NOTFINISHED' if code is None else 'FAIL rc=%d' % code), flush=True)
+
+
+def mount(host, tag):
+    screen(host, 'mount-' + tag, '%s mkdir -p %s && exec %s/efs-fuse %s %s -f -ofsname=none,subtype=efs-fuse' % (ENV, MNT, TREE, SEED, MNT))
+    for _ in range(40):
+        time.sleep(1)
+        if ssh(host, 'mountpoint -q ' + MNT)[0] == 0:
+            return
+    raise SystemExit('mount on %s did not come up' % host)
+
+
+def umount(host):
+    print('umount %s rc=%d' % (host, ssh(host, 'fusermount3 -u ' + MNT)[0]))
+
+
+rc, out = ssh(A, 'mkdir -p %s && ! ls %s | grep -q . && echo fresh' % (CTL, CTL))
+assert 'fresh' in out, 'run directory not fresh: ' + out
+try:
+    for i, (host, ip, vol) in M.items():
+        screen(host, 'member%d' % i, 'exec bash %s/scripts_wire_member.sh %s %d %s:%d %s %s/%s/n%d %s' %
+               (BASE, CTL, i, ip, PORT + i, SEED, vol, RUN, i, T))
+    for _ in range(90):
+        time.sleep(2)
+        if ssh(A, 'grep -q "raft-host: formed: 3" %s/n1.log' % CTL)[0] == 0:
+            break
+    else:
+        raise SystemExit('cluster did not form')
+    mount(A, 'a')
+    mount(B, 'b')
+    cell('posix-core', step(A, 'posix-core', 'cd %s && python3 tests/posix/posix_suite.py %s --suite core' % (TREE, MNT), 1500, 30))
+    persist = 'cd %s && python3 tests/posix/posix_persist.py %s --tag wire --phase ' % (TREE, MNT)
+    code = step(A, 'persist-prepare', persist + 'prepare', 600)
+    if code == 0:
+        umount(A)
+        mount(A, 'a2')
+        code = step(A, 'persist-verify', persist + 'verify', 600)
+    cell('durability', code)
+    code = step(A, 'two-prepare', 'cd %s && python3 tests/posix/posix_2client.py --prepare %s --parent two' % (TREE, MNT), 300)
+    if code == 0:
+        umount(B)
+        mount(B, 'b2')
+        r = subprocess.run([sys.executable, SRC + '/tests/posix/posix_2client.py', '--remote', A, B, '--mnt', MNT, '--parent', 'two',
+                            '--ssh', ORCD, '--remote-script-a', TREE + '/tests/posix/posix_2client.py',
+                            '--remote-script-b', TREE + '/tests/posix/posix_2client.py'], capture_output=True, text=True, timeout=1800)
+        ssh(A, 'cat > %s/two-client.log' % CTL, data=r.stdout + r.stderr)
+        print('\n'.join(l[:220] for l in (r.stdout + r.stderr).splitlines() if 'FAIL' in l or 'ERROR' in l or 'pass' in l.lower() and 'fail' in l.lower()))
+        code = r.returncode
+    cell('posix-2client', code)
+    for bs in ('1M', '64K'):
+        name = 'big-' + bs
+        code = step(A, name + '-write', 'set -o pipefail; %s gen %s 4096 | dd of=%s/%s bs=%s iflag=fullblock conv=fsync' %
+                    (DATA, name, MNT, name, bs), 1800, 4)
+        if code == 0:
+            code = step(B, name + '-read', 'set -o pipefail; w=$(%s sha %s 4096); g=$(dd if=%s/%s bs=%s | sha256sum | cut -d" " -f1); '
+                        'echo want $w; echo got $g; ls -l %s/%s; [ $w = $g ]' % (DATA, name, MNT, name, bs, MNT, name), 1800, 6)
+        cell('4GiB-' + bs, code)
+    code = step(A, 'k401-write', 'set -o pipefail; %s gen k401 1024 | dd of=%s/k401 bs=1M iflag=fullblock conv=fsync' % (DATA, MNT), 900, 3)
+    if code == 0:
+        screen(A, 'busy', '%s busy %s/other %s/busy-stop' % (DATA, MNT, CTL))
+        code = step(B, 'k401-reads', '%s reads %s/k401 k401 1024' % (DATA, MNT), 1800, 10)
+        ssh(A, 'touch %s/busy-stop' % CTL)
+        time.sleep(10)
+        print(ssh(A, 'cat %s/busy.log; ls %s | grep -x busy.rc && cat %s/busy.rc' % (CTL, CTL, CTL))[1].strip())
+    cell('k401-reads', code)
+    code = step(A, 'stopwrite', '%s stopwrite %s/stopped stopped 4096 %s' % (DATA, MNT, CTL), 1800, 6)
+    if code == 0:
+        code = step(B, 'stopread', 'set -o pipefail; w=$(%s sha stopped 4096); g=$(dd if=%s/stopped bs=1M | sha256sum | cut -d" " -f1); '
+                    'echo want $w; echo got $g; [ $w = $g ]' % (DATA, MNT), 1800, 6)
+    cell('member-stop-write', code)
+finally:
+    for host in (A, B):
+        umount(host)
+    ssh(A, 'touch %s/quit' % CTL)
+    time.sleep(20)
+    print(ssh(A, 'cat %s/pids.log; cd %s; grep -h "transport " n*.log mount-*.log | cut -c1-160' % (CTL, CTL))[1])
+    print('RESULTS %s %s' % (T, results))
+    print('DONE', T)
