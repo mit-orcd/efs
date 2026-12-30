@@ -1034,6 +1034,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_write_acceptance_gate.py
 	python3 tests/test_write_gate_refusal.py
 	python3 tests/test_mount_identity_rpc.py
+	python3 tests/test_k466_release_log.py
 	python3 tests/test_flock_description_release.py
 	python3 tests/test_k226_record_lock_release.py
 	python3 tests/test_readdir_permission_authority.py

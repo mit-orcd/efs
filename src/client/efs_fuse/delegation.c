@@ -337,6 +337,7 @@ static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
     draining = &p;
     efs_client_recall_progress = note_recall_progress;
     int rc = quiesce(f, w);
+    const char *step = rc == EFS_OK ? "flush" : "quiesce";
     if (rc == EFS_OK) {
         struct efs_unknown_report removed = {0};
         if (v->reclaimed && v->phase == EFS_DELEG_RECALL && v->owner && !v->owner_fenced) {
@@ -360,6 +361,8 @@ static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
     f->refused = rc == EFS_ERR_QUOTA && f->exclusive;
     pthread_mutex_unlock(&mu);
     if (rc != EFS_OK) {
+        fprintf(stderr, "delegation-error ino=%llu step=%s rc=%d\n",
+                (unsigned long long)f->ino, step, rc);
         pthread_mutex_lock(&mu);
         /* A read-only open does not fail for room: its next look finds f->refused. */
         for (struct open_drain_wait *d = f->open_drains; d; d = d->next)
@@ -431,6 +434,9 @@ static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
             rc = EFS_ERR_NET;
     }
 #endif
+    if (rc != EFS_OK)
+        fprintf(stderr, "delegation-error ino=%llu step=%s rc=%d\n",
+                (unsigned long long)f->ino, action == EFS_DELEG_SURRENDER ? "surrender" : "grant-ack", rc);
     *waiting = rc == EFS_OK ? 2 : 1;
     return rc;
 }
@@ -604,21 +610,26 @@ static int reconcile(struct efs_file_delegation *f, int opening, int closing)
 {
     struct efs_opid id;
     int rc = identity(&id);
-    if (rc != EFS_OK)
+    if (rc != EFS_OK) {
+        fprintf(stderr, "delegation-error ino=%llu step=identity rc=%d\n", (unsigned long long)f->ino, rc);
         return rc;
+    }
     struct efs_wait_scope scope;
     efs_wait_scope_enter(&scope, efs_client_rpc_deadline_ms());
     struct efs_wait w;
     efs_wait_begin(&w);
     struct recall_wait seen = {0};
     int terminal = 0;
+    const char *step;
     for (;;) {
         int waiting;
+        step = "transition";
         uint64_t previous = recall_deadline(&w);
         rc = wb_lock_budget(&f->transition);
         efs_client_rpc_set_deadline_ms(previous);
         if (rc != EFS_OK)
             break;
+        step = "observe";
         rc = observe(f, &id, opening, closing, &waiting, &w, &seen, NULL);
         transition_release(f);
         if (rc == EFS_OK && !waiting)
@@ -631,6 +642,7 @@ static int reconcile(struct efs_file_delegation *f, int opening, int closing)
         }
         if (rc == EFS_OK && waiting == 2)
             continue;
+        step = "recall-wait";
         pthread_mutex_lock(&mu);
         rc = efs_wait_cond(&w, &f->changed, &mu, NULL, efs_wait_now_ms() + 20);
         pthread_mutex_unlock(&mu);
@@ -640,7 +652,11 @@ static int reconcile(struct efs_file_delegation *f, int opening, int closing)
     efs_wait_operation_moved(w.seen_ms); /* a recall's progress is the caller's too */
     efs_wait_end(&w, NULL);
     efs_wait_scope_leave(&scope);
-    return !terminal && rc == EFS_ERR_BUSY ? EFS_ERR_NO_QUORUM : rc;
+    if (!terminal && rc == EFS_ERR_BUSY)
+        rc = EFS_ERR_NO_QUORUM;
+    if (rc != EFS_OK)
+        fprintf(stderr, "delegation-error ino=%llu step=%s rc=%d\n", (unsigned long long)f->ino, step, rc);
+    return rc;
 }
 
 static void *drain_callbacks(void *unused)

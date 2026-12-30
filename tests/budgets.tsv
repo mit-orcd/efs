@@ -455,6 +455,7 @@ python3 tests/test_k372_silent_owner.py	30	1	fast suite, 30 s ceiling	test	clien
 python3 tests/test_open_retry_fairness.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.open	A blocked lease admission must leave time for the CREATE owning its slot
 python3 tests/test_write_acceptance_gate.py	30	1	fast suite, 30 s ceiling	test	client/write,client/progress	Run actual write acceptance and REPORT exclusion through an early reclaim
 python3 tests/test_mount_identity_rpc.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	Actual HOLD/lock RPCs share a full UUID and admit the session (K5)
+python3 tests/test_k466_release_log.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse/delegation,client/efs_fuse/release	K466: reconcile and RELEASE identify failing step, inode and result.
 python3 tests/test_flock_description_release.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.release	Actual FUSE callbacks: flock follows the kernel open-description release
 python3 tests/test_k226_record_lock_release.py	5	1	fast suite row; fcstor005 (Dec 1), eight copies at once, three rounds, 24 runs: slowest 0.27 s	test	client/efs_fuse.plock_init,client/efs_fuse.ll_run	K226: the FLUSH of a lock owner releases its record locks, and no request for a file that never took one
 python3 tests/test_readdir_permission_authority.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.getattr	Production listing checks fresh permissions before any enumeration RPC
