@@ -1,0 +1,40 @@
+host	full path	which report names it	listing
+node9900	/data1/efs/src/b1e8ac72db00-grok106	grok-106/STATUS.md, grok-106/K359.md, grok-106/K608.md, grok-106/K654.md	drwxr-sr-x 13 erbmi1 erbmi1 4096 Dec 29 16:48 /data1/efs/src/b1e8ac72db00-grok106
+node9900	/data1/efs/src/76edfe4ac390-grok106	grok-106/STATUS.md, grok-106/K608.md	drwxr-sr-x 13 erbmi1 erbmi1 4096 Dec 29 17:01 /data1/efs/src/76edfe4ac390-grok106
+node9900	/data1/efs/runs/grok106-k608-count	grok-106/STATUS.md	drwxr-sr-x 5 erbmi1 erbmi1 60 Dec 29 14:46 /data1/efs/runs/grok106-k608-count
+node9900	/data1/efs/mounts/grok106-k608-count	grok-106/STATUS.md	drwxr-sr-x 3 erbmi1 erbmi1 23 Dec 29 14:46 /data1/efs/mounts/grok106-k608-count
+node9900	/data1/efs/logs/b1e8ac72db00-grok106/grok106-k608-count	grok-106/STATUS.md, grok-106/K608.md	drwxr-sr-x 2 erbmi1 erbmi1 106 Dec 29 14:46 /data1/efs/logs/b1e8ac72db00-grok106/grok106-k608-count
+node9900	/data1/efs/runs/grok106-k608-base	grok-106/STATUS.md	drwxr-sr-x 4 erbmi1 erbmi1 50 Dec 29 16:17 /data1/efs/runs/grok106-k608-base
+node9900	/data1/efs/mounts/grok106-k608-base	grok-106/STATUS.md	drwxr-sr-x 3 erbmi1 erbmi1 25 Dec 29 16:17 /data1/efs/mounts/grok106-k608-base
+node9900	/data1/efs/logs/b1e8ac72db00-grok106/grok106-k608-base	grok-106/STATUS.md	drwxr-sr-x 2 erbmi1 erbmi1 145 Dec 29 16:17 /data1/efs/logs/b1e8ac72db00-grok106/grok106-k608-base
+node9900	/data1/efs/runs/grok106-k608-mt-base	grok-106/STATUS.md	drwxr-sr-x 4 erbmi1 erbmi1 41 Dec 29 16:46 /data1/efs/runs/grok106-k608-mt-base
+node9900	/data1/efs/mounts/grok106-k608-mt-base	grok-106/STATUS.md	drwxr-sr-x 3 erbmi1 erbmi1 26 Dec 29 16:47 /data1/efs/mounts/grok106-k608-mt-base
+node9900	/data1/efs/logs/b1e8ac72db00-grok106/grok106-k608-mt-base	grok-106/STATUS.md	drwxr-sr-x 2 erbmi1 erbmi1 121 Dec 29 16:48 /data1/efs/logs/b1e8ac72db00-grok106/grok106-k608-mt-base
+node9900	/data1/efs/runs/grok106-k608-tests	grok-106/STATUS.md	drwxr-sr-x 13 erbmi1 erbmi1 282 Dec 29 16:29 /data1/efs/runs/grok106-k608-tests
+node9900	/data1/efs/mounts/grok106-k608-tests	grok-106/STATUS.md	drwxr-sr-x 3 erbmi1 erbmi1 25 Dec 29 16:26 /data1/efs/mounts/grok106-k608-tests
+node9900	/data1/efs/logs/76edfe4ac390-grok106/grok106-k608-tests	grok-106/STATUS.md, grok-106/K608.md	drwxr-sr-x 3 erbmi1 erbmi1 138 Dec 29 16:26 /data1/efs/logs/76edfe4ac390-grok106/grok106-k608-tests
+node9900	/data1/efs/runs/grok106-k608-gate	grok-106/STATUS.md	drwxr-sr-x 7 erbmi1 erbmi1 96 Dec 29 16:34 /data1/efs/runs/grok106-k608-gate
+node9900	/data1/efs/mounts/grok106-k608-gate	grok-106/STATUS.md	drwxr-sr-x 3 erbmi1 erbmi1 27 Dec 29 16:33 /data1/efs/mounts/grok106-k608-gate
+node9900	/data1/efs/logs/76edfe4ac390-grok106/grok106-k608-gate	grok-106/STATUS.md	drwxr-sr-x 2 erbmi1 erbmi1 84 Dec 29 16:34 /data1/efs/logs/76edfe4ac390-grok106/grok106-k608-gate
+node9900	/data1/efs/runs/grok106-k608-mt-branch	grok-106/STATUS.md	drwxr-sr-x 4 erbmi1 erbmi1 43 Dec 29 17:00 /data1/efs/runs/grok106-k608-mt-branch
+node9900	/data1/efs/mounts/grok106-k608-mt-branch	grok-106/STATUS.md	drwxr-sr-x 3 erbmi1 erbmi1 28 Dec 29 17:00 /data1/efs/mounts/grok106-k608-mt-branch
+node9900	/data1/efs/logs/76edfe4ac390-grok106/grok106-k608-mt-branch	grok-106/STATUS.md	drwxr-sr-x 2 erbmi1 erbmi1 125 Dec 29 17:01 /data1/efs/logs/76edfe4ac390-grok106/grok106-k608-mt-branch
+node9900	/data1/efs/runs/grok106-k608-rate	grok-106/STATUS.md	drwxr-sr-x 15 erbmi1 erbmi1 241 Dec 29 17:19 /data1/efs/runs/grok106-k608-rate
+node9900	/data1/efs/mounts/grok106-k608-rate	grok-106/STATUS.md	drwxr-sr-x 8 erbmi1 erbmi1 94 Dec 29 17:19 /data1/efs/mounts/grok106-k608-rate
+node9900	/data1/efs/logs/76edfe4ac390-grok106/grok106-k608-rate	grok-106/STATUS.md, grok-106/K608.md	drwxr-sr-x 2 erbmi1 erbmi1 81 Dec 29 17:14 /data1/efs/logs/76edfe4ac390-grok106/grok106-k608-rate
+fstor007	/data1/efs/src/76edfe4ac390-grok106	grok-106/STATUS.md, grok-106/K608.md	drwxr-sr-x 11 erbmi1 erbmi1 4096 Dec 29 16:44 /data1/efs/src/76edfe4ac390-grok106
+fstor007	/data1/efs/runs/grok106-k608-asan	grok-106/STATUS.md	drwxr-sr-x 4 erbmi1 erbmi1 41 Dec 29 16:44 /data1/efs/runs/grok106-k608-asan
+fstor007	/data1/efs/logs/76edfe4ac390-grok106/grok106-k608-asan	grok-106/STATUS.md	drwxr-sr-x 2 erbmi1 erbmi1 88 Dec 29 16:44 /data1/efs/logs/76edfe4ac390-grok106/grok106-k608-asan
+node9900	/data1/efs/runs/grok106-k359-count	grok-106/STATUS.md, grok-106/K359.md	drwxr-sr-x 6 erbmi1 erbmi1 82 Dec 29 14:53 /data1/efs/runs/grok106-k359-count
+node9900	/data1/efs/mounts/grok106-k359-count	grok-106/STATUS.md	drwxr-sr-x 3 erbmi1 erbmi1 23 Dec 29 14:52 /data1/efs/mounts/grok106-k359-count
+node9900	/data1/efs/logs/b1e8ac72db00-grok106/grok106-k359-count	grok-106/STATUS.md, grok-106/K359.md	drwxr-sr-x 2 erbmi1 erbmi1 106 Dec 29 14:52 /data1/efs/logs/b1e8ac72db00-grok106/grok106-k359-count
+node9900	/data1/efs/runs/grok106-k654-count	grok-106/STATUS.md	drwxr-sr-x 5 erbmi1 erbmi1 60 Dec 29 15:01 /data1/efs/runs/grok106-k654-count
+node9900	/data1/efs/mounts/grok106-k654-count	grok-106/STATUS.md	drwxr-sr-x 5 erbmi1 erbmi1 60 Dec 29 15:01 /data1/efs/mounts/grok106-k654-count
+node9900	/data1/efs/logs/b1e8ac72db00-grok106/grok106-k654-count	grok-106/STATUS.md, grok-106/K654.md	drwxr-sr-x 2 erbmi1 erbmi1 187 Dec 29 15:01 /data1/efs/logs/b1e8ac72db00-grok106/grok106-k654-count
+node9900	/data1/efs/src/8a1a1e968504-grok106	grok-106/STATUS.md	drwxr-sr-x 11 erbmi1 erbmi1 4096 Dec 29 15:11 /data1/efs/src/8a1a1e968504-grok106
+node9900	/data1/efs/runs/grok106-k637-unit	grok-106/STATUS.md	drwxr-sr-x 3 erbmi1 erbmi1 25 Dec 29 15:11 /data1/efs/runs/grok106-k637-unit
+node9900	/data1/efs/logs/8a1a1e968504-grok106/grok106-k637-unit	grok-106/STATUS.md	drwxr-sr-x 2 erbmi1 erbmi1 68 Dec 29 15:11 /data1/efs/logs/8a1a1e968504-grok106/grok106-k637-unit
+node9900	/data1/efs/src/42b594f2c662-grok106	grok-106/STATUS.md, grok-106/K637.md	drwxr-sr-x 12 erbmi1 erbmi1 4096 Dec 29 15:18 /data1/efs/src/42b594f2c662-grok106
+node9900	/data1/efs/runs/grok106-gate	grok-106/STATUS.md	drwxr-sr-x 4 erbmi1 erbmi1 41 Dec 29 15:18 /data1/efs/runs/grok106-gate
+node9900	/data1/efs/mounts/grok106-gate	grok-106/STATUS.md	drwxr-sr-x 3 erbmi1 erbmi1 26 Dec 29 15:18 /data1/efs/mounts/grok106-gate
+node9900	/data1/efs/logs/42b594f2c662-grok106/grok106-gate	grok-106/STATUS.md	drwxr-sr-x 3 erbmi1 erbmi1 106 Dec 29 15:18 /data1/efs/logs/42b594f2c662-grok106/grok106-gate
