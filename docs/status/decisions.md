@@ -29,6 +29,17 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D250 (Dec 29, 2026): 1.0.5 and 1.0.6 stay open
+
+Asked "Close 1.0.5 and 1.0.6 without a release?", Mike answered, typed in the tech lead's session: "Keep them open".
+
+- State: the packages of Astra ([1.0.5](2026-12/astra-105-closed-20261229.md)) and Grok ([1.0.6](2026-12/grok-106-closed-20261229.md))
+  have ended without a change to ship. Neither release has a builder now.
+- 1.0.5 (D244) still holds [K671](k/K671.md), and [K424](k/K424.md)'s figure on 1.0.3's code. Both are measured in 1.0.4's
+  comparison with 1.0.3.
+- 1.0.6 (D245) still holds [K608](k/K608.md): the change taken back is tried again with a same-build pair on hosts held alone.
+- Further rows for either are Mike's; none is named yet.
+
 ## D249 (Dec 29, 2026): what stays out of 1.0.4
 
 Asked "Add K559 and K630 to 1.0.4 and leave the other 23 for later?", Mike answered, typed in the tech lead's session: "Yes, do that".
