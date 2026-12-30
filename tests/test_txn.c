@@ -1306,11 +1306,12 @@ static void test_k218_resolved_walk(void)
     efs_kv_lsm_close(kv);
 }
 
-/* A receipt that finds no room in its window (a mount more than 16 ids past its acknowledgement) is logged. */
+/* A receipt more than one window past the mount's acknowledgement is logged. */
 static void test_k218_dropped_receipt_logged(void)
 {
     struct efs_kv *kv = efs_kv_mem_create();
-    struct efs_txid t[17];
+    enum { slots = EFS_OPID_REPLY_CACHE };
+    struct efs_txid t[slots + 1];
     struct efs_txn_parts p = two(1, 2);
     struct efs_opid_req q = {.id = {.client_uuid = {0xab, 0xcd}, .session_epoch = 1}};
     struct efs_opid_reply rep = {.rc = EFS_OK, .ino = 42};
@@ -1320,24 +1321,26 @@ static void test_k218_dropped_receipt_logged(void)
 
     CHECK(efs_session_establish(kv, 1, q.id.client_uuid, 1) == EFS_OK &&
               efs_kv_key_opid(1, q.id.client_uuid, 1, key, &kl) == EFS_OK, "session");
-    for (int i = 0; i < 17; i++) {
+    for (int i = 0; i <= slots; i++) {
         tid(&t[i], (uint8_t)(60 + i));
         q.id.seq = (uint64_t)i + 1;
         CHECK(efs_txn_prepare_opid(kv, &t[i], &p, key, kl, &q, &rep) == EFS_OK, "receipt");
     }
-    for (int i = 0; i < 16; i++)
+    for (int i = 0; i < slots; i++)
         CHECK(efs_txn_resolve(kv, &t[i], 1, EFS_TXN_COMMIT) == EFS_OK, "recorded");
     efs_test_path(path, sizeof(path), "efs-k218-log-XXXXXX");
     int fd = efs_test_mkstemp(path), saved = dup(2);
     CHECK(fd >= 0 && saved >= 0, "capture");
     fflush(stderr);
     dup2(fd, 2);
-    int rc = efs_txn_resolve(kv, &t[16], 1, EFS_TXN_COMMIT);
+    int rc = efs_txn_resolve(kv, &t[slots], 1, EFS_TXN_COMMIT);
     fflush(stderr);
     dup2(saved, 2);
     ssize_t n = pread(fd, said, sizeof(said) - 1, 0);
     close(fd); close(saved); unlink(path);
-    CHECK(rc == EFS_OK && n > 0 && strstr(said, "receipt not recorded: shard=1 client=abcd0000/1 seq=17"),
+    char expected[128];
+    snprintf(expected, sizeof(expected), "receipt not recorded: shard=1 client=abcd0000/1 seq=%d ", slots + 1);
+    CHECK(rc == EFS_OK && n > 0 && strstr(said, expected),
           "the dropped receipt names the mount and the sequence");
     CHECK(efs_txn_opid_busy(kv, key, kl, 17) == EFS_OK, "and its entry is gone");
     efs_kv_mem_free(kv);

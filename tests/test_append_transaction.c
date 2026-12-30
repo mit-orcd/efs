@@ -215,11 +215,11 @@ static void bounds_and_pending(void)
   t.bytes[0]=62+seq;assert(efs_meta_execute_append(a,&t,&ops,kv)==EFS_OK);
   assert(efs_meta_apply_append_resolve(kv,ino,a->offset,EFS_META_APPEND_COMPLETED)==EFS_OK);
  }
- q=identity(17,0);assert(efs_meta_capture_append(kv,ino,8,&q,decision,kv,a)==EFS_ERR_BUSY);
+ q=identity(EFS_OPID_REPLY_CACHE+1,0);assert(efs_meta_capture_append(kv,ino,8,&q,decision,kv,a)==EFS_ERR_BUSY);
  assert(efs_meta_append_result(kv,ino,8,&q,&off)==EFS_ERR_NOT_FOUND);
- q=identity(17,16);assert(efs_meta_capture_append(kv,ino,8,&q,decision,kv,a)==EFS_OK);
- q=identity(18,18);assert(efs_meta_capture_append(kv,ino,8,&q,decision,kv,b)==EFS_ERR_INVAL);
- q=identity(18,17);assert(efs_meta_capture_append(kv,ino,UINT64_MAX,&q,decision,kv,b)==EFS_ERR_INVAL);
+ q=identity(EFS_OPID_REPLY_CACHE+1,EFS_OPID_REPLY_CACHE);assert(efs_meta_capture_append(kv,ino,8,&q,decision,kv,a)==EFS_OK);
+ q=identity(EFS_OPID_REPLY_CACHE+2,EFS_OPID_REPLY_CACHE+2);assert(efs_meta_capture_append(kv,ino,8,&q,decision,kv,b)==EFS_ERR_INVAL);
+ q=identity(EFS_OPID_REPLY_CACHE+2,EFS_OPID_REPLY_CACHE+1);assert(efs_meta_capture_append(kv,ino,UINT64_MAX,&q,decision,kv,b)==EFS_ERR_INVAL);
  assert(efs_meta_apply_check(kv)==EFS_OK);free(a);free(b);efs_kv_mem_free(kv);
 }
 struct visit_source {struct efs_kv *base;unsigned rows;};

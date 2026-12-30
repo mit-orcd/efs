@@ -6,8 +6,8 @@ end), compiled into one unit. Stepped clock: clock_gettime and pthread_cond_time
 only the test moves; a waiter re-reads it at each 1 ms real wake-up. Stubbed: the RPC deadline (a thread-local here).
 The caller runs in the request shape LL_REQUEST makes: a request end (30 s) and a follow-only scope; every FUSE call does.
 Cases (fake time):
-  A. Sixteen numbers in use. The oldest ends at 7 s; the seventeenth caller, with no RPC deadline, gets a number then.
-  B. Sixteen in use, nothing ends: BUSY at the request's 30 s without progress, not at 1 s.
+  A. All numbers in use. The oldest ends at 7 s; the next caller, with no RPC deadline, gets a number then.
+  B. All numbers in use, nothing ends: BUSY at the request's 30 s without progress, not at 1 s.
   C. A killed caller (interrupted at 300 ms) ends within 10 ms of the kill.
 Red on 545f57fe9: A and B return BUSY at 1 s, C returns at 1 s.
 Usage: test_k518_opid_admission.py
@@ -73,7 +73,7 @@ int efs_client_rpc_past_deadline(void) { return dl && efs_wait_now_ms() >= dl; }
 '''
 
 TAIL = r'''
-static uint64_t filled[EFS_OPID_REPLY_CACHE]; /* the sixteen numbers in use, oldest first */
+static uint64_t filled[EFS_OPID_REPLY_CACHE]; /* the numbers in use, oldest first */
 static uint64_t filled_seq; /* the oldest number in use */
 static void fill_window(void)
 {
@@ -166,7 +166,7 @@ int main(void)
     pthread_t t;
     int a_ok, b_ok, c_ok, d_ok, e_ok, f_ok;
     uint64_t base;
-    /* A: the oldest number ends at 7 s; the 17th caller, in a request, gets a number then */
+    /* A: the oldest number ends at 7 s; the next caller, in a request, gets a number then */
     reset();
     base = fake_ms;
     t = start(&c, 1, 0, 0);

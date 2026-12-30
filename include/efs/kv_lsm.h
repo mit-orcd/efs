@@ -87,7 +87,8 @@ int efs_kv_lsm_scan_yield(struct efs_kv *, const uint8_t *, uint32_t, uint32_t,
 #define EFS_KV_READER_PACK_V2 2u
 #define EFS_KV_READER_SYMLINK 4u /* targets and EXCL values through 4095 bytes */
 #define EFS_KV_READER_WAL_NUMBERED 8u /* the log is wal.<n>; every store this build writes */
-#define EFS_KV_READER_SUPPORTED (EFS_KV_READER_PACK_V2 | EFS_KV_READER_SYMLINK | EFS_KV_READER_WAL_NUMBERED)
+#define EFS_KV_READER_OPID32 16u /* can retain and replay 32 unacknowledged replies */
+#define EFS_KV_READER_SUPPORTED (EFS_KV_READER_PACK_V2 | EFS_KV_READER_SYMLINK | EFS_KV_READER_WAL_NUMBERED | EFS_KV_READER_OPID32)
 int efs_kv_lsm_require_reader(struct efs_kv *, uint32_t required);
 
 /* Test/maintenance hooks. flush returns once every applied record is in a

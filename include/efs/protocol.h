@@ -513,7 +513,9 @@ struct efs_msg_pack_compact_reply {
  * 26 = fragment checksums are 8 bytes (K363); retained abandon, 185/186 (K372); shared with times-fix and K398;
  * 27 = the raft status carries young, log_floor, match_age and image (K475); the declaration and its reply carry the
  * cluster's identity (K398). */
-#define EFS_PROTOCOL_VERSION 31u /* D173: HELLO and its ack carry the member mode, LIST_NODES_REPLY is longer, message 251 is new; 28 is reserved for release 1.0.2 */
+/* 28 reserved for 1.0.2. 31 added member mode, the larger node list and
+ * message 251. With 32, every peer must remember all 32 client replies. */
+#define EFS_PROTOCOL_VERSION 32u
 /* features bit: the declaring end is a daemon (peer_pool.c); a client declares 0. */
 #define EFS_HELLO_F_SERVER 1ull
 /* K398: an operator's tool (efs-mgmt, the harnesses): served with cluster 0. Not authentication. */

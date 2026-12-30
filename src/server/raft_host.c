@@ -16946,6 +16946,16 @@ int server_raft_host_start(struct efsd_server *s)
                 free(h);
             return EFS_ERR_IO;
         }
+        /* Reply rows are count-prefixed. Require a reader for the entire
+         * window before replay or accepting any wider operation stream. */
+        rc = efs_kv_lsm_require_reader(h->kv, EFS_KV_READER_OPID32);
+        if (rc != EFS_OK) {
+            /* sync: startup, before the reporter exists */
+            fprintf(stderr, "raft-host: cannot persist the replay window requirement rc=%d\n", rc);
+            efs_kv_lsm_close(h->kv);
+            free(h);
+            return rc;
+        }
         h->disk = efs_raft_disk_open(logdir, EFS_RAFT_DISK_SYNC);
         if (!h->disk) {
             /* sync: startup, before the reporter exists */

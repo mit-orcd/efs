@@ -31,6 +31,9 @@ static int import_barrier_item(const uint8_t *key, uint32_t klen,
     if (klen < 3)
         return EFS_OK;
     kind = key[2];
+    if (kind == EFS_KV_KIND_OPID || kind == EFS_KV_KIND_WAIT_WINDOW ||
+        kind == EFS_KV_KIND_LEASE_EDGE)
+        *required |= EFS_KV_READER_OPID32;
     if (kind == EFS_KV_KIND_INTENT) {
         /* EXCL envelopes contain the original data-key kind at key[3]. */
         if (klen < 4 || vlen < 17 || !val[16] || val[16] > EFS_TXN_MAX_PART)

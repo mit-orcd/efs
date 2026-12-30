@@ -34,14 +34,14 @@ static void exercise(struct efs_kv *kv,efs_ino_t ino)
         assert(efs_meta_apply_append_resolve(kv,ino,off,EFS_META_APPEND_COMPLETED)==EFS_OK);
     }
     assert(efs_meta_apply_append_state(kv,ino,&wm,&frontier,&open)==EFS_OK && !wm && !open);
-    q=identity(17,0);off=999;
+    q=identity(EFS_OPID_REPLY_CACHE+1,0);off=999;
     assert(efs_meta_apply_append_reserve_durable(kv,ino,8,&q,coord,kv,&off)==EFS_ERR_BUSY && off==999);
     assert(efs_meta_apply_append_state(kv,ino,&wm,&frontier,&open)==EFS_OK && !wm && !open);
-    q=identity(17,16);
-    assert(efs_meta_apply_append_reserve_durable(kv,ino,8,&q,coord,kv,&off)==EFS_OK && off==128);
+    q=identity(EFS_OPID_REPLY_CACHE+1,EFS_OPID_REPLY_CACHE);
+    assert(efs_meta_apply_append_reserve_durable(kv,ino,8,&q,coord,kv,&off)==EFS_OK && off==8*EFS_OPID_REPLY_CACHE);
     q=identity(1,0);off=999;
     assert(efs_meta_append_result(kv,ino,8,&q,&off)==EFS_ERR_STALE && off==999);
-    q=identity(18,18);
+    q=identity(EFS_OPID_REPLY_CACHE+2,EFS_OPID_REPLY_CACHE+2);
     assert(efs_meta_apply_append_reserve_durable(kv,ino,8,&q,coord,kv,&off)==EFS_ERR_INVAL);
 }
 static efs_ino_t create(struct efs_kv *kv)
@@ -114,7 +114,7 @@ int main(void)
     struct efs_meta_row row;assert(efs_meta_apply_get_inode(kv,ino,&row)==EFS_OK);
     assert(efs_meta_apply_unlink(kv,EFS_ROOT_INO,"append",2)==EFS_OK);
     assert(efs_meta_apply_reap_done(kv,ino,row.generation)==EFS_OK);
-    q=identity(17,16);assert(efs_meta_append_result(kv,ino,8,&q,&off)==EFS_ERR_NOT_FOUND);
+    q=identity(EFS_OPID_REPLY_CACHE+1,EFS_OPID_REPLY_CACHE);assert(efs_meta_append_result(kv,ino,8,&q,&off)==EFS_ERR_NOT_FOUND);
     assert(efs_meta_apply_get_inode(kv,ino,&row)==EFS_ERR_NOT_FOUND);
     efs_kv_mem_free(kv);
     char dir[EFS_TEST_PATH];efs_test_path(dir,sizeof(dir),"efs-append-receipt-XXXXXX");assert(efs_test_mkdtemp(dir));
@@ -122,10 +122,10 @@ int main(void)
     pid_t child=fork();assert(child>=0);
     if(!child){kv=efs_kv_lsm_open(dir,NULL);assert(kv);exercise(kv,ino);_exit(0);}
     int status;assert(waitpid(child,&status,0)==child && WIFEXITED(status) && !WEXITSTATUS(status));
-    kv=efs_kv_lsm_open(dir,NULL);assert(kv);q=identity(17,16);
-    assert(efs_meta_apply_append_reserve_durable(kv,ino,8,&q,coord,kv,&off)==EFS_OK && off==128);
+    kv=efs_kv_lsm_open(dir,NULL);assert(kv);q=identity(EFS_OPID_REPLY_CACHE+1,EFS_OPID_REPLY_CACHE);
+    assert(efs_meta_apply_append_reserve_durable(kv,ino,8,&q,coord,kv,&off)==EFS_OK && off==8*EFS_OPID_REPLY_CACHE);
     q=identity(1,0);assert(efs_meta_apply_append_reserve_durable(kv,ino,8,&q,coord,kv,&off)==EFS_ERR_STALE);
-    assert(efs_meta_apply_append_state(kv,ino,&wm,&frontier,&open)==EFS_OK && wm==136 && open==1);
+    assert(efs_meta_apply_append_state(kv,ino,&wm,&frontier,&open)==EFS_OK && wm==8*(EFS_OPID_REPLY_CACHE+1) && open==1);
     efs_kv_lsm_close(kv);
     DIR *d=opendir(dir);assert(d);struct dirent *e;
     while((e=readdir(d))) {if(e->d_name[0]=='.')continue;char p[512];snprintf(p,sizeof(p),"%s/%s",dir,e->d_name);assert(!unlink(p));}

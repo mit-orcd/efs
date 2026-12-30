@@ -105,10 +105,11 @@ int main(void){struct efs_kv*kv=efs_kv_mem_create();assert(kv);seed(kv,42,0);
  kv=restart(kv);assert(!change(kv,42,1,0,200));current_time(kv,42,300,3);
  fail_at=total_prepares+3;assert(change(kv,42,3,0,400)==EFS_ERR_STALE&&aborts==1&&!receipt_intent&&!staged_count);current_time(kv,42,300,3);fail_at=0;
  struct efs_opid_req three=request(3,0);struct efs_opid_reply rep;assert(!efs_meta_apply_opid_probe(kv,efs_kv_inode_shard(42),&three.id,&rep));assert(!change(kv,42,3,0,400));
- for(uint64_t seq=4;seq<=16;seq++){struct efs_opid_req q=request(seq,0);struct efs_opid_reply reply={.rc=0,.ino=42};uint8_t k[EFS_KV_KEY_MAX],v[EFS_OPID_VAL_MAX];struct efs_kv_item it;assert(opid_item(kv,efs_kv_inode_shard(42),&q,&reply,k,v,&it)==1);assert(!efs_kv_batch(kv,&it,1));}
- before=total_prepares;assert(change(kv,42,17,0,500)==EFS_ERR_BUSY&&total_prepares==before);current_time(kv,42,400,4);
- assert(!change(kv,42,17,16,500));current_time(kv,42,500,5);assert(!change(kv,42,1,0,200));current_time(kv,42,500,5);
- admission=EFS_ERR_FENCED;before=total_prepares;assert(change(kv,42,18,16,600)==EFS_ERR_FENCED&&total_prepares==before);admission=0;efs_kv_mem_free(kv);
+ enum { limit = EFS_OPID_REPLY_CACHE };
+ for(uint64_t seq=4;seq<=limit;seq++){struct efs_opid_req q=request(seq,0);struct efs_opid_reply reply={.rc=0,.ino=42};uint8_t k[EFS_KV_KEY_MAX],v[EFS_OPID_VAL_MAX];struct efs_kv_item it;assert(opid_item(kv,efs_kv_inode_shard(42),&q,&reply,k,v,&it)==1);assert(!efs_kv_batch(kv,&it,1));}
+ before=total_prepares;assert(change(kv,42,limit+1,0,500)==EFS_ERR_BUSY&&total_prepares==before);current_time(kv,42,400,4);
+ assert(!change(kv,42,limit+1,limit,500));current_time(kv,42,500,5);assert(!change(kv,42,1,0,200));current_time(kv,42,500,5);
+ admission=EFS_ERR_FENCED;before=total_prepares;assert(change(kv,42,limit+2,limit,600)==EFS_ERR_FENCED&&total_prepares==before);admission=0;efs_kv_mem_free(kv);
  kv=efs_kv_mem_create();assert(kv);seed(kv,42,1);assert(!change(kv,42,1,0,100));assert(!change(kv,42,2,0,200));
  uint8_t key[EFS_KV_KEY_MAX],v[LANE_VAL];uint32_t kn=0,n=sizeof(v);assert(!efs_kv_key_lane(efs_kv_lane_shard(42,1),42,1,1,key,&kn));assert(!efs_kv_get(kv,key,kn,v,&n));struct lane_rec lane;assert(!unpack_lane(v,n,&lane));assert(lane.fenced_epoch==777&&lane.max_end==999&&lane.present==7&&lane.append_bar==8);lane.max_mtime=1234;lane.seq++;pack_lane(v,&lane);assert(!efs_kv_put(kv,key,kn,v,LANE_VAL));
  kv=restart(kv);assert(!change(kv,42,1,0,100));current_time(kv,42,200,3);n=sizeof(v);assert(!efs_kv_get(kv,key,kn,v,&n));assert(!unpack_lane(v,n,&lane)&&lane.max_mtime==1234&&lane.fenced_epoch==777);

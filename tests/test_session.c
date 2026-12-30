@@ -736,7 +736,7 @@ static void test_guarded_window_bound(void)
         CHECK(efs_lease_guarded_edge(kv,ino,1,&q,EFS_LEASE_EDGE_CLOSE,0)==EFS_OK,"bounded unacknowledged closed row");
         CHECK(efs_lease_any(kv,ino,1)==0,"missing inode CLOSE holds no ownership");
     }
-    uint8_t wkey[EFS_KV_KEY_MAX],wvalue[1024];uint32_t wklen=0,wn=sizeof(wvalue);
+    uint8_t wkey[EFS_KV_KEY_MAX],wvalue[13 + 60 * EFS_OPID_REPLY_CACHE];uint32_t wklen=0,wn=sizeof(wvalue);
     CHECK(efs_kv_key_opid(1,uuid,1,wkey,&wklen)==EFS_OK,"bounded window key");
     wkey[2]=EFS_KV_KIND_LEASE_EDGE;
     CHECK(efs_kv_get(kv,wkey,wklen,wvalue,&wn)==EFS_OK && wn==13+60*EFS_OPID_REPLY_CACHE,"replay storage has a fixed worst-case byte bound");
@@ -1658,15 +1658,17 @@ static void test_k150_window_growth(void)
     for(uint32_t i=0;i<N;i++){put_receipt(kv,FIRST+i,u,0,1000+i,999);put_receipt(kv,FIRST+i,u,1,1000+i,999);}
     struct win_count d=windows_of(kv);
     CHECK(d.rows[0]==c.rows[0]&&d.rows[1]==c.rows[1],"acking alone removes no window (the collect does)");
-    /* hard per-shard bound: a window holds at most 16 receipts (489 bytes) */
-    for(uint64_t s=1001;s<1030;s++){
+    /* The first receipt is already present. Fill the rest, then try one too many. */
+    for(uint64_t s=1001;s<=1000+EFS_OPID_REPLY_CACHE;s++){
         uint8_t key[EFS_KV_KEY_MAX],cur[EFS_OPID_VAL_MAX],out[EFS_OPID_VAL_MAX];uint32_t kl=0,cn=sizeof(cur),on=sizeof(out);
         struct efs_opid_req r={0};struct efs_opid_reply rep={.seq=s};
         memcpy(r.id.client_uuid,u,16);r.id.session_epoch=1;r.id.seq=s;r.ack=999;
         CHECK(!efs_kv_key_opid(FIRST,u,1,key,&kl)&&!efs_kv_get(kv,key,kl,cur,&cn),"cur");
         int rc=efs_opid_fold(cur,cn,u,1,&r,&rep,out,&on);
-        if(rc==EFS_OK)CHECK(!efs_kv_put(kv,key,kl,out,on),"put");
-        else CHECK(rc==EFS_ERR_NOMEM&&on<=EFS_OPID_VAL_MAX,"full window refuses");
+        if(s < 1000 + EFS_OPID_REPLY_CACHE)
+            CHECK(rc == EFS_OK && !efs_kv_put(kv,key,kl,out,on),"all in-window receipts fit");
+        else
+            CHECK(rc == EFS_ERR_NOMEM && cn == EFS_OPID_VAL_MAX,"full window refuses");
     }
     d=windows_of(kv);
     CHECK(d.bytes[0]<=2*N*(uint32_t)EFS_OPID_VAL_MAX,"OPID bytes bounded");

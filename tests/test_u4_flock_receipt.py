@@ -36,12 +36,13 @@ int main(void){struct efs_kv*kv=efs_kv_mem_create();assert(kv);seed(kv,42);
  assert(!efs_kv_mem_fail_next_batch(kv));assert(grant(kv,12,0,500)==EFS_ERR_IO);assert(!efs_lock_count(kv,42,1));
  struct efs_lock_req twelve=request(12,0,500);struct efs_opid_reply rep;assert(!efs_meta_apply_opid_probe(kv,efs_kv_inode_shard(42),&twelve.request.id,&rep));
  assert(!grant(kv,12,0,500));assert(!release(kv,13,0,500));assert(!grant(kv,12,0,500));assert(!efs_lock_count(kv,42,1));
- for(uint64_t seq=14;seq<=16;seq++)assert(!release(kv,seq,0,500));
- assert(grant(kv,17,0,500)==EFS_ERR_BUSY);assert(!efs_lock_count(kv,42,1));
- assert(!grant(kv,17,16,500));assert(!grant(kv,1,0,500));assert(efs_lock_count(kv,42,1)==1);assert(!release(kv,18,16,500));
- admission=EFS_ERR_FENCED;assert(release(kv,18,16,500)==EFS_ERR_FENCED);admission=0;
- struct efs_lock_req wrong=request(19,16,500);wrong.request.id.client_uuid[1]=1;assert(efs_lock_grant(kv,&wrong)==EFS_ERR_INVAL);assert(!efs_lock_count(kv,42,1));
- blocked=1;assert(grant(kv,19,16,500)==EFS_ERR_BUSY);blocked=0;
+ const uint64_t full=EFS_OPID_REPLY_CACHE;
+ for(uint64_t seq=14;seq<=full;seq++)assert(!release(kv,seq,0,500));
+ assert(grant(kv,full+1,0,500)==EFS_ERR_BUSY);assert(!efs_lock_count(kv,42,1));
+ assert(!grant(kv,full+1,full,500));assert(!grant(kv,1,0,500));assert(efs_lock_count(kv,42,1)==1);assert(!release(kv,full+2,full,500));
+ admission=EFS_ERR_FENCED;assert(release(kv,full+2,full,500)==EFS_ERR_FENCED);admission=0;
+ struct efs_lock_req wrong=request(full+3,full,500);wrong.request.id.client_uuid[1]=1;assert(efs_lock_grant(kv,&wrong)==EFS_ERR_INVAL);assert(!efs_lock_count(kv,42,1));
+ blocked=1;assert(grant(kv,full+3,full,500)==EFS_ERR_BUSY);blocked=0;
  efs_kv_mem_free(kv);
  /* Keep the existing per-inode cap: a recorded limit refusal cannot become
   * a grant just because a later unlock frees capacity. */
