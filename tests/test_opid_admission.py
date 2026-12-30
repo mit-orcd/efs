@@ -96,6 +96,7 @@ int efs_client_session_check(void) {
 static int rpc_writer_retry_pause(unsigned attempt) {(void)attempt;usleep(10000);return efs_client_rpc_past_deadline()?EFS_ERR_BUSY:EFS_OK;}
 
 static uint64_t last_ack,last_seq;
+static efs_ino_t owner_parent;
 static int rpc_status_to_efs(uint8_t status) { return status?EFS_ERR_IO:EFS_OK; }
 static int send_msg(uint8_t type,const void *buf,uint32_t length,void *out,uint32_t outlen) {
     assert(!dir_locks);assert(!pthread_mutex_trylock(&g_client.idx_mu));pthread_mutex_unlock(&g_client.idx_mu);
@@ -105,15 +106,18 @@ static int send_msg(uint8_t type,const void *buf,uint32_t length,void *out,uint3
     assert(efs_opid_req_valid(&q));last_ack=q.ack;last_seq=q.id.seq;
     assert(outlen==sizeof(struct efs_msg_inode_reply));memset(out,0,outlen);
     struct efs_msg_inode_reply *reply=out;reply->inode.parent=1;reply->inode.ino=42;
+    if(type==EFS_MSG_INODE_CREATE){
+        struct efs_msg_inode_create req;memcpy(&req,buf,sizeof(req));reply->inode.parent=req.parent;
+    }
     strcpy(reply->inode.name,"test");return EFS_OK;
 }
 static int rpc_send_recv_owner(efs_ino_t ino,uint8_t type,const void *buf,uint32_t length,
                               uint8_t reply,void *out,uint32_t outlen) {
-    (void)ino;(void)reply;return send_msg(type,buf,length,out,outlen);
+    owner_parent=ino;(void)reply;return send_msg(type,buf,length,out,outlen);
 }
 static int rpc_send_recv_dual(uint8_t type,const void *buf,uint32_t length,uint8_t reply,
                               void *out,uint32_t outlen,int unused) {
-    (void)reply;(void)unused;return send_msg(type,buf,length,out,outlen);
+    owner_parent=0;(void)reply;(void)unused;return send_msg(type,buf,length,out,outlen);
 }
 '''+'\n'.join(function(name) for name in ('opid_seed_locked','opid_take_locked','opid_begin','opid_end','opid_suffix',
                                         'rpc_create_target','efs_client_rpc_create','efs_client_rpc_symlink','efs_client_rpc_unlink',
@@ -299,6 +303,18 @@ int main(void) {
     fake_scope=1;fake_stall=3;begin=mono_ms();assert(opid_begin(&q)<0 && mono_ms()-begin<500);
     fake_scope=fake_stall=0;
     for(int i=0;i<EFS_OPID_REPLY_CACHE;i++)opid_end(i);
+    /* Nested directory requests prefer the parent group only when every
+     * voter hosts both groups. Root, unknown and larger sets stay dual. */
+    for(unsigned nodes=0;nodes<=4;nodes++){
+        g_client.node_count=nodes;
+        for(efs_ino_t parent=EFS_ROOT_INO;parent<=3;parent++){
+            owner_parent=99;before=calls;next=g_client.opid_next;
+            assert(efs_client_rpc_create(1,parent,"test",S_IFDIR|0700,0,0,0,NULL,NULL)==EFS_OK);
+            assert(calls==before+1 && last_seq==next && g_client.opid_next==next+1);
+            assert(owner_parent==((parent!=EFS_ROOT_INO && nodes>=1 && nodes<=3)?parent:0));
+        }
+    }
+    puts("MKDIR owner routing and one identity per request PASS");
     before=calls;
     g_client.opid_next=UINT64_MAX;
     begin=mono_ms();test_deadline=begin+3000;

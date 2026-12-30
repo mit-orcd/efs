@@ -2120,11 +2120,17 @@ static int rpc_create_target(efs_export_id_t export_id, efs_ino_t parent,
             (unsigned long long)parent,name?name:"");
     slen = opid_suffix(buf, sizeof(*req), &q);
     struct efs_msg_inode_reply r;
-    /* Files co-locate with the parent (one group). MKDIR scatters the
-     * child inode, so a parent-group-only voter has to bounce the whole
-     * RPC to a dual-host — an extra RTT on ~half of mkdirs. Send dirs
-     * to a dual-host so both groups are local. */
-    int rc = S_ISDIR(mode)
+    /* Nested mkdir keeps its parent's group (efs_kv_mkdir_shard).
+     * With one to three members both voter sets are identical, so the
+     * parent leader also hosts any other group needed for a hashed name.
+     * Keep dual routing for root scatter and unknown or distinct sets. */
+    int dual = S_ISDIR(mode);
+    if (dual && parent != EFS_ROOT_INO) {
+        uint32_t nodes = __atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE);
+        if (nodes >= 1 && nodes <= 3)
+            dual = 0;
+    }
+    int rc = dual
                  ? rpc_send_recv_dual(EFS_MSG_INODE_CREATE, buf, slen,
                                       EFS_MSG_INODE_CREATE_REPLY, &r,
                                       sizeof(r), 0)
