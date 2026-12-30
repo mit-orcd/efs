@@ -8,7 +8,8 @@ reason in one line, do not try it in another form, and go on with the next step.
 1. WHAT IS THERE
 - Three members, one per host: voter 1 on fcstor004, voter 2 on fcstor009, voter 3 on fcstor011. All stopped.
 - Their stores, kept in place: /data1/03/astra102-d173-three-t0gbig-20261230/n1 (fcstor004), .../n2 (fcstor009),
-  .../n3 (fcstor011). They hold 14,328,000 files in 14,328 directories; 14,342,329 inode rows per voter.
+  .../n3 (fcstor011). They hold 14,328,000 files; 14,486,201 inode rows per voter at the last stop (files, directories of
+  later test rounds, and the top directory).
   THIS IS THE ONLY COPY. Nothing in this text repairs, copies, moves or empties a store.
 - Programs: /tmp/efs/bin/0f3e66927024-d173obs/ with efsd (the server), efs-bench (the loader) and efs-mgmt (the
   status tool). Use ONLY this directory: an older server cannot read this store any more.
