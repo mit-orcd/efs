@@ -319,8 +319,16 @@ def cell(cluster, owner, peer, fds, work):
     patch, at = k.payload('k625-over', 100), old['over'] - 2000
     wrote, err = outcome(os.pwrite, fds['over-p'], patch, at)
     print(f'over: overwrite below the stored end={wrote} {name_of(err)}', flush=True)
+    ino = os.fstat(fds['over']).st_ino
     for fd in ('over-p', 'over'):
         print(f'over: close()={name_of(outcome(os.close, fds.pop(fd))[1])}', flush=True)
+    # Its release is over before the next arm's holds: they would catch it.
+    began = time.monotonic()
+    while not (given := re.search(rf' give-back ino={ino} ', owner.logp.read_text(errors='replace'))):
+        if time.monotonic() - began > 120:
+            break
+        time.sleep(0.1)
+    print(f'over: give-back line={bool(given)} after {time.monotonic() - began:.1f} s', flush=True)
 
     # A flush takes the append stripe and then waits for the publication slot: the releaser must not hold the slot and
     # wait for the stripe.
