@@ -4,7 +4,8 @@ file runs on a base tree and on the repair. Three members (member 3 at 4 MiB), o
 
 usage: stopped_close.py TREE   (a built tree: all efsd efs-mgmt tests/faults/efsd; EFS_STORE_ROOT, TMPDIR set)
 File a is closed with all members up, then member 2 is stopped (SIGSTOP, 40 s) and file b is closed: its errno and
-time, b as the other mount sees it 45 s later, and the writing mount's lines that name b."""
+time, b as both mounts see it 45 s after member 2 runs again (twice), and again once member 3 has room.
+Then the writing mount's lines that name b."""
 import errno
 import fcntl
 import os
@@ -61,16 +62,25 @@ def main():
         print(f'b, member 2 stopped: close()={err} {ms:.0f} ms', flush=True)
         cont.join()
         time.sleep(45)
-        for what, mount in (('other', peer), ('writing', owner)):
-            st, serr, _ = timed(os.stat, mount.path / 'b')
-            fd, err, ms = timed(os.open, mount.path / 'b', os.O_RDONLY)
-            tail = None
-            if fd is not None:
-                tail, err, _ = timed(os.pread, fd, PART, CHUNK)
-                timed(os.close, fd)
-            print(f'b, 45 s later on the {what} mount: stat()={serr} st_size {st.st_size if st else "-"}; open/read={err} '
-                  f'after {ms:.0f} ms; appended bytes {"there" if tail == k.payload("b", PART) else "not there"}',
-                  flush=True)
+        def report(when):
+            for what, mount in (('other', peer), ('writing', owner)):
+                st, serr, sms = timed(os.stat, mount.path / 'b')
+                fd, err, ms = timed(os.open, mount.path / 'b', os.O_RDONLY)
+                tail = None
+                if fd is not None:
+                    tail, err, _ = timed(os.pread, fd, PART, CHUNK)
+                    timed(os.close, fd)
+                print(f'b, {when} on the {what} mount: stat()={serr} {sms:.0f} ms st_size {st.st_size if st else "-"}; '
+                      f'open/read={err} after {ms:.0f} ms; appended bytes '
+                      f'{"there" if tail == k.payload("b", PART) else "not there"}', flush=True)
+
+        report('45 s after the member runs again')
+        report('right after')
+        cluster.stop(3)
+        cluster.start(3, quota='1G')
+        cluster.wait_members([1, 2, 3], 3)
+        time.sleep(45)
+        report('45 s after member 3 has room')
         said = re.findall(rf'^.*\bino={ino}\b.*$', owner.logp.read_text(errors='replace'), re.M)
         print(*(line[:200] for line in said[:12]), sep='\n', flush=True)
     finally:
