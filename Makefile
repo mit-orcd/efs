@@ -667,7 +667,7 @@ FORCE:
 # archived copies omit, so it is not part of `test` (W135): `check` runs
 # both gates independently and fails if either does. It also runs
 # scripts/check_doc_links.py (relative Markdown links resolve).
-# Row indexes under docs/status/index/, written from docs/status/k/. Not part of docs-check.
+# Row indexes under docs/status/index/, written from docs/status/k/. docs-check compares them.
 status-index:
 	python3 scripts/gen_status_index.py
 
@@ -677,6 +677,8 @@ docs-check:
 	python3 scripts/check_include_boundary.py
 	python3 scripts/check_doc_links.py
 	python3 tests/test_status_index_bounds.py
+	python3 scripts/gen_status_index.py --check
+	python3 tests/test_gen_status_index.py
 	python3 scripts/gen_ledger.py
 	python3 scripts/check_guide_counts.py
 	python3 scripts/check_concern_map.py docs/how-it-works/write-path-map.md src/client/write.c src/client/put_window.c
