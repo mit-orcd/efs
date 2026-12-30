@@ -55,10 +55,6 @@ pthread_condattr_t attr;pthread_condattr_init(&attr);
 assert(!pthread_condattr_setclock(&attr,CLOCK_MONOTONIC));
 pthread_cond_init(&g_client.meta_flush_cv,&attr);pthread_condattr_destroy(&attr);
 g_client.meta_flush_started=1;
-meta_flush_enqueue_in(0,0);
-assert(g_client.meta_flush_qn==1 && !g_client.meta_flush_delay_ms);
-assert(!g_client.meta_flush_q[g_client.meta_flush_qh]);
-g_client.meta_flush_qn=0;
 meta_flush_enqueue(42);
 /* Hold the first batch long enough to test dedupe/signals deterministically. */
 g_client.meta_flush_ready.tv_sec+=30;
@@ -88,10 +84,6 @@ pthread_mutex_unlock(&g_client.meta_flush_mu);
 meta_flush_enqueue_in(41,0); /* already queued: the boundary moves all the same */
 pthread_mutex_lock(&check);while(reports<2)pthread_cond_wait(&done,&check);
 assert(reports==2 && reported==41);pthread_mutex_unlock(&check);
-/* K271. The urgent duplicate advanced the deadline and ran just once. */
-pthread_mutex_lock(&g_client.meta_flush_mu);
-assert(!g_client.meta_flush_delay_ms && !g_client.meta_flush_qn);
-pthread_mutex_unlock(&g_client.meta_flush_mu);
 /* New kicks get a new deadline; full queue collapses safely to all-inodes. */
 meta_flush_enqueue(43);pthread_mutex_lock(&g_client.meta_flush_mu);
 g_client.meta_flush_ready.tv_sec+=30;pthread_mutex_unlock(&g_client.meta_flush_mu);

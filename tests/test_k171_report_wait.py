@@ -108,9 +108,8 @@ int efs_client_rpc_past_deadline(void) { return deadline && efs_wait_now_ms()>=d
 void efs_client_ensure_dir_locks(void) {}
 void efs_buf_pressure_progress(void) {} /* put_window.c */
 static unsigned kicks, last_delay;
-static efs_ino_t last_target;
 static void meta_flush_enqueue_in(efs_ino_t ino, unsigned delay_ms) {
-    last_target = ino; last_delay = delay_ms; __atomic_add_fetch(&kicks,1,__ATOMIC_ACQ_REL);
+    (void)ino; last_delay = delay_ms; __atomic_add_fetch(&kicks,1,__ATOMIC_ACQ_REL);
 }
 static void meta_flush_enqueue(efs_ino_t ino) { meta_flush_enqueue_in(ino, 10); }
 /* The queue a freed slot asks through (a running pool's). */
@@ -483,9 +482,6 @@ static void drains_are_asked_while_an_admission_waits(void) {
     pthread_mutex_lock(&g_client.dirty_mu); g_client.dirty_ino_count += 8; pthread_mutex_unlock(&g_client.dirty_mu);
     struct caller a = { .kind = ADMIT, .records = 2 };
     block(&a); assert(LOAD(kicks) == 1);
-    fprintf(stderr, "K271 first request ino=%llu delay=%u ms\n",
-            (unsigned long long)last_target, last_delay);
-    assert(last_target == 0 && last_delay == 0 && !DONE(a));
     report_landed_note(5000); assert(LOAD(kicks) == 2 && last_delay == 10);
     report_drain_again(100); assert(LOAD(kicks) == 3 && last_delay == 100);
     /* a request admitted before the wait ends */

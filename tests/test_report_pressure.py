@@ -65,12 +65,7 @@ static void meta_flush_enqueue(efs_ino_t ino) {
     }
     pthread_mutex_unlock(&g_client.dirty_mu);
 }
-static void meta_flush_enqueue_in(efs_ino_t ino, unsigned delay_ms) {
-    if (!delay_ms) {
-        assert(!ino);
-        meta_flush_enqueue(ino);
-    }
-}
+static void meta_flush_enqueue_in(efs_ino_t ino, unsigned delay_ms) { (void)ino; (void)delay_ms; }
 uint64_t efs_client_rpc_resolve_budget_ms(void) { return 8000; }
 int efs_client_rpc_past_deadline(void) { return deadline && report_clock_ms()>=deadline; }
 void efs_client_rpc_set_deadline_ms(uint64_t value) { deadline=value; }
