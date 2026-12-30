@@ -1994,6 +1994,14 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D257 (Dec 30, 2026): the repairs of K681 and K682 go into alpha 1.0.4
+
+Mike, typed in the tech lead's session: "Yes, both", "Yes, K681 and K682 both go into 1.0.4."
+
+- [K681](../status/k/K681.md): `rename()` of a directory over an empty directory can remove a file just created there.
+- [K682](../status/k/K682.md): `link()` of a symbolic link whose only name is being removed; the new name answers `EIO`.
+- The notes of 1.0.4 name both as errors of the releases before it; the notes of 1.0.0 to 1.0.3 stay as they are.
+
 ### D256 (Dec 29, 2026): on a full store the last close() drops the appended bytes that did not fit
 
 Mike, typed in the tech lead's session: "Yes, drop it", to the question whether, at the last `close()`, the mount drops the
