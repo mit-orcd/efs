@@ -1331,8 +1331,14 @@ static int cmd_kvdigest(int argc, char **argv)
         fprintf(stderr, "Cannot connect to %s:%u\n", host, port);
         return 1;
     }
-    efs_set_recv_timeout(fd, EFS_IO_TIMEOUT_MS);
-    efs_set_send_timeout(fd, EFS_IO_TIMEOUT_MS);
+    /* A whole-store scan can take minutes. The position probe reads
+     * just two counters and keeps the ordinary short status budget. */
+    int wait_ms = req.kind == EFS_KV_DIGEST_POSITION_ONLY ? EFS_STATUS_PROBE_MS : 300000;
+    if (efs_set_recv_timeout(fd, wait_ms) || efs_set_send_timeout(fd, EFS_IO_TIMEOUT_MS)) {
+        fprintf(stderr, "kvdigest: cannot set socket timeouts\n");
+        close(fd);
+        return 1;
+    }
     if (send_recv(fd, EFS_MSG_KV_DIGEST, &req, sizeof(req), &reply_type, &reply, &reply_len) != 0 ||
         reply_type != EFS_MSG_KV_DIGEST_REPLY || reply_len != sizeof(*r)) {
         fprintf(stderr, "Failed to get kvdigest\n");
@@ -1344,7 +1350,8 @@ static int cmd_kvdigest(int argc, char **argv)
     r = reply;
     if (r->rc != EFS_OK) {
         fprintf(stderr, "kvdigest rc=%d%s\n", (int)r->rc,
-                (int)r->rc == EFS_ERR_NOT_FOUND ? " (group not hosted here)" : "");
+                (int)r->rc == EFS_ERR_NOT_FOUND ? " (group not hosted here)" :
+                (int)r->rc == EFS_ERR_BUSY ? " (snapshot unavailable, retry later)" : "");
         free(reply);
         return 1;
     }

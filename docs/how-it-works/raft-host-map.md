@@ -544,9 +544,9 @@ Does: `server_raft_host_status` and `server_raft_host_expiry_status` build the s
 
 State: `host_periodic`, `host_tx_obs` and `host_role_ev` mailbox structs (the profile histograms `g_wprof[]` are in the first concern); `h->mu` for the status snapshot, `h->outbox_mu` for the outbox counters copied by the capture.
 
-Entry points: `server_raft_host_expiry_status` `server_raft_host_status` `server_raft_host_kv_digest` (the replica-identity digest of K136, read under `h->mu` so it is a cut between applies)
+Entry points: `server_raft_host_expiry_status` `server_raft_host_status` `server_raft_host_kv_digest` (K136 pins the local KV with the group positions between applies, then scans outside the host and KV locks)
 
-Functions: `wprof_now` `wprof_add` `wprof_tick` `wprof_verdict` `host_obs_roles` `host_obs_roles_report` `host_obs_render` `host_periodic_capture` `host_kv_obs_dump` `host_periodic_render` `server_raft_host_expiry_status` `host_formation_complete` `server_raft_host_status` `kvd_fnv` `kvd_mix` `kvd_key_cmp` `kvd_cb` `server_raft_host_kv_digest`
+Functions: `wprof_now` `wprof_add` `wprof_tick` `wprof_verdict` `host_obs_roles` `host_obs_roles_report` `host_obs_render` `host_periodic_capture` `host_kv_obs_dump` `host_periodic_render` `server_raft_host_expiry_status` `host_formation_complete` `server_raft_host_status` `kvd_fnv` `kvd_mix` `kvd_key_cmp` `kvd_cb` `kvd_snapshot_row` `kvd_snapshot_scan` `kvd_capture` `server_raft_host_kv_digest`
 
 Logs: no keyed lines in [diagnostics](diagnostics.md).
 

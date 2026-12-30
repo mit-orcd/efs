@@ -18,7 +18,7 @@ assert len(all_kinds) == len(set(all_kinds)), 'two EFS_KV_KIND_* share a number:
 kinds = sorted(set(all_kinds))
 assert len(kinds) >= 50, kinds
 a = src.index('struct kvd_scan {')
-b = src.index('void server_raft_host_kv_digest(')
+b = src.index('static int kvd_snapshot_row(')
 body = src[a:b]
 
 PROGRAM = r'''

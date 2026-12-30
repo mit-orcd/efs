@@ -365,3 +365,16 @@ time. Compare each timer frame's `lo` with the preceding data frame's
   `~/orcd/scratch/efs/astra102-d173-20261230/ARM.tar.gz`. SHA-256 prefixes
   in the order above are `c360be4a839a`, `7b4290d4a400`, `9f2e5a86425c`,
   `54d6a0325bf3`. The physical reservation was released after shutdown.
+
+### K136 on a retained three-voter test store
+
+Run `scripts/evidence/d173-batch/live.py` from the benchmark binary directory.
+Supply the three addresses in voter order with `--nodes`, the group 2 leader's
+one-based number with `--target`, a fresh aligned file number with `--first`,
+the resulting inode count with `--expected` and a fresh directory with
+`--output`. Group 0 must be on voter 1. This **adds** 16,000 test files
+and 16 directories. Let the members settle before starting.
+It checks group 0 on voter 1 and group 2 on voter 3 during writes. After
+readback, it compares all three replicas at equal positions per group.
+Status probes cover both leaders and their followers throughout. Peer
+freshness is in ticks. A probe is a sample, not a continuous recording.

@@ -208,6 +208,11 @@ int efs_kv_lsm_view_export(struct efs_kv_lsm_view *v, uint8_t group,
 struct efs_kv_lsm_snapshot;
 int efs_kv_lsm_snapshot_pin(struct efs_kv *kv, uint64_t mt_limit,
                             struct efs_kv_lsm_snapshot **out);
+/* Capture while the caller holds the Raft apply mutex. Never wait for
+ * the KV writer and never change the live memtables. AGAIN means drop
+ * that mutex and retry the whole capture. Same budget and lifetime. */
+int efs_kv_lsm_snapshot_try_pin(struct efs_kv *kv, uint64_t mt_limit,
+                                struct efs_kv_lsm_snapshot **out);
 /* Private source scans admit at most 256 relevant segments and 128 KiB per
  * block (under 33 MiB iterator/merge scratch). Wider/oversized inputs return
  * BUSY; authoritative live reads/writes retain their existing limits. */

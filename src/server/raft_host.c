@@ -20190,11 +20190,13 @@ void server_raft_host_status(struct efs_msg_raft_status_reply *out)
 }
 
 /* K136: digest of one group's key space between two applies (efs-mgmt kvdigest).
- * The applier runs under h->mu, so holding it here reads a cut at `applied`.
+ * Capture the positions and pin the KV between applies under h->mu.
+ * The scan uses only that private copy and its pinned immutable files.
  * Keys of the group are those whose shard parity maps to it. The digest of a
  * kind is the sum of a mixed hash of key and value, so it does not depend on
  * scan order; two replicas that applied the same index hold equal digests. */
 struct kvd_scan {
+    uint64_t visited;
     struct efs_msg_kv_digest_reply *out;
     const struct efs_msg_kv_digest *req;
     uint8_t group;
@@ -20260,27 +20262,97 @@ static int kvd_cb(void *user, const uint8_t *key, uint32_t klen, const uint8_t *
     }
     return 0;
 }
+/* No host pointer is needed during the scan. Shutdown wakes and drains
+ * connection handlers before freeing the KV. Poll the stop flag even on
+ * a scan that spends most of its time in the other group's rows. */
+static int kvd_snapshot_row(void *user, const uint8_t *key, uint32_t klen,
+                            const uint8_t *val, uint32_t vlen)
+{
+    struct kvd_scan *s = user;
+    if (!(s->visited++ & 255u) && server_stop_requested())
+        return EFS_ERR_BUSY;
+    return kvd_cb(s, key, klen, val, vlen);
+}
+
+static int kvd_snapshot_scan(struct efs_kv_lsm_snapshot *snap, struct kvd_scan *s)
+{
+    /* Only 12-bit shards are replicated. Limit merge fan-in by the high
+     * byte. A wide prefix can be split into the group's individual shards
+     * only if no callback ran. Never count a partial walk twice. */
+    for (unsigned hi = 0; hi <= (EFS_KV_SHARD_MASK >> 8); hi++) {
+        uint8_t prefix[2] = {(uint8_t)hi, 0};
+        if (server_stop_requested()) return EFS_ERR_BUSY;
+        uint64_t before = s->visited;
+        int rc = efs_kv_lsm_snapshot_scan(snap, prefix, 1, NULL, 0, kvd_snapshot_row, s);
+        if (rc == EFS_OK) continue;
+        if (rc != EFS_ERR_BUSY || s->visited != before) return rc;
+        for (unsigned lo = 0; lo < 256; lo++) {
+            prefix[1] = (uint8_t)lo;
+            if (!efs_kv_key_in_group(prefix, 2, s->group)) continue;
+            if (server_stop_requested()) return EFS_ERR_BUSY;
+            rc = efs_kv_lsm_snapshot_scan(snap, prefix, 2, NULL, 0, kvd_snapshot_row, s);
+            if (rc != EFS_OK) return rc;
+        }
+    }
+    return server_stop_requested() ? EFS_ERR_BUSY : EFS_OK;
+}
+
+/* h->mu excludes apply. An import outside that mutex first blocks the
+ * group and crosses h->mu before writing. Reject even a partial import
+ * left by a restart. The other group need not be hosted here. */
+static int kvd_capture(struct efs_raft_host *h, const struct efs_msg_kv_digest *req,
+                       struct efs_msg_kv_digest_reply *out, struct efs_kv_lsm_snapshot **snap)
+{
+    if (!host_accepting(h) || server_stop_requested()) return EFS_ERR_BUSY;
+    struct host_group *g = group_slot(h, (uint8_t)req->group);
+    if (!g || g->group != req->group || !g->hosted || !g->r ||
+        __atomic_load_n(&g->retired, __ATOMIC_ACQUIRE))
+        return EFS_ERR_NOT_FOUND;
+    out->applied = efs_raft_applied(g->r);
+    out->commit = efs_raft_commit(g->r);
+    if (req->kind == EFS_KV_DIGEST_POSITION_ONLY) return EFS_OK;
+    if (host_store_failed(h) || efs_kv_lsm_store_bad(h->kv)) return EFS_ERR_IO;
+    if (g->kv_incomplete || efs_raft_resync_pending(g->r) ||
+        __atomic_load_n(&h->snap_batch, __ATOMIC_ACQUIRE)) return EFS_ERR_BUSY;
+    if (pthread_mutex_trylock(&h->snap_mu)) return EFS_ERR_AGAIN;
+    int busy = g->import_state != SNAP_IMP_IDLE ||
+               __atomic_load_n(&g->import_block, __ATOMIC_ACQUIRE) ||
+               __atomic_load_n(&g->import_dirty, __ATOMIC_ACQUIRE);
+    pthread_mutex_unlock(&h->snap_mu);
+    if (busy) return EFS_ERR_BUSY;
+    return efs_kv_lsm_snapshot_try_pin(h->kv, HOST_QUERY_MEMTABLE, snap);
+}
+
 void server_raft_host_kv_digest(const struct efs_msg_kv_digest *req, struct efs_msg_kv_digest_reply *out)
 {
+    static pthread_mutex_t full = PTHREAD_MUTEX_INITIALIZER;
     struct efs_raft_host *h = g_host;
-    struct kvd_scan s = {.out = out, .req = req, .group = (uint8_t)req->group};
-    int found = 0;
-
+    struct efs_kv_lsm_snapshot *snap = NULL;
     memset(out, 0, sizeof(*out));
     out->rc = EFS_ERR_INVAL;
-    if (!h || !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) || req->after_len > EFS_KV_DIGEST_KEY_MAX)
-        return;
-    pthread_mutex_lock(&h->mu);
-    for (int i = 0; i < HOST_NGROUPS; i++)
-        if (h->g[i].group == req->group && h->g[i].hosted && h->g[i].r && !h->g[i].retired) {
-            out->applied = efs_raft_applied(h->g[i].r);
-            out->commit = efs_raft_commit(h->g[i].r);
-            found = 1;
+    if (!h || !req || req->after_len > EFS_KV_DIGEST_KEY_MAX) return;
+    int scan = req->kind != EFS_KV_DIGEST_POSITION_ONLY;
+    int rc = EFS_ERR_BUSY;
+    /* One retained image per member. Position probes never queue behind it. */
+    if (!scan || !pthread_mutex_trylock(&full)) {
+        for (int attempt = 0; attempt < 32; attempt++) {
+            pthread_mutex_lock(&h->mu);
+            rc = kvd_capture(h, req, out, &snap);
+            pthread_mutex_unlock(&h->mu);
+            if (rc != EFS_ERR_AGAIN) break;
+            rc = EFS_ERR_BUSY;
+            usleep(1000); /* no locks needed by the pump */
         }
-    out->rc = !found ? EFS_ERR_NOT_FOUND : req->kind == EFS_KV_DIGEST_POSITION_ONLY ? EFS_OK
-                                                                            : efs_kv_scan(h->kv, kvd_cb, &s); /* NOT_FOUND: the group is not hosted here */
-    pthread_mutex_unlock(&h->mu);
+        if (rc == EFS_OK && scan) {
+            struct kvd_scan s = {.out = out, .req = req, .group = (uint8_t)req->group};
+            rc = kvd_snapshot_scan(snap, &s);
+        }
+        if (snap) efs_kv_lsm_snapshot_release(snap);
+        if (scan) pthread_mutex_unlock(&full);
+    }
+    if (rc != EFS_OK) memset(out, 0, sizeof(*out));
     out->group = req->group;
+    out->rc = rc;
 }
 
 /* W145 repair: mark one hosted group for resync from its leader's snapshot.

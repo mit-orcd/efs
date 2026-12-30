@@ -2559,8 +2559,8 @@ void efs_kv_lsm_snapshot_release(struct efs_kv_lsm_snapshot *s)
     free(s);
 }
 
-int efs_kv_lsm_snapshot_pin(struct efs_kv *kv, uint64_t mt_limit,
-                            struct efs_kv_lsm_snapshot **out)
+static int snapshot_pin(struct efs_kv *kv, uint64_t mt_limit,
+                        struct efs_kv_lsm_snapshot **out, int nowait)
 {
     struct kv_lsm *l;
     struct efs_kv_lsm_snapshot *s;
@@ -2573,7 +2573,16 @@ int efs_kv_lsm_snapshot_pin(struct efs_kv *kv, uint64_t mt_limit,
     if(mt_limit<sizeof(*s))return EFS_ERR_BUSY;
     s=calloc(1,sizeof(*s));
     if (!s) return EFS_ERR_NOMEM;
-    lsm_lock(l);
+    /* The nonblocking variant only reads the shared view. It never
+     * calls back into the live KV or joins another reader or writer. */
+    if (nowait) {
+        if (pthread_rwlock_tryrdlock(&l->view_rw)) {
+            free(s);
+            return EFS_ERR_AGAIN;
+        }
+    } else {
+        lsm_lock(l);
+    }
     if (l->io_failed) { rc=EFS_ERR_IO; goto unlock; }
     /* The copied source includes segment metadata, not just live values.
      * Refuse before allocating/pinning if its complete retained footprint
@@ -2582,21 +2591,25 @@ int efs_kv_lsm_snapshot_pin(struct efs_kv *kv, uint64_t mt_limit,
     uint64_t arrays=(slots?slots:1)*(sizeof(*s->pinned)+sizeof(*s->input.l0));
     if(slots>UINT32_MAX || sizeof(*s)>mt_limit || arrays>mt_limit-sizeof(*s) ||
        kv_unflushed_bytes(l)>mt_limit-sizeof(*s)-arrays){rc=EFS_ERR_BUSY;goto unlock;}
-    rc=kv_mtab_merge(&l->mt,&l->pending_mt);
-    if(rc!=EFS_OK)goto unlock;
+    if (!nowait) {
+        rc=kv_mtab_merge(&l->mt,&l->pending_mt);
+        if(rc!=EFS_OK)goto unlock;
+    }
     count=l->n_l0+l->n_l1;
     s->pinned=calloc(count ? count : 1,sizeof(*s->pinned));
     s->input.l0=calloc(count ? count : 1,sizeof(*s->input.l0));
     if (!s->pinned || !s->input.l0) { rc=EFS_ERR_NOMEM; goto unlock; }
     for (uint32_t i=0;i<count;i++) {
-        s->pinned[i]=i<l->n_l0 ? l->l0[i].seg : l->l1[i-l->n_l0].seg;
+        const struct seg_slot *slot = i<l->n_l0 ? &l->l0[i] : &l->l1[i-l->n_l0];
+        s->pinned[i]=slot->seg;
         kv_seg_pin(s->pinned[i]);
         s->npinned++;
-        seg_slot_set(&s->input.l0[s->input.n_l0],s->pinned[i]);
+        if (nowait) s->input.l0[s->input.n_l0] = *slot;
+        else seg_slot_set(&s->input.l0[s->input.n_l0], slot->seg);
         s->input.n_l0++;
     }
     const struct kv_mtab *older = l->imm ? &l->imm->mt : NULL;
-    const uint32_t rows = l->mt.n + (older ? older->n : 0);
+    const uint32_t rows = l->pending_mt.n + l->mt.n + (older ? older->n : 0);
     if (rows) {
         s->input.mt.e=calloc(rows,sizeof(*s->input.mt.e));
         s->input.mt.pfx=malloc(rows*sizeof(*s->input.mt.pfx));
@@ -2611,21 +2624,46 @@ int efs_kv_lsm_snapshot_pin(struct efs_kv *kv, uint64_t mt_limit,
     memcpy(s->input.transaction_activity,l->transaction_activity,sizeof(l->transaction_activity));
     memcpy(s->input.metadata_revision,l->metadata_revision,
            sizeof(l->metadata_revision));
-    /* Entries are already sorted, so each insertion of the first pass is an append. */
-    for (uint32_t i=0;older && i<older->n && rc==EFS_OK;i++) {
-        const struct kv_ent *e=older->e[i];
-        rc=kv_mtab_set(&s->input.mt,e->op,e->key,e->klen,e->val,e->vlen);
-    }
-    for (uint32_t i=0;i<l->mt.n && rc==EFS_OK;i++) {
-        const struct kv_ent *e=l->mt.e[i];
-        rc=kv_mtab_set(&s->input.mt,e->op,e->key,e->klen,e->val,e->vlen);
+    /* Merge in key order, newest source first on ties. Inserting a
+     * whole active table into an already copied immutable table can move
+     * a quadratic number of pointers while an overlapping flush runs. */
+    const struct kv_mtab *src[] = {&l->pending_mt, &l->mt, older};
+    uint32_t at[3] = {0};
+    for (;;) {
+        const struct kv_ent *best = NULL;
+        for (int j=0; j<3; j++) {
+            if (!src[j] || at[j] == src[j]->n) continue;
+            const struct kv_ent *e = src[j]->e[at[j]];
+            if (!best || kv_key_cmp(e->key,e->klen,best->key,best->klen) < 0)
+                best=e;
+        }
+        if (!best) break;
+        rc=kv_mtab_set(&s->input.mt,best->op,best->key,best->klen,best->val,best->vlen);
         if (rc!=EFS_OK) break;
+        for (int j=0; j<3; j++) {
+            if (!src[j] || at[j] == src[j]->n) continue;
+            const struct kv_ent *e = src[j]->e[at[j]];
+            if (!kv_key_cmp(e->key,e->klen,best->key,best->klen)) at[j]++;
+        }
     }
 unlock:
-    lsm_unlock(l);
+    if (nowait) pthread_rwlock_unlock(&l->view_rw);
+    else lsm_unlock(l);
     if (rc!=EFS_OK) { efs_kv_lsm_snapshot_release(s); return rc; }
     *out=s;
     return EFS_OK;
+}
+
+int efs_kv_lsm_snapshot_pin(struct efs_kv *kv, uint64_t mt_limit,
+                            struct efs_kv_lsm_snapshot **out)
+{
+    return snapshot_pin(kv,mt_limit,out,0);
+}
+
+int efs_kv_lsm_snapshot_try_pin(struct efs_kv *kv, uint64_t mt_limit,
+                                struct efs_kv_lsm_snapshot **out)
+{
+    return snapshot_pin(kv,mt_limit,out,1);
 }
 
 void efs_kv_lsm_query_tracking(struct efs_kv *kv,int enabled)
