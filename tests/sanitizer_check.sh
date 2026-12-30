@@ -349,6 +349,7 @@ snap_import_host|tests/test_snap_import_host
 snap_cut_unsynced|tests/test_snap_cut_unsynced
 snap_offered_unsynced|tests/test_snap_offered_unsynced
 snap_import_pump|tests/test_snap_import_pump
+k664_import_stamp|tests/test_k664_import_stamp
 k500_base_label|tests/test_k500_base_label.py
 # K485: a reader's pull beside this mount's commit, both on the row floors.
 k485_row_floor|tests/test_k485_late_row.py floor-race
@@ -552,6 +553,7 @@ snap_import_host|tests/test_snap_import_host
 snap_cut_unsynced|tests/test_snap_cut_unsynced
 snap_offered_unsynced|tests/test_snap_offered_unsynced
 snap_import_pump|tests/test_snap_import_pump
+k664_import_stamp|tests/test_k664_import_stamp
 raft|tests/test_raft
 wal_failed_halt|tests/test_wal_failed_halt
 wal_failed_three|tests/test_wal_failed_three

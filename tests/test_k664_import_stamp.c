@@ -1,0 +1,112 @@
+/* K664: a read stamp taken around a request is stable only while no image import writes the store and the view
+ * agrees with it. The real raft_host.c and import, on the fixture of tests/test_snap_import_pump.c. */
+#define SNAP_PUMP_NO_MAIN
+#include "test_snap_import_pump.c"
+
+#define N_WIDE 400u
+static void wide_image(struct fixture *f)
+{
+    char sub[EFS_TEST_PATH + 16];
+    struct efs_kv_lsm_cfg nosync = {.sync_mode = EFS_KV_LSM_NOSYNC};
+    struct efs_kv_lsm_view *view;
+    struct efs_kv *src;
+    FILE *fp;
+
+    snprintf(sub, sizeof(sub), "%s/wide", f->dir);
+    src = efs_kv_lsm_open(sub, &nosync);
+    CHECK(src != NULL, "open wide source");
+    for (uint32_t i = 1; i <= N_WIDE; i++)
+        put_ino(src, i, 0);
+    CHECK(efs_kv_lsm_flush(src) == EFS_OK, "flush");
+    CHECK(efs_kv_lsm_view_pin(src, &view) == EFS_OK, "pin");
+    snprintf(f->img_path, sizeof(f->img_path), "%s/wide.kvx", f->dir);
+    CHECK(efs_kv_lsm_view_export(view, 0, f->img_path) == EFS_OK, "export");
+    efs_kv_lsm_view_unpin(view);
+    efs_kv_lsm_close(src);
+    fp = fopen(f->img_path, "rb");
+    CHECK(fp != NULL, "open");
+    fseek(fp, 0, SEEK_END);
+    f->img_len = (size_t)ftell(fp);
+    rewind(fp);
+    free(f->img);
+    f->img = malloc(f->img_len);
+    CHECK(f->img && fread(f->img, 1, f->img_len, fp) == f->img_len, "read");
+    fclose(fp);
+}
+
+/* One leader chunk queues the image, the GC pass builds it, the next one writes the mark and one batch. */
+static void one_batch(struct fixture *f)
+{
+    CHECK(send_chunk(f) == EFS_ERR_BUSY, "queued");
+    host_snap_import_pass(f->h);
+    CHECK(send_chunk(f) == EFS_ERR_BUSY && mark_present(f, 0), "marked, one batch in");
+}
+
+static void member(struct fixture *f)
+{
+    struct host_group *g;
+
+    fixture_make(f);
+    wide_image(f);
+    g = &f->h->g[0];
+    g->r = (struct efs_raft *)f;
+    f->h->pump_efd = -1;
+    g->applied_fd = -1;
+    g->hosted = 1;
+    group_view_init(&f->h->gv);
+    group_view_attach(&f->h->gv, 0, 0);
+    stub_applied = INCL - 3;
+    host_publish_view(&f->h->gv, 0, g->r);
+    g_host = f->h;
+}
+
+static void done(struct fixture *f)
+{
+    g_host = NULL;
+    stub_applied = stub_snap_index = 0;
+    stub_resync_pending = 0;
+    fixture_free(f);
+}
+
+static int bad;
+static void expect(int got, int want, const char *arm)
+{
+    if (!got == !want)
+        return;
+    printf("K664 FAIL %s: the stamp is %s\n", arm, got ? "stable" : "not stable");
+    bad = 1;
+}
+
+int main(void)
+{
+    struct fixture f;
+    uint64_t before, during, unpublished, after;
+
+    member(&f);
+    before = server_raft_host_read_stamp();
+    expect(server_raft_host_read_stable(before), 1, "control: no import");
+    one_batch(&f);
+    expect(server_raft_host_read_stable(before), 0, "a batch landed between the two looks");
+    during = server_raft_host_read_stamp();
+    expect(server_raft_host_read_stable(during), 0, "both looks between two batches");
+    host_publish_hosted_and_wake(f.h); /* a pump pass while the import runs */
+    during = server_raft_host_read_stamp();
+    expect(server_raft_host_read_stable(during), 0, "a pump pass during the import");
+
+    CHECK(send_chunk(&f) == EFS_OK, "the last batch");
+    stub_snap_index = stub_applied = INCL;
+    host_snap_import_pump(f.h);
+    CHECK(!f.h->g[0].import_dirty, "settled");
+    unpublished = server_raft_host_read_stamp();
+    expect(server_raft_host_read_stable(unpublished), 0, "settled, the view not yet published");
+    host_publish_hosted_and_wake(f.h);
+    expect(server_raft_host_read_stable(unpublished), 0, "a stamp from before the publish");
+    after = server_raft_host_read_stamp();
+    expect(server_raft_host_read_stable(after), 1, "control: published");
+    done(&f);
+
+    if (bad)
+        return 1;
+    puts("K664 import stamp PASS");
+    return 0;
+}

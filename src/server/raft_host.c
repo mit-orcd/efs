@@ -5844,6 +5844,9 @@ static void host_publish_hosted_and_wake(struct efs_raft_host *h)
     host_leader_wake();
 }
 
+uint64_t server_raft_host_read_stamp(void) { return 0; }
+int server_raft_host_read_stable(uint64_t stamp) { (void)stamp; return 1; }
+
 static int host_group_retired(struct efs_raft_host *h, uint8_t group)
 {
     struct host_group *s = group_slot(h, group);
