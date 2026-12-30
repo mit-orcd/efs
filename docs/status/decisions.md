@@ -29,6 +29,13 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D258 (Dec 30, 2026): the repair of K684 goes into alpha 1.0.4
+
+Mike, typed in the tech lead's session: "Yes, into 1.0.4", to the question whether the repair of [K684](k/K684.md) goes into 1.0.4.
+
+- `read()` fails with `EIO` after 16 s when a server answers the request for the file's size later than that; 1.0.3 does the same.
+- Told to Mike with the question: a server that needs more than 16 s for every single answer still ends in `EIO`, at 30 s.
+
 ## D257 (Dec 30, 2026): the repairs of K681 and K682 go into alpha 1.0.4
 
 Mike, typed in the tech lead's session: "Yes, both", "Yes, K681 and K682 both go into 1.0.4."
