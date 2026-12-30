@@ -112,9 +112,40 @@ static void test_forget_name(void)
     efs_export_free(&ex);
 }
 
+/* Last link, sparse fan-out. The canonical row loses its name and
+ * parent before eviction. A distant cached copy must still disappear. */
+static void test_forget_sparse_ghost(void)
+{
+    struct efs_export ex;
+    struct efs_inode row;
+    uint64_t pos;
+    efs_export_init(&ex, 1, "sparse");
+    ex.root.shard_bits = 7;
+    ex.root.shard_count = 128;
+    assert(efs_export_create_with_ino(&ex, 128, TROOT, S_IFDIR | 0755,
+                                      0, 0, "parent") == 128);
+    stage_file(&ex, 256, 128, "gone", 0);
+    stage_file(&ex, 145, 128, "keep", 2);
+    struct efs_export *far = efs_export_table(&ex, 127);
+    assert(efs_export_create_with_ino(far, 256, 128, S_IFREG | 0644,
+                                      0, 0, "stale") == 256);
+    assert(efs_export_unlink_name_ex(&ex, 128, "gone", 1) == EFS_OK);
+    assert(efs_export_nlink_dec_ex(&ex, 256, &row, 1) == EFS_OK);
+    assert(row.nlink == 0);
+    assert(efs_export_inode_slot(far, 256, &pos) == EFS_OK);
+    efs_export_forget_ino(&ex, 256);
+    assert(efs_export_inode_slot(far, 256, &pos) == EFS_ERR_NOT_FOUND);
+    assert(efs_export_get_inode(&ex, 256, &row) == EFS_ERR_NOT_FOUND);
+    assert(efs_export_get_inode(&ex, 145, &row) == EFS_OK);
+    assert(chunk_present(&ex, 145, 1));
+    assert(efs_export_shard_tab(&ex, 126) == NULL);
+    efs_export_free(&ex);
+}
+
 int main(void)
 {
     test_forget_name();
+    test_forget_sparse_ghost();
     struct efs_export ex;
     efs_export_init(&ex, 1, "t");
     /* Sharded like the live client, but small: 3 bits exercises the
