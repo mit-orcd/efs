@@ -37,20 +37,35 @@ Last source change: `19bfc3bc6fca`; later commits change tests and this page. Ba
 |---|---|---|
 | mounted cell, all arms | `19bfc3bc6fca` | PASS |
 | `test_append_cleanup` (units g, h), `test_open_interface`, `test_declaration_gate` | `19bfc3bc6fca` | PASS |
-| `make -i -j8 test` | `19bfc3bc6fca` | only `test_cli_docs` and `test_k590_resend_unhosted` fail; both names also fail on base (failing lines not compared) |
+| `make -i -j8 test` | `19bfc3bc6f` | only `test_cli_docs` and `test_k590_resend_unhosted` fail. `test_k590` prints the same line on base. `test_cli_docs` stopped before its check on both trees (the exported host tree had no `README.md`); run in the repository at `a1d735ce39`: PASS |
+| mounted cell with the extending `pwrite()` arm, both orders | `a1d735ce39` | PASS |
 | 143 further test files that compile or read the changed sources (`test-long`, `test-slow`, unlisted) | `19bfc3bc6fca` and base | the same 5 fail on both: `test_k106_backlog_full`, `test_k114_read_sites`, `test_k527_refused_later`, `test_k629_mkfs_formed`, `test_node_waiter_cut` |
 | sanitizer entries whose program names a changed source | `19bfc3bc6fca` | ASan 95 of 95, TSan 112 of 112 PASS |
 | K106 accept, commit cut, halt, in-flight (3), poke wait, backlog `open`/`held`, flock guards 1-2; K109; `test_k191_close_step`; K285 `--quota-observation` | `3949af5de3` or `f5ff8faa41` | PASS |
-| K106 flock guards arm 3 | `3d36c02d13` and base | FAIL on both (an unmount left busy) |
+| K106 flock guards arm 3 | `3d36c02d13` and base | FAIL on both, same lines (`flock` `EAGAIN` at `test_k106_flock_guards.py:88`, then the unmount left busy); `test_k106_backlog_full full` fails on both on `ms<10000` |
 
 **The held CLOSE:** while the members answer the give-back `EBUSY`, another mount's `O_APPEND` `write()` to the file returned
 `EIO` after 30.0 s ("another session holds OPEN appends") and the size stayed; once the CLOSE was answered a new append landed
 at the old end.
 
-**One member stopped** (SIGSTOP 40 s, `K625_STOP=2`, at `4403b6d33c`): the `close()` returned `EIO` after 6 to 9 s, not
-`ENOSPC`. The release's attempt answered "no quorum" (`give-back-kept ... rc=-8`), the CLOSE went plain, and another mount saw
-the grown size without the appended bytes 45 s later. This is the first "K625 remains when" line, seen on a mount.
+**One member stopped** (SIGSTOP 40 s). `scripts/evidence/k625/stopped_close.py TREE` runs unchanged on base and head, three
+rounds each at `f79ad81a2f` against `4cfe00f5aa`: the `close()` with member 2 stopped returned `EIO` in 5.7 to 6.0 s on both
+("no quorum"), and 45 s later both showed the same: `stat()` `EIO` on the other mount, the grown size on the writing mount.
+So that errno and time are not from this change. On the repair the mount then logs `give-back-kept ... reason=flush rc=-8`
+and sends the plain CLOSE, also for the file closed just before the stop, whose release was still in its last attempt. In the
+cell (`K625_STOP=2`, `4403b6d33c`) the other mount saw the grown size without the appended bytes: the first "K625 remains
+when" line.
+
+**The drop and `pwrite()`:** it takes what is not published, from the published size (`write.c` `efs_client_give_back_drop`;
+`ops.c` `efs_client_lost_note` clamps to it). A `pwrite()` extension cannot be in that range together with an append: an append
+is not staged while a unit of the file is unpublished (`write.c` `efs_client_append_stage_enter`, `occupied`), and a
+`write()` past a staged append publishes it first (`efs_fuse/write.c` `fuse_unit_begin`, `efs_client_append_ahead`), which on a
+full store is refused. In the cell the `pwrite()` after the append returned `ENOSPC`, and the append after a `pwrite()`
+returned `ENOSPC` with no give-back.
+
+**Known limits:** a remainder of many chunks costs up to three calls per ticket under the file's stripe; a mount that ends
+before the pass leaves the plain CLOSE.
 
 **Not run:** the give-back forwarded to another member; a mount ending before the pass completes; a remainder of many chunks
-(ticket rejection is one ticket at a time under the file's stripe, up to three calls a ticket, and every refused retry of a
+(every refused retry of a
 chunk makes a new ticket). The size-record-only REPORT arriving late is argued from the source, not run.
