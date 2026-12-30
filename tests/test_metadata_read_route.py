@@ -16,6 +16,8 @@ code = r'''
 #include "efs/protocol.h"
 #include "metadata_read_route.h"
 #include "efs/raft.h"
+#include "efs/kv_key.h"
+#include <sys/stat.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -33,9 +35,22 @@ static efs_node_id_t rpc_leader_of(uint8_t g){return leaders[g>>1];}
 static int efs_client_node_is_down(efs_node_id_t id){return !!(down&(1u<<id));}
 static struct efs_conn *efs_client_conn_get(efs_node_id_t id){assert(id>0&&id<=g_client.node_count);calls[id]++;return unavailable&(1u<<id)?NULL:&conns[id];}
 static struct efs_conn *rpc_primary_conn(efs_node_id_t *out){(void)out;return NULL;}
-''' + fn('static uint32_t raft_group_voters(') + fn('static struct efs_conn *raft_voter_conn_skip(') + fn('static struct efs_conn *raft_voter_conn(') + fn('static struct efs_conn *raft_dual_voter_conn(') + fn('static void rpc_note_leader(') + r'''
+''' + fn('static uint32_t raft_group_voters(') + fn('static struct efs_conn *raft_voter_conn_skip(') + fn('static struct efs_conn *raft_voter_conn(') + fn('static struct efs_conn *raft_dual_voter_conn(') + fn('static void rpc_note_leader(') + fn('static void rpc_learn_create_leader(') + r'''
 static void reset(void){down=unavailable=0;memset(calls,0,sizeof(calls));leaders[0]=leaders[1]=0;g_client.node_count=4;}
 int main(void){efs_node_id_t id=0;
+ reset();
+ struct efs_msg_inode_reply file={0};
+ file.inode.parent=2;file.inode.ino=6;file.inode.mode=0100644;
+ file.primary_id=1;rpc_learn_create_leader(2,&file);assert(!leaders[1]); /* nonvoter */
+ file.primary_id=3;down=1u<<3;rpc_learn_create_leader(2,&file);assert(!leaders[1]);
+ down=0;file.inode.ino=7;rpc_learn_create_leader(2,&file);assert(!leaders[1]);
+ file.inode.ino=6;file.status=EFS_INODE_RPC_BUSY;rpc_learn_create_leader(2,&file);assert(!leaders[1]);
+ file.status=EFS_INODE_RPC_OK;rpc_learn_create_leader(2,&file);
+ assert(!leaders[0] && leaders[1]==3 && raft_voter_conn_skip(2,&id,0)==&conns[3]);
+ file.primary_id=4;rpc_learn_create_leader(2,&file);
+ assert(leaders[1]==4 && raft_voter_conn_skip(2,&id,0)==&conns[4]);
+ assert(raft_voter_conn_skip(2,&id,4)!=&conns[4]); /* refusal */
+ reset();
  assert(offsetof(struct efs_msg_inode_reply,read_node_id)==1);
  assert(offsetof(struct efs_msg_inode_reply,primary_id)==4);
  assert(offsetof(struct efs_msg_inode_reply,inode)==8);

@@ -882,6 +882,24 @@ static void rpc_learn_leader(const struct efs_msg_inode_reply *r)
                     r->primary_id);
 }
 
+/* A follower may have forwarded this CREATE. A hint only changes which
+ * voter we try first. Both the parent and the returned file must name
+ * the same group. A moved leader still goes through the normal retry. */
+static void rpc_learn_create_leader(efs_ino_t parent, const struct efs_msg_inode_reply *r)
+{
+    efs_node_id_t id = r->primary_id;
+    uint8_t group = efs_raft_shard_group(efs_kv_inode_shard(parent));
+    if (!id || id > EFS_RAFT_MAX_PEERS || r->status != EFS_INODE_RPC_OK ||
+        !r->inode.ino || !S_ISREG(r->inode.mode) || r->inode.parent != parent ||
+        efs_raft_shard_group(efs_kv_inode_shard(r->inode.ino)) != group ||
+        rpc_leader_of(group) == id)
+        return;
+    int n = (int)__atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE);
+    if (n > 0 && id <= (efs_node_id_t)n && (raft_group_voters(group, n) & (1u << (id - 1))) &&
+        !efs_client_node_is_down(id))
+        rpc_note_leader(group, id);
+}
+
 /* First live voter of the shard's group, not `skip`; the host bounces to
  * the leader and the retry loop follows primary_id, so any voter is a
  * fine entry point. The group's noted leader goes first when it is a live
@@ -2117,6 +2135,8 @@ static int rpc_create_target(efs_export_id_t export_id, efs_ino_t parent,
                 (unsigned long long)r.inode.ino,
                 (unsigned long long)r.inode.parent, r.inode.name,
                 r.inode.mode);
+    else if (!flags && S_ISREG(mode))
+        rpc_learn_create_leader(parent, &r);
     vic_note(&r.inode);
     if (out_ino)
         *out_ino = r.inode.ino;
