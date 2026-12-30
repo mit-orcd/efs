@@ -2,6 +2,7 @@
  * agrees with it. The real raft_host.c and import, on the fixture of tests/test_snap_import_pump.c. */
 #define SNAP_PUMP_NO_MAIN
 #include "test_snap_import_pump.c"
+#include "../src/meta/meta_apply/rows.h"
 
 #define N_WIDE 400u
 static void wide_image(struct fixture *f)
@@ -199,14 +200,35 @@ int main(void)
     done(&f);
     host_request_read_groups = 1u << 0;
 
-    /* a truncate finishing locks reads lane rows of both groups, with only the inode's group proven so far */
-    member(&f);
-    f.h->g[1].group = EFS_RAFT_GROUP_SHARD2;
-    host_request_read_groups = 1u << 0;
-    host_locks_finish(f.h, 2);
-    expect((host_request_read_groups & (1u << 1)) != 0, 1, "a lock finish that did not count the other lane group");
-    done(&f);
-    host_request_read_groups = 1u << 0;
+    /* a truncate finishing locks reads the active lanes' rows: a lane of the other group is counted, and only then */
+    for (int active = 0; active < 2; active++) {
+        member(&f);
+        f.h->g[1].group = EFS_RAFT_GROUP_SHARD2;
+        {
+            struct efs_meta_row row = {0};
+            uint8_t key[EFS_KV_KEY_MAX], val[INO_VAL];
+            uint32_t klen = 0;
+            efs_ino_t ino = 2;
+            while (efs_raft_shard_group(efs_kv_inode_shard(ino)) == EFS_RAFT_GROUP_SHARD2 ||
+                   efs_raft_shard_group(efs_kv_lane_shard(ino, 3)) != EFS_RAFT_GROUP_SHARD2)
+                ino++;
+            row.ino = ino;
+            row.generation = 7;
+            row.mode = S_IFREG | 0644;
+            row.active_lanes = active ? 1ull << 3 : 0;
+            pack_inode(val, &row);
+            CHECK(efs_kv_key_inode(efs_kv_inode_shard(ino), ino, key, &klen) == EFS_OK, "row key");
+            CHECK(efs_kv_put(f.h->kv, key, klen, val, sizeof(val)) == EFS_OK, "row put");
+            CHECK(efs_meta_apply_get_inode(f.h->kv, ino, &row) == EFS_OK, "row reads back");
+            host_request_read_groups = 1u << 0;
+            host_locks_finish(f.h, ino);
+            expect(!(host_request_read_groups & (1u << 1)) == !active, 1,
+                   active ? "a lock finish that did not count an active lane's group" :
+                            "a lock finish that counted a group it does not read");
+        }
+        done(&f);
+        host_request_read_groups = 1u << 0;
+    }
 
     /* the two other ways a group is counted: an applied wait, and a read's own mark */
     for (int by = 0; by < 2; by++) {
