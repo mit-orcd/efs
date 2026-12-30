@@ -42,13 +42,16 @@ def main():
         for _ in range(3):
             os.pwrite(fd, stored[:PART], 0)
             os.fsync(fd)
+        # B's descriptor for the later pwrite(), opened before A appends: an open() for writing while A is stopped waits
+        # for A and answers EIO.
+        g = os.open(b.path / 'f', os.O_WRONLY)
         for size in (1 << 20, CHUNK, PART):
             for i in range(64):
-                g = os.open(b.path / f'fill-{size}-{i}', os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-                _, err, _ = timed(os.write, g, k.payload(f'fill-{size}-{i}', size))
+                h = os.open(b.path / f'fill-{size}-{i}', os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                _, err, _ = timed(os.write, h, k.payload(f'fill-{size}-{i}', size))
                 if err == 'ok':
-                    _, err, _ = timed(os.fsync, g)
-                timed(os.close, g)
+                    _, err, _ = timed(os.fsync, h)
+                timed(os.close, h)
                 if err != 'ok':
                     break
         hold.touch()
@@ -64,13 +67,10 @@ def main():
         cluster.stop(3)
         cluster.start(3, quota='1G')
         cluster.wait_members([1, 2, 3], 3)
-        g, oerr, _ = timed(os.open, b.path / 'f', os.O_WRONLY)
-        said = [oerr]
-        if g is not None:
-            said += [timed(os.pwrite, g, theirs, CHUNK)[1], timed(os.fsync, g)[1], timed(os.close, g)[1]]
+        said = [timed(os.pwrite, g, theirs, CHUNK)[1], timed(os.fsync, g)[1], timed(os.close, g)[1]]
         held = 'test-give-back-hold' in a.logp.read_text(errors='replace')
         seen = timed(os.stat, b.path / 'f')[0]
-        print(f'B: open/pwrite/fsync/close={said}; st_size then {seen.st_size if seen else "-"}; A release held={held}', flush=True)
+        print(f'B: pwrite/fsync/close={said}; st_size then {seen.st_size if seen else "-"}; A release held={held}', flush=True)
         hold.unlink(missing_ok=True)
         print(f'A was stopped {time.monotonic() - stopped:.1f} s', flush=True)
         a.p.send_signal(signal.SIGCONT)
