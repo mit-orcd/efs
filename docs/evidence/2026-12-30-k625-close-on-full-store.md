@@ -28,3 +28,21 @@ either stripe). No `close()` of a reopened descriptor failed on 1.0.3 (10 of 10)
 
 Found by this measurement and repaired: at `7ea7abed7448` a read-only descriptor opened just after the refused `close()` got
 `EIO` from its own `close()` in 2 of 10 (the drop recorded a loss that descriptor picked up).
+
+## Verdicts at the branch head
+
+| What | Head | Result |
+|---|---|---|
+| mounted cell (all arms) | `3d36c02d13` | PASS |
+| `make -i -j8 test`, against base `4cfe00f5aa` | `f5ff8faa41`; the three units it failed beyond base re-run at `3d36c02d13` | PASS against base: `test_cli_docs` and `test_k590_resend_unhosted` fail on both |
+| ASan and TSan, 25 entries that compile the changed files | `3949af5de3`; the one failed entry (a harness stub) and `open_interface` re-run at `f5ff8faa41` | PASS |
+| K106 (accept, commit cut, halt, in-flight x3, poke wait, backlog `open`/`held`, flock guards 1-2), K109, `test_k191_close_step`, K285 `--quota-observation` | `3949af5de3` or `f5ff8faa41` | PASS |
+| K106 backlog `full`, flock guards arm 3 | `3d36c02d13` and base | FAIL on both (`ms<10000`; an unmount left busy): not this change |
+
+The held-CLOSE arm: while the members answer the give-back `EBUSY`, another mount's `O_APPEND` `write()` to the file returned
+`EIO` after 30.06 s ("another session holds OPEN appends") and the size stayed. One held for less than that lands at the old
+end once the CLOSE is answered.
+
+**Not run:** the give-back forwarded to another member; `give-back-kept` on a mount; a mount ending before the pass completes;
+a remainder of many chunks (ticket rejection is one ticket at a time under the file's stripe: about three calls a chunk, so
+about 24,000 calls for 1 GiB of 128 KiB chunks). The size-record-only REPORT arriving late is argued from the source, not run.
