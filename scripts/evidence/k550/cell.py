@@ -8,7 +8,7 @@ call: seconds until it returned and its result or errno. Also: member 3's socket
 mount's new connections to member 3 (ss, sampled every 50 ms) and the mount log's node lines, all from the release.
 With a fourth argument `held` each round makes one call, whose request the leader holds (EFS_FAULT_HOLD_REQUEST_FILE)
 before the stop, so it is under way inside the member; seconds then run from the stop, not from the release.
-Usage (repo root, built tree; EFS_STORE_ROOT, TMPDIR, EFS_MOUNT_ROOT as for the tests): cell.py full|room [rounds] [held]
+Usage (repo root, built tree; EFS_STORE_ROOT, TMPDIR, EFS_MOUNT_ROOT as for the tests): cell.py full|room|kill [rounds] [held]   (kill: the member is killed, not stopped)
 """
 import errno, os, re, signal, socket, subprocess, sys, tempfile, threading, time
 from pathlib import Path
@@ -16,6 +16,7 @@ root = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(root / 'tests'))
 import k33_daemons as k  # noqa: E402
 from test_k106_inflight_live import msg_type  # noqa: E402
+from test_k457_eio_mounted import degraded_chunks  # noqa: E402
 
 SIZE = 276100
 CHILD = r'''
@@ -140,7 +141,7 @@ def one(arm, rnd, kind=None):
             while 'holds type=%d' % mtype not in c.last_run(3):
                 assert time.monotonic() < end, 'member 3 never held the %s request' % kind
                 time.sleep(0.02)
-        c.procs[3].send_signal(signal.SIGSTOP)
+        c.procs[3].send_signal(signal.SIGKILL if arm == 'kill' else signal.SIGSTOP)
         t0 = time.monotonic()
         if arm == 'full':
             held = fill(port)
@@ -183,7 +184,23 @@ def one(arm, rnd, kind=None):
                     print('  sent %s at %+.2f s to member %s, %s bytes, rc %s' % (kind, at, port_of.get(int(to), to), size, rc))
         for s in held:
             s.close()
-        c.procs[3].send_signal(signal.SIGCONT)
+        if arm == 'kill':
+            c.procs[3].wait()
+            marks = degraded_chunks(c)
+            c.start(3, join=1)
+        else:
+            marks = degraded_chunks(c)
+            c.procs[3].send_signal(signal.SIGCONT)
+        back = time.monotonic()
+        seen_marks = [marks]
+        while time.monotonic() - back < 90:
+            now = degraded_chunks(c)
+            seen_marks.append(now)
+            if now == 0:
+                break
+            time.sleep(1)
+        print('  degraded chunks: %s with member 3 out, %s after %.0f s back (all seen %s)' %
+              (marks, seen_marks[-1], time.monotonic() - back, sorted({x for x in seen_marks if x is not None})))
         if kind:
             os.close(os.open(fifo, os.O_WRONLY))  # the held first copy runs late
             c.wait_log(3, r'EFS_FAULT_HOLD_REQUEST_FILE dispatched type=', timeout=30)
@@ -216,7 +233,7 @@ def one(arm, rnd, kind=None):
 
 
 arm = sys.argv[1]
-assert arm in ('full', 'room'), arm
+assert arm in ('full', 'room', 'kill'), arm
 for r in range(1, int(sys.argv[2]) + 1 if len(sys.argv) > 2 else 4):
     for kind in (os.environ.get('K550_KINDS', ' '.join(HELD)).split() if 'held' in sys.argv[3:] else (None,)):
         one(arm, r, kind)
