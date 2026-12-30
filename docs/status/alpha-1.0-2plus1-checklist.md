@@ -547,7 +547,7 @@ Historical October 22 legend (retained):
 | K421 | the client follows a NOT_PRIMARY hint with no pause for chunk-map reads and session commands, up to 15 times in a call, so two servers that name each other get a burst of requests | client routing (src/client/inode_rpc.c rpc_send_recv_shard) | OPEN | no | [K421](k/K421.md) |
 | K422 | a file of 16 KiB + 1 B to 64 KiB takes three 69,632 B fragment files, 3.19 to 12.7 times its size; the second data fragment is all zeros | data layout, small files above the packing threshold | OPEN | no | [K422](k/K422.md) |
 | K423 | a burst of small files takes up to 26 times its settled space until the packer catches up, so write() or close() can meet ENOSPC or a quota that the settled data would fit | space accounting, small-file packing lag | FIXED | no | [K423](k/K423.md) |
-| K424 | a mount remembered only 64 files it had read, so two files could collide and each read() asked the servers again | client read path, many files | VERIFY | no | [K424](k/K424.md) |
+| K424 | a mount remembered only 64 files it had read, so two files could collide and each read() asked the servers again | client read path, many files | FIXED | no | [K424](k/K424.md) |
 | K425 | a mount started right after umount of the same mount point returned can fail with 'cannot establish safe-stop control channel' while the old efs-fuse is still exiting | client mount lifecycle | FIXED | no | [K425](k/K425.md) |
 | K426 | posix_fallocate() past the room claimed by another mount returned 0 on devel where ENOSPC was expected (test_b6_room_claimant, once) | space accounting, cross-mount room claims | FIXED | no | [K426](k/K426.md) |
 | K427 | unlink(), rmdir(), rename(), mkdir() and the first stat() of a file, and read() during a copy, sometimes take one heartbeat (about 50 ms) instead of about 1 ms | metadata and read latency, commit propagation | FIXED | no | [K427](k/K427.md) |
@@ -791,7 +791,7 @@ Historical October 22 legend (retained):
 | K665 | 32 sequential readers on one mount are slower than 16 and fetch 1.16 bytes for each byte read | performance, measured | OPEN | unstated | [K665](k/K665.md) |
 | K666 | raft-status does not count the REPORT records a server refused | diagnostic missing | OPEN | unstated | [K666](k/K666.md) |
 | K667 | one program reading a file in order waits for most reads while twenty other reads on the same open file come between them | performance, a cost the repair brought | OPEN | unstated | [K667](k/K667.md) |
-| K668 | a read() answered from the mount's own cache still asks a server for the file's attributes first: about 100 of 103 µs for 4 KiB | performance, measured | VERIFY | no | [K668](k/K668.md) |
+| K668 | a read() answered from the mount's own cache still asks a server for the file's attributes first: about 100 of 103 µs for 4 KiB | performance, measured | VERIFIED | no | [K668](k/K668.md) |
 | K669 | creating a file sends the create request to the server twice, first only to ask whether it is already known | performance, measured | OPEN | no | [K669](k/K669.md) |
 | K670 | efs-bench over RDMA sets up no connection, and its last line still says BENCH_OK | benchmark tool; no mount is affected | OPEN | no | [K670](k/K670.md) |
 | K671 | eight readers are slower on eight files of one directory than on one shared file: 0.764 against 1.404 GiB/s (RDMA, 64 KiB reads) | client read path, many files | OPEN | no | [K671](k/K671.md) |
@@ -803,7 +803,7 @@ Historical October 22 legend (retained):
 | K677 | a member that fails to read a fragment from its own drive answers "not found" and logs nothing | server; a failed drive read is reported as a missing fragment | OPEN | no | [K677](k/K677.md) |
 | K678 | many programs that create files through one mount wait for one of the mount's 16 places for operations in progress | performance; creates from one mount into many directories | OPEN | no | [K678](k/K678.md) |
 
-Current counts: 79 FIXED / 273 VERIFIED / 19 VERIFY / 24 CLOSED / 9 DECIDED / 274 OPEN (678 rows).
+Current counts: 80 FIXED / 274 VERIFIED / 17 VERIFY / 24 CLOSED / 9 DECIDED / 274 OPEN (678 rows).
 <!-- K-REGISTER:END -->
 
 

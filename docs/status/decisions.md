@@ -29,6 +29,15 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D252 (Dec 29, 2026): K536 and K541 leave 1.0.4 for a later release
+
+Mike, typed in the tech lead's session: "Yes, move K536 and K541 from 1.0.4 to a later release." Which one is not named. Changes
+[D233](decisions.md) and D243 for these two rows.
+
+Why: their repair is one rework of the client's upload waits, about 50 commits on `claude/102-trial-with-new` (kept), which had
+regressions of its own there. Both errors are in 1.0 and are reported to the caller; no wrong bytes were seen. The growing
+`fallocate()` (D238, under [K541](k/K541.md)) stays in 1.0.4 if it can be repaired without that rework.
+
 ## D251 (Dec 30, 2026): 1.0.8 and 1.0.9 start as packages with code changes
 
 Mike's words, typed to the reviewer and relayed: "produce for grok and astra each the 1.0.8 and 1.0.9 packages with a handful of

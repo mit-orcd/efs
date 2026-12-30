@@ -1993,6 +1993,15 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D252 (Dec 29, 2026): K536 and K541 leave 1.0.4 for a later release
+
+Mike, typed in the tech lead's session: "Yes, move K536 and K541 from 1.0.4 to a later release." Which one is not named. Changes
+[D233](#appendix-4--decisions--taken-and-pending) and D243 for these two rows.
+
+Why: their repair is one rework of the client's upload waits, about 50 commits on `claude/102-trial-with-new` (kept), which had
+regressions of its own there. Both errors are in 1.0 and are reported to the caller; no wrong bytes were seen. The growing
+`fallocate()` (D238, under [K541](../status/k/K541.md)) stays in 1.0.4 if it can be repaired without that rework.
+
 ### D251 (Dec 30, 2026): 1.0.8 and 1.0.9 start as packages with code changes
 
 Mike's words, typed to the reviewer and relayed: "produce for grok and astra each the 1.0.8 and 1.0.9 packages with a handful of
@@ -3287,6 +3296,9 @@ The price, in POSIX terms: on the fenced mount only, between the fence and its n
 Supersedes the "approved recovery contract" of fence plus attestation in `docs/testing/k236-delegation-20261202.md` (line 169). The coordinator found no user decision for that contract: the word comes from the K236 work record written in commit `3fbfc8463` (Dec 2); it is not in this register. The coordinator's reading, not the user's words: the work goes to the K236 session.
 
 Addendum (Dec 8, wave 329, coordinator, from the build): the release point is the fence's FINISH step (its receipt), before cleanup; the fence also ends the fenced session's metadata barrier (`truncate()`; `unlink()` takes none in the mount). The fenced mount's `read()` returns -1 `EIO` once it knows it is fenced, also on a descriptor opened before the fence; it learns that from a refused call or the recall poll, and it uses no cache right without an ACTIVE session proof younger than the D64 budget (30 s, on a clock that counts suspend). `raft-session attest-terminated` is removed. Outside the bound: mapped pages already in the kernel; a paused VM whose clock stops.
+
+Addendum (Dec 29, 1.0.3, [release notes](../release-notes/alpha-1.0.3.md)): for a `read()` answered from the mount's kept view
+the session proof must be younger than 1 s, not 30 s (K668); other uses of a cache right, `stat()` among them, keep 30 s.
 
 ### D91 — K260 and K261 block Alpha 1.0 (user, Dec 7)
 
