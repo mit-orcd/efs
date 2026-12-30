@@ -37,7 +37,7 @@ Last source change: `19bfc3bc6fca`; later commits change tests and this page. Ba
 |---|---|---|
 | mounted cell, all arms | `19bfc3bc6fca` | PASS |
 | `test_append_cleanup` (units g, h), `test_open_interface`, `test_declaration_gate` | `19bfc3bc6fca` | PASS |
-| `make -i -j8 test` | `19bfc3bc6f` | only `test_cli_docs` and `test_k590_resend_unhosted` fail. `test_k590` prints the same line on base. `test_cli_docs` stopped before its check on both trees (the exported host tree had no `README.md`); run in the repository at `a1d735ce39`: PASS |
+| `make -i -j8 test` | `19bfc3bc6f` | only `test_cli_docs` and `test_k590_resend_unhosted` fail. `test_k590` prints the same line on base. `test_cli_docs` stopped before its check on both trees (the exported host tree had no `README.md`); run in the repository on the Mac at `a1d735ce39`: PASS |
 | mounted cell with the extending `pwrite()` arm, both orders | `a1d735ce39` | PASS |
 | 143 further test files that compile or read the changed sources (`test-long`, `test-slow`, unlisted) | `19bfc3bc6fca` and base | the same 5 fail on both: `test_k106_backlog_full`, `test_k114_read_sites`, `test_k527_refused_later`, `test_k629_mkfs_formed`, `test_node_waiter_cut` |
 | sanitizer entries whose program names a changed source | `19bfc3bc6fca` | ASan 95 of 95, TSan 112 of 112 PASS |
@@ -61,7 +61,11 @@ when" line.
 is not staged while a unit of the file is unpublished (`write.c` `efs_client_append_stage_enter`, `occupied`), and a
 `write()` past a staged append publishes it first (`efs_fuse/write.c` `fuse_unit_begin`, `efs_client_append_ahead`), which on a
 full store is refused. In the cell the `pwrite()` after the append returned `ENOSPC`, and the append after a `pwrite()`
-returned `ENOSPC` with no give-back.
+returned `ENOSPC` with no give-back. That last refusal may not have reached the staging check (the log does not say which
+refusal the `write()` got), so this order rests on the source: a chunk that is dirty, or uploaded and not committed, is not
+empty (`write.c` `unit_empty`, `unit_chunk_state`). A `pwrite()` that does **not** extend past the staged append
+(`efs_client_append_ahead`, `end <= granted`) is not published first, and where it overwrites unpublished appended bytes it
+is dropped with them (source; not run).
 
 **Known limits:** a remainder of many chunks costs up to three calls per ticket under the file's stripe; a mount that ends
 before the pass leaves the plain CLOSE.
