@@ -38,7 +38,7 @@ static uint64_t question_ms;
 static int host_status_forward(struct efs_raft_host *h,uint8_t g,const uint8_t *cmd,uint32_t n,struct efs_msg_raft_mkfs_reply *r,int rid)
 {(void)h;(void)r;assert(g==2 && rid==3 && n && cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS);questions++;now_ms+=question_ms;return question_rc;}
 #define clock_gettime controlled_clock
-'''+function('host_submit_read_only')+'static int efs_meta_pin_stamped(const uint8_t *a, const uint8_t *b, uint32_t n) { (void)a; (void)b; (void)n; return 0; }\n'+function('host_prepare_resendable')+csrc.report_resend_rule(s)+function('host_cmd_resendable')+function('host_remote_cmd')+r'''
+'''+'static int host_request_proposed __attribute__((unused)); static int md_query_reads(uint8_t c) { (void)c; return 0; } /* K664 */\n'+function('host_submit_read_only')+'static int efs_meta_pin_stamped(const uint8_t *a, const uint8_t *b, uint32_t n) { (void)a; (void)b; (void)n; return 0; }\n'+function('host_prepare_resendable')+csrc.report_resend_rule(s)+function('host_cmd_resendable')+function('host_remote_cmd')+r'''
 #undef clock_gettime
 int main(void){struct efs_raft_host h;struct efs_msg_raft_mkfs_reply reply;uint8_t cmd=1;
  assert(!host_remote_cmd(&h,2,NULL,0,&reply,3) && observed==10400 && !deadline);
@@ -315,7 +315,7 @@ static int host_rpc_submit(struct efs_raft_host *h,int rid,uint8_t g,const uint8
  if(host_submit_fwd){struct host_fwd *f=host_submit_fwd;f->lw.cut=e->cut;f->lw.target=rid;f->replied|=rc==EFS_OK;f->lost=rc!=EFS_OK&&e->cut;f->cut|=f->lost;}
  return rc;}
 '''+'static int host_submit_stopped; /* K268: this member is not stopping */\n'+r'''
-'''+function('host_submit_read_only')+'static int efs_meta_pin_stamped(const uint8_t *a, const uint8_t *b, uint32_t n) { (void)a; (void)b; (void)n; return 0; }\n'+function('host_prepare_resendable')+csrc.report_resend_rule(s)+function('host_cmd_resendable')+function('host_remote_cmd_impl')+function('host_remote_cmd_resend')+r'''
+'''+'static int host_request_proposed __attribute__((unused)); static int md_query_reads(uint8_t c) { (void)c; return 0; } /* K664 */\n'+function('host_submit_read_only')+'static int efs_meta_pin_stamped(const uint8_t *a, const uint8_t *b, uint32_t n) { (void)a; (void)b; (void)n; return 0; }\n'+function('host_prepare_resendable')+csrc.report_resend_rule(s)+function('host_cmd_resendable')+function('host_remote_cmd_impl')+function('host_remote_cmd_resend')+r'''
 static int host_status_forward(struct efs_raft_host *h,uint8_t g,const uint8_t *c,uint32_t n,struct efs_msg_raft_mkfs_reply *r,int rid)
 {(void)h;(void)g;(void)c;(void)n;(void)r;(void)rid;assert(0);return 0;}
 '''+function('host_remote_cmd')+r'''

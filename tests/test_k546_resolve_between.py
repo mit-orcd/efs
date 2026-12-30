@@ -33,6 +33,8 @@ struct efs_kv;
 struct efs_meta_row { int unused; };
 struct efs_raft_host { struct efs_kv *kv; int raft_id; };
 static struct efs_raft_host host = { (struct efs_kv *)1, 0 }, *g_host = &host;
+static uint64_t server_raft_host_read_stamp(void) { return 0; }
+static int server_raft_host_read_stable(uint64_t s) { (void)s; return 1; } /* K664 */
 static int host_accepting(struct efs_raft_host *h) { (void)h; return 1; }
 static int host_hosts(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 1; }
 static int host_group_incompatible(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 0; }

@@ -23,6 +23,7 @@ code=r'''
 #include <pthread.h>
 #include <sched.h>
 #include <assert.h>
+static int host_request_proposed __attribute__((unused)); static inline int host_request_stale(void) { return 0; } /* K664 */
 #include <stdio.h>
 #define BO_HIST(a,b) ((void)0)
 #define BO_COUNT(a) ((void)0)

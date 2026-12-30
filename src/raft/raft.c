@@ -2578,10 +2578,13 @@ static int on_snap_rep(struct efs_raft *r, const struct efs_raft_msg *in)
     if (in->from < 0 || in->from >= EFS_RAFT_MAX_PEERS)
         return EFS_OK;
     heard_stamp(r, in);
-    /* K653: a reply to an image is an answer too; ack_age (the silent-voter log) counted only append and read replies. */
+    /* K653: a reply to an image is an answer too; ack_age (the silent-voter log) counted only append and read replies.
+     * It counts for K106 as well, or a starved leader waits for an append reply that an image holds back. A member
+     * that takes an image is no transfer target (match_index), so its missing starved bit is never used. */
     if ((in->boot_id ? in->boot_id : 1) == r->peer_boot[in->from]) {
         r->peer_ack_bits |= 1u << in->from;
         r->peer_ack_tick[in->from] = r->ticks;
+        r->peer_reply_seq[in->from] = ++r->reply_seq;
     }
     r->peer_refuses[in->from] = in->refuses_image;
     r->ae_inflight[in->from] = 0;

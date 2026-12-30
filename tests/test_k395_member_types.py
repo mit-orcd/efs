@@ -19,7 +19,8 @@ SENDERS = r'\b(?:efs_conn_send_msg(?:_parts)?|efs_send_msg|host_inode_rpc_peer|h
 # asked over efs_fd_declare(), which declares a client: not a member connection
 NOT_MEMBER = {'EFS_MSG_RAFT_STATUS'}
 # the calls whose type is a variable: the two wrappers' own sends (their callers name the type) and handler replies
-WRAPPERS = {('raft_host.c', 'req_type'), ('segment_rebuild.c', 'type'), ('handler.c', 'rtype')}
+WRAPPERS = {('raft_host.c', 'req_type'), ('segment_rebuild.c', 'type'), ('handler.c', 'rtype'),
+            ('handler.c', 'reply_type'), ('handler.c', 'other')}  # stamped_send (K664): replies
 
 sent, variable = {}, set()
 for name, s in src.items():

@@ -69,7 +69,7 @@ propose=r'''
 static int host_propose_wait(struct efs_raft_host*h,uint8_t g,const uint8_t*cmd,uint32_t n,int*hint){(void)g;(void)hint;proposals++;return apply_xattr_cmd(h,cmd,n,1);}
 '''
 case_start=handler.index('        case EFS_MSG_XATTR: {');case_end=handler.index('\n        case ',case_start+1)
-dispatch='static void dispatch(void *payload,uint32_t payload_len){struct efs_conn*conn=&connection;switch(EFS_MSG_XATTR){'+handler[case_start:case_end]+'}}\n'
+dispatch='#define stop_cut_reply(t,i,s,p,c) ((void)0) /* K589: its own test */\n#define stamped_send(c,t,p,n,s,r,b,l) (efs_conn_send_msg(c,r,b,l), 0) /* K664: its own test */\nstatic int close_conn;\n#define import_replaces(ok, r) 0\nstatic void dispatch(void *payload,uint32_t payload_len){struct efs_conn*conn=&connection;switch(EFS_MSG_XATTR){'+handler[case_start:case_end]+'}}\n'
 wire_cases=r'''
 static void wire_cases(void){
  struct efs_raft_host h={.kv=efs_kv_mem_create(),.running=1};g_host=&h;seed(h.kv,42);

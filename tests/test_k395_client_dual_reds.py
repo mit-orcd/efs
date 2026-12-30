@@ -43,7 +43,7 @@ struct efs_conn { efs_node_id_t nid; };
 struct efs_wait { int x; };
 static struct { int node_count; } g_client;
 static __thread efs_node_id_t rpc_tl_avoid;
-static unsigned long long rpc_tl_sent; static int rpc_tl_lost;
+static unsigned long long rpc_tl_sent; static int rpc_tl_lost; static __thread __attribute__((unused)) unsigned rpc_tl_cut; /* K589 */
 static efs_node_id_t rpc_tl_answer_nid; static unsigned rpc_tl_answer_status;
 static struct efs_conn conns[8];
 /* ---- scripted network ---- */

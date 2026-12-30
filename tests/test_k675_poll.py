@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT / 'tests'))
 from sanitize_env import cflags, wrap
 SRC = (ROOT / 'src/server/raft_host.c').read_text()
 a = SRC.index('static pthread_mutex_t deleg_park_mu')
-b = SRC.index('static void host_publish_hosted_and_wake(')
+b = SRC.index('\n}\n', SRC.index('static int host_delegation_poll(')) + 3
 park = SRC[a:b]
 apply_case = re.search(r'    case EFS_MD_SESS_FENCE_LOC: \{.*?\n    \}\n', SRC, re.S).group(0)
 # What applying the refusal does: the counter the apply moves, then the pump's publisher after the cycle. Before K675

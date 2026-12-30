@@ -32,7 +32,7 @@ struct server {int unused;};
 struct group_views {pthread_mutex_t lock;};
 static void group_view_wait_lock(struct group_views *gv){pthread_mutex_lock(&gv->lock);}
 static void group_view_wait_unlock(struct group_views *gv){pthread_mutex_unlock(&gv->lock);}
-struct efs_raft_host {void *telemetry;struct server *s;pthread_mutex_t mu;struct group_views gv;int raft_id,n;};
+struct efs_raft_host {void *telemetry;struct server *s;pthread_mutex_t mu;struct group_views gv;int raft_id,n;struct host_group *g;};
 struct efs_telemetry;
 struct read_proof {struct efs_raft_host *rp_host;struct group_views *rp_gv;struct efs_telemetry *rp_telemetry;const int *rp_raft_id;const int *rp_members;};
 struct host_read_admission {uint64_t want,round,term;};
@@ -64,10 +64,10 @@ static void host_waiter_sleep(struct group_views*h,uint8_t g,int any,uint64_t i,
  current.proven_done=1;current.proven_round=10;current.proven_index=100;
  current.applied=110;current.read_context=delayed_floor==2?8:delayed_floor==3?0:7;
  return;}assert(0);}
-'''+'static int halted; struct host_group{int import_dirty;}; static struct host_group stub_g; static struct host_group *group_slot(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;return &stub_g;}\nstatic int host_group_incompatible(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;return halted;}\nstatic int host_group_retired(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;return 0;}\n'+gfn('host_view_covers')+gfn('host_view_wait_apply')+gfn('host_view_quorum_index')+gfn('host_read_wait_ready')+gfn('host_read_floor_ready')+hfn('static int host_halted_hint(')+hfn('int read_proof_host_gate(')+fn('host_read_index_admitted')+r'''
+'''+'static int halted; struct host_group{int import_dirty;}; static unsigned host_request_read_groups; static struct host_group stub_g; static struct host_group *group_slot(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;return &stub_g;}\nstatic int host_group_incompatible(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;return halted;}\nstatic int host_group_retired(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;return 0;}\n'+gfn('host_view_covers')+gfn('host_view_wait_apply')+gfn('host_view_quorum_index')+gfn('host_read_wait_ready')+gfn('host_read_floor_ready')+hfn('static int host_halted_hint(')+hfn('int read_proof_host_gate(')+fn('host_read_index_admitted')+r'''
 int main(void){
  struct server server={0};struct efs_raft_host h={.s=&server,.mu=PTHREAD_MUTEX_INITIALIZER,.gv={.lock=PTHREAD_MUTEX_INITIALIZER},.n=4};
- struct read_proof rp={.rp_host=&h,.rp_gv=&h.gv,.rp_raft_id=&h.raft_id,.rp_members=&h.n};
+ h.g=&stub_g; struct read_proof rp={.rp_host=&h,.rp_gv=&h.gv,.rp_raft_id=&h.raft_id,.rp_members=&h.n};
  struct host_read_admission a={101,11,2};int hint;uint64_t proof=9999;
  halted=1;current.leader=0;
  assert(host_read_index_admitted(&rp,0,&hint,&a,&proof,0)==EFS_ERR_NOT_PRIMARY && hint==-1 && proof==0);
