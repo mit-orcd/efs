@@ -117,6 +117,8 @@ static struct {struct dcache_ent e[DCACHE_SLOTS]; pthread_mutex_t shard[DCACHE_S
  uint64_t pressure_slots[DCACHE_SHARDS][DCACHE_SLOTS/DCACHE_SHARDS/64];} g_dcache;
 static uint32_t dcache_slot(efs_ino_t ino,uint32_t ci){(void)ino;return ci%DCACHE_SLOTS;}
 static pthread_mutex_t *dcache_mu(uint32_t s){return &g_dcache.shard[s%DCACHE_SHARDS];}
+static pthread_mutex_t g_io[DCACHE_SHARDS]={PTHREAD_MUTEX_INITIALIZER,PTHREAD_MUTEX_INITIALIZER};
+static __attribute__((unused)) pthread_mutex_t *dcache_io_mu(uint32_t s){return &g_io[s%DCACHE_SHARDS];}
 static struct dcache_ent *dcache_find_meta(uint32_t s,efs_ino_t ino,uint32_t ci){
  for(struct dcache_ent *e=&g_dcache.e[s];e;e=e->next)if(e->ino==ino&&e->ci==ci)return e;
  return NULL;}

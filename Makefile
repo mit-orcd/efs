@@ -585,6 +585,7 @@ test-wb-runtime:
 	python3 tests/test_k459_lost_end_unit.py
 	python3 tests/test_k625_older_mark.py
 	python3 tests/test_k625_tell_next.py
+	python3 tests/test_k625_put_gap.py
 	python3 tests/test_k459_inval_unit.py
 	python3 tests/test_wb_fault.py
 	python3 tests/test_stale_recovery.py
