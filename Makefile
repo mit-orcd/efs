@@ -667,6 +667,10 @@ FORCE:
 # archived copies omit, so it is not part of `test` (W135): `check` runs
 # both gates independently and fails if either does. It also runs
 # scripts/check_doc_links.py (relative Markdown links resolve).
+# Row indexes under docs/status/index/, written from docs/status/k/. Not part of docs-check.
+status-index:
+	python3 scripts/gen_status_index.py
+
 docs-check:
 	python3 tests/test_candidate_run.py --check-plan
 	python3 docs/check-architecture.py
