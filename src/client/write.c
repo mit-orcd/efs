@@ -302,11 +302,15 @@ static uint64_t wb_error_record_add(efs_ino_t ino)
  * other description of this inode open at that moment, read-only ones included
  * (the double report is intended). A description opened later does not see it.
  * No node means no description is open to tell. */
+/* K625: the file whose refused bytes this thread is dropping at its last release. No description is owed that loss:
+ * each close() of a writer has said ENOSPC, and one opened since never had the bytes. */
+static __thread efs_ino_t t_give_back_drop;
+
 static void wb_error_record_lost(efs_ino_t ino)
 {
     pthread_mutex_lock(&g_wb_error_mu);
     struct wb_inode_error *n = wb_error_get(ino, 0);
-    if (n)
+    if (n && ino != t_give_back_drop)
         efs_wb_error_lose(&n->state);
     pthread_mutex_unlock(&g_wb_error_mu);
 }
@@ -317,7 +321,7 @@ static void wb_error_record_dropped(efs_ino_t ino)
 {
     pthread_mutex_lock(&g_wb_error_mu);
     struct wb_inode_error *n = wb_error_get(ino, 0);
-    if (n && !n->given_up)
+    if (n && !n->given_up && ino != t_give_back_drop)
         efs_wb_error_lose(&n->state);
     pthread_mutex_unlock(&g_wb_error_mu);
 }
@@ -13044,6 +13048,7 @@ int efs_client_give_back_drop(efs_ino_t ino, uint64_t from)
         efs_client_give_back_kept(ino, "note", EFS_ERR_NOMEM);
         return 0;
     }
+    t_give_back_drop = ino;
     if (from % data_chunk_size()) {
         uint32_t ci = (uint32_t)(from / data_chunk_size()), s = dcache_slot(ino, ci);
         pthread_mutex_lock(dcache_mu(s));
@@ -13053,6 +13058,7 @@ int efs_client_give_back_drop(efs_ino_t ino, uint64_t from)
         pthread_mutex_unlock(dcache_mu(s));
     }
     report_lost_end(ino);
+    t_give_back_drop = 0;
     fprintf(stderr, "give-back ino=%llu from=%llu bytes=%llu\n", (unsigned long long)ino, (unsigned long long)from,
             (unsigned long long)(end - from));
     return 1;
