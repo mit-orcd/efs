@@ -31,8 +31,7 @@ changed. Comparison: 18900. Old-store cell: 18940 to 18942.
 | last | VM efs4 | p7 e | 4 | - |
 
 Lanes A, B, C, D and X start together. Y starts when X has ended (and p8 when C has ended): X holds fcstor004, 005,
-007, 008 and 009. About 6 h 15 min of wall time (X 250 + p6b 105 min), without repeats. p4 runs beside nothing on its
-host; fcstor005 is free for it only after X.
+007, 008 and 009. About 6 h of wall time (X 250 + p6b 105 min), by-hand cells not counted, without repeats.
 
 `pcells.sh ot`, `k549/release.sh`, the member-fault `cells.sh` and `gates.sh` and the wire cells of the 1.0.2 list are
 **not** planned: the tech lead says whether any is wanted.
@@ -44,11 +43,10 @@ Builds A, B, C, D each in their own tree, so one host per build keeps them apart
 
 | host | rows | transport | min |
 |---|---|---|---|
-| fcstor005, before or after its lane part | build A: 1 to 12, 33, 34 | TCP | not measured |
+| fcstor005, after X and p4 | build A: 1 to 12, 33, 34 | TCP | not measured |
 | fcstor006, after lane B | build C: 15 to 32, 37 to 59 | TCP and RDMA (`mlx5_2`) | not measured |
 | fstor007, after lane A | builds B and D: 13, 14, 36, 60, 61 | TCP and RDMA (`mlx5_0`; change `EFS_RDMA_DEV` for rows 14, 61) | about 4 for 60 and 61 (the list); the rest not measured |
 
-Rows 1 to 12 and 33, 34 cannot use fcstor005 while X runs; fcstor004 and 005 are both in X.
 Ports: each test's own.
 
 **Overlaps with gate parts, for the tech lead to strike or keep** (same test on S twice): rows 37 to 39 (and 48 to 50
