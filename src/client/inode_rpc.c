@@ -3716,6 +3716,7 @@ int efs_client_rpc_publication(const struct efs_msg_publication *request, int qu
             if(query_only==2)return EFS_ERR_NET;
             rpc_retry_peer(shard,nid,&target,&skip,1);continue;
         }
+        if(query_only==2) efs_client_node_note_reply(nid); /* K538: not awaited, so the release notes nothing */
         efs_client_conn_release(nid,conn);
         if(type!=(query_only==2?EFS_MSG_PUBLICATION_RETIRE_REPLY:query_only?EFS_MSG_PUBLICATION_STATUS_REPLY:EFS_MSG_PUBLICATION_REPLY) || len!=sizeof(*out)) {
             free(payload);return EFS_ERR_PROTO;
@@ -5576,6 +5577,7 @@ static int query_snapshot_rpc(const struct efs_msg_query_snapshot *req,uint32_t 
                 if (pinned) return last;
                 skip=nid;target=0;
             } else {
+                if (pinned) efs_client_node_note_reply(nid); /* K538: not awaited, so the release notes nothing */
                 efs_client_conn_release(nid,conn);
                 if (type!=EFS_MSG_QUERY_SNAPSHOT_REPLY || len<sizeof(*reply)) { free(payload);return EFS_ERR_PROTO; }
                 memcpy(reply,payload,sizeof(*reply));
