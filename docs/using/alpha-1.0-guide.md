@@ -4,12 +4,12 @@ This guide covers installing and operating EFS: a Linux filesystem with 2+1
 erasure coding on 3 to 16 storage servers. For a first local demo, use the
 [quick start](quickstart.md).
 
-**Alpha 1.0** was released on Dec 21, 2026; this guide covers it with the repair releases 1.0.1 and 1.0.2. Use disposable
+**Alpha 1.0** was released on Dec 21, 2026; this guide covers it with the releases 1.0.1, 1.0.2 and 1.0.3. Use disposable
 data on a trusted network and read the limitations of [1.0](../release-notes/alpha-1.0.md),
-[1.0.1](../release-notes/alpha-1.0.1.md) and [1.0.2](../release-notes/alpha-1.0.2.md).
+[1.0.1](../release-notes/alpha-1.0.1.md), [1.0.2](../release-notes/alpha-1.0.2.md) and [1.0.3](../release-notes/alpha-1.0.3.md).
 
 [Supported surface](alpha-1.0-surface.md) · [POSIX subset](alpha-1.0-posix.md) ·
-[Release notes of 1.0.2](../release-notes/alpha-1.0.2.md) ·
+[Release notes of 1.0.3](../release-notes/alpha-1.0.3.md) ·
 [Operations reference](../operations/operations.md) ·
 [`.efs` commands](efs-commands.md)
 
@@ -53,12 +53,14 @@ Contributor test gates and measurement requirements are in
 
 The wrapper scripts run the binaries from the checkout (`./efsd`,
 `./efs-fuse`); start them from any directory, they change to the checkout.
-Servers and clients of a cluster must run the same build: a peer or client
-with another build identity is refused at connection. Upgrades therefore
-stop everything, replace all binaries and start again. A change of the store
+Run one build on all servers and clients. A server refuses another server with
+another build identity; mounts and servers refuse each other when their
+protocol numbers differ, so a mount of another build with the same number is
+not refused. Upgrades therefore stop everything, replace all binaries and start again. A change of the store
 format needs a fresh format; there is no migration. The one exception is
 1.0.1 to 1.0.2: a 1.0.2 server takes over a 1.0.1 store, with no way back.
-Follow [its steps](../release-notes/alpha-1.0.2.md#upgrading-from-101) before you start one.
+Follow [its steps](../release-notes/alpha-1.0.2.md#upgrading-from-101) before you start one. 1.0.3 uses the stores of 1.0.2
+([its steps](../release-notes/alpha-1.0.3.md#upgrading-from-102)).
 
 ### The private libfuse (the default)
 
@@ -612,7 +614,8 @@ two-loss protection on any cluster size, and a stripe that `fsync` left on two
 fragments survives no further loss until it is rebuilt.
 Stop daemons only with `server.sh stop` (or `SIGTERM`) and check that it
 exits 0. The release notes of [1.0](../release-notes/alpha-1.0.md),
-[1.0.1](../release-notes/alpha-1.0.1.md) and [1.0.2](../release-notes/alpha-1.0.2.md) list the known limitations.
+[1.0.1](../release-notes/alpha-1.0.1.md), [1.0.2](../release-notes/alpha-1.0.2.md) and [1.0.3](../release-notes/alpha-1.0.3.md) list the
+known limitations.
 
 ## Qualification and history
 
