@@ -138,3 +138,35 @@ Worktree: /Users/mike/git/efs-wt-grok-114, branch grok/114, base v1.0.3-alpha = 
 Every row of 1.0.14 has a result. grok/114 ends at 05625ca1ad. K355, K505, K391 and K435 are repaired and kept; K356 was reverted; K504, K486 and K380 have red tests and reports on what their repairs need. The final make -i test comparison on fcstor006 found no failures on the base or the head, and the POSIX suites passed over TCP and RDMA. All 39 listed 1.0.6 directories were removed.
 
 Next step: none; the package is complete, apart from Mike's keep-or-revert decisions under "Waiting for Mike".
+
+## One store directory, balanced
+
+fcstor011 (physical), held alone by grok-114 under `performance`, Dec 30, 2026, 13:59 (UTC-5). Local storage unit; the store directory is on the XFS filesystem `/dev/nvme0n1` under `/data1/01`, not a separate drive. Each comparison ran once, in order A B B A, with only the named case and four times the previous operations. All runs exited 0.
+
+### K355: 1 store directory, durable, cached
+
+A = `cb0b110718`, B = `2e7e2c1012`; 140 deletions (previously 35) per run.
+
+| Run 1, A (µs) | Run 2, B (µs) | Run 3, B (µs) | Run 4, A (µs) | Mean A (µs) | Mean B (µs) | B against A | Difference between A runs (µs) | Verdict |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 382.67 | 344.65 | 344.81 | 350.25 | 366.46 | 344.73 | -5.93 % | 32.42 (8.85 % of mean A) | kept |
+
+### K505: 1 store directory, home, cold cache
+
+A = `2e7e2c1012`, B = `664a9c86e6`; 1120 reads (previously 280) per run.
+
+| Run 1, A (µs) | Run 2, B (µs) | Run 3, B (µs) | Run 4, A (µs) | Mean A (µs) | Mean B (µs) | B against A | Difference between A runs (µs) | Verdict |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 104.84 | 106.59 | 106.08 | 106.23 | 105.535 | 106.335 | +0.76 % | 1.39 (1.32 % of mean A) | kept |
+
+### K391: 1 store directory, fresh new
+
+A = `7d33ff36b0`, B = `3f59979de1`; 560 uploads (previously 140) per run.
+
+| Run 1, A (µs) | Run 2, B (µs) | Run 3, B (µs) | Run 4, A (µs) | Mean A (µs) | Mean B (µs) | B against A | Difference between A runs (µs) | Verdict |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 101.61 | 101.40 | 103.42 | 103.14 | 102.375 | 102.410 | +0.03 % | 1.53 (1.49 % of mean A) | kept |
+
+No change was taken back, so `make -i test` was not run again. grok/114 remains at 05625ca1ad.
+
+Left on fcstor011: `/data1/01/g114-close/`; script `run.sh`, log `run.log`. No runs going; no hosts held.
