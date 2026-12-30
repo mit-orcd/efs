@@ -63,7 +63,7 @@ Row 35 (K664 lagging member) has no script yet. Ports: each test's own.
 | Mac | - | static lines, `make docs-check`, `test_cluster_stop.py`, `check_rows.py` | not measured | none | - |
 | A | fstor007 | p8c (10 T), p6a p6c p6d p6e (28 P), pcells k14c5 (8 M), p7 d (32 T) | 78 | harness | no |
 | B | fcstor006 | p1 (25 P, `G` once on an fcstor host, as the test plan asks), p7 g (90 planned), p10a (35 T), p7k121 (20 planned) | 170 | harness | p1 |
-| C | fcstor003 | p5 (90 M), a13 again (1 M), p7 a (27 P), p7 b (5 T), p7 c (22 T), old-store cell (10 planned) | 156 | p5: 18700, 18740; cell: 18940-18942 | p5, p7 a, p7 b |
+| C | fcstor003 | p5 (90 M), a13 again (1 M), p7 a (27 P), p7 b (5 T), p7 c (22 T), old-store cell (10 M) | 156 | p5: 18700, 18740; cell: 18940-18942 | p5, p7 a, p7 b |
 | D | node9900 | p7 f (32 T), p7k122 (1 T) | 35 | harness | yes |
 | X | fcstor004, 005 + 007 to 009 | the speed comparison | 180 planned | 18900 | all five |
 | Y, after X | fcstor004 | p6b (105 P; 158 once on a shared host) | 105 | harness | yes |
@@ -85,6 +85,13 @@ later changes hold over a remount, exit 0. A red is a finding that goes to the t
 Mike, with "a 1.0.3 store is not carried over" in the notes as the alternative. It is no reason for a repair by this work
 and it blocks no other part.
 
+**Tried once, Dec 30: passed** (a trial, not the release result). `part.sh ed63fed421b1 fcstor005`, `GATE_SLOT=05`:
+1.0.3 (`cb0b11071875`; `efsd` `cb69ca6fe65590c2`, `efs-fuse` `cd87d71479d6c842`) wrote, `ed63fed421b1` (claude/104 at
+`3c37ada496` for the code; `301e70ec8009b814`, `3601c2cdc37b8462`) opened: 66,209 entries equal, the later changes held
+over a remount, exit 0, 10 min (08:20 to 08:30). Three members and one mount on fcstor005, TCP, fresh store under
+`/data1/05/gp104up-ed63fe-081946` (left there). Log: `~/orcd/scratch/efs/gate101/ed63fed421b1/p104up/081946/`.
+It does not cover K664 or whatever else joins after `3c37ada496`; the release run runs the cell again on S.
+
 Basis: the rule line of D253 on devel's decisions page ("1.0.4 opens the stores of 1.0.3").
 [cell.py](../../../scripts/evidence/upgrade104/cell.py): three members and one mount on one host, TCP. 1.0.3 writes
 small, large, sparse and appended files, a hard link, a symbolic link, an xattr, a set mode and times, and a directory
@@ -94,7 +101,7 @@ must be equal; then a create, `rename()`, `unlink()` and append must hold over a
 
 Lane C on fcstor003, slot 05, ports 18940 to 18942. About 10 min, planned: two builds and 66,000 creates at about 380 a
 second. [part.sh](../../../scripts/evidence/upgrade104/part.sh) runs it as a gate part (hold, both trees from
-`git archive`, a screen, kept logs); S must hold the script. It has not run:
+`git archive`, a screen, kept logs); S must hold the script:
 
 ```bash
 scripts/evidence/upgrade104/part.sh S fcstor003
