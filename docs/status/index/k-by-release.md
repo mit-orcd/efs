@@ -10,7 +10,6 @@ A row is listed under every release or package in which its Track line places it
 | 1.0.2 | 22 | 0 |
 | 1.0.3 | 2 | 0 |
 | 1.0.4 | 33 | 33 |
-| 1.0.5 | 1 | 1 |
 | 1.0.6 | 2 | 2 |
 | 1.0.7 | 5 | 5 |
 | 1.0.8 | 5 | 5 |
@@ -23,7 +22,7 @@ A row is listed under every release or package in which its Track line places it
 | 1.1 | 11 | 10 |
 | 1.2 | 34 | 34 |
 | 1.4 | 1 | 1 |
-| no release | 548 | 204 |
+| no release | 549 | 205 |
 
 ## 1.0.1 (15)
 
@@ -116,12 +115,6 @@ A row is listed under every release or package in which its Track line places it
 | [K681](../k/K681.md) | OPEN | rename() of a directory over an empty directory can remove a file another process has just created there: create() returned a descriptor, the file is gone | 1.0.4 |
 | [K682](../k/K682.md) | OPEN | link() of a symbolic link while its only name is being removed: both calls return 0, and the new name answers EIO | 1.0.4 |
 | [K684](../k/K684.md) | OPEN | read() returns EIO after 16 s when a metadata server takes longer than that to answer the request for the file's size | 1.0.4 |
-
-## 1.0.5 (1)
-
-| Row | State | Title | Release |
-| --- | --- | --- | --- |
-| [K671](../k/K671.md) | OPEN | eight readers are slower on eight files of one directory than on one shared file: 0.764 against 1.404 GiB/s (RDMA, 64 KiB reads) | 1.0.5 |
 
 ## 1.0.6 (2)
 
@@ -263,7 +256,7 @@ A row is listed under every release or package in which its Track line places it
 | --- | --- | --- | --- |
 | [K596](../k/K596.md) | OPEN | the mount checks up to seven times for the answers to an upload before it sleeps, and reads one fetched fragment's TCP answer with five recv() calls (cost not measured) | 1.4 |
 
-## no release (548)
+## no release (549)
 
 | Row | State | Title | Release |
 | --- | --- | --- | --- |
@@ -802,6 +795,7 @@ A row is listed under every release or package in which its Track line places it
 | [K661](../k/K661.md) | OPEN | a plain raft-resync merges into a damaged store and keeps what it wrongly shows, and nothing says why the store could not be read | no release |
 | [K666](../k/K666.md) | OPEN | raft-status does not count the REPORT records a server refused | no release |
 | [K670](../k/K670.md) | OPEN | efs-bench over RDMA sets up no connection, and its last line still says BENCH_OK | no release |
+| [K671](../k/K671.md) | OPEN | eight readers are slower on eight files of one directory than on one shared file: 0.764 against 1.404 GiB/s (RDMA, 64 KiB reads) | no release |
 | [K672](../k/K672.md) | OPEN | open() or stat() of a name that is already waiting when the mount learns it is shut out returns EIO only after its full 30 s | no release |
 | [K673](../k/K673.md) | OPEN | two 2,000-call windows in a directory past 65,536 entries had a server writing about 360 to 400 KB of its find and statistics catalogue per call; three later windows of creates wrote none | no release |
 | [K674](../k/K674.md) | OPEN | in efs_export_unlink_name_ex() an `if (ptab != dtab)` has lost its body, so removing a name whose rows share one table runs on into the flat-table path | no release |

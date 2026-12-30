@@ -29,6 +29,17 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D264 (Dec 30, 2026): release 1.0.5.0 starts using the isolated metadata engine; 1.0.5 becomes 1.0.5.1
+
+Mike, typed in the reviewer's session and relayed to the tech lead: "tech lead should merge what can be into devel from"
+(Astra's metadata work, branch `astra/meta-102`), "1.0.5.0 will be about start using the isolated metadata engine" and "whats
+in 1.0.5 now goes to 1.0.5.1". He had told the tech lead to stay put; asked there "Lift \"stay put\" and start joining Astra's
+metadata work into devel?", Mike answered "Yes, start".
+
+- Joined by commit (6b699e800b1d) on a branch of its own; devel moves only after the reviewer's read of the source resolution.
+- [K671](k/K671.md), what was left in 1.0.5, is in 1.0.5.1. Pages of the packages named 1.0.5 keep their names.
+- Nothing is pushed or released by this decision. Level 2 on the joined commit is owed before a release is cut from it.
+
 ## D263 (Dec 30, 2026): the 1.0.4 test runs drop what only re-checks repairs of earlier releases
 
 Mike, typed in the tech lead's session: "1.0.4 gate and release run: yes, drop the tests that only re-check repairs of earlier
