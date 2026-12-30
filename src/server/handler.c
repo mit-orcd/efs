@@ -1042,6 +1042,10 @@ void server_handle_conn(struct efs_conn *conn)
             rep->rc = EFS_ERR_INVAL;
             if (payload_len == sizeof(struct efs_msg_pack_object_read))
                 server_raft_host_pack_object_serve(payload, rep);
+            if (!server_raft_host_read_stable(stamp)) {
+                memset(rep, 0, sizeof(*rep));
+                rep->rc = EFS_ERR_NOT_PRIMARY;
+            }
             efs_conn_send_msg(conn, EFS_MSG_PACK_OBJECT_READ_REPLY, rep, sizeof(*rep));
             free(rep);
             break;
@@ -1053,6 +1057,14 @@ void server_handle_conn(struct efs_conn *conn)
             uint32_t rlen = 0;
             server_raft_host_recovery_scan_serve(payload, payload_len, &rep, &rlen);
             if (!rep) { close_conn = 1; break; }
+            if (rlen >= sizeof(struct efs_msg_recovery_scan_reply) && !server_raft_host_read_stable(stamp)) {
+                struct efs_msg_recovery_scan_reply moved;
+                memcpy(&moved, rep, sizeof(moved));
+                moved.rc = EFS_ERR_NOT_PRIMARY;
+                moved.n = 0; /* next stays where the request asked */
+                memcpy(rep, &moved, sizeof(moved));
+                rlen = sizeof(moved);
+            }
             efs_conn_send_msg(conn, EFS_MSG_RECOVERY_SCAN_REPLY, rep, rlen);
             free(rep);
             break;

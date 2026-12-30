@@ -18,7 +18,7 @@ requests = {m[0][8:] for m in re.findall(r'^\s+(EFS_MSG_[A-Z0-9_]+)\s*=\s*(\d+)'
 
 STAMPED = ['XATTR', 'INODE_READLINK', 'INODE_APPEND_HOLDERS', 'INODE_LOOKUP', 'INODE_GETATTR', 'INODE_LOOKUP_PATH',
            'INODE_READDIR', 'PUBLICATION_STATUS', 'LANE_WRITER_VIEW', 'INODE_WRITER_VIEW', 'INODE_GETCHUNKS']
-OWN = ['INODE_ROWS_READ', 'MEMBERSHIP_READ', 'QUERY_SNAPSHOT', 'RAFT_MKFS', 'PACK_OBJECT_READ', 'RECOVERY_SCAN']
+OWN = ['INODE_ROWS_READ', 'MEMBERSHIP_READ', 'QUERY_SNAPSHOT', 'PACK_OBJECT_READ', 'RECOVERY_SCAN']
 # a mutation: a refusal is replaced when the request proposed nothing; a success only where its reply carries what was
 # read from the store AND a resend of the same identity is answered from its receipt (RESENT)
 RESENT = ['INODE_CREATE', 'INODE_UNLINK', 'INODE_RENAME_AT', 'INODE_SETATTR', 'INODE_LINK', 'CREATE_RETAINED',
@@ -26,7 +26,7 @@ RESENT = ['INODE_CREATE', 'INODE_UNLINK', 'INODE_RENAME_AT', 'INODE_SETATTR', 'I
 KEPT = ['INODE_APPEND', 'INODE_HOLD', 'INODE_FLOCK', 'RETAINED_ABANDON', 'PUBLICATION', 'PUBLICATION_RETIRE']
 PENDING = {}
 # REPORT: every verdict of its records is checked where it is read (host_pub_moved, below), not at the reply
-INSIDE = ['REPORT_CHUNKS']
+INSIDE = ['REPORT_CHUNKS', 'RAFT_MKFS']
 NONE = {
     **{n: 'process, connection or counter state' for n in (
         'HEARTBEAT', 'HELLO', 'CLIENT_HELLO', 'RDMA_SETUP', 'VERSION', 'GET_FEATURES', 'LIST_NODES', 'STATUS',
@@ -75,19 +75,20 @@ assert handler.index('uint64_t stamp = server_raft_host_read_stamp();') < handle
 host = (root / 'src/server/raft_host.c').read_text()
 report = host[host.index('static void host_report_once('):host.index('static int host_report_blocked(const')
               if 'static int host_report_blocked(const' in host else host.index('void server_raft_host_report(')]
-assert report.count('host_pub_moved(seen)') == 2 and report.count('seen = server_raft_host_read_stamp();') == 2, 'pack'
+assert report.count('host_pub_moved(seen, i, count)') == 2 and report.count('seen = server_raft_host_read_stamp();') == 2, 'pack'
 assert report.index('read_stable(u->stamp)') < report.index('host_pub_place(&units, bat)'), 'before placing'
 
 # the queries answered inside raft_host.c come through RAFT_MKFS: every EFS_MD_REQ_* is one that only reads (replaced
 # whenever the stamp moved) or one that acts (replaced when it proposed nothing)
 reqs = set(re.findall(r'\bEFS_MD_REQ_[A-Z0-9_]+(?=\s*=|\s+\d)', (root / 'include/efs/meta_cmd.h').read_text()))
-a = handler.index('static int md_query_reads(')
-reads = set(re.findall(r'case (EFS_MD_REQ_\w+):', handler[a:handler.index('\n}\n', a)]))
+a = host_text.index('static int md_query_reads(')
+reads = set(re.findall(r'case (EFS_MD_REQ_\w+):', host_text[a:host_text.index('\n}\n', a)]))
 ACTS = {'EFS_MD_REQ_' + n for n in ('SWEEP_NEXT', 'CLOSE_APPEND_NEXT', 'SESSION_APPEND_NEXT', 'EXPIRY_POLICY_SET',
         'EXPIRY_CLOCK_RESET', 'EXPIRY_DELETE', 'EXPIRY_ENABLE', 'EXPIRY_ID', 'EXPIRY_SWITCH', 'MEMBER_ADD',
         'SESSION_CLEANUP_PROBE', 'DIR_MIGRATE')}
 assert len(reqs) > 25 and not reads & ACTS and reads | ACTS == reqs, 'unclassified queries: %s' % (reqs ^ (reads | ACTS))
-assert 'md_query_reads(' in block('RAFT_MKFS') and 'server_raft_host_request_proposed()' in block('RAFT_MKFS')
+a = host_text.index('void server_raft_host_submit(')
+assert 'cleanup(host_submit_moved)' in host_text[a:a + 500], 'every way out of submit looks'
 for fn in ('void server_raft_host_inodes_reaped(', 'int server_raft_host_pack_state('):
     body = host_text[host_text.index(fn):]
     assert 'server_raft_host_read_stable(seen)' in body[:body.index('\n}\n')], fn + ' answers without the stamp'

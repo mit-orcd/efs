@@ -5,8 +5,10 @@
 
 Fault build (EFS_FAULT_PUB_STAMP_MOVED_FILE), FUSE, EFS_STORE_ROOT and TMPDIR on the data volume, 3 loopback members,
 two mounts. A file of several chunks is written and fsync()ed while the second unit's look says the store moved: fsync()
-returns 0, and the other mount reads every byte and the size. Exit 1 FAIL, 2 NOTRUN."""
-import errno, os, sys, tempfile, time
+returns 0, the other mount reads every byte and the size, and no record is published twice (the records before the
+one refused are committed, and the resend under the publication id stores none of them again). The resend reaches the
+same member; one that reaches another is not exercised. Exit 1 FAIL, 2 NOTRUN."""
+import errno, os, re, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
 import k33_daemons as k  # noqa: E402
@@ -21,7 +23,7 @@ def main():
     work = Path(tempfile.mkdtemp(prefix='efs-k664r-', dir=os.environ.get('TMPDIR')))
     gate = work / 'moved'
     env = {x: v for x, v in os.environ.items() if not x.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
-    env.update(EFS_TRANSPORT='tcp', **{HOOK: str(gate)})
+    env.update(EFS_TRANSPORT='tcp', EFS_RAFT_DBG='1', **{HOOK: str(gate)})
     c = k.Cluster(work, 'c', (1, 2, 3), env)
     fired = lambda: ''.join(c.last_run(i) for i in (1, 2, 3)).count("unit's stamp moved")
     try:
@@ -43,7 +45,13 @@ def main():
             rc = errno.errorcode.get(e.errno, e.errno)
         took = time.monotonic() - start
         got = (o.path / 'f').read_bytes()
-        ok = rc == 0 and fired() == 1 and got == data
+        log = ''.join(c.last_run(i) for i in (1, 2, 3))
+        put = {}
+        for ci in re.findall(r'report pub ino=\d+ ci=(\d+) sz=\d+ rc=0 clen=[1-9]', log):
+            put[ci] = put.get(ci, 0) + 1
+        later = [int(n) for n in re.findall(r"stamp moved rec=(\d+)", log)]
+        ok = rc == 0 and fired() == 1 and got == data and later and later[0] > 0 and put and set(put.values()) == {1}
+        print('K664 report unit rec=%s records=%d published-twice=%d' % (later, len(put), sum(v > 1 for v in put.values())))
         print('K664 report unit fired=%d fsync=%s size=%d bytes=%s %.1fs %s' %
               (fired(), rc, len(got), got == data, took, 'PASS' if ok else 'FAIL' if fired() else 'NOTRUN'), flush=True)
         m.close(); o.close()

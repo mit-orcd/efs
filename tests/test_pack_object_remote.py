@@ -28,6 +28,8 @@ static int bad_echo[EFS_RAFT_MAX_PEERS],bad_object[EFS_RAFT_MAX_PEERS],reads;
 static int hosts_group(int rid,uint32_t v){return rid>=0&&rid<EFS_RAFT_MAX_PEERS&&(v>>rid&1u);}
 static uint32_t host_route_voters(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;return voters;}
 static int host_fwd_leader_pick(struct efs_raft_host *h,uint8_t g,int skip){(void)h;(void)g;(void)skip;return leader;}
+uint64_t server_raft_host_read_stamp(void) { return 0; }
+int server_raft_host_read_stable(uint64_t s) { (void)s; return 1; } /* K664 */
 static int host_hosts(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;return hosted;}
 static int host_read_index(struct efs_raft_host *h,uint8_t g,int *hint){(void)h;(void)g;*hint=-1;reads++;return read_rc;}
 uint32_t efs_pack_group_anchor(uint32_t g){return g==0?1:g==2?2:0;}

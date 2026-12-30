@@ -6800,6 +6800,8 @@ static int host_remote_cmd(struct efs_raft_host *h,uint8_t group,
                           const uint8_t *cmd,uint32_t clen,
                           struct efs_msg_raft_mkfs_reply *rep,int prefer_rid)
 {
+    if (!clen || !md_query_reads(cmd[0])) /* K664: the peer checks its own stamp; a forwarded act is not taken back */
+        host_request_proposed = 1;
     if(host_cmd_resendable(cmd,clen))return host_remote_cmd_resend(h,group,cmd,clen,rep,prefer_rid);
     if(!host_submit_read_only(cmd,clen))return host_remote_cmd_impl(h,group,cmd,clen,rep,prefer_rid);
     uint64_t previous=efs_net_deadline_ms();
@@ -11512,6 +11514,7 @@ static int host_cfg(struct efs_raft_host *h, uint8_t group,
         if (hint)
             *hint = lid;
         if (efs_raft_role(r) == EFS_RAFT_LEADER) {
+            host_request_proposed = 1; /* K664: a change that goes around host_propose */
             rc = efs_raft_change(r, voters);
             __atomic_store_n(&s->voters, efs_raft_voters(r), __ATOMIC_RELEASE);
             pthread_mutex_unlock(&h->mu);
@@ -18070,6 +18073,7 @@ static void host_voter_reconcile(struct efs_raft_host *h)
         uint32_t cur = 0;
         if (r && efs_raft_role(r) == EFS_RAFT_LEADER && !efs_raft_joint(r) &&
             (cur = efs_raft_voters(r)) != target) {
+            host_request_proposed = 1; /* K664: a change that goes around host_propose */
             rc = efs_raft_change(r, target);
             __atomic_store_n(&h->g[gi].voters, efs_raft_voters(r), __ATOMIC_RELEASE);
             if (h->g[gi].group == EFS_RAFT_GROUP_SHARD2)
@@ -18979,10 +18983,58 @@ static void host_trunc_stamps_serve(struct efs_raft_host *h, uint8_t group, cons
     }
 }
 
+/* K664: the queries of server_raft_host_submit() that only read the store. Their answer is taken back whenever an
+ * import touched it. Every other command or query follows the mutation's rule: final once it proposed. A new query is
+ * put here or in the unit's list of those that act (tests/test_k664_reply_stamp.py). */
+static int md_query_reads(uint8_t cmd)
+{
+    switch (cmd) {
+    case EFS_MD_REQ_DEGRADED_CHECK:
+    case EFS_MD_REQ_DELEGATION:
+    case EFS_MD_REQ_DELEGATION_ATTRS:
+    case EFS_MD_REQ_DELEGATION_NEXT:
+    case EFS_MD_REQ_DELEG_PROOF:
+    case EFS_MD_REQ_EXPIRY_CLOCK:
+    case EFS_MD_REQ_EXPIRY_ORIGIN:
+    case EFS_MD_REQ_EXPIRY_PARENT:
+    case EFS_MD_REQ_EXPIRY_POLICY:
+    case EFS_MD_REQ_EXPIRY_POLICY_INFO:
+    case EFS_MD_REQ_EXPIRY_RECORD:
+    case EFS_MD_REQ_FORMED:
+    case EFS_MD_REQ_PUT_ORPHAN_PROOF:
+    case EFS_MD_REQ_PUT_TICKET_STATUS:
+    case EFS_MD_REQ_PUT_TICKET_STATUS_BATCH:
+    case EFS_MD_REQ_QUERY_POLICY:
+    case EFS_MD_REQ_RIGHTS_HOLDER:
+    case EFS_MD_REQ_SESSION_ADMIT_LIST:
+    case EFS_MD_REQ_SESSION_TERMINATED:
+    case EFS_MD_REQ_TRUNC_STAMPS:
+        return 1;
+    }
+    return 0;
+}
+
+struct host_moved_guard { uint64_t seen; uint8_t cmd; struct efs_msg_raft_mkfs_reply *out; };
+
+/* K664: on every way out of server_raft_host_submit(), for the daemon's own callers as for a connection's. A ticket's
+ * admit and settle answer from the store too, and sent again they answer the same, so theirs is taken back as well. */
+static void host_submit_moved(const struct host_moved_guard *g)
+{
+    if (server_raft_host_read_stable(g->seen) ||
+        (server_raft_host_request_proposed() && !md_query_reads(g->cmd) &&
+         g->cmd != EFS_MD_CMD_PUT_TICKET_ADMIT && g->cmd != EFS_MD_CMD_PUT_TICKET_SETTLE))
+        return;
+    memset(g->out, 0, sizeof(*g->out));
+    g->out->rc = EFS_ERR_NOT_PRIMARY;
+    g->out->leader_hint = -1;
+}
+
 void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
                              struct efs_msg_raft_mkfs_reply *out)
 {
     __attribute__((cleanup(host_serving_forward_restore))) int serving_outer = host_serving_forward;
+    __attribute__((cleanup(host_submit_moved))) const struct host_moved_guard moved = {
+        server_raft_host_read_stamp(), payload && plen > 1 ? payload[1] : 0, out};
     uint8_t group;
     struct efs_raft_host *h = g_host;
     const uint8_t *cmd;
@@ -20971,6 +21023,7 @@ void server_raft_host_inodes_reaped(const efs_ino_t *ino, uint32_t n, int *rc, u
     for (unsigned g = 0; g < sizeof(groups); g++) {
         uint32_t at[EFS_INODE_ROWS_MAX];
         int hint = -1, ri = EFS_OK, proven = 0;
+        uint64_t seen = server_raft_host_read_stamp();
         q->group = groups[g];
         q->count = 0;
         for (uint32_t i = 0; i < n; i++) {
@@ -20981,6 +21034,12 @@ void server_raft_host_inodes_reaped(const efs_ino_t *ino, uint32_t n, int *rc, u
             int d = 0;
             rc[i] = ri != EFS_OK ? ri : host_inode_row_dead(h, ino[i], &d);
             if (rc[i] == EFS_OK && d) { at[q->count] = i; q->ino[q->count++] = ino[i]; }
+        }
+        /* K664: verdicts read from this store while an import touched it are not verdicts */
+        if (proven && !server_raft_host_read_stable(seen)) {
+            for (uint32_t i = 0; i < n; i++)
+                if (efs_raft_shard_group(efs_kv_inode_shard(ino[i])) == groups[g]) { rc[i] = EFS_ERR_NOT_PRIMARY; dead[i] = 0; }
+            continue;
         }
         if (q->count) host_inode_rows_ask(h, q, at, rc, dead);
     }
@@ -21102,6 +21161,7 @@ int server_raft_host_pack_state(uint32_t group, uint64_t id, uint64_t gen,
     if (!efs_pack_group_anchor(group)) return EFS_ERR_INVAL;
     if (!host_hosts(h, (uint8_t)group))
         return host_pack_object_remote(h, group, id, gen, out, degraded, 0);
+    uint64_t seen = server_raft_host_read_stamp();
     int rc = host_read_index(h, (uint8_t)group, &hint);
     /* A hosting storage follower may lag its applied prefix under pressure.
      * An explicit failed local proof is not an absent/cancelled object. Ask
@@ -21112,6 +21172,8 @@ int server_raft_host_pack_state(uint32_t group, uint64_t id, uint64_t gen,
         return host_pack_object_remote(h, group, id, gen, out, degraded, 0);
     if (rc != EFS_OK) return rc;
     rc = efs_pack_object_get(h->kv, group, id, gen, out);
+    if (!server_raft_host_read_stable(seen)) /* K664: ask a member whose store no import is writing */
+        return host_pack_object_remote(h, group, id, gen, out, degraded, 0);
     if (rc == EFS_ERR_NOT_FOUND) /* K546: this store's own absence is one answer, not proof */
         return host_pack_object_remote(h, group, id, gen, out, degraded,
                                        hosts_group(h->raft_id, host_route_voters(h, (uint8_t)group)));
@@ -32781,17 +32843,18 @@ struct host_pub_unit {
 static __thread int host_report_repacking;
 
 /* K664: whether an image import touched this store since `seen`: a verdict read since then is not one. */
-static int host_pub_moved(uint64_t seen)
+static int host_pub_moved(uint64_t seen, uint32_t at, uint32_t count)
 {
 #if EFS_FAULTS
-    /* test-only: the second look of the process, while the named file exists, says it moved (once) */
+    /* test-only: the first look at a record past a REPORT's first, while the named file exists, says it moved (once) */
     const char *gate = getenv("EFS_FAULT_PUB_STAMP_MOVED_FILE");
-    static unsigned looks;
-    if (gate && !access(gate, F_OK) && __atomic_add_fetch(&looks, 1, __ATOMIC_RELAXED) == 2 && !unlink(gate)) {
-        fprintf(stderr, "host-fault: report unit's stamp moved\n");
+    if (gate && at && !unlink(gate)) {
+        /* sync: test-only fault or debug hook */
+        fprintf(stderr, "host-fault: report unit's stamp moved rec=%u of %u\n", at, count);
         return 1;
     }
 #endif
+    (void)at; (void)count;
     return !server_raft_host_read_stable(seen);
 }
 
@@ -34681,7 +34744,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                 }
                 host_pub_unit_other = 0;
                 t_pack += now_us_() - t0;
-                if (u && host_pub_moved(seen))
+                if (u && host_pub_moved(seen, i, count))
                     rc = host_pub_moved_rc();
                 if (u) {
                     u->stamp = seen;
@@ -34724,7 +34787,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
             rc = host_pub_pack(h, &recs[i], size, &hint, 1, cached, session, 0, cmd, &clen,
                                &lg);
             t_pack += now_us_() - t0;
-            if (host_pub_moved(seen))
+            if (host_pub_moved(seen, i, count))
                 rc = host_pub_moved_rc();
             if (raft_dbg_on())
                 efs_telemetry_log(0,
@@ -35086,7 +35149,9 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
             return;
         host_report_note.phase = NULL;
         memset(&host_report_note.stale, 0, sizeof(host_report_note.stale));
+        host_report_repacking = 1; /* K664: the refused pass may have committed records */
         host_report_once(recs, count, irecs, ino_count, flags, session, pubid, out);
+        host_report_repacking = 0;
     }
 }
 
