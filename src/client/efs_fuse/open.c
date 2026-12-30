@@ -614,7 +614,8 @@ static int give_back_due(efs_ino_t ino, int *slot, uint64_t *from)
         return 0;
     if (fresh && rc == EFS_ERR_QUOTA) {
         if ((*slot = efs_client_give_back_claim(ino)) >= 0) {
-            if (append_lock_flush(ino) == EFS_OK) {
+            /* Never wait here: a flush holds the stripe while it waits for the slot just claimed. */
+            if (append_lock_try(ino, "flush", 0) == EFS_OK) {
                 int due = efs_client_give_back_reject(ino, from);
                 if (due > 0)
                     return 1;

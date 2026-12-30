@@ -288,7 +288,7 @@ int efs_client_give_back_reject(efs_ino_t ino, uint64_t *from) { (void)ino; *fro
 void efs_client_give_back_kept(efs_ino_t ino, const char *reason, int rc) { (void)ino; (void)reason; (void)rc; abort(); }
 static void gb_attempt_meanwhile(efs_ino_t ino);
 int efs_append_flush_report(const char *caller, efs_ino_t ino) { (void)caller; gb_attempt_meanwhile(ino); return EFS_ERR_QUOTA; }
-int append_lock_flush(efs_ino_t ino) { (void)ino; return EFS_OK; }
+int append_lock_try(efs_ino_t ino, const char *op, int watch) { (void)ino; (void)op; (void)watch; return EFS_OK; }
 int efs_client_give_back_claim(efs_ino_t ino) { (void)ino; return 0; }
 void efs_client_give_back_unclaim(int slot) { (void)slot; }
 void append_unlock(efs_ino_t ino) { (void)ino; }
