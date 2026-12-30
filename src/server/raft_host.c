@@ -421,6 +421,8 @@ struct efs_raft_host {
     int n;
     int formed;
     int formation_logged; /* first positive status report, under mu */
+    int formation_proved; /* both records were read back and on disk for formation_members; under mu */
+    struct efs_membership formation_members;
     struct efs_membership members; /* newest committed revision learned (under mu) */
     /* K33 membership thread (host_member_thread): automatic formation, the
      * notice pump and group-2 copy on the group-0 leader, the group-2 voter
@@ -19903,7 +19905,8 @@ void server_raft_host_expiry_status(struct efs_expiry_status *out)
 }
 
 /* Under h->mu, apply cannot change either record during the check.
- * A readable key may still be waiting for the local log to sync. */
+ * A readable key may still be waiting for the local log to sync. Once proved for a membership the store is not read
+ * again: every status request comes through here, and a slow drive would hold h->mu from the Raft work. */
 static int host_formation_complete(struct efs_raft_host *h)
 {
     const uint32_t anchors[] = {efs_kv_inode_shard(EFS_ROOT_INO), efs_kv_anchor_shard(2)};
@@ -19914,10 +19917,15 @@ static int host_formation_complete(struct efs_raft_host *h)
         return 0;
     for (int i = 0; i < HOST_NGROUPS; ++i) {
         struct host_group *g = &h->g[i];
-        uint32_t len = 0;
         if (!g->hosted || !g->r || __atomic_load_n(&g->retired, __ATOMIC_ACQUIRE) ||
             g->kv_incomplete || efs_raft_resync_pending(g->r))
             return 0;
+    }
+    if (h->formation_proved && efs_membership_equal(&h->members, &h->formation_members))
+        return 1;
+    for (int i = 0; i < HOST_NGROUPS; ++i) {
+        struct host_group *g = &h->g[i];
+        uint32_t len = 0;
         uint64_t cursor = host_capture_cursor(h, i, efs_raft_applied(g->r));
         if (!cursor || cursor > __atomic_load_n(&g->cursor_durable, __ATOMIC_ACQUIRE))
             return 0;
@@ -19926,6 +19934,8 @@ static int host_formation_complete(struct efs_raft_host *h)
             !efs_membership_equal(&h->members, &m))
             return 0;
     }
+    h->formation_members = h->members;
+    h->formation_proved = 1;
     return 1;
 }
 
