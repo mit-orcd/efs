@@ -178,7 +178,8 @@ with tempfile.TemporaryDirectory(prefix='efs-owner-') as work:
     tree=directory/'tree';(tree/'scripts').mkdir(parents=True)
     for f in ('server.sh','server_processes.py'):
         (tree/'scripts'/f).write_bytes((root/'scripts'/f).read_bytes())
-    subprocess.run(['cc',str(source),'-o',str(tree/'efsd')],check=True)
+    (directory/'orderly.c').write_text(FAKE.replace('mode="none"','mode="orderly"'))  # server.sh appends nothing before the storage
+    subprocess.run(['cc',str(directory/'orderly.c'),'-o',str(tree/'efsd')],check=True)
     hup=directory/'hup';(hup/'mdraft').mkdir(parents=True);(hup/'mdraft/identity.bin').touch()
     with socket.socket() as probe:
         probe.bind(('127.0.0.1',0));port=probe.getsockname()[1]
