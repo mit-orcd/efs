@@ -61,6 +61,7 @@ static uint32_t g2_voters = 0xEu;
 static uint32_t group_voters_of(uint8_t g) { return g == EFS_RAFT_GROUP_SHARD ? 0x7u : g2_voters; }
 static uint32_t raft_group_voters(uint8_t g, int n) { (void)n; return group_voters_of(g); }
 static int efs_client_node_is_down(efs_node_id_t id) { (void)id; return 0; }
+#define efs_client_node_avoid efs_client_node_is_down
 static struct efs_conn *efs_client_conn_get(efs_node_id_t id) {
     if (id < 1 || id > 7 || !mem[id].connected) return NULL;
     conns[id].nid = id; return &conns[id];

@@ -215,6 +215,7 @@ struct efs_client {
     int node_mute[EFS_MAX_NODES]; /* last contact: TCP accepted, declaration unanswered */
     /* K106: a hello went unanswered while the member's replies on other conns kept arriving (a server out of file
      * descriptors): checkouts take or queue for the conns held and open none, until a hello is answered. */
+    int node_noconn[EFS_MAX_NODES]; /* K550, atomic: 0, or the number of the connect mark */
     int node_noaccept[EFS_MAX_NODES];
     /* K387: the current full state: when it began, when it was last said, closed probes since */
     int64_t node_full_since_ms[EFS_MAX_NODES], node_full_said_ms[EFS_MAX_NODES];
@@ -1175,6 +1176,14 @@ void efs_client_node_note_ok(efs_node_id_t node_id);
 void efs_client_node_note_fail(efs_node_id_t node_id);
 /* K106: a reply arrived, whatever its verdict (BUSY, quota): proof of life that clears no down mark. */
 void efs_client_node_note_reply(efs_node_id_t node_id);
+/* K550: the connect mark. A probe's connect ran out its bound and no reply came for the admission time. Not the down
+ * mark: metadata asks another member, a PUT gives the member up only after that time without its own reply. Reading
+ * it starts a probe, so it ends at the first probe or call answered. */
+int efs_client_node_noconn(efs_node_id_t node_id);
+int efs_client_node_avoid(efs_node_id_t node_id); /* down, or marked: for a metadata target */
+/* A PUT's own wait on member i (acks in hand, pending[] still asked): 1 = give it up, never a second one. */
+int efs_client_put_give_up(const efs_node_id_t *nodes, const int *pending, int n, int i, int acks, uint64_t waited_ms);
+void efs_client_conn_await_commit(efs_node_id_t node_id, struct efs_conn *conn); /* as await_reply, never cut by the connect mark */
 /* True while the peer is in the short connect-skip cooldown. */
 int efs_client_node_is_down(efs_node_id_t node_id);
 int efs_client_node_full_unheld(efs_node_id_t node_id);

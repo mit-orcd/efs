@@ -106,6 +106,7 @@ int efs_publication_digest(const struct efs_meta_pub *p,uint8_t d[EFS_HASH_SIZE]
 /* like the real owner pick: the first voter not marked down; the hook marks a silent member down */
 static struct efs_conn *raft_voter_conn_skip(uint32_t sh,efs_node_id_t *n,efs_node_id_t skip){(void)sh;(void)skip;*n=down[1]?2:1;picked[npick++]=(int)*n;return *n==1?&c1:&c2;}
 int efs_client_node_is_down(efs_node_id_t n){return down[n];}
+#define efs_client_node_avoid efs_client_node_is_down
 void efs_client_node_note_reply(efs_node_id_t n){(void)n;}
 struct efs_conn *efs_client_conn_get(efs_node_id_t n){(void)n;return &c2;}
 static void rpc_retry_peer(uint32_t sh,efs_node_id_t n,efs_node_id_t *t,efs_node_id_t *s,int f){(void)sh;(void)f;*t=0;*s=n;}

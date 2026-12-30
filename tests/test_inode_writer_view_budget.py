@@ -30,6 +30,7 @@ static uint64_t efs_wait_now_ms(void){struct timespec ts;clock_gettime(CLOCK_MON
 #define free test_free
 static struct efs_conn *efs_client_conn_get(efs_node_id_t n){(void)n;return &connection;}
 int efs_client_node_is_down(efs_node_id_t n){(void)n;return 0;}
+#define efs_client_node_avoid efs_client_node_is_down
 static struct efs_conn *raft_voter_conn_skip(uint32_t s,efs_node_id_t*n,efs_node_id_t k){(void)s;(void)k;*n=1;return &connection;}
 static void efs_client_conn_drop(efs_node_id_t n,struct efs_conn*c){(void)n;(void)c;}
 void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn*c){(void)n;(void)c;} /* K106: the reply-wait hook */

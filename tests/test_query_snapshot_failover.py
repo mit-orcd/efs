@@ -24,6 +24,7 @@ static int past;
 static uint32_t raft_group_voters(unsigned group,int n){(void)n;return group?14:7;}
 static int efs_client_node_is_down(efs_node_id_t n){(void)n;return 0;}
 #define efs_client_node_note_reply(n) ((void)(n))
+#define efs_client_node_avoid efs_client_node_is_down
 static struct efs_conn *efs_client_conn_get(efs_node_id_t n){
  assert(n>0 && n<5);calls[n]++;
  if(scenario==1 && n==2)past=1; /* a skipped pool would consume the deadline */
