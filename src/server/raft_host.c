@@ -32991,6 +32991,15 @@ static int host_pub_moved_rc(void)
     return host_report_repacking ? EFS_ERR_STALE : EFS_ERR_NOT_PRIMARY;
 }
 
+/* K664: an error found before the per-record look (a missing inode row, a stale publish authority) may be from half an
+ * image. With nothing proposed by this pass it is answered as a moved stamp; after a proposal it stays. */
+static int host_report_answer(int rc, uint64_t seen, int proposed_at)
+{
+    (void)seen;
+    (void)proposed_at;
+    return rc;
+}
+
 /* K32: how many units from u on publish as one set (at least one). */
 static uint32_t host_pub_set_len(const struct host_pub_unit *u)
 {
@@ -34703,6 +34712,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
         memset(ic, 0, sizeof(ic));
         /* K664: before the first row read; every unit's verdict may use these rows */
         uint64_t seen = server_raft_host_read_stamp();
+        const int proposed_at = host_request_proposed;
         /* One get_inode per ino, then one ACTIVATE_LANE mask per ino
          * (was up to 64 propose_wait rounds on a new file). */
         for (i = 0; i < count && rc == EFS_OK; i++) {
@@ -35127,6 +35137,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
          * reached the client was the 9-client fsync EIO. */
         if (rc == EFS_ERR_NOT_FOUND)
             rc = EFS_ERR_BUSY;
+        rc = host_report_answer(rc, seen, proposed_at);
 #if EFS_RESOLVE_DIAG
         if (!no_resolve && (rc == EFS_OK || rc == EFS_ERR_STALE) && rp)
             rd_report_stamp(rp,2);

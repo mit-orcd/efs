@@ -157,6 +157,47 @@ int main(void)
     done(&f);
     host_request_read_groups = 1u << 0;
 
+    /* SWEEP_NEXT reads the lane's group only: an import of the other group does not refuse its proposal */
+    for (int own = 0; own < 2; own++) {
+        member(&f);
+        {
+            uint8_t want = own ? f.h->g[0].group : EFS_RAFT_GROUP_SHARD2;
+            uint8_t req[18] = {EFS_MD_REQ_SWEEP_NEXT}, cmd[512];
+            uint32_t clen = 0;
+            efs_ino_t ino = 2;
+            f.h->g[1].group = EFS_RAFT_GROUP_SHARD2;
+            while (efs_raft_shard_group(efs_kv_lane_shard(ino, 0)) != want)
+                ino++;
+            wr64be(req + 1, ino);
+            wr64be(req + 9, 7);
+            one_batch(&f);
+            server_raft_host_request_stamp(server_raft_host_read_stamp());
+            server_raft_host_request_begin();
+            (void)host_pack_sweep_next(f.h, want, req, sizeof(req), cmd, &clen);
+            expect(!host_request_stale(), !own, own ? "a sweep of the importing group is refused" :
+                                                      "a sweep of the other group may be proposed");
+        }
+        done(&f);
+        host_request_read_groups = 1u << 0;
+    }
+
+    /* the REPORT reply: an error before the first look, nothing proposed, is not a verdict under an import */
+    member(&f);
+    {
+        server_raft_host_request_begin();
+        host_request_read_groups = 1u << 0;
+        uint64_t seen = server_raft_host_read_stamp();
+        int at = host_request_proposed;
+        CHECK(host_report_answer(EFS_ERR_STALE, seen, at) == EFS_ERR_STALE, "no import: the error stands");
+        one_batch(&f);
+        CHECK(host_report_answer(EFS_OK, seen, at) == EFS_OK, "success is not looked at");
+        CHECK(host_report_answer(EFS_ERR_STALE, seen, at - 1) == EFS_ERR_STALE, "after a proposal it stands");
+        CHECK(host_report_answer(EFS_ERR_STALE, seen, at) == EFS_ERR_NOT_PRIMARY,
+              "under an import with nothing proposed it is asked again");
+    }
+    done(&f);
+    host_request_read_groups = 1u << 0;
+
     /* the two other ways a group is counted: an applied wait, and a read's own mark */
     for (int by = 0; by < 2; by++) {
         member(&f);
