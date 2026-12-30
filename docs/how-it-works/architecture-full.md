@@ -1993,6 +1993,48 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D250 (Dec 29, 2026): 1.0.5 and 1.0.6 stay open
+
+Asked "Close 1.0.5 and 1.0.6 without a release?", Mike answered, typed in the tech lead's session: "Keep them open".
+
+- State: the packages of Astra ([1.0.5](../status/2026-12/astra-105-closed-20261229.md)) and Grok ([1.0.6](../status/2026-12/grok-106-closed-20261229.md))
+  have ended without a change to ship. Neither release has a builder now.
+- 1.0.5 (D244) still holds [K671](../status/k/K671.md), and [K424](../status/k/K424.md)'s figure on 1.0.3's code. Both are measured in 1.0.4's
+  comparison with 1.0.3.
+- 1.0.6 (D245) still holds [K608](../status/k/K608.md): the change taken back is tried again with a same-build pair on hosts held alone.
+- Further rows for either are Mike's; none is named yet.
+
+### D249 (Dec 29, 2026): what stays out of 1.0.4
+
+Asked "Add K559 and K630 to 1.0.4 and leave the other 23 for later?", Mike answered, typed in the tech lead's session: "Yes, do that".
+
+- Into 1.0.4: [K559](../status/k/K559.md), its client part (the server part becomes a row of its own), and [K630](../status/k/K630.md).
+- After 1.0.4, release not named, never part of Grok's assignment: [K481](../status/k/K481.md) (its tests stay in 1.0.7, D245),
+  [K552](../status/k/K552.md), [K553](../status/k/K553.md), [K554](../status/k/K554.md), [K555](../status/k/K555.md), [K556](../status/k/K556.md), [K557](../status/k/K557.md), [K564](../status/k/K564.md), [K565](../status/k/K565.md), [K568](../status/k/K568.md),
+  [K569](../status/k/K569.md), [K570](../status/k/K570.md), [K571](../status/k/K571.md), [K572](../status/k/K572.md), [K573](../status/k/K573.md), [K581](../status/k/K581.md), [K582](../status/k/K582.md), [K592](../status/k/K592.md), [K670](../status/k/K670.md).
+- After 1.0.4, each waits for a larger decision: [K576](../status/k/K576.md), [K660](../status/k/K660.md), [K563](../status/k/K563.md) and the full repair of
+  [K461](../status/k/K461.md); K461's small part is in 1.0.4.
+
+### D248 (Dec 29, 2026): the tech lead finishes 1.0.4 from Grok's state
+
+Mike's words, typed to the reviewer and relayed: "the tech lead can finish the 1.0.4, grok has already done a lot of work, so
+continue where it stopped including a redesign of K675". This changes D243 in who builds 1.0.4.
+
+Taken over: branch `grok/104` at `7f06a1b9b1`, 79 commits on `v1.0.2-alpha`. It is joined with `v1.0.3-alpha` on `claude/104`; its
+repairs count as accepted only row by row, after a first and a second reading.
+
+### D247 (Dec 29, 2026): K675 is not built on a clock; the rule on clocks stays
+
+Asked whether to build [K675](../status/k/K675.md) as designed (a fence that waits 3.5 s, a proof of 3 s on the mount's clock), Mike
+answered, typed in the tech lead's session: "No, do not build K675 as designed; keep the rule that clocks are never used for
+correctness of fencing or reads."
+
+So that way is rejected and a design without a clock is written; K675 stays in 1.0.4 (D246). No code before the review and
+Mike's choice.
+
+A fact beside the rule, not part of the answer: the 1 s of 1.0.3 (`EFS_READ_KEPT_ATTR_MS`) and the 30 s of
+D92's addendum use the mount's clock today to bound how long a fenced mount may answer. Whether they change was not asked.
+
 ### D246 (Dec 29, 2026): 1.0.3 is released with its limit of 1 s; a better way (K675) goes to 1.0.4
 
 Mike's words of Dec 29, typed to the reviewer and relayed (not typed in the session that records them): "i dont like this once
