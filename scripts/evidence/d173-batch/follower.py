@@ -112,7 +112,13 @@ def join_frames(events, floors=None):
                       if x <= r["E"] and prior_end >= lo]
         if timeout:
             prev = previous[g, lid, peer]
-            require(prev["lo"] == inflight == lo and prev["hi"] == end, "wrong timeout range")
+            require(prev["lo"] <= inflight == lo <= end == prev["hi"], "wrong timeout range")
+            if inflight != prev["lo"]:
+                # A retained suffix inherits the original send tick. Prove
+                # its new start with a reply covering exactly through lo-1.
+                require(any(prev["E"] <= x <= r["E"] and prior_end == end
+                            for x, prior_end in partial[g, lid, peer, lo]),
+                        "missing suffix acknowledgement")
         r["age"] = r["E"]-previous[g, lid, peer]["E"] if timeout else None
         previous[g, lid, peer] = r
         r.update(outstanding=inflight, previous_end=end, ticks=ticks if inflight else 0,

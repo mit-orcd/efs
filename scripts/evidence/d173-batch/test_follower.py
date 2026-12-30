@@ -34,6 +34,17 @@ class FollowerTest(unittest.TestCase):
         frames, _ = join_frames([left, right])
         self.assertEqual(len(frames), 2)
         self.assertEqual(frames[1]["age"], 55000)
+        # Now the previous batch was 3..5 but the retry starts at 4.
+        for stage in "EWYORGJUT":
+            stream = (right if stage in "RGJ" else left)[stage]
+            item = list(stream[1])
+            item[3 if stage in "UT" else 4] = 4
+            stream[1] = tuple(item)
+        with self.assertRaisesRegex(ValueError, "missing suffix"):
+            join_frames([left, right])
+        left["Z"] = [(42000, 0, 1, 3, 5, 3, 1)]
+        frames, _ = join_frames([left, right])
+        self.assertEqual(frames[1]["age"], 55000)
         right["J"].pop()
         with self.assertRaises(ValueError):
             join_frames([left, right])

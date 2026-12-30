@@ -1176,9 +1176,9 @@ static int send_ae(struct efs_raft *r, int to, int data_only)
          * follower gets a bare heartbeat (nentries=0) and no arena. */
         uint32_t off = 0;
 
-        /* One outstanding batch per behind peer. A reply (on_ae_rep) clears
-         * ae_inflight and sends the next window; an unanswered batch is
-         * resent once it is a heartbeat interval old. A commit that landed
+        /* One outstanding batch per behind peer. A partial success can
+         * leave a suffix outstanding until the original batch is a
+         * heartbeat interval old. A commit that landed
          * after the batch was built is pushed as an empty probe so the
          * follower can apply without waiting out the heartbeat. */
         if (ae_inflight_fresh(r, to, ni)) {
@@ -2120,18 +2120,23 @@ static int on_ae_rep(struct efs_raft *r, const struct efs_raft_msg *in)
     /* A commit probe echoes vote_granted. Clearing inflight here would
      * forget an entry batch that is still unanswered. */
     if (!in->vote_granted) {
+        int peer = in->from;
+        uint64_t first = r->ae_inflight[peer], end = r->ae_inflight_end[peer];
         if (in->success && r->ae_inflight[in->from])
             BO_COUNT(in->match_index < r->ae_inflight_end[in->from] ? BO_REPLY_PARTIAL : BO_REPLY_COVERED);
-        /* A delayed/duplicated successful reply for a prefix below this
-         * window accepted none of its entries. Preserve its retransmit age
-         * and outstanding bytes; ordinary progress and refusals still clear.
-         * Peer liveness, read context, match/next and commit/apply below are
-         * unchanged. This is not a replication or read-authority shortcut. */
-        if (!r->preserve_ack_window || !in->success ||
-            in->match_index >= r->ae_inflight[in->from])
-            r->ae_inflight[in->from] = 0;
-        else
+        /* A late success may cover none or only part of a newer batch.
+         * Keep its unconfirmed suffix, original send tick and commit
+         * context. Snapshot chunks and behind-floor probes are not data
+         * batches. Only the usual reply processing below advances match. */
+        if (!r->preserve_ack_window || !in->success || !first)
+            r->ae_inflight[peer] = 0;
+        else if (in->match_index < first)
             BO_COUNT(BO_ACK_OLDER_WINDOW);
+        else if (in->match_index < end && end != UINT64_MAX &&
+                 !r->snap_pending[peer] && first >= efs_raft_log_floor(r))
+            r->ae_inflight[peer] = in->match_index + 1;
+        else
+            r->ae_inflight[peer] = 0;
     }
     if (in->success) {
         uint64_t prev_commit = r->commit_index;

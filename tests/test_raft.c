@@ -96,6 +96,7 @@ struct app {
     int hold_snapshot, snapshot_busy_calls;
     uint64_t apply_limit;
     uint8_t last;
+    uint8_t first_commands[8];
     uint64_t snap_at;
     int wide; /* 40-byte snapshot so a small chunk size spans ≥ 3 chunks */
     uint8_t *part;
@@ -338,6 +339,8 @@ static int apply_cmd(void *app, uint64_t index, uint64_t term, const uint8_t *cm
     if (a->park_apply || (a->apply_limit && index > a->apply_limit)) return EFS_ERR_BUSY;
     (void)index;
     (void)term;
+    if (clen && (unsigned)a->n < sizeof(a->first_commands))
+        a->first_commands[a->n] = cmd[0];
     a->n++;
     if (clen)
         a->last = cmd[0];
@@ -4923,9 +4926,8 @@ static void ack_clock_start(struct ack_clock *a)
 }
 
 /* The host's sequence for one proposal. */
-static uint64_t ack_clock_propose(struct ack_clock *a)
+static uint64_t ack_clock_command(struct ack_clock *a, uint8_t c)
 {
-    uint8_t c = 'a';
     uint64_t idx = 0;
     struct efs_raft *r = a->n.r[a->lid];
 
@@ -4934,6 +4936,11 @@ static uint64_t ack_clock_propose(struct ack_clock *a)
     CHECK(efs_raft_durable(r, idx) == EFS_OK, "durable");
     CHECK(efs_raft_flush(r) == EFS_OK, "flush");
     return idx;
+}
+
+static uint64_t ack_clock_propose(struct ack_clock *a)
+{
+    return ack_clock_command(a, 'a');
 }
 
 static void ack_clock_deliver(struct ack_clock *a, int k)
@@ -4959,6 +4966,95 @@ static void ack_clock_end(struct ack_clock *a)
         efs_raft_free(a->n.r[i]);
         efs_raft_mem_free(a->st[i]);
     }
+}
+
+/* A is delayed until the replacement ABCD is one tick old. The only
+ * reachable voter then proves A, but has not yet seen B, C or D. */
+static void ack_clock_suffix(struct ack_clock *a, int restart, int lose)
+{
+    struct efs_raft_peer_progress p;
+    struct efs_raft *r;
+    uint64_t first;
+    int f;
+
+    ack_clock_start(a);
+    r = a->n.r[a->lid];
+    f = a->fol;
+    first = ack_clock_command(a, 'A');
+    for (int i = 1; i < 4; i++)
+        CHECK(ack_clock_command(a, 'A' + i) == first + i, "consecutive proposals");
+    for (int i = 0; i < 3; i++)
+        CHECK(efs_raft_tick(r) == EFS_OK, "age replacement one tick");
+    CHECK(a->n.ndeferred == 2 && a->n.deferred[0]->nentries == 1 &&
+          a->n.deferred[1]->nentries == 4 && a->n.deferred[1]->prev_index == first - 1,
+          "wire holds A and ABCD");
+    ack_clock_deliver(a, 0);
+    CHECK(efs_raft_peer_progress(r, f, &p) == EFS_OK && p.match_index == first &&
+          p.next_index == first + 1 && efs_raft_commit(r) == first, "only A has quorum");
+    if (ack_window_fixture_mode) {
+        CHECK(p.inflight == first + 1 && p.inflight_end == first + 3 && a->n.ndeferred == 2,
+              "late A retains outstanding BCD without a new send");
+        CHECK(p.inflight_age == 1, "partial reply keeps original retry age");
+    }
+    if (restart) {
+        uint64_t applied = efs_raft_applied(a->n.r[f]);
+        struct efs_raft_cfg cfg = {0};
+        efs_raft_free(a->n.r[f]);
+        cfg.n = 3; cfg.id = f; cfg.send = send_now; cfg.net = &a->n;
+        cfg.apply = apply_cmd; cfg.app = &a->app[f];
+        cfg.store = a->st[f]; cfg.store_ctx = a->st[f];
+        cfg.heartbeat_ticks = 2; cfg.election_ticks = (uint32_t)(8 + f * 8);
+        a->n.r[f] = test_raft_new(&cfg);
+        CHECK(a->n.r[f] && efs_raft_restore_applied(a->n.r[f], applied) == EFS_OK,
+              "restart with the saved prefix and its application state");
+    }
+    if (lose) {
+        int before = a->n.ndeferred;
+        CHECK(efs_raft_tick(r) == EFS_OK, "original retry deadline");
+        if (ack_window_fixture_mode)
+            CHECK(a->n.ndeferred == before + 1 && a->n.deferred[before]->prev_index == first &&
+                  a->n.deferred[before]->nentries == 3, "retry BCD at the original deadline");
+        if (a->n.ndeferred == before)
+            CHECK(efs_raft_tick(r) == EFS_OK, "allow original policy its extra tick");
+        ack_clock_deliver(a, a->n.ndeferred - 1);
+    } else {
+        CHECK(ack_clock_command(a, 'E') == first + 4, "queue E behind suffix");
+        ack_clock_deliver(a, 0);
+        ack_clock_deliver(a, 1);
+        if (ack_window_fixture_mode)
+            CHECK(a->n.ndeferred == 3 && ack_clock_entries(a) == 6 &&
+                  a->n.deferred[2]->prev_index == first + 3 && a->n.deferred[2]->nentries == 1,
+                  "only E follows ABCD, all entries sent without replaying BCD");
+        ack_clock_deliver(a, a->n.ndeferred - 1);
+    }
+    CHECK(efs_raft_commit(r) == first + (lose ? 3 : 4), "suffix reaches quorum");
+    ack_clock_deliver(a, 1); /* a late duplicate cannot apply commands twice */
+    for (int i = 0; i < 2; i++) {
+        int id = i ? f : a->lid;
+        CHECK(efs_raft_applied(a->n.r[id]) == first + (lose ? 3 : 4) &&
+              a->app[id].n == (lose ? 4 : 5), "each command applied exactly once");
+        CHECK(memcmp(a->app[id].first_commands, "ABCDE", lose ? 4 : 5) == 0,
+              "commands applied in proposal order");
+    }
+    ack_clock_end(a);
+}
+
+static void test_ae_partial_reply_with_new_work(void)
+{
+    struct ack_clock a;
+    ack_clock_suffix(&a, 0, 0);
+}
+
+static void test_ae_partial_reply_retry(void)
+{
+    struct ack_clock a;
+    ack_clock_suffix(&a, 0, 1);
+}
+
+static void test_ae_partial_reply_restart(void)
+{
+    struct ack_clock a;
+    ack_clock_suffix(&a, 1, 1);
 }
 
 /* A slow follower is sent each entry once, whatever the number proposed while it has not answered. Re-sending the
@@ -6064,6 +6160,9 @@ int main(int argc, char **argv)
         RUN(test_recv_batch_overlap);
         RUN(test_election_i1);
         RUN(test_ae_duplicate_ack_preserves_newer_window);
+        RUN(test_ae_partial_reply_with_new_work);
+        RUN(test_ae_partial_reply_retry);
+        RUN(test_ae_partial_reply_restart);
         RUN(test_ae_full_window_not_resent_per_propose);
         RUN(test_commit_probe_overtakes_batch);
         RUN(test_ae_slow_follower_gets_each_entry_once);

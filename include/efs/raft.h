@@ -243,8 +243,8 @@ struct efs_raft_cfg {
     efs_raft_recv_persist_fn recv_persist;
     /* K367, optional: leadership ended or the group's peers changed; every efs_raft_beat() frame is void. */
     void (*retract)(void *net, uint8_t group);
-    /* A successful ACK below the outstanding window's first index cannot
-     * retire that newer window. The server host enables it; 0 keeps the
+    /* A late success retains any unconfirmed suffix of the outstanding
+     * entry batch at its original retry age. The server enables it; 0 keeps the
      * original retirement for the core tests. */
     int preserve_ack_window;
     /* Log every election event (vote, pre-vote, leader, step-down) instead
