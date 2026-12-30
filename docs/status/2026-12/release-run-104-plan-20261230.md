@@ -4,6 +4,7 @@ Dec 30, 2026. Level 3 of the [test plan](../../testing/test-plan.md) on the fina
 as cut by D261 and D263: no speed comparison, and nothing that only re-checks a repair of an earlier release. No script
 here removes anything. The parts as they stood before the cut: [the sorting](release-run-104-parts-20261230.md).
 Nothing starts before S and the tech lead's word.
+**Run, Dec 30:** [the result](release-run-104-20261230.md), PASS.
 
 ## What the release run is
 
