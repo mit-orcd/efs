@@ -85,7 +85,7 @@ return rc;}
 static void apply_held(struct efs_raft_host*h){if(!held_len)return;held_rc=apply_lock_cmd(h,held,held_len,1);held_len=0;if(between){between();between=NULL;}}
 '''
 a_case=handler.index('                } else if (type == EFS_MSG_INODE_FLOCK &&');b_case=handler.index('                } else {\n                    r.status',a_case)
-dispatch='static struct efs_msg_inode_reply dispatch(void*payload,uint32_t payload_len){struct efs_msg_inode_reply r={0};uint8_t rtype=0;int type=EFS_MSG_INODE_FLOCK;if(0){'+handler[a_case:b_case]+'}assert(rtype==EFS_MSG_INODE_FLOCK_REPLY);return r;}\n'
+dispatch='static struct efs_msg_inode_reply dispatch(void*payload,uint32_t payload_len){struct efs_msg_inode_reply r={0};uint8_t rtype=0;int blocking=0;int type=EFS_MSG_INODE_FLOCK;if(0){'+handler[a_case:b_case]+'}(void)blocking;assert(rtype==EFS_MSG_INODE_FLOCK_REPLY);return r;}\n'
 cases=r'''
 #define WIRE_LEN (sizeof(struct efs_msg_inode_flock)+EFS_FLOCK_RANGE_LEN+EFS_FLOCK_ORDER_LEN+EFS_OPID_WIRE_LEN)
 static void build(uint8_t*packet,uint64_t seq,uint32_t op){struct efs_msg_inode_flock req={.export_id=1,.ino=42,.op=op,.owner=500};memcpy(packet,&req,sizeof(req));uint64_t start=0,end=UINT64_MAX;memcpy(packet+sizeof(req),&start,8);memcpy(packet+sizeof(req)+8,&end,8);struct efs_lock_req r=request(seq,0,500);memset(packet+sizeof(req)+EFS_FLOCK_RANGE_LEN,0,EFS_FLOCK_ORDER_LEN);efs_opid_req_pack(&r.request,packet+sizeof(req)+EFS_FLOCK_RANGE_LEN+EFS_FLOCK_ORDER_LEN);}
