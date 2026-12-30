@@ -11,6 +11,7 @@ Exit 0 pass, 1 red, 77 not engaged (write() itself refused, or the flush not ref
   EFS_STORE_ROOT=<run dir> TMPDIR=<run dir> python3 tests/test_k625_refused_append.py
 """
 import errno
+import fcntl
 import os
 import re
 import tempfile
@@ -66,13 +67,12 @@ def cell(cluster, owner, peer, fds):
 
     stored = k.payload('k625-stored', CHUNK)
     for name in ('held', 'closed'):
-        fd = os.open(owner.path / name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        fds[name] = fd = os.open(owner.path / name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         assert os.pwrite(fd, stored, 0) == CHUNK
         os.fsync(fd)
         for _ in range(3):  # the third data call of a mount asks for the cache rights; without them write() stores at once
             assert os.pwrite(fd, stored[:PART], 0) == PART
             os.fsync(fd)
-        os.close(fd)
     # Fill member 3 from the peer, so the owner has no refusal to remember and its write() is not refused up front
     # (K176). Large files first, then small ones, each until one is refused.
     for size in (1 << 20, CHUNK, PART):
@@ -91,7 +91,7 @@ def cell(cluster, owner, peer, fds):
 
     tails = {name: k.payload(f'k625-{name}', PART) for name in ('held', 'closed')}
     for name in ('held', 'closed'):  # both written before either flush: a refused flush is remembered too
-        fds[name] = os.open(owner.path / name, os.O_WRONLY | os.O_APPEND)
+        fcntl.fcntl(fds[name], fcntl.F_SETFL, os.O_APPEND)  # the same descriptor, so the mount keeps its rights
         wrote, err = outcome(os.write, fds[name], tails[name])
         print(f'{name}: write()={wrote} {name_of(err)}', flush=True)
         if err or wrote != PART:
