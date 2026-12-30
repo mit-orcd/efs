@@ -121,7 +121,8 @@ static struct {
     struct rj_seg segs[RJ_CAP / RJ_SEG_RECORDS + 64];
     uint32_t nseg;
     uint64_t delete_cursor, checkpoint_cursor;
-    pthread_t bg, del[RJ_DELETERS], rec_tid;
+    pthread_t bg, del[EFS_MAX_STORAGE_PATHS], rec_tid;
+    int deleters;
     int threads;
     uint64_t accepted, deleted, checkpointed, retired, busy, credited, recovered;
     uint64_t last_append_us;
@@ -703,7 +704,16 @@ static void *deleter_main(void *arg)
         uint32_t n = 0;
         if (rj.delete_cursor < rj.head) rj.delete_cursor = rj.head;
         while (rj.delete_cursor < rj.tail && rec_at(rj.delete_cursor)->deleted) rj.delete_cursor++;
-        for (uint64_t i = rj.delete_cursor; i < rj.tail && n < RJ_DELETE_BATCH; i++) {
+        /* Divide queued records among the deleters of a server with several
+         * roots, rather than letting the first thread take up to 64. */
+        uint32_t batch = RJ_DELETE_BATCH;
+        if (rj.s->storage_path_count > 1 && rj.deleters > 1) {
+            uint64_t queued = rj.tail > rj.delete_cursor ? rj.tail - rj.delete_cursor : 0;
+            uint64_t share = (queued + (uint64_t)rj.deleters - 1) / (uint64_t)rj.deleters;
+            if (share < 1) share = 1;
+            if (share < batch) batch = (uint32_t)share;
+        }
+        for (uint64_t i = rj.delete_cursor; i < rj.tail && n < batch; i++) {
             struct rj_rec *r = rec_at(i);
             if (!r->deleted && !r->claimed) { r->claimed = 1; ids[n++] = i; }
         }
@@ -1507,7 +1517,9 @@ int server_reclaim_init(struct efsd_server *s)
         rj.ready = 1;
     }
     if (pthread_create(&rj.bg, NULL, bg_main, NULL)) return EFS_ERR_IO;
-    for (int i = 0; i < RJ_DELETERS; i++)
+    rj.deleters = s->storage_path_count > RJ_DELETERS ? (int)s->storage_path_count : RJ_DELETERS;
+    if (rj.deleters > EFS_MAX_STORAGE_PATHS) rj.deleters = EFS_MAX_STORAGE_PATHS;
+    for (int i = 0; i < rj.deleters; i++)
         if (pthread_create(&rj.del[i], NULL, deleter_main, NULL)) return EFS_ERR_IO;
     rj.threads = 1;
     if (rj.recovering || nund) {
@@ -1531,7 +1543,7 @@ void server_reclaim_shutdown(struct efsd_server *s)
     pthread_cond_broadcast(&rj.work);
     pthread_mutex_unlock(&rj.mu);
     pthread_join(rj.bg, NULL);
-    for (int i = 0; i < RJ_DELETERS; i++) pthread_join(rj.del[i], NULL);
+    for (int i = 0; i < rj.deleters; i++) pthread_join(rj.del[i], NULL);
     if (rj.rec_started) pthread_join(rj.rec_tid, NULL);
     rj.rec_started = 0;
     rj.threads = 0;
