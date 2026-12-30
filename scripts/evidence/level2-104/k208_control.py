@@ -10,7 +10,7 @@ import os, re, subprocess, sys, time
 from pathlib import Path
 
 SIDES = {'s': '376482a5d5827a232ad4f8bd308603d066ab0ae7', 'base': 'fa53680e6cfe'}
-RUN = Path('/data1/efs/runs/104k208-c60d')
+RUN = Path('/data1/efs/runs/104k208b-c60d')
 MOUNTS = '/data1/efs/mounts/104k208'
 TEST = 'tests/test_k208_shrink_beside_fsync.py'
 ERRORS = re.compile(r'^  (pwrite\(|fsync\(\) of|ftruncate\(|close\(\) on|[AB] sees size|B reads other).*|^Traceback.*', re.M)
@@ -85,8 +85,9 @@ def main():
         envs[side] = dict(os.environ, EFS_GIT_ID=c, EFS_GIT_DESCRIBE=c, EFS_GIT_BRANCH='gate101', EFS_TRANSPORT='tcp',
                           EFS_STORE_ROOT=str(RUN / f'{side}-stores'), TMPDIR=str(RUN / f'{side}-tmp'),
                           EFS_MOUNT_ROOT=MOUNTS, PYTHONDONTWRITEBYTECODE='1')
+        # tests/faults/efsd: the server the test starts
         with open(RUN / f'{side}-build.log', 'wb') as out:
-            subprocess.run(['make', '-j16', 'all', 'efsd'], cwd=tree, env=envs[side], stdout=out, stderr=out, check=True)
+            subprocess.run(['make', '-j16', 'all', 'efsd', 'tests/faults/efsd'], cwd=tree, env=envs[side], stdout=out, stderr=out, check=True)
     for i in range(1, 6):
         for side in SIDES:  # alternated, so a change in the host's load falls on both
             wait_load(f'{side}-{i}')
