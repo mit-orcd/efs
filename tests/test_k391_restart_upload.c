@@ -62,6 +62,8 @@ static unsigned copies(struct efsd_server *s, struct efs_export *ex, efs_ino_t i
     }
     efs_tls_chunk_gen = 0;
     return n;
+}
+
 static int failures;
 
 static struct efs_frag_id key(unsigned n, unsigned i)
