@@ -108,6 +108,12 @@ _Static_assert(EFS_RAFT_STATUS_PEERS == EFS_RAFT_MAX_PEERS,
 _Static_assert(HOST_NGROUPS == GROUP_VIEW_NGROUPS, "group_view.h slot count");
 /* High bit of a member-forwarded submit's group byte (host_rpc_submit). */
 #define HOST_SUBMIT_FORWARDED 0x80u
+struct efs_raft_host;
+/* K664: the group of rows this thread's request reads here (host_request_read_groups). Marked where a proof or a wait
+ * for the group succeeds, and at every read that has neither. */
+static void host_read_mark_group(struct efs_raft_host *h, uint8_t group);
+static void host_read_mark(struct efs_raft_host *h, uint32_t shard);
+static void host_read_mark_all(void);
 /* W159: the whole applied-wait for an own entry, however much the apply
  * progresses (apply_wait.h): five grants. It must end well inside the
  * client's REPORT and resolve budgets (8 s), so a wait the server cannot
@@ -3009,11 +3015,6 @@ static void degraded_clear_encode(uint8_t *cmd, const struct efs_meta_degraded *
 }
 
 static int host_read_index(struct efs_raft_host *h, uint8_t group, int *hint);
-/* K664: the group of rows this thread's request reads here (host_request_read_groups). Marked where a proof or a wait
- * for the group succeeds, and at every read that has neither. */
-static void host_read_mark_group(struct efs_raft_host *h, uint8_t group);
-static void host_read_mark(struct efs_raft_host *h, uint32_t shard);
-static void host_read_mark_all(void);
 static uint8_t degraded_mark_group(const struct efs_meta_degraded *d)
 {
     return efs_raft_shard_group(efs_kv_anchor_shard(efs_kv_lane_shard(d->ino, d->lane)));
@@ -5914,7 +5915,10 @@ static void host_read_mark(struct efs_raft_host *h, uint32_t shard)
 {
     host_read_mark_group(h, efs_raft_shard_group(shard));
 }
-static void host_read_mark_all(void) { host_request_read_groups |= (1u << HOST_NGROUPS) - 1; }
+static void host_read_mark_all(void)
+{
+    host_request_read_groups |= (1u << HOST_NGROUPS) - 1;
+}
 
 /* Both groups' counters, 32 bits each. */
 uint64_t server_raft_host_read_stamp(void)
