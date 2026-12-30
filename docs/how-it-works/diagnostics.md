@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 163 diagnostic keys in 422 (key, function) rows, 38 error codes; 510 `fprintf(stderr` calls carry no key and are not listed.
+Found: 163 diagnostic keys in 424 (key, function) rows, 38 error codes; 510 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -124,6 +124,7 @@ Found: 163 diagnostic keys in 422 (key, function) rows, 38 error codes; 510 `fpr
 | `fsync-split` | `src/client/efs_fuse/write.c` | `fuse_fsync_run` | `client/efs_fuse.write` |
 | `gc-health` | `src/server/cluster.c` | `heartbeat_thread` | `server/cluster` |
 | `host-fault` | `src/server/raft_host.c` | `apply_dir_cmd` | `server/raft_host` |
+| `host-fault` | `src/server/raft_host.c` | `apply_session_cmd` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_ask_leader` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_dir_spread_pass` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_fault_ae_gap` | `server/raft_host` |
@@ -142,6 +143,7 @@ Found: 163 diagnostic keys in 422 (key, function) rows, 38 error codes; 510 `fpr
 | `host-fault` | `src/server/raft_host.c` | `host_unlink_impl` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_unlink_txn` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `server_fault_hold_prepare` | `server/raft_host` |
+| `host-fault` | `src/server/raft_host.c` | `server_raft_host_submit` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `set_inode_rc` | `server/raft_host` |
 | `host-fault` | `src/server/status_batch.h` | `host_status_batch_serve` | `server/status_batch` |
 | `inode-rpc` | `src/client/inode_rpc.c` | `efs_client_rpc_setattr` | `client/inode_rpc` |
