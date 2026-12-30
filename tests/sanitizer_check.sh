@@ -114,6 +114,7 @@ deferred_close_route|tests/test_deferred_close_route.py
 telemetry|tests/test_telemetry
 # K471: the pause after a failed copy, written by jobs side by side while the pass reads it.
 k471_pack_backoff|tests/test_k471_pack_backoff.py
+k675_poll|tests/test_k675_poll.py
 kv_lsm_concurrent|tests/test_kv_lsm_concurrent 4
 kv_lsm|tests/test_kv_lsm
 # W123 ports: MANIFEST order at load; a real fold and flush overlap through SIGKILL and reopen.

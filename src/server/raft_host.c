@@ -3405,6 +3405,15 @@ static int apply_dir_cmd(struct efs_raft_host *h, const uint8_t *cmd,
     return EFS_OK;
 }
 
+#if EFS_FAULTS
+/* K675 trace lines: the clock the test on this host reads */
+static uint64_t host_fault_mono_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u;
+}
+#endif
 static void host_lock_wait_drop_session(struct efs_raft_host *h,
                                         const uint8_t uuid[EFS_OPID_UUID_LEN],
                                         uint32_t epoch);
@@ -3593,6 +3602,13 @@ static int apply_session_cmd(struct efs_raft_host *h, const uint8_t *cmd,
          * LEASE_DROP): a queued waiter must not GRANT after FENCE_LOC. */
         if (rc == EFS_OK && epoch > 0)
             host_lock_wait_drop_session(h, uuid, epoch - 1);
+        if (rc == EFS_OK) {
+#if EFS_FAULTS
+            if (getenv("EFS_FAULT_DELEG_POLL_TRACE"))
+                fprintf(stderr, "host-fault: deleg-poll refusal applied uuid=%016llx ms=%llu\n",
+                        (unsigned long long)efs_load_be64(uuid), (unsigned long long)host_fault_mono_ms());
+#endif
+        }
         break;
     }
     case EFS_MD_SESS_ACK: {
@@ -5830,6 +5846,30 @@ static int host_delegation_park(struct efs_raft_host *h, uint8_t group, const st
     }
     pthread_mutex_unlock(&deleg_park_mu);
     return moved && host_accepting(h) && host_hosts(h, group);
+}
+
+/* One NEXT request of a mount: the refusal check, then the delegation rows for it, waiting while there are none.
+ * *seen is the count taken before the ReadIndex. */
+static int host_delegation_poll(struct efs_raft_host *h, uint8_t group, const struct efs_opid *id, uint64_t *seen,
+                                int park, efs_ino_t *file, uint64_t *gen)
+{
+    /* D92: the poll is the contact an idle holder keeps. Its seq names (+1) a shard it holds rights on;
+     * a fence has left its rejection floor there, in this group. */
+    if (id->seq && id->seq <= EFS_SESSION_BITS && efs_raft_shard_group((uint32_t)id->seq - 1) == group &&
+        efs_session_cleanup_floor(h->kv, (uint32_t)id->seq - 1, id->client_uuid, id->session_epoch) == EFS_OK)
+        return EFS_ERR_FENCED;
+    struct timespec end;
+    clock_gettime(CLOCK_REALTIME, &end);
+    end.tv_nsec += HOST_DELEGATION_PARK_MS * 1000000L;
+    if (end.tv_nsec >= 1000000000L) {
+        end.tv_sec++;
+        end.tv_nsec -= 1000000000L;
+    }
+    int rc;
+    do
+        rc = efs_delegation_next(h->kv, group == EFS_RAFT_GROUP_SHARD ? 1 : 2, id, file, gen);
+    while (rc == EFS_OK && !*file && park && host_delegation_park(h, group, id, seen, &end));
+    return rc;
 }
 
 static void host_publish_hosted_and_wake(struct efs_raft_host *h)
@@ -19429,23 +19469,14 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         int park = cmd[0] == EFS_MD_REQ_DELEGATION_NEXT && !file && !gen; /* asked from the start: nothing known */
         uint64_t seen = park ? host_delegation_published() : 0; /* before the ReadIndex: see above */
         rc = host_read_index(h, group, &hint);
-        /* D92: the poll is the contact an idle holder keeps. Its seq names (+1) a shard it holds rights on;
-         * a fence has left its rejection floor there, in this group. */
-        if (rc == EFS_OK && cmd[0] == EFS_MD_REQ_DELEGATION_NEXT && id.seq && id.seq <= EFS_SESSION_BITS &&
-            efs_raft_shard_group((uint32_t)id.seq - 1) == group &&
-            efs_session_cleanup_floor(h->kv, (uint32_t)id.seq - 1, id.client_uuid, id.session_epoch) == EFS_OK)
-            rc = EFS_ERR_FENCED;
         if (rc == EFS_OK && cmd[0] == EFS_MD_REQ_DELEGATION_NEXT) {
-            struct timespec end;
-            clock_gettime(CLOCK_REALTIME, &end);
-            end.tv_nsec += HOST_DELEGATION_PARK_MS * 1000000L;
-            if (end.tv_nsec >= 1000000000L) {
-                end.tv_sec++;
-                end.tv_nsec -= 1000000000L;
-            }
-            do
-                rc = efs_delegation_next(h->kv, group == EFS_RAFT_GROUP_SHARD ? 1 : 2, &id, &file, &gen);
-            while (rc == EFS_OK && !file && park && host_delegation_park(h, group, &id, &seen, &end));
+            rc = host_delegation_poll(h, group, &id, &seen, park, &file, &gen);
+#if EFS_FAULTS
+            if (id.seq && getenv("EFS_FAULT_DELEG_POLL_TRACE"))
+                fprintf(stderr, "host-fault: deleg-poll answer uuid=%016llx group=%u rc=%d ms=%llu\n",
+                        (unsigned long long)efs_load_be64(id.client_uuid), group, rc,
+                        (unsigned long long)host_fault_mono_ms());
+#endif
             out->index = file;
             out->salt = gen;
         } else if (rc == EFS_OK) {

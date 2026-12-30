@@ -1130,6 +1130,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k401_prefetch.py
 	python3 tests/test_k668_view_kept.py
 	python3 tests/test_k668_read_recall.py
+	python3 tests/test_k675_poll.py
 	python3 tests/test_k401_stale_image.py
 	python3 tests/test_query_capacity_mount.py
 	python3 tests/test_rollup_allocation_failure.py
@@ -1511,6 +1512,7 @@ test-client-memory: tests/test_reply_buffers tests/test_bufpool tests/test_buf_m
 	python3 tests/test_k401_prefetch.py
 	python3 tests/test_k668_view_kept.py
 	python3 tests/test_k668_read_recall.py
+	python3 tests/test_k675_poll.py
 	python3 tests/test_k401_stale_image.py
 	python3 tests/test_client_memory.py
 	python3 tests/test_client_allocator.py
@@ -2396,6 +2398,7 @@ test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k543_overlap_lin
 	python3 tests/test_k548_mounted.py down
 	python3 tests/test_k548_mounted.py resync
 	python3 tests/test_k668_stale_read.py
+	python3 tests/test_k675_fence_wake.py
 # K416: the fault-build units and harnesses. Its own fault libefs.a in FAULT_UNITS_DIR, never the plain $(LIB), so
 # a case behind EFS_FAULTS cannot be skipped silently. FAULT_UNITS_DIR and FAULT_UNITS_EXTRA (e.g. -fsanitize=thread,
 # with its own LDFLAGS and a separate dir) give the tsan run. The target needs EFS_STORE_ROOT (the run's store
