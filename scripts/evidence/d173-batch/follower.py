@@ -50,7 +50,10 @@ class Intervals:
         if disk:
             self.segments = [(a, b, None) for _, _, _, _, a, b, _ in ev["S"]]
         else:
-            self.segments = sorted((a, b, g) for b, g, a, rc, *_ in ev["P"])
+            # A paired barrier belongs to both groups. Count its interval
+            # once, never as time spent solely on the other group.
+            self.segments = sorted((a, b, (g, other-1) if other else (g,))
+                                   for b, g, a, rc, other, *_ in ev["P"])
         self.ends = [b for _, b, _ in self.segments]
         require(all(not row[3] for row in ev["P"]), "failed receive persistence")
         require(all(a <= b and (not i or a >= self.ends[i-1])
@@ -64,7 +67,7 @@ class Intervals:
             if a >= end:
                 break
             us = min(b, end)-max(a, start)
-            if g == group:
+            if g is not None and group in g:
                 same += us
             else:
                 other += us

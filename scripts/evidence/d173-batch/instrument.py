@@ -160,10 +160,25 @@ static void d173_frame(unsigned stage, const uint8_t *p, uint32_t len)
             d173_event('J', r->group, msgs[i].from, r->id, msgs[i].prev_index+1,
                        msgs[i].prev_index+msgs[i].nentries, msgs[i].last_log_index);
         rc = efs_raft_recv(r, &msgs[i]);""")
+    paired = "efs_raft_try_recv_pair(" in (root / "src" / raft).read_text()
+    if paired:
+        edit(raft, "struct recv_replies {", "struct recv_replies {\n    unsigned probe_other;")
+        edit(raft, "    int ar = efs_raft_recv(a, ma);", """
+    qa.probe_other = b->group + 1;
+    d173_event('J', a->group, ma->from, a->id, ma->prev_index+1,
+               ma->prev_index+ma->nentries, ma->last_log_index);
+    int ar = efs_raft_recv(a, ma);""")
+        edit(raft, "    int br = efs_raft_recv(b, mb);", """
+    d173_event('J', b->group, mb->from, b->id, mb->prev_index+1,
+               mb->prev_index+mb->nentries, mb->last_log_index);
+    int br = efs_raft_recv(b, mb);""")
     edit(raft, "    r->recv_persisting = 1;", """    r->recv_persisting = 1;
     uint64_t probe_persist = STAMP();""")
     edit(raft, "    r->recv_persisting = 0;", """    d173_event('P', r->group, probe_persist, rc, 0, 0, 0);
     r->recv_persisting = 0;""")
+    if paired:
+        edit(raft, "probe_persist, rc, 0, 0, 0);",
+             "probe_persist, rc, r->recv_replies ? r->recv_replies->probe_other : 0, 0, 0);")
     # Snapshot the old outstanding interval before the new one is installed.
     edit(raft, "            BO_COUNT(why);", """            BO_COUNT(why);
             d173_event('U', r->group, to, r->ae_inflight[to], r->ae_inflight_end[to],

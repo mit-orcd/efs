@@ -9770,6 +9770,19 @@ static void drain_inbox(struct efs_raft_host *h)
                 rc = EFS_ERR_METADATA_ONLY;
             if (rc == EFS_OK) r = group_raft(h, msg.group);
         }
+        /* Only look at the already decoded neighbour. No waiting, skipped
+         * frames or extra queue. On refusal dispatch the first as usual. */
+        if (count == 1 && r && r != pending && bytes + cmd_cap <= EFS_RAFT_AE_BYTES &&
+            efs_raft_try_recv_pair(pending, msgs, r, &msg)) {
+            BO_HIST(BH_HOST_MESSAGES, 2);
+            BO_COUNT(i + 1 == n ? BO_HOST_END : BO_HOST_GROUP);
+            free(commands[0]);
+            free(cmd);
+            count = 0;
+            bytes = 0;
+            if (i + 1 < n) host_inbox_batch_handoff(h);
+            continue;
+        }
         if (count && (r != pending || count == EFS_RAFT_RECV_MAX ||
                       bytes + cmd_cap > EFS_RAFT_AE_BYTES)) {
             BO_HIST(BH_HOST_MESSAGES, count);

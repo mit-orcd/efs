@@ -175,6 +175,9 @@ struct efs_raft_store {
     /* Optional. Bytes of log commands with index > snap_idx. The host
      * snapshots when this reaches EFS_RAFT_SNAP_BYTES. */
     uint64_t (*log_new_bytes)(void *ctx);
+    /* Optional. A single outer batch on ctx also persists other's writes
+     * on this thread. Both stores must advertise the same implementation. */
+    int (*can_share_batch)(void *ctx, void *other);
 };
 
 /* Snapshot once the log has grown by this many command bytes, and keep
@@ -286,6 +289,11 @@ int efs_raft_recv(struct efs_raft *r, const struct efs_raft_msg *msg);
 #define EFS_RAFT_RECV_MAX 16u
 int efs_raft_recv_batch(struct efs_raft *r, const struct efs_raft_msg *msgs,
                         uint32_t n);
+/* Two adjacent follower appends under the same external serialization.
+ * Zero leaves both untouched for normal dispatch. One consumes both,
+ * including a storage failure, which fences both before returning. */
+int efs_raft_try_recv_pair(struct efs_raft *a, const struct efs_raft_msg *ma,
+                           struct efs_raft *b, const struct efs_raft_msg *mb);
 
 int efs_raft_propose(struct efs_raft *r, const uint8_t *cmd, uint32_t clen,
                      uint64_t *index_out);

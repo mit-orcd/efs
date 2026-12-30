@@ -50,6 +50,7 @@ struct efs_raft_host {struct stub_member s[1];pthread_mutex_t mu;struct {struct 
 static unsigned batches,handoffs,published,wakes,active,fail_batch,probe_batches;
 static atomic_int observer_seen;
 static int kv_hold=1;
+static unsigned frames, reverse;
 static uint64_t efs_batch_obs_now_us(void){return 0;}
 static struct efs_raft *group_raft(struct efs_raft_host*h,int group){return h->g[group/2].r;}
 static void __attribute__((unused)) host_pending_reads(struct efs_raft_host*h){
@@ -60,10 +61,19 @@ static void __attribute__((unused)) host_waiters_wake(struct group_views*gv){(vo
 static void __attribute__((unused)) host_delegation_wake(int stop){(void)stop;}
 static void __attribute__((unused)) host_leader_wake(void){}
 static int host_inbox_take(struct efs_raft_host*h,struct host_inbox_item*i){
- (void)h;for(unsigned j=0;j<5;j++){i[j]=(struct host_inbox_item){.buf=calloc(1,5),.len=5};assert(i[j].buf);i[j].buf[0]=(j%2)*2;}return 5;
+ (void)h;for(unsigned j=0;j<frames;j++){i[j]=(struct host_inbox_item){.buf=calloc(1,5),.len=5};assert(i[j].buf);i[j].buf[0]=((j+reverse)%2)*2;}return frames;
 }
 static void host_note_queued_reads(struct efs_raft_host*h,struct host_inbox_item*i,int n){(void)h;(void)i;(void)n;}
 static int efs_wire_raft_decode(uint8_t*p,uint32_t n,struct efs_raft_msg*m,uint8_t*c,uint32_t cap){assert(n==5 && cap==1 && c);m->group=p[0];m->type=EFS_RAFT_MSG_AE_REQ;m->nentries=1;return 0;}
+static int pair_enabled;
+static unsigned pairs;
+static int __attribute__((unused)) efs_raft_try_recv_pair(struct efs_raft*a,struct efs_raft_msg*m,
+                                   struct efs_raft*b,struct efs_raft_msg*n){
+ assert(!active && kv_hold && a!=b && a->group==m->group && b->group==n->group);
+ if(!pair_enabled)return 0;
+ assert(a->group==(reverse?2:0) && b->group==(reverse?0:2));
+ pairs++;batches++;published=0;return 1;
+}
 static int efs_raft_recv_batch(struct efs_raft*r,struct efs_raft_msg*m,uint32_t n){
  assert(n==1 && r->group==m->group && !active && kv_hold);active=1;batches++;published=0;
  /* Disk ACK/apply callback finishes or fences before returning. */
@@ -83,12 +93,14 @@ static int __attribute__((unused)) lock_seen(pthread_mutex_t*m){return pthread_m
 #undef pthread_mutex_lock
 static void *observe(void*p){struct efs_raft_host*h=p;assert(!pthread_mutex_lock(&h->mu));assert(!active && published==3 && wakes>=1 && kv_hold);atomic_store(&observer_seen,1);assert(!pthread_mutex_unlock(&h->mu));return NULL;}
 int main(void){
- for(unsigned fault=0;fault<2;fault++){
+ for(unsigned fault=0;fault<4;fault++){
+  pair_enabled=fault>=2;pairs=0;reverse=fault==3;frames=reverse?4:5;
   struct efs_raft r[2]={{0},{2}};struct efs_raft_host h={.mu=PTHREAD_MUTEX_INITIALIZER,.g={{&r[0],1},{&r[1],1}}};
   batches=handoffs=published=wakes=active=probe_batches=0;fail_batch=fault?2:0;atomic_store(&observer_seen,0);
   assert(!pthread_mutex_lock(&h.mu));pthread_t t;assert(!pthread_create(&t,NULL,observe,&h));
   drain_inbox(&h);
-  assert(batches==5 && handoffs==4 && probe_batches==4 && kv_hold);
+  assert(pairs==(pair_enabled?2:0));
+  assert(batches==frames-pairs && handoffs==batches-1 && probe_batches==handoffs && kv_hold);
   assert(!pthread_mutex_unlock(&h.mu));assert(!pthread_join(t,NULL));pthread_mutex_destroy(&h.mu);
  }
  puts("inbox handoff: complete success/fenced failure before admission, published progress, real waiting owner, unchanged KV hold PASS");

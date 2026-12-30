@@ -190,6 +190,7 @@ int raft_log_append(struct efs_raft_disk *d, uint8_t type,
 /* This thread's appends skip the fsync. defer_end fsyncs them once,
  * even if other threads still hold the shared sync. Nested. */
 void raft_log_defer_begin(void);
+int raft_log_defer_active(void);
 int raft_log_defer_end(struct efs_raft_disk *d);
 int raft_log_replay(struct efs_raft_disk *d);
 int raft_log_read_command(struct raft_disk_group *,uint32_t,int,uint8_t *);

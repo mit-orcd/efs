@@ -784,6 +784,193 @@ static void test_recv_batch_crash(int at_ack,int mode)
     rmtree(g_dir);
 }
 
+/* Two already decoded data frames share one disk barrier. Check the
+ * durable prefix at the first ACK, since cold reopen alone could also see
+ * unflushed data in the page cache. */
+enum pair_case { PAIR_COMPLETE, PAIR_FIRST_ACK, PAIR_NOMEM_B, PAIR_SYNC_ERROR };
+static const uint8_t pair_group[2] = { EFS_RAFT_GROUP_SHARD, EFS_RAFT_GROUP_SHARD2 };
+static const char *const pair_data[2][2] = { {"a1","a2"}, {"b1",NULL} };
+struct pair_run {
+    struct efs_raft_disk *disk;
+    struct efs_raft *r[2];
+    enum pair_case mode;
+    int active, barriers, acks, applies;
+    uint64_t initial_round;
+};
+
+static int pair_persist(void *net, int (*persist)(void *), void *ctx)
+{
+    struct pair_run *p = net;
+    if (!p->active) return persist(ctx); /* establish the leaders first */
+    p->barriers++;
+    CHECK(!p->acks && !p->applies, "both replies and applies wait for the barrier");
+    for (int i = 0; i < 2; i++) {
+        CHECK(efs_raft_tick(p->r[i]) == EFS_ERR_BUSY, "both followers frozen");
+        CHECK(!efs_raft_commit(p->r[i]) && !efs_raft_applied(p->r[i]),
+              "neither group's new commit is observable at handoff");
+        CHECK(!efs_raft_read_ready(p->r[i]) && !efs_raft_read_quorum(p->r[i]),
+              "no local read authority while the pair persists");
+    }
+    /* No concurrent users in this test. Force the real fdatasync to fail
+     * after the writes, leaving the test disk's descriptor open. */
+    int fd = p->disk->fd;
+    if (p->mode == PAIR_SYNC_ERROR) p->disk->fd = -1;
+    int rc = persist(ctx);
+    p->disk->fd = fd;
+    CHECK(!p->acks && !p->applies, "no reply or apply inside the store callback");
+    CHECK(rc == (p->mode == PAIR_SYNC_ERROR ? EFS_ERR_IO : EFS_OK),
+          "shared disk barrier result");
+    return rc;
+}
+
+static void pair_covered(struct pair_run *p)
+{
+    uint64_t bytes = efs_raft_disk_synced_bytes(p->disk);
+    CHECK(p->barriers == 1 && p->disk->sync_done == p->initial_round + 1,
+          "one shared persistence round");
+    CHECK(efs_raft_disk_covered_index(p->disk, pair_group[0], bytes) == 2 &&
+          efs_raft_disk_covered_index(p->disk, pair_group[1], bytes) == (p->mode != PAIR_NOMEM_B),
+          "both groups durable before either ACK or apply");
+    CHECK(efs_raft_disk_sync_depth(p->disk) == 1, "foreign hold still owned");
+}
+
+static int pair_send(void *net, const struct efs_raft_msg *m)
+{
+    struct pair_run *p = net;
+    if (!p->active) return EFS_OK;
+    pair_covered(p);
+    CHECK(p->acks < 2 && m->group == pair_group[p->acks] &&
+          m->type == EFS_RAFT_MSG_AE_REP && m->success &&
+          m->match_index == (uint64_t)(2 - p->acks),
+          "one ACK per group in input order with its own match index");
+    p->acks++;
+    if (p->mode == PAIR_FIRST_ACK) _exit(failures ? 1 : 0);
+    return EFS_OK;
+}
+
+static int pair_apply(void *app, uint64_t index, uint64_t term,
+                      const uint8_t *cmd, uint32_t len)
+{
+    struct pair_run *p = app;
+    pair_covered(p);
+    int group = p->applies < 2 ? 0 : 1;
+    int entry = group ? 0 : p->applies;
+    CHECK(p->applies < 3 && index == (uint64_t)entry + 1 && term == 2 &&
+          len == 2 && !memcmp(cmd, pair_data[group][entry], len),
+          "pair commands applied once, in order");
+    p->applies++;
+    return EFS_OK;
+}
+
+static int pair_no_memory(void *ctx, uint64_t idx, uint64_t term, const uint8_t *cmd, uint32_t len)
+{
+    (void)ctx; (void)idx; (void)term; (void)cmd; (void)len;
+    return EFS_ERR_NOMEM;
+}
+
+static void test_recv_pair_disk(void)
+{
+    for (int mode = PAIR_COMPLETE; mode <= PAIR_SYNC_ERROR; mode++) {
+        pid_t child = fork();
+        CHECK(child >= 0, "fork paired receive");
+        if (child < 0) return;
+        if (!child) {
+            struct pair_run p = {.mode = mode};
+            struct efs_raft_msg m[2] = {0};
+            p.disk = efs_raft_disk_open(g_dir, EFS_RAFT_DISK_SYNC);
+            if (!p.disk) _exit(2);
+            for (int i = 0; i < 2; i++) {
+                struct efs_raft_cfg cfg = {.id = 1, .n = 3, .election_ticks = 10,
+                    .heartbeat_ticks = 1, .boot_id = 1, .group = pair_group[i],
+                    .net = &p, .send = pair_send, .recv_persist = pair_persist,
+                    .app = &p, .apply = pair_apply};
+                cfg.store = efs_raft_disk_group(p.disk, cfg.group);
+                cfg.store_ctx = cfg.store;
+                if (!cfg.store || !(p.r[i] = efs_raft_new(&cfg))) _exit(3);
+                m[i].type = EFS_RAFT_MSG_AE_REQ;
+                m[i].group = cfg.group;
+                m[i].from = i ? 2 : 0;
+                m[i].to = cfg.id;
+                m[i].term = 2;
+                m[i].boot_id = 1;
+                CHECK(efs_raft_recv(p.r[i], &m[i]) == EFS_OK, "known group leader");
+                m[i].nentries = 2 - i;
+                m[i].leader_commit = m[i].nentries;
+                for (uint32_t j = 0; j < m[i].nentries; j++) {
+                    m[i].entries[j].cmd = (const uint8_t *)pair_data[i][j];
+                    m[i].entries[j].clen = 2;
+                    m[i].entries[j].term = 2;
+                }
+            }
+            CHECK(efs_raft_disk_sync_hold(p.disk) == EFS_OK, "unrelated hold");
+            p.initial_round = p.disk->sync_done;
+            p.active = 1;
+            uint64_t before = efs_raft_disk_bytes(p.disk);
+            m[1].term++;
+            CHECK(!efs_raft_try_recv_pair(p.r[0], &m[0], p.r[1], &m[1]) &&
+                  !p.barriers && !p.acks && !p.applies &&
+                  efs_raft_disk_bytes(p.disk) == before && efs_raft_term(p.r[1]) == 2,
+                  "ineligible second frame leaves both for normal receive");
+            m[1].term--;
+            m[1].last_log_index = 9;
+            CHECK(!efs_raft_try_recv_pair(p.r[0], &m[0], p.r[1], &m[1]), "read round stays separate");
+            m[1].last_log_index = 0;
+            m[0].boot_id++;
+            CHECK(!efs_raft_try_recv_pair(p.r[0], &m[0], p.r[1], &m[1]), "new peer incarnation");
+            m[0].boot_id--;
+            m[1].prev_index++;
+            CHECK(!efs_raft_try_recv_pair(p.r[0], &m[0], p.r[1], &m[1]), "not the exact tail");
+            m[1].prev_index--;
+            raft_log_defer_begin();
+            CHECK(!efs_raft_try_recv_pair(p.r[0], &m[0], p.r[1], &m[1]), "already inside a defer scope");
+            CHECK(raft_log_defer_end(p.disk) == EFS_OK, "balance outer scope");
+            CHECK(efs_raft_disk_bytes(p.disk) == before && !p.acks && !p.applies && !p.barriers,
+                  "no work consumed by lookahead");
+            if (mode == PAIR_NOMEM_B)
+                efs_raft_disk_group(p.disk, pair_group[1])->append = pair_no_memory;
+            CHECK(efs_raft_try_recv_pair(p.r[0], &m[0], p.r[1], &m[1]) == 1,
+                  "eligible pair consumed even on barrier failure");
+            if (mode == PAIR_FIRST_ACK) _exit(4); /* first ACK must exit above */
+            if (mode == PAIR_SYNC_ERROR) {
+                CHECK(p.barriers == 1 && p.disk->io_failed && !p.acks && !p.applies,
+                      "failed sync produces no ACK or apply");
+                for (int i = 0; i < 2; i++)
+                    CHECK(!efs_raft_commit(p.r[i]) && efs_raft_tick(p.r[i]) == EFS_ERR_IO,
+                          "failed barrier fences both groups");
+            } else if (mode == PAIR_NOMEM_B) {
+                CHECK(p.acks == 1 && p.applies == 2 && efs_raft_commit(p.r[0]) == 2 &&
+                      efs_raft_tick(p.r[1]) == EFS_ERR_IO, "private error leaves durable A available");
+            } else {
+                CHECK(p.acks == 2 && p.applies == 3, "complete paired receive");
+                pair_covered(&p);
+            }
+            _exit(failures ? 1 : 0); /* no close or hold release before reopen */
+        }
+        int status = 0;
+        CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) &&
+              WEXITSTATUS(status) == 0, "paired receive child");
+        if (mode != PAIR_SYNC_ERROR) {
+            struct efs_raft_disk *d = efs_raft_disk_open(g_dir, EFS_RAFT_DISK_SYNC);
+            CHECK(d != NULL, "cold reopen after paired receive");
+            if (d) {
+                for (int i = 0; i < 2; i++) {
+                    struct efs_raft_store *s = efs_raft_disk_group(d, pair_group[i]);
+                    if (mode == PAIR_NOMEM_B && i == 1) {
+                        uint64_t idx, term;
+                        CHECK(s && s->last(s, &idx, &term) == EFS_OK && !idx, "no B record to replay");
+                        continue;
+                    }
+                    for (int j = 0; j < 2 - i; j++)
+                        CHECK(s && st_check(s, j + 1, 2, pair_data[i][j]),
+                              "paired log term and bytes survive reopen");
+                }
+                efs_raft_disk_close(d);
+            }
+        }
+        rmtree(g_dir);
+    }
+}
+
 /* Vote/term persistence cannot borrow another submitter's unclosed hold. */
 static int hard_vote_reply(void *ctx,const struct efs_raft_msg *m)
 {
@@ -1247,6 +1434,7 @@ int main(int argc, char **argv)
     RUN(test_four_voter_permanent_loss);
     if(run_case("test_recv_batch_crash"))
         for(int mode=0;mode<3;mode++){test_recv_batch_crash(0,mode);test_recv_batch_crash(1,mode);}
+    RUN(test_recv_pair_disk);
     RUN(test_hard_state_foreign_hold);
     RUN(test_snapshot_install_durable);
     RUN(test_matches_mem);
