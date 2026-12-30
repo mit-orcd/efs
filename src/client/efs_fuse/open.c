@@ -548,8 +548,8 @@ int efs_close_note(efs_ino_t ino, int *leased)
 }
 
 #if EFS_FAULTS
-/* K625 test hooks: while the named file exists the releaser waits, after its last store attempt (no stripe) or
- * before the drop (stripes held). */
+/* K625 test hooks: while the named file exists the thread waits: a releaser after its last store attempt (no
+ * stripe), an open() that has sampled the file's error history. */
 static void fault_give_back_hold(const char *env, const char *tag, efs_ino_t ino, int rc)
 {
     const char *hold = getenv(env);
@@ -707,9 +707,6 @@ static int efs_open_release_pending_run(efs_ino_t ino)
                                      EFS_LEASE_EDGE_CLOSE, 0);
         /* Attempt, identity, drop, send: nothing is dropped that no CLOSE will answer for. The request is not sent
          * yet, so its flags may still be set. */
-#if EFS_FAULTS
-        fault_give_back_hold("EFS_FAULT_GIVE_BACK_DROP_HOLD_FILE", "test-give-back-drop-hold", ino, 0);
-#endif
         if (rc == EFS_OK && full && efs_client_give_back_drop(ino, from)) {
             request->flags |= EFS_LEASE_EDGE_GIVE_BACK;
             efs_client_append_closed(ino); /* K188: nothing may claim an end that was just given back */
@@ -1877,6 +1874,9 @@ static int efs_fuse_open_ino_run(fuse_ino_t ino, struct fuse_file_info *fi)
         int reuse = row.generation && S_ISREG(row.mode) &&
                     (fi->flags & O_ACCMODE) == O_WRONLY &&
                     (fi->flags & O_APPEND) && !(fi->flags & O_TRUNC);
+#if EFS_FAULTS
+        fault_give_back_hold("EFS_FAULT_OPEN_SAMPLED_HOLD_FILE", "test-open-sampled-hold", row.ino, 0);
+#endif
         int hrc = reuse ? efs_open_acquire_fileid(row.ino, row.generation) :
                           efs_open_acquire(row.ino);
         t_open_read_size = 0;

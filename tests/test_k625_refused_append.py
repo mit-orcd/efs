@@ -118,16 +118,20 @@ def cell(cluster, owner, peer, fds, work):
         print(f'{what}: {"PASS" if passed else "FAIL"}; peer {[(n, (peer.path / n).stat().st_size) for n in names]}',
               flush=True)
 
-    # First, so that its flush is the one that meets the full store and waits its whole budget. An open() that waits for the edge stripe behind the drop: the drop is not its loss.
-    drop = work / 'give-back-drop-hold'
-    drop.touch()
+    # First, so that its flush is the one that meets the full store and waits its whole budget. An open() that has
+    # sampled the file's writeback errors before the drop: the drop is not its loss.
+    hold, sampled = work / 'give-back-hold', work / 'open-sampled-hold'
+    hold.touch()
     if not refused('during: close()', os.close, fds.pop('during')):
         print('NOTRUN: the flush was not refused ENOSPC', flush=True)
         return 77
-    began = time.monotonic()
-    while 'test-give-back-drop-hold' not in owner.logp.read_text(errors='replace'):
-        assert time.monotonic() - began < 30, 'the releaser never reached the drop'
-        time.sleep(0.05)
+
+    def logged(tag):
+        began = time.monotonic()
+        while tag not in owner.logp.read_text(errors='replace'):
+            assert time.monotonic() - began < 30, f'no {tag}'
+            time.sleep(0.05)
+
     got = {}
 
     def reopen():
@@ -136,16 +140,19 @@ def cell(cluster, owner, peer, fds, work):
         if not err:
             got['close'] = name_of(outcome(os.close, fd)[1])
 
+    logged('test-give-back-hold')
+    sampled.touch()
     opener = threading.Thread(target=reopen)
     opener.start()
-    opener.join(1)
-    waited = opener.is_alive()
-    drop.unlink()
+    logged('test-open-sampled-hold')
+    hold.unlink()
+    logged(' give-back ino=')
+    sampled.unlink()
     opener.join(60)
     after, err = outcome(os.open, owner.path / 'during', os.O_RDONLY)
     got['later close'] = name_of(err or outcome(os.close, after)[1])
-    print(f'during: reopen waited for the drop={waited}, {got}', flush=True)
-    check('open() during the drop: its close() and a later one say ok',
+    print(f'during: {got}', flush=True)
+    check('open() before the drop: its close() and a later one say ok',
           got == {'open': 'ok', 'close': 'ok', 'later close': 'ok'} and stays(peer.path / 'during'))
 
     if not refused('held: fsync()', os.fsync, fds['held']) or not refused('held: close(dup)', os.close, fds.pop('dup')):
@@ -176,13 +183,13 @@ def cell(cluster, owner, peer, fds, work):
         return re.findall(r'^.*? give-back ino=.*$', owner.logp.read_text(errors='replace'), re.M)
 
     # A reopen between the last store attempt and the edge stripe: the bytes stay with the mount.
-    hold = work / 'give-back-hold'
     hold.touch()
+    seen = owner.logp.read_text(errors='replace').count('test-give-back-hold')
     if not refused('again: close()', os.close, fds.pop('again')):
         print('NOTRUN: the flush was not refused ENOSPC', flush=True)
         return 77
     began = time.monotonic()
-    while 'test-give-back-hold' not in owner.logp.read_text(errors='replace'):
+    while owner.logp.read_text(errors='replace').count('test-give-back-hold') == seen:
         assert time.monotonic() - began < 30, 'the releaser never reached the hold'
         time.sleep(0.05)
     before = len(lines())
@@ -290,7 +297,7 @@ def main():
         k.FUSE = k.root / 'tests/faults/fullwait-client'
         mount_env = dict(cluster.env, EFS_FAULT_FULL_WAIT_MS='1000',
                          EFS_FAULT_GIVE_BACK_HOLD_FILE=str(work / 'give-back-hold'),
-                         EFS_FAULT_GIVE_BACK_DROP_HOLD_FILE=str(work / 'give-back-drop-hold'))
+                         EFS_FAULT_OPEN_SAMPLED_HOLD_FILE=str(work / 'open-sampled-hold'))
         owner = k.Mount(cluster, 1, 'owner', env=mount_env)
         peer = k.Mount(cluster, 2, 'peer', env=mount_env)
         fds = {}
