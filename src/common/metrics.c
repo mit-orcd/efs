@@ -1,3 +1,4 @@
+#include "efs/condclock.h"
 #include "efs/metrics.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -31,7 +32,14 @@ static __thread int refused;
 static pthread_t reporter;
 static int reporting, stopping, output_fd = -1;
 static pthread_mutex_t report_mu = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t report_cv = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t report_cv;
+
+/* K408: initialize before the first signal as well as the first wait. */
+__attribute__((constructor)) static void report_clock(void)
+{
+    if (efs_cond_init(&report_cv))
+        abort();
+}
 static uint64_t now_us(void)
 {
     struct timespec t;
@@ -164,7 +172,7 @@ static void *report_main(void *unused)
     pthread_mutex_lock(&report_mu);
     while (!stopping) {
         struct timespec t;
-        clock_gettime(CLOCK_REALTIME,&t); t.tv_sec++;
+        efs_cond_deadline_us(&t, 1000000);
         pthread_cond_timedwait(&report_cv,&report_mu,&t);
         pthread_mutex_unlock(&report_mu);
         /* Formatting and sink I/O are never performed on application workers.
