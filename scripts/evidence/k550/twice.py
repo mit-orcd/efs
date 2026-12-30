@@ -5,7 +5,8 @@
 
 Three members, one efs-fuse mount with max_threads=1. Member 3 leads both metadata groups; in each outage it is
 stopped, its listen queue is filled, and one stat() of an absent name is timed. It is resumed and leads again before
-the next outage. Exit 0: both calls end in under 10 s. Exit 1: one took longer."""
+the next outage. Exit 1: a call took 10 s or more. Exit 2 (NOTRUN): a call ended sooner without a node-noconn-cut line, so
+the cut was not reached (seen on the second outage over TCP, with and without the repair). Exit 0: both were cut."""
 import os, re, signal, socket, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
@@ -41,7 +42,7 @@ def main():
     env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
     env['EFS_TRANSPORT'] = os.environ.get('EFS_TRANSPORT') or 'tcp'
     c = k.Cluster(work, 'c', (1, 2, 3), env)
-    took, held = [], []
+    took, cut, held = [], [], []
     try:
         for i in (1, 2, 3):
             c.start(i, join=None if i == 1 else 1)
@@ -63,6 +64,7 @@ def main():
             cuts = m.text()[pos:].count('node-noconn-cut')
             print('  outage %d: stat() %.2f s, %s; node-noconn-cut lines %d' % (outage, dt, rc, cuts), flush=True)
             took.append(dt)
+            cut.append(cuts)
             for s in held:
                 s.close()
             c.procs[3].send_signal(signal.SIGCONT)
@@ -71,7 +73,9 @@ def main():
         if 3 in c.procs:
             c.procs[3].send_signal(signal.SIGCONT)
         c.stop_all()
-    return 0 if len(took) == 2 and max(took) < 10 else 1
+    if len(took) != 2 or max(took) >= 10:
+        return 1
+    return 0 if all(cut) else 2
 
 
 if __name__ == '__main__':

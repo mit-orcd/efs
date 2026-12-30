@@ -8,9 +8,10 @@ call: seconds until it returned and its result or errno. Also: member 3's socket
 mount's new connections to member 3 (ss, sampled every 50 ms) and the mount log's node lines, all from the release.
 With a fourth argument `held` each round makes one call, whose request the leader holds (EFS_FAULT_HOLD_REQUEST_FILE)
 before the stop, so it is under way inside the member; seconds then run from the stop, not from the release.
-Usage (repo root, built tree; EFS_STORE_ROOT, TMPDIR, EFS_MOUNT_ROOT as for the tests): cell.py full|room|kill [rounds] [held]   (kill: the member is killed, not stopped)
+Usage (repo root, built tree; EFS_STORE_ROOT, TMPDIR, EFS_MOUNT_ROOT as for the tests): cell.py full|room|kill|all [rounds] [held]   (kill: the member is killed, not stopped;
+    all: all three members are stopped with full queues, so every voter takes no connect)
 """
-import errno, os, re, signal, socket, subprocess, sys, tempfile, threading, time
+import errno, os, resource, re, signal, socket, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 root = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(root / 'tests'))
@@ -147,8 +148,12 @@ def one(arm, rnd, kind=None):
         t0 = time.monotonic()
         if arm == 'full':
             held = fill(port)
+        if arm == 'all':
+            for i in (1, 2):
+                c.procs[i].send_signal(signal.SIGSTOP)
+            held = [s for i in (1, 2, 3) for s in fill(c.ports[i])]
         filled = time.monotonic() - t0
-        if not kind:
+        if not kind and arm != 'all':
             t0 = time.monotonic()
             release(kids)
         dials, seen, stop, unread = {}, [], threading.Event(), []
@@ -173,7 +178,13 @@ def one(arm, rnd, kind=None):
                 pos = text.rfind('\n') + 1 if '\n' in text else pos
                 time.sleep(0.05)
         w = threading.Thread(target=watch); w.start()
-        res = collect(kids, 90)
+        if arm == 'all':  # one at a time: calls in one directory queue in the kernel behind each other
+            res = {}
+            for n, p in kids.items():
+                release({n: p})
+                res.update(collect({n: p}, 100))
+        else:
+            res = collect(kids, 90)
         total = time.monotonic() - t0
         stop.set(); w.join()
         if kind:  # a call's own seconds started at the release, before the stop: the stop-to-return time is `total`
@@ -186,7 +197,11 @@ def one(arm, rnd, kind=None):
                     print('  sent %s at %+.2f s to member %s, %s bytes, rc %s' % (kind, at, port_of.get(int(to), to), size, rc))
         for s in held:
             s.close()
-        if arm == 'kill':
+        if arm == 'all':
+            for p in c.procs.values():
+                p.send_signal(signal.SIGCONT)
+            marks = 0
+        elif arm == 'kill':
             c.procs[3].wait()
             marks = degraded_chunks(c)
             c.start(3, join=1)
@@ -217,6 +232,16 @@ def one(arm, rnd, kind=None):
         for at, line in seen:
             print('  mount at %.2f s: %s' % (at, line))
         print('  all calls done after %.1f s; store %s' % (total, c.dir), flush=True)
+        if arm == 'all':  # nothing to cut to: every request runs its own bound and every call ends EIO
+            for n, v in res.items():
+                assert v.endswith('returned -1 EIO'), ('all voters unreachable', n, v)
+            ended = [(c_, int(ms)) for c_, ms in re.findall(r'reply-eio call=(\w+) ms=(\d+)', m.text()[at_start:])]
+            print('  requests ended EIO: %s' % ended)
+            assert ended, 'no request of the mount ended EIO'
+            for c_, ms in ended:  # read: K684's 16 s
+                low, high = (15500, 22000) if c_.startswith('ll_read') else (29500, 36000)
+                assert low <= ms <= high, ('all voters unreachable', c_, ms)
+            print('  all voters unreachable: every call EIO, every request at its bound: PASS', flush=True)
     finally:
         for p in c.procs.values():
             if p.poll() is None:
@@ -235,7 +260,10 @@ def one(arm, rnd, kind=None):
 
 
 arm = sys.argv[1]
-assert arm in ('full', 'room', 'kill'), arm
+assert arm in ('full', 'room', 'kill', 'all'), arm
+if arm == 'all':  # three full queues are about 1,500 sockets
+    hard = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
+    resource.setrlimit(resource.RLIMIT_NOFILE, (hard, hard))
 for r in range(1, int(sys.argv[2]) + 1 if len(sys.argv) > 2 else 4):
     for kind in (os.environ.get('K550_KINDS', ' '.join(HELD)).split() if 'held' in sys.argv[3:] else (None,)):
         one(arm, r, kind)
