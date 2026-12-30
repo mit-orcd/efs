@@ -118,6 +118,36 @@ def cell(cluster, owner, peer, fds, work):
         print(f'{what}: {"PASS" if passed else "FAIL"}; peer {[(n, (peer.path / n).stat().st_size) for n in names]}',
               flush=True)
 
+    # First, so that its flush is the one that meets the full store and waits its whole budget. An open() that waits for the edge stripe behind the drop: the drop is not its loss.
+    drop = work / 'give-back-drop-hold'
+    drop.touch()
+    if not refused('during: close()', os.close, fds.pop('during')):
+        print('NOTRUN: the flush was not refused ENOSPC', flush=True)
+        return 77
+    began = time.monotonic()
+    while 'test-give-back-drop-hold' not in owner.logp.read_text(errors='replace'):
+        assert time.monotonic() - began < 30, 'the releaser never reached the drop'
+        time.sleep(0.05)
+    got = {}
+
+    def reopen():
+        fd, err = outcome(os.open, owner.path / 'during', os.O_RDONLY)
+        got['open'] = name_of(err)
+        if not err:
+            got['close'] = name_of(outcome(os.close, fd)[1])
+
+    opener = threading.Thread(target=reopen)
+    opener.start()
+    opener.join(1)
+    waited = opener.is_alive()
+    drop.unlink()
+    opener.join(60)
+    after, err = outcome(os.open, owner.path / 'during', os.O_RDONLY)
+    got['later close'] = name_of(err or outcome(os.close, after)[1])
+    print(f'during: reopen waited for the drop={waited}, {got}', flush=True)
+    check('open() during the drop: its close() and a later one say ok',
+          got == {'open': 'ok', 'close': 'ok', 'later close': 'ok'} and stays(peer.path / 'during'))
+
     if not refused('held: fsync()', os.fsync, fds['held']) or not refused('held: close(dup)', os.close, fds.pop('dup')):
         print('NOTRUN: the flush was not refused ENOSPC', flush=True)
         return 77
@@ -177,36 +207,6 @@ def cell(cluster, owner, peer, fds, work):
     check('reopen before the stripe: the kept bytes read', os.pread(fds['again'], PART, CHUNK) == tails['again'])
     refused('again: last close()', os.close, fds.pop('again'))
     check('reopen before the stripe: dropped at the next last close', stays(peer.path / 'again'))
-
-    # An open() that waits for the edge stripe behind the drop: the drop is not its loss.
-    drop = work / 'give-back-drop-hold'
-    drop.touch()
-    if not refused('during: close()', os.close, fds.pop('during')):
-        print('NOTRUN: the flush was not refused ENOSPC', flush=True)
-        return 77
-    began = time.monotonic()
-    while 'test-give-back-drop-hold' not in owner.logp.read_text(errors='replace'):
-        assert time.monotonic() - began < 30, 'the releaser never reached the drop'
-        time.sleep(0.05)
-    got = {}
-
-    def reopen():
-        fd, err = outcome(os.open, owner.path / 'during', os.O_RDONLY)
-        got['open'] = name_of(err)
-        if not err:
-            got['close'] = name_of(outcome(os.close, fd)[1])
-
-    opener = threading.Thread(target=reopen)
-    opener.start()
-    opener.join(1)
-    waited = opener.is_alive()
-    drop.unlink()
-    opener.join(60)
-    after, err = outcome(os.open, owner.path / 'during', os.O_RDONLY)
-    got['later close'] = name_of(err or outcome(os.close, after)[1])
-    print(f'during: reopen waited for the drop={waited}, {got}', flush=True)
-    check('open() during the drop: its close() and a later one say ok',
-          got == {'open': 'ok', 'close': 'ok', 'later close': 'ok'} and stays(peer.path / 'during'))
 
     # The first CLOSE that gives back is held by the members; the peer appends meanwhile.
     busy = work / 'give-back-busy'
