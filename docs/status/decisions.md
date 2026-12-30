@@ -29,6 +29,16 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D246 (Dec 29, 2026): 1.0.3 is released with its limit of 1 s; a better way (K675) goes to 1.0.4
+
+Mike's words of Dec 29, typed to the reviewer and relayed (not typed in the session that records them): "i dont like this once
+per second thing, make a new "K" to find a better solution, but we release 1.0.3 as is", then "K675 goes to 1.0.4".
+
+So the section "One new limit" of the 1.0.3 notes stays as written, and [K675](k/K675.md) joins 1.0.4 ([D243](#d243-dec-29-2026-103-is-a-performance-release-104-the-bug-fix-release)).
+
+Not decided: who builds it, and what holds for a mount that is shut out while it is cut off (a longer fence, a request per
+`read()`, or older bytes for a short time). That choice touches D92 and D64 and is Mike's, after a design.
+
 ## D245 (Dec 29, 2026): releases 1.0.6 (speed on names) and 1.0.7 (error numbers and time stamps)
 
 Mike, Dec 29, typed in the reviewer's session and relayed by the reviewer to the tech lead (not typed in the session that
