@@ -33,6 +33,8 @@ sub("    r->revision = srv.rev;\n    efs_client_epoch_note(ino, r->content_epoch
 sub("{ (void)x; fill(ino, r); return EFS_OK; }", "{ (void)x; fill(ino, r); arrive(ino, r); return EFS_OK; }")
 sub("    (void)nid; (void)c;\n    fill(ino, r);", "    (void)nid; (void)c;\n    fill(ino, r); arrive(ino, r);")
 S += r'''
+/* The model has no outer request and SETATTR never refuses the expected state. */
+uint64_t efs_request_end_ms(void) { return 0; }
 int efs_client_report_dirty_ino(efs_ino_t i, int sync) { (void)i; (void)sync; return EFS_OK; }
 static int drops; static uint32_t drop_ci[16];
 void efs_dcache_drop_if_clean(efs_ino_t i, uint32_t c) { (void)i; drop_ci[drops++ & 15] = c; }
