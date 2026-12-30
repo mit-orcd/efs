@@ -9413,7 +9413,6 @@ static int host_stage_hint_coord(void *user, const struct efs_txid *t, uint32_t 
  * before the host mutex, on a copy; the length does not change. */
 static void host_stage_hint_one(struct efs_raft_host *h, uint8_t *cmd, uint32_t clen)
 {
-    host_read_mark_all();
     struct efs_txid t;
     uint32_t off, klen;
 
@@ -9429,6 +9428,7 @@ static void host_stage_hint_one(struct efs_raft_host *h, uint8_t *cmd, uint32_t 
         cmd[off + 2] != EFS_KV_KIND_CHUNK || clen - (off + klen) != EFS_PUB_STAGE_PREPARE_LEN)
         return;
     memcpy(t.bytes, cmd + 2, 16);
+    host_read_mark(h, ((uint32_t)cmd[off] << 8) | cmd[off + 1]); /* the chunk row: a key starts with its shard */
     (void)efs_meta_pub_stage_abort_hint(h->kv, cmd + off, klen, &t, host_stage_hint_coord, h,
                                         cmd + off + klen + EFS_PUB_STAGE_LEN);
 }
