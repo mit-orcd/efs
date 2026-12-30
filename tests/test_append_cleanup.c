@@ -143,7 +143,7 @@ static uint64_t next_row(struct efs_kv *kv,efs_ino_t ino,const struct efs_opid_r
  * highest one of this session and this file granted before the CLOSE (seq below the CLOSE's), while the session is
  * ACTIVE at that epoch; NOT_FOUND: none left. */
 static int give_back(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,const struct efs_opid_req *close_q)
-{struct efs_txid t=next_tx();return efs_meta_give_back_append(kv,ino,gen,&close_q->id,&t,&ops,kv,&append_wait);}
+{struct efs_txid t=next_tx();uint64_t last=UINT64_MAX;return efs_meta_give_back_append(kv,ino,gen,&close_q->id,&last,&t,&ops,kv,&append_wait);}
 static void given_back(void)
 {
  efs_ino_t ino,other;uint64_t gen,size;uint32_t open;struct efs_kv *kv=fixture(&ino,&gen);
@@ -188,10 +188,10 @@ static void given_back_no_progress(void)
  struct efs_opid_req a=identity(42,1,0),close_a=identity(42,5,0);
  const struct efs_meta_append_ops nothing={no_prepare,no_end,no_end};
  assert(grant(kv,ino,&a)==200);
- int rc=EFS_OK,calls=0;
+ int rc=EFS_OK,calls=0;uint64_t last=UINT64_MAX;
  while(rc==EFS_OK && calls<8) { /* the server's loop, bounded here */
   struct efs_txid t=next_tx();calls++;
-  rc=efs_meta_give_back_append(kv,ino,gen,&close_a.id,&t,&nothing,kv,&append_wait);
+  rc=efs_meta_give_back_append(kv,ino,gen,&close_a.id,&last,&t,&nothing,kv,&append_wait);
  }
  if(rc!=EFS_ERR_BUSY){fprintf(stderr,"give_back_no_progress: rc=%d after %d calls\n",rc,calls);abort();}
  assert(calls==2 && row_there(kv,ino,gen,200));

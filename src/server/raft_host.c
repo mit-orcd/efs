@@ -25138,10 +25138,11 @@ static int host_give_back_append(struct efs_raft_host *h,const uint8_t *cmd)
                                &reply,target);
     }
     int hint=-1,rc=host_append_authority(h,&hint);
+    uint64_t last=UINT64_MAX;
     while(rc==EFS_OK) {
         struct host_resize_ctx ctx={h,&hint};struct efs_txid tx;fill_txid(h,&tx);
         unsigned wait=EFS_META_APPEND_WAIT_NONE;
-        rc=efs_meta_give_back_append(h->kv,ino,rd64be(cmd+9),&id,&tx,&host_append_ops,&ctx,&wait);
+        rc=efs_meta_give_back_append(h->kv,ino,rd64be(cmd+9),&id,&last,&tx,&host_append_ops,&ctx,&wait);
     }
     return rc==EFS_ERR_NOT_FOUND?EFS_OK:rc;
 }

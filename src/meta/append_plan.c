@@ -599,9 +599,9 @@ static int finish_take_back(struct efs_kv *kv,efs_ino_t ino,uint64_t generation,
 /* K625/D256: one reservation of the CLOSE's own session and file, granted before it (seq below the CLOSE's), highest
  * first. Only while that session is ACTIVE at that epoch: a superseded one goes the fence's way. NOT_FOUND: none. */
 int efs_meta_give_back_append(struct efs_kv *kv,efs_ino_t ino,uint64_t generation,const struct efs_opid *close_id,
-    const struct efs_txid *t,const struct efs_meta_append_ops *ops,void *ctx,unsigned *wait)
+    uint64_t *last,const struct efs_txid *t,const struct efs_meta_append_ops *ops,void *ctx,unsigned *wait)
 {
-    if(!kv || !ino || !generation || !close_id || !close_id->session_epoch || !close_id->seq || !t || !ops || !wait ||
+    if(!kv || !ino || !generation || !close_id || !close_id->session_epoch || !close_id->seq || !last || !t || !ops || !wait ||
        !ops->prepare || !ops->decide || !ops->resolve)return EFS_ERR_INVAL;
     *wait=EFS_META_APPEND_WAIT_NONE;
     uint32_t shard=efs_kv_inode_shard(ino);
@@ -615,6 +615,8 @@ int efs_meta_give_back_append(struct efs_kv *kv,efs_ino_t ino,uint64_t generatio
     uint64_t offset=0;
     rc=efs_meta_apply_append_owned_top(kv,ino,generation,close_id,&offset);
     if(rc!=EFS_OK)return rc;
+    if(offset==*last)return EFS_ERR_BUSY; /* a take-back that answered OK and left the row: end the loop */
+    *last=offset;
     const struct efs_meta_append_ops owned_ops={append_owner_prepare,append_owner_decide,append_owner_resolve};
     return finish_take_back(kv,ino,generation,offset,close_id->client_uuid,close_id->session_epoch,t,&owned_ops,&c,wait);
 }
