@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""K559: a read() of stored bytes fails only after 30 s without progress (D64).
+
+Builds the production pull-level read (efs_client_fetch_published_chunk_obs and the decode it calls) against three
+fake members and a virtual clock, with no network, disk or libefs. Cases:
+ a  two members silent for 12 s, then back: the bytes, not an error
+ b  two members answer NOT_FOUND and the row is unchanged: fails as fast as today
+ c  the row moves to other members while the read waits: the bytes, well before 30 s
+ f  two members silent for ever: NET (not DECODE), at about 30 s
+ e  the caller is killed during the wait: the read returns
+"""
+from pathlib import Path
+import os
+import re
+import shlex
+import subprocess
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+read = (root / 'src/client/read.c').read_text()
+
+
+def function(name):
+    match = re.search(r'^(?:static )?[^\n;]*\b' + name + r'\([^;]*?\)\n\{', read, re.M)
+    assert match, name
+    return match.start(), read[match.start():read.index('\n}\n', match.end()) + 3]
+
+
+def block(start, end):
+    a = read.index(start)
+    return a, read[a:read.index(end, a) + len(end)]
+
+
+names = ('frag_ptrs', 'read_retry_pause', 'efs_client_decode_placed_chunk_attempts', 'fetch_mapping',
+         'fetch_published_once', 'efs_client_fetch_published_chunk_obs')
+parts = [function(n) for n in names]
+parts.append(block('struct frag_get_job {', '\n};\n'))
+parts.append(block('struct packed_fetch_ctx {', '};\n'))
+production = '\n'.join(text for _, text in sorted(parts))
+
+source = r'''
+#define _GNU_SOURCE
+#include "efs/protocol.h"
+#include "efs/metadata.h"
+#include "efs/erasure.h"
+#include "efs/checksum.h"
+#include "efs/placement.h"
+#include "efs/packed_reader.h"
+#include "read_peer_order.h"
+#include <assert.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#define CS 65536u
+#define FL (CS / 2)
+static uint64_t vnow = 1000;          /* virtual ms */
+static uint64_t deadline_ms;          /* the FUSE request end of this read() */
+static uint64_t kill_at = ~0ull;
+static int virtual_clock(clockid_t id, struct timespec *ts) {
+    (void)id; ts->tv_sec = (time_t)(vnow / 1000); ts->tv_nsec = (long)(vnow % 1000) * 1000000; return 0;
+}
+static int virtual_sleep(useconds_t us) { vnow += us / 1000 ? us / 1000 : 1; return 0; }
+#define clock_gettime virtual_clock
+#define usleep virtual_sleep
+
+enum { M_OK, M_NOTFOUND, M_NET };
+static int (*member)(efs_node_id_t node);   /* scripted answer of member 1..6 at vnow */
+static int silent_cost_ms = 1000, ngets;
+
+static struct efs_chunk_entry server_row, local_row;
+static uint64_t row_moves_at = ~0ull;
+static struct efs_chunk_entry moved_row;
+static int pulls;
+
+static struct { pthread_mutex_t idx_mu; struct efs_export export; efs_node_id_t local_node_id; } g_client = {.idx_mu = PTHREAD_MUTEX_INITIALIZER};
+static __thread int t_reader_fetch;
+static struct efs_read_peer_order read_peer_order;
+struct packed_fetch_ctx;
+static int packed_short(efs_ino_t ino, const struct efs_chunk_entry *ce, const struct packed_fetch_ctx *pc, int prc);
+
+static pthread_once_t read_frag_prof_once = PTHREAD_ONCE_INIT;
+static int read_frag_prof;
+static void read_frag_prof_init(void) {}
+
+int efs_export_get_chunk(struct efs_export *x, efs_ino_t ino, uint32_t ci, struct efs_chunk_entry *ce) {
+    (void)x; (void)ino; (void)ci; if (ce) *ce = local_row; return 0;
+}
+int efs_client_pull_chunks_range_absent(efs_ino_t ino, uint32_t from, uint32_t to, uint8_t *absent) {
+    (void)ino; (void)from; (void)to; pulls++; *absent = 0;
+    if (vnow >= row_moves_at) server_row = moved_row;
+    local_row = server_row; return 0;
+}
+static int efs_client_row_refresh(efs_ino_t ino, uint32_t ci, struct efs_chunk_entry *ce) { (void)ino; (void)ci; (void)ce; return 0; }
+static int put_win_open_in(efs_ino_t ino, uint32_t a, uint32_t b) { (void)ino; (void)a; (void)b; return 0; }
+int efs_client_rpc_past_deadline(void) { return deadline_ms && vnow >= deadline_ms; }
+uint64_t efs_client_rpc_deadline_ms(void) { return deadline_ms; }
+void efs_client_rpc_set_deadline_ms(uint64_t ms) { deadline_ms = ms; }
+uint64_t efs_request_end_ms(void) { return deadline_ms; }
+void efs_request_end_renew(void) { if (deadline_ms) deadline_ms = vnow + 30000; }
+int efs_wait_cancelled(void) { return vnow >= kill_at; }
+int efs_net_remaining_ms(int ms) {
+    if (!deadline_ms) return ms;
+    if (vnow >= deadline_ms) return 0;
+    return deadline_ms - vnow < (uint64_t)ms ? (int)(deadline_ms - vnow) : ms;
+}
+static uint64_t read_peer_now_ms(void) { return vnow; }
+static int read_reprobe_down(const efs_node_id_t nodes[EFS_NUM_FRAGMENTS]) { (void)nodes; return 0; }
+int efs_client_node_is_down(efs_node_id_t node) { (void)node; return 0; }
+int efs_client_node_reprobe(efs_node_id_t node) { (void)node; return 0; }
+int efs_client_nodes_wait_answer(const efs_node_id_t *n, int c, const int *x) { (void)n; (void)c; (void)x; return 0; }
+static uint32_t data_chunk_size(void) { return CS; }
+static uint32_t data_frag_size(void) { return FL; }
+static uint8_t scratch_buf[3 * FL];
+static uint8_t *decode_frag_scratch(uint32_t need) { (void)need; return scratch_buf; }
+static void *demand_read_alloc(uint32_t len) { (void)len; return NULL; }
+static int packed_fetch(void *c, efs_node_id_t n, uint64_t i, uint64_t g, uint32_t f, uint32_t geo, uint8_t *o, uint32_t cap,
+                        const uint8_t *s, const uint8_t **fp, uint8_t **own) {
+    (void)c; (void)n; (void)i; (void)g; (void)f; (void)geo; (void)o; (void)cap; (void)s; (void)fp; (void)own; return EFS_ERR_NET;
+}
+size_t efs_packed_read_scratch_size(const struct efs_pack_ref *ref) { (void)ref; return 0; }
+int efs_packed_read_base_scratch(const struct efs_pack_ref *r, const efs_node_id_t n[EFS_NUM_FRAGMENTS], const uint8_t u[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE], efs_packed_fetch_fn f, void *c, uint8_t *o, uint32_t ls, void *sc, size_t cap) { (void)r; (void)n; (void)u; (void)f; (void)c; (void)o; (void)ls; (void)sc; (void)cap; return EFS_ERR_NET; }
+static inline void efs_client_frag_ptrs(uint8_t *b, uint32_t l, uint8_t *f[EFS_NUM_FRAGMENTS]) { for (int i = 0; i < EFS_NUM_FRAGMENTS; i++) f[i] = b + (size_t)i * l; }
+static int fetch_mapping(efs_ino_t ino, uint32_t ci, uint8_t *buf, uint32_t len, const struct efs_chunk_entry *ce, int published);
+static int fetch_published_once(efs_ino_t ino, uint32_t ci, uint8_t *buf, uint32_t len, struct efs_chunk_entry *obs, int *have_obs);
+void efs_buf_free(void *p, uint32_t len) { (void)p; (void)len; }
+int efs_decode_chunk(uint8_t *const f[EFS_NUM_FRAGMENTS], size_t cs, int a, int b, int m, uint8_t *out, size_t cap) {
+    (void)f; (void)cs; (void)a; (void)b; (void)m; memset(out, 0x5a, cap); return 0;
+}
+int efs_bytes_are_zero(const void *d, size_t n) { const uint8_t *p = d; while (n--) if (*p++) return 0; return 1; }
+void efs_hash_zero_fragment_len(size_t len, uint8_t sum[EFS_SUM_SIZE]) { (void)len; memset(sum, 0xee, EFS_SUM_SIZE); }
+void efs_hash_zero_fragment(uint8_t sum[EFS_SUM_SIZE]) { memset(sum, 0xee, EFS_SUM_SIZE); }
+static int overlay_chunk_deltas_ce(efs_ino_t ino, uint32_t ci, uint8_t *buf, uint32_t len, const struct efs_chunk_entry *ce) {
+    (void)ino; (void)ci; (void)buf; (void)len; (void)ce; return 0;
+}
+
+int efs_fragment_nodes_valid(const efs_node_id_t n[EFS_NUM_FRAGMENTS]) { return n[0] && n[1] && n[2]; }
+struct frag_get_job;
+static void get_two_parallel(struct frag_get_job *jobs);
+static void *frag_get_thread(void *arg);
+''' + production + r'''
+static int packed_short(efs_ino_t ino, const struct efs_chunk_entry *ce, const struct packed_fetch_ctx *pc, int prc) { (void)ino; (void)ce; (void)pc; return prc; }
+static void one_get(struct frag_get_job *j) {
+    ngets++;
+    int m = member(j->node);
+    if (m == M_NET) { vnow += silent_cost_ms; j->rc = EFS_ERR_NET; }
+    else if (m == M_NOTFOUND) j->rc = EFS_ERR_NOT_FOUND;
+    else { j->rc = EFS_OK; j->len = j->frag_len; }
+}
+static void get_two_parallel(struct frag_get_job *jobs) {
+    int before = 0;
+    for (int i = 0; i < 2; i++) before += member(jobs[i].node) == M_NET;
+    uint64_t start = vnow;
+    for (int i = 0; i < 2; i++) one_get(&jobs[i]);
+    if (before == 2) vnow = start + silent_cost_ms; /* parallel: two silent members cost one wait */
+}
+static void *frag_get_thread(void *arg) { one_get(arg); return NULL; }
+
+static void row(struct efs_chunk_entry *r, uint64_t gen, efs_node_id_t first) {
+    memset(r, 0, sizeof(*r));
+    r->generation = gen;
+    for (int i = 0; i < 3; i++) { r->fragment_nodes[i] = first + (efs_node_id_t)i; memset(r->checksums[i], (int)(gen + i), EFS_SUM_SIZE); }
+}
+/* Members 1..3 hold generation 7, 4..6 generation 8. */
+static int silent_12s(efs_node_id_t n) { return (n <= 2 && vnow < 13000) ? M_NET : M_OK; }
+static int two_gone(efs_node_id_t n) { return n <= 2 ? M_NOTFOUND : M_OK; }
+static int old_silent(efs_node_id_t n) { return n <= 2 ? M_NET : M_OK; }
+static int two_silent(efs_node_id_t n) { return n <= 2 ? M_NET : M_OK; }
+
+static int failures;
+static void check(const char *name, int ok, int rc, uint64_t took) {
+    printf("%s: rc=%d after %llu ms, pulls=%d gets=%d: %s\n", name, rc, (unsigned long long)took, pulls, ngets, ok ? "PASS" : "FAIL");
+    failures += !ok;
+}
+static int run(int (*m)(efs_node_id_t), uint64_t moves_at, uint64_t kill, uint64_t *took) {
+    static uint8_t buf[CS];
+    vnow = 1000; deadline_ms = vnow + 30000; kill_at = kill; row_moves_at = moves_at;
+    member = m; pulls = ngets = 0;
+    row(&server_row, 7, 1); row(&moved_row, 8, 4); local_row = server_row;
+    memset(buf, 0, sizeof(buf));
+    uint64_t start = vnow;
+    int rc = efs_client_fetch_published_chunk_obs(9, 0, buf, CS, NULL, NULL);
+    *took = vnow - start;
+    if (rc == EFS_OK) assert(buf[0] == 0x5a);
+    return rc;
+}
+
+int main(void) {
+    uint64_t took;
+    int rc;
+    rc = run(silent_12s, ~0ull, ~0ull, &took);
+    check("a two silent for 12 s", rc == EFS_OK && took < 30000, rc, took);
+    rc = run(two_gone, ~0ull, ~0ull, &took);
+    check("b two gone, row unchanged", rc == EFS_ERR_DECODE && took < 3000, rc, took);
+    rc = run(old_silent, 9000, ~0ull, &took);
+    check("c row moved during the wait", rc == EFS_OK && took < 15000, rc, took);
+    rc = run(two_silent, ~0ull, ~0ull, &took);
+    check("f two silent for ever", rc == EFS_ERR_NET && took >= 29000 && took <= 36000, rc, took);
+    rc = run(two_silent, ~0ull, 6000, &took);
+    check("e killed during the wait", rc != EFS_OK && took >= 4500 && took < 9000, rc, took);
+    return failures ? 1 : 0;
+}
+'''
+
+with tempfile.TemporaryDirectory(prefix='efs-k559-', dir=os.environ.get('TMPDIR')) as directory:
+    path = Path(directory) / 'test.c'
+    path.write_text(source)
+    binary = path.with_suffix('')
+    subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-O1', '-Wall', '-Wextra', '-Werror',
+                    '-Wno-unused-function', '-Wno-unused-variable', '-pthread', '-I' + str(root / 'include'),
+                    '-I' + str(root / 'src/client'), str(path), '-o', str(binary)], check=True)
+    env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_')}
+    run = subprocess.run([str(binary)], env=env, timeout=30, capture_output=True, text=True)
+    print(run.stdout, end='')
+    if run.returncode:
+        print(run.stderr[-2000:], end='')
+        raise SystemExit('test_k559_read_retry: exit %d' % run.returncode)
+print('k559 read retry: PASS')
