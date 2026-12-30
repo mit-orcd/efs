@@ -1442,9 +1442,21 @@ static void adopt_rpc_inode(const struct efs_inode *rpc)
         /* A fresh clean EOF does not need a newer wall-clock mtime:
          * utimens can move time backwards. Pending data ownership above,
          * rather than a timestamp guess, protects an unpublished EOF. */
-        int grow = rpc->size > local.size;
+        /* K564: resize_file installs the SETATTR collect under idx_mu.
+         * A shrink advances the epoch. Within one epoch a base-only
+         * extension can leave the lane revision unchanged, so the smaller
+         * of two such sizes cannot supersede the larger. Zero revisions
+         * are unversioned local rows. Still merge link and set-ID bits. */
+        int stale = local.revision && rpc->revision &&
+            (rpc->content_epoch < local.content_epoch ||
+             (rpc->content_epoch == local.content_epoch &&
+              (rpc->revision < local.revision ||
+               (rpc->revision == local.revision && rpc->size < local.size))));
+        if (stale)
+            take_mtime = 0;
+        int grow = !stale && rpc->size > local.size;
         int same = rpc->size == local.size;
-        int shrink = rpc->size < local.size && !local_dirty;
+        int shrink = !stale && rpc->size < local.size && !local_dirty;
         /* Owner nlink is cluster-shared. Dual-apply of this client's
          * link/unlink only bumps locally; a peer's concurrent link is
          * missing until GETATTR/LOOKUP. Merge it here without treating
@@ -1459,7 +1471,10 @@ static void adopt_rpc_inode(const struct efs_inode *rpc)
          * content_epoch, and ctime here is also stamped by this client's clock). This mount's chmod removes it. */
         uint32_t setid = rpc->mode & (S_ISUID | S_ISGID) & ~local.mode;
         local.mode |= setid;
-        if (grow || (take_mtime && same) || shrink || nlink_changed || newer_epoch || setid) {
+        int newer_rev = same && !stale && rpc->revision > local.revision;
+        if (grow || (take_mtime && same) || shrink || nlink_changed || newer_epoch || newer_rev || setid) {
+            if (grow || shrink || newer_epoch || newer_rev)
+                local.revision = rpc->revision;
             if (grow || shrink)
                 local.size = rpc->size;
             if (grow || shrink || newer_epoch) {
@@ -1476,7 +1491,8 @@ static void adopt_rpc_inode(const struct efs_inode *rpc)
             }
             /* The accepted row's present count rides along; stat still
              * takes the max with the local table at read time. */
-            local.alloc_chunks = rpc->alloc_chunks;
+            if (!stale)
+                local.alloc_chunks = rpc->alloc_chunks;
             (void)efs_export_upsert_inode(&g_client.export, &local);
             if (grow || shrink || (same && take_mtime)) {
                 take_remote = 1;
