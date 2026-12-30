@@ -310,6 +310,8 @@ struct host_group {
      * is set again at startup when the mark is found. import_failed hands a
      * failure to the pump once (log, resync request if dirty). */
     int import_dirty;
+    /* K664: odd while an image import writes this group's store or its view is not yet published. It only grows. */
+    uint64_t import_seq;
     int rebuild_named;
     uint64_t import_marked_gen; /* import_gen whose first batch found the mark synced */
     int import_settle;       /* snap_mu: a finished import awaits its install check */
@@ -4775,6 +4777,15 @@ static int snap_import_mark_set(struct efs_raft_host *h, struct host_group *g)
 
 /* The import is installed (or abandoned for a new image): the store is wholly
  * at an image the Raft core has recorded. Pump thread. */
+/* K664: call before the import's first write. Advances even when already odd, so a publish pass that sampled the
+ * earlier value cannot lower this import. */
+static void host_import_dirty(struct host_group *g)
+{
+    uint64_t v = __atomic_load_n(&g->import_seq, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&g->import_seq, (v + 2) | 1, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&g->import_dirty, 1, __ATOMIC_RELEASE);
+}
+
 static int snap_import_mark_clear(struct efs_raft_host *h, struct host_group *g)
 {
     uint8_t key[7];
@@ -4839,7 +4850,7 @@ static int host_cursor_behind(struct efs_raft_host *h, struct host_group *g)
         return rc;
     if (cursor >= snap)
         return EFS_OK;
-    __atomic_store_n(&g->import_dirty, 1, __ATOMIC_RELEASE);
+    host_import_dirty(g);
     efs_telemetry_log(0, "raft-snap: group=%u store cursor %llu is behind the log's snapshot point %llu: rows are "
             "missing, not served, waiting for an image\n", g->group, (unsigned long long)cursor,
             (unsigned long long)snap);
@@ -4860,7 +4871,7 @@ static int snap_import_mark_load(struct efs_raft_host *h, struct host_group *g)
     if (rc == EFS_ERR_NOT_FOUND)
         return host_cursor_behind(h, g);
     /* Unreadable mark: unknown, so treated as present (fail closed). */
-    __atomic_store_n(&g->import_dirty, 1, __ATOMIC_RELEASE);
+    host_import_dirty(g);
     efs_telemetry_log(0, "raft-snap: group=%u %s: store may be partly at an "
             "image, waiting for a new one\n", g->group, rc == EFS_OK ?
             "an import was cut off" : "the import mark could not be read");
@@ -5010,7 +5021,7 @@ static int snap_import_poll(struct efs_raft_host *h, struct host_group *g,
             mark_failed = *rc != EFS_OK;
             if (!mark_failed) {
                 g->import_marked_gen = g->import_gen;
-                __atomic_store_n(&g->import_dirty, 1, __ATOMIC_RELEASE);
+                host_import_dirty(g);
             } else if (!was_dirty) {
                 uint8_t key[7];
 
@@ -5065,7 +5076,7 @@ static int snap_import_poll(struct efs_raft_host *h, struct host_group *g,
             /* K119: batches may be in the store. Applies and elections stay
              * off (import_dirty) until an import completes; the pump reports
              * and asks for the image. */
-            __atomic_store_n(&g->import_dirty, 1, __ATOMIC_RELEASE);
+            host_import_dirty(g);
             g->import_failed = 1;
             g->import_fail_rc = *rc;
             g->import_fail_incl = g->import_incl;
@@ -5835,17 +5846,56 @@ static int host_delegation_park(struct efs_raft_host *h, uint8_t group, const st
     return moved && host_accepting(h) && host_hosts(h, group);
 }
 
+/* K664: seen[] gets the counter of each group whose import had settled before the publish that follows; only that
+ * value is lowered afterwards, so a pass that began during an import lowers nothing. */
+static void host_import_sample(struct efs_raft_host *h, uint64_t seen[HOST_NGROUPS])
+{
+    for (int gi=0; gi<HOST_NGROUPS; gi++) {
+        uint64_t v = __atomic_load_n(&h->g[gi].import_seq, __ATOMIC_SEQ_CST);
+        seen[gi] = (v & 1) && !__atomic_load_n(&h->g[gi].import_dirty, __ATOMIC_ACQUIRE) ? v : 0;
+    }
+}
+
+static void host_import_lower(struct efs_raft_host *h, const uint64_t seen[HOST_NGROUPS])
+{
+    for (int gi=0; gi<HOST_NGROUPS; gi++) {
+        uint64_t v = seen[gi];
+        if (v)
+            (void)__atomic_compare_exchange_n(&h->g[gi].import_seq, &v, v + 1, 0, __ATOMIC_SEQ_CST,
+                                              __ATOMIC_SEQ_CST);
+    }
+}
+
 static void host_publish_hosted_and_wake(struct efs_raft_host *h)
 {
+    uint64_t seen[HOST_NGROUPS];
+    host_import_sample(h, seen);
     for (int gi=0; gi<HOST_NGROUPS; gi++)
         if (h->g[gi].hosted) host_publish_view(&h->gv,gi,h->g[gi].r);
+    host_import_lower(h, seen);
     host_waiters_wake(&h->gv);
     host_delegation_wake(0);
     host_leader_wake();
 }
 
-uint64_t server_raft_host_read_stamp(void) { return 0; }
-int server_raft_host_read_stable(uint64_t stamp) { (void)stamp; return 1; }
+/* The sum of both groups' counters (they only grow, so equal sums mean neither moved); 1 if one is odd. */
+uint64_t server_raft_host_read_stamp(void)
+{
+    struct efs_raft_host *h = g_host;
+    uint64_t sum = 0;
+    for (int gi=0; h && gi<HOST_NGROUPS; gi++) {
+        uint64_t v = __atomic_load_n(&h->g[gi].import_seq, __ATOMIC_SEQ_CST);
+        if (v & 1)
+            return 1;
+        sum += v;
+    }
+    return sum;
+}
+
+int server_raft_host_read_stable(uint64_t stamp)
+{
+    return !(stamp & 1) && server_raft_host_read_stamp() == stamp;
+}
 
 static int host_group_retired(struct efs_raft_host *h, uint8_t group)
 {

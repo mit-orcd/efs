@@ -105,6 +105,21 @@ int main(void)
     expect(server_raft_host_read_stable(after), 1, "control: published");
     done(&f);
 
+    /* a publish pass that sampled during the import and finished after the settle */
+    uint64_t seen[HOST_NGROUPS];
+    member(&f);
+    one_batch(&f);
+    host_import_sample(f.h, seen);
+    CHECK(send_chunk(&f) == EFS_OK, "the last batch");
+    stub_snap_index = stub_applied = INCL;
+    host_snap_import_pump(f.h);
+    CHECK(!f.h->g[0].import_dirty, "settled");
+    host_import_lower(f.h, seen);
+    expect(server_raft_host_read_stable(server_raft_host_read_stamp()), 0, "a pass that began before the settle");
+    host_publish_hosted_and_wake(f.h);
+    expect(server_raft_host_read_stable(server_raft_host_read_stamp()), 1, "control: the next pass");
+    done(&f);
+
     if (bad)
         return 1;
     puts("K664 import stamp PASS");
