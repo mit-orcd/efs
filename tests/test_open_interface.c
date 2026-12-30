@@ -906,12 +906,19 @@ static void test_retained_close(void)
 }
 
 /* The releaser's last attempt ran while the file was opened and closed again: n == 0 and close_pending as before. */
+static void *gb_opener(void *ino)
+{
+    assert(efs_open_acquire_fileid((efs_ino_t)(uintptr_t)ino, 99) == EFS_OK && last_close((efs_ino_t)(uintptr_t)ino));
+    return NULL;
+}
 static void gb_attempt_meanwhile(efs_ino_t ino)
 {
+    pthread_t t;
     if (!gb_reopen)
         return;
     gb_reopen = 0;
-    assert(efs_open_acquire_fileid(ino, 99) == EFS_OK && last_close(ino));
+    /* its own thread: an open() is never the releaser */
+    assert(!pthread_create(&t, NULL, gb_opener, (void *)(uintptr_t)ino) && !pthread_join(t, NULL));
 }
 static void gb_release(efs_ino_t ino)
 {
