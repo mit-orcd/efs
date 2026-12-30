@@ -23,6 +23,8 @@ static int proof_unlink(const char *path);
 #define EFS_SEGMENT_TEST_PACK_STATE
 #define server_gc_sync_roots real_gc_sync_roots
 #include "../src/server/store.c"
+#include "../src/server/cluster_nodes.c"
+#include "../src/server/meta_nodes.c"
 #undef server_gc_sync_roots
 static void (*after_root_sync)(void);
 int server_gc_sync_roots(struct efsd_server *s);

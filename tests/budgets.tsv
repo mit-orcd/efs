@@ -802,6 +802,9 @@ python3 tests/test_k546_resolve_between.py	30	1	fast suite, 30 s ceiling	test	se
 python3 tests/test_k546_hidden_row.py	30	1	fast suite, 30 s ceiling	test	server/raft-host	One store lacking an inode row does not make a live file dead
 python3 tests/test_k546_hidden_store.py	60	1	fast suite, 60 s ceiling (links libefs.a)	test	server/raft-host	A row hidden in one member's real store does not get the file's fragments deleted
 python3 tests/test_k546_segment_absent.py	30	1	fast suite, 30 s ceiling	test	server/raft-host	One store lacking a pack object does not make its segment dead
+python3 tests/test_d253_bench_lat.py	5	1	one small compile; 5 s floor	test	client/efs_bench	D253: efs-bench --meta percentiles are nearest rank and a paced call is due on schedule
+python3 tests/test_d253_inspect.py	5	1	compiles the tool and reads three small stores; 5 s ceiling	test	kv	D253: a stopped store is counted and left byte for byte; a former member and a torn log are refused
+python3 tests/test_d253_formation_complete.py	5	1	under 1 s on the Mac; 5 s ceiling	test	server/raft_host	D253: formation_complete is 1 only with both membership records read and durable
 python3 tests/test_k548_rebuild_named.py	30	1	fast suite, 30 s ceiling	test	server/efsd|raft	K548: every efsd option a log line names is one efsd knows
 python3 tests/test_raft_read_probe.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.read_index	Actual bounded sender read probe
 python3 tests/test_raft_read_admission.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.read_index	Concurrent lock-free admissions select only rounds whose probes follow arrival

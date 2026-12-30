@@ -33,6 +33,8 @@ static int hook_open(const char *path, int flags, ...)
 #define open hook_open
 #include "../src/server/storage_roots.c"
 #include "../src/server/store.c"
+#include "../src/server/cluster_nodes.c"
+#include "../src/server/meta_nodes.c"
 #include "../src/server/reclaim.c"
 int server_raft_host_store_failed(void){return 0;}
 #include "../src/server/segment_store.c"

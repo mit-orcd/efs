@@ -6,6 +6,7 @@
 #include "../common/query_stage_trace.h"
 #include "efs/query_policy.h"
 #include "server_internal.h"
+#include "storage_port.h"
 #include "kv_rebuild.h"
 #include "group_view.h"
 #include "read_proof.h"
@@ -419,6 +420,9 @@ struct efs_raft_host {
      * acquire load. */
     int n;
     int formed;
+    int formation_logged; /* first positive status report, under mu */
+    int formation_proved; /* both records were read back and on disk for formation_members; under mu */
+    struct efs_membership formation_members;
     struct efs_membership members; /* newest committed revision learned (under mu) */
     /* K33 membership thread (host_member_thread): automatic formation, the
      * notice pump and group-2 copy on the group-0 leader, the group-2 voter
@@ -19946,6 +19950,41 @@ void server_raft_host_expiry_status(struct efs_expiry_status *out)
 #undef EXP_LOAD
 }
 
+/* Under h->mu, apply cannot change either record during the check.
+ * A readable key may still be waiting for the local log to sync. Once proved for a membership the store is not read
+ * again: every status request comes through here, and a slow drive would hold h->mu from the Raft work. */
+static int host_formation_complete(struct efs_raft_host *h)
+{
+    const uint32_t anchors[] = {efs_kv_inode_shard(EFS_ROOT_INO), efs_kv_anchor_shard(2)};
+    uint8_t rec[EFS_MEMBERSHIP_MAX_LEN];
+    struct efs_membership m;
+
+    if (!h->formed || !h->kv || host_store_failed(h))
+        return 0;
+    for (int i = 0; i < HOST_NGROUPS; ++i) {
+        struct host_group *g = &h->g[i];
+        if (!g->hosted || !g->r || __atomic_load_n(&g->retired, __ATOMIC_ACQUIRE) ||
+            g->kv_incomplete || efs_raft_resync_pending(g->r))
+            return 0;
+    }
+    if (h->formation_proved && efs_membership_equal(&h->members, &h->formation_members))
+        return 1;
+    for (int i = 0; i < HOST_NGROUPS; ++i) {
+        struct host_group *g = &h->g[i];
+        uint32_t len = 0;
+        uint64_t cursor = host_capture_cursor(h, i, efs_raft_applied(g->r));
+        if (!cursor || cursor > __atomic_load_n(&g->cursor_durable, __ATOMIC_ACQUIRE))
+            return 0;
+        if (efs_meta_membership_get(h->kv, anchors[i], rec, sizeof(rec), &len) != EFS_OK ||
+            efs_membership_decode(rec, len, &m) != EFS_OK ||
+            !efs_membership_equal(&h->members, &m))
+            return 0;
+    }
+    h->formation_members = h->members;
+    h->formation_proved = 1;
+    return 1;
+}
+
 void server_raft_host_status(struct efs_msg_raft_status_reply *out)
 {
     struct efs_raft_host *h = g_host;
@@ -20043,7 +20082,14 @@ void server_raft_host_status(struct efs_msg_raft_status_reply *out)
         if (gs->retired)
             gs->leader = host_fwd_leader_pick(h, gs->group, -1);
     }
+    out->formation_complete = host_formation_complete(h);
+    int first = out->formation_complete && !h->formation_logged;
+    if (first)
+        h->formation_logged = 1;
     pthread_mutex_unlock(&h->mu);
+    if (first)
+        efs_telemetry_log(0, "member %u: formation_complete=1, both membership records stored\n",
+                          out->node_id);
     {
         struct efs_kv_lsm_stats ks;
         if (h->kv && efs_kv_lsm_stats(h->kv, &ks) == EFS_OK) {

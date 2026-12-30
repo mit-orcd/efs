@@ -3,7 +3,7 @@
 from pathlib import Path
 import os,re,shlex,subprocess,tempfile
 root=Path(__file__).resolve().parents[1]
-s=(root/'src/server/store.c').read_text();a=s.index('struct usage_scan_batch {');b=s.index('\nvoid server_format_storage_paths',a)
+s=(root/'src/server/store.c').read_text();a=s.index('struct usage_scan_batch {');b=s.index('\nint server_write_fragment_with_sum_sync(',a)
 code=r'''
 #include "efs/common.h"
 #include <pthread.h>
