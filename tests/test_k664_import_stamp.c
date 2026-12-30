@@ -116,6 +116,20 @@ int main(void)
     expect(server_raft_host_read_stable(after), 1, "control: published");
     done(&f);
 
+    /* the look before a first propose, in the handler's order: stamp, request_begin, a read proof, then an import */
+    member(&f);
+    {
+        int hint = -1;
+        server_raft_host_request_stamp(server_raft_host_read_stamp());
+        server_raft_host_request_begin();
+        CHECK(!read_proof_host_gate(f.h, f.h->g[0].group, &hint), "the gate admits the read");
+        expect(!host_request_stale(), 1, "control: no import since the request began");
+        one_batch(&f);
+        expect(!host_request_stale(), 0, "an import under the request, seen before its first propose");
+    }
+    done(&f);
+    host_request_read_groups = 1u << 0;
+
     /* a publish pass that sampled during the import and finished after the settle */
     uint64_t seen[HOST_NGROUPS];
     member(&f);
