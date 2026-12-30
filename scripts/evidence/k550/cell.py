@@ -141,6 +141,8 @@ def one(arm, rnd, kind=None):
             while 'holds type=%d' % mtype not in c.last_run(3):
                 assert time.monotonic() < end, 'member 3 never held the %s request' % kind
                 time.sleep(0.02)
+        if arm == 'kill':
+            c.expect_exit(3)
         c.procs[3].send_signal(signal.SIGKILL if arm == 'kill' else signal.SIGSTOP)
         t0 = time.monotonic()
         if arm == 'full':
