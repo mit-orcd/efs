@@ -7,7 +7,7 @@ Three members, one efs-fuse mount with max_threads=1. Member 3 leads both metada
 stopped, its listen queue is filled, and one stat() of an absent name is timed. It is resumed and leads again before
 the next outage. Exit 1: a call took 10 s or more. Exit 2 (NOTRUN): a call ended sooner without a node-noconn-cut line, so
 the cut was not reached (seen on the second outage over TCP, with and without the repair). Exit 0: both were cut."""
-import os, re, signal, socket, sys, tempfile, time
+import os, re, signal, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
 import k33_daemons as k  # noqa: E402
@@ -57,6 +57,9 @@ def main():
             for n in range(8):
                 timed(m.path / ('warm%d-%d' % (outage, n)))
                 time.sleep(0.5)
+            conns = subprocess.run(['ss', '-tnp', 'dport = :%d' % c.ports[3]], capture_output=True, text=True).stdout
+            conns = sum('pid=%d,' % m.p.pid in x for x in conns.splitlines())
+            print('  outage %d: the mount has %d connections to member 3, leaders placed there' % (outage, conns), flush=True)
             pos = len(m.text())
             c.procs[3].send_signal(signal.SIGSTOP)
             held = fill(c.ports[3])
