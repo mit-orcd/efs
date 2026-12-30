@@ -37,29 +37,31 @@ def name_of(err):
     return errno.errorcode.get(err, str(err)) if err else 'ok'
 
 
-def look(path):
+def look(path, old=CHUNK):
     """st_size and the bytes past the old end, as another mount gets them."""
     size = path.stat().st_size
     fd = os.open(path, os.O_RDONLY)
     try:
-        return size, os.pread(fd, 2 * PART, CHUNK)
+        return size, os.pread(fd, 2 * PART, old)
     finally:
         os.close(fd)
 
 
-def stays(path):
-    """True while st_size is CHUNK for WATCH_S and no byte is past it."""
+def stays(path, old=CHUNK):
+    """True while st_size is the old one for WATCH_S and no byte is past it."""
     began = time.monotonic()
     while time.monotonic() - began < WATCH_S:
-        if path.stat().st_size != CHUNK:
+        if path.stat().st_size != old:
             break
         time.sleep(0.1)
-    return look(path) == (CHUNK, b'')
+    return look(path, old) == (old, b'')
 
 
 def cell(cluster, owner, peer, fds):
     env = cluster.env
-    names = ('closed', 'held', 'reader')
+    names = ('closed', 'held', 'reader', 'mid')
+    old = {name: CHUNK for name in names}
+    old['mid'] = CHUNK - 1000  # the stored end inside a chunk: the drop cuts it, the bytes below stay
 
     def used():
         rc, reply = k.mgmt(env, 'gc-status', cluster.ep(3))
@@ -70,7 +72,7 @@ def cell(cluster, owner, peer, fds):
     stored = k.payload('k625-stored', CHUNK)
     for name in names:
         fds[name] = fd = os.open(owner.path / name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        assert os.pwrite(fd, stored, 0) == CHUNK
+        assert os.pwrite(fd, stored[:old[name]], 0) == old[name]
         os.fsync(fd)
         for _ in range(3):  # the third data call of a mount asks for the cache rights; without them write() stores at once
             assert os.pwrite(fd, stored[:PART], 0) == PART
@@ -131,15 +133,21 @@ def cell(cluster, owner, peer, fds):
     _, err = outcome(os.close, fds.pop('ro'))
     print(f'reader: read-only last close()={name_of(err)}', flush=True)
     check('d read-only last: 0 and dropped', not err and stays(peer.path / 'reader'))
+    if not refused('mid: close()', os.close, fds.pop('mid')):
+        print('NOTRUN: the flush was not refused ENOSPC', flush=True)
+        return 77
+    check('mid dropped from inside a chunk', stays(peer.path / 'mid', old['mid']))
+    for mount, who in ((peer, 'peer'), (owner, 'owner')):
+        check(f'mid: the stored bytes read right, {who}', (mount.path / 'mid').read_bytes() == stored[:old['mid']])
 
     cluster.stop(3)
     cluster.start(3, quota='1G')
     cluster.wait_members([1, 2, 3], 3)
     began = time.monotonic()
-    while time.monotonic() - began < 30 and any((peer.path / n).stat().st_size == CHUNK for n in names):
+    while time.monotonic() - began < 30 and any((peer.path / n).stat().st_size == old[n] for n in names):
         time.sleep(1)
     for name in names:
-        check(f'{name}: still so after member 3 has room', look(peer.path / name) == (CHUNK, b''))
+        check(f'{name}: still so after member 3 has room', look(peer.path / name, old[name]) == (old[name], b''))
 
     landed = True
     end = b''
@@ -158,7 +166,8 @@ def cell(cluster, owner, peer, fds):
     said = re.findall(r'^.*?give-back.*$', owner.logp.read_text(errors='replace'), re.M)
     print(*said, sep='\n', flush=True)
     check('one give-back line per dropped file, at the old end',
-          sum(f'from={CHUNK} bytes={PART}' in line for line in said) == len(names))
+          len(said) == len(names) and
+          all(sum(f'from={at} bytes={PART}' in line for line in said) == list(old.values()).count(at) for at in old.values()))
     failed = [what for what, passed in results.items() if not passed]
     print(f'RESULT {"PASS" if not failed else "FAIL " + "; ".join(failed)}', flush=True)
     return 1 if failed else 0
