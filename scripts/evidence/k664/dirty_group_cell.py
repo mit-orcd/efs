@@ -6,7 +6,8 @@
 Fault build (tests/faults/efsd), FUSE, efs-bench, EFS_STORE_ROOT and TMPDIR on the data volume. 3 loopback members,
 one mount through member 2. Member 3 is stopped until both logs are cut past it, then started with group 2's install
 frozen after its first step (EFS_FAULT_IMPORT_HOLD_FILE holding "2"), and group 0's leadership is moved to it. For 40 s
-the mount does mkdir, create, write+fsync and stat in fresh directories. Every call has to succeed. Exit 1 FAIL,
+the mount does mkdir, create, write+fsync and stat in fresh directories; every call has to succeed. Then the install is
+released and every file is read back through a mount on member 3. Exit 1 FAIL,
 2 NOTRUN."""
 import errno, os, re, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -52,6 +53,9 @@ def main():
         if not done(0) or done(2):
             print('NOTRUN: group 0 imported=%s group 2 imported=%s' % (bool(done(0)), bool(done(2)))); return 2
         k.place_leaders(c, 3, groups=(0,), timeout=60)
+        commit0 = lambda: max((int(x) for x in re.findall(r'^  group 0 .*?commit=(\d+)', k475.raft_status(c, 3),
+                                                          re.M | re.S)), default=0)
+        first0 = commit0()
         start, n, bad, slow = time.monotonic(), 0, [], 0.0
         while time.monotonic() - start < HOLD_S:
             d = m.path / ('k664-%d' % n)
@@ -67,10 +71,28 @@ def main():
             time.sleep(0.05)
         held = not done(2)
         lead = c.leader_placement(3)[0] == c.node_id(3)
-        ok = not bad and held and lead
-        print('K664 dirty group rounds=%d failed=%d slowest=%.1fs held=%s leads0=%s first=%s %s' %
-              (n, len(bad), slow, held, lead, bad[:6], 'PASS' if ok else 'FAIL' if held else 'NOTRUN'), flush=True)
+        moved0 = commit0() - first0
+        ok = not bad and held and lead and n >= 20 and moved0 > 0
+        print('K664 dirty group rounds=%d failed=%d slowest=%.1fs held=%s leads0=%s group0-commits=%d first=%s %s' %
+              (n, len(bad), slow, held, lead, moved0, bad[:6], 'PASS' if ok else 'FAIL' if held else 'NOTRUN'),
+              flush=True)
         hold.unlink()
+        # the member that took the image: every file made while it did, read through a mount on it
+        due = time.monotonic() + 120
+        while not done(2) and time.monotonic() < due:
+            time.sleep(0.5)
+        late = k.Mount(c, 3, 'b')
+        wrong = []
+        for i in range(n):
+            try:
+                if (late.path / ('k664-%d' % i) / 'f').read_bytes() != b'x' * 4096:
+                    wrong.append((i, 'bytes'))
+            except OSError as e:
+                wrong.append((i, errno.errorcode.get(e.errno, e.errno)))
+        late.close()
+        ok = ok and bool(done(2)) and not wrong
+        print('K664 lagging member imported=%s files=%d wrong=%d first=%s %s' %
+              (bool(done(2)), n, len(wrong), wrong[:6], 'PASS' if done(2) and not wrong else 'FAIL'), flush=True)
         return 0 if ok else 1 if held else 2
     finally:
         hold.unlink(missing_ok=True)

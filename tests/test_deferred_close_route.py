@@ -26,7 +26,7 @@ entry_start=s.index('void server_raft_host_submit(')
 entry_end=s.index('#if EFS_FAULTS',entry_start)
 handler_start=s.index('    if(clen && cmd[0]==EFS_MD_REQ_CLOSE_APPEND_NEXT)',entry_end)
 handler_end=s.index('    if (clen >= HOST_CFG_LEN',handler_start)
-submit=('struct host_moved_guard { uint64_t seen; uint8_t cmd, proof_only; void *out; }; static void host_submit_moved(const struct host_moved_guard *g) { (void)g; }\n' 'static uint64_t server_raft_host_read_stamp(void) { return 0; } /* K664 */\n'+function('static void host_serving_forward_restore(')+s[entry_start:entry_end]+
+submit=('struct host_moved_guard { uint64_t seen; uint8_t cmd; void *out; }; static void host_submit_moved(const struct host_moved_guard *g) { (void)g; }\n' 'static uint64_t server_raft_host_read_stamp(void) { return 0; } /* K664 */\n'+function('static void host_serving_forward_restore(')+s[entry_start:entry_end]+
         s[handler_start:handler_end]+'\n    out->rc=EFS_ERR_UNSUPPORTED;\n}\n')
 
 code = r'''

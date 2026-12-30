@@ -5882,23 +5882,31 @@ static void host_publish_hosted_and_wake(struct efs_raft_host *h)
     host_leader_wake();
 }
 
-/* The sum of both groups' counters (they only grow, so equal sums mean neither moved); 1 if one is odd. */
+/* K664: bit per group slot whose read proof this thread's request passed. */
+static __thread unsigned host_request_read_groups;
+
+/* Both groups' counters, 32 bits each. */
 uint64_t server_raft_host_read_stamp(void)
 {
     struct efs_raft_host *h = g_host;
-    uint64_t sum = 0;
-    for (int gi=0; h && gi<HOST_NGROUPS; gi++) {
-        uint64_t v = __atomic_load_n(&h->g[gi].import_seq, __ATOMIC_SEQ_CST);
-        if (v & 1)
-            return 1;
-        sum += v;
-    }
-    return sum;
+    uint64_t stamp = 0;
+    for (int gi=0; h && gi<HOST_NGROUPS; gi++)
+        stamp |= (uint64_t)(uint32_t)__atomic_load_n(&h->g[gi].import_seq, __ATOMIC_SEQ_CST) << (32 * gi);
+    return stamp;
 }
 
+/* A group counts when its counter moved since the stamp, or is odd and this request passed a read proof for it: an
+ * import that runs the whole time touches no request that did not read that group's rows here (the gate refuses them,
+ * and the answer then comes from another member). */
 int server_raft_host_read_stable(uint64_t stamp)
 {
-    return !(stamp & 1) && server_raft_host_read_stamp() == stamp;
+    struct efs_raft_host *h = g_host;
+    for (int gi=0; h && gi<HOST_NGROUPS; gi++) {
+        uint64_t v = __atomic_load_n(&h->g[gi].import_seq, __ATOMIC_SEQ_CST);
+        if ((uint32_t)v != (uint32_t)(stamp >> (32 * gi)) || ((v & 1) && (host_request_read_groups >> gi & 1)))
+            return 0;
+    }
+    return 1;
 }
 
 static int host_group_retired(struct efs_raft_host *h, uint8_t group)
@@ -6238,6 +6246,7 @@ void server_raft_host_request_begin(void)
 {
     host_request_stamped = 0;
     host_request_proposed = 0;
+    host_request_read_groups = 0;
     host_request_cut = 0;
     host_request_unhosted = 0;
 }
@@ -7189,8 +7198,11 @@ int read_proof_host_gate(struct efs_raft_host *h, uint8_t group, int *hint)
     /* K119: an import-dirty replica's store may be mixed; its blocked apply
      * is not a guard when the applied cursor equals the leader's commit. */
     if (!host_group_incompatible(h, group) &&
-        !(s && __atomic_load_n(&s->import_dirty, __ATOMIC_ACQUIRE)))
+        !(s && __atomic_load_n(&s->import_dirty, __ATOMIC_ACQUIRE))) {
+        if (s)
+            host_request_read_groups |= 1u << (s - h->g); /* K664: this thread may read this group's rows here */
         return 0;
+    }
     *hint = host_halted_hint(h, group);
     return 1;
 }
@@ -19018,14 +19030,13 @@ static int md_query_reads(uint8_t cmd)
     return 0;
 }
 
-struct host_moved_guard { uint64_t seen; uint8_t cmd, proof_only; struct efs_msg_raft_mkfs_reply *out; };
+struct host_moved_guard { uint64_t seen; uint8_t cmd; struct efs_msg_raft_mkfs_reply *out; };
 
 /* K664: on every way out of server_raft_host_submit(), for the daemon's own callers as for a connection's. A ticket's
  * admit and settle answer from the store too, and sent again they answer the same, so theirs is taken back as well. */
 static void host_submit_moved(const struct host_moved_guard *g)
 {
-    /* An empty command is a follower's read proof: an index from Raft, no row read. */
-    if (g->proof_only || server_raft_host_read_stable(g->seen) ||
+    if (server_raft_host_read_stable(g->seen) ||
         (server_raft_host_request_proposed() && !md_query_reads(g->cmd) &&
          g->cmd != EFS_MD_CMD_PUT_TICKET_ADMIT && g->cmd != EFS_MD_CMD_PUT_TICKET_SETTLE))
         return;
@@ -19039,7 +19050,7 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
 {
     __attribute__((cleanup(host_serving_forward_restore))) int serving_outer = host_serving_forward;
     __attribute__((cleanup(host_submit_moved))) const struct host_moved_guard moved = {
-        server_raft_host_read_stamp(), payload && plen > 1 ? payload[1] : 0, plen == 1, out};
+        server_raft_host_read_stamp(), payload && plen > 1 ? payload[1] : 0, out};
     uint8_t group;
     struct efs_raft_host *h = g_host;
     const uint8_t *cmd;

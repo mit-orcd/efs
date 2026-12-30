@@ -83,6 +83,7 @@ int main(void)
     uint64_t before, during, unpublished, after;
 
     member(&f);
+    host_request_read_groups = 1u << 0; /* the request passed group 0's read proof */
     before = server_raft_host_read_stamp();
     expect(server_raft_host_read_stable(before), 1, "control: no import");
     one_batch(&f);
@@ -92,6 +93,9 @@ int main(void)
     host_publish_hosted_and_wake(f.h); /* a pump pass while the import runs */
     during = server_raft_host_read_stamp();
     expect(server_raft_host_read_stable(during), 0, "a pump pass during the import");
+    host_request_read_groups = 1u << 1;
+    expect(server_raft_host_read_stable(during), 1, "a request that read only the other group");
+    host_request_read_groups = 1u << 0;
 
     CHECK(send_chunk(&f) == EFS_OK, "the last batch");
     stub_snap_index = stub_applied = INCL;
