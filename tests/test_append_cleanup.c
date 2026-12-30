@@ -178,7 +178,8 @@ static void given_back(void)
  efs_kv_mem_free(kv);
 }
 /* K625 h: a copy of a REPORT of the appended bytes, answered BUSY by the append bar, arrives after the give-back.
- * The mount rejects the ticket first (reject != 0): STALE, nothing stored. Without that it is stored (the red). */
+ * The mount rejects the ticket first (reject 1), or finds it already retired (2): STALE, nothing stored. Without
+ * that it is stored (the red). */
 static void late_copy(int reject)
 {
  efs_ino_t ino;uint64_t gen,size;uint32_t open;struct efs_kv *kv=fixture(&ino,&gen);
@@ -197,6 +198,7 @@ static void late_copy(int reject)
  int bar=efs_meta_apply_publish(kv,&p); /* claims past the bar: BUSY, no receipt, the ticket stays admitted */
  if(bar!=EFS_ERR_BUSY){fprintf(stderr,"late_copy: first publish rc=%d\n",bar);abort();}
  if(reject)assert(efs_put_ticket_reject_only(kv,&t)==EFS_OK);
+ if(reject==2){uint32_t st=0;assert(efs_put_ticket_settle(kv,&t)==EFS_OK && efs_put_ticket_get(kv,&t,&st)==EFS_ERR_STALE);}
  while(give_back(kv,ino,gen,&close_a)==EFS_OK){}
  state(kv,ino,&open,&size);assert(!open && size==200);
  int rc=efs_meta_apply_publish(kv,&p);
@@ -951,7 +953,7 @@ static void holders_list(void)
 int main(void)
 {
  holders_list();
- given_back(); late_copy(0); late_copy(1); fenced_lost_reply();
+ given_back(); late_copy(0); late_copy(1); late_copy(2); fenced_lost_reply();
  abandoned_lost_reply();
  fenced_rows_highest_first();
  fenced_lane_bar_race();

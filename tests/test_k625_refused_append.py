@@ -15,6 +15,7 @@ import errno
 import fcntl
 import os
 import re
+import signal
 import tempfile
 import threading
 import time
@@ -163,7 +164,17 @@ def cell(cluster, owner, peer, fds, work):
           stays(peer.path / 'held') and os.fstat(fds['held']).st_size == CHUNK + PART)
     refused('held: last close()', os.close, fds.pop('held'))
     check('b dropped at the last close', stays(peer.path / 'held'))
-    if not refused('closed: close()', os.close, fds.pop('closed')):
+    stop = int(os.environ.get('K625_STOP', 0))  # K625_STOP=2: that member is stopped for 40 s around this close()
+    if stop:
+        cluster.procs[stop].send_signal(signal.SIGSTOP)
+        cont = threading.Timer(40, cluster.procs[stop].send_signal, (signal.SIGCONT,))
+        cont.start()
+        began = time.monotonic()
+    refusal = refused('closed: close()', os.close, fds.pop('closed'))
+    if stop:
+        print(f'member {stop} stopped: close() returned after {time.monotonic() - began:.1f} s', flush=True)
+        cont.join()
+    if not refusal:
         print('NOTRUN: the flush was not refused ENOSPC', flush=True)
         return 77
     check('a dropped at the only close', stays(peer.path / 'closed'))
@@ -265,6 +276,11 @@ def cell(cluster, owner, peer, fds, work):
     check('held CLOSE released: the peer append lands at the old end or said why not',
           not thread.is_alive() and ((size, tail) == (CHUNK + PART, add) if said_by_peer.get('err') == 'ok'
                                      else (size, tail) == (CHUNK, b'')))
+    if said_by_peer.get('err') != 'ok':  # once the CLOSE is answered the next append lands at the old end
+        said_by_peer.clear()
+        append()
+        check('held CLOSE answered: a new peer append lands at the old end',
+              said_by_peer.get('err') == 'ok' and look(peer.path / 'late') == (CHUNK + PART, add))
     began = time.monotonic()
     while time.monotonic() - began < 30 and any((peer.path / n).stat().st_size == old[n] for n in names):
         time.sleep(1)
