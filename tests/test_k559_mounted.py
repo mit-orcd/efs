@@ -5,12 +5,12 @@ usage: test_k559_mounted.py [TREE]   (TREE: built with make efsd efs-fuse efs-mg
 
 Members 1 and 2 hold their replies to fragment GETs of the chunks named in the hold file (the fault build), so two
 fragments of those chunks are silent while metadata answers. Files have HEAD chunks that are never held. Cases:
-  back      silent for 12 s: read() returns the bytes.
+  back      silent for 20 s: read() returns the bytes.
   never     silent: read() fails with EIO after about 30 s, and the mount's log says "not reached".
   signal    a signal for the caller ends a waiting read() in a few seconds.
   kill      kill -9 ends the waiting reader.
   crowd     80 processes wait in read(); another file is read meanwhile.
-  ahead     a sequential reader joins a read-ahead whose reply is held for 12 s: bytes.
+  ahead     a sequential reader joins a read-ahead whose reply is held for 20 s: bytes.
   one-down  one member stopped (SIGSTOP), nothing held: read() returns the bytes."""
 import errno
 import os
@@ -102,10 +102,10 @@ def main():
 
         holding(True)
         p = reader(b.path / 'back')
-        time.sleep(12)
+        time.sleep(20)
         holding(False)
         what, took = ended(p)
-        case('back', what == want('back') and 11 <= took < 40, '%s after %.1f s' % (what[:16], took))
+        case('back', what == want('back') and 19 <= took < 45, '%s after %.1f s' % (what[:16], took))
 
         holding(True)
         what, took = ended(reader(b.path / 'never'))
@@ -139,7 +139,7 @@ def main():
         case('crowd-back', all(e == good for e in ends), '%d of 80 got the bytes' % sum(e == good for e in ends))
 
         holding(True)
-        timer = threading.Timer(12, holding, [False])
+        timer = threading.Timer(20, holding, [False])
         timer.start()
         start, got = time.monotonic(), b''
         fd = os.open(b.path / 'ahead', os.O_RDONLY)
