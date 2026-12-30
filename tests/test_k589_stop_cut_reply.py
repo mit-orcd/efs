@@ -91,7 +91,7 @@ code = r'''
 #include <string.h>
 #include <stdio.h>
 struct efs_raft_host{int n;};
-static int host_request_unhosted;
+static int host_request_unhosted, host_request_proposed; /* K664: not this unit's */
 static int script[4],asked;          /* per member: 0 plain NOT_PRIMARY, 1 the cut mark, 2 no reply, 3 OK */
 static int host_pick_peer(struct efs_raft_host*h,const uint8_t*g,int ng,int skip){(void)g;(void)ng;(void)skip;return asked<h->n?asked:-1;}
 static void host_fwd_leader_note(uint8_t g,int r){(void)g;(void)r;}

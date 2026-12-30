@@ -100,6 +100,7 @@ static int handler_stop_gate(void) { return 0; }
 int server_raft_host_formed(void) { return 1; }
 static void server_raft_host_request_begin(void) {}
 static uint64_t server_raft_host_read_stamp(void) { return 0; }
+static void server_raft_host_request_stamp(uint64_t s) { (void)s; }
 static int server_answer_not_running(struct efs_conn *c, uint8_t t, const void *p, uint32_t n)
 { (void)c; (void)t; (void)p; (void)n; return 0; }
 /* K395: no member-allowance connection in this fixture. */

@@ -27,6 +27,7 @@
 #include <arpa/inet.h>
 #include <sys/socket.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <time.h>
 #include "efs/telemetry.h"
 
@@ -180,7 +181,34 @@ static void stop_cut_reply(uint8_t type, int identified, uint8_t *status, efs_no
 static int stamped_send(struct efs_conn *conn, uint8_t type, const void *payload, uint32_t plen, uint64_t stamp,
                         uint8_t reply_type, const void *reply, uint32_t len)
 {
-    if (server_raft_host_read_stable(stamp)) {
+    const int made = type != EFS_MSG_XATTR && efs_msg_stop_cut_marked(type) &&
+        ((const struct efs_msg_inode_reply *)reply)->status == EFS_INODE_RPC_OK;
+    int stable = server_raft_host_read_stable(stamp);
+#if EFS_FAULTS
+    /* test-only: take back one committed reply (a FIFO, held until written) or every one (a plain file) */
+    if (made && stable) {
+        const char *gate = getenv("EFS_FAULT_STALE_REPLY_FILE");
+        struct stat st;
+        if (gate && stat(gate, &st) == 0) {
+            int fd = -1;
+            if (S_ISFIFO(st.st_mode)) {
+                char taken[4096];
+                snprintf(taken, sizeof(taken), "%s.taken", gate);
+                if (rename(gate, taken) == 0) {
+                    fprintf(stderr, "handler: EFS_FAULT_STALE_REPLY_FILE held type=%u\n", type);
+                    while ((fd = open(taken, O_RDONLY)) < 0 && errno == EINTR) {}
+                    if (fd >= 0)
+                        close(fd);
+                    stable = 0;
+                }
+            } else {
+                fprintf(stderr, "handler: EFS_FAULT_STALE_REPLY_FILE every type=%u\n", type);
+                stable = 0;
+            }
+        }
+    }
+#endif
+    if (stable) {
         efs_conn_send_msg(conn, reply_type, reply, len);
         return 0;
     }
@@ -189,9 +217,21 @@ static int stamped_send(struct efs_conn *conn, uint8_t type, const void *payload
     uint8_t *r = server_not_running_reply(type, payload, plen, &other, &n);
     if (!r)
         return -1;
+    /* A success that is taken back was committed: the mount must not report it as never tried (K589's mark). Every
+     * marked reply starts with struct efs_msg_inode_reply. */
+    if (made)
+        ((struct efs_msg_inode_reply *)r)->uncached = 1;
     efs_conn_send_msg(conn, other, r, n);
     free(r);
     return 0;
+}
+
+/* K664: whether a mutation's reply is looked at. A success was committed: it is taken back only where it carries what was
+ * read from the store and the mount's resend is answered from the receipt. A refusal is final only if the request
+ * proposed something; one read from a half-written store proposed nothing. */
+static int import_replaces(int ok, int resendable)
+{
+    return ok ? resendable : !server_raft_host_request_proposed();
 }
 
 /* K590: a resend can need less than its first copy did, and be served by a member outside the group that decides the
@@ -512,6 +552,7 @@ void server_handle_conn(struct efs_conn *conn)
             close_conn = 1;
         if (!not_running) {
         uint64_t stamp = server_raft_host_read_stamp();
+        server_raft_host_request_stamp(stamp);
         server_raft_host_request_begin();
         switch (type) {
         case EFS_MSG_HEARTBEAT: {
@@ -1070,6 +1111,9 @@ void server_handle_conn(struct efs_conn *conn)
             if (payload_len >= sizeof(*op) && (op->op == EFS_XATTR_GET || op->op == EFS_XATTR_LIST)) {
                 if (stamped_send(conn, EFS_MSG_XATTR, payload, payload_len, stamp, EFS_MSG_XATTR_REPLY, &rep, rlen) < 0)
                     close_conn = 1;
+            } else if (import_replaces(rep.status == EFS_INODE_RPC_OK, 0)) {
+                if (stamped_send(conn, EFS_MSG_XATTR, payload, payload_len, stamp, EFS_MSG_XATTR_REPLY, &rep, rlen) < 0)
+                    close_conn = 1;
             } else {
                 efs_conn_send_msg(conn, EFS_MSG_XATTR_REPLY, &rep, rlen);
             }
@@ -1351,7 +1395,11 @@ void server_handle_conn(struct efs_conn *conn)
                 server_raft_host_create_retained(payload,&reply);
             /* it always carries an identity; a refused one is INVAL, which this leaves alone */
             stop_cut_reply(type,1,&reply.rpc.status,&reply.rpc.primary_id,&reply.rpc.uncached);
-            efs_conn_send_msg(conn,EFS_MSG_CREATE_RETAINED_REPLY,&reply,sizeof(reply));
+            if ((import_replaces(reply.rpc.status == EFS_INODE_RPC_OK, 1) ?
+                    stamped_send(conn, EFS_MSG_CREATE_RETAINED, payload, payload_len, stamp,
+                                 EFS_MSG_CREATE_RETAINED_REPLY, &reply, sizeof(reply)) :
+                    efs_conn_send_msg(conn, EFS_MSG_CREATE_RETAINED_REPLY, &reply, sizeof(reply))) < 0)
+                close_conn = 1;
             break;
         }
         case EFS_MSG_RETAINED_ABANDON: {
@@ -1359,7 +1407,11 @@ void server_handle_conn(struct efs_conn *conn)
             memset(&reply,0,sizeof(reply));reply.rpc.status=EFS_INODE_RPC_INVAL;
             if(payload_len==sizeof(struct efs_msg_retained_abandon))
                 server_raft_host_retained_abandon(payload,&reply);
-            efs_conn_send_msg(conn,EFS_MSG_RETAINED_ABANDON_REPLY,&reply,sizeof(reply));
+            if ((import_replaces(reply.rpc.status == EFS_INODE_RPC_OK, 0) ?
+                    stamped_send(conn, EFS_MSG_RETAINED_ABANDON, payload, payload_len, stamp,
+                                 EFS_MSG_RETAINED_ABANDON_REPLY, &reply, sizeof(reply)) :
+                    efs_conn_send_msg(conn, EFS_MSG_RETAINED_ABANDON_REPLY, &reply, sizeof(reply))) < 0)
+                close_conn = 1;
             break;
         }
         case EFS_MSG_INODE_LOOKUP: {
@@ -1566,8 +1618,14 @@ void server_handle_conn(struct efs_conn *conn)
                 }
                 unhosted_reply(type, !blocking, payload, payload_len, rtype, &r);
                 stop_cut_reply(type, !blocking, &r.status, &r.primary_id, &r.uncached);
-                if ((type == EFS_MSG_INODE_GETATTR ? stamped_send(conn, type, payload, payload_len, stamp, rtype, &r,
-                        sizeof(r)) : efs_conn_send_msg(conn, rtype, &r, sizeof(r))) < 0)
+                const int getlk = type == EFS_MSG_INODE_FLOCK && payload_len >= sizeof(struct efs_msg_inode_flock) &&
+                    (((const struct efs_msg_inode_flock *)payload)->op & EFS_FLOCK_GETLK);
+                const int resendable = !blocking && (type == EFS_MSG_INODE_CREATE || type == EFS_MSG_INODE_UNLINK ||
+                    type == EFS_MSG_INODE_RENAME_AT || type == EFS_MSG_INODE_SETATTR || type == EFS_MSG_INODE_LINK);
+                if ((type == EFS_MSG_INODE_GETATTR || getlk ||
+                     import_replaces(r.status == EFS_INODE_RPC_OK, resendable) ?
+                        stamped_send(conn, type, payload, payload_len, stamp, rtype, &r, sizeof(r)) :
+                        efs_conn_send_msg(conn, rtype, &r, sizeof(r))) < 0)
                     close_conn = 1;
                 break;
             }
@@ -1715,7 +1773,10 @@ void server_handle_conn(struct efs_conn *conn)
             if (payload_len == sizeof(struct efs_msg_publication))
                 server_raft_host_publication(payload, type == EFS_MSG_PUBLICATION_RETIRE ? 2 : type == EFS_MSG_PUBLICATION_STATUS, &r);
             if ((type == EFS_MSG_PUBLICATION_STATUS ? stamped_send(conn, type, payload, payload_len, stamp,
-                    EFS_MSG_PUBLICATION_STATUS_REPLY, &r, sizeof(r)) : efs_conn_send_msg(conn,
+                    EFS_MSG_PUBLICATION_STATUS_REPLY, &r, sizeof(r)) :
+                 import_replaces(r.rpc.status == EFS_INODE_RPC_OK, 0) ? stamped_send(conn, type, payload, payload_len,
+                    stamp, type == EFS_MSG_PUBLICATION_RETIRE ? EFS_MSG_PUBLICATION_RETIRE_REPLY :
+                    EFS_MSG_PUBLICATION_REPLY, &r, sizeof(r)) : efs_conn_send_msg(conn,
                     type == EFS_MSG_PUBLICATION_RETIRE ? EFS_MSG_PUBLICATION_RETIRE_REPLY : EFS_MSG_PUBLICATION_REPLY,
                     &r, sizeof(r))) < 0)
                 close_conn = 1;
@@ -1726,7 +1787,11 @@ void server_handle_conn(struct efs_conn *conn)
             r.view.status = EFS_INODE_RPC_INVAL;
             if (payload_len == sizeof(struct efs_msg_lane_bootstrap))
                 server_raft_host_lane_bootstrap_rpc(payload, &r);
-            efs_conn_send_msg(conn, EFS_MSG_LANE_BOOTSTRAP_REPLY, &r, sizeof(r));
+            if ((import_replaces(r.view.status == EFS_INODE_RPC_OK, 1) ?
+                    stamped_send(conn, EFS_MSG_LANE_BOOTSTRAP, payload, payload_len, stamp,
+                                 EFS_MSG_LANE_BOOTSTRAP_REPLY, &r, sizeof(r)) :
+                    efs_conn_send_msg(conn, EFS_MSG_LANE_BOOTSTRAP_REPLY, &r, sizeof(r))) < 0)
+                close_conn = 1;
             break;
         }
         case EFS_MSG_LANE_WRITER_VIEW: {

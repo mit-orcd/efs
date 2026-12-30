@@ -6224,8 +6224,15 @@ static __thread int host_request_cut;
  * request on. Other reads route themselves or keep their error. */
 static __thread int host_request_unhosted;
 
+/* K664: the import stamp this thread's request began under, and whether it has proposed its operation. A background
+ * thread never stamps, so nothing here holds it back. */
+static __thread uint64_t host_request_stamp;
+static __thread int host_request_stamped, host_request_proposed;
+
 void server_raft_host_request_begin(void)
 {
+    host_request_stamped = 0;
+    host_request_proposed = 0;
     host_request_cut = 0;
     host_request_unhosted = 0;
 }
@@ -6238,6 +6245,22 @@ int server_raft_host_request_unhosted(void)
 int server_raft_host_request_cut(void)
 {
     return host_request_cut;
+}
+
+void server_raft_host_request_stamp(uint64_t stamp)
+{
+    host_request_stamp = stamp;
+    host_request_stamped = 1;
+}
+
+int server_raft_host_request_proposed(void)
+{
+    return host_request_proposed;
+}
+
+static int host_request_stale(void)
+{
+    return host_request_stamped && !server_raft_host_read_stable(host_request_stamp);
 }
 
 /* Waits for the first of a forwarded command's reply, at most io_ms: 0 to receive it, -1 to drop the connection.
@@ -7461,6 +7484,15 @@ static int host_propose_impl(struct efs_raft_host *h, uint8_t group,
     /* W140: never append a tag the apply cannot handle. */
     if (host_tag_refused(group, cmd, clen))
         return EFS_ERR_PROTO;
+    /* K664: one more look before the request's first entry; what it judged may be half an image. A session's first
+     * registration is not the operation: a refusal after it is still looked at again. */
+    if (!(clen >= 2 && cmd[0] == EFS_MD_CMD_SESSION && cmd[1] == EFS_MD_SESS_ESTABLISH)) {
+        if (!host_request_proposed && host_request_stale()) {
+            if (leader_hint) *leader_hint = host_halted_hint(h, group);
+            return EFS_ERR_NOT_PRIMARY;
+        }
+        host_request_proposed = 1;
+    }
 #if EFS_FAULTS
     if (host_fault_resolve_held(group, cmd, clen))
         return EFS_ERR_BUSY;
@@ -8077,6 +8109,7 @@ static void host_inode_forward(struct efs_raft_host *h, uint8_t req_type,
     uint8_t cut = 0; /* K589: a peer's stop cut the change; only a verdict clears it */
 
     host_request_unhosted = 0; /* K590: it is being sent on: not a second time */
+    host_request_proposed = 1; /* K664: the member that serves it looks at its own stamp */
     memset(out, 0, sizeof(*out));
     out->status = EFS_INODE_RPC_NOT_PRIMARY;
     if (host_no_second_hop(h)) return;
@@ -8262,6 +8295,7 @@ static void host_fwd_hold(struct efs_raft_host *h, efs_ino_t ino, uint32_t flags
                           uint64_t owner, const struct efs_opid_req *q, struct efs_msg_inode_reply *out,
                           const uint8_t *groups, int ng)
 {
+    host_request_proposed = 1; /* K664: as host_inode_forward */
     uint8_t buf[sizeof(struct efs_msg_inode_hold) + EFS_OPID_WIRE_LEN];
     struct efs_msg_inode_hold *req = (struct efs_msg_inode_hold *)buf;
     uint32_t slen = sizeof(*req);
@@ -24222,6 +24256,9 @@ static int host_txn_commit_ex(struct efs_raft_host *h, const struct efs_txid *t,
         n = (int)dn;
     else
         n = (int)pack_decide(cmd, t, coord, EFS_TXN_COMMIT, parts);
+    if (host_request_stale())
+        rc = EFS_ERR_NOT_PRIMARY; /* K664: as a lost DECIDE: handed off as ABORT */
+    else
 #if EFS_FAULTS
     if (host_decide_lost_fault(h, t, parts, coord))
         rc = EFS_ERR_NOT_PRIMARY;
@@ -24797,6 +24834,9 @@ static int host_resize_decide(void *user, const struct efs_txid *t,
     uint32_t coord = efs_txn_coordinator(t, parts);
     uint32_t n = pack_decide(cmd, t, coord, decision, parts);
     int rc;
+    if (decision == EFS_TXN_COMMIT && host_request_stale())
+        rc = EFS_ERR_NOT_PRIMARY; /* K664 */
+    else
 #if EFS_FAULTS
     if (decision == EFS_TXN_COMMIT && host_decide_lost_fault(ctx->host, t, parts, coord))
         rc = EFS_ERR_NOT_PRIMARY;
