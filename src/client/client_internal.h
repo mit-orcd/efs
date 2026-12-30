@@ -215,7 +215,7 @@ struct efs_client {
     int node_mute[EFS_MAX_NODES]; /* last contact: TCP accepted, declaration unanswered */
     /* K106: a hello went unanswered while the member's replies on other conns kept arriving (a server out of file
      * descriptors): checkouts take or queue for the conns held and open none, until a hello is answered. */
-    int node_noconn[EFS_MAX_NODES]; /* K550, atomic */
+    int node_noconn[EFS_MAX_NODES]; /* K550, atomic: 0, or the number of the connect mark */
     int node_noaccept[EFS_MAX_NODES];
     /* K387: the current full state: when it began, when it was last said, closed probes since */
     int64_t node_full_since_ms[EFS_MAX_NODES], node_full_said_ms[EFS_MAX_NODES];

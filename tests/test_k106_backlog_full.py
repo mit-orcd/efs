@@ -5,7 +5,8 @@ Production efs_client_conn_await_reply / node_exchange (src/client/node_cache.c)
 (src/common/network.c) on a real loopback listener that never accepts, with the source's time constants and no
 operation deadline. Stubbed: the declaration (unanswered until its deadline) and the connection object. Linux only (a
 full backlog drops the SYN). Takes up to 40 s.
-Usage: test_k106_backlog_full.py full|open|held|allmarked|late|clear|give|twice|slow
+Usage: test_k106_backlog_full.py full|open|held|allmarked|late|clear|give|twice|slow|again
+ again  K550: the member answers, later takes no connect again: the thread that cut it before cuts it again.
  slow  K550: one connect times out (the mark is set) and the member answers at 3.5 s: no cut, no copy left out.
  allmarked  K550: the only other member carries the connect mark too: no cut, the wait runs to the conn's bound (12 s here).
  late  K550: the mark is set, the reply arrives at 3 s: no cut.
@@ -20,7 +21,7 @@ from pathlib import Path
 import os, shlex, subprocess, sys, tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent)); from sanitize_env import cflags, wrap
 from harness_build import build_harness
-case = sys.argv[1]; assert case in ('full', 'open', 'held', 'allmarked', 'late', 'clear', 'give', 'twice', 'slow'), case
+case = sys.argv[1]; assert case in ('full', 'open', 'held', 'allmarked', 'late', 'clear', 'give', 'twice', 'slow', 'again'), case
 if not sys.platform.startswith('linux'):
     print('NOTRUN: needs Linux (a full listen backlog drops the SYN)'); sys.exit(0)
 root = Path(__file__).resolve().parents[1]
@@ -105,7 +106,7 @@ static void *late(void *p){usleep(3000000);assert(write(*(int *)p,"x",1)==1);ret
 static void *slow_reply(void *p){usleep(3500000);int c=accept(*(int *)p,NULL,NULL);assert(c>=0&&write(c,"x",1)==1);return NULL;}
 static void *others(void *p){(void)p;while(!stop){efs_client_node_note_ok(3);usleep(500000);}return NULL;}
 int main(int argc,char **argv){
- (void)argc;int full=!strcmp(argv[1],"slow")||!strcmp(argv[1],"full")||!strcmp(argv[1],"allmarked")||!strcmp(argv[1],"twice"),held=!strcmp(argv[1],"held");setvbuf(stdout,NULL,_IOLBF,0);alarm(60);
+ (void)argc;int full=!strcmp(argv[1],"slow")||!strcmp(argv[1],"full")||!strcmp(argv[1],"allmarked")||!strcmp(argv[1],"twice")||!strcmp(argv[1],"again"),held=!strcmp(argv[1],"held");setvbuf(stdout,NULL,_IOLBF,0);alarm(60);
  for(int i=0;i<EFS_MAX_NODES;i++){pthread_mutex_init(&g_client.conn_lock[i],NULL);cv_init_monotonic(&g_client.conn_cv[i]);g_client.node_probe_fd[i]=-1;}
  int l=socket(AF_INET,SOCK_STREAM,0);struct sockaddr_in a={.sin_family=AF_INET,.sin_addr={htonl(INADDR_LOOPBACK)}};socklen_t al=sizeof a;
  assert(l>=0&&!bind(l,(struct sockaddr *)&a,sizeof a)&&!listen(l,full?0:64)&&!getsockname(l,(struct sockaddr *)&a,&al));
@@ -139,6 +140,11 @@ int main(int argc,char **argv){
   printf("slow: the reply ended the wait after %lld ms, mark %d\n",(long long)w,g_client.node_noconn[0]);
   assert(w>=3500&&w<4500&&recv(c->fd,&y,1,MSG_DONTWAIT)==1&&g_client.node_noconn[0]);
   assert(!efs_client_put_give_up(n,pend,3,0,0,(uint64_t)w));return 0;}
+ if(!strcmp(argv[1],"again")){ int sp[2];assert(monotonic_ms()-t0<10000&&!socketpair(AF_UNIX,SOCK_STREAM,0,sp));
+  struct efs_conn *c2=efs_conn_wrap_tcp(sp[0],0);c2->recv_timeout_ms=12000;g_client.conn[0][1]=c2;g_client.conn_busy[0][1]=1;
+  efs_client_node_note_reply(3);assert(!g_client.node_noconn[0]); /* it answered: the first outage is over */
+  int64_t b=monotonic_ms();efs_client_conn_await_reply(3,c2);
+  printf("again: the next outage's wait ran %lld ms\n",(long long)(monotonic_ms()-b));assert(monotonic_ms()-b<10000);return 0;}
  if(!strcmp(argv[1],"twice")){ int sp[2];assert(!socketpair(AF_UNIX,SOCK_STREAM,0,sp));
   struct efs_conn *c2=efs_conn_wrap_tcp(sp[0],0);c2->recv_timeout_ms=12000;g_client.conn[0][1]=c2;g_client.conn_busy[0][1]=1;
   assert(monotonic_ms()-t0<10000);int64_t b=monotonic_ms();efs_client_conn_await_reply(3,c2);

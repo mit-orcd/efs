@@ -856,7 +856,11 @@ static int node_exchange(const char *host, uint16_t port, int idx, int bg)
         __atomic_store_n(&g_client.node_noconn[idx], 0, __ATOMIC_RELAXED);
     else if (unconnected && !silent && g_client.node_noaccept[idx] != NOACCEPT_FULL &&
              !NODE_ANSWERED_SINCE(idx, monotonic_ms() - EFS_NODE_ADMISSION_MS))
-        __atomic_store_n(&g_client.node_noconn[idx], 1, __ATOMIC_RELAXED); /* K550 */
+        if (!__atomic_load_n(&g_client.node_noconn[idx], __ATOMIC_RELAXED)) { /* K550: each mark its own number */
+            static int marks;
+            __atomic_store_n(&g_client.node_noconn[idx], __atomic_add_fetch(&marks, 1, __ATOMIC_RELAXED),
+                             __ATOMIC_RELAXED);
+        }
     if (ok) {
         node_full_ended_locked(idx);
         g_client.node_mute[idx] = g_client.node_noaccept[idx] = 0;
@@ -1432,9 +1436,9 @@ static int node_other_unmarked(int idx)
     return 0;
 }
 
-/* K550: the member this thread last cut for the connect mark: not cut again until it answers a wait here, so a live
- * member that is only slow is waited for. */
-static __thread int noconn_cut_idx = -1;
+/* K550: the connect mark this thread last cut for: not cut twice for one mark, so a live member that is only slow is
+ * waited for; a mark set again after the member answered is a new one. */
+static __thread int noconn_cut_mark;
 
 static void conn_await(efs_node_id_t node_id, struct efs_conn *conn, int cut_noconn)
 {
@@ -1467,12 +1471,13 @@ static void conn_await(efs_node_id_t node_id, struct efs_conn *conn, int cut_noc
         if (!remaining)
             break;
         /* K550: this wait's own admission time without a reply, and the member takes no connect */
-        if (cut_noconn && noconn_cut_idx != idx && now - start >= EFS_NODE_ADMISSION_MS &&
-            __atomic_load_n(&g_client.node_noconn[idx], __ATOMIC_RELAXED) && node_other_unmarked(idx)) {
+        int mark = __atomic_load_n(&g_client.node_noconn[idx], __ATOMIC_RELAXED);
+        if (cut_noconn && mark && mark != noconn_cut_mark && now - start >= EFS_NODE_ADMISSION_MS &&
+            node_other_unmarked(idx)) {
             pthread_mutex_lock(&g_client.conn_lock[idx]);
             node_cut_slot_locked(idx, slot, conn->fd);
             pthread_mutex_unlock(&g_client.conn_lock[idx]);
-            noconn_cut_idx = idx;
+            noconn_cut_mark = mark;
             fprintf(stderr, "node-noconn-cut: node=%u no reply for %lld ms and no connect\n",
                     (unsigned)node_id, (long long)(now - start));
             break;
@@ -1535,8 +1540,6 @@ static void conn_await(efs_node_id_t node_id, struct efs_conn *conn, int cut_noc
                 wait = step;
         }
         int ready = poll(pfd, 2, (int)wait);
-        if (ready > 0 && !conn->rc && noconn_cut_idx == idx)
-            noconn_cut_idx = -1; /* it answered */
         if ((ready > 0 && !conn->rc) || (ready < 0 && errno != EINTR))
             break;
     }
