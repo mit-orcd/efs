@@ -1,6 +1,11 @@
 # 1.0.4 release run: every part against the test process (D261)
 
-Dec 30, 2026. Sorting of the [release plan](release-run-104-plan-20261230.md), nothing dropped from it and nothing run.
+**Decided (D263, Mike, Dec 30): every BEYOND part below is dropped.** The release run on S is p2, p3, the old-store
+cell once, and the citation of level 2 on the same commit; the Mac static lines and `make docs-check` stay as the check of
+the commit. p2 and p3 are in by the same decision (address and thread checker lists, decided Dec 19), and level 2's own
+cuts are in D263. What is below is the record of the sorting as sent before the answer.
+
+Dec 30, 2026. Sorting of the [release plan](release-run-104-plan-20261230.md) as it then stood; nothing run.
 **IN**: level 3 of the chart, the alpha set on the final commit S over TCP and RDMA, read as the POSIX suites and the
 tests that qualify a fix of 1.0.4. **CITED**: level 2 runs it on S. **BEYOND**: the rest; Mike decides.
 No release part was found to name a 1.0.4 row (the fixes' own tests are the by-hand rows and the make lists, level 2);
