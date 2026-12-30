@@ -28,6 +28,9 @@ static unsigned nwork, ready, go, failures, round_no;
 static enum job task;
 static char prefix[49];
 static FILE *phases;
+#ifdef SIX_WAITS
+#include "six_wait.h"
+#endif
 
 static uint64_t six_wall(void)
 {
@@ -133,6 +136,10 @@ static pthread_cond_t start_cv=PTHREAD_COND_INITIALIZER;
 static void *worker(void *arg)
 {
     unsigned lane=(uintptr_t)arg;
+#ifdef SIX_WAITS
+    six_current=six_t[lane];
+    memset(six_current,0,sizeof six_t[lane]);
+#endif
     pthread_mutex_lock(&start_mu);
     ready++;
     pthread_cond_broadcast(&start_cv);
@@ -179,6 +186,9 @@ static int phase(enum job op,unsigned count,int measure)
     for(unsigned i=0;i<THREADS;i++){ok+=counts[i];np+=pages[i];}
     if (failures || ok!=count || !elapsed) return 1;
     if (!measure) return 0;
+#ifdef SIX_WAITS
+    timers(count);
+#endif
     bench_lat_sort(times_ns,count);
     for(unsigned i=0;i<count;i++) sum+=times_ns[i];
     if (fprintf(phases,"r%u-%s\t%"PRIu64"\t%"PRIu64"\n",round_no,jobs[op],wall,finish)<0 ||

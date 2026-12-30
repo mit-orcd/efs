@@ -34,3 +34,10 @@ For the separate profile, use `profile` in place of `baseline` and set
 from `perf script --ns -F time,ip,sym,dso`. Use `--clockid mono` on record
 and supply the recording host's realtime minus monotonic offset in ns.
 Trim 20 ms from both ends of each interval. Shares mean sampled user CPU.
+
+Use `scripts/evidence/d173-batch/six_summary.py FOLDER` on each set of
+receipts. Add `--split` or `--profile` to match the run. For separate
+client timings build in another clean archive with `WAITS=1`. This
+links `scripts/evidence/d173-batch/six_wait.h` only into the observation
+client. The `waits` lines report calls and mean microseconds per benchmark
+operation. Timings for nested calls overlap.
