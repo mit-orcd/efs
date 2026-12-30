@@ -1740,6 +1740,11 @@ src/client/bufpool.o: src/client/buf_memory_limit.h
 tests/test_bench_latency: tests/test_bench_latency.c src/bench/latency.h
 	$(CC) $(CFLAGS) -o $@ $<
 
+# Manual K439 regression, expected red until the corresponding repair.
+.PHONY: test-k439-manual
+test-k439-manual:
+	python3 tests/live/k439_discard_wait.py
+
 # Linux/FUSE only: owns private stores and mounts, never the existing cluster.
 .PHONY: test-gc-live
 GC_MODE ?= direct

@@ -1,3 +1,4 @@
+# Manual only (outside both timed recipes): make test-k439-manual, tests/live/k439_discard_wait.py
 # tests/budgets.tsv (W160): every `make test-long` command, its wall-time budget in
 # seconds at EFS_TEST_JOBS=8: Task T maximum of three host medians (three clean
 # gates each on intel1/xorinox/fstor007), times 1.25 rounded up to 5 s. Evidence:
