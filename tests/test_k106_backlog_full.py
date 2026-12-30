@@ -5,10 +5,11 @@ Production efs_client_conn_await_reply / node_exchange (src/client/node_cache.c)
 (src/common/network.c) on a real loopback listener that never accepts, with the source's time constants and no
 operation deadline. Stubbed: the declaration (unanswered until its deadline) and the connection object. Linux only (a
 full backlog drops the SYN). Takes up to 40 s.
-Usage: test_k106_backlog_full.py full|open|held|allmarked|late|clear|give
+Usage: test_k106_backlog_full.py full|open|held|allmarked|late|clear|give|twice
  allmarked  K550: the only other member carries the connect mark too: no cut, the wait runs to the conn's bound (12 s here).
  late  K550: the mark is set, the reply arrives at 3 s: no cut.
  clear  K550: the mark is set, the member answers: reading the mark probes it, and the mark is gone.
+ twice  K550: the same thread's next wait on the member it just cut is not cut (a live, slow member is waited for).
  give  K550: a PUT gives a member up only marked and after 5 s, never a second one.
  full  backlog 0, filled by the held conn; a further connect times out (checked first). Asserts the wait ends < 10 s.
  open  control, the same listener with room: the declaration is unanswered; the wait ends at the verdict (5 to 10 s).
@@ -18,7 +19,7 @@ from pathlib import Path
 import os, shlex, subprocess, sys, tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent)); from sanitize_env import cflags, wrap
 from harness_build import build_harness
-case = sys.argv[1]; assert case in ('full', 'open', 'held', 'allmarked', 'late', 'clear', 'give'), case
+case = sys.argv[1]; assert case in ('full', 'open', 'held', 'allmarked', 'late', 'clear', 'give', 'twice'), case
 if not sys.platform.startswith('linux'):
     print('NOTRUN: needs Linux (a full listen backlog drops the SYN)'); sys.exit(0)
 root = Path(__file__).resolve().parents[1]
@@ -102,7 +103,7 @@ static volatile int stop;
 static void *late(void *p){usleep(3000000);assert(write(*(int *)p,"x",1)==1);return NULL;}
 static void *others(void *p){(void)p;while(!stop){efs_client_node_note_ok(3);usleep(500000);}return NULL;}
 int main(int argc,char **argv){
- (void)argc;int full=!strcmp(argv[1],"full")||!strcmp(argv[1],"allmarked"),held=!strcmp(argv[1],"held");setvbuf(stdout,NULL,_IOLBF,0);alarm(60);
+ (void)argc;int full=!strcmp(argv[1],"full")||!strcmp(argv[1],"allmarked")||!strcmp(argv[1],"twice"),held=!strcmp(argv[1],"held");setvbuf(stdout,NULL,_IOLBF,0);alarm(60);
  for(int i=0;i<EFS_MAX_NODES;i++){pthread_mutex_init(&g_client.conn_lock[i],NULL);cv_init_monotonic(&g_client.conn_cv[i]);g_client.node_probe_fd[i]=-1;}
  int l=socket(AF_INET,SOCK_STREAM,0);struct sockaddr_in a={.sin_family=AF_INET,.sin_addr={htonl(INADDR_LOOPBACK)}};socklen_t al=sizeof a;
  assert(l>=0&&!bind(l,(struct sockaddr *)&a,sizeof a)&&!listen(l,full?0:64)&&!getsockname(l,(struct sockaddr *)&a,&al));
@@ -131,6 +132,10 @@ int main(int argc,char **argv){
  if(allmarked){g_client.node_noconn[1]=1;c->recv_timeout_ms=12000;}
  if(lt){g_client.node_noconn[0]=1;g_client.node_probe_stop=1;g_client.node_exch_busy[0]=1;peer=accept(l,NULL,NULL);assert(peer>=0&&!pthread_create(&lw,NULL,late,&peer));}
  efs_client_conn_await_reply(3,c);
+ if(!strcmp(argv[1],"twice")){ int sp[2];assert(!socketpair(AF_UNIX,SOCK_STREAM,0,sp));
+  struct efs_conn *c2=efs_conn_wrap_tcp(sp[0],0);c2->recv_timeout_ms=12000;g_client.conn[0][1]=c2;g_client.conn_busy[0][1]=1;
+  assert(monotonic_ms()-t0<10000);int64_t b=monotonic_ms();efs_client_conn_await_reply(3,c2);
+  printf("twice: the second wait ran %lld ms\n",(long long)(monotonic_ms()-b));assert(monotonic_ms()-b>=12000);return 0;}
  if(lt){int64_t w=monotonic_ms()-t0;char y;assert(w>=3000&&w<4500&&recv(c->fd,&y,1,MSG_DONTWAIT)==1);pthread_join(lw,NULL);return 0;}
  int64_t ms=monotonic_ms()-t0;stop=1;if(held)pthread_join(t,NULL);
  pthread_mutex_lock(&g_client.conn_lock[0]);

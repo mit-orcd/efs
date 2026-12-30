@@ -1432,6 +1432,10 @@ static int node_other_unmarked(int idx)
     return 0;
 }
 
+/* K550: the member this thread last cut for the connect mark: not cut again until it answers a wait here, so a live
+ * member that is only slow is waited for. */
+static __thread int noconn_cut_idx = -1;
+
 static void conn_await(efs_node_id_t node_id, struct efs_conn *conn, int cut_noconn)
 {
     int idx = node_index_for_id(node_id);
@@ -1463,11 +1467,12 @@ static void conn_await(efs_node_id_t node_id, struct efs_conn *conn, int cut_noc
         if (!remaining)
             break;
         /* K550: this wait's own admission time without a reply, and the member takes no connect */
-        if (cut_noconn && now - start >= EFS_NODE_ADMISSION_MS &&
+        if (cut_noconn && noconn_cut_idx != idx && now - start >= EFS_NODE_ADMISSION_MS &&
             __atomic_load_n(&g_client.node_noconn[idx], __ATOMIC_RELAXED) && node_other_unmarked(idx)) {
             pthread_mutex_lock(&g_client.conn_lock[idx]);
             node_cut_slot_locked(idx, slot, conn->fd);
             pthread_mutex_unlock(&g_client.conn_lock[idx]);
+            noconn_cut_idx = idx;
             fprintf(stderr, "node-noconn-cut: node=%u no reply for %lld ms and no connect\n",
                     (unsigned)node_id, (long long)(now - start));
             break;
@@ -1530,6 +1535,8 @@ static void conn_await(efs_node_id_t node_id, struct efs_conn *conn, int cut_noc
                 wait = step;
         }
         int ready = poll(pfd, 2, (int)wait);
+        if (ready > 0 && !conn->rc && noconn_cut_idx == idx)
+            noconn_cut_idx = -1; /* it answered */
         if ((ready > 0 && !conn->rc) || (ready < 0 && errno != EINTR))
             break;
     }

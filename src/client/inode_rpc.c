@@ -1032,7 +1032,7 @@ static struct efs_conn *rpc_owner_conn_shard(uint32_t shard,
 static struct efs_conn *rpc_hint_or_voter(uint32_t shard, efs_node_id_t *target,
                                           efs_node_id_t skip, efs_node_id_t *nid)
 {
-    if (*target && efs_client_node_avoid(*target))
+    if (*target && efs_client_node_is_down(*target))
         *target = 0;
     *nid = *target;
     return *target ? efs_client_conn_get(*target)
