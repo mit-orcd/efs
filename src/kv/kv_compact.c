@@ -843,12 +843,14 @@ int kv_compact_locked(struct kv_lsm *l, int async)
     }
     while (hn > 0) {
         uint32_t win;
+        int unique = 0;
 
         rc = cm_open(l, drop, priv, src, heap[0]);
         if (rc != EFS_OK)
             goto out;
         win = cm_pop(heap, &hn, src);
 
+emit_winner:
         /* A tombstone is dropped only once nothing older can survive it:
          * every older run is an input here, so L1 output needs no marker.
          * An L0 fold leaves L1 in place, so its tombstones stay. */
@@ -863,7 +865,7 @@ int kv_compact_locked(struct kv_lsm *l, int async)
          * key the other sources are matched against, and an older copy
          * would survive its tombstone. A scan of every input per key was
          * the compactor's share of efsd cpu-clock during posix. */
-        while (hn > 0 &&
+        while (!unique && hn > 0 &&
                kv_key_cmp(src[heap[0]].key, src[heap[0]].klen,
                           src[win].key, src[win].klen) == 0) {
             uint32_t o = heap[0];
@@ -881,8 +883,17 @@ int kv_compact_locked(struct kv_lsm *l, int async)
         rc = cm_advance(l, drop, priv, src, win);
         if (rc != EFS_OK)
             goto out;
-        if (!src[win].done)
-            cm_push(heap, &hn, src, win);
+        if (src[win].done)
+            continue;
+        /* The open iterator may still lead every other input. Its next
+         * key is unique only if strictly below the remaining minimum.
+         * Equal keys always re-enter the normal newest-first tie break. */
+        if (!hn || kv_key_cmp(src[win].key, src[win].klen,
+                             src[heap[0]].key, src[heap[0]].klen) < 0) {
+            unique = 1;
+            goto emit_winner;
+        }
+        cm_push(heap, &hn, src, win);
     }
     if (c.w) {
         c.bytes += kv_seg_w_bytes(c.w);
