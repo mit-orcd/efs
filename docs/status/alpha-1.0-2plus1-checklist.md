@@ -602,7 +602,7 @@ Historical October 22 legend (retained):
 | K476 | a read that finds a damaged fragment is served from the other copies, but the damaged one is not repaired and not shown | Storage server and client read path, durability | OPEN | no | [K476](k/K476.md) |
 | K477 | small changes of a file that stays open are never written out by time; a client crash loses them however old they are | client, write cache, durability | OPEN | no | [K477](k/K477.md) |
 | K478 | truncate(), ftruncate(), fallocate() and utimensat() return EBUSY where Linux returns EIO, after a flush that makes no progress for 30 s | client, error numbers, POSIX | OPEN | no | [K478](k/K478.md) |
-| K479 | (by reading) fsync() returns 0 with one good copy left: one copy was never stored, a second is damaged and counted as good; a later read() returns EIO | metadata and client, durability | OPEN | no | [K479](k/K479.md) |
+| K479 | fsync() returns 0 with one good copy left when one copy is known to be missing and a second was damaged afterwards without anything reporting it; a later read() returns EIO | metadata and client, durability | OPEN | no | [K479](k/K479.md) |
 | K480 | a member's limit of 4,096 connections is a constant: an operator can neither raise it nor see that it is near | Server, operator's view, scale | OPEN | no | [K480](k/K480.md) |
 | K481 | fsync() on a full store waits 30 s and returns EIO to most callers, where ENOSPC is owed at once | client, error numbers and waits at a full quota | OPEN | no | [K481](k/K481.md) |
 | K482 | after ftruncate(), read() of a part this mount has just written again returns zeros for up to about 100 ms, with no error | client, read path; read after write | FIXED | yes | [K482](k/K482.md) |
