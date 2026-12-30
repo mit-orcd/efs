@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """K185: no read exit returns data or end of file from a size or a chunk mapping that predates a truncate it has
 seen. Compiles the production seen-epoch table (ops.c) and read rounds (read.c) against a model server."""
+from k559_stubs import STUB as K559
 from pathlib import Path
 import re
 import subprocess
@@ -117,7 +118,7 @@ int efs_client_rpc_getattr(efs_export_id_t e,efs_ino_t i,struct efs_inode*r){(vo
  if(catch_rc&&caught>catch_after){int rc=catch_rc;catch_rc=0;return rc;}memset(r,0,sizeof(*r));r->ino=i;r->size=srv.size;return EFS_OK;}
 int efs_client_stat_local(efs_ino_t i,struct efs_inode*r){(void)i;memset(r,0,sizeof(*r));r->size=cli.size;return EFS_OK;}
 static void adopt_rpc_inode(const struct efs_inode*r){if(!catch_keep){cli.size=r->size;fresh=0;}}
-''' + catch_up + r'''
+''' + catch_up + K559 + r'''
 /* K195: stat()'s size into the caller's row copy, with the reply's epoch. */
 static int bounded,bound_rc;static uint64_t own_end;
 int efs_client_size_unpublished(efs_ino_t i,struct efs_inode*r){bounded++;if(bound_rc)return bound_rc;

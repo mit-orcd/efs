@@ -11,6 +11,7 @@ EBUSY.
 The decision (shared_read_moved) and the round loop (efs_client_read) are compiled from src/client/read.c; the round
 itself is a stub that ends as shared_read_round does, with the sizes this test scripts.
 With the argument `old` the decision is replaced by the rule from before the fix: the first case must then fail."""
+from k559_stubs import STUB as K559
 from pathlib import Path
 import subprocess, sys, tempfile
 root = Path(__file__).resolve().parents[1]
@@ -51,7 +52,7 @@ static __thread uint64_t t_lost_since;
 #define efs_client_rpc_past_deadline() 0
 int efs_chunk_size_valid(uint32_t cs){return cs==131072;}
 int efs_client_size_catch_up(efs_ino_t i, uint64_t at, int *grew) { (void)i; (void)at; (void)grew; abort(); }
-''' + helper + r'''
+''' + K559 + helper + r'''
 /* One round: before and after are what the two GETATTRs of the round returned. */
 static struct efs_inode script[16];
 static unsigned rounds;
