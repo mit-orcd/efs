@@ -15,7 +15,7 @@ For the tech lead; no K row was edited. Sources: [1.0.8](grok-108-closed-2026123
 | K466 | diagnostics on `astra/109`, to be bounded at the join; cause shown only under an injected 80 ms fsync delay; two readbacks and one unclean exit open |
 | K534 | test repair on `astra/109` |
 | K530 | two incomplete test-only modes removed on `astra/109` |
-| K435 | measured: seals are not collected after a clean restart; 10,000 sessions leave 560,000 bytes per member |
+| K435 | measured: seals are not collected after a clean restart; 10,000 sessions leave 560,000 bytes (40,960,000 allocated) per member |
 | K380 | shown with a constructed journal loss: space only, names `ENOENT`. Repair after 1.0.4: ask a hosting member |
 | K554 | open: `open()` of another file `EIO` after 30 s (unit, not run on a mount); the send takes 489.6 s of the unit's clock. Needs `release.c` |
 | K277 | measured: mtime 1.484 ms against chmod 1.105 ms (TCP, 1 thread); same requests; the server was not timed |

@@ -1,4 +1,9 @@
 #!/bin/bash
+# Run on a mount host: ssh HOST 'K676M=/path/to/k676_mounted.py bash -s' < run.sh
+# Needs the 19 commits below in the shared source repository (send-src.sh SHA) and libfuse 3.18.3 under ~/efs.
+# Change `run` for another run. Edited after the Dec 30 run: each mounted cell now has its own directory, as the
+# green mounted K676 cell was re-run by hand; the edited file has not been run as a whole.
+K676M=${K676M:?path to k676_mounted.py on this host}
 run=k108-ca56; slot=/data1/04; R=$slot/$run
 [ -d $slot ] && [ -w $slot ] && findmnt -T $slot -n -o TARGET | grep -q /data1 || { echo "NOTRUN $slot"; exit 1; }
 [ -e $R/T ] && { echo "NOTRUN $R already used"; exit 1; }
@@ -45,9 +50,9 @@ cell k554open-head 9a160a3b59cc "python3 tests/k554_open_edge_red.py"
 cell k554flock-head 9a160a3b59cc "python3 tests/k554_flock_attempts.py"
 echo UNITS DONE
 for p in c73612d23a8f ab98b98e3ab9; do (cd T/$p && timeout 2400 make -j16 efsd tests/faults/efsd efs-mgmt efs-fuse > $R/l/build-$p.log 2>&1); echo "build $p rc=$?"; done
-m() { local n=$1 t=$2; shift 2; (cd T/$t && env EFS_MOUNT_ROOT=/tmp/efs/mounts TMPDIR=$R timeout 3000 "$@") > l/$n.log 2>&1 </dev/null; echo "CELL $n tree=$t rc=$?"; grep -E "^(FAIL|PASS|RED|REC|K[0-9]|fallocate|posix_fallocate)|AssertionError|Error:|FAIL " l/$n.log | tail -6 | cut -c1-260; }
-m k676m-red c73612d23a8f env FIXED=1 PYTHONPATH=tests:tests/live python3 -u $R/k676m.py
-m k676m-green ab98b98e3ab9 env FIXED=1 PYTHONPATH=tests:tests/live python3 -u $R/k676m.py
+m() { local n=$1 t=$2; shift 2; mkdir $R/m-$n; (cd T/$t && env EFS_MOUNT_ROOT=/tmp/efs/mounts EFS_STORE_ROOT=$R/m-$n TMPDIR=$R/m-$n timeout 3000 "$@") > l/$n.log 2>&1 </dev/null; echo "CELL $n tree=$t rc=$?"; grep -E "^(FAIL|PASS|RED|REC|K[0-9]|fallocate|posix_fallocate)|AssertionError|Error:|FAIL " l/$n.log | tail -6 | cut -c1-260; }
+m k676m-red c73612d23a8f env FIXED=1 PYTHONPATH=tests:tests/live python3 -u $K676M
+m k676m-green ab98b98e3ab9 env FIXED=1 PYTHONPATH=tests:tests/live python3 -u $K676M
 m k439-head ab98b98e3ab9 make test-k439-manual
 m k435-head ab98b98e3ab9 make test-k435-manual
 m k380-head ab98b98e3ab9 make test-k380-manual
