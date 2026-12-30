@@ -1,0 +1,4 @@
+k589-cut-link|python3 scripts/evidence/k589/stop_cut_cell.py link
+k589-cut-unlink|python3 scripts/evidence/k589/stop_cut_cell.py unlink
+k589-cut-rename-decide|python3 scripts/evidence/k589/stop_cut_cell.py rename-decide
+k589-cut-rename-prepare|python3 scripts/evidence/k589/stop_cut_cell.py rename-prepare
