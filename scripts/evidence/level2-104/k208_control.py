@@ -32,6 +32,16 @@ def rule(s, base):
     return 'the test cannot tell: test row, the reviewer decides the tag on the reading, limit on the release page'
 
 
+def wait_load(label, limit_s=3600):
+    """No run starts while the 1-minute load is above 4; a run already started stands."""
+    end = time.time() + limit_s
+    while (load := os.getloadavg()[0]) > 4:
+        if time.time() > end:
+            sys.exit(f'NOTRUN from {label}: load {load:.2f} stayed above 4 for {limit_s} s')
+        time.sleep(10)
+    print(f'{label} starts at load {load:.2f}', flush=True)
+
+
 def table(run):
     engaged = dict.fromkeys(SIDES, 0)
     dirty = 0
@@ -79,6 +89,7 @@ def main():
             subprocess.run(['make', '-j16', 'all', 'efsd'], cwd=tree, env=envs[side], stdout=out, stderr=out, check=True)
     for i in range(1, 6):
         for side in SIDES:  # alternated, so a change in the host's load falls on both
+            wait_load(f'{side}-{i}')
             start = int(time.time())
             with open(RUN / f'{side}-{i}.log', 'wb') as out:
                 try:
