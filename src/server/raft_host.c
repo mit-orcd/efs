@@ -3414,6 +3414,9 @@ static uint64_t host_fault_mono_ms(void)
     return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u;
 }
 #endif
+/* K675: refusals applied. host_delegation_wake publishes it with the delegation changes, so a parked recall poll of the
+ * fenced mount looks at its floor once the cycle that wrote it is done. */
+static uint64_t deleg_refusals;
 static void host_lock_wait_drop_session(struct efs_raft_host *h,
                                         const uint8_t uuid[EFS_OPID_UUID_LEN],
                                         uint32_t epoch);
@@ -3603,6 +3606,7 @@ static int apply_session_cmd(struct efs_raft_host *h, const uint8_t *cmd,
         if (rc == EFS_OK && epoch > 0)
             host_lock_wait_drop_session(h, uuid, epoch - 1);
         if (rc == EFS_OK) {
+            __atomic_add_fetch(&deleg_refusals, 1, __ATOMIC_RELEASE);
 #if EFS_FAULTS
             if (getenv("EFS_FAULT_DELEG_POLL_TRACE"))
                 fprintf(stderr, "host-fault: deleg-poll refusal applied uuid=%016llx ms=%llu\n",
@@ -5806,7 +5810,8 @@ static uint64_t host_delegation_published(void)
 
 static void host_delegation_wake(int stop)
 {
-    uint64_t now = efs_delegation_changes();
+    /* K675: both only grow, so the sum moves when either does */
+    uint64_t now = efs_delegation_changes() + __atomic_load_n(&deleg_refusals, __ATOMIC_ACQUIRE);
     pthread_mutex_lock(&deleg_park_mu);
     if (stop || now != deleg_park_published) {
         deleg_park_published = now;
@@ -5848,16 +5853,11 @@ static int host_delegation_park(struct efs_raft_host *h, uint8_t group, const st
     return moved && host_accepting(h) && host_hosts(h, group);
 }
 
-/* One NEXT request of a mount: the refusal check, then the delegation rows for it, waiting while there are none.
- * *seen is the count taken before the ReadIndex. */
+/* One NEXT request of a mount: its refusal row, then the delegation rows for it, waiting while there are none. *seen
+ * is the count taken before the ReadIndex; a refusal applied later moves it, so the row is looked at each time. */
 static int host_delegation_poll(struct efs_raft_host *h, uint8_t group, const struct efs_opid *id, uint64_t *seen,
                                 int park, efs_ino_t *file, uint64_t *gen)
 {
-    /* D92: the poll is the contact an idle holder keeps. Its seq names (+1) a shard it holds rights on;
-     * a fence has left its rejection floor there, in this group. */
-    if (id->seq && id->seq <= EFS_SESSION_BITS && efs_raft_shard_group((uint32_t)id->seq - 1) == group &&
-        efs_session_cleanup_floor(h->kv, (uint32_t)id->seq - 1, id->client_uuid, id->session_epoch) == EFS_OK)
-        return EFS_ERR_FENCED;
     struct timespec end;
     clock_gettime(CLOCK_REALTIME, &end);
     end.tv_nsec += HOST_DELEGATION_PARK_MS * 1000000L;
@@ -5866,9 +5866,17 @@ static int host_delegation_poll(struct efs_raft_host *h, uint8_t group, const st
         end.tv_nsec -= 1000000000L;
     }
     int rc;
-    do
+    do {
+        /* D92: the poll is the contact an idle holder keeps. Its seq names (+1) a shard it holds rights on;
+         * a fence has left its rejection floor there, in this group. A floor that cannot be read fails the
+         * request (K675): the mount may be fenced. */
+        if (id->seq && id->seq <= EFS_SESSION_BITS && efs_raft_shard_group((uint32_t)id->seq - 1) == group) {
+            rc = efs_session_cleanup_floor(h->kv, (uint32_t)id->seq - 1, id->client_uuid, id->session_epoch);
+            if (rc != EFS_ERR_BUSY)
+                return rc == EFS_OK ? EFS_ERR_FENCED : rc;
+        }
         rc = efs_delegation_next(h->kv, group == EFS_RAFT_GROUP_SHARD ? 1 : 2, id, file, gen);
-    while (rc == EFS_OK && !*file && park && host_delegation_park(h, group, id, seen, &end));
+    } while (rc == EFS_OK && !*file && park && host_delegation_park(h, group, id, seen, &end));
     return rc;
 }
 
