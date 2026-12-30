@@ -15,6 +15,9 @@ if os.environ.get('EFS_TEST_DUPLICATE_RECEIPT_READ'):
 a=s.index('static int host_opid_replay(');b=s.index('\n}',a)+2
 source=r'''
 #include <stdint.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <string.h>
 #include <assert.h>
 #include <stdio.h>

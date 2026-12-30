@@ -27,6 +27,9 @@ PRE = r'''
 #include "efs/kv_key.h"
 #include "efs/meta_apply.h"
 #include <assert.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -96,6 +99,8 @@ static int host_publish_authority(struct efs_raft_host *p, const struct efs_chun
 { (void)p; (void)row; (void)claim; *epoch = r->publish_epoch; return cut_record ? EFS_ERR_STALE : EFS_OK; }
 static void efs_telemetry_log(int l, const char *f, ...) { (void)l; (void)f; }
 int efs_meta_apply_get_inode(struct efs_kv *kv, efs_ino_t ino, struct efs_meta_row *out) { (void)kv; (void)ino; memset(out, 0, sizeof(*out)); out->content_epoch = row_epoch; return EFS_OK; }
+static int host_report_repacking; /* K664: set around a repack pass */
+static unsigned host_reads_enter(void){return 0;} static void host_reads_leave(const unsigned *h){(void)h;} 
 static void host_report_once(const struct efs_chunk_rec *r, uint32_t c, const struct efs_ino_size_rec *ir, uint32_t ic, uint32_t f, const struct efs_opid *se, const struct efs_report_pubid *pu, struct efs_msg_inode_reply *out)
 { (void)r; (void)c; (void)ir; (void)ic; (void)f; (void)se; (void)pu; n_once++; row_epoch += (uint64_t)epoch_step; clock_us += (uint64_t)(stale_runs ? tick_us : 0); if (n_once <= stale_runs) { out->status = EFS_INODE_RPC_STALE; host_report_note.phase = "wait"; } else if (n_once <= busy_runs) { out->status = EFS_INODE_RPC_BUSY; host_report_note.phase = "wait"; } else { out->status = EFS_INODE_RPC_OK; host_report_note.phase = NULL; } }
 '''
@@ -243,6 +248,9 @@ REC_PRE = r'''
 #include "efs/raft.h"
 #include "efs/txn.h"
 #include <assert.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <stdlib.h>
 #include <string.h>
 #define HOST_REC_MAX 32u

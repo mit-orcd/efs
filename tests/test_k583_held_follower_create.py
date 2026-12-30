@@ -28,6 +28,7 @@ _i = text.find('static __thread int host_from_member;')
 # source without the bound: the mark exists, nothing reads it, so the cases run and show the 30 s
 HOP = text[_i:text.index('\n}', text.index('static int host_no_second_hop(', _i)) + 2] if _i >= 0 else 'static __thread int host_from_member;\n'
 HOP += '\nstatic __thread __attribute__((unused)) int host_request_unhosted; /* K590: the sliced forward clears it */\n'
+HOP += 'static __thread __attribute__((unused)) int host_request_proposed; /* K664: the sliced forward sets it */\n'
 
 HARNESS = r'''
 #include "efs/common.h"

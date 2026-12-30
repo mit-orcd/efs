@@ -31,6 +31,9 @@ code = r'''
 #include "efs/raft.h"
 #include "efs/session.h"
 #include <stdio.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>

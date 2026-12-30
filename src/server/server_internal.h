@@ -231,6 +231,11 @@ int server_raft_host_put_orphan_proof(const struct efs_put_ticket *t, const uint
 int server_raft_host_degraded_now(uint8_t group, uint64_t *chunks);
 /* K589: did this member's stop cut a forward of the request this thread is serving. */
 void server_raft_host_request_begin(void);
+void server_raft_host_request_stamp(uint64_t stamp);
+int server_raft_host_request_proposed(void);
+/* K664: taken before a request's first read of the metadata store, looked at again after its last one. */
+uint64_t server_raft_host_read_stamp(void);
+int server_raft_host_read_stable(uint64_t stamp);
 int server_raft_host_request_cut(void);
 /* K590: did that request need a coordinator group this member does not host; if so, serve it on a member of both. */
 int server_raft_host_request_unhosted(void);

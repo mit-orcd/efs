@@ -26,7 +26,7 @@ entry_start=s.index('void server_raft_host_submit(')
 entry_end=s.index('#if EFS_FAULTS',entry_start)
 handler_start=s.index('    if(clen && cmd[0]==EFS_MD_REQ_CLOSE_APPEND_NEXT)',entry_end)
 handler_end=s.index('    if (clen >= HOST_CFG_LEN',handler_start)
-submit=(function('static void host_serving_forward_restore(')+s[entry_start:entry_end]+
+submit=('static unsigned host_reads_enter(void){return 0;} static void host_reads_leave(const unsigned *h){(void)h;} static int host_request_proposed __attribute__((unused)); struct host_moved_guard { uint64_t seen; int proposed; uint8_t cmd; void *out; }; static void host_submit_moved(const struct host_moved_guard *g) { (void)g; }\n' 'static uint64_t server_raft_host_read_stamp(void) { return 0; } /* K664 */\n'+function('static void host_serving_forward_restore(')+s[entry_start:entry_end]+
         s[handler_start:handler_end]+'\n    out->rc=EFS_ERR_UNSUPPORTED;\n}\n')
 
 code = r'''
@@ -35,6 +35,9 @@ code = r'''
 #include "efs/kv_key.h"
 #include "efs/raft.h"
 #include <assert.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <stdio.h>
 #include <string.h>
 #include "efs/meta_cmd.h"

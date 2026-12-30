@@ -27,6 +27,7 @@ context = h[h.index('struct host_txn_read_context {'):h.index('static int host_t
 extra = ''
 if fixed:
     flags = 'static __thread int host_submit_stopped, host_request_cut, host_request_unhosted;\n'
+    flags += 'static __thread uint64_t host_request_stamp; static __thread int host_request_stamped, host_request_proposed; static __thread unsigned host_request_read_groups;\n'
     extra = cut(h, 'void server_raft_host_request_begin(') + cut(h, 'void server_raft_host_forward_dual(') + cut(h, 'int server_raft_host_request_unhosted(') + cut(p, 'static void unhosted_reply(')
     assert p.count('unhosted_reply(type,') == 1
     assert 'host_request_unhosted = 0;' in cut(h, 'void server_raft_host_request_begin(')
@@ -45,6 +46,9 @@ code = r'''
 #include "efs/raft.h"
 #include "efs/kv_key.h"
 #include <assert.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <stdio.h>
 #include <string.h>
 #define HOST_NGROUPS 2

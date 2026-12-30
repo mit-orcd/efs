@@ -10,6 +10,9 @@ b = s.index('        case EFS_MSG_BENCH_PUT:', a)
 case = s[a:b]
 code = r'''
 #define stop_cut_reply(t,i,s,p,c) ((void)0) /* K589: its own test */
+#define stamped_send(c,t,p,n,s,r,b,l) (efs_conn_send_msg(c,r,b,l), 0) /* K664: its own test */
+static int close_conn;
+#define import_replaces(ok, r) 0
 #include "efs/protocol.h"
 #include "efs/opid.h"
 #include <assert.h>

@@ -57,7 +57,7 @@ host_path=Path(os.environ.get('EFS_U4_FLOCK_HOST_SOURCE',root/'src/server/raft_h
 handler_path=Path(os.environ.get('EFS_U4_FLOCK_HANDLER_SOURCE',root/'src/server/handler.c'));handler=handler_path.read_text()
 def fn(text,name):
  a=text.index(name);return text[a:text.index('\n}',a)+2]
-support=hold_fixture.host_support.replace('#include "efs/raft.h"','#include "efs/raft.h"\n#include <pthread.h>\n#define HOST_LOCK_LEN 65\n#define HOST_LOCK_ORDER_AT 81\n#define HOST_LOCK_IDENT_LEN (HOST_LOCK_ORDER_AT + 16 + 8 * EFS_LOCK_EXC_MAX)\n#define APPLY_LOG(...) do{if(0)printf(__VA_ARGS__);}while(0)').replace('int running;','int running;pthread_mutex_t wait_mu;').replace('static int host_hosts(', 'static int hosted=1;\nstatic int host_hosts(').replace('(void)h;(void)g;return 1;','(void)h;(void)g;return hosted;')
+support=hold_fixture.host_support.replace('#include "efs/raft.h"','#include "efs/raft.h"\n#include <pthread.h>\n#define host_read_mark(h,s) ((void)0)\n#define host_read_mark_group(h,g) ((void)0)\n#define host_read_mark_all() ((void)0)\n#define HOST_LOCK_LEN 65\n#define HOST_LOCK_ORDER_AT 81\n#define HOST_LOCK_IDENT_LEN (HOST_LOCK_ORDER_AT + 16 + 8 * EFS_LOCK_EXC_MAX)\n#define APPLY_LOG(...) do{if(0)printf(__VA_ARGS__);}while(0)').replace('int running;','int running;pthread_mutex_t wait_mu;').replace('static int host_hosts(', 'static int hosted=1;\nstatic int host_hosts(').replace('(void)h;(void)g;return 1;','(void)h;(void)g;return hosted;')
 extra=r'''
 static int queued,signals,after_grant,allow_wait;
 static int pack_lock_cmd(uint8_t*,uint32_t*,uint8_t,const struct efs_lock_req*);

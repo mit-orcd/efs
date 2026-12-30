@@ -26,6 +26,8 @@ code=r'''
 #include <unistd.h>
 #define HOST_INBOX_MAX 8
 #define HOST_NGROUPS 2
+#define host_import_sample(h,seen) ((void)(h),(void)(seen)) /* K664: no import here */
+#define host_import_lower(h,seen) ((void)0)
 #define EFS_RAFT_RECV_MAX 2
 #define EFS_RAFT_AE_BYTES 256
 #define EFS_WIRE_RAFT_HDR_LEN 4

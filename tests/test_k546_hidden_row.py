@@ -23,6 +23,9 @@ fn = s[a:s.index('\n}\n', s.index('int server_raft_host_inode_reaped(')) + 3]
 
 C = r'''
 #include <assert.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -35,6 +38,8 @@ struct efs_kv;
 struct efs_meta_row { int unused; };
 struct efs_raft_host { struct efs_kv *kv; int raft_id; };
 static struct efs_raft_host host = { (struct efs_kv *)1 }, *g_host = &host;
+static uint64_t server_raft_host_read_stamp(void) { return 0; }
+static int server_raft_host_read_stable(uint64_t s) { (void)s; return 1; } /* K664 */
 static int host_accepting(struct efs_raft_host *h) { (void)h; return 1; }
 static int host_hosts(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 1; }
 static int host_group_incompatible(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 0; }
