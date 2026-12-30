@@ -36,7 +36,7 @@ Minutes: M measured in 1.0.3, P 1.0.1's part time, T a trial, planned = never me
 | C | p5 | the whole qualification cell over RDMA | 90 M | IN: the four POSIX suites (111 s). BEYOND: the cell's other gates | test plan: Q3R kept whole, its other gates qualify older rows |
 | C | a13 again | the expected red card line, run alone | 1 M | BEYOND: a planned repeat | 1.0.3 did it |
 | C | p7 a, b, c | row cells of 1.0.1 | 27 P, 5 T, 22 T | BEYOND | older rows |
-| C | old-store cell | 1.0.4 opens a 1.0.3 store | 10 M (the Dec 30 trial) | BEYOND | D253's sentence "1.0.4 opens the stores of 1.0.3"; after a drop the sentence rests on the trial at `ed63fed421b1` |
+| C | old-store cell | 1.0.4 opens a 1.0.3 store | 10 M (the Dec 30 trial) | kept by Mike's word, Dec 30 | D253's sentence "1.0.4 opens the stores of 1.0.3"; once, on S, an exception to D261 for this release only (relayed by the tech lead) |
 | D | p7 f | K465 pairs over RDMA | 32 T | BEYOND | older row |
 | D | p7k122 | K122 one run; over 1.00 s it builds 1.0.1 and runs 50 pairs | 1 T | BEYOND | older row; the 50 pairs are a second series |
 | X | p6b | K22 snapshot import | 105 P | BEYOND: long group, no 1.0.4 row | older rows |
@@ -47,9 +47,10 @@ Minutes: M measured in 1.0.3, P 1.0.1's part time, T a trial, planned = never me
 
 ## Duration
 
-- **IN only:** 0 if S is the commit level 2 ran on and the four suites ran there over both transports. Otherwise the four
+- **IN and the old-store cell:** about 10 min, the cell's own time (10 M), if S is the commit level 2 ran on and the four
+  suites ran there over both transports. Otherwise the four
   suites over TCP and over RDMA side by side, about 5 min planned (111 s measured over RDMA; build and cluster start not
-  timed). `p5.sh` takes `P5_GATES`; `p4.sh` has no such selector, so TCP runs as the `qualify.py` line of the
+  timed), beside the cell on another host, so still about 10 min. `p5.sh` takes `P5_GATES`; `p4.sh` has no such selector, so TCP runs as the `qualify.py` line of the
   [test plan](../../testing/test-plan.md) or `p4.sh` gets that one line.
 - **The plan as written:** about 3 h.
 - **If S is not level 2's commit:** the chart cites only the same commit (the plan said "same trees"), so what level 2 ran
