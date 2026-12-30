@@ -2234,7 +2234,8 @@ static int get_pool_run_budgeted(struct chunk_get_job *jobs, uint32_t batch)
         return 0;
     }
     bp.remaining = (int)batch;
-    unsigned base = (unsigned)__sync_fetch_and_add(&g_get_pool.rr, 1);
+    /* K604: a batch takes `batch` consecutive workers, so the next batch starts after them. */
+    unsigned base = (unsigned)__sync_fetch_and_add(&g_get_pool.rr, (int)batch);
     for (uint32_t i = 0; i < batch; i++) {
         unsigned si = (unsigned)get_pool_shard(0, base + i);
         int rc = EFS_OK;
