@@ -5,12 +5,14 @@ drop. Three members (member 3 at 4 MiB, then restarted with room).
 usage: lane_close.py TREE   (a built tree: all efsd efs-mgmt tests/faults/efsd tests/faults/fullwait-client;
 EFS_STORE_ROOT, TMPDIR set)
 A: write(), fsync(), O_APPEND write() of 4096 on the full store, close(). Member 3 gets room. B: pwrite() of 2048 at the
-old end, fsync(), close(). Then both mounts report size and bytes. On the repair a hold keeps A's release between its
-last store attempt and the drop until B is done; the base tree has no such hook and no drop."""
+old end, fsync(), close(). A's mount is stopped (SIGSTOP) from before the restart until B is done; on the repair a hold
+keeps A's release between its last store attempt and the drop. Then both mounts report size and bytes. The base tree has
+no such hook and no drop."""
 import errno
 import fcntl
 import os
 import re
+import signal
 import sys
 import tempfile
 import time
@@ -56,6 +58,9 @@ def main():
         _, cerr, _ = timed(os.close, fd)
         print(f'A: O_APPEND write()={werr} close()={cerr}', flush=True)
         time.sleep(3)
+        # A runs nothing while member 3 gets room and B writes: none of its own flushes can store its bytes first.
+        a.p.send_signal(signal.SIGSTOP)
+        stopped = time.monotonic()
         cluster.stop(3)
         cluster.start(3, quota='1G')
         cluster.wait_members([1, 2, 3], 3)
@@ -64,8 +69,11 @@ def main():
         if g is not None:
             said += [timed(os.pwrite, g, theirs, CHUNK)[1], timed(os.fsync, g)[1], timed(os.close, g)[1]]
         held = 'test-give-back-hold' in a.logp.read_text(errors='replace')
-        print(f'B: open/pwrite/fsync/close={said}; A release held={held}', flush=True)
+        seen = timed(os.stat, b.path / 'f')[0]
+        print(f'B: open/pwrite/fsync/close={said}; st_size then {seen.st_size if seen else "-"}; A release held={held}', flush=True)
         hold.unlink(missing_ok=True)
+        print(f'A was stopped {time.monotonic() - stopped:.1f} s', flush=True)
+        a.p.send_signal(signal.SIGCONT)
         time.sleep(45)
         for what, mount in (('A', a), ('B', b)):
             st, serr, _ = timed(os.stat, mount.path / 'f')
