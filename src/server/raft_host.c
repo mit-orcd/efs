@@ -30894,6 +30894,12 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
             if (rc == EFS_OK && nent > 0)
                 rc = EFS_ERR_NOT_EMPTY;
         }
+#if EFS_FAULTS
+        /* Test hook: parks a rename over a directory right after its emptiness check, before the target's dseq and
+         * row versions are observed. */
+        if (rc == EFS_OK)
+            host_fault_hold_file("EFS_FAULT_RENAME_HOLD_EMPTY_FILE");
+#endif
         if (rc == EFS_OK) {
             held = efs_lease_any(h->kv, nrow.ino, nrow.generation);
             if (held < 0)
