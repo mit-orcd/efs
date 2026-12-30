@@ -20,6 +20,13 @@ three figures. A unit for it with a listing that repeats two names. After that c
 to its 2^22 checkpoint, and step 7 (cluster A to 2^27) as written. Nothing beyond 2^27 is started: that stays
 Mike's decision, and his word today is "not yet".
 
+P5. TWO THINGS THE 1.0.4 LINE DOES DIFFERENTLY; TAKE ITS FORM AT YOUR NEXT JOIN
+- host_formation_complete(): 1.0.4 carries it in the form of commit 952871702c on branch claude/104-meta
+  ("formation_complete reads the store until it has answered 1"). Your form reads the store four times under
+  h->mu at every status request. When you join next, keep the 1.0.4 form and drop yours; do not merge the two.
+- --meta-fill stays out of 1.0.4. It is a loader for your track and stays on your branch, with the corrected
+  count of P0.
+
 WHAT HAPPENS WITH YOUR WORK
 - First, by another session, from your branch as it is: what leaves a normal server, its stores and its
   messages unchanged: part A (the moves into libefs-meta.a), formation_complete, reading a stopped store, and
