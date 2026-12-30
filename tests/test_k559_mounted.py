@@ -7,7 +7,7 @@ Members 1 and 2 hold their replies to fragment GETs of the chunks named in the h
 fragments of those chunks are silent while metadata answers. Files have HEAD chunks that are never held. Cases:
   back      silent for 20 s: read() returns the bytes.
   never     silent: read() fails with EIO after about 30 s, and the mount's log says "not reached".
-  signal    silent for 12 s, SIGALRM with a handler every 2 s, SA_RESTART on and off: the whole read(), no EINTR.
+  signal    silent for 20 s, SIGUSR1 with a handler every 5 s, SA_RESTART on and off: the whole read(), no EINTR.
   kill      kill -9 ends the waiting reader.
   crowd     80 processes wait in read(); another file is read meanwhile.
   ahead     a sequential reader joins a read-ahead whose reply is held for 20 s: bytes.
@@ -52,16 +52,14 @@ print(out, '%.1f' % (time.monotonic() - start), flush=True)
 SIGNALLED = r'''
 import ctypes, os, signal, sys, time, hashlib
 seen = []
-signal.signal(signal.SIGALRM, lambda *_: seen.append(1))
-signal.siginterrupt(signal.SIGALRM, sys.argv[4] == 'eintr')
+signal.signal(signal.SIGUSR1, lambda *_: seen.append(1))
+signal.siginterrupt(signal.SIGUSR1, sys.argv[4] == 'eintr')
 libc = ctypes.CDLL(None, use_errno=True)
 libc.pread.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_long]
 libc.pread.restype = ctypes.c_ssize_t
 fd = os.open(sys.argv[1], os.O_RDONLY); lo, n = int(sys.argv[2]), int(sys.argv[3]) - int(sys.argv[2])
 buf = ctypes.create_string_buffer(n); start = time.monotonic()
-signal.setitimer(signal.ITIMER_REAL, 2, 2)
 got = libc.pread(fd, buf, n, lo); e = ctypes.get_errno()
-signal.setitimer(signal.ITIMER_REAL, 0)
 out = 'errno %d' % e if got < 0 else hashlib.sha256(buf.raw[:got]).hexdigest() if seen else 'no signal'
 print(out, '%.1f' % (time.monotonic() - start), flush=True)
 '''
@@ -89,6 +87,10 @@ def ended(p, limit=90):
 def main():
     import hashlib
     red, mounts = [], []
+    only = os.environ.get('K559_CASES', '').split()
+
+    def cell(name):
+        return not only or name in only
 
     def case(name, ok, told):
         print('%s: %s: %s' % (name, told, 'PASS' if ok else 'FAIL'), flush=True)
@@ -112,74 +114,83 @@ def main():
         mounts = [w, b]
         want = lambda n: hashlib.sha256(data[n][HEAD * CS:]).hexdigest()
 
-        holding(True)
-        p = reader(b.path / 'back')
-        time.sleep(20)
-        holding(False)
-        what, took = ended(p)
-        case('back', what == want('back') and 19 <= took < 45, '%s after %.1f s' % (what[:16], took))
-
-        holding(True)
-        what, took = ended(reader(b.path / 'never'))
-        case('never', what == 'errno %d' % errno.EIO and 28 <= took < 60 and 'read not reached' in b.text(),
-             '%s after %.1f s' % (what, took))
-
-        for how in ('restart', 'eintr'):
-            # (a file of its own each: the first read leaves bytes in the client's read cache)
+        if cell('back'):
             holding(True)
-            timer = threading.Timer(12, holding, [False])
+            p = reader(b.path / 'back')
+            time.sleep(20)
+            holding(False)
+            what, took = ended(p)
+            case('back', what == want('back') and 19 <= took < 45, '%s after %.1f s' % (what[:16], took))
+
+        if cell('never'):
+            holding(True)
+            what, took = ended(reader(b.path / 'never'))
+            case('never', what == 'errno %d' % errno.EIO and 28 <= took < 60 and 'read not reached' in b.text(),
+                 '%s after %.1f s' % (what, took))
+
+        if cell('signal'):
+            for how in ('restart', 'eintr'):
+                # (a file of its own each: the first read leaves bytes in the client's read cache)
+                holding(True)
+                q = subprocess.Popen([sys.executable, '-c', SIGNALLED, str(b.path / ('signal-' + how)), str(HEAD * CS),
+                                      str(CHUNKS * CS), how], stdout=subprocess.PIPE, text=True, **k.NO_COPY)
+                for _ in range(3):
+                    time.sleep(5)
+                    if q.poll() is None:
+                        q.send_signal(signal.SIGUSR1)
+                time.sleep(5)
+                holding(False)
+                what, took = ended(q)
+                case('signal-' + how, what == want('signal-' + how) and 19 <= took < 45,
+                     '%s after %.1f s' % (what[:16], took))
+
+        if cell('kill'):
+            p = reader(b.path / 'kill')
+            time.sleep(8)
+            p.kill()
+            sent = time.monotonic()
+            p.wait(timeout=60)
+            case('kill', time.monotonic() - sent < 10, 'gone %.1f s after kill -9' % (time.monotonic() - sent))
+
+        if cell('crowd'):
+            ps = [reader(b.path / ('crowd%d' % n)) for n in range(80)]
+            time.sleep(4)
+            what, took = ended(reader(b.path / 'healthy', 0, HEAD * CS))
+            waiting = sum(p.poll() is None for p in ps)
+            case('crowd', what == hashlib.sha256(data['healthy'][:HEAD * CS]).hexdigest() and took < 15 and waiting == 80,
+                 'healthy file in %.1f s with %d of 80 waiting' % (took, waiting))
+            holding(False)
+            ends = [ended(p)[0] for p in ps]
+            good = hashlib.sha256(crowd[HEAD * CS:]).hexdigest()
+            case('crowd-back', all(e == good for e in ends), '%d of 80 got the bytes' % sum(e == good for e in ends))
+
+        if cell('ahead'):
+            holding(True)
+            timer = threading.Timer(20, holding, [False])
             timer.start()
-            what, took = ended(subprocess.Popen([sys.executable, '-c', SIGNALLED, str(b.path / ('signal-' + how)),
-                                                 str(HEAD * CS), str(CHUNKS * CS), how], stdout=subprocess.PIPE,
-                                                text=True, **k.NO_COPY))
-            timer.cancel()
-            holding(False)
-            case('signal-' + how, what == want('signal-' + how) and 11 <= took < 40,
+            start, got = time.monotonic(), b''
+            fd = os.open(b.path / 'ahead', os.O_RDONLY)
+            try:
+                while len(got) < CS * CHUNKS:
+                    piece = os.pread(fd, CS, len(got))
+                    assert piece, 'short at %d' % len(got)
+                    got += piece
+                case('ahead', got == data['ahead'], 'sequential read in %.1f s' % (time.monotonic() - start))
+            except OSError as e:
+                case('ahead', False, 'errno %d after %.1f s' % (e.errno, time.monotonic() - start))
+            finally:
+                os.close(fd)
+                timer.cancel()
+                holding(False)
+
+        if cell('one-down'):
+            os.kill(c.procs[3].pid, signal.SIGSTOP)
+            try:
+                what, took = ended(reader(b.path / 'one-down', 0, CS * CHUNKS))
+            finally:
+                os.kill(c.procs[3].pid, signal.SIGCONT)
+            case('one-down', what == hashlib.sha256(data['one-down']).hexdigest() and took < 30,
                  '%s after %.1f s' % (what[:16], took))
-
-        p = reader(b.path / 'kill')
-        time.sleep(8)
-        p.kill()
-        sent = time.monotonic()
-        p.wait(timeout=60)
-        case('kill', time.monotonic() - sent < 10, 'gone %.1f s after kill -9' % (time.monotonic() - sent))
-
-        ps = [reader(b.path / ('crowd%d' % n)) for n in range(80)]
-        time.sleep(4)
-        what, took = ended(reader(b.path / 'healthy', 0, HEAD * CS))
-        waiting = sum(p.poll() is None for p in ps)
-        case('crowd', what == hashlib.sha256(data['healthy'][:HEAD * CS]).hexdigest() and took < 15 and waiting == 80,
-             'healthy file in %.1f s with %d of 80 waiting' % (took, waiting))
-        holding(False)
-        ends = [ended(p)[0] for p in ps]
-        good = hashlib.sha256(crowd[HEAD * CS:]).hexdigest()
-        case('crowd-back', all(e == good for e in ends), '%d of 80 got the bytes' % sum(e == good for e in ends))
-
-        holding(True)
-        timer = threading.Timer(20, holding, [False])
-        timer.start()
-        start, got = time.monotonic(), b''
-        fd = os.open(b.path / 'ahead', os.O_RDONLY)
-        try:
-            while len(got) < CS * CHUNKS:
-                piece = os.pread(fd, CS, len(got))
-                assert piece, 'short at %d' % len(got)
-                got += piece
-            case('ahead', got == data['ahead'], 'sequential read in %.1f s' % (time.monotonic() - start))
-        except OSError as e:
-            case('ahead', False, 'errno %d after %.1f s' % (e.errno, time.monotonic() - start))
-        finally:
-            os.close(fd)
-            timer.cancel()
-            holding(False)
-
-        os.kill(c.procs[3].pid, signal.SIGSTOP)
-        try:
-            what, took = ended(reader(b.path / 'one-down', 0, CS * CHUNKS))
-        finally:
-            os.kill(c.procs[3].pid, signal.SIGCONT)
-        case('one-down', what == hashlib.sha256(data['one-down']).hexdigest() and took < 30,
-             '%s after %.1f s' % (what[:16], took))
     finally:
         holding(False)
         for m in reversed(mounts):
