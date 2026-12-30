@@ -1731,6 +1731,11 @@ tests/test_put_ticket: tests/test_put_ticket.o $(LIB)
 tests/test_k122_late_report: tests/test_k122_late_report.o $(LIB)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
 
+# Manual K380 regression on a private cluster, expected red pending repair.
+.PHONY: test-k380-manual
+test-k380-manual: efs-fuse efs-mgmt tests/faults/efsd
+	python3 tests/live/k380_reclaim_rebuild.py
+
 tests/test_put_orphan: tests/test_put_orphan.o $(LIB)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
 

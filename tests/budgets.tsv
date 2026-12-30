@@ -23,6 +23,7 @@
 # Manual only (outside both timed recipes): make test-k435-manual, tests/live/k435_ended_sessions.py
 # Test catalogue (W171 1b): the file also lists every `make test` command.
 # Columns: command, budget_s, slots, reason, target, subsystem, purpose, optional requires.
+# Manual only (outside both timed recipes): make test-k380-manual, tests/live/k380_reclaim_rebuild.py
 #   store-scratch: this command needs a durable store in the runner TMPDIR.
 #   Unmarked commands run regardless of the store capability probe.
 #   target     test (the fast recipe) or test-long; tests/test_make_test_recipe.py
