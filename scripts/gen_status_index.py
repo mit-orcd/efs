@@ -70,13 +70,50 @@ def read_rows(kdir):
     return rows
 
 
+# Words before a release number that mean the Track line does not place the row there.
+NOT_PLACED_BEFORE = (
+    ('after', r'\bafter\s*$'),
+    ('not in', r'\bnot in\s*$'),
+    ('dropped from', r'\bdropped from\s*$'),
+    ('was', r'\bwas\s*$'),
+    ('until', r'\buntil\s*$'),
+    ('measured on', r'\bmeasured on\s*$'),
+    ('not proposed for', r'\bnot proposed for\s*$'),
+    ('below the bar of', r'\bbelow the bar of\s*$'),
+    ('out of', r'\bout of\s*$'),
+    ('left', r'\bleft\s*$'),
+    ('had named', r'\bhad named\b[^;()]*$'),
+)
+# Words after a release number that mean the same.
+NOT_PLACED_AFTER = (
+    ('before that', r'^\s+before that\b'),
+)
+# Forms whose meaning no rule decides: the whole line goes under "no release".
+UNDECIDED = (
+    ('1.x or 1.y', r'1\.\d+(?:\.\d+)?\s+or\s+1\.\d+'),
+    ('named limit of', r'\bnamed limit of\s+1\.\d+'),
+    ('stays in ... if', r'\bstays in\s+1\.\d+(?:\.\d+)?\s+if\b'),
+)
+
+
+def undecided(row):
+    return bool(row['track']) and any(re.search(rx, row['track'], re.I) for _, rx in UNDECIDED)
+
+
 def releases(row):
-    if not row['track']:
+    """Releases and packages in which the Track line places the row."""
+    if not row['track'] or undecided(row):
         return []
+    track = row['track']
     out = []
-    for r in RELEASE.findall(row['track']):
-        if r not in out:
-            out.append(r)
+    for m in RELEASE.finditer(track):
+        before, after = track[:m.start()], track[m.end():]
+        if any(re.search(rx, before, re.I) for _, rx in NOT_PLACED_BEFORE):
+            continue
+        if any(re.search(rx, after, re.I) for _, rx in NOT_PLACED_AFTER):
+            continue
+        if m[0] not in out:
+            out.append(m[0])
     return out
 
 
@@ -138,8 +175,8 @@ def by_release(rows):
         for r in releases(row):
             groups.setdefault(r, []).append(row)
     out = ['# K rows by release or package', '', NOTE, '',
-           'A row is listed under every release or package its Track line names. '
-           'A row whose Track line names none, or that has no Track line, is under "no release". '
+           'A row is listed under every release or package in which its Track line places it. '
+           'A row whose Track line places it in none, or that has no Track line, is under "no release". '
            'The Track line itself is on the row page.', '',
            '| Release or package | Rows | Not closed |', '| --- | ---: | ---: |']
     keys = sorted(groups, key=rel_key)
