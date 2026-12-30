@@ -188,6 +188,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k171-commit-') as d:
     slow=str(Path(d)/'slow')
     cmd=shlex.split(os.environ.get('CC','cc'))+cflags()+shlex.split(os.environ.get('EXTRA_CFLAGS',''))+['-std=gnu11','-D_GNU_SOURCE','-pthread',
         '-I'+str(root/'include'),'-I'+str(root/'src/client'),'-I'+str(root/'tests'),
-        '-DEFS_WAIT_B_MS=50u','-DEFS_K171_SLOW_MEMBER',str(proof),str(root/'src/client/progress.c')]
+        '-DEFS_WAIT_B_MS=50u','-DEFS_K171_SLOW_MEMBER',str(proof),str(root/'src/client/progress.c'),
+        str(root/'src/client/degraded_reason.c')]
     subprocess.run(cmd+['-o',slow],check=True,timeout=60)
     subprocess.run(wrap()+[slow],check=True,timeout=10)

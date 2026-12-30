@@ -1818,8 +1818,8 @@ red-k464: tests/k464_degraded.c
 	@out=$$(mktemp -d "$${TMPDIR:-/tmp}/k464.XXXXXXXX") && \
 	$(CC) $(CFLAGS) $(INCLUDES) -I. -o "$$out/unit" $< src/client/progress.c src/client/degraded_reason.c -lpthread && "$$out/unit"
 
-tests/test_data_commit tests/test_data_commit_index tests/test_k490_lost_copy: %: %.c tests/test_data_commit.c src/client/data_commit.c src/client/progress.c src/client/progress.h src/client/client_internal.h include/efs/protocol.h
-	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< src/client/progress.c -lpthread
+tests/test_data_commit tests/test_data_commit_index tests/test_k490_lost_copy: %: %.c tests/test_data_commit.c src/client/data_commit.c src/client/progress.c src/client/progress.h src/client/client_internal.h include/efs/protocol.h src/client/degraded_reason.c src/client/degraded_reason.h
+	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< src/client/progress.c src/client/degraded_reason.c -lpthread
 # Publication coalescing is shared by the real worker and its policy gate.
 src/server/raft_host.o tests/test_query_refresh: src/server/query_refresh.h src/server/query_export_lease.h
 src/server/read_proof.o: src/server/read_index_pair_remote.h
