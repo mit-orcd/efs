@@ -6256,7 +6256,7 @@ static __thread int host_request_proposed;
 
 void server_raft_host_request_begin(void)
 {
-    host_request_stamped = 0;
+    /* not host_request_stamped: the handler stamps before it calls this, and a connection thread stays one */
     host_request_proposed = 0;
     host_request_read_groups = 0;
     host_request_cut = 0;
