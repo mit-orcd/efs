@@ -223,7 +223,7 @@ enum { D173_LIMIT""")
             d173_apply_group = r->group;
             rc = r->apply(r->app, idx, term, cmd, clen);
             d173_apply_index = 0;""")
-        marker = "                rc = efs_kv_lsm_scan_work(h->kv, NULL, 0,"
+        marker = "                rc = efs_kv_lsm_scan_work(h->kv, inode_prefix, sizeof(inode_prefix),"
         edit(host, marker, "                d173_discovery = (uint64_t)group + 1;\n" + marker)
         marker = "                        orphan_scan_cb, &scan, resume, &n);"
         edit(host, marker, marker + "\n                d173_discovery = 0;")

@@ -12266,14 +12266,33 @@ static void host_gc_orphan_pass(struct efs_raft_host *h, uint8_t group, uint32_t
              * Charge each inclusive restart to the same 4096 merged-key budget.
              * Keep all results local until the pass succeeds. */
             enum { SLICE = 256, SLICES = 4096 / SLICE };
+            /* Only inode rows in shards owned by this group can be hints.
+             * A three-byte cursor starts an unvisited shard. Longer cursors
+             * resume inclusive work within it, including hidden deletes.
+             * The even group starts at zero, not its ledger anchor (two). */
+            uint32_t shard = scan.skip_len
+                ? ((uint32_t)scan.skip[0] << 8) | scan.skip[1]
+                : (anchor & 1u);
             for (unsigned page = 1; ; page++) {
                 uint8_t resume[EFS_KV_KEY_MAX];
                 uint32_t n = 0;
                 if (!__atomic_load_n(&h->gc_running, __ATOMIC_ACQUIRE)) return;
-                rc = efs_kv_lsm_scan_work(h->kv, NULL, 0,
+                uint8_t inode_prefix[3] = {(uint8_t)(shard >> 8),
+                                           (uint8_t)shard, EFS_KV_KIND_INODE};
+                rc = efs_kv_lsm_scan_work(h->kv, inode_prefix, sizeof(inode_prefix),
                         scan.skip_len ? scan.skip : NULL, scan.skip_len, SLICE,
                         orphan_scan_cb, &scan, resume, &n);
-                if (rc != 1 || !n) break; /* exhausted, callback stop or error */
+                if (rc == 0) {
+                    /* Even an empty shard costs a slice. Publish the next
+                     * prefix if the pass runs out of work or hint slots. */
+                    shard += 2;
+                    if (shard > EFS_KV_SHARD_MASK) break;
+                    resume[0] = (uint8_t)(shard >> 8);
+                    resume[1] = (uint8_t)shard;
+                    resume[2] = EFS_KV_KIND_INODE;
+                    n = sizeof(inode_prefix);
+                    rc = 1;
+                } else if (rc != 1 || !n) break; /* callback stop or error */
                 /* A work stop may end on a tombstone the callback never saw. */
                 memcpy(scan.last, resume, n);
                 scan.last_len = n;

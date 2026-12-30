@@ -78,11 +78,15 @@ static int host_gc_propose(struct efs_raft_host *p, uint8_t group,
     return EFS_OK;
 }
 static uint64_t ino(unsigned i) { return 4ull*i + (1-gi); }
-static void row(struct kv_mtab *mt, uint64_t id, int links, uint64_t gen)
+static void row_at(struct kv_mtab *mt, unsigned shard, uint64_t id, int links, uint64_t gen)
 {
-    uint8_t k[11]={0, (uint8_t)(gi+1), EFS_KV_KIND_INODE}, v[17];
+    uint8_t k[11]={(uint8_t)(shard>>8), (uint8_t)shard, EFS_KV_KIND_INODE}, v[17];
     wr64be(k+3,id); wr64be(v,id); wr64be(v+8,gen); v[16]=(uint8_t)links;
     assert(!kv_mtab_set(mt, links == -1 ? KV_OP_DEL : KV_OP_PUT, k,11,v,links == -2 ? 1 : 17));
+}
+static void row(struct kv_mtab *mt, uint64_t id, int links, uint64_t gen)
+{
+    row_at(mt,1-gi,id,links,gen);
 }
 static void marker(unsigned i)
 {
@@ -127,6 +131,46 @@ gc = (fn(host,'static int gc_gi(')
       + fn(host, 'static void host_gc_orphan_pass('))
 cases = r'''
 static void pass(void) { host_gc_orphan_pass(&h,(uint8_t)(gi*2),gi+1); }
+/* Empty shard prefixes still cost one scan. Crossing them must be
+ * bounded and eventually visit the last owned shard. */
+static void finish(void)
+{
+    for (unsigned i=0;i<130 && !h.orphan_discovery_done[gi];i++) pass();
+    assert(h.orphan_discovery_done[gi] && !h.orphan_discovery_len[gi]);
+}
+static void boundaries(void)
+{
+    reset(0);
+    unsigned first=1-gi, last=EFS_KV_SHARD_MASK-gi;
+    row_at(&db.mt,first,ino(1),0,1);
+    row_at(&db.mt,first+32,ino(2),0,2);
+    row_at(&db.mt,last,ino(3),0,3);
+    row_at(&db.mt,gi,ino(4),-2,4); /* corrupt row in the other group */
+    uint8_t unrelated[11]={0,(uint8_t)first,EFS_KV_KIND_DENTRY};
+    for (unsigned i=0;i<5000;i++) {
+        wr64be(unrelated+3,i);
+        assert(!kv_mtab_set(&db.mt,KV_OP_DEL,unrelated,11,NULL,0));
+    }
+    pass();
+    assert(proposals==1 && h.orphan_discovery_len[gi]==3);
+    const uint8_t *p=h.orphan_discovery_cursor[gi];
+    assert(!p[0] && p[1]==first+32 && p[2]==EFS_KV_KIND_INODE);
+    assert(t_scan_stats.keys==1 && yields==15 && !stats.gc_scan_errors);
+    finish();
+    assert(proposals==3 && t_scan_stats.keys==3 && !stats.gc_scan_errors);
+    for(unsigned i=0;i<3;i++)assert(seen[i]==ino(i+1) && generation[i]==i+1);
+
+    /* Exhaust the hint budget exactly at a shard boundary. The next
+     * shard's first key must neither disappear nor be visited twice. */
+    reset(0);
+    for (unsigned i=1;i<=32;i++) row_at(&db.mt,first,ino(i),0,i);
+    row_at(&db.mt,first+2,ino(33),0,33);
+    pass();
+    assert(proposals==32 && h.orphan_discovery_len[gi]==3);
+    assert(h.orphan_discovery_cursor[gi][1]==first+2);
+    finish();assert(proposals==33);
+    for(unsigned i=0;i<33;i++) assert(seen[i]==ino(i+1) && generation[i]==i+1);
+}
 static uint64_t cursor(void)
 {
     assert(h.orphan_discovery_len[gi]==11 && !h.orphan_discovery_done[gi]);
@@ -141,8 +185,8 @@ static void check(void)
     pass();
     assert(yields==15 && t_scan_stats.keys==4096 && cursor()==ino(4081));
     assert(proposals==3 && !h.orphan_discovery_len[1-gi]);
-    pass();
-    assert(h.orphan_discovery_done[gi] && !h.orphan_discovery_len[gi] && proposals==5);
+    finish();
+    assert(proposals==5);
     for (unsigned i=0;i<5;i++) assert(seen[i]==ino(ids[i]) && generation[i]==21);
     pass(); assert(proposals==5 && !stats.gc_scan_errors);
 
@@ -151,30 +195,31 @@ static void check(void)
     row(&db.mt,ino(5000),0,8);
     pass();
     assert(cursor()==ino(4081) && t_scan_stats.tombstones==4096 && !proposals);
-    pass(); assert(h.orphan_discovery_done[gi] && proposals==1 && seen[0]==ino(5000));
+    finish(); assert(proposals==1 && seen[0]==ino(5000));
 
     /* A callback refusal must resume before the first unconsumed live row. */
     reset(600);
     for (unsigned i=240;i<=272;i++) row(&db.mt,ino(i),0,4);
     pass(); assert(proposals==32 && cursor()==ino(271));
-    pass(); assert(proposals==33 && h.orphan_discovery_done[gi]);
+    finish(); assert(proposals==33);
     for (unsigned i=0;i<33;i++) assert(seen[i]==ino(240+i));
 
     reset(600);
     row(&db.mt,ino(100),0,7); action=MUTATE;
     pass();
-    assert(h.orphan_discovery_done[gi] && proposals==3);
+    assert(!h.orphan_discovery_done[gi] && proposals==3);
     assert(seen[0]==ino(100) && generation[0]==7);
     assert(seen[1]==ino(256)+2 && generation[1]==8 && seen[2]==ino(257));
     pass(); assert(proposals==4 && seen[3]==ino(40) && generation[3]==55);
     assert(stats.gc_orphan_seen[gi]==1);
+    kv_mtab_clear(&db.pending_mt);finish();assert(proposals==4);
 
     /* A later page fails. Discard the whole partial pass, including its cursor. */
     reset(5000); pass(); assert(cursor()==ino(4081));
     row(&db.mt,ino(4100),0,7); row(&db.mt,ino(4500),-2,0);
     pass(); assert(!proposals && stats.gc_scan_errors==1 && cursor()==ino(4081));
     row(&db.mt,ino(4500),1,1);
-    pass(); assert(h.orphan_discovery_done[gi] && proposals==1 && seen[0]==ino(4100));
+    finish(); assert(proposals==1 && seen[0]==ino(4100));
 
     reset(600); action=STOP;
     row(&db.mt,ino(200),0,9);
@@ -185,7 +230,7 @@ static void check(void)
 int main(void)
 {
     assert(!pthread_rwlock_init(&db.view_rw,NULL));
-    for(gi=0;gi<2;gi++) check();
+    for(gi=0;gi<2;gi++) { boundaries(); check(); }
     assert(!pthread_rwlock_destroy(&db.view_rw));
     puts("orphan discovery: both groups, bounded slices, cursor mutation, tombstones, ledger, cap, failure and stop PASS");
 }
