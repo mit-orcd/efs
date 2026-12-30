@@ -272,6 +272,29 @@ int main(void)
         assert(efs_export_lookup(&ex, TROOT, "rb-moved", &m) == EFS_OK && m.ino == b);
     }
 
+    /* K674: on a table with shard_bits above 0, removing one of two hard links returns EFS_OK,
+     * with keep_last 1 and with keep_last 0. */
+    for (int keep_last = 1; keep_last >= 0; keep_last--) {
+        struct efs_export sx;
+        efs_export_init(&sx, 1, "t");
+        sx.root.shard_bits = 3;
+        sx.root.shard_count = 8;
+        efs_ino_t v = H + 60 + keep_last;
+        assert(efs_export_create_with_ino(&sx, v, TROOT, S_IFREG | 0644, 0, 0, "s1") == v);
+        assert(efs_export_link(&sx, v, TROOT, "s2") == EFS_OK);
+        int rc = efs_export_unlink_name_ex(&sx, TROOT, "s2", keep_last);
+        if (rc != EFS_OK) {
+            fprintf(stderr, "K674 keep_last=%d: removing one of two hard links on a sharded table returned %d, want EFS_OK
+",
+                    keep_last, rc);
+            assert(0);
+        }
+        assert(efs_export_lookup(&sx, TROOT, "s2", NULL) != EFS_OK);
+        struct efs_inode m2;
+        assert(efs_export_lookup(&sx, TROOT, "s1", &m2) == EFS_OK && m2.ino == v);
+        efs_export_free(&sx);
+    }
+
     efs_export_free(&ex);
     puts("test_hardlink_alias: ok");
     return 0;
