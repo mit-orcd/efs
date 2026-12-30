@@ -247,8 +247,9 @@ int efs_meta_collect_append_completion(struct efs_kv *kv, efs_ino_t ino,
  * publications are scanned, never recorded. While a lower reservation stays OPEN, a pin that claims past the start
  * keeps the range too (K211). A caller that commits a release must check efs_meta_pub_staged_past, and for 2
  * efs_meta_pub_claimed_past, again after its PREPAREs. */
+/* wait_stage (the K625 give-back): a staged publication or a pin past the offset is EFS_ERR_BUSY, not a hole. */
 int efs_meta_collect_append_discard(struct efs_kv *, struct efs_kv *stored, efs_ino_t, uint64_t offset, int outcome,
-    int (*emit)(void *,const struct efs_kv_item *,uint32_t),void *ctx,int *released);
+    int wait_stage, int (*emit)(void *,const struct efs_kv_item *,uint32_t),void *ctx,int *released);
 int efs_meta_collect_append_barrier_retirement(struct efs_kv *, efs_ino_t,
     int (*emit)(void *,const struct efs_kv_item *,uint32_t),void *ctx);
 

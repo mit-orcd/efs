@@ -541,7 +541,7 @@ static int retire_dead(struct finish_capture *c,efs_ino_t ino,
 }
 
 static int finish_take_back(struct efs_kv *kv,efs_ino_t ino,uint64_t generation,
-    uint64_t offset,const uint8_t uuid[EFS_OPID_UUID_LEN],uint32_t epoch,
+    uint64_t offset,const uint8_t uuid[EFS_OPID_UUID_LEN],uint32_t epoch,int wait_stage,
     const struct efs_txid *t,const struct efs_meta_append_ops *ops,void *ctx,
     unsigned *wait);
 
@@ -555,14 +555,14 @@ int efs_meta_finish_append_fenced(struct efs_kv *kv,efs_ino_t ino,uint64_t gener
     *wait=EFS_META_APPEND_WAIT_NONE;efs_meta_append_cleanup_why="floor";
     int rc=efs_session_cleanup_floor(kv,efs_kv_inode_shard(ino),uuid,epoch);
     if(rc!=EFS_OK)return rc;
-    return finish_take_back(kv,ino,generation,offset,uuid,epoch,t,ops,ctx,wait);
+    return finish_take_back(kv,ino,generation,offset,uuid,epoch,0,t,ops,ctx,wait);
 }
 
 /* The row at offset of (uuid, epoch) is taken back, or completes as a hole. The caller proves the owner never
  * publishes into it: its epoch is superseded, or it dropped the bytes itself (K625). Every captured row is compared
  * exactly in the transaction. */
 static int finish_take_back(struct efs_kv *kv,efs_ino_t ino,uint64_t generation,
-    uint64_t offset,const uint8_t uuid[EFS_OPID_UUID_LEN],uint32_t epoch,
+    uint64_t offset,const uint8_t uuid[EFS_OPID_UUID_LEN],uint32_t epoch,int wait_stage,
     const struct efs_txid *t,const struct efs_meta_append_ops *ops,void *ctx,
     unsigned *wait)
 {
@@ -587,7 +587,7 @@ static int finish_take_back(struct efs_kv *kv,efs_ino_t ino,uint64_t generation,
         (uint32_t)value[34]<<8 | value[35])!=epoch))rc=EFS_ERR_STALE;
     int released=0;
     if(rc==EFS_OK)rc=efs_meta_collect_append_discard(&capture,kv,ino,offset,
-                                      EFS_META_APPEND_FENCED_HOLE,finish_batch,&c,&released);
+                                      EFS_META_APPEND_FENCED_HOLE,wait_stage,finish_batch,&c,&released);
     if(released) {
         c.release_ino=ino;c.release_gen=generation;c.release_epoch=row.content_epoch;c.release_off=offset;
         c.release_bounded=released>1;
@@ -618,7 +618,7 @@ int efs_meta_give_back_append(struct efs_kv *kv,efs_ino_t ino,uint64_t generatio
     if(offset==*last)return EFS_ERR_BUSY; /* a take-back that answered OK and left the row: end the loop */
     *last=offset;
     const struct efs_meta_append_ops owned_ops={append_owner_prepare,append_owner_decide,append_owner_resolve};
-    return finish_take_back(kv,ino,generation,offset,close_id->client_uuid,close_id->session_epoch,t,&owned_ops,&c,wait);
+    return finish_take_back(kv,ino,generation,offset,close_id->client_uuid,close_id->session_epoch,1,t,&owned_ops,&c,wait);
 }
 
 /* Eight deletes plus inode/cursor guards per cleanup transaction. */
@@ -1297,7 +1297,7 @@ static int abandon_inner(struct efs_kv *kv,efs_ino_t ino,uint64_t len,
             else if(!value[44]) {
                 int released=0;
                 rc=efs_meta_collect_append_discard(&capture,kv,ino,offset,
-                    EFS_META_APPEND_ABORTED_HOLE,finish_batch,&c,&released);
+                    EFS_META_APPEND_ABORTED_HOLE,0,finish_batch,&c,&released);
                 if(released) {
                     c.release_ino=ino;c.release_gen=row.generation;
                     c.release_epoch=row.content_epoch;c.release_off=offset;
