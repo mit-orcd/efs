@@ -914,6 +914,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k159_lookup_retry.py
 	python3 tests/test_fuse_lease_retention.py
 	python3 tests/test_k547_no_grant0_bytes.py
+	python3 tests/test_k653_silent_image.py
+	python3 tests/test_k663_raft_open_errors.py
 	python3 tests/test_k21_retry_fairness.py
 	python3 tests/test_inode_lock_stripes.py
 	python3 tests/test_create_admission_wait.py
@@ -2044,7 +2046,6 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memo
 	python3 tests/test_k201_twoends.py
 	python3 tests/test_k207_otrunc_writer.py
 	python3 tests/test_bench_published.py
-	python3 tests/test_k578_bench_room.py
 	./tests/faults/test_follower_bound --stalled-compactor
 	python3 tests/test_decoder_refusal.py
 	python3 tests/test_shutdown_blocked_io.py
@@ -2368,6 +2369,7 @@ test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k543_overlap_lin
 	python3 tests/test_k545_wal_failed_image.py
 	python3 tests/test_k595_send_poll.py
 	python3 tests/test_k594_send_copy.py
+	python3 tests/test_k578_room.py
 	python3 tests/test_k33_growth.py
 	python3 tests/test_k35_fsync_degraded.py
 	python3 tests/test_k121_late_entry.py

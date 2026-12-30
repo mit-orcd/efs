@@ -19,8 +19,6 @@ pass silently.
 NOT_WIRED = {
     'tests/test_k579_marker_start.py': 'K579 cell: a TSan efsd restarted with the reclaim marker; by hand: python3 tests/test_k579_marker_start.py EFSD RUNDIR PORT',
     'tests/test_k614_second_signal.py': 'K614 mounted cell (efs-fuse under gdb, FUSE; 77 without either): by hand: python3 tests/test_k614_second_signal.py [TERM|HUP]',
-    'tests/test_k653_silent_image.py': 'K653 slice of host_silent_log(), no daemons; from 1.0.4 grok/104 without a budgets row yet: by hand: python3 tests/test_k653_silent_image.py',
-    'tests/test_k663_raft_open_errors.py': 'K663 Raft log open errors (LD_PRELOAD shim, Linux; 77 elsewhere); from 1.0.4 grok/104 without a budgets row yet: by hand: python3 tests/test_k663_raft_open_errors.py',
     'tests/test_k522_rewind_mounted.py': 'K522 mounted rewinddir() check, three daemons and FUSE: by hand: EFS_STORE_ROOT=<run> TMPDIR=<run> python3 tests/test_k522_rewind_mounted.py',
     'tests/test_k629_mkfs_formed.py': 'K629 red unit: raft-mkfs is refused after 20 s for a cluster the automatic formation completed; red until fixed; by hand: python3 tests/test_k629_mkfs_formed.py',
     'tests/test_k510_truncate_mounted.py': 'K510 mounted arms A to K, 4 to 5 minutes, does not fit test-slow: by hand: gate102 part 7',
