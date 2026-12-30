@@ -7,7 +7,7 @@ Members 1 and 2 hold their replies to fragment GETs of the chunks named in the h
 fragments of those chunks are silent while metadata answers. Files have HEAD chunks that are never held. Cases:
   back      silent for 20 s: read() returns the bytes.
   never     silent: read() fails with EIO after about 30 s, and the mount's log says "not reached".
-  signal    a signal for the caller ends a waiting read() in a few seconds.
+  signal    silent for 12 s, SIGALRM with a handler every 2 s, SA_RESTART on and off: the whole read(), no EINTR.
   kill      kill -9 ends the waiting reader.
   crowd     80 processes wait in read(); another file is read meanwhile.
   ahead     a sequential reader joins a read-ahead whose reply is held for 20 s: bytes.
@@ -40,17 +40,29 @@ k.HOST = env.get('EFS_TEST_HOST', k.HOST)
 c = k.Cluster(work, 'c', [1, 2, 3], env)
 # A child that read()s [from, to) of a file and says how it ended.
 READER = r'''
-import os, signal, sys, time, hashlib
-class Sig(Exception): pass
-def on(*_): raise Sig
-signal.signal(signal.SIGUSR1, on)
+import os, sys, time, hashlib
 fd = os.open(sys.argv[1], os.O_RDONLY); start = time.monotonic()
 try:
     got = os.pread(fd, int(sys.argv[3]) - int(sys.argv[2]), int(sys.argv[2])); out = hashlib.sha256(got).hexdigest()
-except Sig:
-    out = 'signal'
 except OSError as e:
     out = 'errno %d' % e.errno
+print(out, '%.1f' % (time.monotonic() - start), flush=True)
+'''
+# The same through libc's own pread(): os.pread() retries EINTR by itself and would hide it.
+SIGNALLED = r'''
+import ctypes, os, signal, sys, time, hashlib
+seen = []
+signal.signal(signal.SIGALRM, lambda *_: seen.append(1))
+signal.siginterrupt(signal.SIGALRM, sys.argv[4] == 'eintr')
+libc = ctypes.CDLL(None, use_errno=True)
+libc.pread.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_long]
+libc.pread.restype = ctypes.c_ssize_t
+fd = os.open(sys.argv[1], os.O_RDONLY); lo, n = int(sys.argv[2]), int(sys.argv[3]) - int(sys.argv[2])
+buf = ctypes.create_string_buffer(n); start = time.monotonic()
+signal.setitimer(signal.ITIMER_REAL, 2, 2)
+got = libc.pread(fd, buf, n, lo); e = ctypes.get_errno()
+signal.setitimer(signal.ITIMER_REAL, 0)
+out = 'errno %d' % e if got < 0 else hashlib.sha256(buf.raw[:got]).hexdigest() if seen else 'no signal'
 print(out, '%.1f' % (time.monotonic() - start), flush=True)
 '''
 
@@ -89,8 +101,8 @@ def main():
         for i in (1, 2, 3):
             c.wait_log(i, r'raft-host: formed: 3 members')
         w = k.Mount(c, 1, 'w', env=env)
-        names = ['back', 'never', 'signal', 'kill', 'ahead', 'one-down', 'healthy'] + ['crowd%d' % n for n in range(80)]
-        data = {n: os.urandom(CS * CHUNKS) for n in names[:7]}
+        names = ['back', 'never', 'kill', 'ahead', 'one-down', 'healthy', 'signal-restart', 'signal-eintr'] + ['crowd%d' % n for n in range(80)]
+        data = {n: os.urandom(CS * CHUNKS) for n in names[:8]}
         crowd = os.urandom(CS * CHUNKS)
         for n in names:
             with open(w.path / n, 'wb') as f:
@@ -112,13 +124,18 @@ def main():
         case('never', what == 'errno %d' % errno.EIO and 28 <= took < 60 and 'read not reached' in b.text(),
              '%s after %.1f s' % (what, took))
 
-        p = reader(b.path / 'signal')
-        time.sleep(8)
-        p.send_signal(signal.SIGUSR1)
-        sent = time.monotonic()
-        what, took = ended(p)
-        case('signal', what == 'signal' and time.monotonic() - sent < 10,
-             '%s, %.1f s after the signal' % (what, time.monotonic() - sent))
+        for how in ('restart', 'eintr'):
+            # (a file of its own each: the first read leaves bytes in the client's read cache)
+            holding(True)
+            timer = threading.Timer(12, holding, [False])
+            timer.start()
+            what, took = ended(subprocess.Popen([sys.executable, '-c', SIGNALLED, str(b.path / ('signal-' + how)),
+                                                 str(HEAD * CS), str(CHUNKS * CS), how], stdout=subprocess.PIPE,
+                                                text=True, **k.NO_COPY))
+            timer.cancel()
+            holding(False)
+            case('signal-' + how, what == want('signal-' + how) and 11 <= took < 40,
+                 '%s after %.1f s' % (what[:16], took))
 
         p = reader(b.path / 'kill')
         time.sleep(8)

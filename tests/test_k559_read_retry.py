@@ -109,7 +109,7 @@ void efs_request_end_renew(void) { if (deadline_ms) deadline_ms = vnow + 30000; 
 int efs_wait_cancelled(void) { return vnow >= kill_at; }
 int efs_client_session_fenced(void) { return 0; }
 uint64_t efs_wait_now_ms(void) { return vnow; }
-static __thread int (*efs_client_read_interrupted)(void);
+static __thread int (*efs_client_read_killed)(void);
 static __thread int t_pool_job;
 int efs_net_remaining_ms(int ms) {
     if (!deadline_ms) return ms;
@@ -225,6 +225,13 @@ int main(void) {
 '''
 
 # The read() level: efs_client_read and efs_client_read_open over a scripted round.
+def cut(text, head):
+    a = text.index(head)
+    return text[a:text.index('\n}\n', a) + 3]
+
+
+killed = (cut((root / 'src/client/efs_fuse/write.c').read_text(), 'int fuse_req_killed(fuse_req_t req)')
+          + cut((root / 'src/client/efs_fuse/ll_run.c').read_text(), 'static int ll_read_killed(void)'))
 loops = '\n'.join(t for _, t in sorted([function('efs_client_read'), function('efs_client_read_open'),
                                         block('#define READ_SNAPSHOT_ROUNDS', '\n')]))
 loop_source = r'''
@@ -250,9 +257,15 @@ static int efs_wait_cancelled(void) { return vnow >= kill_at; }
 static uint64_t efs_client_rpc_deadline_ms(void) { return deadline_ms; }
 static int efs_client_rpc_past_deadline(void) { return deadline_ms && vnow >= deadline_ms; }
 static int efs_client_session_fenced(void) { return 0; }
-static uint64_t intr_at, progress_at;
-static int interrupted(void) { return vnow >= intr_at; }
-static int (*efs_client_read_interrupted)(void) = interrupted;
+static uint64_t signal_time, sigkill_time, progress_at;
+typedef int fuse_req_t;
+static struct fuse_ctx { int pid; } ctx;
+static __thread fuse_req_t t_req = 1;
+static int fuse_req_interrupted(fuse_req_t r) { (void)r; return vnow >= signal_time; }
+static const struct fuse_ctx *fuse_req_ctx(fuse_req_t r) { (void)r; return &ctx; }
+static int sigkill_pending(int pid) { (void)pid; return vnow >= sigkill_time; }
+''' + killed + r'''
+static int (*efs_client_read_killed)(void) = ll_read_killed;
 static void efs_client_rpc_set_deadline_ms(uint64_t ms) { deadline_ms = ms; }
 static void efs_request_end_renew(void) {}
 static uint32_t data_chunk_size(void) { return 65536; }
@@ -281,7 +294,8 @@ static void one(const char *name, int shared, int rc_fail, uint64_t back, uint64
                 uint64_t signal_at, uint64_t good_at) {
     static char buf[4096];
     size_t n = 0;
-    vnow = 1000; deadline_ms = vnow + 30000; back_at = back; kill_at = kill; fail_rc = rc_fail; rounds = 0; intr_at = signal_at; progress_at = good_at;
+    vnow = 1000; deadline_ms = vnow + 30000; back_at = back; kill_at = kill; fail_rc = rc_fail; rounds = 0; signal_time = signal_at; progress_at = good_at;
+    sigkill_time = strstr(name, "SIGKILL") ? signal_at : ~0ull;
     efs_client_strict_ino = shared ? 9 : 0;
     int rc = efs_client_read_open(9, 0, sizeof(buf), buf, &n);
     uint64_t took = vnow - 1000;
@@ -297,7 +311,8 @@ int main(void) {
         one("read: decode error ends at once", shared, EFS_ERR_DECODE, ~0ull, ~0ull, 0, 2000, 0, ~0ull, ~0ull);
         one("read: fenced ends at once", shared, EFS_ERR_FENCED, ~0ull, ~0ull, 0, 2000, 0, ~0ull, ~0ull);
         one("read: killed while waiting", shared, EFS_ERR_NET, ~0ull, 5000, 4000, 7000, 0, ~0ull, ~0ull);
-        one("read: a signal for the caller", shared, EFS_ERR_NET, ~0ull, ~0ull, 4000, 7000, 0, 5000, ~0ull);
+        one("read: a handled signal, the holder back at 12 s", shared, EFS_ERR_NET, 13000, ~0ull, 12000, 16000, 1, 5000, ~0ull);
+        one("read: SIGKILL while waiting", shared, EFS_ERR_NET, ~0ull, ~0ull, 4000, 7000, 0, 5000, ~0ull);
         one("read: one more good fragment at 20 s, back at 45 s", shared, EFS_ERR_NET, 46000, ~0ull, 44000, 49000, 1, ~0ull, 21000);
         one("read: progress renews once, ends about 50 s", shared, EFS_ERR_NET, ~0ull, ~0ull, 49000, 53000, 0, ~0ull, 21000);
     }
@@ -305,15 +320,104 @@ int main(void) {
 }
 '''
 
+# A two-chunk read() through the real client_read_run and get_job_run (test_k401_prefetch.py's model), each chunk job on
+# its own thread: what the job saw of an unreached chunk reaches the caller's thread, which waits and reads again.
+k401 = (root / 'tests/test_k401_prefetch.py').read_text()
+g = {'__file__': str(root / 'tests/test_k401_prefetch.py'), '__name__': 'k401'}
+exec(k401[:k401.index("with tempfile.TemporaryDirectory(prefix='efs-k401-')")], g)
+
+
+def swap(text, old, new):
+    assert text.count(old) == 1, old
+    return text.replace(old, new)
+
+
+real = (block('struct read_miss {', 't_miss;\n')[1] + 'static __thread int t_pool_job;\n'
+        '#include <unistd.h>\n__thread int (*efs_client_read_killed)(void);\n'
+        'uint64_t efs_wait_now_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);'
+        'return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}\n'
+        'int efs_client_session_fenced(void){return 0;}\n' + waiting.replace(block('struct read_miss {', 't_miss;\n')[1], ''))
+handoff = swap(g['code'], g['K559'], real)
+handoff = swap(handoff, 'static void chunk_get_worker(struct chunk_get_job*j){(void)j;abort();}', """
+static uint64_t back_at;static int passes;
+static void chunk_get_worker(struct chunk_get_job*j){
+ if(j->ci==1&&efs_wait_now_ms()<back_at){passes++;t_miss.node[0]=7;t_miss.good=1;j->rc=EFS_ERR_NET;return;}
+ memset(j->chunk,'A'+(int)j->ci,CS);j->rc=EFS_OK;}""")
+handoff = swap(handoff, 'demand+=take(j[i].ci);memset(j[i].chunk,0,CS);j[i].rc=EFS_OK;}}',
+               'pthread_t t;assert(!pthread_create(&t,NULL,get_job_run,&j[i])&&!pthread_join(t,NULL));}}')
+handoff = handoff[:handoff.index('int main(void){')] + r"""int main(void){
+ size_t got=0;file_size=2*CS;back_at=efs_wait_now_ms()+1200;
+ int rc=efs_client_read_open(100,0,2*CS,buf,&got);
+ int ok=!rc&&got==2*CS&&buf[0]=='A'&&buf[CS]=='B'&&buf[2*CS-1]=='B'&&passes>1&&t_miss.node[0]==7&&t_miss.good==1;
+ printf("two chunks, the second not reached for 1.2 s: rc=%d got=%zu passes=%d miss node=%u good=%d: %s\n",
+        rc,got,passes,(unsigned)t_miss.node[0],t_miss.good,ok?"PASS":"FAIL");
+ return !ok;
+}
+"""
+
+# A demand read that joins a read-ahead under way: the production mark, wait and cancel of the read cache.
+join_source = r"""
+#define _GNU_SOURCE
+#include "efs/protocol.h"
+#include "efs/metadata.h"
+#include <assert.h>
+#include <errno.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+uint64_t efs_client_rpc_deadline_ms(void){return 0;}
+static int efs_client_rpc_past_deadline(void){return 0;}
+static int efs_net_remaining_ms(int ms){return ms;}
+static void efs_buf_pressure_progress(void){}
+static uint64_t rdcache_map_gen(efs_ino_t i,uint32_t c){(void)i;(void)c;return 7;}
+static uint64_t key_of(const struct efs_chunk_entry*c){(void)c;return 7;}
+#define efs_chunk_read_key key_of
+""" + '\n'.join([block('#define RDCACHE_SLOTS', '} g_rdcache;\n')[1], block('static pthread_mutex_t g_rdcache_init_mu', ';\n')[1],
+                function('rdcache_ensure')[1], function('rdcache_slot')[1], function('rdcache_mu')[1]]) + r"""
+struct get_batch;
+""" + block('struct read_miss {', 't_miss;\n')[1] + block('struct chunk_get_job {', '\n};\n')[1] + function('get_wait_budget')[1] + r"""
+static int rdcache_acquire(efs_ino_t,uint32_t,uint8_t*,uint32_t,uint64_t*);
+static void rdcache_cancel(efs_ino_t,uint32_t);
+static volatile int fetching;
+static int fetch_mapping(efs_ino_t i,uint32_t c,uint8_t*b,uint32_t n,const struct efs_chunk_entry*m,int p)
+{(void)i;(void)c;(void)b;(void)n;(void)m;(void)p;fetching=1;usleep(200000);return EFS_ERR_NET;}
+static int rdcache_put_inner(efs_ino_t i,uint32_t c,uint8_t*b,uint32_t n,int o,uint64_t k,int p)
+{(void)i;(void)c;(void)b;(void)n;(void)o;(void)k;(void)p;return 0;}
+""" + '\n'.join([function('rdcache_exact')[1], function('rdcache_claim')[1], function('get_exact')[1],
+                function('rdcache_acquire')[1], function('rdcache_cancel')[1]]) + r"""
+static struct efs_chunk_entry map;
+static void*ahead(void*p){static uint8_t b[16];struct chunk_get_job j={.ino=9,.ci=1,.owned=1,.map=&map,.chunk=b};
+ *(int*)p=get_exact(&j,16);return NULL;}
+int main(void){
+ int bad=0;rdcache_ensure();
+ for(int by_map=0;by_map<2;by_map++){
+  int ahead_rc=0;pthread_t t;uint8_t dst[16];uint64_t published=0;fetching=0;
+  assert(!pthread_create(&t,NULL,ahead,&ahead_rc));while(!fetching)usleep(1000);
+  int rc=by_map?rdcache_exact(9,1,7,dst,16):rdcache_acquire(9,1,dst,16,&published);
+  pthread_join(t,NULL);
+  int ok=ahead_rc==EFS_ERR_NET&&rc==(by_map?0:1); /* 0 / 1: the demand read fetches by itself, no error taken over */
+  printf("a demand read joins a failing read-ahead (%s): read-ahead rc=%d, demand gets %d: %s\n",
+         by_map?"mapping job":"chunk job",ahead_rc,rc,ok?"PASS":"FAIL");
+  bad+=!ok;
+  if(!by_map)rdcache_cancel(9,1);
+ }
+ return bad!=0;
+}
+"""
+
 with tempfile.TemporaryDirectory(prefix='efs-k559-', dir=os.environ.get('TMPDIR')) as directory:
     failed = []
-    for name, text in (('fetch', source), ('loop', loop_source)):
+    for name, text in (('fetch', source), ('loop', loop_source), ('join', join_source), ('handoff', handoff)):
         path = Path(directory) / (name + '.c')
         path.write_text(text)
         binary = path.with_suffix('')
         subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-O1', '-Wall', '-Wextra', '-Werror',
                         '-Wno-unused-function', '-Wno-unused-variable', '-pthread', '-I' + str(root / 'include'),
-                        '-I' + str(root / 'src/client'), str(path), '-o', str(binary)], check=True)
+                        '-I' + str(root / 'src/client'), str(path), *([str(root / 'src/common/metrics.c')] if name == 'handoff' else []),
+                        '-o', str(binary)], check=True)
         env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_')}
         run = subprocess.run([str(binary)], env=env, timeout=30, capture_output=True, text=True)
         print(run.stdout, end='')
