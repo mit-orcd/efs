@@ -34,6 +34,7 @@
  * (row absent with durable history) before writes are re-admitted. */
 #include "server_internal.h"
 #include "efs/checksum.h"
+#include "efs/meta_cmd.h"
 #include "efs/storage_capacity.h"
 #include "efs/pack_mapping.h"
 #include "efs/kv_key.h"
@@ -1433,6 +1434,234 @@ reask:
     return NULL;
 }
 
+/* ---- K435: collect certificates of sessions finished before or after start ----
+ * Only certificates present when reclaim starts, before the daemon listens,
+ * are candidates. Committed FINISH makes later uploads ask metadata and be
+ * refused, even when the certificate is absent. */
+extern int server_stop_requested(void) __attribute__((weak));
+extern void server_raft_host_submit(const uint8_t *, uint32_t, struct efs_msg_raft_mkfs_reply *) __attribute__((weak));
+extern int server_put_session_begin(struct efsd_server *, const uint8_t[16], uint32_t,
+                                    struct efs_put_storage_guard *) __attribute__((weak));
+extern void server_put_session_end(struct efs_put_storage_guard *) __attribute__((weak));
+
+struct sc_cert {
+    char name[33];
+    uint8_t uuid[16];
+    uint8_t bytes[56];
+    dev_t dev;
+    ino_t ino;
+    uint32_t floor;
+};
+static struct {
+    struct efsd_server *s;
+    int dirfd;
+    struct sc_cert *e;
+    size_t n;
+    pthread_t tid;
+    int started, stop;
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+} sc = {.dirfd = -1, .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER};
+
+static int sc_hex(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return -1;
+}
+
+static int sc_read(int dirfd, struct sc_cert *c)
+{
+    int fd = openat(dirfd, c->name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return -1;
+    struct stat st;
+    uint8_t sum[EFS_HASH_SIZE];
+    int ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size == (off_t)sizeof(c->bytes);
+    size_t off = 0;
+    while (ok && off < sizeof(c->bytes)) {
+        ssize_t n = pread(fd, c->bytes + off, sizeof(c->bytes) - off, (off_t)off);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) { ok = 0; break; }
+        off += (size_t)n;
+    }
+    close(fd);
+    if (!ok) return -1;
+    efs_hash(c->bytes, 24, sum);
+    if (memcmp(c->bytes, "EPF1", 4) || memcmp(c->bytes + 4, c->uuid, 16) ||
+        memcmp(c->bytes + 24, sum, sizeof(sum))) return -1;
+    c->floor = ((uint32_t)c->bytes[20] << 24) | ((uint32_t)c->bytes[21] << 16) |
+               ((uint32_t)c->bytes[22] << 8) | c->bytes[23];
+    c->dev = st.st_dev;
+    c->ino = st.st_ino;
+    return c->floor >= 2 ? 0 : -1;
+}
+
+static void sc_close(void)
+{
+    free(sc.e);
+    sc.e = NULL;
+    sc.n = 0;
+    if (sc.dirfd >= 0) close(sc.dirfd);
+    sc.dirfd = -1;
+}
+
+/* Returns 1 when this candidate needs no further check: removed, or replaced
+ * or damaged since the start. A replacement stays until the next start. */
+static int sc_collect(struct sc_cert *c, unsigned *removed)
+{
+    uint8_t query[22];
+    uint32_t old = c->floor - 1;
+    query[0] = efs_raft_shard_group(efs_kv_session_shard(c->uuid));
+    query[1] = EFS_MD_REQ_SESSION_TERMINATED;
+    memcpy(query + 2, c->uuid, 16);
+    query[18] = (uint8_t)(old >> 24);
+    query[19] = (uint8_t)(old >> 16);
+    query[20] = (uint8_t)(old >> 8);
+    query[21] = (uint8_t)old;
+    struct efs_msg_raft_mkfs_reply proof;
+    memset(&proof, 0, sizeof(proof));
+    proof.rc = EFS_ERR_BUSY;
+    server_raft_host_submit(query, sizeof(query), &proof);
+    if (proof.rc != EFS_OK || __atomic_load_n(&sc.stop, __ATOMIC_ACQUIRE)) return 0;
+
+    /* Holds the same stripe lock as every seal and guarded upload of this uuid. */
+    struct efs_put_storage_guard guard = {0};
+    if (server_put_session_begin(sc.s, c->uuid, c->floor, &guard) != EFS_OK) return 1;
+    struct sc_cert now = *c;
+    int same = sc_read(sc.dirfd, &now) == 0 && now.dev == c->dev && now.ino == c->ino &&
+               !memcmp(now.bytes, c->bytes, sizeof(c->bytes));
+    int done = 1;
+    if (same && !__atomic_load_n(&sc.stop, __ATOMIC_ACQUIRE)) {
+        if (unlinkat(sc.dirfd, c->name, 0) == 0) (*removed)++;
+        else if (errno != ENOENT) done = 0;
+    } else if (same) done = 0;
+    server_put_session_end(&guard);
+    return done;
+}
+
+static void sc_sync(void)
+{
+    int rc;
+    do { rc = fsync(sc.dirfd); } while (rc < 0 && errno == EINTR);
+    if (rc < 0)
+        efs_telemetry_log(0, "reclaim: cannot sync session certificates in %s/meta/put-session (errno=%d)\n",
+                          rj.root, errno);
+}
+
+static int sc_wait(unsigned ms)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_sec += ms / 1000;
+    ts.tv_nsec += (long)(ms % 1000) * 1000000L;
+    if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
+    pthread_mutex_lock(&sc.mu);
+    if (!__atomic_load_n(&sc.stop, __ATOMIC_ACQUIRE)) pthread_cond_timedwait(&sc.cv, &sc.mu, &ts);
+    int stop = __atomic_load_n(&sc.stop, __ATOMIC_ACQUIRE);
+    pthread_mutex_unlock(&sc.mu);
+    return stop;
+}
+
+static void *sc_main(void *arg)
+{
+    (void)arg;
+    unsigned delay = 500;
+    while (!__atomic_load_n(&sc.stop, __ATOMIC_ACQUIRE)) {
+        if (server_raft_host_active()) {
+            unsigned removed = 0;
+            size_t kept = 0;
+            for (size_t i = 0; i < sc.n; i++) {
+                if (__atomic_load_n(&sc.stop, __ATOMIC_ACQUIRE)) {
+                    memmove(sc.e + kept, sc.e + i, (sc.n - i) * sizeof(*sc.e));
+                    kept += sc.n - i;
+                    break;
+                }
+                struct sc_cert c = sc.e[i];
+                if (!sc_collect(&c, &removed)) sc.e[kept++] = c;
+            }
+            sc.n = kept;
+            if (removed) {
+                sc_sync();
+                efs_telemetry_log(0, "reclaim: collected %u certificates of finished sessions; %zu startup certificates remain\n",
+                                  removed, sc.n);
+            }
+            if (!sc.n) return NULL;
+        }
+        if (sc_wait(delay)) break;
+        if (server_raft_host_active() && delay < 30000) {
+            delay *= 2;
+            if (delay > 30000) delay = 30000;
+        }
+    }
+    return NULL;
+}
+
+static void sc_start(struct efsd_server *s)
+{
+    if (!server_stop_requested || !server_raft_host_submit || !server_put_session_begin ||
+        !server_put_session_end || !s->storage_path_count) return;
+    char path[EFS_MAX_PATH + 16];
+    snprintf(path, sizeof(path), "%s/meta", s->storage_paths[0]);
+    int meta = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (meta < 0) return;
+    sc.dirfd = openat(meta, "put-session", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    close(meta);
+    if (sc.dirfd < 0) return;
+    int copy = fcntl(sc.dirfd, F_DUPFD_CLOEXEC, 0);
+    DIR *d = copy >= 0 ? fdopendir(copy) : NULL;
+    if (!d) {
+        if (copy >= 0) close(copy);
+        sc_close();
+        return;
+    }
+    size_t cap = 0;
+    struct dirent *e;
+    int failed = 0;
+    while ((e = readdir(d)) != NULL) {
+        if (strlen(e->d_name) != 32) continue;
+        struct sc_cert c;
+        memset(&c, 0, sizeof(c));
+        memcpy(c.name, e->d_name, 33);
+        unsigned nonzero = 0;
+        int ok = 1;
+        for (unsigned i = 0; i < 16 && ok; i++) {
+            int hi = sc_hex(c.name[2 * i]), lo = sc_hex(c.name[2 * i + 1]);
+            if (hi < 0 || lo < 0) ok = 0;
+            else { c.uuid[i] = (uint8_t)(hi * 16 + lo); nonzero |= c.uuid[i]; }
+        }
+        if (!ok || !nonzero || sc_read(sc.dirfd, &c) != 0) continue;
+        if (sc.n == cap) {
+            size_t next = cap ? cap * 2 : 32;
+            struct sc_cert *grown = realloc(sc.e, next * sizeof(*grown));
+            if (!grown) { failed = 1; break; }
+            sc.e = grown;
+            cap = next;
+        }
+        sc.e[sc.n++] = c;
+    }
+    closedir(d);
+    if (failed || !sc.n) { sc_close(); return; }
+    sc.s = s;
+    __atomic_store_n(&sc.stop, 0, __ATOMIC_RELEASE);
+    if (pthread_create(&sc.tid, NULL, sc_main, NULL) != 0) {
+        sc_close();
+        return;
+    }
+    sc.started = 1;
+}
+
+static void sc_stop(void)
+{
+    if (!sc.started) return;
+    pthread_mutex_lock(&sc.mu);
+    __atomic_store_n(&sc.stop, 1, __ATOMIC_RELEASE);
+    pthread_cond_broadcast(&sc.cv);
+    pthread_mutex_unlock(&sc.mu);
+    pthread_join(sc.tid, NULL);
+    sc.started = 0;
+    sc_close();
+}
+
 int server_reclaim_init(struct efsd_server *s)
 {
     if (!s) return EFS_ERR_INVAL;
@@ -1517,6 +1746,7 @@ int server_reclaim_init(struct efsd_server *s)
     pthread_mutex_lock(&rj.mu);
     pthread_cond_broadcast(&rj.work);
     pthread_mutex_unlock(&rj.mu);
+    sc_start(s);
     return EFS_OK;
 }
 
@@ -1524,6 +1754,7 @@ void server_reclaim_shutdown(struct efsd_server *s)
 {
     (void)s;
     if (!rj.threads) return;
+    sc_stop();
     pthread_mutex_lock(&rj.mu);
     /* The background, recovery and deleter loops poll stop with an atomic
      * load outside rj.mu; the store must be atomic too (TSan, F1 gate). */
