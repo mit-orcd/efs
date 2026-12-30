@@ -201,6 +201,16 @@ def sends(events):
     return queued
 
 
+def in_capture(stage, row, until, limits):
+    if row[0] <= until:
+        return True
+    # Idle probes keep echoing the last match. Two independent five-second
+    # cuts can separate send from arrival. Join all reply transport stages
+    # through that index, including the idle tail, without extending the
+    # deadline for any data, match advance, sync or new-term log entry.
+    return stage in "EWYORGJ" and row[4] == 0 and row[5] <= limits[row[1]]
+
+
 def through_digest(directory, events):
     """Keep through five idle seconds after each member's last applied
     digest index. A graceful shutdown may elect another leader afterwards.
@@ -220,7 +230,7 @@ def through_digest(directory, events):
         until = max(marks) + 5_000_000
         require(all(t <= until for t, *_ in ev["F"]), "late create")
         for k in ev:
-            ev[k] = [row for row in ev[k] if row[0] <= until]
+            ev[k] = [row for row in ev[k] if in_capture(k, row, until, limits)]
         for g, end in limits.items():
             require([r[3] for r in ev["L"] if r[1] == g] == list(range(1, end+1)),
                     ("incomplete digest prefix", g))

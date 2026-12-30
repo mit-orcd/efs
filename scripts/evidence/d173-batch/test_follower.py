@@ -2,10 +2,18 @@
 from collections import defaultdict
 import unittest
 
+from analyze import in_capture
 from follower import Intervals, join_frames, phase, windows
 
 
 class FollowerTest(unittest.TestCase):
+    def test_reply_crossing_idle_cut(self):
+        reply = (101, 2, 1, 0, 0, 91, 0)
+        self.assertTrue(in_capture("R", reply, 100, {2: 91}))
+        self.assertFalse(in_capture("R", reply, 100, {2: 90}))
+        self.assertFalse(in_capture("A", reply, 100, {2: 91}))
+        self.assertFalse(in_capture("R", (101, 2, 1, 0, 90, 91, 0), 100, {2: 91}))
+
     def test_one_clock(self):
         # The follower has an unrelated clock origin.
         ev = {"P": [(5030, 2, 5010, 0), (5070, 0, 5040, 0)]}

@@ -215,8 +215,10 @@ python3 -B follower.py "$GROUPED_CAPTURE"
 ```
 
 The analyzer checks all recorded disk prefixes. For the timing join it
-keeps events through five seconds after the terminal digest indices were
-applied locally. This excludes a shutdown election in the split run.
+keeps data and progress through five seconds after the terminal digest
+indices were applied locally. Reply transport through those indices is
+joined across the idle tail, as described below. This excludes the
+shutdown election in the split run from the measured log.
 Frame analysis starts above the pre-load indices. This excludes attempts
 to reach a member before its first start. Only file-bearing frames contribute
 to the workload totals. Reject term changes during a workload, incomplete
@@ -240,3 +242,126 @@ logs, unmatched ranges or votes, and transport counts that do not reconcile.
   client (solo), two 16-thread clients (pair) and one 32-thread client
   accessing one directory (oneA, oneB). One-arm-at-a-time verification
   requires exactly 22,000 CREATEs and 44,000 peer rows per cluster.
+
+## Suffix comparison
+
+[Result, safety checks and persistence alternatives](../../../docs/status/2026-12/d173-ack-suffix-20261230.md).
+Use the three-member follower procedure above, fresh stores for every
+measurement, buffered writes and normal durable syncs. Fixed voters 1, 2,
+3 in both groups. No mount, data path or fragment quota. No other load
+on the test cluster. Save stdout and stderr from each client together in
+`solo.log`, `pairA.log`, `pairB.log`, `oneA.log` and `oneB.log`. Worker-zero
+checks go to separate logs. Keep the monotonic `start` and `created` lines.
+Do not include verification time in throughput. For each build run both
+leadership layouts, completing any transfer before `ready.txt`. For split
+use 1 for group 0 and 3 for group 2. For grouped use 1 for both.
+
+### Source and builds
+
+The original VM measurements used the build above. The product tree
+under `src` and `include` was unchanged at `c935db2167a1`. The suffix VMs used
+its archive with the exact `src/raft/raft.c` and `include/efs/raft.h` now in
+`2c71d66d49a9`. The binaries include the base stamp and the observation
+label. Before instrumentation the changed `raft.c` SHA-256 was
+`7e318b1fed5c20b2a9b3b64714c6abb96c3b876f0813a42d6435aeddb7c9efba`.
+To repeat from that commit on a reserved VM, use a fresh D and the same
+clients and start procedure as above. Run from the source repository.
+
+```sh
+git archive 2c71d66d49a9 Makefile src include deps scripts |
+    ssh "$H" "mkdir '$D' && cd '$D' && tar -xf -"
+ssh "$H" "cd '$D' && python3 scripts/evidence/d173-batch/instrument.py --follower &&
+    timeout 270 make -j2 EFS_GIT_ID=c935db2167a1 EFS_GIT_BRANCH=astra/meta-102 EFS_GIT_DESCRIBE=d173-suffix-observation EFS_BUILD_TIME=2026-12-30T15:48:00Z efsd"
+```
+
+The physical comparison used an exclusive performance hold on fcstor011,
+RHEL 9.8, 24 CPUs and 250 GiB RAM. It ran in the order base grouped, base
+split, changed grouped, changed split. One member per local NVMe slot
+03, 07 and 09 respectively. Use the tracker's current IPv4 address on each
+endpoint, ports 24361–24363 grouped and 24371–24373 split. Verify mounts,
+free space, ownership and free ports before each start. Send each SHA once
+with the site's serialized `send-src.sh`. Verify the archive tree against
+the local commit. On the held server, set SHA to the 12-digit base or
+changed ID, D to a new directory and REPO to the shared source mirror.
+
+```sh
+mkdir "$D" && cd "$D"
+git -C "$REPO" archive "src/$SHA-tree" Makefile src include deps scripts | tar -xf -
+python3 scripts/evidence/d173-batch/instrument.py --follower
+timeout 520 make -j4 EXTRA_DEFS=-march=x86-64-v3 EFS_GIT_ID="$SHA" EFS_GIT_BRANCH=astra/meta-102 EFS_GIT_DESCRIBE=d173-observation EFS_BUILD_TIME="$(date -u +%FT%TZ)" efsd efs-mgmt efs-bench
+```
+
+Use these three tools together. Adapt the same start and fill commands
+above with each member's own store and `D173_EVENTS="$R/n$N.bin"`.
+Each fill has a 270 s limit. Confirm leaders and all six voter sets before
+and after. Compare the full per-kind digests, check clean exits and verify
+the captured event counts and hashes. The instrumented physical server
+SHA-256 prefixes were `f539c2de4de2` and `9306fe73015e`.
+
+### Tests and analysis
+
+For the red test, in a scratch archive of `c935db2167a1` use only
+`tests/test_raft.c` from `2c71d66d49a9`. Repeat with the complete changed
+tree. Use Linux, a C compiler, Python 3 and dedicated test and temporary
+directories on the reserved volume. Run the Python checks on the changed
+tree only.
+
+```sh
+cc -std=c99 -D_GNU_SOURCE -Wall -Wextra -pthread -Iinclude -O1 -g tests/test_raft.c src/raft/raft_mem.c src/common/batch_obs.c src/common/telemetry.c src/common/log_ts.c src/raft/raft.c -o check-raft
+timeout 90 ./check-raft
+EFS_TEST_EARLY_READ_ACK=1 timeout 100 ./check-raft
+make -j2 libefs.a
+for t in raft_ack_window receive_persist recv_overlap readindex_completion k367_retract host_batch_handoff host_inbox raft_read_probe raft_pending_reads raft_read_admission host_durable_dispatch k584_raft_replay_durable raft_slow_sync raft_sync_rotation; do
+    timeout 160 python3 "tests/test_$t.py" || exit 1
+done
+```
+
+For the separate disk recovery check on the changed grouped VMs, restart
+members 1, 2 and then 3 at their original addresses and stores using
+`./efsd "$address" "$store" --metadata-only --discovery-port 0`.
+Use new log, PID and trace names. Do not initialize, join or format again.
+Check `raft-status` with 3 absent, then again after its return. Once both
+groups are ready, `fill 270 0 22000 0` must give 22 distinct successful
+directory checks. Repeat the 30 s idle and digest test, then stop normally.
+
+Run from this script directory. Use a separate directory per capture.
+Each VM capture uses a local copy of events.bin named n1.bin, n2.bin or
+n3.bin. Use the same local clock for both client processes.
+
+```sh
+python3 -B -m unittest test_analyze test_follower
+python3 -B follower.py "$CAPTURE"
+python3 -B compare.py "$BASE_GROUPED" "$NEW_GROUPED" "$BASE_SPLIT" "$NEW_SPLIT"
+```
+
+The independent five-second cuts split one idle reply in the changed
+grouped VM run. The full recording contained all 94 sends and receipts
+for that key. For reply transport only, retain the full stream through
+the digest index. Still require equal stage counts and a receipt before
+the match advance. This never admits a later vote or data frame. Both
+original VM frame, follower and JSON tables reproduced byte for byte.
+A timeout on a trimmed suffix must match a prior partial success through
+`lo - 1` after the preceding send, with the same original end. To count
+these retries in each arm, scan `frames.tsv` in order by leader and send
+time. Compare each timer frame's `lo` with the preceding data frame's
+`lo` for the same group, leader and peer. Count increases and inspect
+`ticks`. The changed grouped run had 11 in solo and 130 in pair, all 10.
+
+### Retained evidence
+
+- VM binary SHA-256 `19af08b4c56770b581e679b2224924a24b7b34afca01a5c0d520bb480b2e004d`.
+  Under `/data1/efs/src/7bda96a88c-astra/` the new build is `suffix-20261230`
+  and unit tree `raft-progress-units-20261230` on VM 1. Under
+  `/data1/efs/runs/astra-meta-efs/` the new runs are `suffix-20261230`
+  (including `replay.bin`) and `split-20261230`. VM 1 also has
+  `raft-progress-units-20261230` logs. The two initial member 1 trace
+  SHA-256 prefixes are `4297c5186b77` and `58160608a38f`.
+- Physical names follow `astra102-d173-ARM-20261230` with ARM equal to
+  `basegrouped`, `basesplit`, `newgrouped` or `newsplit`. Stores remain in
+  `/data1/NN/NAME/nN`. The tracker run paths are `/tmp/efs/runs/NAME`,
+  `/tmp/efs/logs/S/NAME`, `/tmp/efs/bin/S` and `~/efs/src/S`, where S is
+  `c935db2167a1-d173obs` or `2c71d66d49a9-d173obs`. Build logs use ARM
+  `base` or `new`. The shared evidence copies are in
+  `~/orcd/scratch/efs/astra102-d173-20261230/ARM.tar.gz`. SHA-256 prefixes
+  in the order above are `c360be4a839a`, `7b4290d4a400`, `9f2e5a86425c`,
+  `54d6a0325bf3`. The physical reservation was released after shutdown.

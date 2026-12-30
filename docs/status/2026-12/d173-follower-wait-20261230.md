@@ -1,5 +1,7 @@
 # D173 · Why a CREATE waits for a follower
 
+[Follow-up with the suffix change, physical measurements and persistence options](d173-ack-suffix-20261230.md).
+
 **PASS for measurement, Dec 30, 2026.** On three VMs, the first follower
 proof took 72.75 ms on average in the busiest run with one leader. The
 largest interval was waiting inside the follower, 31.39 ms. Of that,
