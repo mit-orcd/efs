@@ -110,7 +110,7 @@ def fill(port):
 def one(arm, rnd, kind=None):
     work = Path(tempfile.mkdtemp(prefix='k550-%s%d-' % (arm, rnd), dir=os.environ.get('TMPDIR')))
     env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
-    env['EFS_TRANSPORT'] = 'tcp'
+    env['EFS_TRANSPORT'] = os.environ.get('EFS_TRANSPORT') or 'tcp'
     c = k.Cluster(work, 'c', (1, 2, 3), env)
     hold = {i: work / ('hold%d' % i) for i in (1, 2, 3)}
     fifo = work / 'fifo'
