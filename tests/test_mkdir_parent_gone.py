@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""mkdir() in a removed directory: the parent read answers NOT_FOUND, so nothing may be packed, proposed or prepared
-from the parent row it did not fill, and the answer is ENOENT.
+"""K679 and K652: mkdir() in a removed directory. The parent read answers NOT_FOUND, so nothing may be packed,
+proposed or prepared from the row it did not fill. A first mkdir() answers ENOENT; one that was applied and is sent
+again answers from its receipt. A new name in a directory that is there is still proposed.
 
 The whole server_raft_host_mkdir() is cut out of src/server/raft_host.c and run with stubs that record every step
-that writes or proposes. Arms: all three shards in one group (one command), and two groups (a transaction).
+that writes or proposes. Each arm with all three shards in one group (one command) and in two (a transaction).
+The receipt helper is a stub here; tests/test_k652_parent_gone_resend.py runs the real one.
 """
 import os, subprocess, tempfile
 import csrc
@@ -56,8 +58,8 @@ struct host_command_cohort { int x; };
 struct efs_raft_host { void *kv; };
 struct host_txn_read_context { struct efs_raft_host *host; uint8_t covered; };
 static struct efs_raft_host H, *g_host = &H;
-static int two_groups, writes;
-static void wrote(const char *what) { fprintf(stderr, "  writes after the parent was not found: %s\n", what); writes++; }
+static int two_groups, writes, parent_gone, receipt, looks;
+static void wrote(const char *what) { if (parent_gone) fprintf(stderr, "  writes after the parent was not found: %s\n", what); writes++; }
 static void set_inode_rc(struct efs_msg_inode_reply *o, int rc, int hint) { (void)hint; o->status = rc; }
 static int host_accepting(void *h) { (void)h; return 1; }
 static uint64_t now_ns(void) { return 1; }
@@ -74,7 +76,11 @@ static uint32_t efs_kv_dir_lane(const char *n) { (void)n; return 0; }
 #define host_export_salt(...) 0
 #define host_read_index_pair(...) 0
 #define host_read_index(...) 0
-static int host_get_dir_row(struct efs_raft_host *h, efs_ino_t i, uint8_t *c, struct efs_meta_row *r) { (void)h; (void)i; (void)c; (void)r; return EFS_ERR_NOT_FOUND; }
+static int host_get_dir_row(struct efs_raft_host *h, efs_ino_t i, uint8_t *c, struct efs_meta_row *r) { (void)h; (void)i; (void)c; if (parent_gone) return EFS_ERR_NOT_FOUND; memset(r, 0, sizeof(*r)); r->mode = S_IFDIR; return 0; }
+/* the real one answers 1 and fills out when q has a receipt, 0 when it has none (raft_host.c host_k652_receipt_gone) */
+static int host_k652_receipt_gone(void *h, efs_ino_t p, const char *n, int remove, const void *q, int *hint, struct efs_msg_inode_reply *out) {
+    (void)h; (void)p; (void)n; (void)q; (void)hint; if (remove != 0) exit(2); looks++; if (receipt) out->status = EFS_INODE_RPC_OK; return receipt; }
+#define host_need_both(n) ((void)(n))
 #define bounce_add(...) ((void)0)
 #define host_namespace_session_prepare(...) 0
 #define host_opid_replay(h, d, q, r) ((void)(r), 0)
@@ -120,17 +126,24 @@ static uint32_t shard_of_new = 3;
 #define efs_telemetry_log(...) ((void)0)
 '''
 tail = r'''
+static int run(const char *what, int want_status, int want_writes) {
+    struct efs_msg_inode_reply out;
+    writes = looks = 0;
+    server_raft_host_mkdir(9, "d", 0755, 0, 0, NULL, &out);
+    int bad = want_writes ? !writes : (writes || out.status != want_status);
+    printf("mkdir %s, %s: status=%d writes=%d receipt looks=%d%s\n", what, two_groups ? "two groups" : "one group",
+           out.status, writes, looks, bad ? "  <-- FAIL" : "");
+    return bad;
+}
 int main(void) {
     int fails = 0;
     for (two_groups = 0; two_groups < 2; two_groups++) {
-        struct efs_msg_inode_reply out;
-        const char *arm = two_groups ? "two groups" : "one group";
-        shard_of_new = 3; writes = 0;
-        server_raft_host_mkdir(9, "d", 0755, 0, 0, NULL, &out);
-        int bad = writes || out.status != EFS_ERR_NOT_FOUND;
-        fails += bad;
-        printf("mkdir in a removed parent, %s: status=%d (want %d) writes=%d (want 0)%s\n",
-               arm, out.status, EFS_ERR_NOT_FOUND, writes, bad ? "  <-- FAIL" : "");
+        parent_gone = 1; receipt = 0;
+        fails += run("first call, parent removed (want ENOENT, no write)", EFS_ERR_NOT_FOUND, 0);
+        receipt = 1;
+        fails += run("sent again, parent removed (want the receipt's answer, no write)", EFS_INODE_RPC_OK, 0);
+        parent_gone = 0; receipt = 0;
+        fails += run("new name in a directory that is there (want a proposal)", 0, 1);
     }
     printf(fails ? "MKDIR PARENT GONE RED: %d cases\n" : "MKDIR PARENT GONE PASS\n", fails);
     return !!fails;
