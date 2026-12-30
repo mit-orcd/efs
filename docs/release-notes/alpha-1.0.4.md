@@ -125,6 +125,9 @@ everywhere, then start the servers and mount again. There is no rolling upgrade 
   connection. 1.0.2's run page records its address-checker part (part 2) as PASS and names no red for this entry; 1.0.3 ran
   only the entries that hold a touched file, and no record there says this one ran. The test starves every member, a case the K550 repair does not claim to cover: it
   covers one such member. ([K538](../status/k/K538.md))
+- `unlink()` of a symbolic link, or `rename()` onto a directory or symbolic link, can return `EBUSY` when the attributes
+  of the object being removed keep changing (a time stamp is enough), until the passes run out. Linux does not fail
+  these calls for that. By source, not run. ([K681](../status/k/K681.md), [K682](../status/k/K682.md))
 - `test_k211_turn_content` is a known red: the first writer's bytes differ at two offsets (4194304 and 9437024 in this
   release's run) after every call returned success. ([K388](../status/k/K388.md))
 - By source, not run: `chown()` of a set-user-ID or set-group-ID file by a caller with `CAP_CHOWN` who is not its owner
