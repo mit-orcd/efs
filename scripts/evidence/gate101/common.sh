@@ -186,6 +186,8 @@ h=h[0]; print(h.get('store_root') or ''); print(h.get('mount_root') or ''); prin
         echo "rm -rf \$T && mkdir -p \$T && git -C \$HOME/orcd/scratch/efs/efs-src.git archive $ref | tar -x -C \$T"
         echo "echo \"gate101 \$PART tests commit \$C (\$(date +%H:%M)) host \$(hostname -s) store \$STORE\" | tee -a \$D/log.txt"
         declare -f $(declare -F | awk '$3 != "gate_main" {print $3}')   # every helper, and every function of the part script
+        # K689: the part's start and end for the run page's time table (run_table.py)
+        echo 'echo "$(date +%s) start $PART $(hostname -s)" >> $D/times.txt'
         echo 'FAULTS=""'
         echo "rc=0; (cd \$T && $bodyfn) >> \$D/log.txt 2>&1 || rc=\$?"
         echo "gate_build_check >> \$D/log.txt 2>&1 || { [ \$rc -eq 0 ] && rc=1; }   # a build id that differs fails the part"
@@ -194,6 +196,7 @@ h=h[0]; print(h.get('store_root') or ''); print(h.get('mount_root') or ''); prin
         echo 'case $rc in 0) st="passed$([ -s $D/allowed.txt ] && echo " $(cat $D/allowed.txt)")";; 3) st="NOTRUN $(cat $D/notrun.txt 2>/dev/null)";; *) st=failed;; esac'
         echo '[ $rc -eq 0 ] && [ -s $D/tocover.txt ] && st="passed, $(cat $D/tocover.txt)"'
         echo "echo \"RESULT \$PART \$C \$st$TAG (rc \$rc, \$(date +%H:%M)) log \$D\" | tee -a \$D/result.txt"
+        echo 'echo "$(date +%s) end $PART $(hostname -s)" >> $D/times.txt'
         echo 'exit $rc'
     } > "$rs"
     # the run script is pushed over ssh; each part is independent, so one screen per (part, commit)

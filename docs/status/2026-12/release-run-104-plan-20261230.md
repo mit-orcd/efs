@@ -19,6 +19,20 @@ Commands are `scripts/evidence/gate101/<part> S <host>` with `GATE_RELEASE=S`, `
 Ports: each part's own, unchanged (parts 4 and 5: `qualify.py`'s 18700 and 18740, on a host held alone, as in 1.0.3).
 Old-store cell: 18940 to 18942.
 
+## The run page's time table (K689)
+
+The result page has one row per part with host, start, end, minutes and result, and for the two checker lists (p2, p3)
+their 20 slowest entries. Each gate101 part writes `times.txt` (epoch, `start` or `end`, part, host) in its own run
+directory; one file for all parts is not used, because appends from several hosts to one NFS file can be lost. From a
+host, over the run's directories, with the tree of S:
+
+```bash
+python3 scripts/evidence/gate101/run_table.py ~/orcd/scratch/efs/gate101/<commit12>/*/*/
+```
+
+[run_table.py](../../../scripts/evidence/gate101/run_table.py) reads them; nothing runs again for it. A time that is not
+there is "not recorded": so is everything that does not run through `common.sh` (p7 e, p8, p9, the by-hand rows).
+
 ## Level 2 parts
 
 | host | parts in order | min | ports | alone |
