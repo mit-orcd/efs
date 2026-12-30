@@ -805,8 +805,9 @@ Historical October 22 legend (retained):
 | K679 | mkdir() in a directory another process has just removed answers ENOENT, but the server first writes entries to its log, built from a row it never read | server; useless log entries with undefined content; by source and one unit | OPEN | no | [K679](k/K679.md) |
 | K680 | read() calls that wait for silent servers hold the mount's fetch workers and request threads: other calls on that mount wait too | client, read path; waiting time of unrelated calls | OPEN | no | [K680](k/K680.md) |
 | K681 | rename() of a directory over an empty directory can remove a file another process has just created there: create() returned a descriptor, the file is gone | server, namespace; loss of a file whose creation was answered with success; narrow window | OPEN | no | [K681](k/K681.md) |
+| K682 | link() of a symbolic link while its only name is being removed: both calls return 0, and the new name answers EIO | server, namespace; loss of a symbolic link and a name that points at nothing; narrow window | OPEN | no | [K682](k/K682.md) |
 
-Current counts: 80 FIXED / 274 VERIFIED / 17 VERIFY / 24 CLOSED / 9 DECIDED / 277 OPEN (681 rows).
+Current counts: 80 FIXED / 274 VERIFIED / 17 VERIFY / 24 CLOSED / 9 DECIDED / 278 OPEN (682 rows).
 <!-- K-REGISTER:END -->
 
 
