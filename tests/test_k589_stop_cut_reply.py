@@ -81,6 +81,9 @@ f = h.index('static void host_inode_forward(struct efs_raft_host *h, uint8_t req
 f = h.index('{\n', f)
 g = h.rindex('static void host_inode_forward(', 0, f)
 forward = h[g:h.index('\n}\n', f) + 3]
+k = h.index('static int host_no_second_hop(')  # K583: the forward loop asks it first
+# the forward unit is not a member's forwarded request
+forward = 'static int host_from_member;\nstatic int host_hosts(struct efs_raft_host*h,uint8_t g){(void)h;(void)g;return 0;}\n#define EFS_RAFT_GROUP_SHARD 1\n#define EFS_RAFT_GROUP_SHARD2 2\n' + h[k:h.index('\n}\n', k) + 3] + forward
 code = r'''
 #include "efs/common.h"
 #include "efs/protocol.h"

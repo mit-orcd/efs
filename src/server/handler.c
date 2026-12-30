@@ -67,7 +67,6 @@ void server_handler_tls_cleanup(void)
     tls_reply_cap = 0;
 }
 
-
 /* Wait for the next request on either channel of an RDMA-capable conn.
  * See efs_conn_wait_request (protocol.c) — kept out of this file so the
  * xprt test cannot drift from the server conn thread. */
@@ -151,6 +150,32 @@ static void member_type_unlisted_log(int fd, uint8_t type)
     if (getpeername(fd, (struct sockaddr *)&pa, &pl) == 0 && pa.sin_family == AF_INET)
         inet_ntop(AF_INET, &pa.sin_addr, addr, sizeof(addr));
     efs_telemetry_log(0, "member-pool: unlisted request type=%u from %s\n", type, addr);
+}
+
+/* K589: this member's stop cut a forward of this request, so it has no verdict. A request that carries an identity is
+ * answered from its receipt when the mount sends it again: say NOT_PRIMARY, not ERROR. APPEND, HOLD, a blocking lock
+ * and anything without an identity stay as they are. */
+static void stop_cut_reply(uint8_t type, int identified, uint8_t *status, efs_node_id_t *primary, uint8_t *cut)
+{
+    switch (type) {
+    case EFS_MSG_INODE_CREATE: case EFS_MSG_INODE_UNLINK: case EFS_MSG_INODE_LINK: case EFS_MSG_INODE_RENAME_AT:
+    case EFS_MSG_INODE_SETATTR: case EFS_MSG_INODE_FLOCK: case EFS_MSG_XATTR: case EFS_MSG_REPORT_CHUNKS:
+        break;
+    default:
+        return;
+    }
+    if (!identified || !server_raft_host_request_cut())
+        return;
+    /* a forward loop (host_inode_forward) ends NOT_PRIMARY by itself after this member's cut: it is owed the mark too */
+    if (*status == EFS_INODE_RPC_ERROR) {
+        *status = EFS_INODE_RPC_NOT_PRIMARY;
+        *primary = 0;
+    } else if (*status != EFS_INODE_RPC_NOT_PRIMARY) {
+        return;
+    }
+    if (cut)
+        *cut = 1; /* the mount ends EIO, not EBUSY, if nothing later settles it */
+    efs_telemetry_log(0, "handler: forward-cut type=%u why=stop\n", type);
 }
 
 /* K1/W145 part 4: after a stop request a handler finishes the request in
@@ -452,6 +477,7 @@ void server_handle_conn(struct efs_conn *conn)
         if (not_running < 0)
             close_conn = 1;
         if (!not_running) {
+        server_raft_host_request_begin();
         switch (type) {
         case EFS_MSG_HEARTBEAT: {
             efs_conn_send_msg(conn, EFS_MSG_HEARTBEAT_ACK, NULL, 0);
@@ -993,6 +1019,8 @@ void server_handle_conn(struct efs_conn *conn)
                     server_raft_host_xattr(req->ino, req->op, req->flags, name,
                                            req->nlen, val, req->vlen, request,
                                            &rep, &rlen);
+                    stop_cut_reply(type, request != NULL, &rep.status, &rep.primary_id,
+                                   (uint8_t *)&rep + offsetof(struct efs_msg_inode_reply, uncached));
                 } else if (sess && req->nlen <= EFS_XATTR_NAME_MAX &&
                            req->vlen <= EFS_XATTR_VALUE_MAX &&
                            payload_len == sizeof(*req) + body) {
@@ -1302,6 +1330,7 @@ void server_handle_conn(struct efs_conn *conn)
             {
                 struct efs_msg_inode_reply r;
                 uint8_t rtype;
+                int blocking = 0; /* K589: a lock that may wait is not sent again after a stop's cut */
                 memset(&r, 0, sizeof(r));
                 r.status = EFS_INODE_RPC_ERROR;
                 /* K5: namespace mutations and SETATTR name the mount session
@@ -1456,6 +1485,7 @@ void server_handle_conn(struct efs_conn *conn)
                         su=body+EFS_FLOCK_RANGE_LEN+olen;
                         memcpy(&se,su+16,4);
                         if(suffix==EFS_OPID_WIRE_LEN){efs_opid_req_unpack(&q,su);identified=&q;}
+                        blocking = extra || !identified;
                         if(extra) {
                             uint64_t generation;memcpy(&generation,su+suffix,8);
                             server_raft_host_wait(req->ino,req->op&~EFS_FLOCK_RETAINED,req->owner,lstart,lend,
@@ -1477,6 +1507,7 @@ void server_handle_conn(struct efs_conn *conn)
                                                               ? EFS_MSG_INODE_LINK_REPLY
                                                               : EFS_MSG_INODE_CREATE_REPLY;
                 }
+                stop_cut_reply(type, !blocking, &r.status, &r.primary_id, &r.uncached);
                 efs_conn_send_msg(conn, rtype, &r, sizeof(r));
                 break;
             }
@@ -1585,6 +1616,7 @@ void server_handle_conn(struct efs_conn *conn)
                 else
                     server_raft_host_report_receipted(recs, count, irecs, ino_count, flags,
                                                       identity, publication, &r);
+                stop_cut_reply(type, publication != NULL, &r.status, &r.primary_id, NULL); /* REPORT: fsync ends EIO by itself */
             }
             efs_conn_send_msg(conn, EFS_MSG_REPORT_CHUNKS_REPLY, &r,
                               sizeof(r));

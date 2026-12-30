@@ -78,6 +78,7 @@ static void rpc_note_slow_ok(uint8_t type, int attempt, int saw_busy,
 static __thread uint64_t rpc_tl_sent;
 static __thread uint32_t rpc_tl_answer_nid, rpc_tl_answer_status; /* K237: the member that answered last and what it said */
 static __thread unsigned rpc_tl_lost;
+static __thread unsigned rpc_tl_cut; /* K589: a stopping member cut this call's request */
 /* K171: set around a lookup's re-send: the member its query got no answer from, tried last. */
 static __thread efs_node_id_t rpc_tl_avoid;
 
@@ -1559,6 +1560,10 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
             }
         }
         last_status = r->status;
+        if (r->status == EFS_INODE_RPC_NOT_PRIMARY && r->uncached) {
+            rpc_tl_cut = 1;
+            rpc_tl_lost++; /* as a lost reply: the same-identity resolve may still settle it */
+        }
         if (read_route && r->status == EFS_INODE_RPC_OK && r->read_node_id &&
             r->read_node_id <= __atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE)) {
             rpc_learn_leader(r);
@@ -1770,16 +1775,31 @@ static int rpc_resolve_identified(int dual, uint32_t shard, uint8_t type,
     return rc;
 }
 
+/* K589: a stopping member cut the request (it may have been carried out) and no later answer settled it: the caller
+ * gets EIO, never EBUSY or a retry that says nothing was done. */
+static int rpc_cut_end(uint8_t type, const void *req, uint32_t req_len, const void *reply, int rc)
+{
+    char ident[64];
+
+    if (!rpc_tl_cut || (rc == EFS_OK && *(const uint8_t *)reply != EFS_INODE_RPC_BUSY))
+        return rc;
+    fprintf(stderr, "inode-rpc: outcome-unknown type=%u id=%s rc=%d: cut by a stopping member, not settled, EIO\n",
+            type, rpc_req_ident(type, req, req_len, ident, sizeof(ident)), rc);
+    return EFS_ERR_IO;
+}
+
 static int rpc_send_recv_shard(uint32_t shard, uint8_t type, const void *req,
                                uint32_t req_len, uint8_t expect, void *reply,
                                uint32_t reply_len, uint32_t copy_cap,
                                uint32_t *copied)
 {
     EFS_METRIC_SCOPE(EM_RPC);
+    rpc_tl_cut = 0;
     int rc = rpc_send_recv_shard_once(shard, type, req, req_len, expect, reply,
                                       reply_len, copy_cap, copied, NULL);
-    return rpc_resolve_identified(0, shard, type, req, req_len, expect, reply, reply_len,
-                                  copy_cap, copied, 0, rc);
+    rc = rpc_resolve_identified(0, shard, type, req, req_len, expect, reply, reply_len,
+                                copy_cap, copied, 0, rc);
+    return rpc_cut_end(type, req, req_len, reply, rc);
 }
 
 static int rpc_send_recv_owner(efs_ino_t ino, uint8_t type, const void *req,
@@ -4954,6 +4974,10 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
         free(payload);
         struct efs_msg_inode_reply *r = reply;
         last_status = r->status;
+        if (r->status == EFS_INODE_RPC_NOT_PRIMARY && r->uncached) {
+            rpc_tl_cut = 1;
+            rpc_tl_lost++; /* as a lost reply: the same-identity resolve may still settle it */
+        }
         rpc_tl_answer_nid = nid;
         rpc_tl_answer_status = r->status;
         if (r->status == EFS_INODE_RPC_BUSY) {
@@ -5056,9 +5080,11 @@ static int rpc_send_recv_dual(uint8_t type, const void *req, uint32_t req_len,
                               uint8_t expect, void *reply, uint32_t reply_len,
                               int recv_ms)
 {
+    rpc_tl_cut = 0;
     int rc = rpc_send_recv_dual_once(type, req, req_len, expect, reply, reply_len, recv_ms);
-    return rpc_resolve_identified(1, 0, type, req, req_len, expect, reply, reply_len, 0,
-                                  NULL, recv_ms, rc);
+    rc = rpc_resolve_identified(1, 0, type, req, req_len, expect, reply, reply_len, 0,
+                                NULL, recv_ms, rc);
+    return rpc_cut_end(type, req, req_len, reply, rc);
 }
 
 uint64_t efs_client_rpc_last_sent(void)

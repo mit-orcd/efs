@@ -6160,6 +6160,20 @@ static __thread struct host_fwd *host_submit_fwd;
 /* K268: an exchange of this thread ended because this member is stopping. It is not sent again. */
 static __thread int host_submit_stopped;
 
+/* K589: the same, for the whole request. A later forward of it clears the flag above; only the next request clears
+ * this one, so the reply can tell that the request has no verdict. */
+static __thread int host_request_cut;
+
+void server_raft_host_request_begin(void)
+{
+    host_request_cut = 0;
+}
+
+int server_raft_host_request_cut(void)
+{
+    return host_request_cut;
+}
+
 /* Waits for the first of a forwarded command's reply, at most io_ms: 0 to receive it, -1 to drop the connection.
  * K268: a stop drains the handlers before it cuts the peer connections, so a handler waiting here on a hung member
  * held the exit for the whole 30 s. Once this member stops, the target is dialled (hello, EFS_CONNECT_TIMEOUT_SEC):
@@ -6189,6 +6203,7 @@ static int host_reply_wait(struct efs_conn *pc, const char *host, uint16_t port,
             struct efs_conn *alive = server_peer_conn_new(host, port);
             if (!alive) {
                 host_submit_stopped = 1;
+                host_request_cut = 1;
                 return -1;
             }
             efs_conn_destroy(alive);
@@ -7993,6 +8008,7 @@ static void host_inode_forward(struct efs_raft_host *h, uint8_t req_type,
                                const uint8_t *groups, int ng)
 {
     int tries, rid, skip = -1;
+    uint8_t cut = 0; /* K589: a peer's stop cut the change; only a verdict clears it */
 
     memset(out, 0, sizeof(*out));
     out->status = EFS_INODE_RPC_NOT_PRIMARY;
@@ -8000,7 +8016,7 @@ static void host_inode_forward(struct efs_raft_host *h, uint8_t req_type,
     for (tries = 0; tries < __atomic_load_n(&h->n,__ATOMIC_ACQUIRE); tries++) {
         rid = host_pick_peer(h, groups, ng, skip);
         if (rid < 0)
-            return;
+            break;
         if (host_inode_rpc_peer(h, rid, req_type, req, reqlen, reply_type,
                                 out, sizeof(*out)) != 0) {
             skip = rid;
@@ -8014,8 +8030,10 @@ static void host_inode_forward(struct efs_raft_host *h, uint8_t req_type,
             host_fwd_leader_note(groups[0], (int)out->primary_id - 1);
         if (out->status != EFS_INODE_RPC_NOT_PRIMARY)
             return;
+        cut |= out->uncached != 0;
         skip = rid;
     }
+    out->uncached = cut;
 }
 
 /* Forwarded directory RPCs keep the client's op-id suffix (I16): the
@@ -19228,10 +19246,11 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         if(clen!=EFS_MD_DEGRADED_MARK_LEN || group!=degraded_mark_cmd_group(cmd)){out->rc=EFS_ERR_INVAL;return;}
         if(!host_hosts(h,group)) {
             rc=host_remote_cmd(h,group,cmd,clen,out,-1);
-            if(rc!=EFS_OK)out->rc=rc;
+            if(rc!=EFS_OK)out->rc=host_request_cut?EFS_ERR_NOT_PRIMARY:rc; /* K589: a mark applies once */
             return;
         }
         out->rc=host_propose_wait_idx(h,group,cmd,clen,&hint,&idx);
+        if(out->rc!=EFS_OK && host_request_cut){out->rc=EFS_ERR_NOT_PRIMARY;hint=-1;} /* a follower forwards it */
         out->index=idx;out->leader_hint=hint;return;
     }
     if(clen && cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS_BATCH) {
@@ -22340,6 +22359,7 @@ struct host_report_session_work {
     int ready;
     int rc;
     int hint;
+    int cut; /* K589: a worker's host_request_cut, for the handler's thread */
 };
 static pthread_mutex_t host_report_session_parallel = PTHREAD_MUTEX_INITIALIZER;
 static void *host_report_session_worker(void *value)
@@ -22360,6 +22380,7 @@ static void *host_report_session_worker(void *value)
             break;
         }
     }
+    if (host_request_cut) __atomic_store_n(&work->cut, 1, __ATOMIC_RELEASE);
     return NULL;
 }
 static int host_report_session_admit(struct efs_raft_host *h,
@@ -22430,6 +22451,7 @@ static int host_report_session_admit(struct efs_raft_host *h,
     host_report_session_worker(&work);
     for (unsigned i = 0; i < started; ++i) pthread_join(threads[i], NULL);
     if (parallel) pthread_mutex_unlock(&host_report_session_parallel);
+    if (work.cut) host_request_cut = 1;
     if (work.rc && work.hint >= 0) *hint = work.hint;
     rc = work.rc;
 done:
