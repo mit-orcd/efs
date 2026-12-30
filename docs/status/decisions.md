@@ -29,6 +29,21 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D261 (Dec 30, 2026): what goes beyond the test process is dropped
+
+Mike, typed in the reviewer's session and relayed to the tech lead, asked what else of the remaining steps of 1.0.4 can go:
+"what goes beyond the test process is to be dropped". The test process is the tracker chart "How code changes are tested"
+(agreed Dec 29). General, not only for 1.0.4.
+
+- A change gets level 1 only: its red test, the tests of the files and functions it touched, the checker entries of those. No
+  whole round (the mounted lists, every address and thread checker entry) on a commit that is not final: that is a rehearsal.
+- The group commit gets level 2 once; the release gets the alpha set once over TCP and RDMA, with every part level 2 ran on
+  the same commit cited and not run again.
+- One review per change and the reviewer's go for the group commit. A second read of a joined head covers only lines the
+  join adds over what was read.
+- A test beyond the chart that a session holds necessary is neither run nor dropped quietly: it is named to the reviewer with
+  its reason and duration, and Mike decides.
+
 ## D260 (Dec 30, 2026): no speed comparison in the release test of 1.0.4; the test process is the one in the tracker
 
 Mike, typed in the reviewer's session and relayed to the tech lead: "drop this speed comparison for 1.0.4 we stick to the test
