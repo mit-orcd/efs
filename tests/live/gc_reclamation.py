@@ -936,13 +936,13 @@ try:
         path,fd,ino=create('k568-overwrite')
         old_fragments=sorted(files(ino));old_entries=k568_entries(ino)
         print('K568 ino',ino,'fragments before overwrite:',[str(x) for x in old_fragments],flush=True)
-        print('K568 ino',ino,'directory entries before overwrite:',[str(x) for x in old_entries],flush=True)
+        print('K568 ino',ino,'directory entries before overwrite:',len(old_entries),'of them records (.sum):',len([x for x in old_entries if '.sum' in x.name]),flush=True)
         holders=[i for i,root in enumerate(roots) if any(x.is_relative_to(root) for x in old_fragments)]
         assert holders,('no fragment holder',ino)
         node=holders[-1]
         servers[node].kill();servers[node].wait()
         print('K568 stopped node',node+1,'pid',servers[node].pid,flush=True)
-        body=b'k568-new-body:'+bytes(range(255,0,-1))*4096
+        body=b''.join(hashlib.sha256(b'k568-new-%d'%i).digest()*(4096//32) for i in range(9*8))  # same length as create(): 9 x 1 MiB
         os.lseek(fd,0,os.SEEK_SET)
         written=0
         while written<len(body):written+=os.write(fd,body[written:])
