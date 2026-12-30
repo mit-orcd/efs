@@ -29124,6 +29124,7 @@ static void host_locks_finish(struct efs_raft_host *h, efs_ino_t ino)
     struct efs_meta_row row;
     struct efs_txid last = {{0}};
 
+    host_read_mark_all(); /* K664: lane rows of both groups, read before the capture proves them */
     if (efs_meta_apply_get_inode(h->kv, ino, &row) != EFS_OK)
         return; /* the truncate itself reports the state */
     for (uint32_t lane = 0; lane < EFS_META_LANES; lane++) {
