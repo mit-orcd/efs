@@ -76,15 +76,25 @@ Each red ran on fcstor004 before its repair.
 | F1: the releaser held the publication slot and waited for the append stripe a flush held | `fa7a4181dd`: `open()` of another file on the same open-edge stripe did not return while a `truncate()` flush held the stripe | `append_lock_try`; refused goes again. Head: the `open()` returned in 1 ms |
 | A: the give-back loop never ends on a take-back that answers OK and leaves the row | `342b9cac44`: `rc=0 after 8 calls` | the same offset twice is `EBUSY` |
 | C: `t_give_back_held` outlived the release | none (by reading) | cleared in `efs_open_give_back_done` |
-| F2a: a stage past the offset completed the reservation as a hole | `87f03e516c`: `rc=0 open=0 size=208` | the give-back answers `EBUSY`; the fence and abandon paths unchanged |
+| F2a: a stage past the offset completed the reservation as a hole | `87f03e516c`: `rc=0 open=0 size=208` (a staged publication; no K211 pin case was run) | the give-back answers `EBUSY`; the fence and abandon paths unchanged |
 
 **B (a REPORT between the rejections and the drop):** the cell's `rejected` arm asserts `fsync()` with no error, the bytes on
 the other mount and `close()` with no error on the descriptor opened after the pass ended at the hook. PASS. No background
 REPORT is forced inside that window.
 
-**F3 (`over` arm: an unpublished overwrite below the stored end in the same chunk, last `close()`, room, reopen):** `open`,
-`pwrite()`, `O_APPEND` `write()`, `fsync()` and `close()` all succeeded and the other mount reads the new bytes at the old
-end. The overwrite of the refused `close()` is gone (that `close()` answered `ENOSPC`).
+**F3 is RED, not repaired (`over` arm):** the file's stored end (130072) lies in chunk 0; before the last `close()` a second
+descriptor's `pwrite()` returned 100 for bytes at 128072, below that end, not yet stored. Both `close()` answered `ENOSPC`.
+After a reopen with room, `open`, `pwrite()`, `O_APPEND` `write()`, `fsync()` and `close()` all succeeded, the other mount reads
+the new bytes, and the 100 bytes are gone: no call after the reopen reported it. In the one run where the drop did not happen
+in time they were stored. Traced with prints in a host-only copy of `c5de3dcfa7` (fcstor006, not committed):
+
+1. The drop cuts chunk 0 at 130072 and keeps it dirty with the 100 bytes (`dcache_cut_at_lost`).
+2. `report_lost_end` returns early because that entry remains (`report_drop_rest` counts it), so the lost byte stays 130072
+   after the CLOSE.
+3. Nothing publishes the entry until the file is written again. Then the chunk is uploaded and its REPORT marks it given up
+   (`report_units_remark`), and `report_drop_chunk` discards it: `report-drop ino= lost=130072 chunks=2 bytes=130072 kept=0`.
+
+Only an overwrite in the chunk that holds the stored end was run. `f7b6443dcd` makes the arm require the 100 bytes (red).
 
 **F2b (`scripts/evidence/k625/lane_close.py TREE MODE`, base `4cfe00f5aa` and `229b5ccf08`, two rounds each):** none of the
 three orders reached another mount's `pwrite()` landing in the range while the writer's bytes were unpublished.
@@ -101,7 +111,7 @@ Both mounts read the same in every row.
 
 | What | Result |
 |---|---|
-| mounted cell | 1 FAIL at `94a16c0069` (the `order` arm's hold caught `over`'s release, which was then not dropped before member 3 had room: its bytes were stored); with the cell waiting for `over`'s give-back line first (`c5de3dcfa7`, a test change only) 3 of 3 PASS, the line 0.1 s after `close()` |
+| mounted cell | 1 FAIL at `94a16c0069`: no give-back line for `over`; its release met a later arm's give-back hold, then its own flush was stopped at the stripe hook, and member 3 got room. After a test-only change (`c5de3dcfa7`: wait for `over`'s line first) 3 of 3 passed, with a check on `over` too weak to see F3 |
 | `make -i -j8 test` | only `test_k590_resend_unhosted` fails, as on base (`test_cli_docs` PASS with `README.md` in the exported tree) |
 | 143 further test files | the same 5 fail as on base |
 | sanitizer entries whose program names a changed source | ASan 95 of 95, TSan 112 of 112 PASS |
