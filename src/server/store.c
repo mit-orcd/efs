@@ -518,6 +518,8 @@ int server_find_fragment_root(struct efsd_server *s, struct efs_export *ex,
 static void frag_loc_note(efs_export_id_t export_id, efs_ino_t ino,
                           uint32_t chunk_index, uint32_t fragment_index,
                           uint64_t gen, uint32_t root);
+static void frag_gc_note_write(const struct efs_export *ex, efs_ino_t ino, uint32_t chunk_index,
+                               uint32_t fragment_index, uint32_t root);
 
 int server_fragment_path(struct efsd_server *s, struct efs_export *ex,
                          efs_ino_t ino, uint32_t chunk_index, uint32_t fragment_index,
@@ -533,6 +535,7 @@ int server_fragment_path(struct efsd_server *s, struct efs_export *ex,
                      path_len);
     /* The GET that follows (verify-after-write, a peer's read-modify-
      * write) finds the root here instead of probing them in order. */
+    frag_gc_note_write(ex, ino, chunk_index, fragment_index, root);
     frag_loc_note(ex->id, ino, chunk_index, fragment_index,
                   efs_tls_chunk_gen, root);
     return 0;
@@ -822,11 +825,18 @@ static void fragment_refused(const char *op, const char *path, int rc,
 
 /* Only a proven checksum mismatch is ackable. Read/open/stat/unlink failures
  * leave the durable GC record for retry. Count only files actually unlinked. */
+/* K355: the root from which this thread's last checksum delete removed a
+ * fragment, plus one; zero when every root may need directory cleanup. */
+static __thread uint32_t t_gc_deleted_root;
+static int frag_gc_lookup(const struct efs_export *ex, efs_ino_t ino, uint32_t chunk_index,
+                          uint32_t fragment_index, uint32_t *root);
+
 int server_delete_fragment_if_sum(struct efsd_server *s, struct efs_export *ex,
                                   efs_ino_t ino, uint32_t chunk_index,
                                   uint32_t fragment_index,
                                   const uint8_t expect_sum[EFS_SUM_SIZE])
 {
+    t_gc_deleted_root = 0;
     if (!s || !ex || !expect_sum)
         return EFS_ERR_INVAL;
     char path[8192];
@@ -838,15 +848,36 @@ int server_delete_fragment_if_sum(struct efsd_server *s, struct efs_export *ex,
     frag_retire_key[rb][frag_retire_epoch[rb] % FRAG_RETIRE_RING] =
         fragment_retire_key(ex->id, ino, chunk_index, fragment_index);
     __atomic_store_n(&frag_retire_epoch[rb], frag_retire_epoch[rb] + 1, __ATOMIC_RELEASE);
-    for (uint32_t ri = 0; ri < n; ri++) {
+    /* K355: try the remembered root, then the writer's hash home, and stop
+     * once the dead fragment is removed. Known duplicates keep the full scan. */
+    uint32_t gc_order[EFS_MAX_STORAGE_PATHS], gc_cached = n;
+    int gc_fast = n > 1 && n <= EFS_MAX_STORAGE_PATHS;
+    int gc_removed = 0;
+    if (gc_fast) {
+        if (frag_gc_lookup(ex, ino, chunk_index, fragment_index, &gc_cached) < 0)
+            gc_fast = 0;
+        else {
+            uint32_t k = 0;
+            uint32_t home = path_spread_hash(s, ino, chunk_index, fragment_index) % n;
+            if (gc_cached < n) gc_order[k++] = gc_cached;
+            if (home != gc_cached) gc_order[k++] = home;
+            for (uint32_t r = 0; r < n; r++)
+                if (r != gc_cached && r != home) gc_order[k++] = r;
+        }
+    }
+    uint32_t ri = 0;
+    for (uint32_t gc_step = 0; gc_step < n; gc_step++) {
         struct stat st;
         uint8_t rec[EFS_FRAG_RECORD_BYTES], got[EFS_SUM_SIZE];
         uint64_t payload;
+        ri = gc_fast ? gc_order[gc_step] : gc_step;
         fragment_path_at(s, ri, ex, ino, chunk_index, fragment_index, path,
                          sizeof(path));
         int fd = server_frag_open(path, O_RDONLY, 0);
         if (fd < 0) {
             if (errno == ENOENT) {
+                if (gc_fast)
+                    continue;
                 rc = t_gc_defer_sync ? EFS_OK : fragment_parent_sync(s, path);
                 if (rc == EFS_OK)
                     continue;
@@ -926,10 +957,28 @@ int server_delete_fragment_if_sum(struct efsd_server *s, struct efs_export *ex,
             pthread_mutex_unlock(&s->lock);
             server_usage_mark_dirty(s);
         }
+        gc_removed = 1;
         rc = t_gc_defer_sync ? EFS_OK : fragment_parent_sync(s, path);
         if (rc != EFS_OK)
             break;
+        if (gc_fast) {
+            t_gc_deleted_root = ri + 1;
+            break;
+        }
     }
+    /* Nothing was removed: a retry of an earlier unlink must still make that
+     * unlink durable before it is acknowledged. */
+    if (gc_fast && rc == EFS_OK && !gc_removed && !t_gc_defer_sync) {
+        for (ri = 0; ri < n; ri++) {
+            fragment_path_at(s, ri, ex, ino, chunk_index, fragment_index, path,
+                             sizeof(path));
+            rc = fragment_parent_sync(s, path);
+            if (rc != EFS_OK)
+                break;
+        }
+    }
+    if (rc != EFS_OK)
+        t_gc_deleted_root = 0;
     pthread_mutex_unlock(mu);
     if (rc != EFS_OK) {
         __atomic_fetch_add(&s->gc_delete_errors, 1, __ATOMIC_RELAXED);
@@ -1440,6 +1489,7 @@ int server_gc_superseded_delete(struct efsd_server *s, efs_export_id_t eid, efs_
      * retirement syncfs, as for inode deletes (W124). */
     t_gc_defer_sync = !durable;
     int rc = server_delete_fragment_if_sum(s, &ex, ino, ci, fi, sum);
+    uint32_t gc_root = t_gc_deleted_root;
     efs_tls_chunk_gen = saved;
     if (rc == EFS_ERR_EXIST) rc = EFS_OK; /* reused slot: the dead generation is gone */
     if (rc != EFS_OK) { t_gc_defer_sync = 0; return rc; }
@@ -1447,7 +1497,9 @@ int server_gc_superseded_delete(struct efsd_server *s, efs_export_id_t eid, efs_
      * inode's write guard a PUT cannot be between its mkdir and create. */
     pthread_rwlock_t *g = server_inode_guard(eid, ino);
     pthread_rwlock_wrlock(g);
-    for (uint32_t r = 0; rc == EFS_OK && r < (s->storage_path_count ? s->storage_path_count : 1); r++) {
+    uint32_t gc_count = s->storage_path_count ? s->storage_path_count : 1;
+    for (uint32_t r = gc_root ? gc_root - 1 : 0; rc == EFS_OK && r < gc_count;
+         r = gc_root ? gc_count : r + 1) {
         char path[8192];
         format_ino_chunk_dir(path, sizeof(path), s->storage_paths[r], eid, ino, ci);
         if (rmdir(path)) {
@@ -3136,6 +3188,37 @@ static void frag_loc_note(efs_export_id_t export_id, efs_ino_t ino,
     FRAG_LOC_SET(loc, fragment_index, fragment_index);
     FRAG_LOC_SET(loc, root, (uint8_t)root);
     FRAG_LOC_SET(loc, valid, 1);
+}
+
+/* K355: buckets in which this process saw one fragment written to two roots.
+ * Those deletions still visit every root. A collision only causes a full scan. */
+static uint64_t frag_gc_duplicates[FRAG_LOC_CACHE_SIZE / 64];
+
+static void frag_gc_note_write(const struct efs_export *ex, efs_ino_t ino, uint32_t chunk_index,
+                               uint32_t fragment_index, uint32_t root)
+{
+    uint32_t slot = frag_loc_slot(ex->id, ino, chunk_index, fragment_index);
+    struct frag_loc *loc = &frag_loc_cache[slot];
+    if (FRAG_LOC_GET(loc, valid) && FRAG_LOC_GET(loc, export_id) == ex->id &&
+        FRAG_LOC_GET(loc, ino) == ino && FRAG_LOC_GET(loc, chunk_index) == chunk_index &&
+        FRAG_LOC_GET(loc, fragment_index) == fragment_index &&
+        FRAG_LOC_GET(loc, gen) == efs_tls_chunk_gen && FRAG_LOC_GET(loc, root) != root)
+        __atomic_fetch_or(&frag_gc_duplicates[slot / 64], 1ull << (slot % 64), __ATOMIC_RELEASE);
+}
+
+static int frag_gc_lookup(const struct efs_export *ex, efs_ino_t ino, uint32_t chunk_index,
+                          uint32_t fragment_index, uint32_t *root)
+{
+    uint32_t slot = frag_loc_slot(ex->id, ino, chunk_index, fragment_index);
+    struct frag_loc *loc = &frag_loc_cache[slot];
+    if (__atomic_load_n(&frag_gc_duplicates[slot / 64], __ATOMIC_ACQUIRE) & (1ull << (slot % 64)))
+        return -1;
+    if (FRAG_LOC_GET(loc, valid) && FRAG_LOC_GET(loc, export_id) == ex->id &&
+        FRAG_LOC_GET(loc, ino) == ino && FRAG_LOC_GET(loc, chunk_index) == chunk_index &&
+        FRAG_LOC_GET(loc, fragment_index) == fragment_index &&
+        FRAG_LOC_GET(loc, gen) == efs_tls_chunk_gen)
+        *root = FRAG_LOC_GET(loc, root);
+    return 0;
 }
 
 /* One root's copy, read and verified: one open and one aligned read; the I25
