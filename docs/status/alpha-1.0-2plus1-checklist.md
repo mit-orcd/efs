@@ -807,8 +807,9 @@ Historical October 22 legend (retained):
 | K681 | rename() of a directory over an empty directory can remove a file another process has just created there: create() returned a descriptor, the file is gone | server, namespace; loss of a file whose creation was answered with success; narrow window | OPEN | no | [K681](k/K681.md) |
 | K682 | link() of a symbolic link while its only name is being removed: both calls return 0, and the new name answers EIO | server, namespace; loss of a symbolic link and a name that points at nothing; narrow window | OPEN | no | [K682](k/K682.md) |
 | K683 | fsync() takes 60 s when a server takes no connection any more and stops while it holds the call's COMMIT | client, fsync(); waiting time beside one failed server | OPEN | no | [K683](k/K683.md) |
+| K684 | read() returns EIO after 16 s when a metadata server takes longer than that to answer the request for the file's size | client, false error on read(); no wrong byte | OPEN | no | [K684](k/K684.md) |
 
-Current counts: 80 FIXED / 274 VERIFIED / 17 VERIFY / 24 CLOSED / 9 DECIDED / 279 OPEN (683 rows).
+Current counts: 80 FIXED / 274 VERIFIED / 17 VERIFY / 24 CLOSED / 9 DECIDED / 280 OPEN (684 rows).
 <!-- K-REGISTER:END -->
 
 
