@@ -1737,7 +1737,7 @@ static int replay_item(void *user, uint8_t op, const uint8_t *key,
     return rc;
 }
 
-static struct efs_kv *open_store(const char *dir, const struct efs_kv_lsm_cfg *cfg, int inspect)
+static struct efs_kv *lsm_open_store(const char *dir, const struct efs_kv_lsm_cfg *cfg, int inspect)
 {
     struct efs_kv *kv;
     struct kv_lsm *l;
@@ -1904,17 +1904,17 @@ static struct efs_kv *open_store(const char *dir, const struct efs_kv_lsm_cfg *c
 
 struct efs_kv *efs_kv_lsm_open(const char *dir, const struct efs_kv_lsm_cfg *cfg)
 {
-    return open_store(dir, cfg, 0);
+    return lsm_open_store(dir, cfg, 0);
 }
 
 struct efs_kv *efs_kv_lsm_inspect(const char *dir)
 {
-    return open_store(dir, NULL, 1);
+    return lsm_open_store(dir, NULL, 1);
 }
 
 struct efs_kv *efs_kv_lsm_inspect_bulk(const char *dir)
 {
-    return open_store(dir, NULL, 2);
+    return lsm_open_store(dir, NULL, 2);
 }
 
 void efs_kv_lsm_close(struct efs_kv *kv)
