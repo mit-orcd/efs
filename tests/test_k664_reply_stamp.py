@@ -103,11 +103,9 @@ assert 'if (clen && !md_query_reads(cmd[0]))' in host_text, 'a sent read proof i
 for fn in ('host_sess_gate', 'host_get_dir_row', 'host_inode_row_state', 'host_pins_finish', 'host_opid_replay',
            'host_report_session_admit', 'host_stamp_lanes', 'host_unlink_txn', 'server_raft_host_link',
            'server_raft_host_hold', 'server_raft_host_setattr', 'host_utimens', 'host_append_transaction',
-           'host_report_blocked', 'query_consume', 'host_victim_check'):
-    at = host_text.index(' %s(' % fn) if ('\n%s(' % fn) not in host_text else host_text.index('\n%s(' % fn)
-    while host_text[host_text.index(')', at):].lstrip(')').lstrip().startswith(';'):
-        at = host_text.index(' %s(' % fn, at + 1)
-    assert 'host_read_mark' in host_text[at:host_text.index('\n}\n', at)], fn
+           'host_report_blocked', 'query_consume', 'host_victim_check', 'host_stage_hint_one'):
+    found = re.search(r'^[A-Za-z_][^\n;=]*\b%s\([^;{]*\)\s*\{(.*?)^\}' % fn, host_text, re.M | re.S)
+    assert found and 'host_read_mark' in found.group(1), fn
 
 a = handler.index('static int stamped_send(')
 send = handler[a:handler.index('\n}\n', a) + 3]
