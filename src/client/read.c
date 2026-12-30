@@ -54,6 +54,12 @@ static int overlay_chunk_deltas_ce(efs_ino_t ino, uint32_t ci, uint8_t *buf,
                                    uint32_t chunk_len,
                                    const struct efs_chunk_entry *cep);
 
+/* K559: the last chunk this thread could not reach: good fragments, and each holder with its result. */
+struct read_miss { int good; efs_node_id_t node[EFS_NUM_FRAGMENTS]; int rc[EFS_NUM_FRAGMENTS]; };
+static __thread struct read_miss t_miss;
+static __thread int t_pool_job; /* a pool job never waits (get_job_run) */
+__thread int (*efs_client_read_interrupted)(void); /* the FUSE read handler's look at its request */
+
 struct frag_get_job {
     efs_node_id_t node;
     efs_ino_t ino;
@@ -556,7 +562,21 @@ static int efs_client_decode_placed_chunk_attempts(efs_ino_t ino, uint32_t chunk
          * a missing file: fewer than two fragments read is EIO, never
          * ENOENT on an open file (K41: nor a network error when a holder
          * answered). */
-        return packed_short(ino, &ce, &pctx, prc);
+        int src = packed_short(ino, &ce, &pctx, prc);
+        if (src != EFS_OK) { /* K559: as for a plain chunk */
+            int could = 0;
+            t_miss.good = 0;
+            for (int i = 0; i < EFS_NUM_FRAGMENTS; i++) {
+                int frc = pctx.tried[i] ? pctx.rc[i] : EFS_ERR_NET;
+                could += frc == EFS_OK || frc == EFS_ERR_NET || frc == EFS_ERR_BUSY;
+                t_miss.good += frc == EFS_OK;
+                t_miss.node[i] = ce.fragment_nodes[i];
+                t_miss.rc[i] = frc;
+            }
+            if (could >= 2)
+                return EFS_ERR_NET;
+        }
+        return src;
     }
     if (have_ce) {
         uint8_t zck[EFS_SUM_SIZE];
@@ -612,6 +632,7 @@ static int efs_client_decode_placed_chunk_attempts(efs_ino_t ino, uint32_t chunk
     int rc = EFS_ERR_DECODE;
     int integrity = 0; /* a fragment was refused: report that, not DECODE */
     int reprobed = 0;
+    int could = 0; /* K559: fragments good or not reached in the last pass; two can still make the chunk */
     for (int attempt = 0; attempt < max_attempts; attempt++) {
         if (efs_client_rpc_past_deadline())
             return EFS_ERR_BUSY;
@@ -717,6 +738,14 @@ static int efs_client_decode_placed_chunk_attempts(efs_ino_t ino, uint32_t chunk
             }
         }
         if (a < 0 || b < 0 || missing < 0) {
+            /* K559: BUSY here is the pair's own time running out (get_two_parallel), so silence, never an answer. */
+            could = good;
+            t_miss.good = good;
+            for (int i = 0; i < EFS_NUM_FRAGMENTS; i++) {
+                could += jobs[i].rc == EFS_ERR_NET || jobs[i].rc == EFS_ERR_BUSY;
+                t_miss.node[i] = jobs[i].node;
+                t_miss.rc[i] = jobs[i].rc;
+            }
             /* Task DH: every fragment that failed answered NOT_FOUND. The
              * nodes say this generation is gone (a fold or CAS superseded
              * the map, the reaper removed it): the same map never succeeds,
@@ -749,6 +778,8 @@ static int efs_client_decode_placed_chunk_attempts(efs_ino_t ino, uint32_t chunk
             break;
         }
     }
+    if (rc != EFS_OK && could >= 2)
+        return EFS_ERR_NET; /* K559: not reached, not lost: the caller waits (read_unreached) */
     return rc != EFS_OK && integrity ? EFS_ERR_CHECKSUM : rc;
 }
 
@@ -810,12 +841,77 @@ int efs_client_fetch_published_chunk(efs_ino_t ino, uint32_t ci,
  * and a fold that names the refreshed list while holding the old image
  * passes the server's FOLD_LIST check and drops the newer peer span
  * (IOR hard 36-rank cold verify: 7 of 288000 records wrong, Sep 30). */
+/* K559 (D64): a chunk not reached is read again until 30 s pass without progress. Progress is only more good
+ * fragments than any earlier pass of this call saw; a chunk has at most one while it fails, so the end moves once and a
+ * read() ends after about 60 s at the latest. `cap` is a deadline the caller already runs under (the merge base of a
+ * write or flush): the wait ends there and adds nothing. Sleeps on the caller's thread with nothing held. */
+struct read_wait { uint64_t began, end, cap, prev; unsigned pass; int best; };
+
+static void read_wait_done(struct read_wait *w)
+{
+    if (w->pass && !w->prev)
+        efs_client_rpc_set_deadline_ms(0);
+}
+
+static int read_wait_ended(void)
+{
+    return efs_wait_cancelled() || efs_client_session_fenced() ||
+           (efs_client_read_interrupted && efs_client_read_interrupted());
+}
+
+/* 1: read again. 0: *rc stands. */
+static int read_unreached(struct read_wait *w, int *rc)
+{
+    if ((*rc != EFS_ERR_NET && *rc != EFS_ERR_BUSY) || read_wait_ended())
+        return 0;
+    const uint64_t now = efs_wait_now_ms();
+    if (!w->pass) {
+        w->prev = efs_client_rpc_deadline_ms();
+        w->end = w->began + EFS_IO_TIMEOUT_MS;
+        w->best = t_miss.good;
+    } else if (t_miss.good > w->best) {
+        w->best = t_miss.good;
+        w->end = now + EFS_IO_TIMEOUT_MS;
+    }
+    if (w->cap && w->cap < w->end)
+        w->end = w->cap;
+    if (now >= w->end) {
+        if (w->pass)
+            *rc = EFS_ERR_NET; /* the last pass ran out of the wait's own time: not reached, never EBUSY */
+        static uint64_t said;
+        if (now >= __atomic_load_n(&said, __ATOMIC_RELAXED) + 1000) {
+            __atomic_store_n(&said, now, __ATOMIC_RELAXED);
+            fprintf(stderr, "efs: read not reached (NET) after %llu ms, %u passes, no progress: nodes=%u/%u/%u "
+                    "rc=%d/%d/%d good=%d (ends after 30 s without progress, about 60 s at most)\n",
+                    (unsigned long long)(now - w->began), w->pass, t_miss.node[0], t_miss.node[1], t_miss.node[2],
+                    t_miss.rc[0], t_miss.rc[1], t_miss.rc[2], t_miss.good);
+        }
+        return 0;
+    }
+    efs_client_rpc_set_deadline_ms(w->end);
+    uint64_t pause = 100u << (w->pass < 4 ? w->pass : 4);
+    if (pause > 1000)
+        pause = 1000;
+    if (pause > w->end - now)
+        pause = w->end - now;
+    w->pass++;
+    usleep((useconds_t)pause * 1000);
+    return !read_wait_ended();
+}
+
 int efs_client_fetch_published_chunk_obs(efs_ino_t ino, uint32_t ci,
                                          uint8_t *buf, uint32_t len,
                                          struct efs_chunk_entry *obs,
                                          int *have_obs)
 {
+    struct read_wait wait __attribute__((cleanup(read_wait_done))) = {0};
     struct efs_chunk_entry mine;
+    /* A read()'s pool job returns to its caller; a merge base waits here, within the deadline it already has. */
+    if (!t_pool_job) {
+        wait.began = efs_wait_now_ms();
+        wait.cap = efs_client_rpc_deadline_ms();
+    }
+again:;
     int row = buf && len && len == data_chunk_size() ? efs_client_row_refresh(ino, ci, &mine) : 0;
     if (row < 0)
         return row; /* K485: never the row from before this mount's commit */
@@ -825,8 +921,12 @@ int efs_client_fetch_published_chunk_obs(efs_ino_t ino, uint32_t ci,
             if (row == 1) *obs = mine;
         }
         if (have_obs) *have_obs = row == 1;
-        if (row == 1)
-            return fetch_mapping(ino, ci, buf, len, &mine, 1);
+        if (row == 1) {
+            int frc = fetch_mapping(ino, ci, buf, len, &mine, 1);
+            if (!t_pool_job && read_unreached(&wait, &frc))
+                goto again;
+            return frc;
+        }
         memset(buf, 0, len);
         return EFS_OK;
     }
@@ -886,6 +986,8 @@ int efs_client_fetch_published_chunk_obs(efs_ino_t ino, uint32_t ci,
                     (unsigned long long)a.generation, a.ndelta,
                     (unsigned long long)a.delta_seq, ha);
         }
+        if (!t_pool_job && read_unreached(&wait, &rc2))
+            goto again;
         return rc2;
     }
 }
@@ -1718,6 +1820,7 @@ struct chunk_get_job {
     int have_ce;
     int cacheable;
     int owned; /* prefetch: get_pool_thread frees chunk + this struct */
+    struct read_miss miss; /* K559 */
     int ext;   /* chunk points into the caller's read buffer: no pool
                 * buffer, no copy-out, never freed here */
     uint8_t *aside; /* K485: own unpublished bytes, taken before the batch's pull */
@@ -2050,12 +2153,17 @@ static void *get_job_run(void *arg)
     if (previous && previous < deadline)
         deadline = previous;
     efs_client_rpc_set_deadline_ms(deadline);
+    int was_pool = t_pool_job;
+    t_pool_job = 1;
+    memset(&t_miss, 0, sizeof(t_miss));
     if (efs_client_rpc_past_deadline())
         job->rc = EFS_ERR_BUSY;
     else if (job->map_end)
         job->rc = efs_client_pull_chunks_range(job->ino, job->ci, job->map_end);
     else
         chunk_get_worker(job);
+    t_pool_job = was_pool;
+    job->miss = t_miss;
     if (job->map_end) /* however it ended: a mark left set is a group never asked for again */
         map_asked_done(job->ino, job->ci);
     efs_client_rpc_set_deadline_ms(previous);
@@ -3426,6 +3534,7 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
 
         for (uint32_t i = 0; i < batch; i++) {
             if (jobs[i].rc != EFS_OK) {
+                t_miss = jobs[i].miss;
                 int again = read_lost_fetch(ino, jobs[i].ci, jobs[i].rc, keys[i], mark);
                 for (uint32_t j = i; j < batch; j++)
                     if (!jobs[j].ext)
@@ -3685,6 +3794,7 @@ int efs_client_read(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size
     int shared = ino == efs_client_strict_ino;
     READ_TIMED(ino);
     t_lost_since = 0;
+    struct read_wait wait __attribute__((cleanup(read_wait_done))) = {.began = efs_wait_now_ms()};
     for (unsigned round = 0; round < READ_SNAPSHOT_ROUNDS;) {
         timing.rounds++;
         if (efs_wait_cancelled())
@@ -3692,8 +3802,13 @@ int efs_client_read(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size
         int moved = 0;
         int rc = shared ? shared_read_round(ino, offset, size, buf, out_len, &moved) :
                           client_read_run(ino, offset, size, buf, out_len, &moved, NULL);
-        if (rc != EFS_OK) /* a shared read out of its budget is EIO (D64), never EBUSY */
+        if (rc != EFS_OK) { /* a shared read out of its budget is EIO (D64), never EBUSY */
+            if (read_unreached(&wait, &rc)) {
+                *out_len = 0;
+                continue;
+            }
             return shared && rc == EFS_ERR_BUSY ? EFS_ERR_NO_QUORUM : rc;
+        }
         if (moved) {
             *out_len = 0;
             round += moved != READ_CHANGED;
@@ -3738,6 +3853,7 @@ int efs_client_read_open(efs_ino_t ino, uint64_t offset, size_t size,
         return efs_client_read(ino, offset, size, buf, out_len);
     READ_TIMED(ino);
     t_lost_since = 0;
+    struct read_wait wait __attribute__((cleanup(read_wait_done))) = {.began = efs_wait_now_ms()};
     for (unsigned round = 0; round < READ_SNAPSHOT_ROUNDS;) {
         timing.rounds++;
         if (efs_wait_cancelled()) /* K473: a round that never waits still ends; K410's watch sets it */
@@ -3757,6 +3873,12 @@ int efs_client_read_open(efs_ino_t ino, uint64_t offset, size_t size,
             efs_client_read_right == 2) {
             efs_client_read_right = 0;
             efs_client_map_opened(ino); /* the held mapping is asked for again, whatever the revision says */
+            *out_len = 0;
+            continue;
+        }
+        if (rc != EFS_OK && read_unreached(&wait, &rc)) {
+            efs_client_read_right = 0; /* K668: ask for the mapping: a repair may have moved the chunk */
+            efs_client_map_opened(ino);
             *out_len = 0;
             continue;
         }

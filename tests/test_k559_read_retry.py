@@ -36,6 +36,11 @@ names = ('frag_ptrs', 'read_retry_pause', 'efs_client_decode_placed_chunk_attemp
 parts = [function(n) for n in names]
 parts.append(block('struct frag_get_job {', '\n};\n'))
 parts.append(block('struct packed_fetch_ctx {', '};\n'))
+# K559's wait, shared by both levels.
+wait_parts = [block('struct read_miss {', 't_miss;\n'), block('struct read_wait {', '};\n'), function('read_wait_done'),
+              function('read_wait_ended'), function('read_unreached')]
+parts += wait_parts
+waiting = '\n'.join(t for _, t in sorted(wait_parts))
 production = '\n'.join(text for _, text in sorted(parts))
 
 source = r'''
@@ -102,6 +107,10 @@ void efs_client_rpc_set_deadline_ms(uint64_t ms) { deadline_ms = ms; }
 uint64_t efs_request_end_ms(void) { return deadline_ms; }
 void efs_request_end_renew(void) { if (deadline_ms) deadline_ms = vnow + 30000; }
 int efs_wait_cancelled(void) { return vnow >= kill_at; }
+int efs_client_session_fenced(void) { return 0; }
+uint64_t efs_wait_now_ms(void) { return vnow; }
+static __thread int (*efs_client_read_interrupted)(void);
+static __thread int t_pool_job;
 int efs_net_remaining_ms(int ms) {
     if (!deadline_ms) return ms;
     if (vnow >= deadline_ms) return 0;
@@ -199,8 +208,8 @@ int main(void) {
     check("c row moved during the wait", rc == EFS_OK && took < 15000, rc, took);
     rc = run(two_silent, ~0ull, ~0ull, &took);
     check("f two silent for ever", rc == EFS_ERR_NET && took >= 29000 && took <= 36000, rc, took);
-    rc = run(two_silent, ~0ull, 6000, &took);
-    check("e killed during the wait", rc != EFS_OK && took >= 4500 && took < 6600, rc, took);
+    rc = run(two_silent, ~0ull, 12000, &took);
+    check("e killed during the wait", rc != EFS_OK && took >= 10500 && took < 18000, rc, took);
     return failures ? 1 : 0;
 }
 '''
@@ -230,6 +239,10 @@ static uint64_t efs_wait_now_ms(void) { return vnow; }
 static int efs_wait_cancelled(void) { return vnow >= kill_at; }
 static uint64_t efs_client_rpc_deadline_ms(void) { return deadline_ms; }
 static int efs_client_rpc_past_deadline(void) { return deadline_ms && vnow >= deadline_ms; }
+static int efs_client_session_fenced(void) { return 0; }
+static uint64_t intr_at, progress_at;
+static int interrupted(void) { return vnow >= intr_at; }
+static int (*efs_client_read_interrupted)(void) = interrupted;
 static void efs_client_rpc_set_deadline_ms(uint64_t ms) { deadline_ms = ms; }
 static void efs_request_end_renew(void) {}
 static uint32_t data_chunk_size(void) { return 65536; }
@@ -239,9 +252,10 @@ static int read_open_view(efs_ino_t i, uint64_t o, size_t s, struct efs_inode *r
     (void)i; (void)o; (void)s; memset(row, 0, sizeof(*row)); *leased = 0; return EFS_OK;
 }
 static void efs_client_map_opened(efs_ino_t i) { (void)i; }
+''' + waiting + r'''
 /* One round: fail_rc until back_at (leaving a partial count behind), then every byte. */
 static int round_answer(size_t size, char *buf, size_t *out_len) {
-    rounds++; vnow += 1000;
+    rounds++; vnow += 1000; t_miss.good = vnow >= progress_at;
     if (vnow < back_at) { *out_len = size / 2; return fail_rc; }
     memset(buf, 'x', size); *out_len = size; return EFS_OK;
 }
@@ -253,10 +267,11 @@ static int shared_read_round(efs_ino_t i, uint64_t o, size_t s, char *buf, size_
 }
 ''' + loops + r'''
 static int failures;
-static void one(const char *name, int shared, int rc_fail, uint64_t back, uint64_t kill, uint64_t lo, uint64_t hi, int want_ok) {
+static void one(const char *name, int shared, int rc_fail, uint64_t back, uint64_t kill, uint64_t lo, uint64_t hi, int want_ok,
+                uint64_t signal_at, uint64_t good_at) {
     static char buf[4096];
     size_t n = 0;
-    vnow = 1000; deadline_ms = vnow + 30000; back_at = back; kill_at = kill; fail_rc = rc_fail; rounds = 0;
+    vnow = 1000; deadline_ms = vnow + 30000; back_at = back; kill_at = kill; fail_rc = rc_fail; rounds = 0; intr_at = signal_at; progress_at = good_at;
     efs_client_strict_ino = shared ? 9 : 0;
     int rc = efs_client_read_open(9, 0, sizeof(buf), buf, &n);
     uint64_t took = vnow - 1000;
@@ -267,11 +282,14 @@ static void one(const char *name, int shared, int rc_fail, uint64_t back, uint64
 }
 int main(void) {
     for (int shared = 0; shared <= 1; shared++) {
-        one("read: not reached for 12 s", shared, EFS_ERR_NET, 13000, ~0ull, 12000, 16000, 1);
-        one("read: never reached", shared, EFS_ERR_NET, ~0ull, ~0ull, 29000, 32000, 0);
-        one("read: decode error ends at once", shared, EFS_ERR_DECODE, ~0ull, ~0ull, 0, 2000, 0);
-        one("read: fenced ends at once", shared, EFS_ERR_FENCED, ~0ull, ~0ull, 0, 2000, 0);
-        one("read: killed while waiting", shared, EFS_ERR_NET, ~0ull, 5000, 4000, 7000, 0);
+        one("read: not reached for 12 s", shared, EFS_ERR_NET, 13000, ~0ull, 12000, 16000, 1, ~0ull, ~0ull);
+        one("read: never reached", shared, EFS_ERR_NET, ~0ull, ~0ull, 29000, 32000, 0, ~0ull, ~0ull);
+        one("read: decode error ends at once", shared, EFS_ERR_DECODE, ~0ull, ~0ull, 0, 2000, 0, ~0ull, ~0ull);
+        one("read: fenced ends at once", shared, EFS_ERR_FENCED, ~0ull, ~0ull, 0, 2000, 0, ~0ull, ~0ull);
+        one("read: killed while waiting", shared, EFS_ERR_NET, ~0ull, 5000, 4000, 7000, 0, ~0ull, ~0ull);
+        one("read: a signal for the caller", shared, EFS_ERR_NET, ~0ull, ~0ull, 4000, 7000, 0, 5000, ~0ull);
+        one("read: one more good fragment at 20 s, back at 45 s", shared, EFS_ERR_NET, 46000, ~0ull, 44000, 49000, 1, ~0ull, 21000);
+        one("read: progress renews once, ends about 50 s", shared, EFS_ERR_NET, ~0ull, ~0ull, 49000, 53000, 0, ~0ull, 21000);
     }
     return failures ? 1 : 0;
 }
