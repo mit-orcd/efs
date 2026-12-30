@@ -29,6 +29,17 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D262 (Dec 30, 2026): K258, K259 and K12 are closed; the window of 64 for K678 on a condition
+
+Mike, typed in the tech lead's session: "Close K258: yes. Close K259: yes. Close K12: yes. K678 window of 64: yes, if a run on
+real servers shows a speed gain before it is merged."
+
+- [K258](k/K258.md) and [K259](k/K259.md): closed as not worth a change. Both were measured (under 0.2 % of fsync(); locks held
+  under 1 % of the time). The code is unchanged and still as the rows describe.
+- [K12](k/K012.md): closed. Never reproduced; the later sightings were errors of the tests.
+- [K678](k/K678.md): a mount's 16 places for operations in progress become 64 only after one run on physical servers shows a
+  gain. Without a gain the change is not merged and the row comes back to Mike.
+
 ## D261 (Dec 30, 2026): what goes beyond the test process is dropped
 
 Mike, typed in the reviewer's session and relayed to the tech lead, asked what else of the remaining steps of 1.0.4 can go:

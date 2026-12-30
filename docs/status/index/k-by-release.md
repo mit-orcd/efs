@@ -23,7 +23,7 @@ A row is listed under every release or package in which its Track line places it
 | 1.1 | 11 | 10 |
 | 1.2 | 34 | 34 |
 | 1.4 | 1 | 1 |
-| no release | 547 | 206 |
+| no release | 547 | 203 |
 
 ## 1.0.1 (15)
 
@@ -278,7 +278,7 @@ A row is listed under every release or package in which its Track line places it
 | [K9](../k/K009.md) | CLOSED | W87 buffered concurrent append loses records under load | no release |
 | [K10](../k/K010.md) | DECIDED | a program that calls fork() while another of its threads is in read() can find old bytes in its read buffer (a limit of the Linux kernel with FUSE; accepted, not repaired) | no release |
 | [K11](../k/K011.md) | VERIFIED | Span committed but fragment PUTs never landed (W55) | no release |
-| [K12](../k/K012.md) | VERIFY | open() with O_CREAT and O_EXCL on a new name returned EEXIST, long ago and not reproduced since | no release |
+| [K12](../k/K012.md) | CLOSED | open() with O_CREAT and O_EXCL on a new name returned EEXIST, long ago and not reproduced since | no release |
 | [K13](../k/K013.md) | VERIFIED | Folded span retry resurrects after history eviction (W88, W86) | no release |
 | [K14](../k/K014.md) | VERIFIED | Multi-chunk publication is not atomic (torn reads, W77) | no release |
 | [K15](../k/K015.md) | FIXED | Append reservation replay across leader changes; slow REPORT (W64, W52) | no release |
@@ -522,8 +522,8 @@ A row is listed under every release or package in which its Track line places it
 | [K255](../k/K255.md) | VERIFIED | close() of a new small file blocks about 26 s at a full member quota | no release |
 | [K256](../k/K256.md) | VERIFIED | Create rate about halves when one member leads both metadata groups | no release |
 | [K257](../k/K257.md) | OPEN | fsync() and close() waited for the slowest upload of a batch of 128 KiB parts before starting the next (rolling uploads merged, checks owed) | no release |
-| [K258](../k/K258.md) | OPEN | fsync() and close() of one file look through the unsaved data of all other files on the mount (measured: under 0.2 % of fsync() at default cache sizes) | no release |
-| [K259](../k/K259.md) | OPEN | preparing one file's fsync() can delay cached reads and writes of another file on the same mount (measured: the locks are held under 1 % of the time, no gain to be had) | no release |
+| [K258](../k/K258.md) | CLOSED | fsync() and close() of one file look through the unsaved data of all other files on the mount (measured: under 0.2 % of fsync() at default cache sizes) | no release |
+| [K259](../k/K259.md) | CLOSED | preparing one file's fsync() can delay cached reads and writes of another file on the same mount (measured: the locks are held under 1 % of the time, no gain to be had) | no release |
 | [K260](../k/K260.md) | OPEN | a sequential write of 10 GiB stalls in the mount's own write cache: 847 slow write() calls took 10.9 s, 96.5 % of it putting data into the cache | no release |
 | [K261](../k/K261.md) | OPEN | PUT ticket admission dominates the write drain | no release |
 | [K262](../k/K262.md) | OPEN | a read() on the mount that is writing can return part of a write() that spans several 128 KiB parts and is still under way | no release |

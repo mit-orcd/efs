@@ -135,7 +135,7 @@ Historical October 22 legend (retained):
 | K9 | W87 buffered concurrent append loses records under load | data correctness | CLOSED | no | [K009](k/K009.md) |
 | K10 | a program that calls fork() while another of its threads is in read() can find old bytes in its read buffer (a limit of the Linux kernel with FUSE; accepted, not repaired) | data correctness | DECIDED | no | [K010](k/K010.md) |
 | K11 | Span committed but fragment PUTs never landed (W55) | data correctness | VERIFIED | yes | [K011](k/K011.md) |
-| K12 | open() with O_CREAT and O_EXCL on a new name returned EEXIST, long ago and not reproduced since | correctness | VERIFY | no | [K012](k/K012.md) |
+| K12 | open() with O_CREAT and O_EXCL on a new name returned EEXIST, long ago and not reproduced since | correctness | CLOSED | no | [K012](k/K012.md) |
 | K13 | Folded span retry resurrects after history eviction (W88, W86) | publication correctness | VERIFIED | yes | [K013](k/K013.md) |
 | K14 | Multi-chunk publication is not atomic (torn reads, W77) | integration gap | VERIFIED | yes | [K014](k/K014.md) |
 | K15 | Append reservation replay across leader changes; slow REPORT (W64, W52) | correctness | FIXED | no | [K015](k/K015.md) |
@@ -381,8 +381,8 @@ Historical October 22 legend (retained):
 | K255 | close() of a new small file blocks about 26 s at a full member quota | server and client, space admission at a full quota under a fast small-file create load (packer pause, client wait on a full member) | VERIFIED | yes | [K255](k/K255.md) |
 | K256 | Create rate about halves when one member leads both metadata groups | server, performance: placement of the two metadata groups' leaders after a new cluster's elections (speed; no errno, no long call) | VERIFIED | yes | [K256](k/K256.md) |
 | K257 | fsync() and close() waited for the slowest upload of a batch of 128 KiB parts before starting the next (rolling uploads merged, checks owed) | Alpha 1.1, client speed (D158, D161); client write/publication performance and qualification | OPEN | no | [K257](k/K257.md) |
-| K258 | fsync() and close() of one file look through the unsaved data of all other files on the mount (measured: under 0.2 % of fsync() at default cache sizes) | Alpha 1.3 (moved Dec 13); was Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K258](k/K258.md) |
-| K259 | preparing one file's fsync() can delay cached reads and writes of another file on the same mount (measured: the locks are held under 1 % of the time, no gain to be had) | Alpha 1.3 (moved Dec 13); was Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K259](k/K259.md) |
+| K258 | fsync() and close() of one file look through the unsaved data of all other files on the mount (measured: under 0.2 % of fsync() at default cache sizes) | Alpha 1.3 (moved Dec 13); was Alpha 1.1 blocker; client write/publication performance and qualification | CLOSED | no | [K258](k/K258.md) |
+| K259 | preparing one file's fsync() can delay cached reads and writes of another file on the same mount (measured: the locks are held under 1 % of the time, no gain to be had) | Alpha 1.3 (moved Dec 13); was Alpha 1.1 blocker; client write/publication performance and qualification | CLOSED | no | [K259](k/K259.md) |
 | K260 | a sequential write of 10 GiB stalls in the mount's own write cache: 847 slow write() calls took 10.9 s, 96.5 % of it putting data into the cache | Alpha 1.1, measured first (D169, Dec 21); was 1.3 (Dec 13) and before that a 1.1 blocker (D95), foreground client write latency | OPEN | no | [K260](k/K260.md) |
 | K261 | PUT ticket admission dominates the write drain | client PUT admission throughput; one proof per batch owed (1.1) | OPEN | no | [K261](k/K261.md) |
 | K262 | a read() on the mount that is writing can return part of a write() that spans several 128 KiB parts and is still under way | client, read and write atomicity on one mount (two processes, one file) | OPEN | yes | [K262](k/K262.md) |
@@ -814,7 +814,7 @@ Historical October 22 legend (retained):
 | K688 | a metadata leader sends log entries a second time when a late reply confirms only part of the batch it is waiting for | metadata, Raft replication, speed | OPEN | no | [K688](k/K688.md) |
 | K689 | where the time of the test runs goes cannot be reviewed: mounted tests record no phases, and no table of a run's parts is kept | tests and tools; run time | OPEN | no | [K689](k/K689.md) |
 
-Current counts: 80 FIXED / 274 VERIFIED / 17 VERIFY / 24 CLOSED / 9 DECIDED / 285 OPEN (689 rows).
+Current counts: 80 FIXED / 274 VERIFIED / 16 VERIFY / 27 CLOSED / 9 DECIDED / 283 OPEN (689 rows).
 <!-- K-REGISTER:END -->
 
 
