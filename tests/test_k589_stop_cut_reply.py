@@ -15,8 +15,8 @@ flags = h[h.index('static __thread int host_submit_stopped;'):]
 flags = flags[:flags.index('return host_request_cut;\n}\n') + len('return host_request_cut;\n}\n')]
 a = p.index('static void stop_cut_reply(')
 reply = p[a:p.index('\n}\n', a) + 3]
-# the three places a reply that may be repeated is sent
-assert p.count('stop_cut_reply(type,') == 3 and 'server_raft_host_request_begin();\n        switch (type) {' in p
+# the four places a reply that may be repeated is sent (the retained create of open(O_CREAT) included)
+assert p.count('stop_cut_reply(type,') == 4 and 'server_raft_host_request_begin();\n        switch (type) {' in p
 assert 'host_submit_stopped = 1;\n                host_request_cut = 1;' in h
 
 code = r'''
@@ -35,7 +35,7 @@ static int answer(uint8_t type,int identified,uint8_t status){
 }
 int main(void){
  const uint8_t may[]={EFS_MSG_INODE_CREATE,EFS_MSG_INODE_UNLINK,EFS_MSG_INODE_LINK,EFS_MSG_INODE_RENAME_AT,
-  EFS_MSG_INODE_SETATTR,EFS_MSG_INODE_FLOCK,EFS_MSG_XATTR,EFS_MSG_REPORT_CHUNKS};
+  EFS_MSG_INODE_SETATTR,EFS_MSG_INODE_FLOCK,EFS_MSG_XATTR,EFS_MSG_REPORT_CHUNKS,EFS_MSG_CREATE_RETAINED};
  for(unsigned i=0;i<sizeof(may);i++){
   server_raft_host_request_begin();
   assert(answer(may[i],1,EFS_INODE_RPC_ERROR)==EFS_INODE_RPC_ERROR); /* nothing was cut */

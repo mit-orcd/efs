@@ -101,6 +101,7 @@ int efs_conn_recv_msg(struct efs_conn *c,uint8_t *type,void **payload,uint32_t *
  r->inode.ino=42;r->inode.parent=1;strcpy(r->inode.name,"unique");
  if(mode==4)r->status=EFS_INODE_RPC_EXIST;
  else if(mode==5||(mode==2&&sends==1))r->status=EFS_INODE_RPC_BUSY;
+ else if(script==3&&sends==1){r->status=EFS_INODE_RPC_NOT_PRIMARY;r->uncached=1;} /* the byte, on a type no server marks */
  else if((mode==3||script==1)&&sends==1){r->status=EFS_INODE_RPC_NOT_PRIMARY;r->primary_id=2;}
  else if(script==2&&sends==1)r->status=EFS_INODE_RPC_NOT_PRIMARY; /* no hint to follow */
  return 0;
@@ -170,6 +171,13 @@ int main(void){
   deadline_ms=past;mode=9;sends=appends=0;struct efs_msg_inode_reply r;
   assert(rpc_send_recv_shard_once(1,EFS_MSG_INODE_APPEND,packet,sizeof(packet),EFS_MSG_INODE_APPEND_REPLY,&r,sizeof(r),0,NULL,NULL)==EFS_OK);
   assert(appends==1&&stamped[0]==0&&flagged[0]==0);
+ }
+ { /* K589: the byte on a type outside the marked list is not a stop's mark */
+  unsigned char packet[APPEND_LEN];memset(packet,0,sizeof(packet));
+  ((struct efs_msg_inode_append*)packet)->len=4096;deadline_ms=0;mode=9;script=3;sends=appends=0;rpc_tl_cut=0;
+  struct efs_msg_inode_reply r;
+  assert(rpc_send_recv_shard_once(1,EFS_MSG_INODE_APPEND,packet,sizeof(packet),EFS_MSG_INODE_APPEND_REPLY,&r,sizeof(r),0,NULL,NULL)==EFS_OK);
+  assert(sends==2 && !rpc_tl_cut);script=0;
  }
  deadline_ms=0;active=0;
  puts("CREATE retry identity: send/recv loss, BUSY, leader redirect, real EEXIST and exhausted BUSY for files/directories/maximum symlinks; invalid targets rejected before admission PASS");puts("APPEND remaining time stamped per send, followed hint flagged PASS");return 0;
