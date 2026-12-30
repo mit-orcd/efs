@@ -178,6 +178,24 @@ static void stop_cut_reply(uint8_t type, int identified, uint8_t *status, efs_no
     efs_telemetry_log(0, "handler: forward-cut type=%u why=stop\n", type);
 }
 
+/* K590: a resend can need less than its first copy did, and be served by a member outside the group that decides the
+ * first copy's transaction: the receipt cannot be read here and the answer is ERROR. A member of both groups reads it. */
+static void unhosted_reply(uint8_t type, int identified, const void *req, uint32_t len, uint8_t reply_type,
+                           struct efs_msg_inode_reply *r)
+{
+    switch (type) {
+    case EFS_MSG_INODE_CREATE: case EFS_MSG_INODE_UNLINK: case EFS_MSG_INODE_LINK: case EFS_MSG_INODE_RENAME_AT:
+    case EFS_MSG_INODE_SETATTR:
+        break;
+    default:
+        return;
+    }
+    if (!identified || r->status != EFS_INODE_RPC_ERROR || !server_raft_host_request_unhosted())
+        return;
+    efs_telemetry_log(0, "handler: unhosted-coordinator type=%u forwarded to a member of both groups\n", type);
+    server_raft_host_forward_dual(type, req, len, reply_type, r);
+}
+
 /* K1/W145 part 4: after a stop request a handler finishes the request in
  * hand, then closes its connection instead of reading the next one. Pooled
  * RDMA clients kept one handler alive for minutes by retrying a group read
@@ -1507,6 +1525,7 @@ void server_handle_conn(struct efs_conn *conn)
                                                               ? EFS_MSG_INODE_LINK_REPLY
                                                               : EFS_MSG_INODE_CREATE_REPLY;
                 }
+                unhosted_reply(type, !blocking, payload, payload_len, rtype, &r);
                 stop_cut_reply(type, !blocking, &r.status, &r.primary_id, &r.uncached);
                 efs_conn_send_msg(conn, rtype, &r, sizeof(r));
                 break;

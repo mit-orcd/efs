@@ -6164,9 +6164,19 @@ static __thread int host_submit_stopped;
  * this one, so the reply can tell that the request has no verdict. */
 static __thread int host_request_cut;
 
+/* K590: this request's receipt read needed a coordinator group this member does not host, and nothing has sent the
+ * request on. Other reads route themselves or keep their error. */
+static __thread int host_request_unhosted;
+
 void server_raft_host_request_begin(void)
 {
     host_request_cut = 0;
+    host_request_unhosted = 0;
+}
+
+int server_raft_host_request_unhosted(void)
+{
+    return host_request_unhosted;
 }
 
 int server_raft_host_request_cut(void)
@@ -8010,6 +8020,7 @@ static void host_inode_forward(struct efs_raft_host *h, uint8_t req_type,
     int tries, rid, skip = -1;
     uint8_t cut = 0; /* K589: a peer's stop cut the change; only a verdict clears it */
 
+    host_request_unhosted = 0; /* K590: it is being sent on: not a second time */
     memset(out, 0, sizeof(*out));
     out->status = EFS_INODE_RPC_NOT_PRIMARY;
     if (host_no_second_hop(h)) return;
@@ -8034,6 +8045,15 @@ static void host_inode_forward(struct efs_raft_host *h, uint8_t req_type,
         skip = rid;
     }
     out->uncached = cut;
+}
+
+/* K590: the request as it came, to a member of both groups. */
+void server_raft_host_forward_dual(uint8_t type, const void *req, uint32_t len, uint8_t reply_type,
+                                   struct efs_msg_inode_reply *out)
+{
+    uint8_t need[2];
+    host_need_both(need);
+    host_inode_forward(g_host, type, req, len, reply_type, out, need, 2);
 }
 
 /* Forwarded directory RPCs keep the client's op-id suffix (I16): the
@@ -22484,6 +22504,7 @@ static int host_opid_replay(struct efs_raft_host *h, uint32_t shard,
             struct host_txn_read_context txn={.host=h};
             rc=efs_txn_opid_replay(h->kv,key,bytes,q->id.seq,
                                    host_txn_read_coord,&txn,rep);
+            if (rc<0 && txn.unhosted_coordinator) host_request_unhosted=1;
         }
         if (rc<0) return rc;
         if (rc>0) hit=rc;
@@ -28598,6 +28619,7 @@ static void host_utimens(efs_ino_t ino, uint32_t mask, uint64_t mtime,
             struct host_txn_read_context txn={.host=h,.covered=(uint8_t)(1u<<g)};
             int present=efs_meta_apply_get_inode_tx(h->kv,ino,host_txn_read_coord,&txn,&row);
             if(present==EFS_ERR_NOT_FOUND){set_inode_rc(out,EFS_OK,hint);out->inode.ino=ino;return;}
+            if(present!=EFS_OK && txn.unhosted_coordinator) host_request_unhosted=1; /* K590: send it on */
             if(present!=EFS_OK){set_inode_rc(out,present,hint);return;}
             goto collect;
         }
