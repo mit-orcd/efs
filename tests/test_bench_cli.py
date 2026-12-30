@@ -26,6 +26,11 @@ def main():
     assert '--bench' not in run('efsd', '--help')
     help_text = run('efs-bench', '--help')
     assert '--bench data' in help_text and '--store' not in help_text
+    assert 'cap 1000, 50000 or 200000' in help_text
+    assert 'PASS exact counts' in run('efs-bench', '--meta-fill', 'check')
+    for cap in ('0', '999'):
+        assert 'capacity must be' in run('efs-bench', '--meta-fill', '127.0.0.1:1',
+                                         cap, '0', '10000', '4', ok=False)
     for remote_args in [('--store',), ('--window', '2'), ('--read',), ('--size', '1M', '--io-size', '17M'), ('--size', '2', '--workers', '3')]:
         run('efs-bench', '127.0.0.1:1', *remote_args, ok=False)
     assert 'no cluster' in run('efs-bench', '--bench', 'data', '--help')

@@ -851,6 +851,26 @@ static void meta_end(struct meta_warg *a, uint64_t since)
     a->lat[a->nlat++] = mono_ns() - since;
 }
 
+/* An empty-file CREATE commits the inode. These two namespace benchmarks
+ * never write that file. The data writer's staging path would reserve a
+ * REPORT_CHUNKS slot for it, which a metadata-only member cannot drain. */
+static int bench_create_empty(efs_ino_t parent, const char *name, efs_ino_t *ino)
+{
+    struct efs_inode row = {0};
+    uint64_t prior = efs_client_rpc_deadline_ms();
+    if (!prior)
+        efs_client_rpc_set_deadline_ms((uint64_t)(now_sec() * 1000) + EFS_IO_TIMEOUT_MS);
+    int rc = efs_client_rpc_create(g_client.export_id, parent, name, S_IFREG | 0644,
+                                   0, 0, 0, NULL, &row);
+    efs_client_rpc_set_deadline_ms(prior);
+    if (rc != EFS_OK) return rc;
+    if (!row.ino || row.parent != parent || !S_ISREG(row.mode) ||
+        row.size || strncmp(row.name, name, sizeof(row.name)))
+        return EFS_ERR_PROTO;
+    *ino = row.ino;
+    return EFS_OK;
+}
+
 static void *meta_worker(void *arg)
 {
     struct meta_warg *a = arg;
@@ -882,11 +902,11 @@ static void *meta_worker(void *arg)
             int write = st->write_size && st->write_buf;
             efs_ino_t ino = 0;
             uint64_t t = meta_begin(a);
-            if (!write)
-                ino = efs_client_create(st->dirs[di].ino, st->files[i].name, S_IFREG | 0644, 0, 0);
-            else if (bench_create_held(st->dirs[di].ino, st->files[i].name, 0, 0, &ino, &held) != EFS_OK)
-                ino = 0;
-            if (ino == 0) {
+            int rc = write ? bench_create_held(st->dirs[di].ino, st->files[i].name,
+                                                0, 0, &ino, &held)
+                           : bench_create_empty(st->dirs[di].ino, st->files[i].name, &ino);
+            if (rc != EFS_OK || !ino) {
+                if (!a->first_rc) a->first_rc = rc ? rc : EFS_ERR_PROTO;
                 meta_end(a, t);
                 a->fail++;
                 continue;
@@ -1442,8 +1462,15 @@ static unsigned fill_number(const struct fill_batch *b, unsigned slot)
     return (b->first + slot % b->dirs) * b->cap + slot / b->dirs;
 }
 
+static int fill_capacity_ok(unsigned cap)
+{
+    return cap == 1000 || cap == 50000 || cap == 200000;
+}
+
 static int fill_check(void)
 {
+    if (!fill_capacity_ok(1000) || !fill_capacity_ok(50000) || !fill_capacity_ok(200000) ||
+        fill_capacity_ok(0) || fill_capacity_ok(999)) return 1;
     for (unsigned start = 0; start < 35; ++start) {
         for (unsigned end = start + 1; end <= 70; ++end) {
             struct fill_batch b = {.cap=7, .first=start/7, .dirs=(end-1)/7-start/7+1};
@@ -1519,19 +1546,11 @@ static void *fill_worker(void *arg)
         if (id < b->start || id >= b->end) continue;
         char name[32];
         snprintf(name, sizeof(name), "f%012u", id);
-        /* The normal CREATE reply commits the empty inode. The wrapper for
-         * data writers would also queue a REPORT_CHUNKS for every file. */
         efs_ino_t parent = b->parents[k % b->dirs];
-        struct efs_inode row = {0};
-        uint64_t prior = efs_client_rpc_deadline_ms();
-        if (!prior)
-            efs_client_rpc_set_deadline_ms((uint64_t)(now_sec() * 1000) + EFS_IO_TIMEOUT_MS);
-        int rc = efs_client_rpc_create(g_client.export_id, parent, name, S_IFREG | 0644,
-                                       0, 0, 0, NULL, &row);
-        efs_client_rpc_set_deadline_ms(prior);
-        if (rc != EFS_OK || !row.ino || row.parent != parent || !S_ISREG(row.mode) ||
-            row.size || strncmp(row.name, name, sizeof(row.name))) {
-            fprintf(stderr, "create %s rc=%d inode=%llu\n", name, rc, (unsigned long long)row.ino);
+        efs_ino_t ino = 0;
+        int rc = bench_create_empty(parent, name, &ino);
+        if (rc != EFS_OK) {
+            fprintf(stderr, "create %s rc=%d parent=%llu\n", name, rc, (unsigned long long)parent);
             __atomic_store_n(&b->failed, 1, __ATOMIC_RELAXED);
             break;
         }
@@ -1554,7 +1573,11 @@ static int run_fill(int argc, char **argv)
         values[i] = (unsigned)v;
     }
     unsigned cap = values[0], start = values[1], count = values[2], workers = values[3];
-    if ((cap != 50000 && cap != 200000) || workers > 64 ||
+    if (!fill_capacity_ok(cap)) {
+        fprintf(stderr, "--meta-fill: capacity must be 1000, 50000 or 200000\n");
+        return 1;
+    }
+    if (workers > 64 ||
         count > (1u << 20) || (!count && (start || !workers)) ||
         start + count > (1u << 27) || (!workers && start % cap)) return 1;
     struct fill_batch b = {.cap=cap, .start=start, .first=start/cap,
@@ -1613,7 +1636,7 @@ finish:
  * clock once the observer is ready. */
 #define FILL_SAMPLES 65536u
 struct read_plan {
-    unsigned cap, files, workers;
+    unsigned cap, files, workers, samples;
     int attributes, missing;
     efs_ino_t *parents, *inodes;
     uint64_t end;
@@ -1629,7 +1652,7 @@ struct read_result {
 
 static unsigned read_id(const struct read_plan *p, unsigned slot)
 {
-    return (unsigned)((uint64_t)slot * p->files / FILL_SAMPLES);
+    return (unsigned)((uint64_t)slot * p->files / p->samples);
 }
 
 static void *read_filled(void *arg)
@@ -1644,9 +1667,11 @@ static void *read_filled(void *arg)
             r->capacity = cap;
             r->ns = ns;
         }
-        /* An odd stride visits each of the 2^16 slots once per cycle. */
+        /* Keep the original stride for 2^16 samples. For smaller fixtures
+         * the prime 65537 is coprime to every possible sample count. */
         unsigned k = __atomic_fetch_add(&p->next, 1, __ATOMIC_RELAXED);
-        unsigned slot = k * 40503u % FILL_SAMPLES;
+        unsigned stride = p->samples == FILL_SAMPLES ? 40503u : 65537u;
+        unsigned slot = (uint64_t)k * stride % p->samples;
         unsigned id = read_id(p, slot);
         char name[32];
         snprintf(name, sizeof(name), "%c%012u", p->missing ? 'x' : 'f', id);
@@ -1689,7 +1714,7 @@ static int run_fill_read(int argc, char **argv)
     p.attributes = !strcmp(argv[6], "getattr");
     p.missing = !strcmp(argv[6], "missing");
     if ((!p.attributes && !p.missing && strcmp(argv[6], "lookup")) ||
-        (p.cap != 50000 && p.cap != 200000) || p.files < FILL_SAMPLES ||
+        !fill_capacity_ok(p.cap) || !p.files ||
         (p.workers != 1 && p.workers != 32)) return 1;
     if (published_client_start(argv[2], "default", 0) != EFS_OK) return 1;
     int failed = 1;
@@ -1697,7 +1722,8 @@ static int run_fill_read(int argc, char **argv)
     pthread_t threads[32];
     unsigned dirs = (p.files + p.cap - 1) / p.cap;
     p.parents = calloc(dirs, sizeof(*p.parents));
-    p.inodes = calloc(FILL_SAMPLES, sizeof(*p.inodes));
+    p.samples = p.files < FILL_SAMPLES ? p.files : FILL_SAMPLES;
+    p.inodes = calloc(p.samples, sizeof(*p.inodes));
     uint64_t *latency = NULL;
     if (!p.parents || !p.inodes) goto out;
     struct efs_inode row;
@@ -1707,7 +1733,7 @@ static int run_fill_read(int argc, char **argv)
         if (efs_client_lookup(path, &row) || !S_ISDIR(row.mode)) goto out;
         p.parents[i] = row.ino;
     }
-    for (unsigned k = 0; p.attributes && k < FILL_SAMPLES; ++k) {
+    for (unsigned k = 0; p.attributes && k < p.samples; ++k) {
         unsigned id = read_id(&p, k);
         char name[32];
         snprintf(name, sizeof(name), "f%012u", id);
