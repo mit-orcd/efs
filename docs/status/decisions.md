@@ -29,6 +29,33 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D259 (Dec 30, 2026): 25 old status pages move to docs/status/archive after 1.0.4
+
+Mike, typed in the reviewer's session and relayed to the tech lead: "Move after 1.0.4", to the question on the 27 old pages
+listed in Grok's documentation package.
+
+- One wave of the tech lead after 1.0.4 is tagged moves them to `docs/status/archive` and updates every link to them in the
+  same wave. Nothing moves before. It is a move, not a deletion.
+- Two of the 27 do not move: [posix-expiry-suite](posix-expiry-suite.md) is a set of instructions, and the old text of
+  README.md is already [under index/](index/entry-page-until-20261230.md).
+- The pages:
+[work-queue](work-queue.md), [in-flight](in-flight.md), [catalog](catalog.md),
+[spec-implementation](spec-implementation.md),
+[stage1-acceptance-matrix-20261030](stage1-acceptance-matrix-20261030.md), [v020-amd-release](v020-amd-release.md),
+[v030-pre-alpha-release](v030-pre-alpha-release.md),
+[mac-common-candidate-c2bfb9e9](mac-common-candidate-c2bfb9e9.md),
+[mac-create-fault-duplicate-review](mac-create-fault-duplicate-review.md),
+[roce-rdma-integration](roce-rdma-integration.md), [amd-link-symlink](amd-link-symlink.md),
+[d25-admission-routing](d25-admission-routing.md), [fuse-memory](fuse-memory.md),
+[gc-reclamation-review](gc-reclamation-review.md), [metadata-scaling](metadata-scaling.md),
+[scratch-expiry-interface](scratch-expiry-interface.md), [virtual-find-stats](virtual-find-stats.md),
+[w123-current](w123-current.md), [current-design-performance](current-design-performance.md),
+[astra-docs-slice](astra-docs-slice.md), [astra-src-table](astra-src-table.md),
+[astra-tests-slice](astra-tests-slice.md),
+[mtime-raft-durability-wsl2-20261206](mtime-raft-durability-wsl2-20261206.md),
+[mtime-write-persistence-rerun-wsl2-20261206](mtime-write-persistence-rerun-wsl2-20261206.md),
+[mtime-write-persistence-trace-wsl2-20261206](mtime-write-persistence-trace-wsl2-20261206.md)
+
 ## D258 (Dec 30, 2026): the repair of K684 goes into alpha 1.0.4
 
 Mike, typed in the tech lead's session: "Yes, into 1.0.4", to the question whether the repair of [K684](k/K684.md) goes into 1.0.4.
