@@ -1780,6 +1780,10 @@ tests/test_k504_first_drive: tests/test_k504_first_drive.c src/server/put_fence.
 test-k435-manual: all tests/faults/efsd
 	python3 tests/test_k435_ended_sessions.py
 
+.PHONY: test-k486-manual
+test-k486-manual: all tests/faults/efsd
+	python3 tests/test_k486_other_copies.py
+
 # K140: stream certificate sweep (real files, real lock); mutants: scripts/evidence/k140/k140_mutants.py.
 tests/test_put_stream_sweep: tests/test_put_stream_sweep.c src/server/put_fence.c src/server/server_internal.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< $(LIB) $(LDFLAGS)
