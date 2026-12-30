@@ -107,17 +107,21 @@ def main():
             threads = [threading.Thread(target=sample, args=a) for a in (('near', near[i]), ('far', far[0]))]
             for t in threads:
                 t.start()
-            _, cerr, cms = timed(os.close, fd)
-            again, oerr, oms = timed(os.open, owner.path / f't{i}', os.O_RDONLY)
-            if again is not None:
-                os.close(again)
-            time.sleep(5)
-            stop.set()
-            for t in threads:
-                t.join()
+            try:
+                _, cerr, cms = timed(os.close, fd)
+                again, oerr, oms = timed(os.open, owner.path / f't{i}', os.O_RDONLY)
+                c1 = timed(os.close, again)[1] if again is not None else '-'
+                time.sleep(5)
+                later, lerr, _ = timed(os.open, owner.path / f't{i}', os.O_RDONLY)
+                c2 = timed(os.close, later)[1] if later is not None else lerr
+            finally:
+                stop.set()
+                for t in threads:
+                    t.join()
             rows.append((cms, oms, worst['near'], worst['far']))
-            print(f'file {i}: close()={cerr} {cms:.0f} ms; open()={oerr} {oms:.0f} ms; other open worst: same stripe '
-                  f'{worst["near"]:.0f} ms, other stripe {worst["far"]:.0f} ms', flush=True)
+            print(f'file {i}: close()={cerr} {cms:.0f} ms; open()={oerr} {oms:.0f} ms, its close()={c1}; 5 s later '
+                  f'open+close={c2}; other open worst: same stripe {worst["near"]:.0f} ms, other stripe '
+                  f'{worst["far"]:.0f} ms', flush=True)
         for name, col in zip(('close', 'next open', 'same stripe worst', 'other stripe worst'), zip(*rows)):
             print(f'TABLE {name}: median {statistics.median(col):.0f} ms, min {min(col):.0f}, max {max(col):.0f}')
     finally:

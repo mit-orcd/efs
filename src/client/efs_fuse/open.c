@@ -547,6 +547,20 @@ int efs_close_note(efs_ino_t ino, int *leased)
     return last;
 }
 
+#if EFS_FAULTS
+/* K625 test hooks: while the named file exists the releaser waits, after its last store attempt (no stripe) or
+ * before the drop (stripes held). */
+static void fault_give_back_hold(const char *env, const char *tag, efs_ino_t ino, int rc)
+{
+    const char *hold = getenv(env);
+    if (hold && !access(hold, F_OK)) {
+        fprintf(stderr, "%s ino=%llu rc=%d\n", tag, (unsigned long long)ino, rc);
+        while (!access(hold, F_OK))
+            usleep(10000);
+    }
+}
+#endif
+
 /* K625/D256. The last store attempt runs before the releaser takes the edge stripe (64 stripes serve all files); what
  * it answered is kept on the row with the number of opens it saw. */
 static __thread efs_ino_t t_give_back_releaser, t_give_back_held;
@@ -566,13 +580,7 @@ void efs_open_give_back_try(efs_ino_t ino)
         return;
     int rc = efs_append_flush_report("release", ino);
 #if EFS_FAULTS
-    /* K625 test hook: while the named file exists the releaser waits here, its attempt made, the stripe not taken */
-    const char *hold = getenv("EFS_FAULT_GIVE_BACK_HOLD_FILE");
-    if (hold && !access(hold, F_OK)) {
-        fprintf(stderr, "test-give-back-hold ino=%llu rc=%d\n", (unsigned long long)ino, rc);
-        while (!access(hold, F_OK))
-            usleep(10000);
-    }
+    fault_give_back_hold("EFS_FAULT_GIVE_BACK_HOLD_FILE", "test-give-back-hold", ino, rc);
 #endif
     pthread_mutex_lock(&g_open_mu);
     if ((r = open_ref_find(ino))) {
@@ -699,6 +707,9 @@ static int efs_open_release_pending_run(efs_ino_t ino)
                                      EFS_LEASE_EDGE_CLOSE, 0);
         /* Attempt, identity, drop, send: nothing is dropped that no CLOSE will answer for. The request is not sent
          * yet, so its flags may still be set. */
+#if EFS_FAULTS
+        fault_give_back_hold("EFS_FAULT_GIVE_BACK_DROP_HOLD_FILE", "test-give-back-drop-hold", ino, 0);
+#endif
         if (rc == EFS_OK && full && efs_client_give_back_drop(ino, from)) {
             request->flags |= EFS_LEASE_EDGE_GIVE_BACK;
             efs_client_append_closed(ino); /* K188: nothing may claim an end that was just given back */

@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 167 diagnostic keys in 426 (key, function) rows, 38 error codes; 511 `fprintf(stderr` calls carry no key and are not listed.
+Found: 166 diagnostic keys in 425 (key, function) rows, 38 error codes; 512 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -468,7 +468,6 @@ Found: 167 diagnostic keys in 426 (key, function) rows, 38 error codes; 511 `fpr
 | `test-create-adopt-negative-request` | `src/client/inode_rpc.c` | `efs_client_lease_begin` | `client/inode_rpc` |
 | `test-create-adopt-reply-loss` | `src/client/inode_rpc.c` | `efs_client_lease_resume` | `client/inode_rpc` |
 | `test-create-retry` | `src/client/inode_rpc.c` | `rpc_fault_create_reply` | `client/inode_rpc` |
-| `test-give-back-hold` | `src/client/efs_fuse/open.c` | `efs_open_give_back_try` | `client/efs_fuse.open` |
 | `test-xattr-reply-lost` | `src/client/inode_rpc.c` | `rpc_fault_xattr_reply` | `client/inode_rpc` |
 | `txn-fault` | `src/server/raft_host.c` | `host_apply` | `server/raft_host` |
 | `txn-stale-version` | `src/meta/txn.c` | `efs_txn_prepare_excl` | `meta/txn` |
