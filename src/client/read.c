@@ -560,8 +560,8 @@ static int efs_client_decode_placed_chunk_attempts(efs_ino_t ino, uint32_t chunk
         efs_buf_free(scratch, (uint32_t)needed);
         /* K37: a segment fragment its node does not have is lost data, not
          * a missing file: fewer than two fragments read is EIO, never
-         * ENOENT on an open file (K41: nor a network error when a holder
-         * answered). */
+         * ENOENT on an open file. K41, K559: NET only while a silent holder
+         * could still make two; EIO once fewer than two are possible. */
         int src = packed_short(ino, &ce, &pctx, prc);
         if (src != EFS_OK && (prc == EFS_ERR_NET || prc == EFS_ERR_NOT_FOUND)) { /* K559: as for a plain chunk */
             int could = 0;
@@ -850,6 +850,8 @@ struct read_wait { uint64_t began, end, cap, prev; unsigned pass; int best; };
 
 static void read_wait_done(struct read_wait *w)
 {
+    /* An end set before is not put back: ll_read_body() asks efs_client_rpc_past_deadline() after the read, so
+     * ll_read()'s 16 s end would turn bytes got at 20 s into EIO. ll_read()'s own cleanup restores it. */
     if (w->pass && !w->prev)
         efs_client_rpc_set_deadline_ms(0);
 }
