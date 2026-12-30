@@ -524,10 +524,20 @@ static int again_put(struct again *a, const uint8_t *src, size_t len)
     return EFS_OK;
 }
 
+static int wal_zero_tail(FILE *f)
+{
+    uint8_t tail[4096];
+    size_t got;
+    while ((got = fread(tail, 1, sizeof(tail), f)) != 0)
+        for (size_t j = 0; j < got; j++)
+            if (tail[j]) return EFS_ERR_PROTO;
+    return ferror(f) ? EFS_ERR_IO : EFS_OK;
+}
+
 /* One file. expect is the ordinal its header must name, or UINT64_MAX for the oldest file. *fits is 0 when
  * the file is empty or does not continue the older one: nothing was read and nothing was changed. */
 static int replay_file(const char *path, uint64_t expect, uint64_t *first, uint64_t *records, uint64_t *end_off,
-                       int *fits,
+                       int *fits, int read_only,
                        int (*cb)(void *user, uint8_t op, const uint8_t *key,
                                  uint32_t klen, const uint8_t *val, uint32_t vlen),
                        void *user)
@@ -543,30 +553,36 @@ static int replay_file(const char *path, uint64_t expect, uint64_t *first, uint6
     *records = 0;
     /* Recovery owns the WAL exclusively, before the append descriptor opens.
      * A discarded tail must be removed before any subsequent append. */
-    f = fopen(path, "r+b");
+    f = fopen(path, read_only ? "rb" : "r+b");
     if (!f)
         return EFS_ERR_IO;
     size_t got_head = fread(head, 1, WAL_HDR, f);
     if (ferror(f)) { fclose(f); return EFS_ERR_IO; }
     /* A header is written with the file's first records and made durable with them, so a file without one
      * holds nothing that was ever acknowledged. A wrong non-zero header is damage. */
-    if (got_head < WAL_HDR || !memcmp(head, zero, WAL_HDR)) { fclose(f); return EFS_OK; }
+    if (got_head < WAL_HDR || !memcmp(head, zero, WAL_HDR)) {
+        if (read_only)
+            rc = memcmp(head, zero, WAL_HDR) ? EFS_ERR_PROTO : wal_zero_tail(f);
+        fclose(f);
+        return rc;
+    }
     uint8_t want[WAL_HDR];
     *first = efs_load_le32(head + 8) | (uint64_t)efs_load_le32(head + 12) << 32;
     wal_header(want, *first);
     if (memcmp(head, want, WAL_HDR)) { fclose(f); return EFS_ERR_PROTO; }
-    if (expect != UINT64_MAX && *first != expect) { fclose(f); return EFS_OK; }
+    if (expect != UINT64_MAX && *first != expect) { fclose(f); return read_only ? EFS_ERR_PROTO : EFS_OK; }
     *fits = 1;
     valid_end = WAL_HDR;
     /* A failed fdatasync can leave its pages readable, clean and not on disk, so that a later one does not write
      * them: only writing them again does, and the log goes on after them (K584). So every byte kept is written again,
      * from the copy replay read. */
-    struct again again = {.p = malloc(AGAIN_CAP), .fd = fileno(f)};
-    if (!again.p) { fclose(f); return EFS_ERR_NOMEM; }
-    if (again_put(&again, head, WAL_HDR) != EFS_OK) rc = not_durable(path);
+    struct again again = {.p = read_only ? NULL : malloc(AGAIN_CAP), .fd = fileno(f)};
+    if (!read_only && !again.p) { fclose(f); return EFS_ERR_NOMEM; }
+    if (!read_only && again_put(&again, head, WAL_HDR) != EFS_OK) rc = not_durable(path);
     while (rc == EFS_OK) {
         uint32_t crc, paylen, n, off, i;
 
+        if (read_only) memset(hdr, 0, sizeof(hdr));
         rc = read_exact(f, hdr, 8);
         if (rc != EFS_OK) {
             if (rc == EFS_ERR_NOT_FOUND) {
@@ -626,7 +642,7 @@ static int replay_file(const char *path, uint64_t expect, uint64_t *first, uint6
         }
         if (rc == EFS_OK && off != paylen) rc = EFS_ERR_PROTO;
         if (rc != EFS_OK) break;
-        if (again_put(&again, hdr, 8) != EFS_OK || again_put(&again, buf, paylen) != EFS_OK) {
+        if (!read_only && (again_put(&again, hdr, 8) != EFS_OK || again_put(&again, buf, paylen) != EFS_OK)) {
             rc = not_durable(path);
             break;
         }
@@ -644,6 +660,10 @@ static int replay_file(const char *path, uint64_t expect, uint64_t *first, uint6
         if (valid_end < 0) { rc = EFS_ERR_IO; break; }
         (*records)++;
     }
+    /* Offline inspection accepts exact EOF and preallocated zero padding.
+     * Anything else requiring recovery cannot yield a trustworthy count. */
+    if (read_only && repair_tail && memcmp(hdr, zero, sizeof(hdr)) != 0)
+        rc = EFS_ERR_PROTO;
     /* Never repair after an I/O/callback/structural error: preserve evidence
      * and refuse open. Only the existing torn/CRC-invalid tail rule permits it. */
     if (rc == EFS_OK && repair_tail) {
@@ -651,17 +671,12 @@ static int replay_file(const char *path, uint64_t expect, uint64_t *first, uint6
          * reservation/torn tail. In particular, older builds could append
          * acknowledged bytes behind an invalid header. Preserve that evidence
          * and refuse recovery instead of silently erasing the later writes. */
-        uint8_t tail[4096];
-        size_t got;
-        while (rc==EFS_OK && (got=fread(tail,1,sizeof(tail),f))!=0) {
-            for(size_t j=0;j<got;j++) if(tail[j]) {rc=EFS_ERR_PROTO;break;}
-        }
-        if(ferror(f)) rc=EFS_ERR_IO;
+        rc = wal_zero_tail(f);
     }
     /* Older files stay part of the log until a flush removes them: what is kept is durable before anything is cut,
      * appended or removed. */
-    if (rc == EFS_OK && (again_flush(&again) != EFS_OK || fdatasync(fileno(f)) != 0)) rc = not_durable(path);
-    if (rc == EFS_OK && repair_tail &&
+    if (!read_only && rc == EFS_OK && (again_flush(&again) != EFS_OK || fdatasync(fileno(f)) != 0)) rc = not_durable(path);
+    if (!read_only && rc == EFS_OK && repair_tail &&
         (ftruncate(fileno(f), valid_end) != 0 || fdatasync(fileno(f)) != 0)) rc = not_durable(path);
     free(again.p);
     free(buf);
@@ -711,6 +726,40 @@ static int wal_list(const char *dir, uint64_t **out, size_t *out_n)
     return EFS_OK;
 }
 
+/* Inspect the same complete, ordered records as recovery, without taking
+ * ownership of the log or making a damaged tail look like an empty store. */
+int kv_wal_read_only(const char *dir, int unopened_bulk,
+                     int (*cb)(void *, uint8_t, const uint8_t *, uint32_t,
+                               const uint8_t *, uint32_t), void *user)
+{
+    char path[KV_LSM_PATH_MAX + 32];
+    uint64_t *no = NULL, next = 0;
+    size_t n = 0;
+    int rc = wal_list(dir, &no, &n);
+    if (unopened_bulk) {
+        free(no);
+        return rc == EFS_OK && n ? EFS_ERR_PROTO : rc;
+    }
+    for (size_t i = 0; rc == EFS_OK && i < n; i++) {
+        uint64_t first, count, end;
+        int fits;
+        wal_path(dir, no[i], path, sizeof(path));
+        rc = replay_file(path, i ? next : UINT64_MAX, &first, &count, &end, &fits, 1, cb, user);
+        if (rc != EFS_OK)
+            break;
+        /* kv_wal_prepare_next reserves one zero-filled part after the active log. */
+        if (!fits && i && i + 1 == n)
+            break;
+        if (!fits || first > UINT64_MAX - count) {
+            rc = EFS_ERR_PROTO;
+            break;
+        }
+        next = first + count;
+    }
+    free(no);
+    return rc == EFS_OK && n == 0 ? EFS_ERR_PROTO : rc;
+}
+
 int kv_wal_open(const char *dir, int sync_mode, uint64_t prealloc,
                 int (*cb)(void *user, uint8_t op, const uint8_t *key,
                           uint32_t klen, const uint8_t *val, uint32_t vlen),
@@ -729,7 +778,7 @@ int kv_wal_open(const char *dir, int sync_mode, uint64_t prealloc,
     uint64_t valid = 0;
     for (; kept < n; kept++) {
         wal_path(dir, no[kept], path, sizeof(path));
-        rc = replay_file(path, kept ? next : UINT64_MAX, &first, &records, &end_off, &fits, cb, user);
+        rc = replay_file(path, kept ? next : UINT64_MAX, &first, &records, &end_off, &fits, 0, cb, user);
         if (rc != EFS_OK || !fits)
             break;
         next = first + records;

@@ -750,6 +750,7 @@ test-bins: all $(TEST_SPECIAL_BINS) decoder-bins tests/test_apply_wait tests/tes
 test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k548_rebuild_named.py
 	python3 tests/test_d253_formation_complete.py
+	python3 tests/test_d253_inspect.py
 	python3 tests/test_applied_checkpoint_processes.py
 	python3 tests/test_applied_checkpoint_oracle.py
 	python3 tests/test_k566_perror_export.py
@@ -1473,6 +1474,10 @@ efs-bench: $(BENCH_CLIENT_OBJ) $(BENCH_STORE_OBJS) $(LIB)
 # Metadata KV store bench (src/bench/README.md); not part of `all`.
 KV_BENCH_SRC = src/bench/efs_kv_bench.c src/bench/kv_model.c src/bench/kv_bulk.c src/bench/kv_ops.c
 # --wrap: --model efsd counts the time the store's locks are waited on.
+# D253: count and checksum the replicated rows of a stopped metadata store, writing nothing; not part of `all`.
+efs-meta-inspect: src/bench/meta_inspect.c $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
+
 efs-kv-bench: $(KV_BENCH_SRC) src/bench/kv_scale.h src/bench/kv_model.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/meta/meta_apply -Wl,--wrap=pthread_mutex_lock,--wrap=pthread_rwlock_rdlock,--wrap=pthread_rwlock_wrlock -o $@ $(KV_BENCH_SRC) $(LIB) $(LDFLAGS) -lm
 
@@ -1700,7 +1705,7 @@ blake3-bench: $(BLAKE3_OBJS) src/bench/blake3_bench.o FORCE
 clean:
 	rm -f $(COMMON_OBJS) $(SERVER_OBJS) $(CLIENT_OBJS) $(BENCH_CLIENT_OBJ) $(BENCH_STORE_OBJS) $(MGMT_OBJ)
 	rm -f src/sim/sim.o src/sim/sim_raft.o src/sim/sim_ctrl.o src/sim/sim_txn.o src/sim/sim_ns.o src/sim/sim_sess.o src/sim/sim_dir.o src/sim/sim_lock.o src/sim/sim_disk.o src/sim/opid.o
-	rm -f $(LIB) $(META_LIB) efsd efs-fuse efs-bench efs-kv-bench efs-mgmt blake3-bench
+	rm -f $(LIB) $(META_LIB) efsd efs-fuse efs-bench efs-kv-bench efs-meta-inspect efs-mgmt blake3-bench
 	rm -f tests/live/k201_committed_read tests/test_k88_chunk_hints tests/perf/tcp_rdma/xprt_bench tests/faults/fault_sim tests/faults/symlink-replay-client tests/faults/flock-client tests/faults/mapttl-client tests/faults/mapttl_ops.o tests/faults/fullwait-client tests/faults/fullwait_write.o tests/faults/fullwait_delegation.o tests/faults/fullwait_fuse_write.o tests/faults/test_follower_bound tests/faults/test_reduce_scan_unlocked tests/faults/test_kv_compact_crash tests/faults/efsd tests/faults/efsd-cap128 tests/nodirect_fs tests/k598_dispatch.inc tests/test_store_overwrite_rmsg.o
 	rm -rf tests/faults/server tests/faults/kv
 	rm -f $(TEST_BINS) tests/test_put_storage_fence tests/test_put_seq_floor tests/test_put_stream_sweep tests/test_put_upload_server tests/test_put_orphan_server
