@@ -1,12 +1,31 @@
 # K664: what apply refuses when a command was built from a half-written store
 
 For [the K664 design](k664-design-20261230.md). Read from source at `54b98b95b5` by a helper agent; only the lane sweep
-row was checked a second time. "Unchecked" means apply does not compare the value with replicated rows. Where the
-proposer got each value was **not traced**, and no run stands behind any row. The look before a request's first entry
-(`host_request_stale()`) covers requests that carry a stamp; the daemon's own passes (sweep, GC, reaper) carry none.
-Their proposals rest on the group's leader not importing that group, which was not checked row by row.
+row was checked a second time. "Unchecked" means apply does not compare the value with replicated rows. No run stands
+behind any row. Not read by the helper: the pack and ticket-state decoders, `efs_txn_prepare_excl_batch`,
+`efs_meta_execute_append` and the helpers its rows mark "not read".
 
-How a refusal lands (host_apply): for most tags the rc is only the proposer's verdict and the entry is consumed; IO, NOMEM, UNSUPPORTED, TXN_FULL, TXN_VALUE are not consumed (the last three and STORE halt). "Unchecked" means apply does not compare it with replicated rows; whether the proposer got it from a row, a client or a clock was not traced. No caller permission check was seen for SETATTR, XATTR, UNLINK or CREATE.
+## Who proposes the deletes that apply does not check
+
+Found by where each tag is written in `src/`; the rows each pass reads before proposing were not traced.
+
+| Command | Proposer | What stands before the propose |
+|---|---|---|
+| `LANE_SWEEP_MULTI` | GC thread reap pass; `host_pack_sweep_next` (`SWEEP_NEXT`) | led group only; a served `SWEEP_NEXT` is marked, and looked at only if it carries a stamp |
+| `REAP_MULTI`, `TRUNC_SWEEP`, `GC_ACK`, `PUT_ORPHAN_ACK` | GC thread (`host_gc_trunc_pass`, `host_gc_ack_flush`, `put_orphan_ack_propose`, the reap batch) | led group only |
+| `DROP` | `host_drop_parts`, `host_txn_recover_one` | recovery: `host_leads()`; inside a request: that request's look |
+| `PACK_CANCEL` | `packer.c` | leader of the group only |
+| `PUT_TICKET_SETTLE`, `_BATCH` | the mount (`inode_rpc.c`), from its own uploads | no server row chooses it |
+| session `COLLECT`, `FENCE_LOC` | `session_revoke.c` | not read |
+| session `LEASE_LOCK_BATCH` | the session cleanup batch in `raft_host.c` | not read |
+
+**Open:** the daemon's passes carry no stamp, so there is no look before their proposals. "Led group only" keeps the
+led group's rows whole; it is not a cover for a row of the other group, whose replica here may be importing. That is the
+not-checked case under "The server's own readers" in the design page.
+
+## Per command
+
+How a refusal lands (host_apply): for most tags the rc is only the proposer's verdict and the entry is consumed; IO, NOMEM, UNSUPPORTED, TXN_FULL, TXN_VALUE are not consumed (the last three and STORE halt). "Unchecked" means apply does not compare it with replicated rows; whether the proposer got it from a row, a client or a clock was not traced.
 
 | Command | Apply function | What apply compares or refuses | Taken from the proposer WITHOUT a check |
 |---|---|---|---|
