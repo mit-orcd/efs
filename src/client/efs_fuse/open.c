@@ -573,7 +573,8 @@ void efs_open_give_back_try(efs_ino_t ino)
         return;
     pthread_mutex_lock(&g_open_mu);
     struct efs_open_ref *r = open_ref_find(ino);
-    int due = r && !r->n && r->close_pending && r->leased && !r->edge.active;
+    /* a completed OPEN request stays in the row until the release resets it */
+    int due = r && !r->n && r->close_pending && r->leased && (!r->edge.active || r->edge.complete);
     unsigned opens = due ? r->opens : 0;
     pthread_mutex_unlock(&g_open_mu);
     if (!due)
