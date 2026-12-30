@@ -124,6 +124,21 @@ Both mounts read the same in every row.
 | 143 further test files | the same 5 fail as on base |
 | sanitizer entries whose program names a changed source | ASan 95 of 95, TSan 112 of 112 PASS |
 
+**Joined head** (`9c4956bf00`: the F3 repair merged with `claude/104` at `6cdfec2d37`; fcstor006, TCP, ports 24550-24559;
+binaries and logs under `/data1/05/k625x-9c4956bf00a4`, comparisons under `k625y-31af7d0748a4`):
+
+| What | Result |
+|---|---|
+| mounted cell | PASS |
+| 7 unit binaries (append cleanup, transaction, interleave, `pub_stage`, `meta_apply`, `open_interface`, declaration gate) | rc=0 |
+| `make -i -j8 test` | 2 fail, both from the join and green at `31af7d0748`: `test_k664_reply_stamp` (the new query unclassified), `test_append_taken_back` (a harness stub defined twice) |
+| extra slicers | `test_k106_backlog_full`, `test_k114_read_sites`, `test_k527_refused_later`, `test_node_waiter_cut` fail, with the same error on plain `6cdfec2d37` |
+| ASan, whole list | 207 of 207 PASS |
+| TSan, whole list | 200 run, 2 fail: `member_limit` (the run's 10-port range; alone without it at `31af7d0748`: PASS), `tsan_tsd_destructor` (NOTRUN with this toolchain, also on plain `6cdfec2d37`) |
+
+The paths that leave the CLOSE plain or keep the mark (`give-back-kept reason=held` and `reason=mark`) printed in no run: by
+source only.
+
 **Known limits:** a remainder of many chunks costs up to three calls per ticket under the file's stripe; a mount that ends
 before the pass leaves the plain CLOSE.
 
