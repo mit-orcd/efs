@@ -1,8 +1,8 @@
 # 1.0.4 release run (plan; nothing started)
 
 Dec 30, 2026. Level 3 of the [test plan](../../testing/test-plan.md) on the final commit S (given by the tech lead):
-the alpha set over TCP and RDMA, the [by-hand cells](byhand-cells-104-20261230.md), one
-[speed comparison](speed-104-vs-103-plan-20261230.md), and one old-store cell. No script here removes anything.
+the alpha set over TCP and RDMA, the [by-hand cells](byhand-cells-104-20261230.md) and one old-store cell. No speed
+comparison (D260). No script here removes anything.
 
 ## One list for level 2 and the release run
 
@@ -10,13 +10,13 @@ The group's level 2 and the release run are one list ([test plan](../../testing/
 **Level 2**, on the joined head: the units, `test-long`, the sanitizers and the by-hand rows. The release run cites
 those results when `src`, `include`, `tests`, `scripts` and `Makefile` are the same trees at S; it runs what level 2 did
 not, and the POSIX suites on S in any case (inside part 4, TCP, and part 5, RDMA). Nothing from 1.0.3 is cited: `src`
-differs. Parts 10b and 10c are left out (D210). The guard of 1.0.2 is replaced by the speed comparison.
+differs. Parts 10b and 10c are left out (D210). The guard of 1.0.2 has no replacement (D260: no speed comparison).
 
 Minutes: **M** = measured in the [1.0.3 run](gate103-run-20261229.md), **P**, **T** = from the
 [1.0.2 start list](release-run-start-list-20261229.md) (1.0.1's part time; a trial there), **planned** = no measurement.
 Commands are `scripts/evidence/gate101/<part> S <host>` with `GATE_RELEASE=S`, `GATE_SLOT=05` as the start list shows.
 Ports: each part's own, unchanged (parts 4 and 5: `qualify.py`'s 18700 and 18740, on a host held alone, as in 1.0.3).
-Comparison: 18900. Old-store cell: 18940 to 18942.
+Old-store cell: 18940 to 18942.
 
 ## Level 2 parts
 
@@ -68,14 +68,13 @@ ready until this row is on the list and has run.** Ports: each test's own.
 | B | fcstor006 | p1 (25 P, `G` once on an fcstor host, as the test plan asks), p7 g (90 planned), p10a (35 T), p7k121 (20 planned) | 170 | harness | p1 |
 | C | fcstor003 | p5 (90 M), a13 again (1 M), p7 a (27 P), p7 b (5 T), p7 c (22 T), old-store cell (10 M) | 156 | p5: 18700, 18740; cell: 18940-18942 | p5, p7 a, p7 b |
 | D | node9900 | p7 f (32 T), p7k122 (1 T) | 35 | harness | yes |
-| X | fcstor004, 005 + 007 to 009 | the speed comparison | 180 planned | 18900 | all five |
-| Y, after X | fcstor004 | p6b (105 P; 158 once on a shared host) | 105 | harness | yes |
-| Y, after X | fcstor005 | p4 (85 M), p4b (1 T) | 86 | p4: 18700, 18740 | p4 |
-| Y, after X | fcstor003 + 008, 009, 011 | p8 (15 T), p9 (6 T), p8b on 008 (2 T) | 23 | harness | no |
+| X | fcstor004 | p6b (105 P; 158 once on a shared host) | 105 | harness | yes |
+| Y | fcstor005 | p4 (85 M), p4b (1 T) | 86 | p4: 18700, 18740 | p4 |
+| after C | fcstor003 + 008, 009, 011 | p8 (15 T), p9 (6 T), p8b on 008 (2 T) | 23 | harness | no |
 | last | VM efs4 | p7 e | 4 | harness | - |
 
-Lanes A to D and X start together; Y starts when X has ended (and p8 when C has ended). About 5 h of wall time
-(X 180 + p6b 105 min), without repeats. Part 5's a13 card line is expected red on an fcstor host, as in 1.0.3; a13 then
+Lanes A to D, X and Y start together; p8, p9 and p8b when C has ended. About 3 h of wall time (lane C 156 + 23 min,
+then p7 e 4 min), planned, without repeats and without the level 2 parts and rows, whose results are cited. Part 5's a13 card line is expected red on an fcstor host, as in 1.0.3; a13 then
 runs once more alone with `P5_GATES=a13-node-addition`. Parts 8, 8c and 9 open and take over stores of 1.0.1.
 
 Not planned: `pcells.sh ot`, `k549/release.sh`, the member-fault `cells.sh` and `gates.sh`, the wire cells. By their
