@@ -119,15 +119,23 @@ def cell(cluster, owner, peer, fds, work):
             break
     else:
         raise AssertionError('no file on the same open-edge stripe')
-    # 'over': like 'mid', and a second descriptor overwrites below the stored end, in the same chunk, unpublished.
-    old['over'] = CHUNK - 1000
-    fds['over'] = os.open(owner.path / 'over', os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    assert os.pwrite(fds['over'], stored[:old['over']], 0) == old['over']
-    os.fsync(fds['over'])
-    for _ in range(3):
-        assert os.pwrite(fds['over'], stored[:PART], 0) == PART
-        os.fsync(fds['over'])
-    fds['over-p'] = os.open(owner.path / 'over', os.O_WRONLY)
+    # A second descriptor overwrites below the stored end, unpublished; the pwrite() was accepted, so its bytes stay.
+    # 'over': in the chunk that holds the stored end, after the append; 'ovf': the same, reopened while the store is
+    # still full; 'ove': in an earlier chunk; 'ovb': before the append (not in `old`: the append may be refused there).
+    content, patch_at = {}, {}
+    for name, size, at in (('over', CHUNK - 1000, CHUNK - 3000), ('ovf', CHUNK - 1000, CHUNK - 3000),
+                           ('ove', 2 * CHUNK - 1000, 1000), ('ovb', CHUNK - 1000, CHUNK - 3000)):
+        content[name], patch_at[name] = k.payload(f'k625-{name}-stored', size), at
+        fds[name] = os.open(owner.path / name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        assert os.pwrite(fds[name], content[name], 0) == size
+        os.fsync(fds[name])
+        for _ in range(3):
+            assert os.pwrite(fds[name], content[name][:PART], 0) == PART
+            os.fsync(fds[name])
+        fds[name + '-p'] = os.open(owner.path / name, os.O_WRONLY)
+        if name != 'ovb':
+            old[name] = size
+    patches = {name: k.payload(f'k625-{name}-patch', 100) for name in content}
     # Fill member 3 from the peer, so the owner has no refusal to remember and its write() is not refused up front
     # (K176). Large files first, then small ones, each until one is refused.
     for size in (1 << 20, CHUNK, PART):
@@ -316,19 +324,32 @@ def cell(cluster, owner, peer, fds, work):
             check('no append is staged over an unpublished pwrite(), so nothing is dropped',
                   not lines_of or bool(err))
 
-    patch, at = k.payload('k625-over', 100), old['over'] - 2000
-    wrote, err = outcome(os.pwrite, fds['over-p'], patch, at)
-    print(f'over: overwrite below the stored end={wrote} {name_of(err)}', flush=True)
-    ino = os.fstat(fds['over']).st_ino
-    for fd in ('over-p', 'over'):
-        print(f'over: close()={name_of(outcome(os.close, fds.pop(fd))[1])}', flush=True)
-    # Its release is over before the next arm's holds: they would catch it.
-    began = time.monotonic()
-    while not (given := re.search(rf' give-back ino={ino} ', owner.logp.read_text(errors='replace'))):
-        if time.monotonic() - began > 120:
-            break
-        time.sleep(0.1)
-    print(f'over: give-back line={bool(given)} after {time.monotonic() - began:.1f} s', flush=True)
+    def overwrite(name):
+        wrote, err = outcome(os.pwrite, fds[name + '-p'], patches[name], patch_at[name])
+        print(f'{name}: overwrite below the stored end={wrote} {name_of(err)}', flush=True)
+
+    def close_both(name):
+        ino = os.fstat(fds[name]).st_ino
+        for fd in (name + '-p', name):
+            print(f'{name}: close()={name_of(outcome(os.close, fds.pop(fd))[1])}', flush=True)
+        return ino
+
+    def given(name, ino):  # its release is over before the next arm's holds: they would catch it
+        began = time.monotonic()
+        while not (line := re.search(rf' give-back ino={ino} ', owner.logp.read_text(errors='replace'))):
+            if time.monotonic() - began > 120:
+                break
+            time.sleep(0.1)
+        print(f'{name}: give-back line={bool(line)} after {time.monotonic() - began:.1f} s', flush=True)
+
+    for name in ('over', 'ovf', 'ove'):
+        overwrite(name)
+        given(name, close_both(name))
+    overwrite('ovb')
+    fcntl.fcntl(fds['ovb'], fcntl.F_SETFL, os.O_APPEND)
+    wrote, err = outcome(os.write, fds['ovb'], k.payload('k625-ovb', PART))
+    print(f'ovb: O_APPEND write() after the overwrite={wrote} {name_of(err)}', flush=True)
+    ovb_ino = close_both('ovb')
 
     # A flush takes the append stripe and then waits for the publication slot: the releaser must not hold the slot and
     # wait for the stripe.
@@ -384,6 +405,16 @@ def cell(cluster, owner, peer, fds, work):
         return 77
     check('held CLOSE: the peer keeps the stored size', stays(peer.path / 'late'))
 
+    # Still full: a reopen's fsync() must not say ok while the overwrite is unsaved.
+    fd, err = outcome(os.open, owner.path / 'ovf', os.O_WRONLY)
+    synced = None
+    if not err:
+        _, synced = outcome(os.fsync, fd)
+        print(f'ovf: reopened on the full store, fsync()={name_of(synced)} close()={name_of(outcome(os.close, fd)[1])}',
+              flush=True)
+    check('ovf: on the full store the kept overwrite is not said to be stored', not err and bool(synced)
+          and (peer.path / 'ovf').read_bytes() == content['ovf'])
+
     cluster.stop(3)
     cluster.start(3, quota='1G')
     cluster.wait_members([1, 2, 3], 3)
@@ -436,34 +467,36 @@ def cell(cluster, owner, peer, fds, work):
         landed = landed and not err and not flushed and (size, tail) == (CHUNK + len(end), end)
     check('f later appends land at the old end', landed)
 
-    # 'over' again, with room: the bytes written after the reopen must all land, and nothing may answer EIO.
+    # Again, with room: the overwrite and the bytes written after the reopen must all land, and nothing may answer EIO.
     time.sleep(2)
-    seen = look(peer.path / 'over', 0)
-    print(f'over: before the reopen the peer sees st_size={seen[0]}', flush=True)
-    said_over = {}
-    fd, said_over['open'] = outcome(os.open, owner.path / 'over', os.O_WRONLY)
-    first, second = k.payload('k625-over-1', PART), k.payload('k625-over-2', PART)
-    end = old['over']
-    if fd is not None:
-        said_over['pwrite'] = outcome(os.pwrite, fd, first, end)[1]
-        app, said_over['open-append'] = outcome(os.open, owner.path / 'over', os.O_WRONLY | os.O_APPEND)
-        if app is not None:
-            said_over['append'] = outcome(os.write, app, second)[1]
-            said_over['fsync-append'] = outcome(os.fsync, app)[1]
-            said_over['close-append'] = outcome(os.close, app)[1]
-        said_over['fsync'] = outcome(os.fsync, fd)[1]
-        said_over['close'] = outcome(os.close, fd)[1]
-    got = (peer.path / 'over').read_bytes()
-    base = stored[:old['over']]
-    patched = base[:at] + patch + base[at + len(patch):]
-    print(f'over: after the reopen {({n: name_of(e) if e else "ok" for n, e in said_over.items()})}; peer st_size='
-          f'{len(got)}; overwrite {"there" if got[:end] == patched else "gone" if got[:end] == base else "NEITHER"}; '
-          f'pwrite bytes {got[end:end + PART] == first}; appended bytes {got[end + PART:] == second}', flush=True)
-    check('over: after a reopen every accepted byte lands and nothing answers EIO',
-          not any(said_over.values()) and got == patched + first + second)
+    for name in ('over', 'ovf', 'ove', 'ovb'):
+        base, at, patch = content[name], patch_at[name], patches[name]
+        patched = base[:at] + patch + base[at + len(patch):]
+        seen = (peer.path / name).read_bytes()
+        print(f'{name}: before the reopen the peer sees st_size={len(seen)}, overwrite there={seen == patched}', flush=True)
+        said_over = {}
+        fd, said_over['open'] = outcome(os.open, owner.path / name, os.O_WRONLY)
+        first, second = k.payload(f'k625-{name}-1', PART), k.payload(f'k625-{name}-2', PART)
+        end = len(base)
+        if fd is not None:
+            said_over['pwrite'] = outcome(os.pwrite, fd, first, end)[1]
+            app, said_over['open-append'] = outcome(os.open, owner.path / name, os.O_WRONLY | os.O_APPEND)
+            if app is not None:
+                said_over['append'] = outcome(os.write, app, second)[1]
+                said_over['fsync-append'] = outcome(os.fsync, app)[1]
+                said_over['close-append'] = outcome(os.close, app)[1]
+            said_over['fsync'] = outcome(os.fsync, fd)[1]
+            said_over['close'] = outcome(os.close, fd)[1]
+        got = (peer.path / name).read_bytes()
+        print(f'{name}: after the reopen {({n: name_of(e) if e else "ok" for n, e in said_over.items()})}; peer st_size='
+              f'{len(got)}; overwrite {"there" if got[:end] == patched else "gone" if got[:end] == base else "NEITHER"}; '
+              f'pwrite bytes {got[end:end + PART] == first}; appended bytes {got[end + PART:] == second}', flush=True)
+        check(f'{name}: after a reopen every accepted byte lands and nothing answers EIO',
+              not any(said_over.values()) and got == patched + first + second)
 
     said = re.findall(r'^.*? give-back ino=.*$', owner.logp.read_text(errors='replace'), re.M)
     print(*said, sep='\n', flush=True)
+    said = [line for line in said if f' ino={ovb_ino} ' not in line]
     _, err = outcome(os.fsync, fds['rejected'])
     print(f'rejected: fsync() with room={name_of(err)}', flush=True)
     check('pass ended after the rejections: the kept bytes are stored with no error',
