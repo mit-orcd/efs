@@ -166,10 +166,11 @@ int main(void)
             uint32_t clen = 0;
             efs_ino_t ino = 2;
             f.h->g[1].group = EFS_RAFT_GROUP_SHARD2;
-            while (efs_raft_shard_group(efs_kv_lane_shard(ino, 0)) != want)
+            while (efs_raft_shard_group(efs_kv_lane_shard(ino, 3)) != want)
                 ino++;
             wr64be(req + 1, ino);
             wr64be(req + 9, 7);
+            req[17] = 3; /* not the zeroed byte */
             one_batch(&f);
             server_raft_host_request_stamp(server_raft_host_read_stamp());
             server_raft_host_request_begin();
@@ -195,6 +196,15 @@ int main(void)
         CHECK(host_report_answer(EFS_ERR_STALE, seen, at) == EFS_ERR_NOT_PRIMARY,
               "under an import with nothing proposed it is asked again");
     }
+    done(&f);
+    host_request_read_groups = 1u << 0;
+
+    /* a truncate finishing locks reads lane rows of both groups, with only the inode's group proven so far */
+    member(&f);
+    f.h->g[1].group = EFS_RAFT_GROUP_SHARD2;
+    host_request_read_groups = 1u << 0;
+    host_locks_finish(f.h, 2);
+    expect((host_request_read_groups & (1u << 1)) != 0, 1, "a lock finish that did not count the other lane group");
     done(&f);
     host_request_read_groups = 1u << 0;
 
