@@ -1,0 +1,79 @@
+K	mark	area	what the note says
+K238		server and client, publication of a file's records past its size as on	writing a new file or appending in 1 MiB write() calls was 17 to 28 % slower than before a later-added atomic publication step, because each flush costs two more round trips to the metadata servers; a later fix gained 14.5 to 21 %
+K244		server, speed: `rename()` latency under repeated renames of one name (	rename() of one name gets slower with every rename since the member started: about 5 ms more after 3,800 calls
+K257		Alpha 1.1, client speed (D158, D161); client write/publication perform	fsync() and close() waited for the slowest upload of a batch of 128 KiB parts before starting the next (rolling uploads merged, checks owed)
+K258		Alpha 1.3 (moved Dec 13); was Alpha 1.1 blocker; client write/publicat	fsync() and close() of one file look through the unsaved data of all other files on the mount (measured: under 0.2 % of fsync() at standard cache sizes)
+K259		Alpha 1.3 (moved Dec 13); was Alpha 1.1 blocker; client write/publicat	preparing one file's fsync() can delay cached reads and writes of another file on the same mount (measured: the locks are held under 1 % of the time, no gain to be had)
+K260	read only	Alpha 1.1, measured first (D169, Dec 21); was 1.3 (Dec 13) and before 	a sequential write of 10 GiB stalls in the mount's own write cache: 847 slow write() calls took 10.9 s, 96.5 % of it putting data into the cache
+K261	read only	client PUT admission throughput; one proof per batch owed (1.1)	PUT ticket admission dominates the write drain
+K262	read only	client, read and write atomicity on one mount (two processes, one file	a read() on the mount that is writing can return part of a write() that spans several 128 KiB parts and is still under way
+K263		Alpha 1.1, client speed (D158, D161) read performance, single-stream l	one sequential reader was held to about 1 GiB/s by two metadata checks made for every 1 MiB read(), about 0.75 ms of each 0.94 ms call (partly repaired: later runs read 1.6 to 1.8 GiB/s; still open)
+K266		Alpha 1.3 (moved Dec 13); was Alpha 1.0 Stage 3 read performance, clie	a read() answered from the mount's cache spends about 9 % of the mount's CPU in the kernel's one copy into the program's buffer
+K269		Alpha 1.1 performance investigation (D157 names it), server metadata r	a read() waits for one attribute request to a server, of which about 0.2 of 0.3 ms is spent in the server's metadata store; an unchanged file is now answered from a cache
+K270		Alpha 1.1 performance investigation (client speed, D158, D161), client	over RDMA, copying and checking the data of a read() cost the mount about 30 % of its CPU, measured before one copy was removed
+K271		Alpha 1.3 (moved Dec 13); was Alpha 1.1 performance investigation, ser	during a streaming write that extends a file, the slowest write() calls wait for a write's metadata report to the server; in one 10 GiB write, 990 calls took 5 ms or longer, 13.8 s together
+K275		Alpha 1.4 (D192, Dec 23), before that 1.3 (Dec 13); was Alpha 1.1 perf	rename() inside one directory spends most of its milliseconds waiting for one answer from the metadata servers
+K276		Alpha 1.4 (D192, Dec 23), before that 1.3 (Dec 13); was Alpha 1.1 perf	finishing a rename or other two-part change scans rows of unrelated files in the same part of the metadata store: 12 µs with none, 31 µs with 1,024
+K278	read only	Alpha 1.1 performance investigation (client read speed, D158; fable's 	a sequential read() waits about 0.5 ms for the list of where its data is stored, although the attribute check already runs beside it
+K281	read only		read() returns EIO although a good copy exists: an old copy of the same piece on another drive of the same server is found first
+K302	not built	Alpha 1.3 observability (D110; moved by the user, Dec 13 (wave 532)): 	telemetry to build: no count per kind of system call of calls, time, requests to the servers and commits
+K303	not built	Alpha 1.3 observability (D110; moved by the user, Dec 13 (wave 532)): 	telemetry to build: one system call cannot be followed from the mount to the servers by a common ID
+K304	not built	Alpha 1.3 observability (D110; moved by the user, Dec 13 (wave 532)): 	telemetry to build: 22 separate trace switches, each with its own output format, where one record format is wanted
+K305	not built	Alpha 1.3 observability (D110; moved by the user, Dec 13 (wave 532)): 	telemetry to build: the places where a call waits have no names, so a trace shows a gap and not a reason
+K306	not built	Alpha 1.3 observability (D110; moved by the user, Dec 13 (wave 532)): 	telemetry to build: the old trace switches are to be removed once the new record exists
+K307	not built	Alpha 1.3 observability (D110; moved by the user, Dec 13 (wave 532)): 	telemetry to build: no tool joins the records of a mount and the servers; every investigation writes its own
+K308	not built	Alpha 1.3 observability (D110; moved by the user, Dec 13 (wave 532)): 	telemetry rule to enforce: nothing stops a counter or lock shared by all threads from being added to a path every call takes
+K334		Alpha 1.4 (D192, Dec 23), before that 1.3 (Dec 13); was Alpha 1.1 meta	chmod(), utimensat(), rename() or unlink() right after close() of a written file takes 18 ms instead of 10.5 ms: it waits for three metadata commits of the close, made one after another
+K336		Alpha 1.3 (moved Dec 13); was Alpha 1.1 client latency (speed; no wron	a pwrite() and fsync() beside another mount's repeated ftruncate() of the same file takes up to 1.6 s
+K339		client and server, single-stream sequential write throughput; alpha 1.	one writer, one file: write() plus fsync() of 1 GiB runs at about 0.6 GB/s; the user requires 1.5 to 2 GiB/s
+K347		Client, data upload under a seven-mount load (4 of 55 runs, Dec 13)	fsync() returns EIO after 30 s without progress on a cluster with every server up; the data becomes visible 32 to 39 s later
+K349		Test or server, seven mounts and three members on one host (intel1, on	a test suite with seven mounts on one host misses its time limits over TCP in 10 of 12 runs, creating many files in one directory in 7 of them; cause not known
+K351		Server store layout, speed (alpha 1.1, by the user's word)	fragment files are written without regard to the store filesystem's geometry (stripe unit and width, allocation alignment)
+K354		Server metadata snapshots, cost growing with store size (source readin	every member rewrites its whole metadata group's image every 512 MiB of commands, whether or not any member needs it
+K357		Server metadata placement, a cap per member (D113; source reading); al	all of a member's metadata sits on one store directory, so a member with many drives keeps its key store, Raft log and snapshots on one
+K358		Server rebuild, a serial cap (source reading; rate measured on one hos	degraded stripes are rebuilt one at a time by the group leader, so the time to full protection grows with data and not shorter with more members
+K360		Server metadata store (kv_compact), write amplification growing with s	the metadata store writes most of its bytes merging small new files with each other: 689 GB written to store 20 GB of rows at 100M files
+K362		Server metadata store format, space and write volume (alpha 1.5 since 	metadata rows are stored larger than they need to be: a file with data costs about 540-640 bytes of rows on each voter, one 213-byte row per 128 KiB chunk
+K364		Server metadata store format, space (alpha 1.5 since Dec 23 (D192), be	metadata store blocks are written uncompressed; general block compression would shrink every row kind except the hashes
+K368		Server metadata apply path (`meta_apply`), store traffic per operation	one create in the metadata apply path does 17 key reads and 7 key writes, submitting 457 bytes to the store for 202 bytes of lasting rows
+K370	read only	Client publication (report resolve after a slow send); found under K34	fsync() returns EIO for data that is stored, because the client's report lookup is skipped once the send has used the whole 30 s
+K371		Server Raft leadership under store back-pressure; blocks alpha 1.0 onl	a metadata leader under memory pressure steps down and no member campaigns: the group has no leader for 35-46 s
+K374	read only	Client write path, file times; found by the partial-chunk visibility p	st_mtime of a file written on one mount moves to the time another mount first looks at it, with no write in between
+K376	read only	Client setattr and member apply, file times; from source by the K374 s	truncate() stores the client's wall clock as st_mtime, so a client whose clock runs ahead makes later writes leave st_mtime unchanged
+K377	read only	Member apply, file times; from source by the K374 session (Dec 13), no	a write() after utimensat() set a future st_mtime leaves st_mtime in the future
+K386	read only	Client call latency under eight writers on one chunk; seen in the test	with eight writers on the same 128 KiB part of a file, one write(), fsync() or close() takes 10.9 to 13.4 s and returns success; the test allows 8 s
+K389	read only	Server publication; the K382 residual after its commit 2 (aborted publ	bytes of a write that returned EIO can appear in the file later, when a server holding the write's metadata report was frozen for more than 30 to 60 s and nothing newer covers the range
+K393	read only	Client fragment upload; redundancy on a healthy cluster (D113, D64)	under load on a healthy cluster, write() and fsync() succeed with the data on two of three servers: the third upload runs out of time although no server is stopped
+K396	read only	Client no-progress clock (D64); by source, not seen	write(), fsync() or close() can return EIO although the file made progress less than 30 s before: the 30 s limit of a call is not restarted by progress the call depends on
+K397	read only	Client no-progress rule (D64) on retry loops; member's leader lookup	fsync() does not return for minutes on a cluster with a working majority: the request for an upload ticket is repeated up to 50 times, eac
+K409		Server rebuild, scan order (raft_host.c host_rebuild_pass/dg_one); rel	while one server stays down, the copies owed to a server that came back can be repaired late: the repair scan first passes everything waiting for the down server
+K413	read only	client placement; capacity	write() or fsync() returns ENOSPC after three servers answered "full", while a server that was not asked still has room
+K417	read only	client call bounds (D64)	calls that cannot finish return their error later than the 30 s limit: stat() after 37 to 60 s, fsync() after 33.5 to 36.7 s
+K422		data layout, small files above the packing threshold	a file of 16 KiB + 1 B to 64 KiB takes three 69,632 B fragment files, 3.19 to 12.7 times its size; the second data fragment is all zeros
+K445		client and server, sequential write throughput, ticket admission; alph	sequential write speed appears limited by the metadata log, not by the drives (not shown): one mount reaches 530 to 620 MiB/s on three drives and four writers add almost nothing, with about 3.6 synced log entries for each MiB
+K454	read only		rmdir() of a directory that once held more than 65,536 names leaves 64 rows and its inode number in the metadata store for good; so does a rename() that replaces one
+K456	read only	Raft snapshot transfer	a leader starts a snapshot transfer again from its first part whenever it takes a newer image, so a member that fell behind may never catch up under load
+K463		metadata store, memory; alpha 1.5 since Dec 23 (D192), before that 1.4	a server's memory for metadata blocks has no overall limit, only one per store file: about 27 GB at 2^32 files (derived), and the server can be ended for lack of memory
+K480	read only	Server, operator's view, scale	a member's limit of 4,096 connections is a constant: an operator can neither raise it nor see that it is near
+K483		client, unmount, diagnostics	a mount that gets SIGTERM while calls are in flight prints nothing until they have ended, for a minute and more
+K487			with every member near its connection limit, the metadata leaders are handed on hundreds of times within minutes
+K492	read only		every file or name that is removed leaves small records in the metadata store for good
+K493	read only	durability	after a drive's mount goes away under a running efsd, new data is written to the system disk and acknowledged
+K499	read only		every file that is removed leaves two rows, about 180 bytes, in the metadata store of each server for good
+K597	read only	test tool; figures from it are read as a mount's; by source	test tool: xprt_bench labels 251 bytes as the last inline data (a mount's is at most 219) and runs with 64 receive buffers where a mount has 6
+K627		performance, client and metadata; measured on 1.0.1 and on the 1.0.2 t	every write() with O_APPEND of 4 KiB costs about 14 to 17 ms
+K633	read only	performance, create rate; measured on shared hosts	creating files in one directory drops in one step at about 65,536 entries, where the directory is split, and stays slower
+K634		performance by reading, not measured	a path lookup on a server does not use the attribute cache, and an attribute request that misses it reads each of a file's write records twice (time only, not measured)
+K638		performance by reading, not measured	on a metadata server, a path lookup, a create and a batch of changes read the same rows several times within one request (time only, not measured)
+K639		performance by reading, not measured	the kernel caches no attributes, names or file data of a mount: every stat(), path lookup and read() reaches the mount process
+K640		performance by reading, not measured	a write() to a file open on several mounts drops cached data, fetches the storage list again and saves before it returns, one write per file per mount at a time (time only, not measured)
+K645		performance by reading, not measured	a scan of a server's metadata store holds a lock during its disk reads, so every metadata change and reader behind it waits for the scan's disk (time only, not measured)
+K647		performance by reading, not measured	a flush of the metadata store writes and syncs one file for every key range it touched, up to 512
+K648		performance by reading, not measured	the packer's paged scans sleep 1 ms after every page of 128 or 4,096 keys, whether or not a writer waits
+K649		performance by reading, not measured	every time a server's metadata store publishes new files it rewrites its whole list of files with 3 syncs, and one of the three results is thrown away (time only, not measured)
+K650		performance by reading, not measured	a member starts a thread for every accepted connection and one per peer in every heartbeat round
+K651	read only	performance, a design choice on record; read in source, not measured	every metadata read on a member waits for a round with a majority of the members, because leader leases based on clocks are not allowed
+K657			a leader with an unreadable block under a file's row answers chmod() and open() with EIO and keeps leading
+K673	read only	metadata database, the .efs query catalogue; drive bytes	two 2,000-call windows in a directory past 65,536 entries had a server writing about 360 to 400 KB of its find and statistics catalogue per call; three later windows of creates wrote none
+K678	read only	performance; creates from one mount into many directories	many programs that create files through one mount wait for one of the mount's 16 places for operations in progress
+K683			fsync() takes 60 s when a server takes no connection any more and stops while it holds the call's COMMIT
