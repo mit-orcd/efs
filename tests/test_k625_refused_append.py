@@ -4,7 +4,7 @@ see a size that covers bytes no mount has stored. Three members (member 3 at 4 M
 
 held:   the owner keeps its descriptor after fsync() said ENOSPC: the control, the peer's size stays.
 closed: the owner's close() said ENOSPC: the peer's st_size, then its pread() past the old end.
-Then the held descriptor is closed too (the size moves at the last close), and room is given back.
+Then the held descriptor is closed too (the size moves at the last close), and member 3 is restarted with room.
 
 Exit 0 pass, 1 red, 77 not engaged (write() itself refused, or the flush not refused). By hand on a mount host:
   make -j16 all efsd tests/faults/efsd tests/faults/fullwait-client
@@ -130,7 +130,7 @@ def cell(cluster, owner, peer, fds):
         if all(later.values()):
             break
         time.sleep(1)
-    print(f'room back, no further call on the owner: peer reads the owner bytes {later} '
+    print(f'member 3 restarted with 1G, no further call on the owner: peer reads the owner bytes {later} '
           f'after {time.monotonic() - began:.1f} s', flush=True)
 
     print(f'control (descriptor open: size stays) {"PASS" if control else "FAIL"}; '
