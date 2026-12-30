@@ -32993,11 +32993,19 @@ static int host_pub_moved_rc(void)
     return host_report_repacking ? EFS_ERR_STALE : EFS_ERR_NOT_PRIMARY;
 }
 
-/* K664: an error found before the per-record look (a missing inode row, a stale publish authority) may be from half an
- * image. With nothing proposed by this pass it is answered as a moved stamp; after a proposal it stays. */
+/* K664: a verdict found before the per-record look (a missing inode row, a stale publish authority) may be from half an
+ * image. With nothing proposed by this pass it is answered as a moved stamp; after a proposal it stays. Only a verdict
+ * a row can give: BUSY, NO_QUORUM, NET and the like are no judgement of the records, and a STALE made of them can cost
+ * the mount its bytes. */
+static int host_report_row_verdict(int rc)
+{
+    return rc == EFS_ERR_STALE || rc == EFS_ERR_INVAL || rc == EFS_ERR_QUOTA || rc == EFS_ERR_EXIST ||
+           rc == EFS_ERR_DELEGATION || rc == EFS_ERR_FENCED || rc == EFS_ERR_UNREGISTERED || rc == EFS_ERR_PROTO;
+}
+
 static int host_report_answer(int rc, uint64_t seen, int proposed_at)
 {
-    if (rc == EFS_OK || host_request_proposed != proposed_at || server_raft_host_read_stable(seen))
+    if (!host_report_row_verdict(rc) || host_request_proposed != proposed_at || server_raft_host_read_stable(seen))
         return rc;
     return host_pub_moved_rc();
 }

@@ -105,7 +105,7 @@ def main():
         commit0 = lambda: max((int(x) for x in re.findall(r'^  group 0 .*?commit=(\d+)', k475.raft_status(c, 3),
                                                           re.M | re.S)), default=0)
         first0 = commit0()
-        start, n, bad, slow = time.monotonic(), 0, [], 0.0
+        start, n, bad, slow = time.monotonic(), 0, [], (0.0, '-', 0)
         while time.monotonic() - start < HOLD_S:
             d = m.path / ('k664-%d' % n)
             for name, op in (('mkdir', lambda: os.mkdir(d)), ('create+write+fsync', lambda: put(d / 'f')),
@@ -126,12 +126,12 @@ def main():
                       op()
                   except OSError as e:
                       bad.append((name, n, errno.errorcode.get(e.errno, e.errno), round(time.monotonic() - t, 1)))
-                  slow = max(slow, time.monotonic() - t)
+                  slow = max(slow, (time.monotonic() - t, name, n))
             n += 1
             time.sleep(0.05)
         # the same calls through a mount on the importing member: it judges them itself or sends them on
         r = k.Mount(c, 3, 'own')
-        start, n3, bad3, slow3 = time.monotonic(), 0, [], 0.0
+        start, n3, bad3, slow3 = time.monotonic(), 0, [], (0.0, '-', 0)
         while time.monotonic() - start < HOLD_S:
             d = r.path / ('own-%d' % n3)
             for name, op in (('mkdir', lambda: os.mkdir(d)), ('create+write+fsync', lambda: put(d / 'f')),
@@ -152,19 +152,19 @@ def main():
                       op()
                   except OSError as e:
                       bad3.append((name, n3, errno.errorcode.get(e.errno, e.errno), round(time.monotonic() - t, 1)))
-                  slow3 = max(slow3, time.monotonic() - t)
+                  slow3 = max(slow3, (time.monotonic() - t, name, n3))
             n3 += 1
             time.sleep(0.05)
         r.close()
         own_ok = not bad3 and n3 >= 3 and not done(2)
-        print('K664 calls on the importing member rounds=%d failed=%d slowest=%.1fs held=%s first=%s %s' %
-              (n3, len(bad3), slow3, not done(2), bad3[:6], 'PASS' if own_ok else 'FAIL'), flush=True)
+        print('K664 calls on the importing member rounds=%d failed=%d slowest=%.1fs(%s round %d) held=%s first=%s %s' %
+              (n3, len(bad3), *slow3, not done(2), bad3[:6], 'PASS' if own_ok else 'FAIL'), flush=True)
         held = not done(2)
         lead = c.leader_placement(3)[0] == c.node_id(3)
         moved0 = commit0() - first0
         ok = own_ok and not false and not bad and held and lead and n >= 5 and moved0 > 0
-        print('K664 dirty group rounds=%d failed=%d slowest=%.1fs held=%s leads0=%s group0-commits=%d first=%s %s' %
-              (n, len(bad), slow, held, lead, moved0, bad[:6], 'PASS' if ok else 'FAIL' if held else 'NOTRUN'),
+        print('K664 dirty group rounds=%d failed=%d slowest=%.1fs(%s round %d) held=%s leads0=%s group0-commits=%d first=%s %s' %
+              (n, len(bad), *slow, held, lead, moved0, bad[:6], 'PASS' if ok else 'FAIL' if held else 'NOTRUN'),
               flush=True)
         hold.unlink()
         # the member that took the image: every file made while it did, read through a mount on it
