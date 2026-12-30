@@ -19,8 +19,10 @@ for source, output in (('tests/d253_inspect_input.c', tool), ('src/bench/meta_in
 
 
 def hashes(path):
-    return {str(p.relative_to(path)): hashlib.sha256(p.read_bytes()).hexdigest()
-            for p in sorted(path.rglob('*')) if p.is_file()}
+    """The directory itself and everything under it: name, mode, size, mtime, and each file's bytes."""
+    return {str(p.relative_to(path)): (p.stat().st_mode, p.stat().st_size, p.stat().st_mtime_ns,
+                                       hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else None)
+            for p in [path, *sorted(path.rglob('*'))]}
 
 
 def inspect(path, *opts, refused=False, count=1):
@@ -57,6 +59,10 @@ owned.mkdir()
 inspect(owned, refused=True)
 print('D184 inspection PASS')
 
+# A directory that is not there is refused, not made.
+absent = work / 'absent'
+result = subprocess.run([inspector, absent], capture_output=True, text=True)
+assert result.returncode == 1 and not result.stdout and not absent.exists(), result
 # A log that needs recovery is refused, not repaired.
 torn = work / 'torn'
 shutil.copytree(work / 'A', torn)
