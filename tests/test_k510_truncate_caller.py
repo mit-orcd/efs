@@ -58,6 +58,8 @@ handler += ['#define LL_REPLACED(req, ino) do { } while (0)\n']
 ll_run = (root / 'src/client/efs_fuse/ll_run.c').read_text()
 handler += [ll_run[ll_run.index("/* K465: one request's metadata calls"):ll_run.index('void ll_lookup(')]]
 handler += [fn(ll_run, 'void ll_getattr(')]
+# K541: a growing fallocate(), the callback itself.
+handler += [fn((root / 'src/client/efs_fuse/support.c').read_text(), '\nint fuse_stat_errno('), fn(ll_run, 'void ll_fallocate_run(')]
 # K517: the errno the caller gets is the reply path's (efs_reply_err, verbatim): EBUSY reaches the program as EIO.
 import k510_site as K  # noqa: E402  (this file lives in tests/)
 # (k538_primitive_red.py inserts the same mapping before this point: then it is already defined.)
@@ -116,7 +118,7 @@ static struct efs_conn connection = { 1 };
 __thread uint64_t efs_client_metadata_seq;
 static __thread int efs_client_row_uncached;
 static unsigned g_group_leader[2];
-static struct { unsigned node_count; } g_client = { 3 };
+static struct { unsigned node_count; uint64_t export_id; } g_client = { 3, 1 };
 static struct efs_meta_read_routes g_read_routes = { .mu = PTHREAD_MUTEX_INITIALIZER };
 static int efs_client_node_is_down(efs_node_id_t n) { (void)n; return 0; }
 static uint32_t raft_group_voters(uint8_t g, int n) { (void)g; (void)n; return 7; }
@@ -308,6 +310,12 @@ static void efs_attr_call_begin(struct attr_call *c) { (void)c; }
 static int efs_attr_call_parked(struct attr_call *c) { (void)c; return 0; }
 static void fuse_reply_err(fuse_req_t r, int e) { (void)r; replied = e; }
 static void fuse_reply_attr(fuse_req_t r, const struct stat_stub *s, double t) { (void)r; (void)s; (void)t; replied = 0; }
+/* ll_fallocate_run()'s callees; the extend is one SETATTR on the real send loop. */
+#define FALLOC_FL_KEEP_SIZE 1
+static int efs_append_flush_report(const char *c, efs_ino_t i) { (void)c; (void)i; return EFS_OK; }
+static int fuse_kill_privileges(fuse_ino_t i) { (void)i; return 0; }
+static int efs_client_extend(efs_ino_t i, uint64_t size)
+{ (void)size; return efs_client_rpc_setattr(1, i, EFS_SETATTR_MODE, 0600, 0, 0, 0, 0, 0, 0, 0, NULL, NULL); }
 #define stat stat_stub
 ''' + ''.join(handler) + r'''
 #undef stat
@@ -477,6 +485,19 @@ static void trunc_caller(const char *name, int want_errno, uint64_t min_ms, uint
            (unsigned long long)took, sends, probes);
     fflush(stdout);
 }
+/* K541: a growing fallocate() ends by the same rule as truncate(), not after a fixed 8 s. */
+static void falloc_call(const char *name, int want_errno, uint64_t min_ms, uint64_t max_ms)
+{
+    uint64_t began = now;
+    replied = -1;
+    ll_fallocate_run(&one_req, 42, 0, 0, 200, NULL);
+    took = now - began;
+    int ok = replied == want_errno && took >= min_ms && took <= max_ms && !deadline && !efs_wait_current();
+    failed += !ok;
+    printf("%s %s: errno=%s ms=%llu\n", ok ? "ok  " : "FAIL", name,
+           !replied ? "0" : replied == EIO ? "EIO" : replied == EBUSY ? "EBUSY" : "other", (unsigned long long)took);
+    fflush(stdout);
+}
 #define B ((uint64_t)EFS_WAIT_B_MS)
 int main(void)
 {
@@ -508,6 +529,10 @@ int main(void)
     reset();
     trunc_caller("ftruncate(): refused for ever, file still", -EIO, B, B + 1000);
     k510_fi_arg = NULL;
+    reset(); w.accept_at = now + 10000;
+    falloc_call("fallocate() growing: refused 10 s, then accepted", 0, 10000, 11000);
+    reset(); w.lost = 1;
+    falloc_call("fallocate() growing: no reply at all", EIO, B, B + 1000);
     /* Bounded callers: as on devel. */
     reset(); deadline = now + 8000;
     expect("thread deadline 8 s (truncate, fallocate)", -EBUSY, 8000, 8000);
