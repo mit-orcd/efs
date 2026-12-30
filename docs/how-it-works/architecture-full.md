@@ -1994,6 +1994,21 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D256 (Dec 29, 2026): on a full store the last close() drops the appended bytes that did not fit
+
+Mike, typed in the tech lead's session: "Yes, drop it", to the question whether, at the last `close()`, the mount drops the
+appended data that did not fit ([K625](../status/k/K625.md), alpha 1.0.4). The alternative was to state today's behaviour as a limit.
+
+- Only for `ENOSPC` (full store or quota), only at the last `close()` of the file on that mount. If the bytes fit by then, they
+  are stored and `close()` returns 0. After an `fsync()` or `close()` that answered `ENOSPC` with another descriptor still open,
+  the mount keeps them.
+- Dropped is everything not stored at or past the start of the append that did not fit; for these bytes this replaces
+  [K285](../status/k/K285.md)'s "bytes stay". Bytes before that point stay kept. The file keeps its stored length on every mount.
+- `EIO` with servers away stays as [K397](../status/k/K397.md) and D131 say.
+- Told to Mike with the question: a last `close()` of a read-only descriptor returns 0 although bytes are dropped there; the
+  writer had its `ENOSPC` before.
+- By source reading so far; no code before the rules are read by the tech lead and fable.
+
 ### D255 (Dec 29, 2026): the rule on clocks is amended; K675 keeps 1.0.3's speed
 
 Mike, typed in the tech lead's session: "K675: (2). Amend the rule to "a clock never makes a right; it may bound how long a limit
