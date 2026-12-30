@@ -6,8 +6,9 @@ This page lists only repairs that have a commit on one of four branches: `grok/1
 `v1.0.2-alpha`); `claude/104-server` (head `bae6423a80`, `grok/104` plus more, without 1.0.3); `claude/104` (head
 `57813e3ac2`, `grok/104` and `v1.0.3-alpha`); `claude/104-k559` (head `b52caa8c10`, contains `v1.0.3-alpha`, without
 `grok/104`). Heads as read on Dec 29 while work on them went on. None is on devel or marked FIXED, no run of them
-all together on top of 1.0.3 was read, and the list will change. Accepted by reading, with no test verdict yet: K535,
-K567, K579, K583, K585, K588, K589, K590, K591, K601, K614, K626, K629, K630, K662 and K663. K578 is accepted by code reading, its second reading is open. The others are not accepted.
+all together on top of 1.0.3 was read, and the list will change. Accepted by reading, with no test verdict yet:
+K535, K567, K579, K583, K585, K588, K589, K590, K591, K601, K614, K626, K629, K630, K662 and K663. K578 is accepted
+by code reading, its second reading is open. The others are not accepted.
 
 ## Repairs
 
