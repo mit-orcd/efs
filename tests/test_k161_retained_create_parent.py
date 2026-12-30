@@ -59,6 +59,7 @@ int efs_meta_apply_get_inode(struct efs_kv *kv, efs_ino_t ino, struct efs_meta_r
 int efs_meta_apply_get_inode_tx(struct efs_kv *kv, efs_ino_t ino, efs_txn_coord_fn coord, void *ctx, struct efs_meta_row *out)
 {
     (void)kv; (void)ino; (void)coord; tx_calls++;
+static int host_request_unhosted; /* raft_host.c's per-request flag (K590) */
     if (tx_unhosted) ((struct host_txn_read_context *)ctx)->unhosted_coordinator = 1;
     ((struct host_txn_read_context *)ctx)->covered |= 0x20;   /* the read's own authority */
     if (tx_rc == EFS_OK) { memset(out, 0, sizeof(*out)); out->mode = S_IFDIR | 0755; out->layout = EFS_META_LAYOUT_LOCAL; }
@@ -527,6 +528,7 @@ static int rc_to_status(int rc) { return rc == EFS_OK ? EFS_INODE_RPC_OK : rc ==
 static void set_inode_rc(struct efs_msg_inode_reply *out, int rc, int hint) { (void)hint; out->status = rc_to_status(rc); }
 int efs_opid_req_valid(const struct efs_opid_req *q) { return q->id.seq != 0; }
 uint32_t efs_kv_lane_shard(efs_ino_t i, uint8_t lane) { (void)i; (void)lane; return 0; } /* host_utimens' mtime branch, not run here: gcc 15.2 keeps its call */
+static int host_request_unhosted; /* K590 */
 static int pack_setattr_cmd(uint8_t *out, uint32_t *len, efs_ino_t ino, uint64_t now, const struct efs_meta_setattr *sa, const struct efs_opid *id)
 { (void)out; (void)ino; (void)now; (void)sa; (void)id; *len = HOST_SETATTR_LEN; return EFS_OK; }
 static int pack_utimens_cmd(uint8_t *out, uint32_t *len, efs_ino_t ino, uint64_t now, const struct efs_meta_utimens *u, const struct efs_opid_req *q)
