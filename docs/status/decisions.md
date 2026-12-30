@@ -1324,6 +1324,9 @@ Supersedes the "approved recovery contract" of fence plus attestation in `docs/t
 
 Addendum (Dec 8, wave 329, coordinator, from the build): the release point is the fence's FINISH step (its receipt), before cleanup; the fence also ends the fenced session's metadata barrier (`truncate()`; `unlink()` takes none in the mount). The fenced mount's `read()` returns -1 `EIO` once it knows it is fenced, also on a descriptor opened before the fence; it learns that from a refused call or the recall poll, and it uses no cache right without an ACTIVE session proof younger than the D64 budget (30 s, on a clock that counts suspend). `raft-session attest-terminated` is removed. Outside the bound: mapped pages already in the kernel; a paused VM whose clock stops.
 
+Addendum (Dec 29, 1.0.3, [release notes](../release-notes/alpha-1.0.3.md)): for a `read()` answered from the mount's kept view
+the session proof must be younger than 1 s, not 30 s (K668); other uses of a cache right, `stat()` among them, keep 30 s.
+
 ## D91 — K260 and K261 block Alpha 1.0 (user, Dec 7)
 
 Asked by the reviewing session on Dec 7 (relayed to the session that wrote this entry), "Did you designate K260 and K261
