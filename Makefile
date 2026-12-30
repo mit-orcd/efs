@@ -1157,6 +1157,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_k398_late_join
 	python3 tests/test_declaration_gate_handler.py
 	python3 tests/test_rdma_fork_poller.py
+	python3 tests/k483_exit.py
 	python3 tests/test_k484_session_retry.py
 	python3 tests/test_kv_kind_unique.py
 	python3 tests/test_live_protocol_version.py

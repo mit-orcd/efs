@@ -776,6 +776,7 @@ python3 tests/test_lane_bootstrap_export.py	30	1	fast suite, 30 s ceiling	test	s
 ./tests/test_declaration_gate	30	1	fast suite, 30 s ceiling	test	common/protocol	W133 (K4): the client protocol declaration gate is fail-closed
 ./tests/test_k398_late_join	30	1	fast suite, 30 s ceiling	test	common/protocol	K398: a server without an identity serves six kinds; a connection from before the join or from another cluster is refused
 python3 tests/test_declaration_gate_handler.py	30	1	fast suite, 30 s ceiling	test	server/handler,client/node_cache,mgmt/efs_mgmt,server/peer_pool	W133 (K4): the handler runs every frame through the declaration gate before dispatch, and every program that
+python3 tests/k483_exit.py	5	1	K483 two held calls and idle exit	test	client/efs_fuse.main	K483: report the number of active callbacks once before the FUSE loop returns
 python3 tests/test_rdma_fork_poller.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.main	K31: the mount session must start after the daemon fork, and an RDMA device must refuse use from a process
 python3 tests/test_k484_session_retry.py	5	1	fstor007 (Dec 24), K484, 8 copies at once, three rounds, all rc 0, 0.09 to 0.11 s; 1.25 x 0.11 rounded up to 5 s; one host	test	client/efs_fuse.main	K484: a session start with no answer is asked again inside the start bound; other answers end the mount at once
 python3 tests/test_kv_kind_unique.py	30	1	fast suite, 30 s ceiling	test	kv	Every EFS_KV_KIND_* number is distinct (outside the reserved range markers)
