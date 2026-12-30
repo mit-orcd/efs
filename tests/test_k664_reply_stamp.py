@@ -81,7 +81,7 @@ assert report.index('read_stable(u->stamp)') < report.index('host_pub_place(&uni
 # the queries answered inside raft_host.c come through RAFT_MKFS: every EFS_MD_REQ_* is one that only reads (replaced
 # whenever the stamp moved) or one that acts (replaced when it proposed nothing)
 reqs = set(re.findall(r'\bEFS_MD_REQ_[A-Z0-9_]+(?=\s*=|\s+\d)', (root / 'include/efs/meta_cmd.h').read_text()))
-a = host_text.index('static int md_query_reads(')
+a = host_text.index('static int md_query_reads(uint8_t cmd)\n{')
 reads = set(re.findall(r'case (EFS_MD_REQ_\w+):', host_text[a:host_text.index('\n}\n', a)]))
 ACTS = {'EFS_MD_REQ_' + n for n in ('SWEEP_NEXT', 'CLOSE_APPEND_NEXT', 'SESSION_APPEND_NEXT', 'EXPIRY_POLICY_SET',
         'EXPIRY_CLOCK_RESET', 'EXPIRY_DELETE', 'EXPIRY_ENABLE', 'EXPIRY_ID', 'EXPIRY_SWITCH', 'MEMBER_ADD',

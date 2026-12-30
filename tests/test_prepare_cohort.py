@@ -31,6 +31,7 @@ code=r'''
 #include "efs/byteorder.h"
 #include "efs/kv_key.h"
 #include <assert.h>
+static int host_request_proposed __attribute__((unused)); static inline int host_request_stale(void) { return 0; } /* K664 */
 #include <stdlib.h>
 #include <pthread.h>
 #include <stdio.h>
