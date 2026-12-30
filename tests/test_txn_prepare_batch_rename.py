@@ -56,7 +56,7 @@ def program(s, variants=None):
     fns = ['static int host_parts_add(', 'static int host_prep(', 'static int host_prep_async(',
            'static int host_prep_raw_pack(', 'static int host_prep_raw(', 'static int host_prep_value(',
            'static int host_prep_ino_delta(', 'static int host_prep_dseq_bump(', 'static int host_has_opid(',
-           'static int host_prep_opid(', 'static int host_prep_lane_stamp(', 'static int host_dent_drop_prep(',
+           'static int host_prep_opid(', 'static int host_prep_lane_stamp(', 'static int host_dent_drop_prep(', 'static int host_rmdir_victim_prepare(',
            'static int host_old_key_prep(']
     body = '\n'.join(cut(s, f) for f in fns)
     ug = cut(s, 'struct host_ug {', '\n};\n')
@@ -267,6 +267,11 @@ int efs_meta_apply_lookup_tx(struct efs_kv *kv,efs_ino_t parent,const char *name
 int efs_meta_apply_resolve_tx(struct efs_kv *kv,efs_ino_t parent,const char *name,efs_txn_coord_fn coord,void *ctx,
  struct efs_meta_dentry *dent,struct efs_meta_row *row){
  (void)kv;(void)parent;(void)name;(void)coord;(void)ctx;(void)dent;row_of(S_INO,row);return EFS_OK;}
+int efs_meta_apply_resolve_tx_image(struct efs_kv *kv,efs_ino_t parent,const char *name,efs_txn_coord_fn coord,void *ctx,
+ struct efs_meta_dentry *dent,struct efs_meta_row *row,uint8_t *image){
+ memset(image,0,EFS_META_INO_BYTES);return efs_meta_apply_resolve_tx(kv,parent,name,coord,ctx,dent,row);}
+int efs_meta_apply_get_inode_image(struct efs_kv *kv,efs_ino_t ino,struct efs_meta_row *out,uint8_t *image){
+ memset(image,0,EFS_META_INO_BYTES);return efs_meta_apply_get_inode(kv,ino,out);}
 static int host_row_lanes_hosted(struct efs_raft_host *h,efs_ino_t ino,const struct efs_meta_row *row){(void)h;(void)ino;(void)row;return 1;}
 /* the K165 pin: a one-link regular victim is captured with one lane in the other group (step B has work) */
 static struct efs_meta_pin_plan g_plan;
@@ -384,7 +389,7 @@ static int suite(void){
   {"D-follower",1,0,1,0,0,0,9,0,1},
   {"D-reap-aliased",1,0,1,0,0,0,9,0,0,2}, /* victim on shard 2: its reap anchor (2) is the victim's own shard */
   {"E-cross-dir-directory-depth3",1,1,0,0,3,0,13,0,0},
-  {"F-over-empty-local-dir",1,1,1,0,3,0,15,0,0}, /* the victim row's EXCL DEL and its dseq GUARD */
+  {"F-over-empty-local-dir",1,1,1,0,3,0,15,0,0}, /* the victim row's DEL by its bytes and its dseq GUARD */
   {"G-over-hashed-dir-40-lanes",1,1,1,1,3,40,54,0,0},
   {"H-cross-hashed-parents-file",1,0,0,0,0,0,10,0,0,0,1}, /* both parents HASHED: the lane stamps of both run */
  };
@@ -463,7 +468,8 @@ int main(void){
 # devel f6dff3c19's serial source, before the helper (`git show f6dff3c19:src/server/raft_host.c > f.c`, then
 # EFS_RAFT_HOST_SOURCE=f.c; the TRACE lines of variant 0); regenerated the same way in piece 2c with the versions and
 # case H. The comparison is strict about the order across groups too, although only the order within one group
-# matters for correctness.
+# matters for correctness. K681: a directory victim's DEL (cases F, G) compares the row's bytes (kind 7), not its
+# version.
 EXPECTED = {
     'A-same-dir-file': (
         '0:7:255:6:3', '0:7:255:6:3', '0:5:255:2:3', '0:6:255:5:3', '0:4:255:1:3', '2:4:255:1:6',),
@@ -488,11 +494,11 @@ EXPECTED = {
         '2:3:0:7:14:v1806',),
     'F-over-empty-local-dir': (
         '0:7:255:6:3', '0:5:255:2:3', '0:4:255:1:3', '2:7:255:6:4', '2:5:255:2:4', '2:6:255:5:4', '2:4:255:1:4',
-        '2:4:255:1:6', '2:1:0:8:6:v2055', '2:1:1:1:8:v265', '2:3:0:2:8:v521', '0:3:0:7:11:v1803', '2:3:0:7:12:v1804',
+        '2:4:255:1:6', '2:1:0:8:6:v2055', '2:7:255:1:8', '2:3:0:2:8:v521', '0:3:0:7:11:v1803', '2:3:0:7:12:v1804',
         '0:3:0:7:13:v1805', '2:3:0:7:14:v1806',),
     'G-over-hashed-dir-40-lanes': (
         '0:7:255:6:3', '0:5:255:2:3', '0:4:255:1:3', '2:7:255:6:4', '2:5:255:2:4', '2:6:255:5:4', '2:4:255:1:4',
-        '2:4:255:1:6', '2:1:0:8:6:v2055', '2:1:1:1:8:v265', '0:3:0:7:11:v1803', '2:3:0:7:12:v1804',
+        '2:4:255:1:6', '2:1:0:8:6:v2055', '2:7:255:1:8', '0:3:0:7:11:v1803', '2:3:0:7:12:v1804',
         '0:3:0:7:13:v1805', '2:3:0:7:14:v1806', '2:3:0:2:108:v621', '0:3:0:2:109:v622', '2:3:0:2:110:v623',
         '0:3:0:2:111:v624', '2:3:0:2:112:v625', '0:3:0:2:113:v626', '2:3:0:2:114:v627', '0:3:0:2:115:v628',
         '2:3:0:2:116:v629', '0:3:0:2:117:v630', '2:3:0:2:118:v631', '0:3:0:2:119:v632', '2:3:0:2:120:v633',
