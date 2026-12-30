@@ -239,6 +239,19 @@ def check_prefix(directory, events, limits):
                 ("incomplete digest prefix", g, start[g], end, indices[:2], indices[-2:]))
 
 
+def bound_progress(events, floors):
+    # At restart a follower can first acknowledge the complete saved
+    # prefix. Preserve the event (including its time for previous_matches)
+    # without expanding millions of pre-existing indices into Python keys.
+    for stage in ("A", "D", "C"):
+        rows = []
+        for t, g, term, old, new, value, member in events[stage]:
+            require(old <= new, ("regressing index", old, new))
+            first = max(old, min(new, floors[g]))
+            rows.append((t, g, term, first, new, value, member))
+        events[stage] = rows
+
+
 def through_digest(directory, events):
     """Keep through five idle seconds after each member's last applied
     digest index. A graceful shutdown may elect another leader afterwards.
@@ -254,6 +267,8 @@ def through_digest(directory, events):
         for k in ev:
             ev[k] = [row for row in ev[k] if in_capture(k, row, until, limits)]
         check_prefix(directory, ev, limits)
+        if (directory / "origin.txt").exists():
+            bound_progress(ev, digest_positions(directory / "origin.txt"))
 
 
 def analyze(directory, cases):
