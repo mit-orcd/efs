@@ -443,9 +443,7 @@ static void ll_read_body(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
     }
     n = efs_fuse_read_ino(ino, buf, size, off, fi);
     t_req = NULL;
-    if (n < 0 && fuse_req_interrupted(req))
-        fuse_reply_err(req, EINTR);
-    else if (efs_client_rpc_past_deadline())
+    if (efs_client_rpc_past_deadline())
         fuse_reply_err(req, EIO);
     else if (n < 0)
         fuse_reply_err(req, -n);
@@ -455,10 +453,11 @@ static void ll_read_body(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
         free(buf);
 }
 
-/* K559: any signal for the caller ends the wait for fragments not reached. */
-static int ll_read_interrupted(void)
+/* K559: only a pending SIGKILL ends the wait for fragments not reached (K465, K472): a handled signal never fails a
+ * read(). The pass in flight finishes first. */
+static int ll_read_killed(void)
 {
-    return t_req && fuse_req_interrupted(t_req);
+    return t_req && fuse_req_killed(t_req);
 }
 
 void ll_read(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
@@ -475,9 +474,9 @@ void ll_read(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
     if (rc == EFS_OK) {
         struct efs_file_handle *h = efs_file_handle(fi);
         efs_read_seq_request(h ? &h->seq : NULL);
-        efs_client_read_interrupted = ll_read_interrupted;
+        efs_client_read_killed = ll_read_killed;
         ll_read_body(req, ino, size, off, fi);
-        efs_client_read_interrupted = NULL;
+        efs_client_read_killed = NULL;
         efs_read_seq_request(NULL);
     } else
         fuse_reply_err(req, -efs_rc_to_errno(rc));

@@ -58,7 +58,7 @@ static int overlay_chunk_deltas_ce(efs_ino_t ino, uint32_t ci, uint8_t *buf,
 struct read_miss { int good; efs_node_id_t node[EFS_NUM_FRAGMENTS]; int rc[EFS_NUM_FRAGMENTS]; };
 static __thread struct read_miss t_miss;
 static __thread int t_pool_job; /* a pool job never waits (get_job_run) */
-__thread int (*efs_client_read_interrupted)(void); /* the FUSE read handler's look at its request */
+__thread int (*efs_client_read_killed)(void); /* the FUSE read handler's look for its caller's SIGKILL */
 
 struct frag_get_job {
     efs_node_id_t node;
@@ -457,7 +457,7 @@ static int packed_short(efs_ino_t ino, const struct efs_chunk_entry *ce,
         for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
             snprintf(what[i], sizeof(what[i]), pc->tried[i] ? "%d" : "untried", pc->rc[i]);
         fprintf(stderr, "efs: packed read ino=%llu segment g%u id=%016llx gen=%llx: %d of 3 "
-                "fragments read (node %u rc=%s, node %u rc=%s, node %u rc=%s; need 2): EIO\n",
+                "fragments read (node %u rc=%s, node %u rc=%s, node %u rc=%s; need 2)\n",
                 (unsigned long long)ino, (unsigned)ce->packed.publication_group,
                 (unsigned long long)id, (unsigned long long)ce->packed.segment_generation, good,
                 ce->fragment_nodes[0], what[0], ce->fragment_nodes[1], what[1],
@@ -857,7 +857,7 @@ static void read_wait_done(struct read_wait *w)
 static int read_wait_ended(void)
 {
     return efs_wait_cancelled() || efs_client_session_fenced() ||
-           (efs_client_read_interrupted && efs_client_read_interrupted());
+           (efs_client_read_killed && efs_client_read_killed());
 }
 
 /* 1: read again. 0: *rc stands. */
