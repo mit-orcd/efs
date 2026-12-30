@@ -69,7 +69,17 @@ static void kv_candidates_init(struct kv_lsm *l, struct kv_candidates *c,
     while (a < b) {
         uint32_t m = a + (b-a)/2, len;
         const uint8_t *key;
-        if (kv_seg_first_key(l->l1[m].seg, &key, &len) != EFS_OK)
+        /* The range of the immutable first key is ordered like the
+         * key itself. Avoid fetching the block index on unequal ranges.
+         * Keep the predecessor even if it spans the requested range. */
+        const struct seg_slot *slot = &l->l1[m];
+        if (point && slot->rlo >= 0 && slot->rlo <= slot->rhi &&
+            slot->rhi < KV_RANGE_N && slot->rlo != lo) {
+            if (slot->rlo < lo) a = m+1;
+            else b = m;
+            continue;
+        }
+        if (kv_seg_first_key(slot->seg, &key, &len) != EFS_OK)
             return;
         if (kv_key_cmp(key, len, seek, slen) <= 0) a = m+1;
         else b = m;
