@@ -576,7 +576,7 @@ int efs_client_put_referenced(efs_ino_t ino, uint32_t ci, uint64_t object);
  * negative: authority unavailable, keep the body rather than abandon it. */
 int efs_client_put_retry_admitted(efs_ino_t ino,uint32_t ci,uint64_t object,uint64_t seq);
 int efs_client_put_verdict(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t seq);
-int efs_client_put_reject_from(efs_ino_t ino, uint32_t ci); /* K625 */
+int efs_client_put_reject_from(efs_ino_t ino, uint32_t ci, uint32_t *rejected); /* K625 */
 int efs_client_put_published(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t seq);
 int efs_client_put_held(efs_ino_t ino, uint32_t ci, uint64_t object);
 /* One settle pass: retire PUBLISHED, abandon unreported tickets, in

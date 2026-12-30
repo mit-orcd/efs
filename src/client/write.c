@@ -13015,18 +13015,27 @@ int efs_client_give_back_reject(efs_ino_t ino, uint64_t *from)
 {
     struct efs_inode row;
     uint64_t lost = UINT64_MAX, again;
+    uint32_t rejected = 0;
     int rc = efs_client_stat_refresh(ino, &row);
     if (rc == EFS_OK) {
         *from = efs_client_published(ino, &lost);
         if (efs_client_append_granted(ino) <= *from)
             return 0;
-        rc = efs_client_put_reject_from(ino, (uint32_t)(*from / data_chunk_size()));
+        rc = efs_client_put_reject_from(ino, (uint32_t)(*from / data_chunk_size()), &rejected);
     }
     if (rc == EFS_OK)
         rc = efs_client_stat_refresh(ino, &row);
     /* A copy applied just before its rejection stored bytes: decide again from the start. */
     if (rc == EFS_OK && efs_client_published(ino, &again) != *from)
         rc = EFS_ERR_STALE;
+#if EFS_FAULTS
+    /* K625 test hook: while the named file exists the pass ends here, tickets rejected and no CLOSE sent */
+    const char *end = getenv("EFS_FAULT_GIVE_BACK_REJECTED_FILE");
+    if (rc == EFS_OK && end && !access(end, F_OK)) {
+        fprintf(stderr, "test-give-back-rejected ino=%llu rejected=%u\n", (unsigned long long)ino, rejected);
+        return -1;
+    }
+#endif
     if (rc == EFS_OK)
         return 1;
     fprintf(stderr, "give-back-again ino=%llu rc=%d\n", (unsigned long long)ino, rc);

@@ -71,7 +71,8 @@ def cell(cluster, owner, peer, fds, work):
         return int(match[1])
 
     stored = k.payload('k625-stored', CHUNK)
-    old.update(again=CHUNK, late=CHUNK, during=CHUNK)  # reopen before the stripe, held CLOSE, reopen during the drop
+    old.update(again=CHUNK, late=CHUNK, during=CHUNK, rejected=CHUNK)  # reopen before the stripe, held CLOSE, reopen around the drop, pass ended
+    # after the ticket rejections
     for name in old:
         fds[name] = fd = os.open(owner.path / name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         assert os.pwrite(fd, stored[:old[name]], 0) == old[name]
@@ -215,6 +216,20 @@ def cell(cluster, owner, peer, fds, work):
     refused('again: last close()', os.close, fds.pop('again'))
     check('reopen before the stripe: dropped at the next last close', stays(peer.path / 'again'))
 
+    # A pass that ends between the rejections and the CLOSE, then a reopen: the next flush PUTs again.
+    ended = work / 'give-back-rejected'
+    ended.touch()
+    if not refused('rejected: close()', os.close, fds.pop('rejected')):
+        print('NOTRUN: the flush was not refused ENOSPC', flush=True)
+        return 77
+    began = time.monotonic()
+    while not (rejected := re.search(r'test-give-back-rejected ino=\d+ rejected=(\d+)', owner.logp.read_text(errors='replace'))):
+        assert time.monotonic() - began < 30, 'the pass never reached the rejections'
+        time.sleep(0.05)
+    fds['rejected'] = os.open(owner.path / 'rejected', os.O_RDONLY)
+    ended.unlink()
+    print(f'rejected: tickets rejected {rejected[1]}', flush=True)
+
     # The first CLOSE that gives back is held by the members; the peer appends meanwhile.
     busy = work / 'give-back-busy'
     busy.touch()
@@ -272,9 +287,14 @@ def cell(cluster, owner, peer, fds, work):
 
     said = re.findall(r'^.*? give-back ino=.*$', owner.logp.read_text(errors='replace'), re.M)
     print(*said, sep='\n', flush=True)
+    _, err = outcome(os.fsync, fds['rejected'])
+    print(f'rejected: fsync() with room={name_of(err)}', flush=True)
+    check('pass ended after the rejections: the kept bytes are stored with no error',
+          int(rejected[1]) > 0 and not err and look(peer.path / 'rejected') == (CHUNK + PART, tails['rejected'])
+          and not outcome(os.close, fds.pop('rejected'))[1])
     check('one give-back line per dropped file, at the old end',
-          len(said) == len(old) and
-          all(sum(f'from={at} bytes={PART}' in line for line in said) == list(old.values()).count(at)
+          len(said) == len(old) - 1 and
+          all(sum(f'from={at} bytes={PART}' in line for line in said) == [v for n, v in old.items() if n != 'rejected'].count(at)
               for at in old.values()))
     failed = [what for what, passed in results.items() if not passed]
     print(f'RESULT {"PASS" if not failed else "FAIL " + "; ".join(failed)}', flush=True)
@@ -297,7 +317,8 @@ def main():
         k.FUSE = k.root / 'tests/faults/fullwait-client'
         mount_env = dict(cluster.env, EFS_FAULT_FULL_WAIT_MS='1000',
                          EFS_FAULT_GIVE_BACK_HOLD_FILE=str(work / 'give-back-hold'),
-                         EFS_FAULT_OPEN_SAMPLED_HOLD_FILE=str(work / 'open-sampled-hold'))
+                         EFS_FAULT_OPEN_SAMPLED_HOLD_FILE=str(work / 'open-sampled-hold'),
+                         EFS_FAULT_GIVE_BACK_REJECTED_FILE=str(work / 'give-back-rejected'))
         owner = k.Mount(cluster, 1, 'owner', env=mount_env)
         peer = k.Mount(cluster, 2, 'peer', env=mount_env)
         fds = {}

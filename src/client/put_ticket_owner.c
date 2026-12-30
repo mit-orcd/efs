@@ -984,7 +984,7 @@ int efs_client_put_verdict(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t
  * RETIRED and unknown ones are terminal already. Else the error, BUSY for one still admitted or still being PUT.
  * shortcut: two or three RPCs per ticket, one ticket at a time, under the caller's edge stripe; batch the status
  * reads if a large remainder shows in the close() timing. */
-int efs_client_put_reject_from(efs_ino_t ino, uint32_t ci)
+int efs_client_put_reject_from(efs_ino_t ino, uint32_t ci, uint32_t *rejected)
 {
     for (uint64_t last = 0;;) {
         struct efs_put_ticket t;
@@ -1007,6 +1007,7 @@ int efs_client_put_reject_from(efs_ino_t ino, uint32_t ci)
         uint32_t state = 0;
         int rc = efs_client_rpc_put_ticket(&t, 1, &state);
         if (rc == EFS_OK && state == EFS_PUT_TICKET_ADMITTED) {
+            (*rejected)++;
             efs_client_put_done(ino, t.ci, t.object);
             rc = efs_client_rpc_put_ticket_reject(&t);
             if (rc == EFS_OK)
