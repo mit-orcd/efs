@@ -3,6 +3,7 @@
 #include "efs/protocol.h"
 #include "efs/network.h"
 #include "server_internal.h"
+#include "storage_port.h"
 #include "pack_band.h"
 #include <stdio.h>
 #include <stdlib.h>

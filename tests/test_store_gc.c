@@ -26,6 +26,9 @@ static int gc_unlink(const char*p){if(fault==4){errno=EACCES;return -1;}return u
 #define fsync gc_fsync
 #define syncfs gc_syncfs
 #include "../src/server/store.c"
+#include "../src/server/cluster_nodes.c"
+#include "../src/server/meta_nodes.c"
+#include "../src/server/server_health.c"
 #include "../src/server/reclaim.c"
 #include "../src/server/segment_store.c"
 #include "test_tmpdir.h"
