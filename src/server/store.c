@@ -1397,8 +1397,33 @@ static int read_file_bytes(const char *path,
     memcpy(buf, aligned, *got);
     if (rec && rec_ok && n > 0) {
         *rec_ok = n == (ssize_t)span + 4096;
-        if (*rec_ok)
+        if (*rec_ok) {
             memcpy(rec, aligned + span, EFS_FRAG_RECORD_BYTES);
+            struct stat st;
+            if (fstat(fd, &st) == 0 && (uint64_t)st.st_size > (uint64_t)span + 4096u) {
+                static pthread_mutex_t longer_mu = PTHREAD_MUTEX_INITIALIZER;
+                static struct { dev_t dev; ino_t ino; int used; } seen[256];
+                static unsigned seen_next;
+                int already = 0;
+                pthread_mutex_lock(&longer_mu);
+                for (unsigned i = 0; i < 256; i++) {
+                    if (seen[i].used && seen[i].dev == st.st_dev && seen[i].ino == st.st_ino) {
+                        already = 1;
+                        break;
+                    }
+                }
+                if (!already) {
+                    unsigned slot = seen_next++ & 255u;
+                    seen[slot].dev = st.st_dev;
+                    seen[slot].ino = st.st_ino;
+                    seen[slot].used = 1;
+                }
+                pthread_mutex_unlock(&longer_mu);
+                if (!already)
+                    efs_telemetry_log(0, "store: fragment longer than written path=%s size=%lld expected=%zu\n",
+                                      path, (long long)st.st_size, (size_t)span + 4096u);
+            }
+        }
     }
     free(aligned);
     close(fd);
