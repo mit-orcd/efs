@@ -320,7 +320,8 @@ uint64_t efs_client_append_granted(efs_ino_t ino);
 void efs_client_append_stored(efs_ino_t ino, uint64_t size);
 int efs_client_give_back_claim(efs_ino_t ino);
 void efs_client_give_back_unclaim(int slot);
-int efs_client_give_back_drop(efs_ino_t ino);
+int efs_client_give_back_reject(efs_ino_t ino, uint64_t *from);
+int efs_client_give_back_drop(efs_ino_t ino, uint64_t from);
 void efs_client_give_back_kept(efs_ino_t ino, const char *reason, int rc);
 /* K273: note a staged append's end; whether a write ending at `end` must publish the file first. */
 void efs_client_append_staged(efs_ino_t ino, uint64_t end);
@@ -575,6 +576,7 @@ int efs_client_put_referenced(efs_ino_t ino, uint32_t ci, uint64_t object);
  * negative: authority unavailable, keep the body rather than abandon it. */
 int efs_client_put_retry_admitted(efs_ino_t ino,uint32_t ci,uint64_t object,uint64_t seq);
 int efs_client_put_verdict(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t seq);
+int efs_client_put_reject_from(efs_ino_t ino, uint32_t ci); /* K625 */
 int efs_client_put_published(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t seq);
 int efs_client_put_held(efs_ino_t ino, uint32_t ci, uint64_t object);
 /* One settle pass: retire PUBLISHED, abandon unreported tickets, in

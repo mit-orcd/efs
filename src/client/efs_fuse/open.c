@@ -578,9 +578,9 @@ void efs_open_give_back_done(void)
     t_give_back_releaser = 0;
 }
 
-/* Under the edge stripe. 1: drop (the append stripe and the publication slot are held); 0: a plain CLOSE, the bytes
+/* Under the edge stripe. 1: drop from *from (the append stripe and the publication slot are held); 0: a plain CLOSE, the bytes
  * stay as before; -1: not now, the retained release goes again. */
-static int give_back_due(efs_ino_t ino, int *slot)
+static int give_back_due(efs_ino_t ino, int *slot, uint64_t *from)
 {
     /* Not a releaser: an open() is finishing the CLOSE, and the bytes stay with the mount that reopens. */
     if (!efs_client_append_granted(ino) || t_give_back_releaser != ino)
@@ -593,8 +593,17 @@ static int give_back_due(efs_ino_t ino, int *slot)
         return 0;
     if (fresh && rc == EFS_ERR_QUOTA) {
         if ((*slot = efs_client_give_back_claim(ino)) >= 0) {
-            if (append_lock_flush(ino) == EFS_OK)
-                return 1;
+            if (append_lock_flush(ino) == EFS_OK) {
+                int due = efs_client_give_back_reject(ino, from);
+                if (due > 0)
+                    return 1;
+                append_unlock(ino);
+                efs_client_give_back_unclaim(*slot);
+                if (!due)
+                    return 0;
+                t_give_back_held = ino;
+                return -1;
+            }
             efs_client_give_back_unclaim(*slot);
         }
     } else if (fresh && rc != EFS_ERR_BUSY && rc != EFS_ERR_AGAIN) {
@@ -672,14 +681,16 @@ static int efs_open_release_pending_run(efs_ino_t ino)
     if (owner->leased && append_abandon_owed(ino))
         return EFS_ERR_BUSY;
     if (!request->active && owner->leased && owner->lease_generation) {
-        int slot = -1, full = give_back_due(ino, &slot);
+        int slot = -1;
+        uint64_t from = 0;
+        int full = give_back_due(ino, &slot, &from);
         if (full < 0)
             return EFS_ERR_BUSY;
         rc = efs_client_lease_begin(request, ino, owner->lease_generation,
                                      EFS_LEASE_EDGE_CLOSE, 0);
         /* Attempt, identity, drop, send: nothing is dropped that no CLOSE will answer for. The request is not sent
          * yet, so its flags may still be set. */
-        if (rc == EFS_OK && full && efs_client_give_back_drop(ino)) {
+        if (rc == EFS_OK && full && efs_client_give_back_drop(ino, from)) {
             request->flags |= EFS_LEASE_EDGE_GIVE_BACK;
             efs_client_append_closed(ino); /* K188: nothing may claim an end that was just given back */
         }

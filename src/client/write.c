@@ -13003,21 +13003,39 @@ static int give_back_prepare(efs_ino_t ino, uint64_t from)
     return ok;
 }
 
-/* D256: the last release of ino on this mount, its flush just refused for room. Drops what is not stored from the
- * first unfinished append on (the published size: no append of this mount that is not stored starts below it).
- * 1: dropped, the caller's CLOSE gives the reservations back. Caller holds the open-edge and append stripes and the
- * file's publication slot. */
-int efs_client_give_back_drop(efs_ino_t ino)
+/* K625: before the CLOSE that gives the reservations back is begun: what is not stored starts at *from (the published
+ * size: no append of this mount that is not stored starts below it), and no REPORT of it can store it afterwards.
+ * 1: drop from *from; 0: every append is stored; -1: not now, the release goes again. Caller holds the open-edge and
+ * append stripes and the file's publication slot. */
+int efs_client_give_back_reject(efs_ino_t ino, uint64_t *from)
 {
     struct efs_inode row;
+    uint64_t lost = UINT64_MAX, again;
     int rc = efs_client_stat_refresh(ino, &row);
-    if (rc != EFS_OK) {
-        efs_client_give_back_kept(ino, "stat", rc);
-        return 0;
+    if (rc == EFS_OK) {
+        *from = efs_client_published(ino, &lost);
+        if (efs_client_append_granted(ino) <= *from)
+            return 0;
+        rc = efs_client_put_reject_from(ino, (uint32_t)(*from / data_chunk_size()));
     }
-    uint64_t lost = UINT64_MAX, from = efs_client_published(ino, &lost), end = efs_client_append_granted(ino);
-    if (end <= from)
-        return 0; /* every append is stored */
+    if (rc == EFS_OK)
+        rc = efs_client_stat_refresh(ino, &row);
+    /* A copy applied just before its rejection stored bytes: decide again from the start. */
+    if (rc == EFS_OK && efs_client_published(ino, &again) != *from)
+        rc = EFS_ERR_STALE;
+    if (rc == EFS_OK)
+        return 1;
+    fprintf(stderr, "give-back-again ino=%llu rc=%d\n", (unsigned long long)ino, rc);
+    return -1;
+}
+
+/* D256: the last release of ino on this mount, its flush just refused for room. Drops what is not stored from
+ * `from` on (efs_client_give_back_reject).
+ * 1: dropped, the caller's CLOSE gives the reservations back. Caller holds the open-edge and append stripes and the
+ * file's publication slot. */
+int efs_client_give_back_drop(efs_ino_t ino, uint64_t from)
+{
+    uint64_t end = efs_client_append_granted(ino);
     if (!give_back_prepare(ino, from)) {
         efs_client_give_back_kept(ino, "record", EFS_ERR_NOMEM);
         return 0;
