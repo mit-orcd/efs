@@ -222,7 +222,20 @@ def digest_positions(path):
     return positions
 
 
-def check_prefix(directory, events, limits):
+def startup_index(path, group):
+    """Last local log index before accepting new work, from election logs."""
+    import re
+    pattern = re.compile(rf"raft: group={group} (?:prevote granted .*?my_last=(\d+)/"
+                         r"|became leader term=\d+ noop=(\d+) )")
+    with path.open() as log:
+        for line in log:
+            m = pattern.search(line)
+            if m:
+                return int(m[1]) if m[1] else int(m[2]) - 1
+    raise ValueError(("no startup index", path, group))
+
+
+def check_prefix(directory, events, limits, member=None):
     # A restarted cluster may start after a saved cut. Never infer the
     # start from the first observed append, which could hide missing data.
     origin = directory / "origin.txt"
@@ -232,6 +245,12 @@ def check_prefix(directory, events, limits):
         ready = digest_positions(directory / "pre.txt")
         for g in start:
             require(0 < start[g] <= ready[g] < limits[g], ("bad saved cut", g))
+            if member is not None:
+                # A normal stop can elect a new leader between the prior
+                # digest and restart. The third voter can miss that no-op.
+                local = startup_index(directory / f"n{member}.log", g)
+                require(start[g] <= local <= ready[g], ("unexpected restart index", member, g, local))
+                start[g] = local
     for g, end in limits.items():
         indices = [row[3] for row in events["L"] if row[1] == g]
         require(len(indices) == end - start[g] and
@@ -258,7 +277,7 @@ def through_digest(directory, events):
     Require every replica's full measured prefix, including the idle tail.
     """
     limits = digest_positions(directory / "digest.txt")
-    for ev in events:
+    for member, ev in enumerate(events, 1):
         ledger(ev)  # also verify barrier coverage for shutdown activity
         marks = [t for t, g, _, idx, *_ in ev["I"] if idx == limits[g]]
         require(len(marks) == 2, "missing digest index")
@@ -266,7 +285,7 @@ def through_digest(directory, events):
         require(all(t <= until for t, *_ in ev["F"]), "late create")
         for k in ev:
             ev[k] = [row for row in ev[k] if in_capture(k, row, until, limits)]
-        check_prefix(directory, ev, limits)
+        check_prefix(directory, ev, limits, member)
         if (directory / "origin.txt").exists():
             bound_progress(ev, digest_positions(directory / "origin.txt"))
 
@@ -277,8 +296,15 @@ def analyze(directory, cases):
     if cases == FOLLOWER:
         through_digest(directory, events)
     ledgers = [ledger(e) for e in events]
+    # Each local ledger is checked in full above. Compare the suffix after
+    # the common pre-load cut. Keep every workload entry and its sync proof.
+    cut = (digest_positions(directory / "pre.txt")
+           if cases == FOLLOWER and (directory / "origin.txt").exists() else {})
+    def suffix(cov):
+        return {key for key in cov if key[2] > cut.get(key[0], 0)}
+    first = suffix(ledgers[0][0])
     for cov, _ in ledgers:
-        require(cov.keys() == ledgers[0][0].keys(), "replica log mismatch")
+        require(suffix(cov) == first, "replica log mismatch")
         require(len({(g, idx) for g, _, idx in cov}) == len(cov), "multiple terms at index")
     proofs = leaders(events, ledgers)
     files = [r for i, ev in enumerate(events) for r in creates(i+1, ev, proofs)]

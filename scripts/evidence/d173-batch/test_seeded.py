@@ -7,6 +7,31 @@ from analyze import bound_progress, check_prefix, expand
 
 
 class PrefixTests(unittest.TestCase):
+    def test_shutdown_election(self):
+        with tempfile.TemporaryDirectory() as temp:
+            d = Path(temp)
+            def cut(name, zero):
+                (d / name).write_text((f"kvdigest group=0 applied={zero} commit={zero}\n"
+                                       "kvdigest group=2 applied=20 commit=20\n") * 3)
+            cut("origin.txt", 10)
+            cut("pre.txt", 12)
+            leader = "raft: group=0 became leader term=21 noop=12 commit=11 applied=11\n"
+            late = "raft: group=0 prevote granted for=0 term=21 cand_last=11/20 my_last=10/19\n"
+            second = "raft: group=2 became leader term=3 noop=21 commit=20 applied=20\n"
+            (d / "n1.log").write_text(leader + second)
+            (d / "n3.log").write_text(late + second)
+            rows = [(1, 0, 21, 12), (2, 0, 21, 13), (3, 2, 3, 21)]
+            end = {0: 13, 2: 21}
+            check_prefix(d, {"L": rows}, end, 1)
+            check_prefix(d, {"L": [(0, 0, 20, 11)] + rows}, end, 3)
+            with self.assertRaises(ValueError):
+                check_prefix(d, {"L": rows}, end, 3)
+            with self.assertRaises(ValueError):
+                check_prefix(d, {"L": rows[1:]}, end, 1)
+            (d / "n1.log").write_text(second)
+            with self.assertRaises(ValueError):
+                check_prefix(d, {"L": rows}, end, 1)
+
     def test_saved_match(self):
         samples = [(1, 0, 2, 0, 5000000, 1, 2), (2, 0, 2, 5000000, 5000001, 1, 2),
                    (3, 2, 4, 0, 4000001, 0, 1)]
