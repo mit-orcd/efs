@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""K652: unlink(), link() and rename() sent again after they were applied answer ENOENT when another process
+"""K652: unlink(), link(), rename() and rmdir() sent again after they were applied answer ENOENT when another process
 removed the parent directory (or, for link(), the source inode) in between.
 
 Each of the three functions is cut out of src/server/raft_host.c from its start through the block that looks for the
@@ -20,6 +20,7 @@ def body(sig, end_marker):
     b = s.index('\n    }\n', b) + len('\n    }\n')
     return s[a:b] + '    set_inode_rc(out, rc, hint);\n}\n'
 
+rmdir = body('void server_raft_host_rmdir(efs_ino_t parent, const char *name,\n                            const struct', 'host_rmdir_reply(parent, name, &rep, hint, out);')
 unlink = body('static void host_unlink_impl(efs_ino_t parent, const char *name, int is_dir,', 'host_remove_reply(h, parent, name, &rep, hint, out);')
 link = body('void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,', 'host_opid_reply_ino(h, new_parent, new_name, &rep, 0, out);')
 rename = body('void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,', 'host_opid_reply_ino(h, new_parent, new_name, &rep, 0, out);')
@@ -74,7 +75,13 @@ static int layout, parent_gone, source_gone, new_parent_gone, receipt_hits;
 static uint32_t receipt_shard_parent; static const char *receipt_shard_name;
 #define S_ISDIR(m) ((m)==1)
 static int host_accepting(struct efs_raft_host *h){(void)h;return 1;}
-#define server_raft_host_rmdir(...) ((void)0)
+#define EFS_TXN_NAMESPACE_MAX_PART 4
+#define EFS_META_INO_BYTES 8
+struct efs_meta_dir_cursor { int x; };
+struct efs_meta_dir_ent { int x; };
+struct host_idx_ref { int x; };
+static void host_rmdir_reply(efs_ino_t p,const char*n,const struct efs_opid_reply*r,int hint,struct efs_msg_inode_reply*o){(void)p;(void)n;(void)hint;o->status=r->rc;}
+static int host_namespace_session_admit_covered(struct efs_raft_host*h,uint32_t s,const struct efs_opid_req*q,int*hint,uint8_t c){(void)h;(void)s;(void)q;(void)hint;(void)c;return 0;}
 static int host_namespace_leader_hint(struct efs_raft_host*h,int g){(void)h;(void)g;return -1;}
 static uint32_t efs_kv_inode_shard(efs_ino_t i){return INODE_SHARD(i);}
 static uint8_t efs_kv_dir_lane(const char *n){return (uint8_t)((unsigned char)n[0] % 7);}
@@ -150,6 +157,13 @@ int main(void){
     parent_gone=0; new_parent_gone=1; receipt_hits=0; server_raft_host_rename_at(1,"a",2,"b",&q,NULL,&out);
     snprintf(what,sizeof what,"new parent removed, %s",lay); check("rename",what,1,out.status);
     new_parent_gone=0;
+    /* rmdir of "d" in parent 1 */
+    receipt_shard_parent=1; receipt_shard_name="d";
+    parent_gone=0; receipt_hits=0; server_raft_host_rmdir(1,"d",&q,NULL,&out);
+    snprintf(what,sizeof what,"parent still there, %s",lay); check("rmdir",what,1,out.status);
+    parent_gone=1; receipt_hits=0; server_raft_host_rmdir(1,"d",&q,NULL,&out);
+    snprintf(what,sizeof what,"parent removed, %s",lay); check("rmdir",what,1,out.status);
+    parent_gone=0;
   }
   printf(fails ? "K652 RED: %d cases\n" : "K652 PASS\n", fails);
   return fails != 0;
@@ -161,7 +175,7 @@ if 'static int host_k652_receipt_gone(' in s:  # the repair: cut it in too
     a = s.index('static int host_k652_receipt_gone(')
     helper = s[a:s.index('\n}\n', a) + 3]
 
-src = head + helper + unlink + link + rename + main
+src = head + helper + rmdir + unlink + link + rename + main
 with tempfile.TemporaryDirectory() as d:
     c = os.path.join(d, 't.c')
     open(c, 'w').write(src)
