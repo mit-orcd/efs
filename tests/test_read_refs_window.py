@@ -92,6 +92,8 @@ static void efs_delegation_leave(struct efs_delegation_use *use)
 static int efs_rc_to_errno(int rc){return rc ? -EIO : 0;}
 
 static fuse_req_t t_req;static uint64_t ll_t0;
+__thread int (*efs_client_read_killed)(void);
+static int fuse_req_killed(fuse_req_t r){(void)r;return 0;} /* K559; the wait: test_k559_read_retry.py */
 static int err, copies, replies;
 static uint64_t copy_deadline;
 static int virt_kind(fuse_ino_t ino){(void)ino;return 0;}

@@ -4,6 +4,8 @@ production read paths and prefetch functions of read.c against a model: one file
 that never evicts, fetches that finish at once. One chunk fetch is k fragment GETs (2 at 2+1); a demand fetch is one
 a read() waits for. A source with seq_note() keeps the sequential state per open file: each model descriptor then
 gets its own. EFS_K401_SOURCE selects another read.c."""
+from k559_stubs import STUB, NOW
+K559 = STUB + NOW
 import os
 from pathlib import Path
 import subprocess
@@ -129,7 +131,7 @@ int efs_pack_ref_decode(const uint8_t *p,size_t n,struct efs_pack_ref *r){(void)
 int efs_client_rpc_getchunks_fileid(efs_export_id_t e,efs_ino_t i,uint64_t g,uint32_t f,struct efs_chunk_rec*r,
                                     uint32_t*c,uint64_t*v){(void)e;(void)i;(void)g;(void)v;
  for(uint32_t j=0;j<*c;j++){memset(&r[j],0,sizeof(r[j]));r[j].chunk_index=f+j;r[j].chunk_generation=1;}return EFS_OK;}
-''' + job + r'''
+''' + K559 + job + r'''
 static int fetch_mapping(efs_ino_t i,uint32_t c,uint8_t*p,uint32_t n,const struct efs_chunk_entry*m,int pub)
 {(void)i;(void)c;(void)p;(void)n;(void)m;(void)pub;return EFS_OK;}
 static int take(uint32_t ci){if(cached[ci])return 0;cached[ci]=1;fetched++;return 1;}

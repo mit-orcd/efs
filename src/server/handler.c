@@ -203,7 +203,7 @@ static int handler_stop_gate(void)
 #if EFS_FAULTS
 /* Test only (tests/test_k401_remote.py, any transport). EFS_FAULT_GET_LOG gets "PORT INO CHUNK" per fragment GET,
  * PORT being the client's. While EFS_FAULT_GET_HOLD_FILE (line 1 ports, line 2 chunks, space on both sides of
- * each) names both, the reply, already read from the drive, is not sent: LOG.hold gets "held CHUNK SECONDS 0"
+ * each; "*" among the ports is every client, tests/test_k559_mounted.py) names both, the reply, already read from the drive, is not sent: LOG.hold gets "held CHUNK SECONDS 0"
  * and, after the send, "back CHUNK SECONDS BYTES". */
 static void get_fault_line(const char *path, const char *line)
 {
@@ -239,7 +239,7 @@ static int get_fault_hold(int sock, const struct efs_msg_get_chunk *req)
     get_fault_line(log, line);
     for (FILE *f; hold && (f = fopen(hold, "r")); usleep(2000)) { /* sync: test-only hold */
         int named = fgets(ports, sizeof(ports), f) && fgets(chunks, sizeof(chunks), f) &&
-                    strstr(ports, port) && strstr(chunks, chunk);
+                    (strstr(ports, port) || strstr(ports, " * ")) && strstr(chunks, chunk);
         fclose(f);
         if (!named)
             break;
