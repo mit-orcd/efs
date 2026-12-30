@@ -10,22 +10,21 @@ Nothing starts before S and the tech lead's word.
 | what | how | host | min | ports |
 |---|---|---|---|---|
 | static lines, `make docs-check` | the check of the commit | Mac | not measured | none |
-| p3, thread checker list | `scripts/evidence/gate101/p3.sh S node9900` | node9900 | 33 T | harness |
-| p2, address checker list | `scripts/evidence/gate101/p2.sh S <host>` | a second mount host free at start; else node9900 after p3 | 17 P | harness |
-| old-store cell, once | `scripts/evidence/upgrade104/part.sh S <host>` | with p2 | 10 M | 18940-18942 |
+| p3, thread checker list | `scripts/evidence/gate101/p3.sh S fcstor006` | fcstor006, at the start | 33 T | harness |
+| p2, address checker list | `scripts/evidence/gate101/p2.sh S fcstor006` | fcstor006, after p3 | 17 P | harness |
+| old-store cell, once | `scripts/evidence/upgrade104/part.sh S <host>` | fcstor004 or 005 once level 2's rows there have ended; else fcstor006 after p2 | 10 M | 18940-18942 |
 
 With `GATE_RELEASE=S` and, on a host with numbered slots, `GATE_SLOT=05`. **Cited, not run again**, from level 2 on the
 same commit S: the unit lists, one mounted run of each path 1.0.4 changed, and the four POSIX suites over TCP and over
 RDMA (the level 2 session runs them).
 
-**Minutes (planned):** about 33 if p2 and the cell have a second host, about 60 if all three run one after another on
-node9900. T and P were measured on fcstor006 (trial of 1.0.2, 1.0.1's part time); no list was timed on node9900 here.
-p2 and p3 do not run beside each other on one host: both start the same tests, and their ports were not checked for that.
+**Minutes (planned):** about 50 (p3, then p2, the cell beside them on fcstor004 or 005), about 60 if the cell runs on
+fcstor006 after p2. T and P were measured on fcstor006 (trial of 1.0.2, 1.0.1's part time).
 
-**Hosts.** Level 2 uses fstor007 and fcstor004 to 006; Astra measures on fcstor003, 011 and 012; fcstor007 to 015 take no
-mounts and both lists mount; node9901 takes no clusters. So node9900 is the one host outside both (free at the time of
-writing), and the second is fcstor003 once Astra is off it, or a level 2 host whose rows have ended. The tracker decides
-at the start.
+**Hosts** (tech lead, Dec 30). fcstor006 is this run's; level 2's rows move off it. One list after the other there, so
+their ports need no check; if the tracker gives a second mount host early, p2 may go there instead. Not node9900: the
+address checker build does not run on node9900 or node9901, the thread checker list was not tried on node9900, and a
+release result is not the first run of a list on a host. The tracker decides at the start.
 
 ## The run page's time table (K689)
 
