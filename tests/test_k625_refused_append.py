@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""K625 red cell: an O_APPEND write() on a full store returns, its flush is refused ENOSPC, and another mount must not
-see a size that covers bytes no mount has stored. Three members (member 3 at 4 MiB), mounts "owner" and "peer".
+"""K625/D256 red cell: at the last close() on a full store the mount drops the appended bytes that did not fit.
+Three members (member 3 at 4 MiB), mounts "owner" and "peer"; an O_APPEND write() returns, its flush is refused.
 
-held:   the owner keeps its descriptor after fsync() said ENOSPC: the control, the peer's size stays.
-closed: the owner's close() said ENOSPC: the peer's st_size, then its pread() past the old end.
-Then the held descriptor is closed too (the size moves at the last close), and member 3 is restarted with room.
+a  closed: the only descriptor's close() says ENOSPC: the peer keeps the stored size, also after member 3 has room.
+b  held:   fsync() and the close() of a dup() say ENOSPC: size and bytes are kept (control); the last close drops.
+d  reader: the writer's close() says ENOSPC, a read-only descriptor's close(), the last, returns 0 and drops.
+f  then a peer's O_APPEND lands at the old end, and the owner's reopen and O_APPEND behind it.
 
 Exit 0 pass, 1 red, 77 not engaged (write() itself refused, or the flush not refused). By hand on a mount host:
   make -j16 all efsd tests/faults/efsd tests/faults/fullwait-client
@@ -41,23 +42,24 @@ def look(path):
     size = path.stat().st_size
     fd = os.open(path, os.O_RDONLY)
     try:
-        return size, os.pread(fd, PART, CHUNK)
+        return size, os.pread(fd, 2 * PART, CHUNK)
     finally:
         os.close(fd)
 
 
-def watch(path):
-    """Seconds until st_size moves from CHUNK, or None if it stays for WATCH_S."""
+def stays(path):
+    """True while st_size is CHUNK for WATCH_S and no byte is past it."""
     began = time.monotonic()
     while time.monotonic() - began < WATCH_S:
         if path.stat().st_size != CHUNK:
-            return time.monotonic() - began
+            break
         time.sleep(0.1)
-    return None
+    return look(path) == (CHUNK, b'')
 
 
 def cell(cluster, owner, peer, fds):
     env = cluster.env
+    names = ('closed', 'held', 'reader')
 
     def used():
         rc, reply = k.mgmt(env, 'gc-status', cluster.ep(3))
@@ -66,7 +68,7 @@ def cell(cluster, owner, peer, fds):
         return int(match[1])
 
     stored = k.payload('k625-stored', CHUNK)
-    for name in ('held', 'closed'):
+    for name in names:
         fds[name] = fd = os.open(owner.path / name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         assert os.pwrite(fd, stored, 0) == CHUNK
         os.fsync(fd)
@@ -89,53 +91,73 @@ def cell(cluster, owner, peer, fds):
             raise AssertionError(f'64 files of {size} bytes did not fill a member of {QUOTA} bytes')
     print(f'member 3 full: data_usage_bytes={used()} of {QUOTA}', flush=True)
 
-    tails = {name: k.payload(f'k625-{name}', PART) for name in ('held', 'closed')}
-    for name in ('held', 'closed'):  # both written before either flush: a refused flush is remembered too
+    tails = {name: k.payload(f'k625-{name}', PART) for name in names}
+    for name in names:  # all written before any flush: a refused flush is remembered too
         fcntl.fcntl(fds[name], fcntl.F_SETFL, os.O_APPEND)  # the same descriptor, so the mount keeps its rights
         wrote, err = outcome(os.write, fds[name], tails[name])
         print(f'{name}: write()={wrote} {name_of(err)}', flush=True)
         if err or wrote != PART:
             print('NOTRUN: write() itself was refused, the flush was not reached', flush=True)
             return 77
-    for name, call, flush in (('held', os.fsync, 'fsync'), ('closed', os.close, 'close')):
-        _, err = outcome(call, fds[name] if name == 'held' else fds.pop(name))
-        print(f'{name}: {flush}()={name_of(err)}', flush=True)
-        if err != errno.ENOSPC:
-            print('NOTRUN: the flush was not refused ENOSPC', flush=True)
-            return 77
-        moved = watch(peer.path / name)
-        size, tail = look(peer.path / name)
-        print(f'{name}: peer st_size={size} (stored {CHUNK}), moved after '
-              f'{"never" if moved is None else f"{moved:.2f} s"}, read past {CHUNK}: {len(tail)} bytes, '
-              f'{"the owner bytes" if tail == tails[name] else "all zero" if tail and not any(tail) else "other"}',
-              flush=True)
-        if name == 'held':
-            control = (size, tail) == (CHUNK, b'')
-        else:
-            closed = (size, tail) in ((CHUNK, b''), (CHUNK + PART, tails[name]))
+    fds['dup'] = os.dup(fds['held'])
+    fds['ro'] = os.open(owner.path / 'reader', os.O_RDONLY)
 
-    _, err = outcome(os.close, fds.pop('held'))
-    moved = watch(peer.path / 'held')
-    size, tail = look(peer.path / 'held')
-    print(f'held, after its last close()={name_of(err)}: peer st_size={size}, moved after '
-          f'{"never" if moved is None else f"{moved:.2f} s"}, zeros={bool(tail) and not any(tail)}', flush=True)
-    released = (size, tail) in ((CHUNK, b''), (CHUNK + PART, tails['held']))
+    results = {}
+
+    def refused(what, call, fd):
+        _, err = outcome(call, fd)
+        print(f'{what}={name_of(err)}', flush=True)
+        return err == errno.ENOSPC
+
+    def check(what, passed):
+        results[what] = passed
+        print(f'{what}: {"PASS" if passed else "FAIL"}; peer {[(n, (peer.path / n).stat().st_size) for n in names]}',
+              flush=True)
+
+    if not refused('held: fsync()', os.fsync, fds['held']) or not refused('held: close(dup)', os.close, fds.pop('dup')):
+        print('NOTRUN: the flush was not refused ENOSPC', flush=True)
+        return 77
+    check('b kept while a descriptor is open (control)',
+          stays(peer.path / 'held') and os.fstat(fds['held']).st_size == CHUNK + PART)
+    refused('held: last close()', os.close, fds.pop('held'))
+    check('b dropped at the last close', stays(peer.path / 'held'))
+    if not refused('closed: close()', os.close, fds.pop('closed')):
+        print('NOTRUN: the flush was not refused ENOSPC', flush=True)
+        return 77
+    check('a dropped at the only close', stays(peer.path / 'closed'))
+    if not refused('reader: writer close()', os.close, fds.pop('reader')):
+        print('NOTRUN: the flush was not refused ENOSPC', flush=True)
+        return 77
+    _, err = outcome(os.close, fds.pop('ro'))
+    print(f'reader: read-only last close()={name_of(err)}', flush=True)
+    check('d read-only last: 0 and dropped', not err and stays(peer.path / 'reader'))
 
     cluster.stop(3)
     cluster.start(3, quota='1G')
     cluster.wait_members([1, 2, 3], 3)
     began = time.monotonic()
-    while time.monotonic() - began < 30:
-        later = {name: look(peer.path / name)[1] == tails[name] for name in tails}
-        if all(later.values()):
-            break
+    while time.monotonic() - began < 30 and any((peer.path / n).stat().st_size == CHUNK for n in names):
         time.sleep(1)
-    print(f'member 3 restarted with 1G, no further call on the owner: peer reads the owner bytes {later} '
-          f'after {time.monotonic() - began:.1f} s', flush=True)
+    for name in names:
+        check(f'{name}: still so after member 3 has room', look(peer.path / name) == (CHUNK, b''))
 
-    print(f'control (descriptor open: size stays) {"PASS" if control else "FAIL"}; '
-          f'closed {"PASS" if closed else "FAIL"}; held after last close {"PASS" if released else "FAIL"}', flush=True)
-    return 0 if control and closed and released else 1
+    landed = True
+    end = b''
+    for mount, what in ((peer, 'peer'), (owner, 'owner reopened')):
+        data = k.payload(f'k625-after-{what}', PART)
+        fd = os.open(mount.path / 'closed', os.O_WRONLY | os.O_APPEND)
+        wrote, err = outcome(os.write, fd, data)
+        _, flushed = outcome(os.close, fd)
+        end += data
+        size, tail = look(peer.path / 'closed')
+        print(f'{what}: O_APPEND write()={wrote} {name_of(err)}, close()={name_of(flushed)}, peer st_size={size}',
+              flush=True)
+        landed = landed and not err and not flushed and (size, tail) == (CHUNK + len(end), end)
+    check('f later appends land at the old end', landed)
+
+    failed = [what for what, passed in results.items() if not passed]
+    print(f'RESULT {"PASS" if not failed else "FAIL " + "; ".join(failed)}', flush=True)
+    return 1 if failed else 0
 
 
 def main():

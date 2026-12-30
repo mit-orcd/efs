@@ -139,6 +139,45 @@ static uint64_t next_row(struct efs_kv *kv,efs_ino_t ino,const struct efs_opid_r
  assert(!found || sel==ino);return found?soff:0;
 }
 
+/* K625/D256: at the last close() on a full store the mount gives its OPEN reservations back. One call takes the
+ * highest one of this session and this file granted before the CLOSE (seq below the CLOSE's), while the session is
+ * ACTIVE at that epoch; NOT_FOUND: none left. */
+static int give_back(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,const struct efs_opid_req *close_q)
+{struct efs_txid t=next_tx();return efs_meta_give_back_append(kv,ino,gen,&close_q->id,&t,&ops,kv,&append_wait);}
+static void given_back(void)
+{
+ efs_ino_t ino,other;uint64_t gen,size;uint32_t open;struct efs_kv *kv=fixture(&ino,&gen);
+ struct efs_opid_req a=identity(42,1,0),a2=identity(42,2,0),a3=identity(42,3,0),b=identity(43,4,0);
+ struct efs_opid_req close_a=identity(42,5,0),later=identity(42,9,0);
+ /* No open reservation: nothing to do. */
+ assert(give_back(kv,ino,gen,&close_a)==EFS_ERR_NOT_FOUND);
+ uint64_t low=grant(kv,ino,&a),high=grant(kv,ino,&a2);assert(low==200 && high==208);
+ /* Another session's CLOSE touches none of them. */
+ assert(give_back(kv,ino,gen,&b)==EFS_ERR_NOT_FOUND && row_there(kv,ino,gen,high));
+ /* Highest first, and the size never grows. */
+ assert(give_back(kv,ino,gen,&close_a)==EFS_OK && !row_there(kv,ino,gen,high) && row_there(kv,ino,gen,low));
+ assert(give_back(kv,ino,gen,&close_a)==EFS_OK && !row_there(kv,ino,gen,low));
+ state(kv,ino,&open,&size);assert(!open && size==200 && !watermark_of(kv,ino));
+ /* The same CLOSE again. */
+ assert(give_back(kv,ino,gen,&close_a)==EFS_ERR_NOT_FOUND);
+ /* A reservation made after a reopen, past the CLOSE's sequence, stays. */
+ uint64_t off=grant(kv,ino,&later);
+ assert(give_back(kv,ino,gen,&close_a)==EFS_ERR_NOT_FOUND && row_there(kv,ino,gen,off));
+ /* Another file of the same session stays. */
+ struct efs_meta_attrs at={1,1,1};struct efs_meta_row row;
+ assert(efs_meta_apply_create_file(kv,&at,EFS_ROOT_INO,S_IFREG|0644,"other",&other)==EFS_OK);
+ assert(efs_meta_apply_get_inode(kv,other,&row)==EFS_OK);
+ assert(efs_session_establish(kv,efs_kv_inode_shard(other),a3.id.client_uuid,1)!=EFS_ERR_PROTO);
+ uint64_t there=grant(kv,other,&a3);
+ assert(give_back(kv,ino,gen,&close_a)==EFS_ERR_NOT_FOUND && row_there(kv,other,row.generation,there));
+ /* A superseded epoch gets no give-back: the fence's way, as before. */
+ assert(efs_session_fence_local(kv,efs_kv_inode_shard(other),a3.id.client_uuid,2)==EFS_OK);
+ int rc=give_back(kv,other,row.generation,&close_a);
+ assert(rc!=EFS_OK && rc!=EFS_ERR_NOT_FOUND && row_there(kv,other,row.generation,there));
+ assert(efs_meta_apply_check(kv)==EFS_OK);
+ efs_kv_mem_free(kv);
+}
+
 /* Grant, lose the reply, fence the session: the owner can never publish, so the
  * unpublished tail is released (K191): size unchanged, the offset granted again. */
 static void fenced_lost_reply(void)
@@ -884,7 +923,7 @@ static void holders_list(void)
 int main(void)
 {
  holders_list();
- fenced_lost_reply();
+ given_back(); fenced_lost_reply();
  abandoned_lost_reply();
  fenced_rows_highest_first();
  fenced_lane_bar_race();
