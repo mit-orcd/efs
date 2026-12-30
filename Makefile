@@ -1086,6 +1086,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_cluster_stop.py
 	python3 tests/test_rdma_memcheck.py
 	python3 tests/test_live_fixture_names.py
+	python3 tests/test_k530_driver_options.py
 	python3 tests/test_qualify_driver.py
 	python3 tests/test_candidate_run.py
 	python3 tests/test_soak_transport.py
