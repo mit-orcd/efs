@@ -1687,6 +1687,47 @@ static int k48_racing_get(void *ctx,const uint8_t *key,uint32_t kl,uint8_t *valu
     }
     return rc;
 }
+/* Count reads of this parent only. The serialized apply has already
+ * checked its directory row before checking for an existing name. */
+static struct {
+    const struct efs_kv_ops *ops;
+    uint8_t key[EFS_KV_KEY_MAX];
+    uint32_t len, reads;
+} create_parent;
+
+static int count_parent_get(void *ctx, const uint8_t *key, uint32_t len,
+                            uint8_t *val, uint32_t *vlen)
+{
+    if (len == create_parent.len && !memcmp(key, create_parent.key, len))
+        ++create_parent.reads;
+    return create_parent.ops->get(ctx, key, len, val, vlen);
+}
+
+static void test_create_parent_once(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    CHECK(kv, "create parent store");
+    if (!kv) return;
+    CHECK(efs_meta_apply_init(kv, T0) == EFS_OK, "create parent init");
+    CHECK(efs_kv_key_inode(efs_kv_inode_shard(EFS_ROOT_INO), EFS_ROOT_INO,
+                           create_parent.key, &create_parent.len) == EFS_OK,
+          "create parent key");
+    create_parent.ops = kv->ops;
+    struct efs_kv_ops wrapped = *kv->ops;
+    wrapped.get = count_parent_get;
+    kv->ops = &wrapped;
+    for (int exists = 0; exists <= 1; ++exists) {
+        efs_ino_t ino = 0;
+        create_parent.reads = 0;
+        int rc = efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO,
+                                            S_IFREG | 0644, "one", &ino);
+        CHECK(rc == (exists ? EFS_ERR_EXIST : EFS_OK), "create name verdict");
+        CHECK(create_parent.reads == 1, "one parent read per create apply");
+    }
+    kv->ops = create_parent.ops;
+    efs_kv_mem_free(kv);
+}
+
 static void test_readdir_intra_page_split(void)
 {
     for(unsigned local=0;local<2;local++)for(unsigned page=1;page<=128;page*=2){
@@ -12370,6 +12411,7 @@ int main(int argc, char **argv)
     RUN(test_xattr_replay);
     RUN(test_mkdir);
     RUN(test_mkdir_group_affinity);
+    RUN(test_create_parent_once);
     RUN(test_create_remote_parent);
     RUN(test_create_log_at_matches);
     RUN(test_alloc_skips_live);
