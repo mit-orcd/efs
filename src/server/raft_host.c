@@ -4986,7 +4986,7 @@ static int snap_import_poll(struct efs_raft_host *h, struct host_group *g,
             char only = 0;
             FILE *hf = hs.st_size == 1 ? fopen(hold, "r") : NULL;
             if (hf) { only = (char)fgetc(hf); fclose(hf); }
-            if (only ? only == '0' + g->group && g->import_applying : now_us_() - step_at < 150000) {
+            if (only ? only == '0' + g->group && g->import_steps : now_us_() - step_at < 150000) {
                 pthread_mutex_unlock(&h->snap_mu);
                 *rc = EFS_ERR_BUSY;
                 return 1;
@@ -18078,7 +18078,6 @@ static void host_voter_reconcile(struct efs_raft_host *h)
         uint32_t cur = 0;
         if (r && efs_raft_role(r) == EFS_RAFT_LEADER && !efs_raft_joint(r) &&
             (cur = efs_raft_voters(r)) != target) {
-            host_request_proposed = 1; /* K664: a change that goes around host_propose */
             rc = efs_raft_change(r, target);
             __atomic_store_n(&h->g[gi].voters, efs_raft_voters(r), __ATOMIC_RELEASE);
             if (h->g[gi].group == EFS_RAFT_GROUP_SHARD2)
