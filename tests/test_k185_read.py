@@ -293,7 +293,9 @@ struct get_batch;
 static struct { pthread_mutex_t idx_mu; int export; int export_id; } g_client = { PTHREAD_MUTEX_INITIALIZER, 0, 0 };
 struct efs_inode { int size; };
 static int efs_client_rpc_getattr(int e, efs_ino_t i, struct efs_inode *r) { (void)e; (void)i; r->size = 5; return EFS_OK; }
-''' + job + r'''
+typedef unsigned efs_node_id_t;
+#define EFS_NUM_FRAGMENTS 3
+''' + STUB + job + r'''
 static int acq, own, repaints, puts_seen, put_published;
 static uint64_t hit_published;
 static uint32_t data_chunk_size(void){return 8;}
