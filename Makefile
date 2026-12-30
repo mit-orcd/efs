@@ -1294,6 +1294,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_feature_discovery_status.py
 	python3 tests/test_close_inspector_scope.py
 	python3 tests/test_close_retire_fastpath.py
+	python3 tests/test_orphan_discovery_slices.py
 	python3 tests/test_close_retire_batch.py
 	python3 tests/test_store_tls.py
 	python3 tests/test_report_session_admission.py

@@ -12247,8 +12247,33 @@ static void host_gc_orphan_pass(struct efs_raft_host *h, uint8_t group, uint32_t
         uint32_t *len = discovery ? &h->orphan_discovery_len[gi] : &h->orphan_cursor_len[gi];
         struct orphan_scan scan = {.group=group, .discovery=discovery, .skip_len=*len};
         memcpy(scan.skip,cursor,*len);
-        int rc = host_gc_scan_work(h, discovery ? NULL : prefix, discovery ? 0 : 3,
-                                   *len ? cursor : NULL, *len, orphan_scan_cb, &scan,scan.last,&scan.last_len,sizeof(scan.last));
+        int rc;
+        if (!discovery) {
+            rc = host_gc_scan_work(h, prefix, sizeof(prefix), *len ? cursor : NULL, *len,
+                                   orphan_scan_cb, &scan, scan.last, &scan.last_len, sizeof(scan.last));
+        } else {
+            /* The full sweep collects hints. Apply rechecks generation, links
+             * and leases. New orphans behind the cursor have a ledger row.
+             * Charge each inclusive restart to the same 4096 merged-key budget.
+             * Keep all results local until the pass succeeds. */
+            enum { SLICE = 256, SLICES = 4096 / SLICE };
+            for (unsigned page = 1; ; page++) {
+                uint8_t resume[EFS_KV_KEY_MAX];
+                uint32_t n = 0;
+                if (!__atomic_load_n(&h->gc_running, __ATOMIC_ACQUIRE)) return;
+                rc = efs_kv_lsm_scan_work(h->kv, NULL, 0,
+                        scan.skip_len ? scan.skip : NULL, scan.skip_len, SLICE,
+                        orphan_scan_cb, &scan, resume, &n);
+                if (rc != 1 || !n) break; /* exhausted, callback stop or error */
+                /* A work stop may end on a tombstone the callback never saw. */
+                memcpy(scan.last, resume, n);
+                scan.last_len = n;
+                if (page == SLICES || scan.count == 32) break;
+                memcpy(scan.skip, resume, n);
+                scan.skip_len = n;
+                sched_yield(); /* scan_work released the view and all iterators */
+            }
+        }
         if (rc < 0) {
             __atomic_fetch_add(&h->s->gc_scan_errors,1,__ATOMIC_RELAXED); continue;
         }

@@ -223,12 +223,10 @@ enum { D173_LIMIT""")
             d173_apply_group = r->group;
             rc = r->apply(r->app, idx, term, cmd, clen);
             d173_apply_index = 0;""")
-        edit(host, "        int rc = host_gc_scan_work(h, discovery ? NULL : prefix,", """
-        d173_discovery = discovery ? (uint64_t)group + 1 : 0;
-        int rc = host_gc_scan_work(h, discovery ? NULL : prefix,""")
-        edit(host, "orphan_scan_cb, &scan,scan.last,&scan.last_len,sizeof(scan.last));",
-             """orphan_scan_cb, &scan,scan.last,&scan.last_len,sizeof(scan.last));
-        d173_discovery = 0;""")
+        marker = "                rc = efs_kv_lsm_scan_work(h->kv, NULL, 0,"
+        edit(host, marker, "                d173_discovery = (uint64_t)group + 1;\n" + marker)
+        marker = "                        orphan_scan_cb, &scan, resume, &n);"
+        edit(host, marker, marker + "\n                d173_discovery = 0;")
         edit("kv/kv_lsm_internal.h", """    if (o->depth++ == 0) {
         pthread_rwlock_wrlock(&l->view_rw);""", """    if (o->depth++ == 0) {
         uint64_t probe_start = d173_apply_index ? STAMP() : 0;

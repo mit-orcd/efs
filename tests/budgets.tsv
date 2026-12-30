@@ -886,6 +886,7 @@ python3 tests/test_query_callback_affinity.py	30	1	fast suite, 30 s ceiling	test
 python3 tests/test_feature_poll_deadline.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.support	Execute the actual advisory feature-poll wrapper's shared deadline scope
 python3 tests/test_feature_discovery_status.py	30	1	fast suite, 30 s ceiling	test	server/handler,server/raft_host	Actual feature reply distinguishes unavailable authority from disabled policy
 python3 tests/test_close_inspector_scope.py	30	1	fast suite, 30 s ceiling	test	harness	Execute the real offline inspector callback with owned and unrelated keys
+python3 tests/test_orphan_discovery_slices.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.gc	Release the KV view between bounded scans, resume across tombstones and preserve the cursor on failure
 python3 tests/test_close_retire_fastpath.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.gc	Actual GC close pass: atomic empty retirement, bounded busy cleanup and errors
 python3 tests/test_close_retire_batch.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.gc	Actual close-retirement coordinator preserves each independent verdict
 python3 tests/test_store_tls.py	30	1	fast suite, 30 s ceiling	test	server/store	Actual aligned-page owner: reuse within a thread, free on retirement
