@@ -11504,7 +11504,38 @@ int efs_client_unit_gate_wait(efs_ino_t ino, uint64_t offset, uint64_t len,
     int rc = EFS_OK;
 
     pthread_mutex_lock(&g_unit_mu);
-    while (rc == EFS_OK && unit_gated(ino, offset, len)) {
+    while (rc == EFS_OK) {
+        if (!unit_gated(ino, offset, len)) {
+            /* K439: both write paths dropped their admission credits. Look
+             * again under the unit lock, as the discard may already be over.
+             * A writer's exit wakes g_unit_cv. A PUT's close wakes its own
+             * window, including on failure. Never wait for it under this lock. */
+            uint32_t lo = UINT32_MAX, hi = 0;
+            int writers = 0;
+            (void)unit_range(offset, len, &lo, &hi);
+            struct unit_ino *u = unit_find(ino, 0);
+            for (uint32_t k = 0; u && k < u->n; k++) {
+                const struct unit_span *sp = &u->span[k];
+                if (!sp->dead || sp->lo > hi || sp->hi < lo)
+                    continue;
+                if (sp->writers) {
+                    writers = 1;
+                    break;
+                }
+                /* A later upload must not extend this wait. */
+                uint64_t mark = put_win_mark();
+                for (uint64_t c = sp->lo; c <= sp->hi; c++) {
+                    uint32_t ci = (uint32_t)c;
+                    if (!put_win_open_in(ino, ci, ci))
+                        continue;
+                    pthread_mutex_unlock(&g_unit_mu);
+                    rc = put_win_wait_ci_mark(ino, ci, mark, EFS_WAIT_B_MS);
+                    return rc < 0 ? rc : EFS_OK; /* retry admission from scratch */
+                }
+            }
+            if (!writers)
+                break;
+        }
         if (!w->since_ms) {
             efs_wait_begin(w);
             t_gate_seen = g_unit_raised;
@@ -11574,6 +11605,11 @@ int efs_client_unit_begin(efs_ino_t ino, uint64_t offset, uint64_t len,
     for (k = 0; k < u->n; ) {
         if (!u->span[k].dead || u->span[k].lo > hi || u->span[k].hi < lo) {
             k++;
+        } else if (u->span[k].writers || put_win_open_in(ino, u->span[k].lo, u->span[k].hi)) {
+            /* A REPORT cannot finish an in-flight PUT or writer. Hand off
+             * to the gate wait before touching any of the new bytes. */
+            pthread_mutex_unlock(&g_unit_mu);
+            return EFS_ERR_BUSY;
         } else if (unit_empty(ino, &u->span[k])) {
             __atomic_sub_fetch(&g_unit_dead, 1, __ATOMIC_RELEASE);
             u->span[k] = u->span[--u->n];
