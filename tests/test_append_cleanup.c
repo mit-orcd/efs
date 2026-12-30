@@ -498,6 +498,25 @@ static void staged_publication_keeps_range(void)
  }
 }
 
+/* K625: a publication staged past a reservation ends by itself, so a give-back waits for it: BUSY, nothing proposed,
+ * no hole. Once it is gone the reservation is taken back and the size does not grow. */
+static void given_back_waits_for_stage(void)
+{
+ efs_ino_t ino;uint64_t gen;struct efs_kv *kv=fixture(&ino,&gen);
+ uint32_t open;uint64_t size;
+ struct efs_opid_req a=identity(42,1,0),close_a=identity(42,5,0);
+ assert(grant(kv,ino,&a)==200);
+ admit_stage(kv,ino,204);assert(try_stage(kv)==EFS_OK);
+ int rc=give_back(kv,ino,gen,&close_a);
+ state(kv,ino,&open,&size);
+ if(rc!=EFS_ERR_BUSY || open!=1 || size!=200){
+  fprintf(stderr,"given_back_waits_for_stage: rc=%d open=%u size=%llu\n",rc,open,(unsigned long long)size);abort();}
+ assert(efs_meta_apply_txn_resolve(kv,&stage_tx,stage_shard,EFS_TXN_ABORT)==EFS_OK);
+ assert(give_back(kv,ino,gen,&close_a)==EFS_OK && !row_there(kv,ino,gen,200));
+ state(kv,ino,&open,&size);assert(!open && size==200);
+ efs_kv_mem_free(kv);
+}
+
 /* The decided release applied twice (a replayed entry) changes nothing. */
 static void release_applied_twice(void)
 {
@@ -981,7 +1000,7 @@ int main(void)
  published_range_stays();
  published_tail_hole_takes_no_lane();
  publish_races_release();
- staged_publication_keeps_range();
+ staged_publication_keeps_range(); given_back_waits_for_stage();
  release_applied_twice();
  old_identity_new_row();
  completed_then_cleanup();
