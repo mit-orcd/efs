@@ -284,8 +284,7 @@ int main(void)
         assert(efs_export_link(&sx, v, TROOT, "s2") == EFS_OK);
         int rc = efs_export_unlink_name_ex(&sx, TROOT, "s2", keep_last);
         if (rc != EFS_OK) {
-            fprintf(stderr, "K674 keep_last=%d: removing one of two hard links on a sharded table returned %d, want EFS_OK
-",
+            fprintf(stderr, "K674 keep_last=%d: removing one of two hard links on a sharded table returned %d, want EFS_OK\n",
                     keep_last, rc);
             assert(0);
         }
