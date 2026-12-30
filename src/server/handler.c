@@ -157,13 +157,9 @@ static void member_type_unlisted_log(int fd, uint8_t type)
  * and anything without an identity stay as they are. */
 static void stop_cut_reply(uint8_t type, int identified, uint8_t *status, efs_node_id_t *primary, uint8_t *cut)
 {
-    switch (type) {
-    case EFS_MSG_INODE_CREATE: case EFS_MSG_INODE_UNLINK: case EFS_MSG_INODE_LINK: case EFS_MSG_INODE_RENAME_AT:
-    case EFS_MSG_INODE_SETATTR: case EFS_MSG_INODE_FLOCK: case EFS_MSG_XATTR: case EFS_MSG_REPORT_CHUNKS:
-        break;
-    default:
+    /* a report's status changes too, but its mount ends EIO by itself and reads no mark */
+    if (!efs_msg_stop_cut_marked(type) && type != EFS_MSG_REPORT_CHUNKS)
         return;
-    }
     if (!identified || !server_raft_host_request_cut())
         return;
     /* a forward loop (host_inode_forward) ends NOT_PRIMARY by itself after this member's cut: it is owed the mark too */
@@ -1314,6 +1310,8 @@ void server_handle_conn(struct efs_conn *conn)
             memset(&reply,0,sizeof(reply));reply.rpc.status=EFS_INODE_RPC_INVAL;
             if(payload_len==sizeof(struct efs_msg_create_retained))
                 server_raft_host_create_retained(payload,&reply);
+            /* it always carries an identity; a refused one is INVAL, which this leaves alone */
+            stop_cut_reply(type,1,&reply.rpc.status,&reply.rpc.primary_id,&reply.rpc.uncached);
             efs_conn_send_msg(conn,EFS_MSG_CREATE_RETAINED_REPLY,&reply,sizeof(reply));
             break;
         }

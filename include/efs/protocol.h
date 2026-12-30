@@ -1476,6 +1476,19 @@ struct efs_msg_inode_reply {
     struct efs_inode inode;
 };
 
+/* K589: the requests whose NOT_PRIMARY may carry `uncached` = 1 for "a stopping member cut this; the change may have
+ * been made". The server sets the byte and the mount reads it for these types only. */
+static inline int efs_msg_stop_cut_marked(uint8_t type)
+{
+    switch (type) {
+    case EFS_MSG_INODE_CREATE: case EFS_MSG_INODE_UNLINK: case EFS_MSG_INODE_LINK: case EFS_MSG_INODE_RENAME_AT:
+    case EFS_MSG_INODE_SETATTR: case EFS_MSG_INODE_FLOCK: case EFS_MSG_XATTR: case EFS_MSG_CREATE_RETAINED:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
 /* LOOKUP-only parent evidence, collected under this request's fresh quorum
  * proof. ABSENT proves the requested parent itself is missing; NONE cannot
  * authorize a successful or negative child answer. Other inode replies do

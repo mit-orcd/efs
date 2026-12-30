@@ -1560,7 +1560,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
             }
         }
         last_status = r->status;
-        if (r->status == EFS_INODE_RPC_NOT_PRIMARY && r->uncached) {
+        if (r->status == EFS_INODE_RPC_NOT_PRIMARY && r->uncached && efs_msg_stop_cut_marked(type)) {
             rpc_tl_cut = 1;
             rpc_tl_lost++; /* as a lost reply: the same-identity resolve may still settle it */
         }
@@ -4974,7 +4974,7 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
         free(payload);
         struct efs_msg_inode_reply *r = reply;
         last_status = r->status;
-        if (r->status == EFS_INODE_RPC_NOT_PRIMARY && r->uncached) {
+        if (r->status == EFS_INODE_RPC_NOT_PRIMARY && r->uncached && efs_msg_stop_cut_marked(type)) {
             rpc_tl_cut = 1;
             rpc_tl_lost++; /* as a lost reply: the same-identity resolve may still settle it */
         }
