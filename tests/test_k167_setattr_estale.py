@@ -92,6 +92,12 @@ static int r_getattr;
 static int efs_client_rpc_getattr_permissions(unsigned e, efs_ino_t i, struct efs_inode *r) { (void)e; (void)i; *r = held; return r_getattr; }
 static gid_t supp = (gid_t)-1; /* the caller's one supplementary group, (gid_t)-1 for none */
 static int caller_in_group(gid_t g) { return g == supp; }
+#define caller_in_inode_group(g) caller_in_group(g)
+#define check_chown_perm(row, uid, gid) 0
+static int efs_client_chmod_chown(efs_ino_t i, uint32_t m, uid_t u, gid_t g) {
+    assert(i==7 && holding && efs_client_metadata_seq);
+    (void)m; (void)u; (void)g; return EFS_OK;
+}
 static void getattr_note_row(const struct efs_inode *r){assert(holding && r->ino==7 && r->generation==1);}
 static void fill_stat_from_inode(struct stat *s,const struct efs_inode *r){s->st_size=r->size;}
 static int efs_fuse_getattr_ino(fuse_ino_t ino,struct stat *reply,struct fuse_file_info *fi) {
@@ -162,6 +168,10 @@ int main(void)
     context.uid=0;assert(go(FUSE_SET_ATTR_MODE | FUSE_SET_ATTR_SIZE, -EIO, 0, 0, 0, 1)==-EIO);context.uid=100;
     assert(go(FUSE_SET_ATTR_MODE, -ENOENT, 0, 0, 0, 1)==-ENOENT);
     assert(go(FUSE_SET_ATTR_MODE, -EPERM, 0, 0, 0, 0) == -EPERM);
+    r_getattr=EFS_ERR_NOT_FOUND;
+    assert(go(FUSE_SET_ATTR_MODE | FUSE_SET_ATTR_UID, 0, 0, 0, 0, 0)==-ESTALE);
+    r_getattr=0;
+    assert(go(FUSE_SET_ATTR_MODE | FUSE_SET_ATTR_GID, 0, 0, 0, 0, 0)==0);
     assert(go(FUSE_SET_ATTR_MODE | FUSE_SET_ATTR_MTIME, 0, 0, 0, 0, 0) == 0);
     assert(go(FUSE_SET_ATTR_SIZE, 0, 0, -ENOENT, 0, 0) == -ENOENT);   /* truncate maps its own, in namespace.c */
     /* utimensat(2) by a non-owner (file uid 200, caller 100, mode 0666 unless set) */

@@ -2121,6 +2121,16 @@ int efs_client_chmod(efs_ino_t ino, uint32_t mode)
                                   0, 0);
 }
 
+int efs_client_chmod_chown(efs_ino_t ino, uint32_t mode, uid_t uid, gid_t gid)
+{
+    uint32_t mask = EFS_SETATTR_MODE;
+    if (uid != (uid_t)-1)
+        mask |= EFS_SETATTR_UID;
+    if (gid != (gid_t)-1)
+        mask |= EFS_SETATTR_GID;
+    return setattr_rpc_dual_apply(ino, mask, mode, uid, gid, 0, 0, 0, 0, 0);
+}
+
 int efs_client_chown(efs_ino_t ino, uid_t uid, gid_t gid)
 {
     uint32_t mask = 0;

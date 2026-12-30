@@ -464,6 +464,31 @@ static int check_utimens_perm(fuse_ino_t ino, int to_set)
     return touch ? check_access(&row, ctx->uid, ctx->gid, W_OK) : -EPERM;
 }
 
+/* K467: authorize both parts of the kernel's chown on one permission
+ * row. No chmod may reach the member before the owner change. */
+static int fuse_chmod_chown(fuse_ino_t ino, mode_t mode, uid_t uid, gid_t gid)
+{
+    if (virt_kind(ino))
+        return -EACCES;
+    struct efs_inode row;
+    int rc = efs_client_rpc_getattr_permissions(g_client.export_id, ino, &row);
+    if (rc != EFS_OK)
+        return fuse_stat_errno(rc);
+    const struct fuse_ctx *ctx = ll_ctx();
+    if (ctx) {
+        if (ctx->uid != row.uid && !caller_capable(CAP_FOWNER, row.uid, -1))
+            return -EPERM;
+        gid_t group = gid == (gid_t)-1 ? row.gid : gid;
+        if ((mode & S_ISGID) && !caller_in_inode_group(group) &&
+            !caller_capable(CAP_FSETID, row.uid, group))
+            mode &= ~S_ISGID;
+    }
+    rc = check_chown_perm(&row, uid, gid);
+    if (rc)
+        return rc;
+    return efs_rc_to_errno(efs_client_chmod_chown(ino, mode, uid, gid));
+}
+
 static int fuse_setattr_apply(fuse_ino_t ino, struct stat *attr, int to_set,
                                 struct fuse_file_info *fi)
 {
@@ -476,15 +501,18 @@ static int fuse_setattr_apply(fuse_ino_t ino, struct stat *attr, int to_set,
      * Preserve explicit MODE handling and ordinary chmod ownership. */
     int mode_only = !(to_set & FUSE_SET_ATTR_SIZE) || !ctx ||
         ((to_set & FUSE_SET_ATTR_MODE) && caller_capable(CAP_FSETID, -1, -1));
-    if ((to_set & FUSE_SET_ATTR_MODE) && mode_only) {
-        rc = setattr_gone_by_path(efs_fuse_chmod_ino(ino, attr->st_mode), fi);
-        if (rc)
-            return rc;
-    }
+    int set_mode = (to_set & FUSE_SET_ATTR_MODE) && mode_only;
     if (to_set & (FUSE_SET_ATTR_UID | FUSE_SET_ATTR_GID)) {
         uid_t uid = (to_set & FUSE_SET_ATTR_UID) ? attr->st_uid : (uid_t)-1;
         gid_t gid = (to_set & FUSE_SET_ATTR_GID) ? attr->st_gid : (gid_t)-1;
-        rc = setattr_gone_by_path(efs_fuse_chown_ino(ino, uid, gid), fi);
+        if (set_mode)
+            rc = setattr_gone_by_path(fuse_chmod_chown(ino, attr->st_mode, uid, gid), fi);
+        else
+            rc = setattr_gone_by_path(efs_fuse_chown_ino(ino, uid, gid), fi);
+        if (rc)
+            return rc;
+    } else if (set_mode) {
+        rc = setattr_gone_by_path(efs_fuse_chmod_ino(ino, attr->st_mode), fi);
         if (rc)
             return rc;
     }

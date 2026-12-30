@@ -703,11 +703,6 @@ docs-check:
 
 # Developer navigation validation needs the pinned graphify environment and a
 # real Git index, unlike archived Linux code-gate trees. Keep it explicit.
-# Manual red cases. Keep out of test and test-all until the repair lands.
-.PHONY: red-k467
-red-k467:
-	python3 tests/k467_setattr.py
-
 .PHONY: code-graph-check
 code-graph-check:
 	sh scripts/rebuild-code-graph.sh
@@ -1191,6 +1186,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k167_victim_lease_recheck.py
 	python3 tests/test_k167_truncate_estale.py
 	python3 tests/test_k167_setattr_estale.py
+	python3 tests/k467_setattr.py
 	python3 tests/test_k510_setattr_resend.py
 	python3 tests/test_k510_truncate_attr.py
 	python3 tests/test_k121_late_truncate.py --judge-selftest
