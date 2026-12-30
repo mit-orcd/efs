@@ -1643,119 +1643,26 @@ int server_gc_inode_payload(struct efsd_server *s, efs_export_id_t eid, efs_ino_
  * empty scaffolding. Runs without the inode guard: the fence (journalled
  * before acceptance) already refuses every later PUT, and a PUT that held the
  * guard before the fence finished first. Idempotent. */
-/* K356: one inode's roots are removed in parallel when no other inode
- * removal is running. With several files, the reclaim threads already divide
- * the files among themselves. */
-struct gc_inode_job {
-    struct efsd_server *s;
-    efs_export_id_t eid;
-    efs_ino_t ino;
-    uint32_t roots, next;
-    int defer, has_count;
-};
-static unsigned gc_inode_active;
-static pthread_mutex_t gc_inode_active_mu = PTHREAD_MUTEX_INITIALIZER;
-
-static int gc_inode_root(struct efsd_server *s, efs_export_id_t eid, efs_ino_t ino, uint32_t r)
-{
-    char path[8192];
-    int rc;
-    format_ino_chunk_dir(path, sizeof(path), s->storage_paths[r], eid, ino, 0);
-    *strrchr(path, '/') = '\0';
-    do {
-        unsigned left = 4096;
-        rc = gc_dead_directory(s, path, &left, 0, eid, ino);
-    } while (rc == EFS_ERR_BUSY);
-    if (rc == EFS_OK) rc = gc_dead_ancestors(s, path);
-    return rc;
-}
-
-struct gc_inode_worker {
-    struct gc_inode_job *job;
-    uint64_t counted;
-    int failed_result;
-};
-
-static void *gc_inode_worker_main(void *arg)
-{
-    struct gc_inode_worker *w = arg;
-    struct gc_inode_job *j = w->job;
-    uint64_t *saved_count = t_gc_counted;
-    int saved_defer = t_gc_defer_sync;
-    t_gc_counted = j->has_count ? &w->counted : NULL;
-    t_gc_defer_sync = j->defer;
-    for (;;) {
-        uint32_t r = __atomic_fetch_add(&j->next, 1, __ATOMIC_RELAXED);
-        if (r >= j->roots) break;
-        int rc = gc_inode_root(j->s, j->eid, j->ino, r);
-        if (rc != EFS_OK && w->failed_result == EFS_OK)
-            w->failed_result = rc;
-    }
-    t_gc_counted = saved_count;
-    t_gc_defer_sync = saved_defer;
-    return NULL;
-}
-
-static int gc_inode_parallel(struct efsd_server *s, efs_export_id_t eid, efs_ino_t ino,
-                             uint64_t *counted, int durable, uint32_t n)
-{
-    struct gc_inode_job job = { .s=s, .eid=eid, .ino=ino, .roots=n,
-                                .defer=!durable, .has_count=counted != NULL };
-    struct gc_inode_worker workers[EFS_MAX_STORAGE_PATHS];
-    pthread_t threads[EFS_MAX_STORAGE_PATHS];
-    uint32_t nt=0;
-    memset(workers, 0, sizeof(workers));
-    for (uint32_t i=0;i<n;i++) workers[i].job=&job;
-    /* Only roots that hold this inode need a helper. */
-    uint32_t present=0;
-    for (uint32_t r=0;r<n;r++) {
-        char path[8192];
-        format_ino_chunk_dir(path,sizeof(path),s->storage_paths[r],eid,ino,0);
-        *strrchr(path,'/')='\0';
-        struct stat st;
-        if (lstat(path,&st)==0) present++;
-    }
-    for (uint32_t i=1;i<present;i++) {
-        if (pthread_create(&threads[nt],NULL,gc_inode_worker_main,&workers[i])!=0)
-            break;
-        nt++;
-    }
-    gc_inode_worker_main(&workers[0]);
-    for (uint32_t i=0;i<nt;i++) pthread_join(threads[i],NULL);
-    int rc=EFS_OK;
-    for (uint32_t i=0;i<n;i++) {
-        if (counted) *counted += workers[i].counted;
-        if (rc==EFS_OK && workers[i].failed_result!=EFS_OK)
-            rc=workers[i].failed_result;
-    }
-    return rc;
-}
-
 int server_gc_inode_delete(struct efsd_server *s, efs_export_id_t eid, efs_ino_t ino,
                            uint64_t *counted, int durable)
 {
     if (!s || !eid || ino <= EFS_ROOT_INO || efs_ino_is_meta_table(ino)) return EFS_ERR_INVAL;
     int rc = EFS_OK;
-    uint32_t n = s->storage_path_count ? s->storage_path_count : 1;
-    pthread_mutex_lock(&gc_inode_active_mu);
-    int parallel = n > 1 && n <= EFS_MAX_STORAGE_PATHS && gc_inode_active == 0;
-    gc_inode_active++;
-    pthread_mutex_unlock(&gc_inode_active_mu);
-    if (parallel) {
-        rc = gc_inode_parallel(s, eid, ino, counted, durable, n);
-    } else {
     t_gc_counted = counted;
     t_gc_defer_sync = !durable;
     for (uint32_t r = 0;
-         rc == EFS_OK && r < n; r++) {
-        rc = gc_inode_root(s, eid, ino, r);
+         rc == EFS_OK && r < (s->storage_path_count ? s->storage_path_count : 1); r++) {
+        char path[8192];
+        format_ino_chunk_dir(path, sizeof(path), s->storage_paths[r], eid, ino, 0);
+        *strrchr(path, '/') = '\0';
+        do {
+            unsigned left = 4096;
+            rc = gc_dead_directory(s, path, &left, 0, eid, ino);
+        } while (rc == EFS_ERR_BUSY);
+        if (rc == EFS_OK) rc = gc_dead_ancestors(s, path);
     }
     t_gc_counted = NULL;
     t_gc_defer_sync = 0;
-    }
-    pthread_mutex_lock(&gc_inode_active_mu);
-    gc_inode_active--;
-    pthread_mutex_unlock(&gc_inode_active_mu);
     if (rc != EFS_OK)
         __atomic_fetch_add(&s->gc_delete_errors, 1, __ATOMIC_RELAXED);
     return rc;
