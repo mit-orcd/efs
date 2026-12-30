@@ -263,7 +263,7 @@ def cell(cluster, owner, peer, fds, work):
           flush=True)
     size, tail = look(peer.path / 'late')
     check('held CLOSE released: the peer append lands at the old end or said why not',
-          not thread.is_alive() and ((size, tail) == (CHUNK + PART, add) if said_by_peer.get('close') == 'ok'
+          not thread.is_alive() and ((size, tail) == (CHUNK + PART, add) if said_by_peer.get('err') == 'ok'
                                      else (size, tail) == (CHUNK, b'')))
     began = time.monotonic()
     while time.monotonic() - began < 30 and any((peer.path / n).stat().st_size == old[n] for n in names):

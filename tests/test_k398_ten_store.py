@@ -8,7 +8,7 @@ import os, shutil, socket, struct, subprocess, sys, tempfile, time
 from pathlib import Path
 import k33_daemons as k
 
-CLUSTER, VERSION = 0x1c1f232398438619, 28
+CLUSTER, VERSION = 0x1c1f232398438619, 32
 
 
 def declare(cluster):

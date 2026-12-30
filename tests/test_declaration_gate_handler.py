@@ -74,4 +74,4 @@ for f in ['tests/live/expiry_lifecycle.py', 'tests/live/fragment_integrity.py', 
     assert hello in (root/f).read_text(), (f, 'declares with CLIENT_HELLO v23')
 assert 'PASS 2 old client' in (root/'scripts/evidence/w125/w125_p3_compat.sh').read_text() or \
        'check "2 daemons logged the refusal"' in (root/'scripts/evidence/w125/w125_p3_compat.sh').read_text(), 'compat script expects refusal'
-print('declaration gate: handler gates every frame before dispatch; every opener declares; protocol 28 exact PASS')
+print('declaration gate: handler gates every frame before dispatch; every opener declares; protocol 32 exact PASS')
