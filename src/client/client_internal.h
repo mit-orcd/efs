@@ -315,6 +315,10 @@ void efs_client_stage_unpin(efs_ino_t ino);
 void efs_client_append_reserved(efs_ino_t ino, uint64_t content_epoch);
 /* K188 (write.c): this client's last release of ino; the caller holds the inode's open stripe. */
 void efs_client_append_closed(efs_ino_t ino);
+/* K625/D256 (write.c): the give-back at the last release on a full store. */
+uint64_t efs_client_append_granted(efs_ino_t ino);
+int efs_client_give_back_drop(efs_ino_t ino);
+void efs_client_give_back_kept(efs_ino_t ino, const char *reason, int rc);
 /* K273: note a staged append's end; whether a write ending at `end` must publish the file first. */
 void efs_client_append_staged(efs_ino_t ino, uint64_t end);
 int efs_client_append_ahead(efs_ino_t ino, uint64_t end);

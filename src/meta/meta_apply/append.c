@@ -1706,6 +1706,35 @@ int efs_meta_append_session_next(struct efs_kv *kv,uint32_t shard,
     *found=scan.found;return EFS_OK;
 }
 
+/* K625: the highest OPEN reservation of ino that *session (uuid, epoch) was granted before sequence session->seq. */
+struct owned_top { const struct efs_opid *s; uint64_t off; int found, rc; };
+static int owned_top_row(void *user,const uint8_t *key,uint32_t kl,const uint8_t *val,uint32_t vl)
+{
+    struct owned_top *o=user;struct append_rsv r;(void)key;
+    if(kl!=27 || vl!=APPEND_RSV_VAL || unpack_append_rsv(val,vl,&r)!=EFS_OK) {o->rc=EFS_ERR_PROTO;return 1;}
+    if(r.state==APPEND_OPEN && r.epoch==o->s->session_epoch && r.seq<o->s->seq &&
+       !memcmp(r.uuid,o->s->client_uuid,EFS_OPID_UUID_LEN) && (!o->found || r.off>o->off)) {
+        o->off=r.off;o->found=1;
+    }
+    return 0;
+}
+int efs_meta_apply_append_owned_top(struct efs_kv *kv,efs_ino_t ino,uint64_t generation,
+    const struct efs_opid *session,uint64_t *offset)
+{
+    struct efs_meta_row row;uint8_t prefix[EFS_KV_KEY_MAX];uint32_t pl;
+    if(!kv || !ino || !session || !offset)return EFS_ERR_INVAL;
+    int rc=efs_meta_apply_get_inode(kv,ino,&row);
+    if(rc==EFS_OK && row.generation!=generation)rc=EFS_ERR_NOT_FOUND;
+    if(rc!=EFS_OK)return rc;
+    struct owned_top o={.s=session};
+    rc=efs_kv_key_append_rsv_prefix(efs_kv_inode_shard(ino),ino,generation,prefix,&pl);
+    if(rc==EFS_OK)rc=efs_kv_scan_prefix(kv,prefix,pl,owned_top_row,&o);
+    if(o.rc!=EFS_OK)return o.rc;
+    if(rc!=EFS_OK)return rc;
+    if(!o.found)return EFS_ERR_NOT_FOUND;
+    *offset=o.off;return EFS_OK;
+}
+
 /* K194: 1 when *session holds an OPEN reservation of ino, 0 when the scan met none, negative when it cannot tell. */
 struct append_owns { const struct efs_opid *s; int owns, rc; };
 static int append_owns_row(void *user,const uint8_t *key,uint32_t kl,const uint8_t *val,uint32_t vl)

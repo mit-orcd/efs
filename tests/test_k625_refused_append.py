@@ -155,6 +155,10 @@ def cell(cluster, owner, peer, fds):
         landed = landed and not err and not flushed and (size, tail) == (CHUNK + len(end), end)
     check('f later appends land at the old end', landed)
 
+    said = re.findall(r'^.*?give-back.*$', owner.logp.read_text(errors='replace'), re.M)
+    print(*said, sep='\n', flush=True)
+    check('one give-back line per dropped file, at the old end',
+          sum(f'from={CHUNK} bytes={PART}' in line for line in said) == len(names))
     failed = [what for what, passed in results.items() if not passed]
     print(f'RESULT {"PASS" if not failed else "FAIL " + "; ".join(failed)}', flush=True)
     return 1 if failed else 0

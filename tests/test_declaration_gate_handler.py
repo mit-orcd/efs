@@ -13,7 +13,7 @@ for path in [root/'include', root/'src', root/'tests', root/'scripts']:
     for f in path.rglob('*'):
         if f.is_file() and f.suffix in ('.c', '.h', '.py', '.sh') and f != Path(__file__).resolve():
             assert 'EFS_PROTOCOL_' + 'MIN_VERSION' not in f.read_text(errors='replace'), f
-assert re.search(r'#define EFS_PROTOCOL_VERSION 28u /\* 1\.0\.2: K546; the number is shared by the 1\.0\.2 changes \*/\n', proto), 'protocol 28 = every request gated, every mutation names a session (K5), every data PUT names a ticket (K13)'
+assert re.search(r"#define EFS_PROTOCOL_VERSION 32u /\* 1\.0\.4: K625's lease-edge bit", proto), 'protocol 32 = every request gated, every mutation names a session (K5), every data PUT names a ticket (K13)'
 
 # Client metadata messages added after W153 (READLINK, K-soak merge) are refused before formation too.
 unformed = handler[handler.index('static int unformed_metadata('):]

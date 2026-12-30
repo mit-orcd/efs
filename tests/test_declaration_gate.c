@@ -94,6 +94,8 @@ static void test_policy(void)
     CHECK(efs_client_hello_check(&h, sizeof(h)) == EFS_OK, "features do not gate");
     h.version = EFS_PROTOCOL_VERSION + 1;
     CHECK(efs_client_hello_check(&h, sizeof(h)) == EFS_ERR_PROTO, "newer version refused");
+    h.version = 28; /* 1.0.3: a member or mount without K625's lease-edge bit */
+    CHECK(efs_client_hello_check(&h, sizeof(h)) == EFS_ERR_PROTO, "1.0.3's protocol refused");
     h.version = EFS_PROTOCOL_VERSION - 1;
     CHECK(efs_client_hello_check(&h, sizeof(h)) == EFS_ERR_PROTO, "older version refused");
     h.version = 0;

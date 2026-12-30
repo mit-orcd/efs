@@ -2930,7 +2930,7 @@ int efs_client_rpc_lease_edge(efs_ino_t ino,uint64_t generation,
     *known=0;
     if(!ino || !generation || !q || !efs_opid_req_valid(q) ||
        !q->id.session_epoch || q->ack>=q->id.seq || probe<0 || probe>1 ||
-       !flags || (flags&~7u) || (flags&3u)==3u ||
+       !flags || (flags&~15u) || (flags&3u)==3u || ((flags&EFS_LEASE_EDGE_GIVE_BACK) && !(flags&EFS_LEASE_EDGE_CLOSE)) ||
        !!(flags&EFS_LEASE_EDGE_CLEAR_PENDING)!=!!pending_token)return EFS_ERR_INVAL;
     uint8_t command[EFS_MD_SESS_LEASE_EDGE_LEN]={EFS_MD_CMD_SESSION,
         probe?EFS_MD_SESS_LEASE_PROBE_DEFERRED:EFS_MD_SESS_LEASE_EDGE_DEFERRED};
@@ -3363,7 +3363,8 @@ int efs_client_lease_begin(struct efs_client_lease_request *r,efs_ino_t ino,
         env_opid_verbose = getenv("EFS_OPID_TRACE_VERBOSE") != NULL;
         __atomic_store_n(&env_opid_verbose_s, env_opid_verbose, __ATOMIC_RELEASE);
     }
-    if (!r || !ino || !generation || !flags || (flags & ~7u) ||
+    if (!r || !ino || !generation || !flags || (flags & ~15u) ||
+        ((flags & EFS_LEASE_EDGE_GIVE_BACK) && !(flags & EFS_LEASE_EDGE_CLOSE)) ||
         (flags & 3u) == 3u ||
         !!(flags & EFS_LEASE_EDGE_CLEAR_PENDING) != !!token)
         return EFS_ERR_INVAL;

@@ -177,6 +177,10 @@ int efs_meta_apply_append_owns(struct efs_kv *, efs_ino_t, const struct efs_opid
 /* Completes the OPEN reservations of *session (required) that end at or below published_size. */
 int efs_meta_apply_append_catchup(struct efs_kv *, efs_ino_t, uint64_t generation,
     uint64_t content_epoch, uint64_t published_size, uint32_t limit, const struct efs_opid *session);
+int efs_meta_apply_append_owned_top(struct efs_kv *kv, efs_ino_t ino, uint64_t generation,
+    const struct efs_opid *session, uint64_t *offset);
+int efs_meta_give_back_append(struct efs_kv *kv, efs_ino_t ino, uint64_t generation, const struct efs_opid *close_id,
+    const struct efs_txid *tx, const struct efs_meta_append_ops *ops, void *ctx, unsigned *wait);
 int efs_meta_retire_append_barriers(struct efs_kv *, efs_ino_t,
     const struct efs_opid *session, const struct efs_txid *,
     const struct efs_meta_append_ops *, void *ctx);

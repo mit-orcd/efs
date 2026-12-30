@@ -7289,7 +7289,7 @@ static int host_submit_serves_forward(const uint8_t *payload, uint32_t plen, uin
         return 0;
     if (plen >= 2 && payload[1] == EFS_MD_REQ_EXPIRY_DELETE)
         return 0;
-    if (plen >= 2 && payload[1] == EFS_MD_REQ_CLOSE_APPEND_NEXT)
+    if (plen >= 2 && (payload[1] == EFS_MD_REQ_CLOSE_APPEND_NEXT || payload[1] == EFS_MD_REQ_GIVE_BACK_APPEND))
         return 0;
     return !(plen >= 2 && payload[1] == EFS_MD_REQ_DIR_MIGRATE);
 }
@@ -12105,6 +12105,7 @@ static int orphan_scan_cb(void *user, const uint8_t *key, uint32_t kl,
 static int host_append_close_batched(struct efs_raft_host *,efs_ino_t,uint64_t,
     const uint8_t[EFS_CLOSE_STEP_VALUE],const struct efs_txid *,int *,unsigned *);
 
+static int host_give_back_append(struct efs_raft_host *h,const uint8_t *cmd);
 static int host_close_append_step(struct efs_raft_host *h,efs_ino_t ino,
     const uint8_t identity[EFS_CLOSE_STEP_VALUE]);
 static int host_session_cleanup_probe(struct efs_raft_host *,const uint8_t *,uint8_t,int *,uint64_t *);
@@ -19341,6 +19342,40 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         out->rc=rc;out->salt=rc==EFS_OK?salt:0;out->index=idx;
         out->leader_hint=hint;return;
     }
+    if(clen && cmd[0]==EFS_MD_REQ_GIVE_BACK_APPEND) {
+        if(clen!=EFS_MD_REQ_GIVE_BACK_APPEND_LEN || !rd64be(cmd+1) ||
+           group!=efs_raft_shard_group(efs_kv_inode_shard(rd64be(cmd+1)))) {
+            out->rc=EFS_ERR_INVAL;return;
+        }
+        uint8_t groups[2];host_need_both(groups);
+        if(!host_hosts(h,groups[0]) || !host_hosts(h,groups[1])) {
+            out->rc=EFS_ERR_NOT_PRIMARY;out->leader_hint=host_hint_peer(h,groups,2);return;
+        }
+        out->rc=host_give_back_append(h,cmd);return;
+    }
+    /* K625: the give-back bit ends here. The CLOSE that goes on (to the log, to a forward, to a probe) is plain. */
+    uint8_t plain[EFS_MD_SESS_LEASE_EDGE_LEN];
+    if(clen==EFS_MD_SESS_LEASE_EDGE_LEN && cmd[0]==EFS_MD_CMD_SESSION &&
+       (cmd[1]==EFS_MD_SESS_LEASE_EDGE_DEFERRED || cmd[1]==EFS_MD_SESS_LEASE_PROBE_DEFERRED) &&
+       (cmd[57]&EFS_LEASE_EDGE_GIVE_BACK)) {
+        memcpy(plain,cmd,clen);
+        plain[57]&=(uint8_t)~EFS_LEASE_EDGE_GIVE_BACK;
+        struct efs_opid_req q;efs_ino_t ino;uint64_t gen,token;unsigned flags;
+        if(host_unpack_lease_edge(plain,clen,&q,&ino,&gen,&flags,&token)!=EFS_OK ||
+           !(flags&EFS_LEASE_EDGE_CLOSE) || group!=efs_raft_shard_group(efs_kv_inode_shard(ino))) {
+            out->rc=EFS_ERR_INVAL;return;
+        }
+        if(cmd[1]==EFS_MD_SESS_LEASE_EDGE_DEFERRED) {
+            uint8_t back[EFS_MD_REQ_GIVE_BACK_APPEND_LEN]={EFS_MD_REQ_GIVE_BACK_APPEND};
+            wr64be(back+1,ino);wr64be(back+9,gen);
+            memcpy(back+17,q.id.client_uuid,EFS_OPID_UUID_LEN);
+            wr32be(back+33,q.id.session_epoch);wr64be(back+37,q.id.seq);
+            rc=host_give_back_append(h,back);
+            /* Unfinished: BUSY, nothing proposed; the retained CLOSE comes again. */
+            if(rc!=EFS_OK){out->rc=EFS_ERR_BUSY;out->leader_hint=hint;return;}
+        }
+        cmd=plain;
+    }
     if(clen>=2 && cmd[0]==EFS_MD_CMD_SESSION &&
        (cmd[1]==EFS_MD_SESS_LEASE_EDGE_DEFERRED || cmd[1]==EFS_MD_SESS_LEASE_PROBE_DEFERRED)) {
         struct efs_opid_req q;efs_ino_t ino;uint64_t gen,token;unsigned flags;
@@ -25081,6 +25116,30 @@ static int host_session_cleanup_probe(struct efs_raft_host *h,const uint8_t *cmd
     }
     return EFS_OK;
 }
+/* K625: every reservation the CLOSE in cmd (EFS_MD_REQ_GIVE_BACK_APPEND) gives back, highest first, on a member of
+ * both groups. EFS_OK: none is left. */
+static int host_give_back_append(struct efs_raft_host *h,const uint8_t *cmd)
+{
+    efs_ino_t ino=rd64be(cmd+1);
+    struct efs_opid id={0};
+    memcpy(id.client_uuid,cmd+17,EFS_OPID_UUID_LEN);id.session_epoch=rd32be(cmd+33);id.seq=rd64be(cmd+37);
+    uint8_t groups[2];host_need_both(groups);
+    if(!host_hosts(h,groups[0]) || !host_hosts(h,groups[1])) {
+        int target=host_pick_peer(h,groups,2,-1);
+        if(target<0)return EFS_ERR_NOT_PRIMARY;
+        struct efs_msg_raft_mkfs_reply reply;
+        return host_remote_cmd(h,efs_raft_shard_group(efs_kv_inode_shard(ino)),cmd,EFS_MD_REQ_GIVE_BACK_APPEND_LEN,
+                               &reply,target);
+    }
+    int hint=-1,rc=host_append_authority(h,&hint);
+    while(rc==EFS_OK) {
+        struct host_resize_ctx ctx={h,&hint};struct efs_txid tx;fill_txid(h,&tx);
+        unsigned wait=EFS_META_APPEND_WAIT_NONE;
+        rc=efs_meta_give_back_append(h->kv,ino,rd64be(cmd+9),&id,&tx,&host_append_ops,&ctx,&wait);
+    }
+    return rc==EFS_ERR_NOT_FOUND?EFS_OK:rc;
+}
+
 static int host_close_append_step(struct efs_raft_host *h,efs_ino_t ino,
     const uint8_t identity[EFS_CLOSE_STEP_VALUE])
 {

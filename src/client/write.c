@@ -12167,6 +12167,16 @@ void efs_client_append_staged(efs_ino_t ino, uint64_t end)
     pthread_mutex_unlock(&g_size_owed_mu);
 }
 
+/* End of the last append staged here and not yet seen published; 0 none. */
+uint64_t efs_client_append_granted(efs_ino_t ino)
+{
+    pthread_mutex_lock(&g_size_owed_mu);
+    struct size_owed *o = *report_owed_find(ino);
+    uint64_t end = o ? o->granted : 0;
+    pthread_mutex_unlock(&g_size_owed_mu);
+    return end;
+}
+
 /* 1: a write() ending at `end` must publish the file first. */
 int efs_client_append_ahead(efs_ino_t ino, uint64_t end)
 {
@@ -12932,6 +12942,86 @@ static void report_lost_end(efs_ino_t ino)
         return;
     if (efs_client_lost_clear_if(ino, lost))
         wb_loss_ended(ino);
+}
+
+/* K625: a give-back that was due and did not happen; the CLOSE is plain and the bytes stay, as before. */
+void efs_client_give_back_kept(efs_ino_t ino, const char *reason, int rc)
+{
+    fprintf(stderr, "give-back-kept ino=%llu reason=%s rc=%d\n", (unsigned long long)ino, reason, rc);
+}
+
+/* 1: a REPORT of ino is in flight or unresolved; arriving after the take-back it would be an ordinary publication. */
+static int pub_unresolved(efs_ino_t ino)
+{
+    int held = 0;
+    pthread_mutex_lock(&g_client.dirty_mu);
+    for (int i = 0; i < PUB_SLOTS && !held; i++)
+        held = pub_slot_holds(i, ino);
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    return held;
+}
+
+/* The chunk that holds `from` keeps its bytes below it. A whole image needs a record of this mount's own bytes to be
+ * cut; without one the cut would give up the whole chunk, so it is made before anything is noted. 0: no memory. */
+static int give_back_prepare(efs_ino_t ino, uint64_t from)
+{
+    uint64_t cs = data_chunk_size();
+    uint32_t ci = (uint32_t)(from / cs), s = dcache_slot(ino, ci);
+    int ok = 1;
+    if (!(from % cs))
+        return 1;
+    pthread_mutex_lock(dcache_mu(s));
+    struct dcache_ent *e = dcache_find(s, ino, ci);
+    if (e && e->base_gen == EFS_CHUNK_BASE_UNCOND && !e->own) {
+        if ((e->own = dcache_own_new(e->len)) != NULL) {
+            dcache_own_mark(e->own, 0, e->len, 1);
+            dcache_own_mark(DCACHE_OWN_SINCE(e->own), 0, e->len, 1);
+        } else {
+            ok = 0;
+        }
+    }
+    pthread_mutex_unlock(dcache_mu(s));
+    return ok;
+}
+
+/* D256: the last release of ino on this mount, its flush just refused for room. Drops what is not stored from the
+ * first unfinished append on (the published size: no append of this mount that is not stored starts below it).
+ * 1: dropped, the caller's CLOSE gives the reservations back. Caller holds the open-edge and append stripes. */
+int efs_client_give_back_drop(efs_ino_t ino)
+{
+    struct efs_inode row;
+    int rc = efs_client_stat_refresh(ino, &row);
+    if (rc != EFS_OK) {
+        efs_client_give_back_kept(ino, "stat", rc);
+        return 0;
+    }
+    uint64_t lost = UINT64_MAX, from = efs_client_published(ino, &lost), end = efs_client_append_granted(ino);
+    if (end <= from)
+        return 0; /* every append is stored */
+    if (pub_unresolved(ino)) {
+        efs_client_give_back_kept(ino, "report-unresolved", EFS_ERR_BUSY);
+        return 0;
+    }
+    if (!give_back_prepare(ino, from)) {
+        efs_client_give_back_kept(ino, "record", EFS_ERR_NOMEM);
+        return 0;
+    }
+    if (!efs_client_lost_note(ino, 0, end)) {
+        efs_client_give_back_kept(ino, "note", EFS_ERR_NOMEM);
+        return 0;
+    }
+    if (from % data_chunk_size()) {
+        uint32_t ci = (uint32_t)(from / data_chunk_size()), s = dcache_slot(ino, ci);
+        pthread_mutex_lock(dcache_mu(s));
+        struct dcache_ent *e = dcache_find(s, ino, ci);
+        if (e && e->data)
+            (void)dcache_cut_at_lost(e, s);
+        pthread_mutex_unlock(dcache_mu(s));
+    }
+    report_lost_end(ino);
+    fprintf(stderr, "give-back ino=%llu from=%llu bytes=%llu\n", (unsigned long long)ino, (unsigned long long)from,
+            (unsigned long long)(end - from));
+    return 1;
 }
 
 static void report_lost_ends(efs_ino_t only_ino, const struct dirty_snap *ds)
