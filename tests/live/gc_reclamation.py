@@ -942,7 +942,7 @@ try:
         node=holders[-1]
         servers[node].kill();servers[node].wait()
         print('K568 stopped node',node+1,'pid',servers[node].pid,flush=True)
-        body=b''.join(hashlib.sha256(b'k568-new-%d'%i).digest()*(4096//32) for i in range(9*8))  # same length as create(): 9 x 1 MiB
+        body=b''.join(hashlib.sha256(b'k568-new-%d'%i).digest()*(4096//32) for i in range(9*256))  # same length as create(): 9 x 1 MiB
         os.lseek(fd,0,os.SEEK_SET)
         written=0
         while written<len(body):written+=os.write(fd,body[written:])
