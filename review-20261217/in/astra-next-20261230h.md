@@ -4,10 +4,11 @@ only" in G4) are what make the figures usable. This is measurement work on Mike'
 own test clusters, as your normal login user. No product change, no commits, no board messages, no messages to
 other sessions. Same rules as package G for hosts (only through the tracker at 127.0.0.1:8765, session and agent
 as before, activity `cluster`, hosts shared, give each hold back when its part ends), ports 24200 to 24399,
-screens, and reports. Members on fcstor011 or fcstor012, mounts on the host among fstor007 and fcstor003 to 006
-that the tracker gives you; a release test runs on some of them tonight, so if a checkout is declined take
-another of these, and if none is free go on with a part that needs no host (H1, H3a) and try again after it.
-Nothing on fcstor010. Run names start with astra-h-. After this text you get no further answers; if your tooling
+screens, and reports. Members on fcstor011 or fcstor012. Mounts on fcstor003 only: a release test runs on
+fstor007 and fcstor004 to 006 tonight, and eight busy mounts beside it would bend its figures and yours. If the
+tracker declines fcstor003, go on with a part that needs no host (H1, H3a) and try again after each part. Use
+fstor007 or fcstor004 to 006 only once the tracker shows no hold of the release sessions on them. fcstor003 is
+shared with another worker's builds; say so beside the figures of H2. Nothing on fcstor010. Run names start with astra-h-. After this text you get no further answers; if your tooling
 declines a step, write NOTRUN with the reason in one line, do not try it in another form, go on with the next
 step. Never more than three things running at once.
 
@@ -43,6 +44,7 @@ Fresh cluster of three members; 4 mounts and then 8 mounts, as in G1 (12 writers
 writer, 10,000 empty creates per mount). Two runs per case, because a system call counter slows the members:
 run A as in G1 with no counter; run B with `strace -f -c -e trace=fsync,fdatasync,sync_file_range,pwrite64,pwritev
 -p <pid of the leader of group 0>` on that one member for the timed interval.
+If strace is not on the member's host, the sync columns are NOTRUN; install nothing.
 Before and after every run read `efs-mgmt raft-status` on all three members and keep the two outputs.
  | Mounts | Run | Creates/s in sum | Log entries committed, group 0 / group 2 (difference of the two readings) | Sync calls on the traced member | Entries per sync call | Mean seconds per sync call | Share of the interval inside sync calls |
 Also from /proc/<pid>/status of each member at the end of each run A: the number of threads, beside the number
