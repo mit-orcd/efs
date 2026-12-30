@@ -336,28 +336,38 @@ void server_handle_conn(struct efs_conn *conn)
             len = ntohl(len);
             if (len == 0 || len > EFS_MSG_MAX_LEN)
                 break;
-            if (efs_recv_all(fd, &type, 1) != 0)
-                break;
             payload_len = len - 1;
-            if (payload_len > 0) {
-                if (payload_len <= EFS_HANDLER_TLS_MAX) {
-                    if (tls_payload_cap < payload_len) {
-                        uint8_t *nb = realloc(tls_payload, payload_len);
+            /* Reuse an aligned payload with the type in the byte before it.
+             * Keep the allocation base for realloc and cleanup. On growth
+             * still wait for the type before allocating from a length alone. */
+            const size_t pad = __BIGGEST_ALIGNMENT__;
+            if (payload_len && payload_len <= tls_payload_cap) {
+                uint8_t *body = tls_payload + pad;
+                if (efs_recv_all(fd, body - 1, len) != 0)
+                    break;
+                type = body[-1];
+                payload = body;
+            } else {
+                if (efs_recv_all(fd, &type, 1) != 0)
+                    break;
+                if (payload_len) {
+                    if (payload_len <= EFS_HANDLER_TLS_MAX) {
+                        uint8_t *nb = realloc(tls_payload, pad + payload_len);
                         if (!nb)
                             break;
                         tls_payload = nb;
                         tls_payload_cap = payload_len;
+                        payload = nb + pad;
+                    } else {
+                        payload = malloc(payload_len);
+                        if (!payload)
+                            break;
+                        to_free = payload;
                     }
-                    payload = tls_payload;
-                } else {
-                    payload = malloc(payload_len);
-                    if (!payload)
+                    if (efs_recv_all(fd, payload, payload_len) != 0) {
+                        free(to_free);
                         break;
-                    to_free = payload;
-                }
-                if (efs_recv_all(fd, payload, payload_len) != 0) {
-                    free(to_free);
-                    break;
+                    }
                 }
             }
         }
