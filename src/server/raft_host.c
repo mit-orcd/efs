@@ -22498,8 +22498,9 @@ static void host_lookup_once(efs_ino_t parent, const char *name,
     if (prof)
         p3 = now_us_();
     if (rc == EFS_OK)
-        rc = efs_meta_apply_getattr_rev(h->kv, dent.ino, host_txn_read_coord, &txn, &st, &lk_rev,
-                                        &lk_epoch);
+        rc = efs_meta_apply_getattr_cached(h->kv, dent.ino, efs_kv_lsm_ino_revision,
+                                           host_txn_read_coord, &txn, &st, &lk_rev,
+                                           &lk_epoch);
     if (rc != EFS_OK && txn.unhosted_coordinator) {
         uint8_t need[2];host_need_both(need);
         host_fwd_lookup(h,parent,name,reply,need,2);
