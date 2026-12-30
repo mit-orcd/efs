@@ -415,6 +415,16 @@ def cell(cluster, owner, peer, fds, work):
     print(f'ovf: reopened on the full store, open()={name_of(err)} fsync()={name_of(synced)} close()={name_of(closed)}; '
           f'the other mount sees a change={stored_yet}', flush=True)
     check('ovf: on the full store the kept overwrite is not said to be stored', stored_yet or bool(err or synced))
+    ro, ro_err = outcome(os.open, owner.path / 'ovf', os.O_RDONLY)
+    ro_synced = None
+    if not ro_err:
+        _, ro_synced = outcome(os.fsync, ro)
+        outcome(os.close, ro)
+    stored_yet = (peer.path / 'ovf').read_bytes() != content['ovf']
+    print(f'ovf: O_RDONLY open()={name_of(ro_err)} fsync()={name_of(ro_synced) if not ro_err else "not reached"}; '
+          f'the other mount sees a change={stored_yet}', flush=True)
+    check('ovf: on the full store fsync() of a read descriptor does not say ok for unsaved bytes',
+          stored_yet or bool(ro_err or ro_synced))
 
     cluster.stop(3)
     cluster.start(3, quota='1G')
