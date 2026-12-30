@@ -36,5 +36,5 @@ files). It is steps 1 to 4 of the next text, which replaces the earlier one.
 
 ## For the rows (the tech lead's)
 
-- Candidate for a new row once Astra has classified it: the count of 200,002. No number asked yet.
+- The count of 200,002 is explained: [the load program counted two names twice](listing-200002-20261229.md); the directory holds 200,000. No row.
 - Start time of a follower growing with the file count: 25 s at 67 million files.
