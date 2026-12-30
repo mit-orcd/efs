@@ -12941,8 +12941,16 @@ static uint32_t report_drop_rest(efs_ino_t ino, uint32_t *chunks, uint64_t *byte
         }
         pthread_mutex_unlock(&g_dcache.shard[sh]);
     }
-    for (uint32_t k = 0; k < n; k++)
+    for (uint32_t k = 0; k < n; k++) {
+        /* K625: the give-back drops the old identity, by chunk, after the slot lock. Every PUT of a dirty entry is
+         * started under the slot's io lock, so holding it keeps a new identity out until the old one is gone. */
+        pthread_mutex_t *io = ino == t_give_back_drop ? dcache_io_mu(dcache_slot(ino, ci[k])) : NULL;
+        if (io)
+            pthread_mutex_lock(io);
         left += !report_drop_chunk(ino, ci[k], 0, chunks, bytes, kept);
+        if (io)
+            pthread_mutex_unlock(io);
+    }
     free(ci);
     unit_retire_dead(ino);
     return left + (*kept - was_kept);
