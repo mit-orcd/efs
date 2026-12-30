@@ -184,17 +184,18 @@ static void late_copy(int reject)
  efs_ino_t ino;uint64_t gen,size;uint32_t open;struct efs_kv *kv=fixture(&ino,&gen);
  struct efs_opid_req a=identity(42,1,0),close_a=identity(42,5,0);
  assert(grant(kv,ino,&a)==200);assert(grant(kv,ino,&(struct efs_opid_req){.id={.client_uuid={42},.session_epoch=1,.seq=2}})==208);
- struct efs_meta_pub p=publication(ino,gen,2,216,0);
+ struct efs_meta_pub p=publication(ino,gen,0,216,0);p.expected_gen=10; /* the chunk that holds the appended bytes */
  p.ticketed=1;p.fresh_object=1;p.put_fragment_len=32;p.put_member_mask=(1u<<EFS_NUM_FRAGMENTS)-1;
  p.put_id.client_uuid[0]=42;p.put_id.session_epoch=1;p.put_id.seq=3;p.publication_id=p.put_id;
- p.candidate_gen=efs_meta_candidate_gen(p.put_id.client_uuid,1,3,2,0);
+ p.candidate_gen=efs_meta_candidate_gen(p.put_id.client_uuid,1,3,0,0);
  for(unsigned i=0;i<EFS_NUM_FRAGMENTS;i++)memset(p.ch.checksums[i],i+1,EFS_SUM_SIZE);
  struct efs_put_ticket t;
- int est=efs_session_establish(kv,efs_kv_lane_shard(ino,2%EFS_META_LANES),a.id.client_uuid,1);assert(est==EFS_OK || est==EFS_ERR_EXIST);
+ int est=efs_session_establish(kv,efs_kv_lane_shard(ino,0),a.id.client_uuid,1);assert(est==EFS_OK || est==EFS_ERR_EXIST);
  assert(efs_put_ticket_from_pub(&p,&t)==EFS_OK);
  int admitted=efs_put_ticket_admit(kv,&t);
  if(admitted!=EFS_OK){fprintf(stderr,"late_copy: admit rc=%d\n",admitted);abort();}
- assert(efs_meta_apply_publish(kv,&p)==EFS_ERR_BUSY); /* the bar: no receipt, the ticket stays admitted */
+ int bar=efs_meta_apply_publish(kv,&p); /* the bar: no receipt, the ticket stays admitted */
+ if(bar!=EFS_ERR_BUSY){fprintf(stderr,"late_copy: first publish rc=%d\n",bar);abort();}
  if(reject)assert(efs_put_ticket_reject_only(kv,&t)==EFS_OK);
  while(give_back(kv,ino,gen,&close_a)==EFS_OK){}
  state(kv,ino,&open,&size);assert(!open && size==200);
