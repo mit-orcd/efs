@@ -9,5 +9,6 @@ Result: [level2-104-20261230.md](../../../docs/status/2026-12/level2-104-2026123
 | K589 cuts | [A2.list](A2.list) through `rows.sh` in the A tree |
 | p1b, p1c items, K629 (fstor007, after p1) | [p1x.sh](p1x.sh) `S`, then `tests/test_efs_build.py` once in a clone checked out at S's tree |
 | POSIX suites | [posix.sh](posix.sh) `S tcp\|rdma RUNDIR MOUNTROOT [mlx5_2 IP]` |
+| K208 control (not run; needs both sources sent) | [k208_control.py](k208_control.py) on fstor007 |
 
 The generator is [gen.py](gen.py), the host driver [host.sh](host.sh).
