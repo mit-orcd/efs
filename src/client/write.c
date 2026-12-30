@@ -397,7 +397,7 @@ void efs_wb_loss_cleared(efs_ino_t ino)
 static void wb_error_tell_next(efs_ino_t ino)
 {
     pthread_mutex_lock(&g_wb_error_mu);
-    struct wb_inode_error *n = wb_error_get(ino, 0);
+    struct wb_inode_error *n = wb_error_get(ino, 1); /* the last release closed the descriptions: none is left */
     if (n) {
         efs_wb_error_lose(&n->state);
         n->state.unreported = 1;
@@ -13123,8 +13123,9 @@ int efs_client_give_back_drop(efs_ino_t ino, uint64_t from)
     }
     report_lost_end(ino);
     t_give_back_drop = 0;
-    if (efs_client_lost_byte(ino) != UINT64_MAX) { /* no memory inside the drop: the next fsync() is told */
-        efs_client_give_back_kept(ino, "mark", EFS_ERR_NOMEM);
+    /* No memory inside the drop, or a PUT or writer that started after give_back_blocked(): the next fsync() is told. */
+    if (efs_client_lost_byte(ino) != UINT64_MAX) {
+        efs_client_give_back_kept(ino, "mark", EFS_OK); /* which of them is not known here */
         wb_error_tell_next(ino);
     }
     fprintf(stderr, "give-back ino=%llu from=%llu bytes=%llu\n", (unsigned long long)ino, (unsigned long long)from,
