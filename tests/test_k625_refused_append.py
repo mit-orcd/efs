@@ -59,6 +59,15 @@ def stays(path, old=CHUNK):
     return look(path, old) == (old, b'')
 
 
+def slot(ino):  # include/efs/common.h efs_ino_lock_slot(ino, OPEN_EDGE_SHARDS)
+    m = (1 << 64) - 1
+    ino ^= ino >> 33
+    ino = ino * 0xff51afd7ed558ccd & m
+    ino ^= ino >> 33
+    ino = ino * 0xc4ceb9fe1a85ec53 & m
+    return (ino ^ ino >> 33) % 64
+
+
 def cell(cluster, owner, peer, fds, work):
     env = cluster.env
     names = ('closed', 'held', 'reader', 'mid')
@@ -93,6 +102,23 @@ def cell(cluster, owner, peer, fds, work):
             assert os.pwrite(fds[name], stored[:PART], 0) == PART
             os.fsync(fds[name])
         fds[name + '-p'] = os.open(owner.path / name, os.O_WRONLY)
+    # 'order': a flush that holds the file's append stripe while the last release wants to drop; 'near' shares its
+    # open-edge stripe.
+    old['order'] = CHUNK
+    fds['order'] = os.open(owner.path / 'order', os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    assert os.pwrite(fds['order'], stored, 0) == CHUNK
+    os.fsync(fds['order'])
+    for _ in range(3):
+        assert os.pwrite(fds['order'], stored[:PART], 0) == PART
+        os.fsync(fds['order'])
+    want = slot(os.fstat(fds['order']).st_ino)
+    for i in range(4000):
+        near = owner.path / f'near-{i}'
+        os.close(os.open(near, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        if slot(near.stat().st_ino) == want:
+            break
+    else:
+        raise AssertionError('no file on the same open-edge stripe')
     # Fill member 3 from the peer, so the owner has no refusal to remember and its write() is not refused up front
     # (K176). Large files first, then small ones, each until one is refused.
     for size in (1 << 20, CHUNK, PART):
@@ -281,6 +307,52 @@ def cell(cluster, owner, peer, fds, work):
             check('no append is staged over an unpublished pwrite(), so nothing is dropped',
                   not lines_of or bool(err))
 
+    # A flush takes the append stripe and then waits for the publication slot: the releaser must not hold the slot and
+    # wait for the stripe.
+    def count(tag):
+        return owner.logp.read_text(errors='replace').count(tag)
+
+    def until(tag, n):
+        began = time.monotonic()
+        while count(tag) < n:
+            assert time.monotonic() - began < 30, f'no {tag}'
+            time.sleep(0.05)
+
+    stripe = work / 'flush-stripe-hold'
+    held = count('test-give-back-hold')
+    hold.touch()
+    if not refused('order: close()', os.close, fds.pop('order')):
+        print('NOTRUN: the flush was not refused ENOSPC', flush=True)
+        return 77
+    until('test-give-back-hold', held + 1)
+    stripe.touch()
+    cut = {}
+    truncating = threading.Thread(
+        target=lambda: cut.update(err=name_of(outcome(os.truncate, owner.path / 'order', CHUNK + PART)[1])))
+    truncating.start()
+    until('test-flush-stripe-hold', 1)
+    hold.unlink()
+    time.sleep(1)
+    opened = {}
+
+    def open_near():
+        t0 = time.monotonic()
+        fd, err = outcome(os.open, near, os.O_RDONLY)
+        opened.update(s=time.monotonic() - t0, err=name_of(err))
+        if not err:
+            os.close(fd)
+
+    opening = threading.Thread(target=open_near)
+    opening.start()
+    opening.join(5)
+    in_time = not opening.is_alive()
+    stripe.unlink()
+    opening.join(120)
+    truncating.join(120)
+    print(f'order: open() on the same edge stripe returned while the flush held the stripe={in_time}, {opened}; '
+          f'truncate() {cut}', flush=True)
+    check('a release waits for no append stripe', in_time and opened.get('err') == 'ok')
+
     # The first CLOSE that gives back is held by the members; the peer appends meanwhile.
     busy = work / 'give-back-busy'
     busy.touch()
@@ -374,7 +446,8 @@ def main():
         mount_env = dict(cluster.env, EFS_FAULT_FULL_WAIT_MS='1000',
                          EFS_FAULT_GIVE_BACK_HOLD_FILE=str(work / 'give-back-hold'),
                          EFS_FAULT_OPEN_SAMPLED_HOLD_FILE=str(work / 'open-sampled-hold'),
-                         EFS_FAULT_GIVE_BACK_REJECTED_FILE=str(work / 'give-back-rejected'))
+                         EFS_FAULT_GIVE_BACK_REJECTED_FILE=str(work / 'give-back-rejected'),
+                         EFS_FAULT_FLUSH_STRIPE_HOLD_FILE=str(work / 'flush-stripe-hold'))
         owner = k.Mount(cluster, 1, 'owner', env=mount_env)
         peer = k.Mount(cluster, 2, 'peer', env=mount_env)
         fds = {}
