@@ -52,7 +52,7 @@ for n in STAMPED:
         assert 'type == EFS_MSG_%s ? stamped_send(' % n in handler, n + ' answers without the stamp'
     else:
         assert 'stamped_send(' in block(n), n + ' answers without the stamp'
-assert 'req->op == EFS_XATTR_GET || req->op == EFS_XATTR_LIST' in block('XATTR'), 'SET and REMOVE are not replaced'
+assert 'op->op == EFS_XATTR_GET || op->op == EFS_XATTR_LIST' in block('XATTR'), 'SET and REMOVE are not replaced'
 for n in OWN:
     assert 'server_raft_host_read_stable(stamp)' in block(n), n + ' answers without the stamp'
 assert handler.index('uint64_t stamp = server_raft_host_read_stamp();') < handler.index(

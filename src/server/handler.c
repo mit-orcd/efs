@@ -174,6 +174,26 @@ static void stop_cut_reply(uint8_t type, int identified, uint8_t *status, efs_no
     efs_telemetry_log(0, "handler: forward-cut type=%u why=stop\n", type);
 }
 
+/* K664: a read served while an image import was writing this member's store, or before its view was published, can
+ * show zeros or an earlier state. Its reply is replaced by the one a member without a host sends: NOT_PRIMARY, no data.
+ * -1: it cannot be replaced, so nothing is sent. */
+static int stamped_send(struct efs_conn *conn, uint8_t type, const void *payload, uint32_t plen, uint64_t stamp,
+                        uint8_t reply_type, const void *reply, uint32_t len)
+{
+    if (server_raft_host_read_stable(stamp)) {
+        efs_conn_send_msg(conn, reply_type, reply, len);
+        return 0;
+    }
+    uint8_t other = 0;
+    uint32_t n = 0;
+    uint8_t *r = server_not_running_reply(type, payload, plen, &other, &n);
+    if (!r)
+        return -1;
+    efs_conn_send_msg(conn, other, r, n);
+    free(r);
+    return 0;
+}
+
 /* K590: a resend can need less than its first copy did, and be served by a member outside the group that decides the
  * first copy's transaction: the receipt cannot be read here and the answer is ERROR. A member of both groups reads it. */
 static void unhosted_reply(uint8_t type, int identified, const void *req, uint32_t len, uint8_t reply_type,
@@ -491,6 +511,7 @@ void server_handle_conn(struct efs_conn *conn)
         if (not_running < 0)
             close_conn = 1;
         if (!not_running) {
+        uint64_t stamp = server_raft_host_read_stamp();
         server_raft_host_request_begin();
         switch (type) {
         case EFS_MSG_HEARTBEAT: {
@@ -966,6 +987,10 @@ void server_handle_conn(struct efs_conn *conn)
             if (payload_len >= head && q->count <= EFS_INODE_ROWS_MAX &&
                 payload_len == head + q->count * sizeof(q->ino[0]))
                 server_raft_host_inode_rows_serve(q, rep);
+            if (!server_raft_host_read_stable(stamp)) {
+                memset(rep, 0, sizeof(*rep));
+                rep->rc = EFS_ERR_NOT_PRIMARY;
+            }
             efs_conn_send_msg(conn, EFS_MSG_INODE_ROWS_READ_REPLY, rep, sizeof(*rep));
             free(rep);
             break;
@@ -1041,7 +1066,13 @@ void server_handle_conn(struct efs_conn *conn)
                     rep.status = EFS_INODE_RPC_UNREGISTERED;
                 }
             }
-            efs_conn_send_msg(conn, EFS_MSG_XATTR_REPLY, &rep, rlen);
+            const struct efs_msg_xattr *op = payload;
+            if (payload_len >= sizeof(*op) && (op->op == EFS_XATTR_GET || op->op == EFS_XATTR_LIST)) {
+                if (stamped_send(conn, EFS_MSG_XATTR, payload, payload_len, stamp, EFS_MSG_XATTR_REPLY, &rep, rlen) < 0)
+                    close_conn = 1;
+            } else {
+                efs_conn_send_msg(conn, EFS_MSG_XATTR_REPLY, &rep, rlen);
+            }
             break;
         }
         case EFS_MSG_BENCH_PUT: {
@@ -1090,6 +1121,10 @@ void server_handle_conn(struct efs_conn *conn)
                 mr->rc = EFS_ERR_INVAL;
             else
                 mr->len = (uint32_t)mlen;
+            if (!server_raft_host_read_stable(stamp)) {
+                mr->rc = EFS_ERR_NOT_PRIMARY;
+                mr->len = 0;
+            }
             efs_conn_send_msg(conn, EFS_MSG_MEMBERSHIP_READ_REPLY, mr,
                               EFS_MEMBERSHIP_REPLY_HDR + mr->len);
             free(mr);
@@ -1291,7 +1326,9 @@ void server_handle_conn(struct efs_conn *conn)
                 const struct efs_msg_inode_getattr *req = payload;
                 server_raft_host_readlink(req->ino, &reply);
             }
-            efs_conn_send_msg(conn, EFS_MSG_INODE_READLINK_REPLY, &reply, sizeof(reply));
+            if (stamped_send(conn, EFS_MSG_INODE_READLINK, payload, payload_len, stamp, EFS_MSG_INODE_READLINK_REPLY,
+                             &reply, sizeof(reply)) < 0)
+                close_conn = 1;
             break;
         }
         case EFS_MSG_INODE_APPEND_HOLDERS: {
@@ -1302,7 +1339,9 @@ void server_handle_conn(struct efs_conn *conn)
                 const struct efs_msg_inode_getattr *req = payload;
                 server_raft_host_append_holders(req->ino, &reply);
             }
-            efs_conn_send_msg(conn, EFS_MSG_INODE_APPEND_HOLDERS_REPLY, &reply, sizeof(reply));
+            if (stamped_send(conn, EFS_MSG_INODE_APPEND_HOLDERS, payload, payload_len, stamp, EFS_MSG_INODE_APPEND_HOLDERS_REPLY,
+                             &reply, sizeof(reply)) < 0)
+                close_conn = 1;
             break;
         }
         case EFS_MSG_CREATE_RETAINED: {
@@ -1331,7 +1370,9 @@ void server_handle_conn(struct efs_conn *conn)
                 if(req->parent && req->name[0] && memchr(req->name,0,sizeof(req->name)))
                     server_raft_host_lookup(req->parent,req->name,&r);
             }
-            efs_conn_send_msg(conn,EFS_MSG_INODE_LOOKUP_REPLY,&r,sizeof(r));
+            if (stamped_send(conn, EFS_MSG_INODE_LOOKUP, payload, payload_len, stamp, EFS_MSG_INODE_LOOKUP_REPLY,
+                             &r, sizeof(r)) < 0)
+                close_conn = 1;
             break;
         }
         case EFS_MSG_INODE_CREATE:
@@ -1525,7 +1566,9 @@ void server_handle_conn(struct efs_conn *conn)
                 }
                 unhosted_reply(type, !blocking, payload, payload_len, rtype, &r);
                 stop_cut_reply(type, !blocking, &r.status, &r.primary_id, &r.uncached);
-                efs_conn_send_msg(conn, rtype, &r, sizeof(r));
+                if ((type == EFS_MSG_INODE_GETATTR ? stamped_send(conn, type, payload, payload_len, stamp, rtype, &r,
+                        sizeof(r)) : efs_conn_send_msg(conn, rtype, &r, sizeof(r))) < 0)
+                    close_conn = 1;
                 break;
             }
             /* Raft host is mandatory: server_raft_host_start fails loud at
@@ -1548,8 +1591,9 @@ void server_handle_conn(struct efs_conn *conn)
                 req->path[sizeof(req->path) - 1] = '\0';
                 server_raft_host_lookup_path(req->start, req->path, &r);
             }
-            efs_conn_send_msg(conn, EFS_MSG_INODE_LOOKUP_PATH_REPLY, &r,
-                              sizeof(r));
+            if (stamped_send(conn, EFS_MSG_INODE_LOOKUP_PATH, payload, payload_len, stamp,
+                             EFS_MSG_INODE_LOOKUP_PATH_REPLY, &r, sizeof(r)) < 0)
+                close_conn = 1;
             break;
         }
         case EFS_MSG_REPORT_CHUNKS: {
@@ -1658,8 +1702,9 @@ void server_handle_conn(struct efs_conn *conn)
                                       r.status == EFS_INODE_RPC_OK ? 0 : -1, &r);
                 }
             }
-            efs_conn_send_msg(conn, EFS_MSG_INODE_READDIR_REPLY, &r,
-                              efs_readdir_reply_len(&r));
+            if (stamped_send(conn, EFS_MSG_INODE_READDIR, payload, payload_len, stamp,
+                             EFS_MSG_INODE_READDIR_REPLY, &r, efs_readdir_reply_len(&r)) < 0)
+                close_conn = 1;
             break;
         }
         case EFS_MSG_PUBLICATION:
@@ -1669,8 +1714,11 @@ void server_handle_conn(struct efs_conn *conn)
             r.rpc.status = EFS_INODE_RPC_INVAL;
             if (payload_len == sizeof(struct efs_msg_publication))
                 server_raft_host_publication(payload, type == EFS_MSG_PUBLICATION_RETIRE ? 2 : type == EFS_MSG_PUBLICATION_STATUS, &r);
-            efs_conn_send_msg(conn, type == EFS_MSG_PUBLICATION_RETIRE ? EFS_MSG_PUBLICATION_RETIRE_REPLY : type == EFS_MSG_PUBLICATION_STATUS ?
-                EFS_MSG_PUBLICATION_STATUS_REPLY : EFS_MSG_PUBLICATION_REPLY, &r, sizeof(r));
+            if ((type == EFS_MSG_PUBLICATION_STATUS ? stamped_send(conn, type, payload, payload_len, stamp,
+                    EFS_MSG_PUBLICATION_STATUS_REPLY, &r, sizeof(r)) : efs_conn_send_msg(conn,
+                    type == EFS_MSG_PUBLICATION_RETIRE ? EFS_MSG_PUBLICATION_RETIRE_REPLY : EFS_MSG_PUBLICATION_REPLY,
+                    &r, sizeof(r))) < 0)
+                close_conn = 1;
             break;
         }
         case EFS_MSG_LANE_BOOTSTRAP: {
@@ -1686,7 +1734,9 @@ void server_handle_conn(struct efs_conn *conn)
             r.view.status = EFS_INODE_RPC_INVAL;
             if (payload_len == sizeof(struct efs_msg_lane_writer_view))
                 server_raft_host_lane_writer_view(payload, &r);
-            efs_conn_send_msg(conn, EFS_MSG_LANE_WRITER_VIEW_REPLY, &r, sizeof(r));
+            if (stamped_send(conn, EFS_MSG_LANE_WRITER_VIEW, payload, payload_len, stamp, EFS_MSG_LANE_WRITER_VIEW_REPLY,
+                             &r, sizeof(r)) < 0)
+                close_conn = 1;
             break;
         }
         case EFS_MSG_INODE_WRITER_VIEW: {
@@ -1695,7 +1745,9 @@ void server_handle_conn(struct efs_conn *conn)
             r.status = EFS_INODE_RPC_INVAL;
             if (payload_len == sizeof(struct efs_msg_inode_writer_view))
                 server_raft_host_writer_view(payload, &r);
-            efs_conn_send_msg(conn, EFS_MSG_INODE_WRITER_VIEW_REPLY, &r, sizeof(r));
+            if (stamped_send(conn, EFS_MSG_INODE_WRITER_VIEW, payload, payload_len, stamp, EFS_MSG_INODE_WRITER_VIEW_REPLY,
+                             &r, sizeof(r)) < 0)
+                close_conn = 1;
             break;
         }
         case EFS_MSG_INODE_GETCHUNKS: {
@@ -1711,8 +1763,9 @@ void server_handle_conn(struct efs_conn *conn)
             }
             /* Header + count records, not the 98 KiB fixed struct: a
              * one-chunk lookup used to ship 63 empty records. */
-            efs_conn_send_msg(conn, EFS_MSG_INODE_GETCHUNKS_REPLY, &r,
-                              efs_getchunks_reply_len(r.count));
+            if (stamped_send(conn, EFS_MSG_INODE_GETCHUNKS, payload, payload_len, stamp,
+                             EFS_MSG_INODE_GETCHUNKS_REPLY, &r, efs_getchunks_reply_len(r.count)) < 0)
+                close_conn = 1;
             break;
         }
         case EFS_MSG_RDMA_SETUP: {
@@ -1836,6 +1889,8 @@ void server_handle_conn(struct efs_conn *conn)
             int stats=version==EFS_QUERY_VERSION && payload_len==sizeof(struct efs_msg_query_snapshot);
             int rc=paged ? server_raft_host_query_page(payload,&reply,&reply_len) : stats ?
                 server_raft_host_query_snapshot(payload,&reply,&reply_len) : EFS_ERR_INVAL;
+            if (!server_raft_host_read_stable(stamp))
+                rc = EFS_ERR_NOT_PRIMARY;
             if (rc) {
                 struct efs_msg_query_snapshot_reply failure;
                 memset(&failure,0,sizeof(failure));failure.version=EFS_QUERY_VERSION;failure.status=rc;
