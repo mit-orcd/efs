@@ -132,7 +132,7 @@ binaries and logs under `/data1/05/k625x-9c4956bf00a4`, comparisons under `k625y
 | mounted cell | PASS |
 | 7 unit binaries (append cleanup, transaction, interleave, `pub_stage`, `meta_apply`, `open_interface`, declaration gate) | rc=0 |
 | `make -i -j8 test` | 2 fail, both from the join and green at `31af7d0748`: `test_k664_reply_stamp` (the new query unclassified), `test_append_taken_back` (a harness stub defined twice) |
-| extra slicers | `test_k106_backlog_full`, `test_k114_read_sites`, `test_k527_refused_later`, `test_node_waiter_cut` fail, with the same error on plain `6cdfec2d37` |
+| `test_k527_refused_later` (outside `make test`) | fails with the same error on plain `6cdfec2d37`; three other slicers were started without their arm name: not a result |
 | ASan, whole list | 207 of 207 PASS |
 | TSan, whole list | 200 run, 2 fail: `member_limit` (the run's 10-port range; alone without it at `31af7d0748`: PASS), `tsan_tsd_destructor` (NOTRUN with this toolchain, also on plain `6cdfec2d37`) |
 
@@ -147,6 +147,14 @@ the whole cell PASS.
 **Outside this repair, by source only:** an `EIO` give-up of a `write()` across a chunk boundary discards its chunks whole,
 bytes below the lost byte included. For bytes not yet uploaded each file description open then gets `EIO` at its next
 `fsync()` or `close()`, one opened later gets nothing; a copy uploaded but not yet reported can be dropped with no new error.
+
+**An older lost byte** (`ff5ab779c5`, code changed; `/data1/05/k625n-ff5ab779c58d`): with a byte of an earlier `EIO`
+give-up still standing below the published size, the drop's walk started there and discarded chunks the refused appends never
+touched, recording nothing. `tests/test_k625_older_mark.py` was red (`22d1ab183c`); `give_back_blocked()` now answers held.
+At `ff5ab779c5`: that unit, the 7 unit binaries, the whole cell, `make -i -j8 test` (no failure), ASan 56 of 56 and TSan 55 of
+55 of the entries that hold `write.c`, `member_limit` under TSan alone: all PASS. Outside `make test`, by name:
+`test_k249_slot_put_mounted` and `test_u1_flush_direct_mounted` need arguments and `test_k384c_report_race` a fault build (not
+results), `test_k527_refused_later` as above.
 
 **Known limits:** a remainder of many chunks costs up to three calls per ticket under the file's stripe; a mount that ends
 before the pass leaves the plain CLOSE.
