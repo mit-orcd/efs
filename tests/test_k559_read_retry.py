@@ -194,28 +194,104 @@ int main(void) {
     rc = run(silent_12s, ~0ull, ~0ull, &took);
     check("a two silent for 12 s", rc == EFS_OK && took < 30000, rc, took);
     rc = run(two_gone, ~0ull, ~0ull, &took);
-    check("b two gone, row unchanged", rc == EFS_ERR_DECODE && took < 3000, rc, took);
+    check("b two gone, row unchanged", rc == EFS_ERR_DECODE && took < 3000 && pulls == 1 && ngets == 6, rc, took);
     rc = run(old_silent, 9000, ~0ull, &took);
     check("c row moved during the wait", rc == EFS_OK && took < 15000, rc, took);
     rc = run(two_silent, ~0ull, ~0ull, &took);
     check("f two silent for ever", rc == EFS_ERR_NET && took >= 29000 && took <= 36000, rc, took);
     rc = run(two_silent, ~0ull, 6000, &took);
-    check("e killed during the wait", rc != EFS_OK && took >= 4500 && took < 9000, rc, took);
+    check("e killed during the wait", rc != EFS_OK && took >= 4500 && took < 6600, rc, took);
+    return failures ? 1 : 0;
+}
+'''
+
+# The read() level: efs_client_read and efs_client_read_open over a scripted round.
+loops = '\n'.join(t for _, t in sorted([function('efs_client_read'), function('efs_client_read_open'),
+                                        block('#define READ_SNAPSHOT_ROUNDS', '\n')]))
+loop_source = r'''
+#define _GNU_SOURCE
+#include "efs/protocol.h"
+#include "efs/metadata.h"
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+static uint64_t vnow = 1000, deadline_ms, kill_at, back_at;
+static int fail_rc, rounds;
+static int virtual_sleep(useconds_t us) { vnow += us / 1000 ? us / 1000 : 1; return 0; }
+#define usleep virtual_sleep
+#define EFS_METRIC_SCOPE(x)
+#define READ_TIMED(i) struct { int rounds; } timing = {0}
+#define READ_CHANGED 2
+static efs_ino_t efs_client_strict_ino;
+static __thread uint64_t t_lost_since;
+static __thread int efs_client_read_right;
+static uint64_t efs_wait_now_ms(void) { return vnow; }
+static int efs_wait_cancelled(void) { return vnow >= kill_at; }
+static uint64_t efs_client_rpc_deadline_ms(void) { return deadline_ms; }
+static int efs_client_rpc_past_deadline(void) { return deadline_ms && vnow >= deadline_ms; }
+static void efs_client_rpc_set_deadline_ms(uint64_t ms) { deadline_ms = ms; }
+static void efs_request_end_renew(void) {}
+static uint32_t data_chunk_size(void) { return 65536; }
+static int efs_write_extent_valid(uint64_t o, size_t s, uint32_t c) { (void)o; (void)s; (void)c; return EFS_OK; }
+static int efs_client_size_catch_up(efs_ino_t i, uint64_t e, int *g) { (void)i; (void)e; *g = 0; return EFS_OK; }
+static int read_open_view(efs_ino_t i, uint64_t o, size_t s, struct efs_inode *row, int *leased) {
+    (void)i; (void)o; (void)s; memset(row, 0, sizeof(*row)); *leased = 0; return EFS_OK;
+}
+static void efs_client_map_opened(efs_ino_t i) { (void)i; }
+/* One round: fail_rc until back_at (leaving a partial count behind), then every byte. */
+static int round_answer(size_t size, char *buf, size_t *out_len) {
+    rounds++; vnow += 1000;
+    if (vnow < back_at) { *out_len = size / 2; return fail_rc; }
+    memset(buf, 'x', size); *out_len = size; return EFS_OK;
+}
+static int client_read_run(efs_ino_t i, uint64_t o, size_t s, char *buf, size_t *n, int *moved, const struct efs_inode *v) {
+    (void)i; (void)o; (void)moved; (void)v; return round_answer(s, buf, n);
+}
+static int shared_read_round(efs_ino_t i, uint64_t o, size_t s, char *buf, size_t *n, int *moved) {
+    (void)i; (void)o; (void)moved; return round_answer(s, buf, n);
+}
+''' + loops + r'''
+static int failures;
+static void one(const char *name, int shared, int rc_fail, uint64_t back, uint64_t kill, uint64_t lo, uint64_t hi, int want_ok) {
+    static char buf[4096];
+    size_t n = 0;
+    vnow = 1000; deadline_ms = vnow + 30000; back_at = back; kill_at = kill; fail_rc = rc_fail; rounds = 0;
+    efs_client_strict_ino = shared ? 9 : 0;
+    int rc = efs_client_read_open(9, 0, sizeof(buf), buf, &n);
+    uint64_t took = vnow - 1000;
+    int ok = (want_ok ? rc == EFS_OK && n == sizeof(buf) : rc != EFS_OK) && took >= lo && took <= hi;
+    printf("%s%s: rc=%d n=%zu after %llu ms, rounds=%d: %s\n", name, shared ? " (shared)" : "", rc, n,
+           (unsigned long long)took, rounds, ok ? "PASS" : "FAIL");
+    failures += !ok;
+}
+int main(void) {
+    for (int shared = 0; shared <= 1; shared++) {
+        one("read: not reached for 12 s", shared, EFS_ERR_NET, 13000, ~0ull, 12000, 16000, 1);
+        one("read: never reached", shared, EFS_ERR_NET, ~0ull, ~0ull, 29000, 32000, 0);
+        one("read: decode error ends at once", shared, EFS_ERR_DECODE, ~0ull, ~0ull, 0, 2000, 0);
+        one("read: fenced ends at once", shared, EFS_ERR_FENCED, ~0ull, ~0ull, 0, 2000, 0);
+        one("read: killed while waiting", shared, EFS_ERR_NET, ~0ull, 5000, 4000, 7000, 0);
+    }
     return failures ? 1 : 0;
 }
 '''
 
 with tempfile.TemporaryDirectory(prefix='efs-k559-', dir=os.environ.get('TMPDIR')) as directory:
-    path = Path(directory) / 'test.c'
-    path.write_text(source)
-    binary = path.with_suffix('')
-    subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-O1', '-Wall', '-Wextra', '-Werror',
-                    '-Wno-unused-function', '-Wno-unused-variable', '-pthread', '-I' + str(root / 'include'),
-                    '-I' + str(root / 'src/client'), str(path), '-o', str(binary)], check=True)
-    env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_')}
-    run = subprocess.run([str(binary)], env=env, timeout=30, capture_output=True, text=True)
-    print(run.stdout, end='')
-    if run.returncode:
-        print(run.stderr[-2000:], end='')
-        raise SystemExit('test_k559_read_retry: exit %d' % run.returncode)
+    failed = []
+    for name, text in (('fetch', source), ('loop', loop_source)):
+        path = Path(directory) / (name + '.c')
+        path.write_text(text)
+        binary = path.with_suffix('')
+        subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-O1', '-Wall', '-Wextra', '-Werror',
+                        '-Wno-unused-function', '-Wno-unused-variable', '-pthread', '-I' + str(root / 'include'),
+                        '-I' + str(root / 'src/client'), str(path), '-o', str(binary)], check=True)
+        env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_')}
+        run = subprocess.run([str(binary)], env=env, timeout=30, capture_output=True, text=True)
+        print(run.stdout, end='')
+        if run.returncode:
+            print(run.stderr[-2000:], end='')
+            failed.append('%s exit %d' % (name, run.returncode))
+    if failed:
+        raise SystemExit('test_k559_read_retry: ' + ', '.join(failed))
 print('k559 read retry: PASS')
