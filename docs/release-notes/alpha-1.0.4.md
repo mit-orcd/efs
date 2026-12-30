@@ -1,8 +1,8 @@
-# EFS alpha 1.0.4: release notes (draft)
+# EFS alpha 1.0.4: release notes
 
-**DRAFT: not released.** The tree the release tests ran is `376482a5d582`. As with [alpha 1.0](alpha-1.0.md), use
-disposable data on a trusted network. It is a repair release. The [1.0.3 notes](alpha-1.0.3.md) stay true unless this
-page says otherwise.
+**Alpha 1.0.4, tag `v1.0.4-alpha`.** Use disposable data on a trusted network, as with [alpha 1.0](alpha-1.0.md). It is a
+repair release. The code tested is that of commit `376482a5d582`; the tagged commit differs from it in files under
+`docs/` and `scripts/` only. The [1.0.3 notes](alpha-1.0.3.md) stay true unless this page says otherwise.
 
 ## Upgrading from 1.0.3
 
