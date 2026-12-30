@@ -177,6 +177,30 @@ static void given_back(void)
  assert(efs_meta_apply_check(kv)==EFS_OK);
  efs_kv_mem_free(kv);
 }
+/* K625 h: a copy of a REPORT of the appended bytes, answered BUSY by the append bar, arrives after the give-back.
+ * The mount rejects the ticket first (reject != 0): STALE, nothing stored. Without that it is stored (the red). */
+static void late_copy(int reject)
+{
+ efs_ino_t ino;uint64_t gen,size;uint32_t open;struct efs_kv *kv=fixture(&ino,&gen);
+ struct efs_opid_req a=identity(42,1,0),close_a=identity(42,5,0);
+ assert(grant(kv,ino,&a)==200);assert(grant(kv,ino,&(struct efs_opid_req){.id={.client_uuid={42},.session_epoch=1,.seq=2}})==208);
+ struct efs_meta_pub p=publication(ino,gen,2,216,0);
+ p.ticketed=1;p.fresh_object=1;p.put_fragment_len=32;p.put_member_mask=(1u<<EFS_NUM_FRAGMENTS)-1;
+ p.put_id.client_uuid[0]=42;p.put_id.session_epoch=1;p.put_id.seq=3;p.publication_id=p.put_id;
+ p.candidate_gen=efs_meta_candidate_gen(p.put_id.client_uuid,1,3,0,0);
+ for(unsigned i=0;i<EFS_NUM_FRAGMENTS;i++)memset(p.ch.checksums[i],i+1,EFS_SUM_SIZE);
+ struct efs_put_ticket t;
+ assert(efs_put_ticket_from_pub(&p,&t)==EFS_OK && efs_put_ticket_admit(kv,&t)==EFS_OK);
+ assert(efs_meta_apply_publish(kv,&p)==EFS_ERR_BUSY); /* the bar: no receipt, the ticket stays admitted */
+ if(reject)assert(efs_put_ticket_reject_only(kv,&t)==EFS_OK);
+ while(give_back(kv,ino,gen,&close_a)==EFS_OK){}
+ state(kv,ino,&open,&size);assert(!open && size==200);
+ int rc=efs_meta_apply_publish(kv,&p);
+ state(kv,ino,&open,&size);
+ if(reject)assert(rc==EFS_ERR_STALE && size==200);
+ else assert(rc==EFS_OK && size==216);
+ efs_kv_mem_free(kv);
+}
 
 /* Grant, lose the reply, fence the session: the owner can never publish, so the
  * unpublished tail is released (K191): size unchanged, the offset granted again. */
@@ -923,7 +947,7 @@ static void holders_list(void)
 int main(void)
 {
  holders_list();
- given_back(); fenced_lost_reply();
+ given_back(); late_copy(0); late_copy(1); fenced_lost_reply();
  abandoned_lost_reply();
  fenced_rows_highest_first();
  fenced_lane_bar_race();
