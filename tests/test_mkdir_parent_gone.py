@@ -5,7 +5,8 @@ again answers from its receipt. A new name in a directory that is there is still
 
 The whole server_raft_host_mkdir() is cut out of src/server/raft_host.c and run with stubs that record every step
 that writes or proposes. Each arm with all three shards in one group (one command) and in two (a transaction).
-The receipt helper is a stub here; tests/test_k652_parent_gone_resend.py runs the real one.
+The receipt lookup is the real host_k652_receipt_gone() and host_opid_replay(): the receipt of a mkdir() whose child
+is in the other group is still pending, so it is read through the coordinator, and a member without both groups forwards.
 """
 import os, subprocess, tempfile
 import csrc
@@ -13,6 +14,10 @@ import csrc
 s = csrc.module('raft_host')
 a = s.index('void server_raft_host_mkdir(')
 fn = s[a:s.index('\n}\n', a) + 3]
+def body(sig):
+    i = s.index(sig)
+    return s[i:s.index('\n}\n', i) + 3]
+lookup = body('static int host_opid_replay(') + body('static int host_k652_receipt_gone(')
 
 head = r'''
 #include <stdint.h>
@@ -49,16 +54,18 @@ struct efs_meta_attrs { uint32_t uid, gid; uint64_t now; };
 struct efs_txid { int x; };
 struct efs_txn_parts { int n; uint32_t shard[8]; };
 struct efs_txn_ino_delta { int d_nlink, d_nents; uint64_t max_mtime, max_ctime, or_used_shards; };
-struct efs_opid_req { int x; };
+struct efs_opid_req { struct { uint8_t client_uuid[16]; uint32_t session_epoch; uint64_t seq; } id; };
 struct efs_opid_reply { int rc; efs_ino_t ino; };
 #define EFS_MAX_NAME 64
 struct efs_msg_inode_reply { int status; struct { efs_ino_t parent; char name[EFS_MAX_NAME]; } inode; };
 struct host_idx_ref { int x; };
 struct host_command_cohort { int x; };
-struct efs_raft_host { void *kv; };
-struct host_txn_read_context { struct efs_raft_host *host; uint8_t covered; };
+struct efs_raft_host { void *kv, *telemetry; uint64_t obs_opid_replay; };
+struct host_txn_read_context { struct efs_raft_host *host; uint8_t covered; int unhosted_coordinator; };
 static struct efs_raft_host H, *g_host = &H;
-static int two_groups, writes, parent_gone, receipt, looks;
+static int two_groups, writes, parent_gone, receipt, coord_reads, coord_unhosted, one_group_only, forwards;
+static int host_request_unhosted;
+#define EFS_ERR_UNREGISTERED -6
 static void wrote(const char *what) { if (parent_gone) fprintf(stderr, "  writes after the parent was not found: %s\n", what); writes++; }
 static void set_inode_rc(struct efs_msg_inode_reply *o, int rc, int hint) { (void)hint; o->status = rc; }
 static int host_accepting(void *h) { (void)h; return 1; }
@@ -70,21 +77,28 @@ static uint32_t efs_kv_mkdir_shard(efs_ino_t p, const char *n, uint64_t salt) { 
 static uint32_t efs_kv_dentry_shard(efs_ino_t p, const char *n, uint32_t l) { (void)p; (void)n; (void)l; return 1; }
 static uint32_t efs_kv_dir_lane(const char *n) { (void)n; return 0; }
 #define host_namespace_leader_hint(...) (-1)
-#define host_hosts(...) 1
+#define host_hosts(h, g) (!one_group_only || (g) == 0)
 #define read_prof_on() 0
-#define host_fwd_create(...) ((void)0)
+#define host_fwd_create(...) ((void)forwards++)
 #define host_export_salt(...) 0
 #define host_read_index_pair(...) 0
 #define host_read_index(...) 0
 static int host_get_dir_row(struct efs_raft_host *h, efs_ino_t i, uint8_t *c, struct efs_meta_row *r) { (void)h; (void)i; (void)c; if (parent_gone) return EFS_ERR_NOT_FOUND; memset(r, 0, sizeof(*r)); r->mode = S_IFDIR; return 0; }
-/* the real one answers 1 and fills out when q has a receipt, 0 when it has none (raft_host.c host_k652_receipt_gone) */
-static int host_k652_receipt_gone(void *h, efs_ino_t p, const char *n, int remove, const void *q, int *hint, struct efs_msg_inode_reply *out) {
-    (void)h; (void)p; (void)n; (void)q; (void)hint; if (remove != 0) exit(2); looks++; if (receipt) out->status = EFS_INODE_RPC_OK; return receipt; }
 #define host_need_both(n) ((void)(n))
 #define bounce_add(...) ((void)0)
 #define host_namespace_session_prepare(...) 0
-#define host_opid_replay(h, d, q, r) ((void)(r), 0)
-#define host_opid_reply_ino(...) ((void)0)
+static void host_opid_reply_ino(struct efs_raft_host *h, efs_ino_t p, const char *n, const struct efs_opid_reply *rep, int c, struct efs_msg_inode_reply *out) { (void)h; (void)p; (void)n; (void)c; out->status = rep->rc; }
+#define host_rmdir_reply(...) ((void)0)
+#define host_remove_reply(...) ((void)0)
+#define host_namespace_session_admit_after_group(...) 0
+#define efs_kv_lane_shard(p, l) 1u
+#define efs_opid_req_valid(q) 1
+#define efs_meta_apply_opid_probe(...) 0 /* not materialized yet: the transaction's RESOLVE has not run here */
+#define efs_kv_key_opid(...) 0
+static int efs_txn_opid_replay(void *kv, const uint8_t *k, uint32_t n, uint64_t seq, int coord, struct host_txn_read_context *t, struct efs_opid_reply *rep) {
+    (void)kv; (void)k; (void)n; (void)seq; (void)coord; coord_reads++;
+    if (coord_unhosted) { t->unhosted_coordinator = 1; return EFS_ERR_NOT_PRIMARY; }
+    rep->rc = EFS_OK; rep->ino = 7; return receipt; }
 #define host_txn_read_coord 0
 #define efs_meta_apply_lookup_tx(...) EFS_ERR_NOT_FOUND
 #define host_receipt_after_name_check(...) 0
@@ -124,34 +138,44 @@ static uint32_t shard_of_new = 3;
 #define stat_to_inode(...) ((void)0)
 #define dirop_fail_on(rc) 0
 #define efs_telemetry_log(...) ((void)0)
+#define efs_telemetry_printf(...) ((void)0)
 '''
 tail = r'''
-static int run(const char *what, int want_status, int want_writes) {
+static int run(const char *what, int want_status, int want_writes, int want_reads, int want_forwards) {
     struct efs_msg_inode_reply out;
-    writes = looks = 0;
-    server_raft_host_mkdir(9, "d", 0755, 0, 0, NULL, &out);
-    int bad = want_writes ? !writes : (writes || out.status != want_status);
-    printf("mkdir %s, %s: status=%d writes=%d receipt looks=%d%s\n", what, two_groups ? "two groups" : "one group",
-           out.status, writes, looks, bad ? "  <-- FAIL" : "");
+    struct efs_opid_req q = {{{0}, 1, 5}};
+    writes = coord_reads = forwards = 0; host_request_unhosted = 0;
+    server_raft_host_mkdir(9, "d", 0755, 0, 0, &q, &out);
+    int bad = want_writes ? !writes : (writes || out.status != want_status || forwards != want_forwards ||
+                                       !coord_reads != !want_reads);
+    printf("mkdir %s, %s: status=%d writes=%d coordinator reads=%d forwards=%d%s\n", what,
+           two_groups ? "child in the other group" : "one group", out.status, writes, coord_reads, forwards,
+           bad ? "  <-- FAIL" : "");
     return bad;
 }
 int main(void) {
     int fails = 0;
     for (two_groups = 0; two_groups < 2; two_groups++) {
         parent_gone = 1; receipt = 0;
-        fails += run("first call, parent removed (want ENOENT, no write)", EFS_ERR_NOT_FOUND, 0);
+        fails += run("first call, parent removed (ENOENT)", EFS_ERR_NOT_FOUND, 0, 1, 0);
         receipt = 1;
-        fails += run("sent again, parent removed (want the receipt's answer, no write)", EFS_INODE_RPC_OK, 0);
+        fails += run("sent again, parent removed (the receipt)", EFS_OK, 0, 1, 0);
+        coord_unhosted = 1;
+        fails += run("sent again, coordinator not hosted (refusal, handler forwards)", EFS_ERR_NOT_PRIMARY, 0, 1, 0);
+        fails += !host_request_unhosted;
+        coord_unhosted = 0;
         parent_gone = 0; receipt = 0;
-        fails += run("new name in a directory that is there (want a proposal)", 0, 1);
+        fails += run("new name in a directory that is there (a proposal)", 0, 1, 0, 0);
     }
+    two_groups = 0; parent_gone = 1; receipt = 1; one_group_only = 1;
+    fails += run("sent again to a member of one group (forwards)", EFS_INODE_RPC_ERROR, 0, 0, 1);
     printf(fails ? "MKDIR PARENT GONE RED: %d cases\n" : "MKDIR PARENT GONE PASS\n", fails);
     return !!fails;
 }
 '''
 with tempfile.TemporaryDirectory() as d:
     c = os.path.join(d, 't.c')
-    open(c, 'w').write(head + fn + tail)
+    open(c, 'w').write(head + lookup + fn + tail)
     cc = os.environ.get('CC', 'cc')
     subprocess.run([cc, '-std=gnu11', '-w', '-o', c[:-2], c], check=True)
     raise SystemExit(subprocess.run([c[:-2]]).returncode)
