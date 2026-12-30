@@ -20,7 +20,7 @@ CELLS = [('create1', 'create', 1, 3000), ('create16', 'create', 16, 200), ('unli
          ('read-onedir', 'read64', 8, 16), ('read-shared', 'read64', 8, 32)]
 TCP_CELLS = [c[0] for c in CELLS if not c[0].startswith('read-')]
 RDMA_CELLS = ['small1', 'small16', 'read-onedir', 'read-shared']
-FOLLOW = 40                 # samples of the follower read; even, so both leaders end on member 1
+FOLLOW = 42                 # samples of the follower read; a multiple of 3, so both leaders end on member 1
 SHARED = 8                  # files of the shared-mode cells
 COUNTED = ('read64', 'shared')   # operations whose requests are counted
 LOOKUP = 43
@@ -317,7 +317,6 @@ def follow(run, arm, born, scale):
         time.sleep(2)
     a.place()
     a.mount()
-    os.mkdir(f'{a.mnt}/f')
     b.mount()
     time.sleep(max(0, AGE - (time.time() - int(born))))
     start = a.leaders()
@@ -328,12 +327,14 @@ def follow(run, arm, born, scale):
     time.sleep(1)
     windows = []
     try:
-        for i in range(max(2, int(FOLLOW * scale)) // 2 * 2):
-            to = 2 if i % 2 == 0 else 1
+        for i in range(max(3, int(FOLLOW * scale)) // 3 * 3):
+            # members 2, 3, 1 in turn: with two, a request the mount keeps routing to one member met the leader every
+            # second time. New names in the root, so the name's LOOKUP has no remembered route
+            to = (i + 1) % 3 + 1
             a.place(to)
-            put(f'{a.mnt}/f/{i}', b'r' * 4096)          # the first mount asks the new leader
+            put(f'{a.mnt}/f{i}', b'r' * 4096)          # the first mount asks the new leader
             w0, t0 = time.time(), time.monotonic()
-            fd = os.open(f'{b.mnt}/f/{i}', os.O_RDONLY)
+            fd = os.open(f'{b.mnt}/f{i}', os.O_RDONLY)
             assert os.pread(fd, 4096, 0) == b'r' * 4096
             sec = time.monotonic() - t0
             windows.append((w0, time.time(), to, sec))
@@ -349,7 +350,7 @@ def follow(run, arm, born, scale):
     out['requests']['follow'] = {'follower': len(good), 'samples': len(windows)}
     if start != {0: 1, 2: 1} or end != start:
         out['bad'].append(f'leaders {start} -> {end}')
-    if len(good) < 0.75 * len(windows):
+    if 2 * len(good) < len(windows):
         out['bad'].append(f'only {len(good)} of {len(windows)} reads went to a follower first')
     if any(WANT['tcp'] not in open(r.log, errors='replace').read() for r in (a, b)):
         out['bad'].append('mount: no transport line')

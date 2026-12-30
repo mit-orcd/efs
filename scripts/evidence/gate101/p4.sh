@@ -11,7 +11,7 @@ body() {
     [ "$SMALL" = 1 ] && only="--gates identity"
     local rc=0
     python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-3 --candidate $C \
-        --work $STORE/q3t/w --out $STORE/q3t/o $only > $D/qualify.out 2>&1 || rc=$?
+        --private-port-base 18900 --port-base 18940 --work $STORE/q3t/w --out $STORE/q3t/o $only > $D/qualify.out 2>&1 || rc=$?
     tail -1 $D/qualify.out
     # --out is on the local store: the soak step keeps its members and mounts under it, and $D is NFS. Its evidence comes back here
     mkdir -p $D/q3t && tar -C $STORE/q3t --exclude=runtime -cf - o | tar -C $D/q3t -xf - || { [ $rc -eq 0 ] && rc=1; }

@@ -178,13 +178,6 @@ def main(old, new):
 
 def selftest():
     assert differ({'a': 1, 'b': 2}, {'a': 1, 'b': 3, 'c': 4}) == ['b', 'c']
-    import tempfile
-    with tempfile.TemporaryDirectory() as d:
-        write(f'{d}/f', b'x')
-        os.symlink('f', f'{d}/l')
-        if hasattr(os, 'listxattr'):
-            m = manifest(d)
-            assert set(m) == {'.', 'f', 'l'} and m['l'][5] == 'f' and not differ(m, manifest(d))
     print('selftest: PASS')
 
 

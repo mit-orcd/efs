@@ -45,11 +45,11 @@ def one_run(series, rnd, t, arm, scale, out):
                             f'{H}/speed.py hold {run} {arm} {t} > {R}/{run}/hold.out 2>&1"')
             assert rc == 0, text[-300:]
         time.sleep(EXPECT[t] if scale == 1 else 240)
-        for _ in range(4):
+        for _ in range(24):
             text = orcd('fcstor004', f'grep -E "^(RESULT|DONE)|Error|assert" {client} | tail -4')[1]
             if 'DONE' in text:
                 break
-            time.sleep(180)
+            time.sleep(30)
         for line in text.splitlines():
             if line.startswith('RESULT '):
                 result = json.loads(line[7:])
