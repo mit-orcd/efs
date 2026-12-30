@@ -625,7 +625,15 @@ void ll_fallocate_run(fuse_req_t req, fuse_ino_t ino, int mode, off_t offset,
         rc = -EISDIR;
     else if (end > row.size && mode & FALLOC_FL_KEEP_SIZE)
         rc = -EOPNOTSUPP;
-    else if (end > INT64_MAX)
+    /* K676: use the same extent and truncate-record limits as SETATTR,
+     * before killing privileges or extending the file. */
+#ifdef EFS_WRITE_EXTENT_H
+    else if (efs_write_extent_valid(0, end, fuse_chunk_size()) != EFS_OK ||
+             end / EFS_MIN_CHUNK_SIZE > UINT32_MAX)
+#else
+    /* Standalone callback fixtures have no negotiated chunk size. */
+    else if (end > (uint64_t)UINT32_MAX * EFS_MIN_CHUNK_SIZE)
+#endif
         rc = -EFBIG;
     else if (end > row.size) {
         uint64_t previous = efs_client_rpc_deadline_ms();
