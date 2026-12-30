@@ -3,6 +3,7 @@
 Dec 30, 2026. Level 3 of the [test plan](../../testing/test-plan.md) on the final commit S (given by the tech lead):
 the alpha set over TCP and RDMA, the [by-hand cells](byhand-cells-104-20261230.md) and one old-store cell. No speed
 comparison (D260). No script here removes anything.
+Each part against the test process (D261): [the sorting](release-run-104-parts-20261230.md).
 
 ## One list for level 2 and the release run
 
