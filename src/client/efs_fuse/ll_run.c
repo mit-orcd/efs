@@ -709,6 +709,9 @@ void ll_readdir(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
         local.parent_mode = S_IFDIR | 0755;
         dh = &local;
     }
+    /* rewinddir(): offset 0 reads the directory again (K522). Virtual entries do not change. */
+    if (off == 0 && dh->listed && !virt_kind(ino))
+        dirh_rewind(dh);
     /* Cookies: 1='.', 2='..', 3.. = entries. Last emitted is 2+count.
      * The kernel's next READDIR passes that cookie as off. */
     if (dh->done && off >= 2 + (off_t)dh->col.count) {
