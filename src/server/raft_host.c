@@ -8174,7 +8174,8 @@ static void host_inode_forward(struct efs_raft_host *h, uint8_t req_type,
     uint8_t cut = 0; /* K589: a peer's stop cut the change; only a verdict clears it */
 
     host_request_unhosted = 0; /* K590: it is being sent on: not a second time */
-    host_request_proposed++; /* K664: the member that serves it looks at its own stamp */
+    /* K664: the member that serves a change looks at its own stamp; a forwarded read changes nothing */
+    if (req_type != EFS_MSG_INODE_GETATTR) host_request_proposed++;
     memset(out, 0, sizeof(*out));
     out->status = EFS_INODE_RPC_NOT_PRIMARY;
     if (host_no_second_hop(h)) return;
@@ -8360,7 +8361,6 @@ static void host_fwd_hold(struct efs_raft_host *h, efs_ino_t ino, uint32_t flags
                           uint64_t owner, const struct efs_opid_req *q, struct efs_msg_inode_reply *out,
                           const uint8_t *groups, int ng)
 {
-    host_request_proposed++; /* K664: as host_inode_forward */
     uint8_t buf[sizeof(struct efs_msg_inode_hold) + EFS_OPID_WIRE_LEN];
     struct efs_msg_inode_hold *req = (struct efs_msg_inode_hold *)buf;
     uint32_t slen = sizeof(*req);
