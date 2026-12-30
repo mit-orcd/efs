@@ -7,7 +7,7 @@ Fault build (tests/faults/efsd), FUSE, efs-bench, EFS_STORE_ROOT and TMPDIR on t
 one mount through member 2. Member 3 is stopped until both logs are cut past it, then started with group 2's install
 frozen after its first step (EFS_FAULT_IMPORT_HOLD_FILE holding "2"), and group 0's leadership is moved to it. For 40 s
 the mount does mkdir, create, write+fsync and stat in fresh directories; every call has to succeed. Then the install is
-released and every file is read back through a mount on member 3. Exit 1 FAIL,
+released; chmod, utime, truncate, O_APPEND, link, rename, unlink, rmdir and an 8 MiB file run in the same loop. Every file is read back through a mount on member 3. Exit 1 FAIL,
 2 NOTRUN."""
 import errno, os, re, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -19,6 +19,11 @@ import k475_silent_live as k475  # noqa: E402
 
 HOLD_S = 40
 OLD, NEW = 40, 40
+def append(p):
+    with open(p, 'ab') as f:
+        f.write(b'y' * 4096)
+        f.flush()
+        os.fsync(f.fileno())
 def body(i, n):
     return bytes([1 + i % 250]) * n
 
@@ -104,19 +109,30 @@ def main():
         while time.monotonic() - start < HOLD_S:
             d = m.path / ('k664-%d' % n)
             for name, op in (('mkdir', lambda: os.mkdir(d)), ('create+write+fsync', lambda: put(d / 'f')),
-                             ('stat', lambda: os.stat(d / 'f'))):
-                t = time.monotonic()
-                try:
-                    op()
-                except OSError as e:
-                    bad.append((name, n, errno.errorcode.get(e.errno, e.errno), round(time.monotonic() - t, 1)))
-                slow = max(slow, time.monotonic() - t)
+                             ('stat', lambda: os.stat(d / 'f')), ('others', None)):
+                if op is None:
+                    g = d / 'g'
+                    steps = (('create', lambda: put(g)), ('chmod', lambda: os.chmod(g, 0o600)),
+                             ('utime', lambda: os.utime(g, (1000, 1000))), ('truncate', lambda: os.truncate(g, 100)),
+                             ('append', lambda: append(g)), ('link', lambda: os.link(g, d / 'h')),
+                             ('rename', lambda: os.rename(g, d / 'i')), ('unlink', lambda: os.unlink(d / 'h')),
+                             ('unlink2', lambda: os.unlink(d / 'i')), ('rmdir', lambda: (os.mkdir(d / 'e'), os.rmdir(d / 'e'))),
+                             ('big', lambda: (d / 'b').write_bytes(body(n, 8 << 20))), ('unlink3', lambda: os.unlink(d / 'b')))
+                else:
+                    steps = ((name, op),)
+                for name, op in steps:
+                  t = time.monotonic()
+                  try:
+                      op()
+                  except OSError as e:
+                      bad.append((name, n, errno.errorcode.get(e.errno, e.errno), round(time.monotonic() - t, 1)))
+                  slow = max(slow, time.monotonic() - t)
             n += 1
             time.sleep(0.05)
         held = not done(2)
         lead = c.leader_placement(3)[0] == c.node_id(3)
         moved0 = commit0() - first0
-        ok = not false and not bad and held and lead and n >= 20 and moved0 > 0
+        ok = not false and not bad and held and lead and n >= 5 and moved0 > 0
         print('K664 dirty group rounds=%d failed=%d slowest=%.1fs held=%s leads0=%s group0-commits=%d first=%s %s' %
               (n, len(bad), slow, held, lead, moved0, bad[:6], 'PASS' if ok else 'FAIL' if held else 'NOTRUN'),
               flush=True)

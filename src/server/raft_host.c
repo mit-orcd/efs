@@ -26896,6 +26896,7 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
         if(rc==EFS_OK && birth && birth->record.deadline_ns) {
             expiry_anchor=efs_kv_anchor_shard(dsh);
             rc=host_parts_add(&parts,expiry_anchor);
+            host_read_mark(h, efs_kv_inode_shard(ino)); /* the new inode need not be in the dentry group */
             if(rc==EFS_OK)rc=efs_expiry_plan(h->kv,ino,crow.generation,0,
                                            &birth->record,&expiry_change);
         }
@@ -32161,6 +32162,7 @@ static int host_pub_pack_inner(struct efs_raft_host *h, const struct efs_chunk_r
     if (lg != ig && (rec->publish_flags & EFS_CHUNK_REC_F_CAPTURED_EPOCH)) {
         uint64_t lane_epoch = 0;
 
+        host_read_mark(h, lsh); /* before the lane group's proof below */
         rc = efs_meta_get_lane_epoch(h->kv, rec->ino, row.generation, lane, &lane_epoch);
         if (rc != EFS_OK && rc != EFS_ERR_NOT_FOUND)
             return rc;
