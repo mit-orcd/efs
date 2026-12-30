@@ -280,7 +280,9 @@ int main(void)
         sx.root.shard_bits = 3;
         sx.root.shard_count = 8;
         efs_ino_t v = H + 60 + keep_last;
-        assert(efs_export_create_with_ino(&sx, v, TROOT, S_IFREG | 0644, 0, 0, "s1") == v);
+        /* As a server stores it: the row on the inode's own shard table (tests/test_stage_evict.c). */
+        struct efs_export *ctab = efs_export_table(&sx, efs_export_shard_of(v, 3));
+        assert(ctab && efs_export_create_with_ino(ctab, v, TROOT, S_IFREG | 0644, 0, 0, "s1") == v);
         assert(efs_export_link(&sx, v, TROOT, "s2") == EFS_OK);
         int rc = efs_export_unlink_name_ex(&sx, TROOT, "s2", keep_last);
         if (rc != EFS_OK) {
