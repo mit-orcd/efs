@@ -4982,7 +4982,11 @@ static int snap_import_poll(struct efs_raft_host *h, struct host_group *g,
         const char *hold = getenv("EFS_FAULT_IMPORT_HOLD_FILE");
         struct stat hs;
         if (hold && stat(hold, &hs) == 0 && hs.st_size) { /* sync: test-only fault or debug hook */
-            if (now_us_() - step_at < 150000) {
+            /* K664: a one-character file names the group whose install stops after its first step; others run. */
+            char only = 0;
+            FILE *hf = hs.st_size == 1 ? fopen(hold, "r") : NULL;
+            if (hf) { only = (char)fgetc(hf); fclose(hf); }
+            if (only ? only == '0' + g->group && g->import_applying : now_us_() - step_at < 150000) {
                 pthread_mutex_unlock(&h->snap_mu);
                 *rc = EFS_ERR_BUSY;
                 return 1;
