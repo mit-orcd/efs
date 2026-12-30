@@ -115,6 +115,8 @@ static int caught,catch_rc,catch_keep;
 static uint64_t map_fresh_now_us(void){return 1;}
 static void size_asked(efs_ino_t i,uint64_t us){(void)i;(void)us;size_fresh=1;}
 static int catch_after; /* the first catch_after requests are answered */
+static int read_size_rc(int rc){return rc;} /* K684: no RPC here ends by time */
+__thread uint64_t efs_client_read_began;
 int efs_client_rpc_getattr(efs_export_id_t e,efs_ino_t i,struct efs_inode*r){(void)e;caught++;
  if(catch_rc&&caught>catch_after){int rc=catch_rc;catch_rc=0;return rc;}memset(r,0,sizeof(*r));r->ino=i;r->size=srv.size;return EFS_OK;}
 int efs_client_stat_local(efs_ino_t i,struct efs_inode*r){(void)i;memset(r,0,sizeof(*r));r->size=cli.size;return EFS_OK;}

@@ -65,6 +65,8 @@ void efs_client_unlock_dir(efs_ino_t i){(void)i;}
 void efs_client_stage_touch(efs_ino_t i){(void)i;}
 int efs_client_stage_is_open(efs_ino_t i){(void)i;return 0;}
 int efs_export_get_inode(struct efs_export*e,efs_ino_t i,struct efs_inode*r){(void)e;memset(r,0,sizeof(*r));r->ino=i;r->size=file_size;return EFS_OK;}
+static int read_size_rc(int rc){return rc;} /* K684: no RPC here ends by time */
+__thread uint64_t efs_client_read_began;
 int efs_client_rpc_getattr(efs_export_id_t e,efs_ino_t i,struct efs_inode*r){(void)e;memset(r,0,sizeof(*r));r->ino=i;r->size=file_size;return EFS_OK;}
 int efs_client_stat_local(efs_ino_t i,struct efs_inode*r){memset(r,0,sizeof(*r));r->ino=i;r->size=file_size;return EFS_OK;}
 int efs_client_data_view(efs_ino_t i,struct efs_inode*r){return efs_client_stat_local(i,r);}
