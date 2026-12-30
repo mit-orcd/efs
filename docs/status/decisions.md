@@ -29,6 +29,16 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D255 (Dec 29, 2026): the rule on clocks is amended; K675 keeps 1.0.3's speed
+
+Mike, typed in the tech lead's session: "K675: (2). Amend the rule to "a clock never makes a right; it may bound how long a limit
+lasts that the release notes state"." This amends [D247](decisions.md); its "no" to a fence that waits on the mount's clock stands.
+
+- [K675](k/K675.md) is built as way (e) of [its page](2026-12/k675-design-20261229.md), in 1.0.4: the request per second and file goes, a mount
+  that can be reached is stopped as soon as the fence is applied, a mount that is cut off can return older bytes for up to 1 s,
+  as in 1.0.3. The release notes of 1.0.4 state that limit.
+- Not covered by the amendment: leases of a leader by the clock (still forbidden), and any limit the release notes do not state.
+
 ## D254 (Dec 30, 2026): two more packages, 1.0.10 for Grok and 1.0.11 for Astra
 
 Mike, relayed by fable: "make one more package for grok 1.0.10", then "one more paclkage for astra 1.0.11". Rows, files, ports and
@@ -102,6 +112,8 @@ Taken over: branch `grok/104` at `7f06a1b9b1`, 79 commits on `v1.0.2-alpha`. It 
 repairs count as accepted only row by row, after a first and a second reading.
 
 ## D247 (Dec 29, 2026): K675 is not built on a clock; the rule on clocks stays
+
+**The rule's wording is amended by [D255](decisions.md).**
 
 Asked whether to build [K675](k/K675.md) as designed (a fence that waits 3.5 s, a proof of 3 s on the mount's clock), Mike
 answered, typed in the tech lead's session: "No, do not build K675 as designed; keep the rule that clocks are never used for

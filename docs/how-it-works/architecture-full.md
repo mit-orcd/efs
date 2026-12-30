@@ -184,8 +184,9 @@ are excluded from the claim rather than silently failing it.
 - The network can drop, delay, reorder, duplicate, and partition messages.
   Partitions heal.
 - Clocks are loosely synchronized (NTP). Used for expiry/TTL and cache hints
-  only — **never** for correctness of replication, fencing, or reads. In
-  particular there are **no clock-based leader leases** on the authoritative
+  only. **A clock never makes a right**; it may bound how long a limit lasts
+  that the release notes state (D255: a mount cut off from the members, for
+  up to 1 s after its fence). In particular there are **no clock-based leader leases** on the authoritative
   read path.
 - A node that loses its local storage rejoins empty and rebuilds from peers.
 - Clients are **fail-stop / non-Byzantine**: they may crash, disconnect,
@@ -758,7 +759,7 @@ heartbeats coalesced, WAL group-committed across groups, KV applies batched)
 Authoritative reads (LOOKUP/GETATTR/readdir) go to the **shard leader**,
 which establishes quorum-backed read authority (ReadIndex-style) and waits
 until its applied index covers the read before reading the KV. There are
-**no clock-based leader leases** (clocks are never correctness inputs, §2).
+**no clock-based leader leases** (a clock never makes a right, §2).
 Implementation acceptance requires a fresh authority round for each admitted
 request/batch: an old completed quorum cannot authorize indefinitely later
 reads. The isolated-core/source finding is [W82](../backlog/work-items.md#w82).
@@ -1993,6 +1994,16 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D255 (Dec 29, 2026): the rule on clocks is amended; K675 keeps 1.0.3's speed
+
+Mike, typed in the tech lead's session: "K675: (2). Amend the rule to "a clock never makes a right; it may bound how long a limit
+lasts that the release notes state"." This amends [D247](#appendix-4--decisions--taken-and-pending); its "no" to a fence that waits on the mount's clock stands.
+
+- [K675](../status/k/K675.md) is built as way (e) of [its page](../status/2026-12/k675-design-20261229.md), in 1.0.4: the request per second and file goes, a mount
+  that can be reached is stopped as soon as the fence is applied, a mount that is cut off can return older bytes for up to 1 s,
+  as in 1.0.3. The release notes of 1.0.4 state that limit.
+- Not covered by the amendment: leases of a leader by the clock (still forbidden), and any limit the release notes do not state.
+
 ### D254 (Dec 30, 2026): two more packages, 1.0.10 for Grok and 1.0.11 for Astra
 
 Mike, relayed by fable: "make one more package for grok 1.0.10", then "one more paclkage for astra 1.0.11". Rows, files, ports and
@@ -2066,6 +2077,8 @@ Taken over: branch `grok/104` at `7f06a1b9b1`, 79 commits on `v1.0.2-alpha`. It 
 repairs count as accepted only row by row, after a first and a second reading.
 
 ### D247 (Dec 29, 2026): K675 is not built on a clock; the rule on clocks stays
+
+**The rule's wording is amended by [D255](#appendix-4--decisions--taken-and-pending).**
 
 Asked whether to build [K675](../status/k/K675.md) as designed (a fence that waits 3.5 s, a proof of 3 s on the mount's clock), Mike
 answered, typed in the tech lead's session: "No, do not build K675 as designed; keep the rule that clocks are never used for
@@ -11080,8 +11093,8 @@ namespace-as-database minimalism — is where the design earns an identity.
   [architecture.md](#architecture)).
 - **Kernel module.** Stay on FUSE; the low-level (inode-based) FUSE API
   migration is a separate, orthogonal client rewrite.
-- **Clock-based leader leases on the authoritative read path.** Clocks are
-  not correctness inputs.
+- **Clock-based leader leases on the authoritative read path.** A clock
+  never makes a right (D255).
 - **Hard-disk support.** EFS is flash/NVMe-only (§1 hardware envelope of the
   spec). No seek-aware layouts, no rotational-latency hiding, no SMR
   handling — the design spends the assumptions flash makes true (cheap

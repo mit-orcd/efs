@@ -154,8 +154,9 @@ are excluded from the claim rather than silently failing it.
 - The network can drop, delay, reorder, duplicate, and partition messages.
   Partitions heal.
 - Clocks are loosely synchronized (NTP). Used for expiry/TTL and cache hints
-  only — **never** for correctness of replication, fencing, or reads. In
-  particular there are **no clock-based leader leases** on the authoritative
+  only. **A clock never makes a right**; it may bound how long a limit lasts
+  that the release notes state (D255: a mount cut off from the members, for
+  up to 1 s after its fence). In particular there are **no clock-based leader leases** on the authoritative
   read path.
 - A node that loses its local storage rejoins empty and rebuilds from peers.
 - Clients are **fail-stop / non-Byzantine**: they may crash, disconnect,
@@ -728,7 +729,7 @@ heartbeats coalesced, WAL group-committed across groups, KV applies batched)
 Authoritative reads (LOOKUP/GETATTR/readdir) go to the **shard leader**,
 which establishes quorum-backed read authority (ReadIndex-style) and waits
 until its applied index covers the read before reading the KV. There are
-**no clock-based leader leases** (clocks are never correctness inputs, §2).
+**no clock-based leader leases** (a clock never makes a right, §2).
 Implementation acceptance requires a fresh authority round for each admitted
 request/batch: an old completed quorum cannot authorize indefinitely later
 reads. The isolated-core/source finding is [W82](../backlog/work-items.md#w82).
