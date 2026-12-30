@@ -51,6 +51,11 @@ static void fragment_path_at(struct efsd_server *s, uint32_t ri, struct efs_expo
                              uint32_t ci, uint32_t fi, char *path, size_t n)
 { (void)ex; (void)ino; (void)ci; (void)fi; snprintf(path, n, "%s/frag", s->storage_paths[ri]); }
 #define access k_access
+static int up_lookup(struct efsd_server *s, struct efs_export *ex, efs_ino_t ino,
+                     uint32_t ci, uint32_t fi, int *result)
+{ (void)s; (void)ex; (void)ino; (void)ci; (void)fi; (void)result; return 0; }
+static void up_recovered(struct efsd_server *s) { (void)s; }
+
 @FIND@
 #undef access
 static int put(void) {
