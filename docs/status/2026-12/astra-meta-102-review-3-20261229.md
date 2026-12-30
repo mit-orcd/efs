@@ -18,15 +18,25 @@ Nothing was re-run by me. Next text: `review-20261217/in/astra-meta-102-next-3-2
    at 2^26. A cost that grows with the data; what it is made of is not known yet.
 4. **Projection to 2^32** (from A, straight line): about 6 days, 1.79 TiB per member. Not started; Mike's decision.
 
-## Open, and the most important result
+## The 200,002 listing count: corrected Dec 30, it was the load program's count
 
-**Cluster B (directories of 200,000 files): the listing of one directory returned 200,002 entries for 200,000
-created.** Astra stopped there, rightly. `src/meta/meta_apply/readdir.c` is unchanged between the 1.0.2 tag and the
-branch (checked by me, empty diff), so this may be a property of 1.0.2: readdir() of a directory past the spread
-threshold returning a name twice, or two entries stored beyond those answered. Which of the two, or a counting
-error of the load program, is not known. Cluster B's first batch was also 5.6 times slower than A's (1,543 against
-8,629 creates/s), which fits what package D found on a mount: past the threshold half of the creates are
-transactions over both groups.
+My first text here called this the most important result of the package and a possible property of 1.0.2. That
+was wrong, and I had not read the comment in `readdir.c` when I wrote it.
+
+Settled by the tech lead on Dec 30 from cluster B's three stopped stores, read-only
+([page](listing-200002-20261229.md)): directory 1328 holds exactly 200,000 different names, all planned, the same
+on all three members. It was still being spread. Listed page by page on a copy, a listing during which three names
+move gives a sum of 200,002 with 200,000 different names. `fill_count()` in `efs_bench.c` adds up page lengths
+and counts a moved name twice; `src/meta/meta_apply/readdir.c` says callers drop repeated names, and the mount
+does (`readdir_collect_page`). Nothing is wrong in the store or in the listing. Not shown: which two names it was
+in the original run, whose pages were not saved.
+
+Consequence: `fill_count()` counts different and unplanned names (one commit by Astra); no further check of
+cluster B. Mike, Dec 30, on the fill to 2^32: "not yet".
+
+Still true from the first text: cluster B's first batch was 5.6 times slower than A's (1,543 against 8,629
+creates/s), which fits what package D found on a mount: past the threshold half of the creates are transactions
+over both groups.
 
 ## Not done
 
