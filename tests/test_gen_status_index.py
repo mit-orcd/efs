@@ -71,5 +71,59 @@ class GenStatusIndex(unittest.TestCase):
         self.assertEqual(self.run_gen("--check").returncode, 0)
 
 
+# One made-up row page per form of a Track line: (Track line, tables it belongs in).
+FORMS = (
+    ("after 1.0.4", ()),
+    ("not in 1.0.6", ()),
+    ("dropped from 1.0.5", ()),
+    ("was 1.0.6", ()),
+    ("was 1.2", ()),
+    ("until 1.0.4 has ended", ()),
+    ("not in 1.0.5 unless reproduced", ()),
+    ("no release planned; dropped from 1.0.5 by the 5 % rule", ()),
+    ("release not named; was 1.0.6 until Dec 29, 1.3 before that", ()),
+    ("release not decided, Mike's; not in 1.0.4", ()),
+    ("not planned, measured on 1.0.2", ()),
+    ("release is Mike's decision, not proposed for 1.0.2", ()),
+    ("measured, below the bar of 1.0.3", ()),
+    ("a later release, not named; out of 1.0.4", ()),
+    ("left 1.0.2", ()),
+    ("D227 had named 1.0.3, D218 1.0.2", ()),
+    ("its repairs 1.2 or 1.4 by size", ()),
+    ("named limit of 1.0.2", ()),
+    ("a later release, not named; out of 1.0.4; the growing fallocate() stays in 1.0.4 if it stands alone", ()),
+    ("1.0.7; was 1.2", ("1.0.7",)),
+    ("1.0.4 for the small part; the full repair after 1.0.4, release not named", ("1.0.4",)),
+    ("measured in package 1.0.10, no change; package 1.0.12, after 1.0.4", ("1.0.10", "1.0.12")),
+    ("measured in package 1.0.8, no change; release not named", ("1.0.8",)),
+)
+
+
+class TrackForms(unittest.TestCase):
+    def test_each_form_under_the_right_table(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            status = Path(tmp) / "status"
+            (status / "k").mkdir(parents=True)
+            for i, (track, _) in enumerate(FORMS, 1):
+                (status / "k" / f"K{i:03d}.md").write_text(
+                    f"# K{i}: made-up row for form {i}\n\n- State: OPEN\n- Blocks alpha: no\n"
+                    f"- Track: {track}\n- Kind: client, made up\n", encoding="utf-8")
+            cmd = [sys.executable, str(SCRIPT), "--status-dir", str(status)]
+            self.assertEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
+            self.assertEqual(subprocess.run(cmd + ["--check"], capture_output=True).returncode, 0)
+            text = (status / "index/k-by-release.md").read_text(encoding="utf-8")
+            found = {i: [] for i in range(1, len(FORMS) + 1)}
+            section = None
+            for line in text.splitlines():
+                if line.startswith("## "):
+                    section = line[3:].rsplit(" (", 1)[0]
+                for i in found:
+                    if section and line.startswith(f"| [K{i}](../k/K{i:03d}.md) |"):
+                        found[i].append(section)
+            for i, (track, want) in enumerate(FORMS, 1):
+                with self.subTest(track=track):
+                    self.assertEqual(found[i], list(want) or ["no release"])
+
+
 if __name__ == "__main__":
     unittest.main()
