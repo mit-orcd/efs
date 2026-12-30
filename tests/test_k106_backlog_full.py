@@ -98,7 +98,7 @@ static int node_index_or_await(efs_node_id_t);
     + cut(s, 'void efs_client_conn_drop_one(', '/* K106 (a): a request waiting') + wait \
     + '/* the helper\'s wait-scope calls: a read() has none */\nint efs_client_rpc_past_deadline(void){return 0;}\nuint64_t efs_wait_now_ms(void){return 0;}\nuint64_t (efs_wait_until)(struct efs_wait *w,const struct efs_progress *p){(void)w;(void)p;return 0;}\n' \
     + s[s.index('/* K387: members the start left without a conn.'):] + func(s, 'static void op_silent_drop(') \
-    + s[s.index('static void op_silent_drop(') + len(func(s, 'static void op_silent_drop(')):s.index('\n}\n', s.index('int efs_client_nodes_wait_answer(')) + 3] + s[s.index('int efs_client_node_noconn('):] + r'''
+    + s[s.index('static void op_silent_drop(') + len(func(s, 'static void op_silent_drop(')):s.index('\n}\n', s.index('int efs_client_nodes_wait_answer(')) + 3] + r'''
 static volatile int stop;
 static void *late(void *p){usleep(3000000);assert(write(*(int *)p,"x",1)==1);return NULL;}
 static void *others(void *p){(void)p;while(!stop){efs_client_node_note_ok(3);usleep(500000);}return NULL;}
