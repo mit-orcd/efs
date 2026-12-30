@@ -29,6 +29,15 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D251 (Dec 30, 2026): 1.0.8 and 1.0.9 start as packages with code changes
+
+Mike's words, typed to the reviewer and relayed: "produce for grok and astra each the 1.0.8 and 1.0.9 packages with a handful of
+fizes, let them fix the code", without clashing with running work. This ends the wait on 1.0.8 of Dec 29 and replaces the shrunk
+draft of 1.0.9. Rows, files and texts: [packages](2026-12/packages-108-109-20261230.md).
+
+Order of joining: 1.0.4, then 1.0.5 to 1.0.7, then 1.0.8 and 1.0.9. A package is work on a branch; the release each row ends in
+is Mike's when it is joined.
+
 ## D250 (Dec 29, 2026): 1.0.5 and 1.0.6 stay open
 
 Asked "Close 1.0.5 and 1.0.6 without a release?", Mike answered, typed in the tech lead's session: "Keep them open".
