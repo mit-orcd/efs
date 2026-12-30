@@ -253,6 +253,9 @@ int efs_kv_lsm_transaction_revision(struct efs_kv *kv,uint64_t *out);
  * `ino` reduces to (hash collisions only add changes). Never repeats within a
  * process, a reopen included. 0 = do not reuse anything. */
 uint64_t efs_kv_lsm_ino_revision(struct efs_kv *kv, efs_ino_t ino);
+/* Same open store only. Dentries and their intents share this counter.
+ * UINT64_MAX means no proof, including while reading staged writes. */
+uint64_t efs_kv_lsm_dir_revision(struct efs_kv *kv, uint32_t shard);
 int efs_kv_lsm_snapshot_transaction_revision(struct efs_kv_lsm_snapshot *s,uint64_t *out);
 /* Diagnostic hints only, under the same lock/cut as transaction revision.
  * Eight saturating counters: INTENT/GUARD/REDUCE/DECISION, PUT then DEL.

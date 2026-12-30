@@ -2750,6 +2750,21 @@ uint64_t efs_kv_lsm_ino_revision(struct efs_kv *kv, efs_ino_t ino)
     return v;
 }
 
+uint64_t efs_kv_lsm_dir_revision(struct efs_kv *kv, uint32_t shard)
+{
+    if (!kv || kv->ops != &lsm_ops || !kv->ctx || shard > EFS_KV_SHARD_MASK)
+        return UINT64_MAX;
+    struct kv_lsm *l = kv->ctx;
+    if (apply_staging(l))
+        return UINT64_MAX;
+    /* metadata_dirty advances query_revision for both keys even when
+     * transaction tracking is off. Saturation disables reuse. */
+    lsm_peek_lock(l);
+    uint64_t rev = l->io_failed ? UINT64_MAX : l->query_revision[shard];
+    lsm_peek_unlock(l);
+    return rev;
+}
+
 int efs_kv_lsm_transaction_revision(struct efs_kv *kv,uint64_t *out)
 {
     if (!kv || kv->ops!=&lsm_ops || !kv->ctx || !out) return EFS_ERR_INVAL;

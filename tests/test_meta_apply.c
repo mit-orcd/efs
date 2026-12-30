@@ -2798,9 +2798,8 @@ static void test_readdir_migration_participant_cuts(void)
 
 /* The intent stream fills before the base stream. An invisible intent is
  * progress, not permission to jump the cursor to a later base name. */
-static void test_readdir_intent_frontier(void)
+static void check_readdir_intent_frontier(struct efs_kv *kv, int lsm)
 {
-    struct efs_kv *kv = efs_kv_mem_create();
     struct coord_ctx cc = {.kv = kv};
     struct efs_meta_dir_cursor cur = {0};
     struct efs_meta_dir_ent out[1];
@@ -2813,6 +2812,13 @@ static void test_readdir_intent_frontier(void)
     CHECK(efs_meta_apply_get_inode(kv, EFS_ROOT_INO, &root) == EFS_OK, "root");
     sh = efs_kv_inode_shard(EFS_ROOT_INO);
     struct efs_txn_parts parts = one_part(sh);
+    if (lsm) {
+        CHECK(efs_kv_lsm_apply_begin(kv) == EFS_OK, "begin staged view");
+        CHECK(efs_kv_lsm_dir_revision(kv, sh) == UINT64_MAX, "staged view never reused");
+        CHECK(efs_kv_lsm_apply_end(kv, NULL) == EFS_OK, "end staged view");
+    }
+    uint64_t rev = efs_kv_lsm_dir_revision(kv, sh);
+    CHECK((rev != UINT64_MAX) == lsm, "only LSM proves a stable page");
     const char *names[] = {"a", "b", "z"};
     for (unsigned i = 0; i < 3; ++i) {
         CHECK(efs_meta_apply_mkdir(kv, &g_at, EFS_ROOT_INO, S_IFDIR | 0755,
@@ -2822,9 +2828,19 @@ static void test_readdir_intent_frontier(void)
         vl = sizeof(img);
         CHECK(efs_kv_get(kv, key, kl, img, &vl) == EFS_OK, "image");
         CHECK(efs_kv_del(kv, key, kl) == EFS_OK, "remove base");
+        if (lsm) {
+            uint64_t next = efs_kv_lsm_dir_revision(kv, sh);
+            CHECK(next > rev && next != UINT64_MAX, "base write advances page revision");
+            rev = next;
+        }
         tx[i].bytes[0] = 0x70 + i;
         CHECK(efs_txn_prepare_excl(kv, &tx[i], &parts, key, kl, 0, EFS_TXN_PUT,
                                   img, vl) == EFS_OK, "prepare frontier");
+        if (lsm) {
+            uint64_t next = efs_kv_lsm_dir_revision(kv, sh);
+            CHECK(next > rev && next != UINT64_MAX, "intent advances page revision");
+            rev = next;
+        }
         if (i == 1)
             CHECK(efs_txn_decide(kv, efs_txn_coordinator(&tx[i], &parts), &tx[i],
                                 EFS_TXN_COMMIT) == EFS_OK, "commit b");
@@ -2840,8 +2856,24 @@ static void test_readdir_intent_frontier(void)
     budget = 6;
     CHECK(efs_meta_apply_readdir_tx_bounded(kv, EFS_ROOT_INO, &cur, out, 1, &n,
               &budget, coord_fn, &cc) == EFS_OK && n == 1 &&
-              !strcmp(out[0].name, "z") && cur.done, "base stream not skipped");
+              !strcmp(out[0].name, "z") && out[0].d.ino == ino && cur.done,
+          "base stream not skipped");
+}
+
+static void test_readdir_intent_frontier(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    check_readdir_intent_frontier(kv, 0);
     efs_kv_mem_free(kv);
+    char dir[EFS_TEST_PATH];
+    efs_test_path(dir, sizeof(dir), "efs-readdir-cut-XXXXXX");
+    CHECK(efs_test_mkdtemp(dir) != NULL, "readdir store dir");
+    struct efs_kv_lsm_cfg cfg = {EFS_KV_LSM_NOSYNC, 0, 4, 0};
+    kv = efs_kv_lsm_open(dir, &cfg);
+    CHECK(kv != NULL, "readdir store");
+    if (!kv) return;
+    check_readdir_intent_frontier(kv, 1);
+    efs_kv_lsm_close(kv);
 }
 
 /* The owner is notified only for an existing stored value rejected by a
