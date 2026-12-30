@@ -100,13 +100,13 @@ static uint32_t shard_of_new = 3;
 #define host_dentry_capture_free(...) 0
 #define host_old_key_capture(...) 0
 #define host_command_cohort_begin(c, h) ((void)(c))
-#define host_command_cohort_end(c, rc, hint) (rc)
+#define host_command_cohort_end(c, rc, hint) ((rc) ? (rc) : EFS_ERR_NOT_FOUND) /* a cohort: the parent delta's refusal comes back with the flush */
 #define host_prep_dentry_value(...) (wrote("PREPARE of the directory entry"), 0)
 #define host_prep_dseq_bump(...) 0
 #define host_prep_lane_stamp(...) 0
 #define host_has_opid(q) 0
 #define host_prep_opid(...) 0
-#define host_prep_ino_delta(...) (wrote("PREPARE of the parent delta"), EFS_ERR_NOT_FOUND)
+#define host_prep_ino_delta(...) (wrote("PREPARE of the parent delta"), 0)
 #define host_old_key_prep(...) 0
 #define host_prep_async(...) (wrote("PREPARE of the new inode"), 0)
 #define host_wait_refs(...) 0
