@@ -23626,6 +23626,7 @@ static int host_wait_refs(struct efs_raft_host *h, struct host_idx_ref *refs,
 struct host_command_cohort {
     struct efs_raft_host *host;
     unsigned n;
+    unsigned merge_local_prepare;
     struct {
         struct host_idx_ref *ref;
         uint32_t bytes;
@@ -23676,7 +23677,7 @@ static int host_command_cohort_flush(struct host_command_cohort *c,int *hint)
             end++;
         }
         pthread_mutex_unlock(&c->host->mu);
-        if (remote) {
+        if (remote || (c->merge_local_prepare && local > 1)) {
             unsigned added = 0;
             rc = host_cohort_group_prepare(c, i, &added, hint);
             if (rc != EFS_OK)
@@ -24372,6 +24373,7 @@ static int host_txn_commit(struct efs_raft_host *h, const struct efs_txid *t,
 }
 
 /* Forward only a same-transaction sequence of non-resendable PREPAREs.
+ * A single-shard local rename can use this same frame before any disk hold.
  * A different command in this group ends the sequence, even if commands
  * for other groups are interleaved. Never submit under the cohort disk hold. */
 static int host_cohort_group_prepare(struct host_command_cohort *c,
@@ -30378,6 +30380,12 @@ static int host_rename_txn_prepare(const struct host_rename_prep *c)
 
     w.np = 0;
     host_command_cohort_begin(&w.cohort, h);
+    /* No victim or other participant. The same transaction frame used
+     * for forwarding keeps the ordered checks and one applied verdict.
+     * DECIDE, RESOLVE and the late layout check remain separate. */
+    w.cohort.merge_local_prepare = parts->n == 1 && c->same &&
+        !c->is_dir && !c->xist && c->dst_bytes == EFS_TXN_ABSENT &&
+        !c->expiry_anchor && c->prow->layout == EFS_META_LAYOUT_LOCAL;
     for (i = 0; i < parts->n && rc == EFS_OK; i++) {
         uint32_t sh = parts->shard[i];
         if (rc == EFS_OK && c->expiry_anchor && sh == c->ish) {

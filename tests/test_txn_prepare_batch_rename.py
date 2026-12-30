@@ -173,7 +173,9 @@ static int host_propose_mode(struct efs_raft_host *h,uint8_t group,const uint8_t
  int follower=h->r[group].role!=EFS_RAFT_LEADER,split=h->r[0].role!=h->r[2].role||h->r[0].role!=EFS_RAFT_LEADER;
  unsigned members=1,at=0;
  if(cmd[0]==EFS_MD_CMD_TXN_BATCH){
-  CHECK("batch-frame",follower && cmd[1]==EFS_MD_CMD_PREPARE);members=(unsigned)cmd[2]<<8|cmd[3];at=4;CHECK("batch-two",members>=2);}
+  int same_local=OP==NP && !IS_DIR && !XIST && !HASHED_P &&
+      efs_kv_inode_shard(OP)==efs_kv_inode_shard(S_INO);
+  CHECK("batch-frame",(follower || same_local) && cmd[1]==EFS_MD_CMD_PREPARE);members=(unsigned)cmd[2]<<8|cmd[3];at=4;CHECK("batch-two",members>=2);}
  for(unsigned m=0;m<members;m++){
   const uint8_t *one=cmd;unsigned len=n;
   if(at){len=(unsigned)cmd[at]<<8|cmd[at+1];one=cmd+at+2;at+=2+len;}
@@ -417,6 +419,22 @@ static int suite(void){
    reset();setup(cs[i].cross,cs[i].is_dir,cs[i].xist,cs[i].hashed_v,cs[i].depth,cs[i].vlanes,cs[i].hashed_p);refuse_wait_at=1;run("first-round-refused");
    CHECK("round1-rc",final_rc==EFS_ERR_BUSY);CHECK("round1-one-wait",batch_waits==1);CHECK("round1-no-decide",!commits);
    CHECK("round1-dropped",drops==1);CHECK("round1-all-parts",drop_parts_n==np_all);
+  }
+ }
+ /* A co-located file under a LOCAL parent can share a single log
+  * entry for all six preparations. Keep the original trace cases too. */
+ if(!VARIANT && !trace_only)for(int fault=0;fault<3;fault++){
+  reset();setup(0,0,0,0,0,0,0);S_INO=(9ull<<EFS_KV_SHARD_BITS)|3u;
+  if(fault==1)fail_propose_at=1;
+  if(fault==2)verdict=EFS_ERR_BUSY;
+  run("same-shard-local");
+  CHECK("local-single-entry",proposals==1 && preps==6 && !blocking && !fwds);
+  CHECK("local-ordered",last_seq==6 && !g_disk.depth);
+  CHECK("local-wait",batch_waits==(fault!=1));
+  if(!fault)CHECK("local-decide",final_rc==EFS_OK && commits==1 && commit_parts_n==1 && !drops);
+  else{
+   CHECK("local-drop",final_rc!=EFS_OK && !commits && drops==1 && drop_parts_n==1);
+   if(fault==2)CHECK("local-busy",final_rc==EFS_ERR_BUSY);
   }
  }
  /* K290: forwarded proposals per rename. B is 8 PREPAREs (3 in group 0, 5 in group 2), H is 10 (4 in group 0). */
