@@ -11,6 +11,17 @@ Set `A`, `B`, and `C` to distinct free loopback endpoints, such as
 private run directory on the data volume with three empty directories
 `n1`, `n2` and `n3`. Keep the same addresses and paths on every restart.
 
+On three machines use each member's reachable IPv4 address. The port can
+be the same on each machine. Run each start and stop on the machine that
+owns that directory. Set `export EFS_TRANSPORT=tcp` in each shell to use
+TCP even when the machine has an RDMA interface. For a persistent screen
+session run the foreground daemon inside it. The wrapper starts a background
+process and returns. The first member runs `./efsd "$A" "$R/n1" --metadata-only
+--discovery-port 0`. A joining member runs `./efsd --join "$A" --listen "$B"
+"$R/n2" --metadata-only --discovery-port 0`. Substitute C and n3 on the third.
+For foreground starts, send SIGTERM to the verified daemon PID and check
+the exit record below. The wrapper's stop command needs its own PID file.
+
 ## Create once
 
 Only the first member needs an identity before startup.
@@ -53,6 +64,21 @@ for diagnosis. Do not initialize the member again.
 
 **On restart**, check a name by looking up the same parent and name. Its
 inode number should match the one returned when it was created.
+
+## List a directory
+
+Use a directory inode (1 for the root) on a quiet cluster.
+
+```sh
+python3 scripts/meta-ls.py "$A" 1
+python3 scripts/meta-ls.py --count "$A" 1
+```
+
+Each request continues with the previous page's source and cookie.
+`entries` counts all returned names, including repeats. `distinct` counts
+each name once. The pages do not form a snapshot. The management tool's
+plain text cannot reliably represent names containing commas, line breaks
+or the delimiter ` names=`. Check the exit status before using a listing.
 
 ## Stop and rejoin
 

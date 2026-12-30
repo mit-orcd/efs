@@ -769,6 +769,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 scripts/gen_settings.py --check
 	python3 scripts/check_k_register.py
 	python3 scripts/check_include_boundary.py --selftest
+	python3 scripts/meta-ls.py --selftest
 	python3 tests/test_k_register.py
 	python3 tests/faults/harness.py --self-test
 	python3 tests/test_k136_digest_verdict.py
