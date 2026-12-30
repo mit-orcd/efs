@@ -377,7 +377,8 @@ int efs_client_put_id(struct efs_opid *out)
 static struct efs_append_turn *opid_turns; /* opid_mu, as the next two */
 static uint64_t opid_turn_order;
 static uint64_t opid_turn_used; /* opid_changes when the last one left: one leaves per change */
-/* Those sleepers' own condition, woken with opid_cv. Both run on CLOCK_MONOTONIC, so a stepped wall clock
+/* Append turns and fixed-budget admission sleep here until room can open.
+ * Both conditions run on CLOCK_MONOTONIC, so a stepped wall clock
  * stretches no identity sleep. Not pthread_cond_clockwait: a ThreadSanitizer that does not intercept it takes
  * opid_mu for held through the sleep (gcc 11's libtsan reported so). */
 static pthread_cond_t opid_turn_cv;
@@ -580,7 +581,9 @@ static int opid_begin(struct efs_opid_req *q)
         until.tv_nsec += (long)wait_ms * 1000000;
         until.tv_sec += until.tv_nsec / 1000000000;
         until.tv_nsec %= 1000000000;
-        pthread_cond_timedwait(&opid_cv, &opid_mu, &until);
+        /* Only these two callers renew their budget on every completion. */
+        pthread_cond_timedwait(scoped || in_request ? &opid_cv : &opid_turn_cv,
+                               &opid_mu, &until);
         pthread_mutex_unlock(&opid_mu);
     }
     uint64_t oldest=0,next;unsigned live=0;
@@ -617,7 +620,18 @@ static void opid_end(int slot)
     *cell = 0;
     g_client.opid_changes++;
     pthread_cond_broadcast(&opid_cv);
-    pthread_cond_broadcast(&opid_turn_cv);
+    /* A later completion frees a slot but cannot admit anyone while the
+     * receipt window is pinned. Several sequences can open together when
+     * the oldest ends. Wake every contender then, including the FIFO head. */
+    int pinned = 0;
+    for (unsigned i = 0; i < EFS_OPID_INFLIGHT; i++) {
+        uint64_t live = g_client.opid_inflight[i];
+        if (live && g_client.opid_next - live >= EFS_OPID_REPLY_CACHE) {
+            pinned = 1;
+            break;
+        }
+    }
+    if (!pinned) pthread_cond_broadcast(&opid_turn_cv);
     /* The space this identity belonged to is what the collector may sweep: a blocking lock wait that
      * holds a wait slot must not keep the op space's windows from being collected. */
     const uint64_t *space = slot >= EFS_OPID_INFLIGHT ? g_client.wait_inflight : g_client.opid_inflight;

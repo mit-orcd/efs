@@ -42,6 +42,18 @@ static void collect_idle_edge(void){}
 static pthread_mutex_t opid_mu=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t opid_cv=PTHREAD_COND_INITIALIZER;
 static pthread_cond_t opid_turn_cv=PTHREAD_COND_INITIALIZER;
+static unsigned changes, turns, turn_sleeps;
+static int record_wake(pthread_cond_t *cv) {
+    if(cv==&opid_cv) changes++;
+    if(cv==&opid_turn_cv) turns++;
+    return pthread_cond_broadcast(cv);
+}
+static int record_wait(pthread_cond_t *cv,pthread_mutex_t *mu,const struct timespec *until) {
+    if(cv==&opid_turn_cv) turn_sleeps++;
+    return pthread_cond_timedwait(cv,mu,until);
+}
+#define pthread_cond_broadcast record_wake
+#define pthread_cond_timedwait record_wait
 static uint64_t test_deadline;
 static atomic_int cancelled;
 static uint64_t mono_ms(void) {struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
@@ -149,11 +161,15 @@ int main(void) {
     uint64_t begin=mono_ms();test_deadline=begin+20;
     assert(opid_begin(&q)<0 && !q.id.seq && g_client.opid_next==next);
     assert(mono_ms()-begin<200);test_deadline=0;
+    assert(turn_sleeps>0);
+    changes=turns=0;
     opid_end(7);
+    assert(changes==1 && turns==0);
     /* A free object slot is insufficient: higher known sequences are still
      * unacknowledgeable while the oldest remains unresolved. */
     assert(efs_client_rpc_unlink(1,1,"test",0,NULL)==EFS_ERR_BUSY && !calls);
     opid_end(0);
+    assert(changes==2 && turns==1);
     assert(efs_client_rpc_unlink(1,1,"test",0,NULL)==EFS_OK);
     assert(calls==1 && last_seq==next && last_ack==held[1].id.seq-1);
     assert(g_client.opid_inflight[1]==held[1].id.seq);

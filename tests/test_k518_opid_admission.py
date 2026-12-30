@@ -49,7 +49,13 @@ static int fake_cond_timedwait(pthread_cond_t *cv, pthread_mutex_t *mu, const st
 {
     (void)abs;
     struct timespec real;
+    /* Match opid_turn_cv_init: a wall-clock timestamp on a monotonic
+     * condition would sleep for decades without a broadcast. */
+#ifdef __APPLE__
     clock_gettime(CLOCK_REALTIME, &real);
+#else
+    clock_gettime(CLOCK_MONOTONIC, &real);
+#endif
     real.tv_nsec += 1000000L;
     if (real.tv_nsec >= 1000000000L) { real.tv_sec++; real.tv_nsec -= 1000000000L; }
     return pthread_cond_timedwait(cv, mu, &real);
@@ -126,6 +132,7 @@ static void step_to(uint64_t to)
         __atomic_add_fetch(&fake_ms, 10, __ATOMIC_ACQ_REL);
         pthread_mutex_lock(&opid_mu);
         pthread_cond_broadcast(&opid_cv);
+        pthread_cond_broadcast(&opid_turn_cv);
         pthread_mutex_unlock(&opid_mu);
         usleep(500);
     }
