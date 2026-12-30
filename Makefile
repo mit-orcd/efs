@@ -1770,6 +1770,12 @@ tests/test_k490_member_mark: tests/test_k490_member_mark.c tests/test_put_upload
 tests/test_put_orphan_server: tests/test_put_orphan_server.c src/server/put_orphan.c src/server/put_fence.c include/efs/put_ticket.h src/server/server_internal.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< $(LIB) $(LDFLAGS)
 
+# K464 stays manual until the fsync mark contributes to the mount total.
+.PHONY: red-k464
+red-k464: tests/k464_degraded.c
+	@out=$$(mktemp -d "$${TMPDIR:-/tmp}/k464.XXXXXXXX") && \
+	$(CC) $(CFLAGS) $(INCLUDES) -I. -o "$$out/unit" $< src/client/progress.c src/client/degraded_reason.c -lpthread && "$$out/unit"
+
 tests/test_data_commit tests/test_data_commit_index tests/test_k490_lost_copy: %: %.c tests/test_data_commit.c src/client/data_commit.c src/client/progress.c src/client/progress.h src/client/client_internal.h include/efs/protocol.h
 	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< src/client/progress.c -lpthread
 # Publication coalescing is shared by the real worker and its policy gate.
