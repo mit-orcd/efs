@@ -79,6 +79,7 @@ void efs_client_op_silent_mark(efs_node_id_t n){(void)n;}
 int efs_client_op_silent(efs_node_id_t n){(void)n;return 0;}
 int efs_client_node_is_down(efs_node_id_t n){(void)n;return 0;}
 void efs_client_node_note_fail(efs_node_id_t n){(void)n;}
+void efs_client_node_note_reply(efs_node_id_t n){(void)n;}
 /* The header bytes are not under test. It runs after each checkout: the pause makes the PUTs hold their first
  * connection together, as busy workers do, so the run does not depend on thread start order. */
 #define efs_put_upload_header(t,e,i,h) ((void)(t),(void)(h),usleep(10000),0)
