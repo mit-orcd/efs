@@ -96,6 +96,7 @@ for fn in ('void server_raft_host_inodes_reaped(', 'int server_raft_host_pack_st
 # a group is counted only when it moved, or is odd and this request passed a read proof for it; sending a follower's
 # read proof on proposes nothing
 assert 'host_request_read_groups |= 1u << (s - h->g)' in host_text, 'the gate marks what may be read'
+assert host_text.count('const unsigned reads = host_reads_enter();') == 2, 'submit and report start clean'
 assert 'if (clen && !md_query_reads(cmd[0]))' in host_text, 'a sent read proof is not a proposal'
 
 a = handler.index('static int stamped_send(')

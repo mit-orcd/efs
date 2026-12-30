@@ -26,6 +26,7 @@ code = r'''
 #include <stdio.h>
 static void efs_telemetry_log(int level, const char *fmt, ...){(void)level;(void)fmt;}
 static unsigned host_request_read_groups __attribute__((unused)); /* K664 */
+static int host_request_stamped __attribute__((unused));
 ''' + flags + reply + r'''
 static void cut(void){host_submit_stopped=1;host_request_cut=1;} /* what host_reply_wait sets */
 static int answer(uint8_t type,int identified,uint8_t status){

@@ -96,6 +96,13 @@ int main(void)
     host_request_read_groups = 1u << 1;
     expect(server_raft_host_read_stable(during), 1, "a request that read only the other group");
     host_request_read_groups = 1u << 0;
+    {
+        unsigned had = host_reads_enter(); /* a daemon thread's next call */
+        expect(server_raft_host_read_stable(server_raft_host_read_stamp()), 1, "what an earlier call read");
+        host_reads_leave(&had);
+        expect(host_request_read_groups == 1u << 0, 1, "the caller's read comes back");
+    }
+    host_request_read_groups = 1u << 0;
 
     CHECK(send_chunk(&f) == EFS_OK, "the last batch");
     stub_snap_index = stub_applied = INCL;

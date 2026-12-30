@@ -5884,6 +5884,18 @@ static void host_publish_hosted_and_wake(struct efs_raft_host *h)
 
 /* K664: bit per group slot whose read proof this thread's request passed. */
 static __thread unsigned host_request_read_groups;
+static __thread int host_request_stamped;
+
+/* A thread with no request of its own (the daemon's threads) starts each call with no group read; what its caller had
+ * read comes back on the way out. */
+static unsigned host_reads_enter(void)
+{
+    unsigned had = host_request_stamped ? 0 : host_request_read_groups;
+
+    host_request_read_groups &= ~had;
+    return had;
+}
+static void host_reads_leave(const unsigned *had) { host_request_read_groups |= *had; }
 
 /* Both groups' counters, 32 bits each. */
 uint64_t server_raft_host_read_stamp(void)
@@ -6240,7 +6252,7 @@ static __thread int host_request_unhosted;
 /* K664: the import stamp this thread's request began under, and whether it has proposed its operation. A background
  * thread never stamps, so nothing here holds it back. */
 static __thread uint64_t host_request_stamp;
-static __thread int host_request_stamped, host_request_proposed;
+static __thread int host_request_proposed;
 
 void server_raft_host_request_begin(void)
 {
@@ -19036,8 +19048,8 @@ static int md_query_reads(uint8_t cmd)
 struct host_moved_guard { uint64_t seen; int proposed; uint8_t cmd; struct efs_msg_raft_mkfs_reply *out; };
 
 /* K664: on every way out of server_raft_host_submit(), for the daemon's own callers as for a connection's. A ticket's
- * admit and settle answer from the store too, so theirs is taken back as well: sent again, efs_put_ticket_admit()
- * answers OK for a ticket still admitted and STALE for one since rejected, efs_put_ticket_settle() OK for a retired one. */
+ * admit and settle answer from the store too, so theirs is taken back as well: the caller that sends one again has not
+ * settled it yet, and efs_put_ticket_admit() answers OK for a ticket still admitted. */
 static void host_submit_moved(const struct host_moved_guard *g)
 {
     if (server_raft_host_read_stable(g->seen) ||
@@ -19053,6 +19065,7 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
                              struct efs_msg_raft_mkfs_reply *out)
 {
     __attribute__((cleanup(host_serving_forward_restore))) int serving_outer = host_serving_forward;
+    __attribute__((cleanup(host_reads_leave))) const unsigned reads = host_reads_enter(); /* left after `moved` looks */
     __attribute__((cleanup(host_submit_moved))) const struct host_moved_guard moved = {
         server_raft_host_read_stamp(), host_request_proposed,
         payload && plen > 1 ? payload[1] : 0, out};
@@ -35119,6 +35132,7 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
     struct efs_raft_host *h = g_host;
     uint64_t end = now_us_() + (uint64_t)HOST_READ_TRIES * HOST_TICK_US;
     uint32_t recovered = UINT32_MAX; /* the shard last handed to the early recovery */
+    __attribute__((cleanup(host_reads_leave))) const unsigned reads = host_reads_enter();
 
     host_report_once(recs, count, irecs, ino_count, flags, session, pubid, out);
     /* K121: the first repack needs only a STALE and a non-zero row epoch (tried starts at 0); each further one a
