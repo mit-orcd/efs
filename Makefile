@@ -1772,6 +1772,9 @@ tests/test_k391_restart_upload: tests/test_k391_restart_upload.c src/server/stor
 tests/test_put_seq_floor: tests/test_put_seq_floor.c src/server/put_fence.c src/server/server_internal.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< $(LIB) $(LDFLAGS)
 
+tests/test_k504_first_drive: tests/test_k504_first_drive.c src/server/put_fence.c src/server/server_internal.h $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< $(LIB) $(LDFLAGS)
+
 # K140: stream certificate sweep (real files, real lock); mutants: scripts/evidence/k140/k140_mutants.py.
 tests/test_put_stream_sweep: tests/test_put_stream_sweep.c src/server/put_fence.c src/server/server_internal.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< $(LIB) $(LDFLAGS)
