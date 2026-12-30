@@ -144,6 +144,19 @@ int main(void)
     done(&f);
     host_request_read_groups = 1u << 0;
 
+    /* the reap pass: a lane row that is not there yet, in a replica taking an image, is not a swept lane */
+    member(&f);
+    {
+        efs_ino_t ino = 2;
+        while (efs_raft_shard_group(efs_kv_lane_shard(ino, 0)) != f.h->g[0].group)
+            ino++;
+        CHECK(host_gc_lane_swept(f.h, ino, 7, 0), "control: no lane row and no import is a swept lane");
+        one_batch(&f);
+        CHECK(!host_gc_lane_swept(f.h, ino, 7, 0), "no lane row under an import is not a swept lane");
+    }
+    done(&f);
+    host_request_read_groups = 1u << 0;
+
     /* the two other ways a group is counted: an applied wait, and a read's own mark */
     for (int by = 0; by < 2; by++) {
         member(&f);
