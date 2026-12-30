@@ -28281,8 +28281,8 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
             rc = host_still_local(h, parent, prow.layout);
         if (rc == EFS_OK && last && !held)
             /* K626: the leases were read before the PREPAREs. An OPEN applied since then holds the file, and the
-             * row must stay: drop the parts and answer STALE, so the retry (or the next expiry pass, the deadline
-             * record being one of the dropped parts) reads the lease and keeps the row. */
+             * row must stay: drop the parts and answer STALE, so the retry (or the next expiry pass: only the
+             * prepared change to the deadline record is dropped, the record stays) reads the lease and keeps the row. */
             rc = host_victim_lease_moved(h, &row);
         if (rc != EFS_OK)
             (void)host_drop_parts(h, &t, &parts, &hint);
