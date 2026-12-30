@@ -72,6 +72,7 @@ static int rpc_status_to_efs(uint8_t status) {
 
 #include "efs/raft.h"
 int efs_client_node_is_down(efs_node_id_t n) { (void)n; return 0; }
+#define efs_client_node_avoid efs_client_node_is_down
 static struct efs_conn *raft_voter_conn_skip(uint32_t shard, efs_node_id_t *nid, efs_node_id_t skip) {
     assert(shard == efs_kv_inode_shard(123)); efs_node_id_t i = skip == 1 ? 2 : 1; *nid = i; last_target = i; return &connection;
 }

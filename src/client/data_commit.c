@@ -357,7 +357,7 @@ static void *commit_one(void *arg)
              * down and shuts this conn): the recv fails at once, the stripe is not proven on this member and the
              * caller's quorum rule takes the degraded path, instead of waiting the transport timeout. */
             if (!sent)
-                efs_client_conn_await_reply(j->node, conn);
+                efs_client_conn_await_commit(j->node, conn);
             if (sent || efs_conn_recv_msg(conn, &type, &reply, &bytes)) {
                 efs_client_conn_drop(j->node, conn);
             } else {

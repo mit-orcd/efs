@@ -64,6 +64,7 @@ uint64_t efs_wait_now_ms(void) { return now; }
 uint64_t efs_client_rpc_deadline_ms(void) { return 0; }
 int efs_client_rpc_past_deadline(void) { return 0; }
 static int efs_client_node_is_down(efs_node_id_t n) { return down[n]; }
+#define efs_client_node_avoid efs_client_node_is_down
 static int64_t monotonic_ms(void) { return (int64_t)now; }
 static __attribute__((unused)) int full_unheld_model(efs_node_id_t n) { return head_model && now < full_until[n]; }
 #define efs_client_node_full_unheld full_unheld_model

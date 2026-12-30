@@ -106,6 +106,8 @@ int efs_publication_digest(const struct efs_meta_pub *p,uint8_t d[EFS_HASH_SIZE]
 /* like the real owner pick: the first voter not marked down; the hook marks a silent member down */
 static struct efs_conn *raft_voter_conn_skip(uint32_t sh,efs_node_id_t *n,efs_node_id_t skip){(void)sh;(void)skip;*n=down[1]?2:1;picked[npick++]=(int)*n;return *n==1?&c1:&c2;}
 int efs_client_node_is_down(efs_node_id_t n){return down[n];}
+#define efs_client_node_avoid efs_client_node_is_down
+void efs_client_node_note_reply(efs_node_id_t n){(void)n;}
 struct efs_conn *efs_client_conn_get(efs_node_id_t n){(void)n;return &c2;}
 static void rpc_retry_peer(uint32_t sh,efs_node_id_t n,efs_node_id_t *t,efs_node_id_t *s,int f){(void)sh;(void)f;*t=0;*s=n;}
 int efs_conn_send_msg(struct efs_conn *c,uint8_t t,const void *b,uint32_t l){(void)c;(void)t;(void)b;(void)l;order[on++]='s';return 0;}
@@ -267,7 +269,7 @@ def build(code):
   print(q.stdout,end='');assert q.returncode==0,(q.returncode,q.stderr)
 if DUAL:
  # K395's skip record, from the source.
- dual=('struct efs_client g_client = {.node_count = 4};\nint efs_client_node_is_down(efs_node_id_t n){(void)n;return 0;}\n'
+ dual=('struct efs_client g_client = {.node_count = 4};\nint efs_client_node_is_down(efs_node_id_t n){(void)n;return 0;}\nvoid efs_client_node_note_reply(efs_node_id_t n){(void)n;}\n'
        'static uint32_t raft_group_voters(uint8_t g,int n){(void)g;(void)n;return 3;}\n'+
        r[r.index('struct rpc_busy_skip {'):r.index('\n}',r.index('void rpc_busy_skip_ends('))+3]+
        cut(r,'static int rpc_identified(','/* G1/G4')+cut(r,'static int rpc_type_mutates(','static int rpc_send_recv_shard_once(')+
@@ -391,6 +393,7 @@ int efs_conn_send_msg(struct efs_conn *c,uint8_t t,const void *b,uint32_t l){(vo
 void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn *c){assert(c==(n==1?&c1:&c2));order[on++]='h';calls++;}
 int efs_conn_recv_msg(struct efs_conn *c,uint8_t *t,void **p,uint32_t *l){(void)c;(void)t;(void)p;(void)l;order[on++]='r';return -1;}
 int efs_client_conn_was_cut(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;return 0;}
+void efs_client_node_note_reply(efs_node_id_t n){(void)n;}
 void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;order[on++]='d';}
 void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}
 void efs_client_epoch_note(efs_ino_t i,uint64_t e){(void)i;(void)e;}

@@ -29,6 +29,7 @@ static struct efs_conn conns[10];
 static unsigned full, down;
 static efs_node_id_t noted;
 static int efs_client_node_is_down(efs_node_id_t id) { return !!(down & (1u << id)); }
+#define efs_client_node_avoid efs_client_node_is_down
 static struct efs_conn *efs_client_conn_get(efs_node_id_t id) {
     if (full & (1u << id)) return NULL; /* the real checkout: test_node_waiter_cut.py dial_closed */
     conns[id].id = id; return &conns[id];

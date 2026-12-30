@@ -69,6 +69,7 @@ static int test_poll(struct pollfd *f,nfds_t n,int t){
 #define poll test_poll
 
 static int efs_client_node_is_down(efs_node_id_t n){(void)n;return 0;}
+#define efs_client_put_give_up(n,p,c,i,a,waited) ((void)(waited),0) /* K550: the connect mark has its own unit */
 static int efs_client_op_silent(efs_node_id_t n){(void)n;return 0;}
 static int get_ms; /* the checkout of member 3, the last, takes this long */
 static struct efs_conn *efs_client_conn_get(efs_node_id_t n){if(n==3&&get_ms)usleep(get_ms*1000);return &conns[n-1];}

@@ -82,6 +82,7 @@ static struct {unsigned node_count;} g_client={3};
 static struct efs_meta_read_routes g_read_routes={.mu=PTHREAD_MUTEX_INITIALIZER};
 static int up[4]={0,1,1,1};
 static int efs_client_node_is_down(efs_node_id_t n){return !up[n];}
+#define efs_client_node_avoid efs_client_node_is_down
 ''' + busy_skip + r'''
 static struct efs_conn *efs_client_conn_get(efs_node_id_t n){return n<=3&&up[n]?&conns[n]:NULL;}
 static struct efs_conn *raft_voter_conn_skip(uint32_t sh,efs_node_id_t*n,efs_node_id_t skip){(void)sh;
