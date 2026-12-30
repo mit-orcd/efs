@@ -174,6 +174,12 @@ def cell(cluster, owner, peer, fds, work):
     if stop:
         print(f'member {stop} stopped: close() returned after {time.monotonic() - began:.1f} s', flush=True)
         cont.join()
+    if not refusal and stop:  # not a case of D256 at close(): say what the release then did
+        time.sleep(45)
+        said = re.findall(r'give-back[^\n]* ino=4097\b[^\n]*', owner.logp.read_text(errors='replace'))
+        size, tail = look(peer.path / 'closed')
+        print(f'stopped member: 45 s later the peer sees st_size {size}, appended bytes '
+              f'{"there" if tail == tails["closed"] else "not there"}; owner lines {said}', flush=True)
     if not refusal:
         print('NOTRUN: the flush was not refused ENOSPC', flush=True)
         return 77
