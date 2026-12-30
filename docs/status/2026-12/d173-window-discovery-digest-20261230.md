@@ -25,3 +25,9 @@ before the scan. A full check may refuse a busy or oversized image and
 only one may run per member. The 64 MiB capture budget limits accounted
 memory. The time to copy the mutable rows can vary. Position-only checks
 still use the short probe timeout.
+
+The status parser tests are in `scripts/evidence/d173-batch/test_live.py`.
+Require formation at the start and end. Record intermediate zero values.
+In `host_formation_complete` a local cursor ahead of its durable position
+can clear this flag during writes. Check for halted replicas, resync,
+role and term changes, voter changes and stale acknowledgments on every poll.

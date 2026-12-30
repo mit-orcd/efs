@@ -20,7 +20,8 @@ def require(good, why):
 
 
 def parse_status(text, node, leaders):
-    require('formation_complete=1' in text and 'halted:' not in text, (node, 'health'))
+    require(f'node {node} ' in text and 'halted:' not in text and 'resync=1' not in text
+            and 'REFUSED' not in text, (node, 'health'))
     groups = {}
     for line in text.splitlines():
         fields = line.split()
@@ -67,11 +68,21 @@ def run(args):
     nearest = {0: 0, 2: 0}
     status_log = (out/'live-probes.jsonl').open('x')
 
-    def sample():
+    pending = []
+
+    def sample(boundary=False):
         t = clock()
         lines = [command(['./efs-mgmt', 'raft-status', addr], 4) for addr in nodes]
         status_log.write(json.dumps([t-start, clock()-start, lines])+'\n')
         status_log.flush()
+        # host_formation_complete also checks each local durable cursor.
+        # An apply can move ahead of that cursor during foreground writes.
+        for i, raw in enumerate(lines, 1):
+            m = re.search(r'^  formation_complete=([01])$', raw, re.M)
+            require(m is not None, ('missing formation state', i))
+            if m[1] == '0':
+                require(not boundary, ('formation at boundary', i))
+                pending.append((t-start, i))
         rows = [parse_status(raw, i+1, leaders) for i, raw in enumerate(lines)]
         for g, leader in leaders.items():
             a = rows[leader-1][g]
@@ -110,13 +121,14 @@ def run(args):
         sample()
         return [j.result() for j in jobs]
 
-    sample()
+    time.sleep(1)
+    sample(boundary=True)
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         # With co-located leaders, scan group 2 on its third voter.
         busy = [pool.submit(check, 'busy', n, g) for n, g in [(1, 0), (3, 2)]]
         time.sleep(.5)
         sample()
-        writer = pool.submit(fill, 8)
+        writer = pool.submit(fill, 16)
         watch(busy + [writer])
         t0, t1 = writer.result()
         require(all(x['start'] < t0 < t1 < x['end'] for x in scans.values()),
@@ -137,8 +149,9 @@ def run(args):
             require(cuts[0] == cuts[1] == cuts[2], ('unequal cut or digest', g))
             count += cuts[0][1][2][0]
     require(count == args.expected, ('inode count', count, args.expected))
+    sample(boundary=True)
     status_log.close()
-    result = dict(samples=len(samples), terms=terms, max_nearest_ack_ticks=nearest,
+    result = dict(formation_zero=pending, samples=len(samples), terms=terms, max_nearest_ack_ticks=nearest,
                   elapsed=clock()-start, scans=scans, commit_growth_during_scans=advance,
                   max_interval=max(b[0]-a[0] for a, b in zip(samples, samples[1:])),
                   max_poll=max(end-t for t, end, rows in samples),
