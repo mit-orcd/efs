@@ -14,6 +14,9 @@ c=r'''
 #include "efs/kv_key.h"
 #include "efs/raft.h"
 #include <assert.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <string.h>
 #include <stdio.h>
 #define HOST_SESS_HDR_LEN 18

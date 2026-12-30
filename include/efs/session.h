@@ -178,6 +178,10 @@ int efs_lease_pending_close(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
 #define EFS_LEASE_EDGE_OPEN 1u
 #define EFS_LEASE_EDGE_CLOSE 2u
 #define EFS_LEASE_EDGE_CLEAR_PENDING 4u
+/* K625/D256, request only, with CLOSE: the mount dropped appended bytes that did not fit. The serving member takes its
+ * open reservations of the file back, clears the bit and proposes a plain CLOSE; no log entry, receipt or apply ever
+ * sees it (they refuse it). */
+#define EFS_LEASE_EDGE_GIVE_BACK 8u
 /* Staged successor: lease effect, replay floor/result and exact close
  * obligation commit atomically. No whole-file cleanup runs in this apply.
  * OPEN checks the obligation's prepared owner. Production activation requires

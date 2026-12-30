@@ -74,6 +74,7 @@ static void submit_tail(struct efs_raft_host *h,const uint8_t *cmd,uint32_t clen
 }
 static void host_kv_cursor(uint8_t group,uint64_t index,uint8_t *key,uint8_t *value){memset(key,0,7);key[0]=255;key[1]=group;memset(value,0,16);wr64be(value,index);}
 #define efs_meta_gc_pending_apply_abort() ((void)0)
+#define host_rec_apply_end(h,went_in) ((void)0)
 static int apply_finish(struct efs_raft_host *h,const uint8_t *cmd,uint32_t clen,int rc){
  int ret=rc,scope_rc=0,injected=0,rows=0;(void)rows;uint64_t index=1;struct {uint8_t group;} lane={0},*g=&lane;
 '''+apply_finish+r'''

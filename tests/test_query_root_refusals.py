@@ -11,6 +11,9 @@ code=r'''
 #include "efs/name_index.h"
 #include "efs/protocol.h"
 #include <assert.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <stdio.h>
 #include <stdarg.h>
 void efs_telemetry_log(int critical, const char *format, ...) {

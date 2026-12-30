@@ -33,6 +33,9 @@ int efs_fuse_release_ino(fuse_ino_t ino, struct fuse_file_info *fi)
     efs_file_close(fi);
     if (efs_close_note(fh, &leased)) {
         if (leased) {
+            pthread_mutex_unlock(edge);
+            efs_open_give_back_try(fh); /* K625: not under the stripe; a reopen meanwhile clears close_pending */
+            pthread_mutex_lock(edge);
             int rc = efs_open_release_pending(fh);
             /* Identity admission is a 16-position window shared by every
              * thread; a momentarily full window is not a refusal. Wait for a
@@ -48,6 +51,7 @@ int efs_fuse_release_ino(fuse_ino_t ino, struct fuse_file_info *fi)
                 pthread_mutex_lock(edge);
                 rc = efs_open_release_pending(fh);
             }
+            efs_open_give_back_done();
         }
         efs_client_stage_evict_ino(fh);
     }

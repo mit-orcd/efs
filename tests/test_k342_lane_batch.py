@@ -31,6 +31,9 @@ code = r'''
 #include "efs/protocol.h"
 #include "efs/meta_cmd.h"
 #include <assert.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>

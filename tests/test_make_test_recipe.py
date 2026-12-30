@@ -18,7 +18,14 @@ pass silently.
 # Python tests the recipe does not run, each with its reason.
 NOT_WIRED = {
     'tests/test_gen_status_index.py': 'documents only: make docs-check runs it, outside the test recipe (W135)',
-    'tests/test_k629_mkfs_formed.py': 'K629 red unit: raft-mkfs is refused after 20 s for a cluster the automatic formation completed; red until fixed; by hand: python3 tests/test_k629_mkfs_formed.py',
+    'tests/test_k625_refused_append.py': 'K625 red cell (D256, last close() on a full member; three daemons, two mounts, fullwait-client): red until repaired; by hand: EFS_STORE_ROOT=<run dir> TMPDIR=<run dir> python3 tests/test_k625_refused_append.py',
+    'tests/test_k579_marker_start.py': 'K579 cell: a TSan efsd restarted with the reclaim marker; by hand: python3 tests/test_k579_marker_start.py EFSD RUNDIR PORT',
+    'tests/test_k614_second_signal.py': 'K614 mounted cell (efs-fuse under gdb, FUSE; 77 without either): by hand: python3 tests/test_k614_second_signal.py [TERM|HUP]',
+    'tests/test_k106_backlog_full.py': 'K550 unit, Linux, up to 40 s per arm, no budgets row yet: by hand: python3 tests/test_k106_backlog_full.py full|open|held',
+    'tests/test_k522_rewind_mounted.py': 'K522 mounted rewinddir() check, three daemons and FUSE: by hand: EFS_STORE_ROOT=<run> TMPDIR=<run> python3 tests/test_k522_rewind_mounted.py',
+    'tests/test_k684_mounted.py': 'K684 mounted cell (three daemons, two mounts, FUSE), about 2 minutes, does not fit test-slow: by hand: EFS_STORE_ROOT=<run> TMPDIR=<run> python3 tests/test_k684_mounted.py [TREE]',
+    'tests/test_c3_both_holders.py': 'K585 mounted cell (from claude/k585-cell): by hand: C3_FOUR=1 C3_SIZE=65536 C3_BASE=1 C3_SHORT=1 python3 tests/test_c3_both_holders.py; exit 0 says nothing, read its B lines',
+    'tests/test_k629_mkfs_formed.py': 'K629 unit, green since d5366c2255; by hand: python3 tests/test_k629_mkfs_formed.py',
     'tests/test_k510_truncate_mounted.py': 'K510 mounted arms A to K, 4 to 5 minutes, does not fit test-slow: by hand: gate102 part 7',
     'tests/test_k484_mount_full.py': 'K484 mounted cell (three daemons behind a proxy each and a FUSE mount, Linux), not in make test because it needs a mount and takes six cases on one cluster: by hand, make -j4 all then EFS_STORE_ROOT=<run dir> TMPDIR=<run dir> python3 tests/test_k484_mount_full.py [discovery|declare|full|full-daemon|hold|hold-other|hold-recovers|mute|late]',
     'tests/test_k498_lost_member.py': 'K495 walk, by hand: green since K475 (status says DEGRADED for a listed down member); nothing asserts a way back to three copies',
@@ -80,6 +87,7 @@ NOT_WIRED = {
     'tests/test_k205_item_fsync.py': 'K205 Item fsync guard (two writers, 1 MiB pwrite then fsync, one member stopped 40 s, count-bounded): run by hand; a guard, not a gate: it did not go red on the parent 442c86344 (see K205 row)',
     'tests/test_k441_readonly_close.py': 'by hand: reproducer of POSIX page P50 (K441, stated limit): a read-only close() on the writer\'s mount waits for the held REPORT (kernel fuse_flush behind fuse_fsync\'s inode lock); red on devel by design, K441_ROUNDS and K441_HOLD_S set the run',
     'tests/test_k130_replay_leader.py': 'K130 owed line 2 (leader change between the first REPORT pull and the replay PUT): by hand, TCP and hardware RDMA; the test-long split places cells',
+    'tests/test_k559_mounted.py': 'K559 mounted cell: three daemons and two FUSE mounts with held fragment replies, about 3 minutes; run by hand on a mount host, TCP and RDMA (test-slow has no room for it)',
     'tests/test_k106_flock_guards.py': 'K106 flock guards (three arms: release, holder kill, SIGINT): run by hand; arm 3 is an expected FAIL on devel (SIGINT does not interrupt a blocked flock; EAGAIN or EINTR only after about 250 s), so it is not in any gate',
 }
 # NOT_WIRED entries left out of test-long only for its room: G part 2 runs them (tests/test_fault_gate_list.py). Set by hand.

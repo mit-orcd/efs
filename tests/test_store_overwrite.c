@@ -78,6 +78,8 @@ void *k598_memmove(void *d, const void *s, size_t n)
 #define memcpy k598_memcpy
 #define memmove k598_memmove
 #include "../src/server/store.c"
+#include "../src/server/cluster_nodes.c"
+#include "../src/server/meta_nodes.c"
 #include "../src/server/reclaim.c"
 int server_raft_host_store_failed(void){return 0;}
 #include "../src/server/segment_store.c"

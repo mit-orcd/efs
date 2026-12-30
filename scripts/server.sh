@@ -261,7 +261,9 @@ LOG_FILE="$FIRST_STORAGE/log/efsd.log"
 # Mark where this start's log begins so we can surface join/bind errors.
 LOG_MARK=$(wc -l < "$LOG_FILE" 2>/dev/null || echo 0)
 
-"${ARGS[@]}" >> "$LOG_FILE" 2>&1 &
+# K630: ignore SIGHUP, or the daemon dies with a terminal whose first program this script was (screen -dm, ssh -t).
+# nohup execs efsd, so $! stays its PID.
+nohup "${ARGS[@]}" >> "$LOG_FILE" 2>&1 < /dev/null &
 NEW_PID=$!
 echo "$NEW_PID" > "$PID_FILE"
 python3 ./scripts/server_processes.py record "$PID_FILE" "$FIRST_STORAGE" || {

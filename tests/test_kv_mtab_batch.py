@@ -6,7 +6,7 @@ root = Path(__file__).resolve().parents[1]
 source = (root / 'src/kv/kv_lsm.c').read_text()
 section = source.split('/* --- memtable ', 1)[1].split('/* --- live set ', 1)[0]
 section = section[section.index('static void ent_free'):]
-replay = source[source.index('static int replay_item('):source.index('struct efs_kv *efs_kv_lsm_open(')]
+replay = source[source.index('static int replay_item('):source.index('static struct efs_kv *lsm_open_store(')]
 pre = r'''
 #include "kv_lsm_internal.h"
 #include <assert.h>

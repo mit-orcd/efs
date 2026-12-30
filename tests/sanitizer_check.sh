@@ -114,6 +114,7 @@ deferred_close_route|tests/test_deferred_close_route.py
 telemetry|tests/test_telemetry
 # K471: the pause after a failed copy, written by jobs side by side while the pass reads it.
 k471_pack_backoff|tests/test_k471_pack_backoff.py
+k675_poll|tests/test_k675_poll.py
 kv_lsm_concurrent|tests/test_kv_lsm_concurrent 4
 kv_lsm|tests/test_kv_lsm
 # W123 ports: MANIFEST order at load; a real fold and flush overlap through SIGKILL and reopen.
@@ -157,6 +158,8 @@ find_res_interface|tests/test_find_res_interface
 # Task U1: the real PUT window (counts, bounded wait, many inodes, concurrent churn) through put_window.h.
 put_window_interface|tests/test_put_window_interface
 u1_owned_write|tests/test_u1_owned_write.py
+# K585: the PUT placed again when hard failures leave it under two acknowledgements.
+k585_replace_below|tests/test_k585_replace_below_quorum.py
 # K595: the send loop over real sockets.
 k595_send_poll|tests/test_k595_send_poll.py
 u1_refusal_error|tests/test_u1_refusal_error.py
@@ -347,6 +350,7 @@ snap_import_host|tests/test_snap_import_host
 snap_cut_unsynced|tests/test_snap_cut_unsynced
 snap_offered_unsynced|tests/test_snap_offered_unsynced
 snap_import_pump|tests/test_snap_import_pump
+k664_import_stamp|tests/test_k664_import_stamp
 k500_base_label|tests/test_k500_base_label.py
 # K485: a reader's pull beside this mount's commit, both on the row floors.
 k485_row_floor|tests/test_k485_late_row.py floor-race
@@ -378,6 +382,7 @@ reclaim_inode_proof|tests/test_reclaim --inode-proof-lock
 reclaim_segment_proof|tests/test_reclaim --segment-proof-lock
 k546_hidden_row|tests/test_k546_hidden_row.py
 k546_row_serve|tests/test_k546_row_serve.py
+k675_poll|tests/test_k675_poll.py
 k546_resolve_between|tests/test_k546_resolve_between.py
 k546_hidden_store|tests/test_k546_hidden_store.py
 k546_segment_absent|tests/test_k546_segment_absent.py
@@ -439,6 +444,8 @@ find_res_interface|tests/test_find_res_interface
 # Task U1: the real PUT window (counts, bounded wait, many inodes, concurrent churn) through put_window.h.
 put_window_interface|tests/test_put_window_interface
 u1_owned_write|tests/test_u1_owned_write.py
+# K585: the PUT placed again when hard failures leave it under two acknowledgements.
+k585_replace_below|tests/test_k585_replace_below_quorum.py
 # K595: the send loop over real sockets.
 k595_send_poll|tests/test_k595_send_poll.py
 # K170: the real bufpool and write admission under drain-scratch exhaustion (16 writers).
@@ -548,6 +555,7 @@ snap_import_host|tests/test_snap_import_host
 snap_cut_unsynced|tests/test_snap_cut_unsynced
 snap_offered_unsynced|tests/test_snap_offered_unsynced
 snap_import_pump|tests/test_snap_import_pump
+k664_import_stamp|tests/test_k664_import_stamp
 raft|tests/test_raft
 wal_failed_halt|tests/test_wal_failed_halt
 wal_failed_three|tests/test_wal_failed_three

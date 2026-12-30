@@ -40,7 +40,12 @@ struct efs_open_ref {
     struct efs_watch *append_pub; /* the running publication's, on its stack; NULL none */
     int leased; /* first open took HOLD; last close must release it */
     int close_pending; /* retain ownership until release is confirmed */
+    /* K625: the row's latest open() in mount-wide order, and the one the last store attempt saw (0 none). Not a
+     * per-row count: a row removed and made again would repeat it. */
+    uint64_t opened, tried;
+    int tried_rc;
     int created_grant; /* D83: the create's open step granted the cache rights; taken by the attach that follows */
+    uint64_t created_seen; /* efs_delegation_surrenders() from before that step */
     uint64_t lease_generation;
     uint64_t retry_order; /* published under g_open_mu; edge is stripe-owned */
     uint64_t retry_turn; /* fair retry visits, protected by g_open_mu */
@@ -163,6 +168,8 @@ static int efs_open_note(efs_ino_t ino)
     if (r) {
         first = (r->n == 0);
         r->n++;
+        static uint64_t order; /* g_open_mu */
+        r->opened = ++order;
     }
     pthread_mutex_unlock(&g_open_mu);
     return first;
@@ -513,7 +520,7 @@ int efs_open_flock_call(efs_ino_t ino,uint32_t op,uint64_t owner,struct efs_file
 int efs_close_note(efs_ino_t ino, int *leased)
 {
     struct efs_open_ref *r;
-    int last = 0;
+    int last = 0, unleased = 0;
 
     if (leased)
         *leased = 0;
@@ -524,6 +531,7 @@ int efs_close_note(efs_ino_t ino, int *leased)
         if (r->n == 0) {
             if (leased)
                 *leased = r->leased;
+            unleased = !r->leased;
             if (r->leased || r->wait_count) {
                 r->close_pending = 1;
                 r->retry_order = efs_open_retry_order(r);
@@ -536,9 +544,97 @@ int efs_close_note(efs_ino_t ino, int *leased)
         }
     }
     pthread_mutex_unlock(&g_open_mu);
-    if (last)
-        efs_client_append_closed(ino); /* K188: the caller still holds the inode's stripe */
+    /* K188: the caller still holds the inode's stripe. A leased file's entry goes where its CLOSE begins (K625). */
+    if (last && unleased)
+        efs_client_append_closed(ino);
     return last;
+}
+
+#if EFS_FAULTS
+/* K625 test hooks: while the named file exists the thread waits: a releaser after its last store attempt (no
+ * stripe), an open() that has sampled the file's error history. */
+static void fault_give_back_hold(const char *env, const char *tag, efs_ino_t ino, int rc)
+{
+    const char *hold = getenv(env);
+    if (hold && !access(hold, F_OK)) {
+        fprintf(stderr, "%s ino=%llu rc=%d\n", tag, (unsigned long long)ino, rc);
+        while (!access(hold, F_OK))
+            usleep(10000);
+    }
+}
+#endif
+
+/* K625/D256. The last store attempt runs before the releaser takes the edge stripe (64 stripes serve all files); what
+ * it answered is kept on the row with the number of opens it saw. */
+static __thread efs_ino_t t_give_back_releaser, t_give_back_held;
+
+void efs_open_give_back_try(efs_ino_t ino)
+{
+    t_give_back_releaser = ino;
+    t_give_back_held = 0;
+    if (!efs_client_append_granted(ino))
+        return;
+    pthread_mutex_lock(&g_open_mu);
+    struct efs_open_ref *r = open_ref_find(ino);
+    /* a completed OPEN request stays in the row until the release resets it */
+    int due = r && !r->n && r->close_pending && r->leased && (!r->edge.active || (r->edge.complete && (r->edge.flags & EFS_LEASE_EDGE_OPEN)));
+    uint64_t opened = due ? r->opened : 0;
+    pthread_mutex_unlock(&g_open_mu);
+    if (!due)
+        return;
+    int rc = efs_append_flush_report("release", ino);
+#if EFS_FAULTS
+    fault_give_back_hold("EFS_FAULT_GIVE_BACK_HOLD_FILE", "test-give-back-hold", ino, rc);
+#endif
+    pthread_mutex_lock(&g_open_mu);
+    if ((r = open_ref_find(ino))) {
+        r->tried = opened;
+        r->tried_rc = rc;
+    }
+    pthread_mutex_unlock(&g_open_mu);
+}
+
+void efs_open_give_back_done(void)
+{
+    t_give_back_releaser = 0;
+    t_give_back_held = 0;
+}
+
+/* Under the edge stripe. 1: drop from *from (the append stripe and the publication slot are held); 0: a plain CLOSE, the bytes
+ * stay as before; -1: not now, the retained release goes again. */
+static int give_back_due(efs_ino_t ino, int *slot, uint64_t *from)
+{
+    /* Not a releaser: an open() is finishing the CLOSE, and the bytes stay with the mount that reopens. */
+    if (!efs_client_append_granted(ino) || t_give_back_releaser != ino)
+        return 0;
+    pthread_mutex_lock(&g_open_mu);
+    struct efs_open_ref *r = open_ref_find(ino);
+    int fresh = r && r->tried && r->tried == r->opened, rc = fresh ? r->tried_rc : EFS_OK; /* no open() since the attempt */
+    pthread_mutex_unlock(&g_open_mu);
+    if (fresh && rc == EFS_OK)
+        return 0;
+    if (fresh && rc == EFS_ERR_QUOTA) {
+        if ((*slot = efs_client_give_back_claim(ino)) >= 0) {
+            /* Never wait here: a flush holds the stripe while it waits for the slot just claimed. */
+            if (append_lock_try(ino, "flush", 0) == EFS_OK) {
+                int due = efs_client_give_back_reject(ino, from);
+                if (due > 0)
+                    return 1;
+                append_unlock(ino);
+                efs_client_give_back_unclaim(*slot);
+                if (!due)
+                    return 0;
+                t_give_back_held = ino;
+                return -1;
+            }
+            efs_client_give_back_unclaim(*slot);
+        }
+    } else if (fresh && rc != EFS_ERR_BUSY && rc != EFS_ERR_AGAIN) {
+        efs_client_give_back_kept(ino, "flush", rc);
+        return 0;
+    }
+    t_give_back_held = ino;
+    return -1;
 }
 
 /* Caller holds the inode edge stripe. A failed reply retains the old
@@ -608,8 +704,23 @@ static int efs_open_release_pending_run(efs_ino_t ino)
     if (owner->leased && append_abandon_owed(ino))
         return EFS_ERR_BUSY;
     if (!request->active && owner->leased && owner->lease_generation) {
+        int slot = -1;
+        uint64_t from = 0;
+        int full = give_back_due(ino, &slot, &from);
+        if (full < 0)
+            return EFS_ERR_BUSY;
         rc = efs_client_lease_begin(request, ino, owner->lease_generation,
                                      EFS_LEASE_EDGE_CLOSE, 0);
+        /* Attempt, identity, drop, send: nothing is dropped that no CLOSE will answer for. The request is not sent
+         * yet, so its flags may still be set. */
+        if (rc == EFS_OK && full && efs_client_give_back_drop(ino, from)) {
+            request->flags |= EFS_LEASE_EDGE_GIVE_BACK;
+            efs_client_append_closed(ino); /* K188: nothing may claim an end that was just given back */
+        }
+        if (full) {
+            append_unlock(ino);
+            efs_client_give_back_unclaim(slot);
+        }
         if (rc != EFS_OK) return rc;
     }
     if (request->active) {
@@ -621,6 +732,10 @@ static int efs_open_release_pending_run(efs_ino_t ino)
     pthread_mutex_lock(&g_open_mu);
     struct efs_open_ref *done = open_ref_find(ino);
     if (done && !done->n && done->close_pending && !done->wait_count) {
+        /* K188: the row goes, nothing is owed any more. K625: not when an open() finishes the CLOSE of an unstored
+         * append: the row it makes next needs the entry for its own last close. */
+        if (t_give_back_releaser == ino || !efs_client_append_granted(ino))
+            efs_client_append_closed(ino);
         open_ref_unlink(done);
         free(done);
     }
@@ -649,7 +764,7 @@ int efs_open_close_unadmitted(efs_ino_t ino)
 {
     pthread_mutex_lock(&g_open_mu);
     struct efs_open_ref *r = open_ref_find(ino);
-    int waiting = r && !r->n && r->close_pending && r->leased && !r->edge.active;
+    int waiting = r && !r->n && r->close_pending && r->leased && !r->edge.active && t_give_back_held != ino;
     pthread_mutex_unlock(&g_open_mu);
     return waiting && !append_abandon_owed(ino); /* K191: that wait is not for a position */
 }
@@ -709,11 +824,15 @@ static int efs_open_drain_pending(void)
     }
     pthread_mutex_unlock(&g_open_mu);
     if (!ino) return EFS_OK;
+    efs_open_give_back_try(ino);
     pthread_mutex_t *edge = open_edge_mu(ino);
     int rc = wb_lock_budget(edge);
-    if (rc != EFS_OK)
+    if (rc != EFS_OK) {
+        efs_open_give_back_done();
         return rc;
+    }
     rc = efs_open_release_pending(ino);
+    efs_open_give_back_done();
     pthread_mutex_lock(&g_open_mu);struct efs_open_ref *waiting=open_ref_find(ino);
     int wait_pending=waiting && waiting->wait_pending;
     pthread_mutex_unlock(&g_open_mu);
@@ -816,6 +935,7 @@ static int efs_open_acquire_fileid_run(efs_ino_t ino, uint64_t create_generation
                 &owner->adoption : &owner->edge;
             unsigned flags = EFS_LEASE_EDGE_OPEN |
                 (pending_token ? EFS_LEASE_EDGE_CLEAR_PENDING : 0);
+            uint64_t seen = efs_delegation_surrenders(ino);
             rc = efs_client_lease_begin(request, ino, generation, flags, pending_token);
             if(rc==EFS_ERR_BUSY && !request->active)*admission_busy=1;
             if (rc == EFS_OK) {
@@ -832,6 +952,7 @@ static int efs_open_acquire_fileid_run(efs_ino_t ino, uint64_t create_generation
                 if (rc == EFS_OK && pending_token) {
                     pthread_mutex_lock(&g_open_mu);
                     owner->created_grant = request->granted;
+                    owner->created_seen = seen;
                     pthread_mutex_unlock(&g_open_mu);
                     (void)efs_client_lease_reset(request);
                 }
@@ -883,11 +1004,12 @@ int efs_open_attach_delegation(efs_ino_t ino, struct fuse_file_info *fi)
     struct efs_open_ref *owner = open_ref_find(ino);
     uint64_t generation = owner && owner->leased ? owner->lease_generation : 0;
     int granted = owner && owner->leased && owner->created_grant;
+    uint64_t seen = granted ? owner->created_seen : 0;
     if (owner)
         owner->created_grant = 0;
     pthread_mutex_unlock(&g_open_mu);
     pthread_mutex_unlock(edge);
-    return efs_delegation_attach(ino, generation, fi, granted);
+    return efs_delegation_attach(ino, generation, fi, granted, seen);
 }
 
 int efs_open_acquire_fileid(efs_ino_t ino, uint64_t create_generation)
@@ -1758,6 +1880,9 @@ static int efs_fuse_open_ino_run(fuse_ino_t ino, struct fuse_file_info *fi)
         int reuse = row.generation && S_ISREG(row.mode) &&
                     (fi->flags & O_ACCMODE) == O_WRONLY &&
                     (fi->flags & O_APPEND) && !(fi->flags & O_TRUNC);
+#if EFS_FAULTS
+        fault_give_back_hold("EFS_FAULT_OPEN_SAMPLED_HOLD_FILE", "test-open-sampled-hold", row.ino, 0);
+#endif
         int hrc = reuse ? efs_open_acquire_fileid(row.ino, row.generation) :
                           efs_open_acquire(row.ino);
         t_open_read_size = 0;

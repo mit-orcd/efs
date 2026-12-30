@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise production GET admission and worker lifetime with real tiny queues."""
+from k559_stubs import STUB as K559
 from pathlib import Path
 import subprocess,tempfile
 root=Path(__file__).resolve().parents[1];s=(root/'src/client/read.c').read_text()
@@ -28,7 +29,7 @@ int efs_client_rpc_past_deadline(void){return deadline&&now_ms()>=deadline;}
 int efs_net_remaining_ms(int cap){if(!deadline)return cap;uint64_t now=now_ms();if(now>=deadline)return 0;return deadline-now<(uint64_t)cap?(int)(deadline-now):cap;}
 static uint32_t data_chunk_size(void){return 131072;}
 void efs_buf_free(void*p,uint32_t n){(void)n;__sync_fetch_and_add(&frees,1);free(p);}
-'''+block('get_batch')+block('chunk_get_job')+r'''
+'''+K559+block('get_batch')+block('chunk_get_job')+r'''
 static unsigned held_ms; /* how long a mapping job's answer takes (K263, K401) */
 static int pull_rc; /* what that answer says */
 static int silent; /* no answer: the call returns when the caller's deadline passes, as the socket does */

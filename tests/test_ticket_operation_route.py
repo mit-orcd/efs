@@ -25,7 +25,8 @@ struct host_view {int has,role,leader;};
 struct efs_raft_host {int gv,raft_id;};
 struct reply {int rc,leader_hint;uint64_t index,salt,term;};
 static struct host_view view;
-static int hosted,retired,host_serving_forward,calls,admissions,remote_rc,seen_hint;
+#define efs_telemetry_log(...) ((void)0)
+static int hosted,retired,host_submit_stopped,host_serving_forward,calls,admissions,remote_rc,seen_hint;
 static void host_view_get(int*v,uint8_t g,struct host_view*out){(void)v;assert(g==2);*out=view;}
 static int host_hosts(struct efs_raft_host*h,uint8_t g){(void)h;(void)g;return hosted;}
 static int host_group_retired(struct efs_raft_host*h,uint8_t g){(void)h;(void)g;return retired;}

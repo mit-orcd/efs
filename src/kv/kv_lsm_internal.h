@@ -99,6 +99,10 @@ void kv_buf_free(struct kv_buf *b);
 
 struct kv_wal;
 
+int kv_wal_read_only(const char *dir, int unopened_bulk,
+                     int (*cb)(void *, uint8_t, const uint8_t *, uint32_t,
+                               const uint8_t *, uint32_t), void *user);
+
 /* Replays <dir>/wal.<n> through cb, removes what does not continue the log and opens it for appends.
  * prealloc is what a new file reserves. */
 int kv_wal_open(const char *dir, int sync_mode, uint64_t prealloc,
@@ -619,7 +623,7 @@ int kv_flusher_start(struct kv_lsm *l);
 void kv_flusher_stop(struct kv_lsm *l);
 int kv_compact_locked(struct kv_lsm *l, int async);
 int kv_maybe_flush_locked(struct kv_lsm *l);
-void kv_compactor_start(struct kv_lsm *l);
+int kv_compactor_start(struct kv_lsm *l);
 void kv_compactor_stop(struct kv_lsm *l);
 
 /* --- segments -------------------------------------------------------- */

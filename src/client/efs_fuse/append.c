@@ -232,6 +232,15 @@ static int efs_append_flush_report_run(struct fuse_file_info *fi, efs_ino_t ino,
                 expired);
         return rc;
     }
+#if EFS_FAULTS
+    /* K625 test hook: while the named file exists a flush waits here, holding the file's append stripe */
+    const char *hold = getenv("EFS_FAULT_FLUSH_STRIPE_HOLD_FILE");
+    if (hold && !access(hold, F_OK)) {
+        fprintf(stderr, "test-flush-stripe-hold ino=%llu\n", (unsigned long long)ino);
+        while (!access(hold, F_OK))
+            usleep(10000);
+    }
+#endif
     if(profile)t2=stats_now_ms();
     rc = efs_dcache_flush_ino(ino);
     if(profile)t3=stats_now_ms();

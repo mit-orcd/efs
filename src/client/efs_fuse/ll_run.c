@@ -385,7 +385,7 @@ static void ll_read_body(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
 {
     EFS_METRIC_SCOPE(EM_FUSE_READ);
     char *buf;
-    int n, owned = 0;
+    int n, owned = 0, waits = 0;
     t_req = req;
     ll_t0 = stats_now_ms();
     /* Zero-copy reply: a chunk-aligned read whose chunks are all in the
@@ -400,7 +400,11 @@ static void ll_read_body(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
         struct efs_read_ref refs[LL_READ_REFS_MAX];
         int nr = efs_client_read_refs(file, (uint64_t)off, size, refs,
                                       LL_READ_REFS_MAX);
-        if (nr < 0 || efs_client_rpc_past_deadline()) {
+        /* K684: the size was not reached in time: the copy path below waits for it (once). */
+        if (nr == EFS_ERR_NET) {
+            waits = 1;
+            nr = 0;
+        } else if (nr < 0 || efs_client_rpc_past_deadline()) {
             for (int i = 0; i < nr; ++i)
                 efs_rdcache_unpin(refs[i].pin);
             t_req = NULL;
@@ -425,7 +429,7 @@ static void ll_read_body(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
             return;
         }
     }
-    if (efs_client_rpc_past_deadline()) {
+    if (!waits && efs_client_rpc_past_deadline()) {
         t_req = NULL;
         fuse_reply_err(req, EIO);
         return;
@@ -453,6 +457,13 @@ static void ll_read_body(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
         free(buf);
 }
 
+/* K559: only a pending SIGKILL ends the wait for fragments not reached (K465, K472): a handled signal never fails a
+ * read(). The pass in flight finishes first. */
+static int ll_read_killed(void)
+{
+    return t_req && fuse_req_killed(t_req);
+}
+
 void ll_read(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
              struct fuse_file_info *fi)
 {
@@ -467,7 +478,11 @@ void ll_read(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
     if (rc == EFS_OK) {
         struct efs_file_handle *h = efs_file_handle(fi);
         efs_read_seq_request(h ? &h->seq : NULL);
+        efs_client_read_killed = ll_read_killed;
+        efs_client_read_began = efs_wait_now_ms(); /* K684 */
         ll_read_body(req, ino, size, off, fi);
+        efs_client_read_killed = NULL;
+        efs_client_read_began = 0;
         efs_read_seq_request(NULL);
     } else
         fuse_reply_err(req, -efs_rc_to_errno(rc));
@@ -607,15 +622,12 @@ void ll_fallocate_run(fuse_req_t req, fuse_ino_t ino, int mode, off_t offset,
     else if (end > INT64_MAX)
         rc = -EFBIG;
     else if (end > row.size) {
-        uint64_t previous = efs_client_rpc_deadline_ms();
-        uint64_t deadline = stats_now_ms() + 8000;
-        efs_client_rpc_set_deadline_ms(previous && previous < deadline ? previous : deadline);
+        LL_REQUEST(q); /* D238: ends 30 s after the last completed metadata call, as truncate(), not after a fixed 8 s */
         efs_client_metadata_seq = barrier.id.seq;
         rc = fuse_kill_privileges(ino);
         if (!rc)
             rc = efs_rc_to_errno(efs_client_extend(ino, end));
         efs_client_metadata_seq = 0;
-        efs_client_rpc_set_deadline_ms(previous);
     }
     (void)fi;
     int end_rc = efs_metadata_end(&barrier);
@@ -709,6 +721,9 @@ void ll_readdir(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
         local.parent_mode = S_IFDIR | 0755;
         dh = &local;
     }
+    /* rewinddir(): offset 0 reads the directory again (K522). Virtual entries do not change. */
+    if (off == 0 && dh->listed && !virt_kind(ino))
+        dirh_rewind(dh);
     /* Cookies: 1='.', 2='..', 3.. = entries. Last emitted is 2+count.
      * The kernel's next READDIR passes that cookie as off. */
     if (dh->done && off >= 2 + (off_t)dh->col.count) {

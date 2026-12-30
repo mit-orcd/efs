@@ -20,11 +20,9 @@ Repairs after 1.0.1. Released Dec 29, 2026. [Release notes](../release-notes/alp
 
 A speed release with two changes in the mount's reading: K668 and the first part of K424 (1,024 remembered views). Released Dec 29, 2026. [Release notes](../release-notes/alpha-1.0.3.md).
 
-## In work
-
 ### Alpha 1.0.4
 
-Repairs, also those that need long tests, and metadata database code, first the part that changes nothing for a normal server ([D253](decisions.md)). The tech lead finishes it from an earlier branch ([D248](decisions.md)). [Release roadmap](release-roadmap.md).
+A repair release: see the notes for what it repairs and what is left. K593 is not in it. Released Dec 30, 2026. [Release notes](../release-notes/alpha-1.0.4.md).
 
 ## Packages
 

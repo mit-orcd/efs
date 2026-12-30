@@ -242,6 +242,8 @@ def cell_race(c, rounds, env):
         text = out(dead[0])
         why = next((w for w in ('another efs-fuse is starting', 'still serving', 'Permission denied', 'in use') if w in text), None)
         reasons[why] = reasons.get(why, 0) + 1
+        if why == 'Permission denied':          # K535: refused by fusermount3, so two starts both got to mount
+            bad.append(f'round {i}: the refused start got as far as mounting:\n{text[-4000:]}')
         if why is None:
             bad.append(f'round {i}: the refused start did not say why:\n{text[-300:]}')
         p = alive[0]

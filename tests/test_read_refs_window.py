@@ -3,14 +3,6 @@
 from pathlib import Path
 import os,subprocess,tempfile
 root=Path(__file__).resolve().parents[1];s=(root/'src/client/read.c').read_text();
-if os.environ.get('K668_DROP') == 'age':
-    drop = ' &&\n           k->sent_ms && now - k->sent_ms < EFS_READ_KEPT_ATTR_MS'
-    assert s.count(drop) == 1
-    s = s.replace(drop, ' && now != 0')
-if os.environ.get('K668_DROP') == 'renew':  # a kept round that renews the view's time
-    kept_round = '            efs_client_read_right = 2;\n'
-    assert s.count(kept_round) == 1
-    s = s.replace(kept_round, kept_round + '            read_known_slot(ino)->sent_ms = efs_client_boot_ms();\n')
 a=s.index('static int read_round_check(');b=s.index('\n}',s.index('int efs_client_read_refs(',a))+2
 ll = (root/'src/client/efs_fuse/ll_run.c').read_text()
 ll = ll[ll.index('#define LL_DATA_DEADLINE_MS'):ll.index('\nvoid ll_write_run(')]
@@ -45,6 +37,9 @@ int efs_client_stat_refresh(efs_ino_t n,struct efs_inode *r){(void)n;(void)r;ref
 int efs_client_pull_chunks_range(efs_ino_t n,uint32_t a,uint32_t b){(void)n;(void)a;(void)b;pulls++;return pull_rc;}
 static uint64_t map_epoch;
 /* K263: conn_pool_size stays 0 here, so every view takes the serial path. */
+static int read_size_rc(int rc){return rc;} /* K684: no RPC here ends by time */
+__thread uint64_t efs_client_read_began;
+__attribute__((weak)) uint64_t efs_wait_now_ms(void){return 0;}
 struct efs_conn *efs_client_rpc_getattr_send(efs_ino_t n,efs_node_id_t *id){(void)n;(void)id;assert(0);return NULL;}
 int efs_client_rpc_getattr_recv(efs_ino_t n,efs_node_id_t id,struct efs_conn *c,struct efs_inode *r){(void)n;(void)id;(void)c;(void)r;assert(0);return EFS_ERR_NET;}
 uint64_t efs_client_map_open_stamp(efs_ino_t n){(void)n;return 0;}
@@ -92,6 +87,8 @@ static void efs_delegation_leave(struct efs_delegation_use *use)
 static int efs_rc_to_errno(int rc){return rc ? -EIO : 0;}
 
 static fuse_req_t t_req;static uint64_t ll_t0;
+__thread int (*efs_client_read_killed)(void);
+static int fuse_req_killed(fuse_req_t r){(void)r;return 0;} /* K559; the wait: test_k559_read_retry.py */
 static int err, copies, replies;
 static uint64_t copy_deadline;
 static int virt_kind(fuse_ino_t ino){(void)ino;return 0;}
@@ -142,7 +139,7 @@ int main(void){struct efs_read_ref refs[2];pthread_mutex_init(&g_client.idx_mu,N
  unpub=0;row_epoch=seen=map_epoch=3;opened=0;assert(efs_client_read_refs(42,0,262144,refs,2)==2&&!opened);for(int i=0;i<2;i++)efs_rdcache_unpin(refs[i].pin);
  /* The actual FUSE entry point owns one deadline and preserves the
   * caller's earlier deadline across both fast and copying paths. */
- view_rc=EFS_ERR_NET;deadline=0;now_ms=100;view_ms=200;
+ view_rc=EFS_ERR_IO;deadline=0;now_ms=100;view_ms=200;
  ll_read(NULL,42,131072,0,NULL);
  assert(err==EIO&&!copies&&!replies&&used_deadline==16100&&!deadline);
  view_rc=EFS_OK;snap_same=0;deadline=1000;now_ms=100;err=0;
@@ -161,6 +158,10 @@ int main(void){struct efs_read_ref refs[2];pthread_mutex_init(&g_client.idx_mu,N
  delegation_error=0;delegation_shared=1;err=0;
  ll_read(NULL,42,131072,0,NULL);
  assert(!err&&copies==2&&!deadline&&!delegation_depth&&!efs_client_strict_ino);
+ /* K684: a size not reached is left to the copy path, once, also when the 16 s are used up; it is not EIO here. */
+ delegation_shared=0;view_rc=EFS_ERR_NET;view_ms=17000;deadline=0;now_ms=100;err=0;
+ ll_read(NULL,42,131072,0,NULL);
+ assert(copies==3&&!deadline&&!delegation_depth); /* this copy path waits for nothing: the mounted cell has its bytes */
 
  return 0;
 }
@@ -189,6 +190,7 @@ pull = (ops_part('struct pull_absent {', '\n};') + ops_part('static uint32_t pul
 code = r'''
 #include "client_internal.h"
 #include <assert.h>
+static int read_size_rc(int rc){return rc;} /* K684: no RPC here ends by time */
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
@@ -210,7 +212,7 @@ static __thread struct { efs_ino_t ino; uint64_t snap, ver; } rows[NROWS];
 static uint64_t snaps;
 static __thread uint64_t map_ver, note_in_flight;
 static __thread int replace_in_recv, helds, aheads, ahead_lost;
-static void read_known_note(efs_ino_t, uint64_t, const struct efs_inode *, uint64_t);
+static void read_known_note(efs_ino_t, uint64_t, const struct efs_inode *);
 static uint64_t boot = 1; /* efs_client_boot_ms(), planted */
 uint64_t efs_client_boot_ms(void) { return boot; }
 static __thread struct view attr_view, serial_view; /* paired GETATTR; the serial fallback */
@@ -288,7 +290,7 @@ int efs_client_rpc_getchunks(efs_export_id_t x, efs_ino_t n, uint32_t lo, struct
         v.rev = attr_view.rev = note_in_flight;
         note_in_flight = 0;
         fill(&r, &v);
-        read_known_note(n, stamp, &r, efs_client_boot_ms());
+        read_known_note(n, stamp, &r);
     }
     return EFS_OK;
 }
@@ -501,8 +503,7 @@ static void cases_held(void)
 
 /* K263 (d): one request per chunk group, ahead of a reader of a file that does not change. */
 static void cases_ahead(void);
-/* K664: a view and mappings from an older store are served from the kept view for at most EFS_READ_KEPT_ATTR_MS after
- * their GETATTR was sent; using them does not renew that time. */
+/* K675: a kept view answers however old it is; nothing asks the member again for the file's attributes by time. */
 static void cases_age(void)
 {
     warm();
@@ -512,19 +513,13 @@ static void cases_age(void)
     boot = 1000;
     assert(next(0) == EFS_OK && row.revision == 4);
     current(0);
-    attr_view = serial_view = first; /* the member answers right again */
-    map_ver = first.rev;
     sends = serials = 0;
-    for (boot = 1400; boot < 1000 + EFS_READ_KEPT_ATTR_MS; boot += 300) {
+    for (boot = 1400; boot < 100000; boot += 9000) {
         efs_client_read_right = 1;
         assert(next(0) == EFS_OK && efs_client_read_right == 2 && !sends && !serials && row.revision == 4);
     }
-    boot = 1000 + EFS_READ_KEPT_ATTR_MS;
-    efs_client_read_right = 1;
-    assert(next(0) == EFS_OK && sends == 1 && row.revision == first.rev);
-    current(0);
     efs_client_read_right = 0;
-    puts("K664: an older view is asked for again after the age limit PASS");
+    puts("K675: a kept view answers however old it is PASS");
 }
 static void cases_ahead(void)
 {

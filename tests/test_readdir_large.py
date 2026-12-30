@@ -208,7 +208,20 @@ int main(void)
         closed();
     }
 
-    puts("large listing: counts grow with the entries, seekdir, failed and empty pages, repeats and churn PASS");
+
+    /* rewinddir() (K522): offset 0 shows the directory as it is now, after a whole or a part listing. */
+    for (unsigned part = 0; part < 2; part++) {
+        fill(600); opened();
+        if (part) assert(step(0) > 0); else drain(0);
+        for (unsigned i = 0; i < 600; i += 2) present[i] = 0;
+        present[600] = 1; top = 601;
+        memset(seen, 0, sizeof(seen)); drain(0);
+        for (unsigned i = 0; i < 601; i++) assert(seen[i] == present[i]);
+        assert(refreshes == 1); /* permission stays as checked for this handle */
+        closed();
+    }
+
+    puts("large listing: counts grow with the entries, seekdir, rewinddir, failed and empty pages, repeats and churn PASS");
     return 0;
 }
 '''

@@ -302,11 +302,15 @@ static uint64_t wb_error_record_add(efs_ino_t ino)
  * other description of this inode open at that moment, read-only ones included
  * (the double report is intended). A description opened later does not see it.
  * No node means no description is open to tell. */
+/* K625: the file whose refused bytes this thread is dropping at its last release. No description is owed that loss:
+ * each close() of a writer has said ENOSPC, and one opened since never had the bytes. */
+static __thread efs_ino_t t_give_back_drop;
+
 static void wb_error_record_lost(efs_ino_t ino)
 {
     pthread_mutex_lock(&g_wb_error_mu);
     struct wb_inode_error *n = wb_error_get(ino, 0);
-    if (n)
+    if (n && ino != t_give_back_drop)
         efs_wb_error_lose(&n->state);
     pthread_mutex_unlock(&g_wb_error_mu);
 }
@@ -317,7 +321,7 @@ static void wb_error_record_dropped(efs_ino_t ino)
 {
     pthread_mutex_lock(&g_wb_error_mu);
     struct wb_inode_error *n = wb_error_get(ino, 0);
-    if (n && !n->given_up)
+    if (n && !n->given_up && ino != t_give_back_drop)
         efs_wb_error_lose(&n->state);
     pthread_mutex_unlock(&g_wb_error_mu);
 }
@@ -389,6 +393,18 @@ void efs_wb_loss_cleared(efs_ino_t ino)
 }
 
 /* K459: the REPORT ended the byte itself: a loss no call has reported outlives it, also with no descriptor open. */
+/* K625: a loss the next fsync() or close() hears of, on a descriptor opened later too. */
+static void wb_error_tell_next(efs_ino_t ino)
+{
+    pthread_mutex_lock(&g_wb_error_mu);
+    struct wb_inode_error *n = wb_error_get(ino, 1); /* the last release closed the descriptions: none is left */
+    if (n) {
+        efs_wb_error_lose(&n->state);
+        n->state.unreported = 1;
+    }
+    pthread_mutex_unlock(&g_wb_error_mu);
+}
+
 static void wb_loss_ended(efs_ino_t ino)
 {
     pthread_mutex_lock(&g_wb_error_mu);
@@ -4324,7 +4340,10 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         }
         report_units_published(usent, nusent);
         for (uint32_t k = 0; k < in; k++)
+        {
             efs_client_published_raise(irecs[k].ino, irecs[k].size);
+            efs_client_append_stored(irecs[k].ino, irecs[k].size);
+        }
         /* Held-back units stay dirty for the next REPORT; a sync caller
          * waits for them (efs_client_report_dirty_ino). */
         nuheld = report_units_remark(uheld, nuheld);
@@ -5618,6 +5637,7 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *ticket,
     int early = 0, sent_n = 0, acks0 = acks, owed = 0;
     for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
         sent_n += pending[i];
+    const uint64_t sent_ms = report_clock_ms(); /* K550 */
     while (acks < 2 && (int64_t)report_clock_ms() < deadline_ms) {
         /* Harvest replies that are already here (RDMA CQE / readable fd).
          * Quick (non-spinning) checks: a full-budget spin per conn per
@@ -5758,7 +5778,9 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *ticket,
              * of this loop, at most one poll slice (2 s) after it is set; its reply is not read again (the
              * conn is dropped), so a late reply cannot be counted. The per-PUT silent-dial mark adds
              * nothing here: a member that was silent for this PUT's dial has no conn in this loop. */
-            if (efs_client_node_is_down(nodes[i])) {
+            /* K550: no reply to this PUT for the admission time and no new connection either */
+            if (efs_client_put_give_up(nodes, pending, EFS_NUM_FRAGMENTS, i, acks, report_clock_ms() - sent_ms) ||
+                efs_client_node_is_down(nodes[i])) {
                 efs_client_conn_drop(nodes[i], conns[i]);
                 if (failed_out)
                     failed_out[i] = 1;
@@ -6176,7 +6198,8 @@ static int put_full_member(efs_node_id_t id)
  * On EFS_OK seq/epoch hold each acknowledged slot's acknowledgement (0 for
  * the slot of a degraded acknowledgement) and *unreachable_mask the
  * missing slot when its member failed hard (connect, send, reply), not by
- * pressure or the local budget. */
+ * pressure or the local budget. On NO_QUORUM and NET it holds the slots
+ * that failed hard with no acknowledgement (K585). */
 static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
                                       const uint8_t *fragments[EFS_NUM_FRAGMENTS],
                                       uint32_t *quota_mask,
@@ -6381,6 +6404,8 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
                     (unsigned long long)ino, chunk_index, live,
                     (unsigned)EFS_NUM_FRAGMENTS);
             fflush(stderr);
+            for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
+                *unreachable_mask |= (failed[i] == 1 && !acked[i]) ? 1u << i : 0u;
             return EFS_ERR_NO_QUORUM;
         }
         /* K171: four attempts, and in a wait scope none after the PUT's own wait: each may take 30 s. */
@@ -6393,7 +6418,11 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
                 attempt, efs_strerror(rc), rc,
                 give_up ? " — giving up" : " — retrying");
         fflush(stderr);
-        if (give_up) return rc;
+        if (give_up) {
+            for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
+                *unreachable_mask |= (failed[i] == 1 && !acked[i]) ? 1u << i : 0u;
+            return rc;
+        }
         /* Exponential backoff + jitter instead of a fixed linear sleep. */
         if (hard_attempts < 4) {
             useconds_t base = 100000u << (hard_attempts - 1); /* 100,200,400ms */
@@ -6469,6 +6498,8 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
         rc = put_fragments_parallel_run(ticket, fragments, &quota_mask, ack_seq, ack_epoch,
                                         ack_pos, &away_mask, &own);
         efs_put_phase_end(run_phase,rc);
+        /* K585: under two acknowledgements, from this run and not from a later step. */
+        const int below = (rc == EFS_ERR_NET || rc == EFS_ERR_NO_QUORUM) && away_mask;
         int away_why = -2; /* unreachable: no re-place was tried (placement limit or deadline) */
         if (rc == EFS_OK && away_mask && placement < EFS_NUM_FRAGMENTS - 1 &&
             !efs_client_rpc_past_deadline()) {
@@ -6515,26 +6546,45 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
             efs_client_degraded_drop(ino, chunk_index, ticket->object);
         }
         efs_client_put_release(ticket->id.seq, 0);
-        if (rc != EFS_ERR_QUOTA || !quota_mask || placement >= EFS_NUM_FRAGMENTS - 1 ||
+        /* K585: members that failed hard are placed around as a full one is, inside this PUT's own wait. */
+        const int gone = below && !(efs_wait_current() && own_wait_expired(&own));
+        if ((!gone && (rc != EFS_ERR_QUOTA || !quota_mask)) || placement >= EFS_NUM_FRAGMENTS - 1 ||
             efs_client_rpc_past_deadline())
             break;
+        const uint32_t mask = gone ? away_mask : quota_mask;
         efs_node_id_t before[EFS_NUM_FRAGMENTS];
         memcpy(before, nodes, sizeof(before));
         for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
-            if (quota_mask & (1u << i))
-                node_note_full(nodes[i]);
+            if (mask & (1u << i)) {
+                if (gone)
+                    node_note_away(nodes[i]);
+                else
+                    node_note_full(nodes[i]);
+            }
         reroute_untried_fragments(ino, chunk_index, nodes);
-        int moved = 1;
+        int usable = 0;
         for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
-            if ((quota_mask & (1u << i)) && nodes[i] == before[i])
-                moved = 0;
-        if (!moved)
-            break; /* no member left that is not full: ENOSPC */
-        fprintf(stderr, "put_fragments ino=%llu chunk=%u: full member(s) %u,%u,%u "
-                "refused (mask %x); placing again on %u,%u,%u\n",
-                (unsigned long long)ino, chunk_index, (unsigned)before[0],
-                (unsigned)before[1], (unsigned)before[2], quota_mask,
-                (unsigned)nodes[0], (unsigned)nodes[1], (unsigned)nodes[2]);
+            usable += !(mask & (1u << i)) ||
+                      (nodes[i] != before[i] && !(gone && (node_is_away(nodes[i]) || efs_client_node_is_down(nodes[i]))));
+        /* A full member must be left out entirely (no degraded acknowledgement: ENOSPC); for hard failures two
+         * slots that may answer are enough. */
+        /* The same three members again is no new placement (no spare for the one that failed). */
+        if (usable < (gone ? 2 : EFS_NUM_FRAGMENTS) || (gone && !memcmp(nodes, before, sizeof(before)))) {
+            memcpy(nodes, before, sizeof(before));
+            break;
+        }
+        if (gone)
+            fprintf(stderr, "put_fragments ino=%llu chunk=%u: member(s) %u,%u,%u "
+                    "unreachable (mask %x); placing again on %u,%u,%u\n",
+                    (unsigned long long)ino, chunk_index, (unsigned)before[0],
+                    (unsigned)before[1], (unsigned)before[2], mask,
+                    (unsigned)nodes[0], (unsigned)nodes[1], (unsigned)nodes[2]);
+        else
+            fprintf(stderr, "put_fragments ino=%llu chunk=%u: full member(s) %u,%u,%u "
+                    "refused (mask %x); placing again on %u,%u,%u\n",
+                    (unsigned long long)ino, chunk_index, (unsigned)before[0],
+                    (unsigned)before[1], (unsigned)before[2], mask,
+                    (unsigned)nodes[0], (unsigned)nodes[1], (unsigned)nodes[2]);
         fflush(stderr);
         memset(ticket, 0, sizeof(*ticket));
         rc = EFS_OK;
@@ -11665,6 +11715,28 @@ void efs_client_append_staged(efs_ino_t ino, uint64_t end)
     pthread_mutex_unlock(&g_size_owed_mu);
 }
 
+/* A REPORT of this mount applied a size: an append that ends at or below it is stored (K625 reads `granted`). */
+void efs_client_append_stored(efs_ino_t ino, uint64_t size)
+{
+    if (!__atomic_load_n(&g_size_owed_n, __ATOMIC_RELAXED))
+        return;
+    pthread_mutex_lock(&g_size_owed_mu);
+    struct size_owed *o = *report_owed_find(ino);
+    if (o && size >= o->granted)
+        o->granted = 0;
+    pthread_mutex_unlock(&g_size_owed_mu);
+}
+
+/* End of the last append staged here and not yet seen published; 0 none. */
+uint64_t efs_client_append_granted(efs_ino_t ino)
+{
+    pthread_mutex_lock(&g_size_owed_mu);
+    struct size_owed *o = *report_owed_find(ino);
+    uint64_t end = o ? o->granted : 0;
+    pthread_mutex_unlock(&g_size_owed_mu);
+    return end;
+}
+
 /* 1: a write() ending at `end` must publish the file first. */
 int efs_client_append_ahead(efs_ino_t ino, uint64_t end)
 {
@@ -12211,6 +12283,24 @@ static int report_drop_chunk(efs_ino_t ino, uint32_t ci, int dead, uint32_t *chu
     int settled = e && !e->dirty && e->object_gen && e->committed_object == e->object_gen &&
                   e->committed_seq == e->object_seq;
     int busy = e && !settled && (e->dirty || e->stalled || dcache_unpublished(e));
+    uint32_t a, n;
+    /* K625: the give-back's cut left this chunk only bytes below the lost one: kept, and uploaded again from the cut
+     * body. An object uploaded before the cut has the dropped bytes and must not be reported. */
+    if (ino == t_give_back_drop && e && !past && !held && !settled && e->wend <= lost - (uint64_t)ci * cs &&
+        (busy || (e->own && dcache_run(e->own, e->len, 0, &a, &n)))) {
+        e->object_gen = e->object_seq = 0;
+        ++e->mutation;
+        if (!e->dirty) {
+            dcache_set_dirty(e, s);
+            dcache_pin_add(e);
+            dcache_note_dirty_bytes((int64_t)e->len);
+        }
+        pthread_mutex_unlock(dcache_mu(s));
+        putid_drop(ino, ci, 0);
+        export_forget_unreported(ino, ci);
+        dcache_forget_images(ino, ci);
+        return 1;
+    }
     if (e && (past || settled) && !held) {
         wend = e->wend;
         if (e->stalled) { /* its pending error ends here: the loss is recorded by the caller */
@@ -12377,8 +12467,16 @@ static uint32_t report_drop_rest(efs_ino_t ino, uint32_t *chunks, uint64_t *byte
         }
         pthread_mutex_unlock(&g_dcache.shard[sh]);
     }
-    for (uint32_t k = 0; k < n; k++)
+    for (uint32_t k = 0; k < n; k++) {
+        /* K625: the give-back drops the old identity, by chunk, after the slot lock. Every PUT of a dirty entry is
+         * started under the slot's io lock, so holding it keeps a new identity out until the old one is gone. */
+        pthread_mutex_t *io = ino == t_give_back_drop ? dcache_io_mu(dcache_slot(ino, ci[k])) : NULL;
+        if (io)
+            pthread_mutex_lock(io);
         left += !report_drop_chunk(ino, ci[k], 0, chunks, bytes, kept);
+        if (io)
+            pthread_mutex_unlock(io);
+    }
     free(ci);
     unit_retire_dead(ino);
     return left + (*kept - was_kept);
@@ -12430,6 +12528,143 @@ static void report_lost_end(efs_ino_t ino)
         return;
     if (efs_client_lost_clear_if(ino, lost))
         wb_loss_ended(ino);
+}
+
+/* K625: a give-back that was due and did not happen; the CLOSE is plain and the bytes stay, as before. */
+void efs_client_give_back_kept(efs_ino_t ino, const char *reason, int rc)
+{
+    fprintf(stderr, "give-back-kept ino=%llu reason=%s rc=%d\n", (unsigned long long)ino, reason, rc);
+}
+
+/* The file's publication slot, without waiting; < 0: a REPORT or a write() of it holds one. Held over the drop, so
+ * that no REPORT of the file starts or runs beside it. */
+int efs_client_give_back_claim(efs_ino_t ino)
+{
+    pthread_mutex_lock(&g_client.dirty_mu);
+    int slot = pub_try_report_locked(ino);
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    return slot < 0 ? -1 : slot;
+}
+
+void efs_client_give_back_unclaim(int slot)
+{
+    pub_release(slot);
+}
+
+/* The chunk that holds `from` keeps its bytes below it. A whole image needs a record of this mount's own bytes to be
+ * cut; without one the cut would give up the whole chunk, so it is made before anything is noted. 0: no memory. */
+static int give_back_prepare(efs_ino_t ino, uint64_t from)
+{
+    uint64_t cs = data_chunk_size();
+    uint32_t ci = (uint32_t)(from / cs), s = dcache_slot(ino, ci);
+    int ok = 1;
+    if (!(from % cs))
+        return 1;
+    pthread_mutex_lock(dcache_mu(s));
+    struct dcache_ent *e = dcache_find(s, ino, ci);
+    if (e && e->base_gen == EFS_CHUNK_BASE_UNCOND && !e->own) {
+        if ((e->own = dcache_own_new(e->len)) != NULL) {
+            dcache_own_mark(e->own, 0, e->len, 1);
+            dcache_own_mark(DCACHE_OWN_SINCE(e->own), 0, e->len, 1);
+        } else {
+            ok = 0;
+        }
+    }
+    pthread_mutex_unlock(dcache_mu(s));
+    return ok;
+}
+
+/* K625: before the CLOSE that gives the reservations back is begun: what is not stored starts at *from (the published
+ * size: no append of this mount that is not stored starts below it), and no REPORT of it can store it afterwards.
+ * 1: drop from *from; 0: every append is stored; -1: not now, the release goes again. Caller holds the open-edge and
+ * append stripes and the file's publication slot. */
+int efs_client_give_back_reject(efs_ino_t ino, uint64_t *from)
+{
+    struct efs_inode row;
+    uint64_t lost = UINT64_MAX, again;
+    uint32_t rejected = 0;
+    int rc = efs_client_stat_refresh(ino, &row);
+    if (rc == EFS_OK) {
+        *from = efs_client_published(ino, &lost);
+        if (efs_client_append_granted(ino) <= *from)
+            return 0;
+        rc = efs_client_put_reject_from(ino, (uint32_t)(*from / data_chunk_size()), &rejected);
+    }
+    if (rc == EFS_OK)
+        rc = efs_client_stat_refresh(ino, &row);
+    /* A copy applied just before its rejection stored bytes: decide again from the start. */
+    if (rc == EFS_OK && efs_client_published(ino, &again) != *from)
+        rc = EFS_ERR_STALE;
+#if EFS_FAULTS
+    /* K625 test hook: while the named file exists the pass ends here, tickets rejected and no CLOSE sent */
+    const char *end = getenv("EFS_FAULT_GIVE_BACK_REJECTED_FILE");
+    if (rc == EFS_OK && end && !access(end, F_OK)) {
+        fprintf(stderr, "test-give-back-rejected ino=%llu rejected=%u\n", (unsigned long long)ino, rejected);
+        return -1;
+    }
+#endif
+    if (rc == EFS_OK)
+        return 1;
+    fprintf(stderr, "give-back-again ino=%llu rc=%d\n", (unsigned long long)ino, rc);
+    return -1;
+}
+
+/* D256: the last release of ino on this mount, its flush just refused for room. Drops what is not stored from
+ * `from` on (efs_client_give_back_reject).
+ * 1: dropped, the caller's CLOSE gives the reservations back. Caller holds the open-edge and append stripes and the
+ * file's publication slot. */
+/* K625: 1 when the lost mark could not end after the cut; a later REPORT would then discard the bytes kept below it. A
+ * write() or PUT still under way from the chunk of `from` on, a writer's own ranges there (the cut leaves them), or no
+ * way to tell the kernel of the new end. */
+static int give_back_blocked(efs_ino_t ino, uint64_t from)
+{
+    uint32_t first = (uint32_t)(from / data_chunk_size());
+    /* A byte given up earlier and still standing lies at or below `from`: the walk would start there. */
+    int blocked = efs_rw_writing(ino) || pub_accepting(ino) || efs_client_lost_byte(ino) != UINT64_MAX;
+    for (uint32_t sh = 0; !blocked && sh < DCACHE_SHARDS; ++sh) {
+        pthread_mutex_lock(&g_dcache.shard[sh]);
+        for (uint32_t s = sh; s < DCACHE_SLOTS; s += DCACHE_SHARDS)
+            for (struct dcache_ent *e = &g_dcache.e[s]; e; e = e->next)
+                blocked |= e->ino == ino && e->ci >= first && (e->snapshots || efs_writer_state_owned(e->writer));
+        pthread_mutex_unlock(&g_dcache.shard[sh]);
+    }
+    return blocked || (efs_client_size_cut_hook && efs_client_size_cut_hook(ino, from));
+}
+
+int efs_client_give_back_drop(efs_ino_t ino, uint64_t from)
+{
+    uint64_t end = efs_client_append_granted(ino);
+    if (give_back_blocked(ino, from)) {
+        efs_client_give_back_kept(ino, "held", EFS_ERR_BUSY);
+        return 0;
+    }
+    if (!give_back_prepare(ino, from)) {
+        efs_client_give_back_kept(ino, "record", EFS_ERR_NOMEM);
+        return 0;
+    }
+    if (!efs_client_lost_note(ino, 0, end)) {
+        efs_client_give_back_kept(ino, "note", EFS_ERR_NOMEM);
+        return 0;
+    }
+    t_give_back_drop = ino;
+    if (from % data_chunk_size()) {
+        uint32_t ci = (uint32_t)(from / data_chunk_size()), s = dcache_slot(ino, ci);
+        pthread_mutex_lock(dcache_mu(s));
+        struct dcache_ent *e = dcache_find(s, ino, ci);
+        if (e && e->data)
+            (void)dcache_cut_at_lost(e, s);
+        pthread_mutex_unlock(dcache_mu(s));
+    }
+    report_lost_end(ino);
+    t_give_back_drop = 0;
+    /* No memory inside the drop, or a PUT or writer that started after give_back_blocked(): the next fsync() is told. */
+    if (efs_client_lost_byte(ino) != UINT64_MAX) {
+        efs_client_give_back_kept(ino, "mark", EFS_OK); /* which of them is not known here */
+        wb_error_tell_next(ino);
+    }
+    fprintf(stderr, "give-back ino=%llu from=%llu bytes=%llu\n", (unsigned long long)ino, (unsigned long long)from,
+            (unsigned long long)(end - from));
+    return 1;
 }
 
 static void report_lost_ends(efs_ino_t only_ino, const struct dirty_snap *ds)

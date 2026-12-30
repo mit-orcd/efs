@@ -67,6 +67,7 @@ static int efs_file_open(struct fuse_file_info *fi,efs_ino_t ino){(void)fi;(void
 static void efs_file_close(struct fuse_file_info *fi){(void)fi;}
 static void fuse_fi_direct_io(struct fuse_file_info *fi){(void)fi;}
 static int efs_open_acquire_fileid(efs_ino_t ino,uint64_t gen){(void)ino;(void)gen;return EFS_OK;}
+static void efs_open_call_begin(void *call) { assert(!call); }
 static int efs_open_attach_delegation(efs_ino_t ino,struct fuse_file_info *fi)
 { assert(ino==42 && fi && open_acquired); return deleg_rc; }
 static int efs_open_acquire_created(efs_ino_t ino,uint64_t gen,uint64_t token,int *handoff){(void)ino;(void)gen;(void)token;if(acq_rc)return acq_rc;*handoff=1;open_acquired=1;return EFS_OK;}

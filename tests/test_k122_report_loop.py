@@ -195,6 +195,7 @@ struct cut_carried;
 static __attribute__((unused)) uint64_t dcache_unpublished_from(efs_ino_t i,uint64_t from,uint64_t upto,
  const struct cut_carried *car,uint32_t n){(void)i;(void)from;(void)upto;(void)car;(void)n;return UINT64_MAX;}
 static __attribute__((unused)) void efs_client_published_raise(efs_ino_t i,uint64_t size){(void)i;(void)size;}
+static __attribute__((unused)) void efs_client_append_stored(efs_ino_t i,uint64_t size){(void)i;(void)size;} /* K625 */
 static uint64_t wb_error_record_add(efs_ino_t i){(void)i;assert(own_base);stuck++;stuck_at=sends;return 1;}
 static int dcache_identity_abandon(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;assert(own_base);return 1;}
 static void wb_error_record_discarded(efs_ino_t i,uint64_t a){(void)i;(void)a;assert(0);}

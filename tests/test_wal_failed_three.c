@@ -220,6 +220,16 @@ static void tick_without(int gone) /* gone: a stopped member, -1 none */
 
 static void tick(void) { tick_without(-1); }
 
+/* efs_raft_snapshot, retried while the host answers AGAIN (KV flush or an earlier export still running; the tick runs
+ * the export pass). gone: a stopped member, -1 none. */
+static int cut(int i, int gone)
+{
+    int rc;
+    for (time_t end = time(NULL) + 30; (rc = efs_raft_snapshot(R(i))) == EFS_ERR_AGAIN && time(NULL) < end;)
+        tick_without(gone);
+    return rc;
+}
+
 static int leader(void)
 {
     for (int i = 0; i < 3; i++)
@@ -365,7 +375,7 @@ static void noop_arm(void)
 {
     int l = cluster_start(), f = (l + 1) % 3;
     beats(5);
-    MUST(efs_raft_snapshot(R(f)) == EFS_OK);
+    MUST(cut(f, -1) == EFS_OK);
     uint64_t snap = efs_raft_snap_index(R(f));
     MUST(snap > 0);
     stop(f);
@@ -385,7 +395,7 @@ static void install_arm(void)
         for (unsigned t = 0; t < HB; t++)
             tick_without(f);
     }
-    MUST(efs_raft_snapshot(R(l)) == EFS_OK);
+    MUST(cut(l, f) == EFS_OK);
     floor_at = efs_raft_snap_index(R(l)) + 1;
     start(f);
     for (int n = 0; n < 400 * (int)HB && efs_raft_applied(R(f)) < efs_raft_applied(R(l)); n++)
@@ -410,7 +420,7 @@ static void behind_arm(int quiet) /* quiet: nothing is proposed after the restar
     }
     beats(5);
     uint32_t last = next_row;
-    MUST(has_row(f, last) && efs_raft_snapshot(R(f)) == EFS_OK);
+    MUST(has_row(f, last) && cut(f, -1) == EFS_OK);
     uint64_t snap = efs_raft_snap_index(R(f));
     /* the store as a loss would leave it: the rows' last one and the cursor gone, applied.N still at the record */
     uint8_t row[64], key[7], value[16];
@@ -478,7 +488,7 @@ static void arm(const char *name, int fail_leader, int image)
             tick();
         }
         beats(10);
-        MUST(efs_raft_snapshot(R(l)) == EFS_OK);
+        MUST(cut(l, -1) == EFS_OK);
         floor_at = efs_raft_snap_index(R(l)) + 1;
         beats(40);
         count_from(victim);

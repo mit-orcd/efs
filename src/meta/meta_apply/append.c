@@ -1316,7 +1316,7 @@ static int lanes_reach_past(struct efs_kv *kv,efs_ino_t ino,const struct efs_met
  * lanes are looked at in `stored` first, so that a hole takes no lane image of this check; a release reads every
  * active lane row again as an exact image of the transaction, so a publication before the decision aborts it.
  * *released 0: nothing emitted; 1: taken back, no OPEN reservation left; 2: taken back, a lower one stays OPEN. */
-static int append_release(struct efs_kv *kv,struct efs_kv *stored,efs_ino_t ino,uint64_t off,
+static int append_release(struct efs_kv *kv,struct efs_kv *stored,efs_ino_t ino,uint64_t off,int wait_stage,
     int (*emit)(void *,const struct efs_kv_item *,uint32_t),void *ctx,int *released)
 {
     struct efs_meta_row row;struct append_cur cur;struct append_rsv rsv;
@@ -1343,7 +1343,8 @@ static int append_release(struct efs_kv *kv,struct efs_kv *stored,efs_ino_t ino,
     /* K211: a pin stands before its stage applies. With another reservation OPEN a release would leave the watermark
      * below its claim; with none the cursor and its bars go, and nothing bounds that publication. */
     if(rc==EFS_OK && cur.nopen>1)rc=efs_meta_pub_claimed_past(stored,ino,row.generation,row.content_epoch,off);
-    if(rc!=EFS_OK)return rc==EFS_ERR_BUSY?EFS_OK:rc;
+    /* K625: both end by themselves (their transaction's RESOLVE or recovery), so a give-back goes again. */
+    if(rc!=EFS_OK)return rc==EFS_ERR_BUSY && !wait_stage?EFS_OK:rc;
     rc=lanes_reach_past(kv,ino,&row,off,&past); /* the images of the release */
     if(rc!=EFS_OK || past)return rc;
     cur.nopen--;cur.watermark=off;
@@ -1376,10 +1377,10 @@ static int append_release(struct efs_kv *kv,struct efs_kv *stored,efs_ino_t ino,
 }
 
 int efs_meta_collect_append_discard(struct efs_kv *kv,struct efs_kv *stored,efs_ino_t ino,uint64_t off,
-    int outcome,int (*emit)(void *,const struct efs_kv_item *,uint32_t),void *ctx,int *released)
+    int outcome,int wait_stage,int (*emit)(void *,const struct efs_kv_item *,uint32_t),void *ctx,int *released)
 {
     if(!kv || !stored || !ino || !emit || !released || outcome==EFS_META_APPEND_COMPLETED)return EFS_ERR_INVAL;
-    int rc=append_release(kv,stored,ino,off,emit,ctx,released);
+    int rc=append_release(kv,stored,ino,off,wait_stage,emit,ctx,released);
     if(rc!=EFS_OK || *released)return rc;
     return meta_append_resolve(kv,ino,off,outcome,emit,ctx);
 }
@@ -1704,6 +1705,35 @@ int efs_meta_append_session_next(struct efs_kv *kv,uint32_t shard,
     if(scan.rc!=EFS_OK)return scan.rc;
     if(scan.found) {*ino=scan.ino;*generation=scan.generation;*offset=scan.offset;}
     *found=scan.found;return EFS_OK;
+}
+
+/* K625: the highest OPEN reservation of ino that *session (uuid, epoch) was granted before sequence session->seq. */
+struct owned_top { const struct efs_opid *s; uint64_t off; int found, rc; };
+static int owned_top_row(void *user,const uint8_t *key,uint32_t kl,const uint8_t *val,uint32_t vl)
+{
+    struct owned_top *o=user;struct append_rsv r;(void)key;
+    if(kl!=27 || vl!=APPEND_RSV_VAL || unpack_append_rsv(val,vl,&r)!=EFS_OK) {o->rc=EFS_ERR_PROTO;return 1;}
+    if(r.state==APPEND_OPEN && r.epoch==o->s->session_epoch && r.seq<o->s->seq &&
+       !memcmp(r.uuid,o->s->client_uuid,EFS_OPID_UUID_LEN) && (!o->found || r.off>o->off)) {
+        o->off=r.off;o->found=1;
+    }
+    return 0;
+}
+int efs_meta_apply_append_owned_top(struct efs_kv *kv,efs_ino_t ino,uint64_t generation,
+    const struct efs_opid *session,uint64_t *offset)
+{
+    struct efs_meta_row row;uint8_t prefix[EFS_KV_KEY_MAX];uint32_t pl;
+    if(!kv || !ino || !session || !offset)return EFS_ERR_INVAL;
+    int rc=efs_meta_apply_get_inode(kv,ino,&row);
+    if(rc==EFS_OK && row.generation!=generation)rc=EFS_ERR_NOT_FOUND;
+    if(rc!=EFS_OK)return rc;
+    struct owned_top o={.s=session};
+    rc=efs_kv_key_append_rsv_prefix(efs_kv_inode_shard(ino),ino,generation,prefix,&pl);
+    if(rc==EFS_OK)rc=efs_kv_scan_prefix(kv,prefix,pl,owned_top_row,&o);
+    if(o.rc!=EFS_OK)return o.rc;
+    if(rc!=EFS_OK)return rc;
+    if(!o.found)return EFS_ERR_NOT_FOUND;
+    *offset=o.off;return EFS_OK;
 }
 
 /* K194: 1 when *session holds an OPEN reservation of ino, 0 when the scan met none, negative when it cannot tell. */

@@ -13,7 +13,7 @@ b=s.index('/* ---- W154 rebuild on return',a)
 def cut(begin,end):
     i=s.index(begin);return s[i:s.index(end,i)]
 serve=cut('static int host_trunc_ask(struct efs_raft_host *h, uint8_t group, const uint8_t *req, uint64_t st[3])\n{',
-          'void server_raft_host_submit(')
+          '/* K664: the queries of server_raft_host_submit()')
 code=r'''
 #include "efs/meta_apply.h"
 #include "efs/raft.h"
@@ -135,7 +135,7 @@ static int host_gc_scan_work(struct efs_raft_host *h,const uint8_t *prefix,uint3
  return EFS_OK;}
 int efs_kv_scan_prefix(struct efs_kv *kv,const uint8_t *prefix,uint32_t pn,visit_fn cb,void *user){(void)kv;(void)prefix;(void)pn;(void)cb;(void)user;return EFS_OK;}
 static int host_ask_leader(struct efs_raft_host *h,uint8_t group,const uint8_t *cmd,uint32_t clen,struct efs_msg_raft_mkfs_reply *rep);
-'''+s[a:b]+serve+r'''
+'''+'static uint64_t server_raft_host_read_stamp(void) { return 0; } /* K664 */\n' 'static int server_raft_host_read_stable(uint64_t s) { (void)s; return 1; }\n'+s[a:b]+serve+r'''
 static int host_ask_leader(struct efs_raft_host *h,uint8_t group,const uint8_t *cmd,uint32_t clen,struct efs_msg_raft_mkfs_reply *rep){
  assert(group==2-hosted&&cmd[0]==EFS_MD_REQ_TRUNC_STAMPS);asks++;
  serving=1;served=&h->g[group>>1];host_trunc_stamps_serve(h,group,cmd,clen,rep);serving=0;

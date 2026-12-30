@@ -65,9 +65,12 @@ static int k440_timedwait(pthread_cond_t *cv, pthread_mutex_t *mu, const struct 
 
 void efs_delegation_abandon(efs_ino_t ino, uint64_t gen) { (void)ino; (void)gen; }
 
-int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi, int created)
+uint64_t efs_delegation_surrenders(efs_ino_t ino) { (void)ino; return 0; }
+
+int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi, int created, uint64_t seen)
 {
     (void)created;
+    (void)seen;
     assert(ino && gen && fi);
     return EFS_OK;
 }
@@ -276,6 +279,19 @@ void efs_client_receipt_collector_stop(void) {}
 void lookup_pin_expire(void) {}
 void efs_client_stage_pin(efs_ino_t ino) { (void)ino; stage_pins++; }
 void efs_client_append_closed(efs_ino_t ino) { (void)ino; } /* K188: asserted in test_fuse_lease_retention.py */
+/* K625: 0 (gb_granted) in every cell but give_back_reopen: elsewhere the last release does not try the give-back. */
+static uint64_t gb_granted;
+static unsigned gb_drops, gb_reopen;
+uint64_t efs_client_append_granted(efs_ino_t ino) { (void)ino; return gb_granted; }
+int efs_client_give_back_drop(efs_ino_t ino, uint64_t from) { (void)ino; (void)from; gb_drops++; return 1; }
+int efs_client_give_back_reject(efs_ino_t ino, uint64_t *from) { (void)ino; *from = 0; return 1; }
+void efs_client_give_back_kept(efs_ino_t ino, const char *reason, int rc) { (void)ino; (void)reason; (void)rc; abort(); }
+static void gb_attempt_meanwhile(efs_ino_t ino);
+int efs_append_flush_report(const char *caller, efs_ino_t ino) { (void)caller; gb_attempt_meanwhile(ino); return EFS_ERR_QUOTA; }
+int append_lock_try(efs_ino_t ino, const char *op, int watch) { (void)ino; (void)op; (void)watch; return EFS_OK; }
+int efs_client_give_back_claim(efs_ino_t ino) { (void)ino; return 0; }
+void efs_client_give_back_unclaim(int slot) { (void)slot; }
+void append_unlock(efs_ino_t ino) { (void)ino; }
 void efs_client_stage_unpin(efs_ino_t ino) { (void)ino; stage_unpins++; }
 int efs_client_stat_refresh(efs_ino_t ino, struct efs_inode *out)
 {
@@ -889,6 +905,43 @@ static void test_retained_close(void)
     assert(efs_open_acquire_fileid(42, 99) == EFS_OK && last_close(42) && release_pending(42) == EFS_OK);
 }
 
+/* The releaser's last attempt ran while the file was opened and closed again: n == 0 and close_pending as before. */
+static void *gb_opener(void *ino)
+{
+    assert(efs_open_acquire_fileid((efs_ino_t)(uintptr_t)ino, 99) == EFS_OK && last_close((efs_ino_t)(uintptr_t)ino));
+    return NULL;
+}
+static void gb_attempt_meanwhile(efs_ino_t ino)
+{
+    pthread_t t;
+    if (!gb_reopen)
+        return;
+    gb_reopen = 0;
+    /* its own thread: an open() is never the releaser */
+    assert(!pthread_create(&t, NULL, gb_opener, (void *)(uintptr_t)ino) && !pthread_join(t, NULL));
+}
+static void gb_release(efs_ino_t ino)
+{
+    efs_open_give_back_try(ino);
+    (void)release_pending(ino);
+    efs_open_give_back_done();
+}
+/* K625 rule 1: an open() between the attempt and the stripe: nothing is dropped on that pass. */
+static void give_back_reopen(void)
+{
+    gb_granted = 1;
+    assert(efs_open_acquire_fileid(42, 99) == EFS_OK && last_close(42));
+    gb_release(42);
+    assert(gb_drops == 1 && !efs_open_retained()); /* control */
+    assert(efs_open_acquire_fileid(42, 99) == EFS_OK && last_close(42));
+    gb_reopen = 1;
+    gb_release(42);
+    assert(gb_drops == 1 && efs_open_retained() == 1);
+    gb_release(42);
+    assert(gb_drops == 2 && !efs_open_retained());
+    gb_granted = 0;
+}
+
 static void test_append_burst(void)
 {
     int publishing = -1;
@@ -1151,6 +1204,7 @@ int main(int argc, char **argv)
     RUN(test_no_row);
     RUN(test_two_opens);
     RUN(test_retained_close);
+    RUN(give_back_reopen);
     RUN(test_append_burst);
     RUN(test_append_idle);
     RUN(test_retained_rows);

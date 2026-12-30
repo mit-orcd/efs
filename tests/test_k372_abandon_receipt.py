@@ -19,6 +19,9 @@ PRELUDE = r"""
 #include "efs/opid.h"
 #include "efs/kv_key.h"
 #include <stdio.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <string.h>
 #include <stdint.h>
 struct efs_meta_row { uint64_t generation; };

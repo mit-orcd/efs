@@ -23,6 +23,9 @@ evidence, not required introductory reading.
 - `handler.c` — request dispatch per connection; `thread.c` — conn/writer thread stacks; `writer.c` — writer pool; `peer_pool.c` — persistent server→server connections.
 - `server_internal.h` — shared `g_server`-style state, export lifetime (use-count guarded by `s->lock`); the anti-example in developing.md.
 - `member_store.c/.h` — durable boot counter, member identity and committed membership under `<meta root>/mdraft`.
+- `meta_nodes.c`, `cluster_nodes.c`, `meta_rejoin.c`, `server_health.c` — the functions both kinds of server need (node table, peer directories, rejoin, heartbeat report), also built as `libefs-meta.a` ([D253](../../docs/status/decisions.md)); `storage_port.h` lists the calls into file storage.
+  `libefs-meta.a` also holds the non-client common objects, the same `.o` files as in `libefs.a`; `efsd` names
+  `libefs-meta.a` first, so the linker takes them from it.
 - `store.c`, `store_nvme.c` — NVMe fragment store and its `efs/store.h` backend; `storage_roots.c/.h` — exclusive root locks, root marker, ancestry barrier.
 - `append_queue.c/.h` — K142: the leader-local FIFO of appenders waiting on a shared file (not replicated); gate in `raft_host.c`, design in [k142-ordered-wait-20261119.md](../../docs/status/2026-11/k142-ordered-wait-20261119.md).
 - `put_upload.c`, `put_fence.c`, `put_orphan.c` — the one data PUT path (ticket-admitted), stripe certificates, orphan fragment delete.

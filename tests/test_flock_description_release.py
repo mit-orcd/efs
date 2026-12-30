@@ -48,6 +48,7 @@ static int virt_kind(efs_ino_t i){(void)i;return 0;}
 static void efs_file_close(struct fuse_file_info*f){(void)f;closed++;}
 static void efs_client_note_meta_change(unsigned i){(void)i;}
 static pthread_mutex_t *open_edge_mu(efs_ino_t i){assert(i==4097);return &edge;}
+static void efs_open_give_back_try(efs_ino_t i){(void)i;}static void efs_open_give_back_done(void){}
 static int efs_close_note(efs_ino_t i,int*leased){assert(i==4097);*leased=1;return last;}
 static int efs_open_release_pending(efs_ino_t i){assert(i==4097);holds++;return 0;}
 static void efs_client_stage_evict_ino(efs_ino_t i){assert(i==4097);evicts++;}

@@ -670,7 +670,12 @@ static int apply_committed(struct efs_raft *r)
 {
     if (r->recv_replies)
         return EFS_OK;
-    while (r->last_applied < r->commit_index) {
+    uint64_t to = r->commit_index;
+    if (r->last_applied < to && r->store->durable_index) {
+        uint64_t synced = r->store->durable_index(r->store_ctx); /* K567 */
+        if (synced < to) to = synced;
+    }
+    while (r->last_applied < to) {
         uint64_t idx = r->last_applied + 1;
         uint64_t term = 0;
         uint32_t clen = 0;
@@ -1939,6 +1944,10 @@ static int on_ae_req(struct efs_raft *r, const struct efs_raft_msg *in)
             rc = r->store->truncate_from(r->store_ctx, in->prev_index);
             if (rc == EFS_OK) rc = reload_cfg_from_log(r);
             if (rc != EFS_OK) { fence_storage(r); return rc; }
+            /* K601: entries at and above the cut are gone; a synced mark left above it would count this member's
+             * own vote for entries it appends later and has not synced. */
+            if (r->durable_idx >= in->prev_index)
+                r->durable_idx = in->prev_index - 1;
         }
         m.success = 0;
         last_log(r, &last_i, &last_t);
@@ -2036,6 +2045,8 @@ static int on_ae_req(struct efs_raft *r, const struct efs_raft_msg *in)
                 }
                 rc = receive_store(r,RECEIVE_TRUNCATE,idx,0,0,NULL,0);
                 if (rc == EFS_OK) rc = reload_cfg_from_log(r);
+                if (rc == EFS_OK && r->durable_idx >= idx) /* K601: as at the previous-term mismatch above */
+                    r->durable_idx = idx - 1;
                 if (rc != EFS_OK) {
                     if (batch) (void)receive_store(r,RECEIVE_END,0,0,0,NULL,0);
                     fence_storage(r);
@@ -2567,6 +2578,14 @@ static int on_snap_rep(struct efs_raft *r, const struct efs_raft_msg *in)
     if (in->from < 0 || in->from >= EFS_RAFT_MAX_PEERS)
         return EFS_OK;
     heard_stamp(r, in);
+    /* K653: a reply to an image is an answer too; ack_age (the silent-voter log) counted only append and read replies.
+     * It counts for K106 as well, or a starved leader waits for an append reply that an image holds back. A member
+     * that takes an image is no transfer target (match_index), so its missing starved bit is never used. */
+    if ((in->boot_id ? in->boot_id : 1) == r->peer_boot[in->from]) {
+        r->peer_ack_bits |= 1u << in->from;
+        r->peer_ack_tick[in->from] = r->ticks;
+        r->peer_reply_seq[in->from] = ++r->reply_seq;
+    }
     r->peer_refuses[in->from] = in->refuses_image;
     r->ae_inflight[in->from] = 0;
     if (!in->success) {
@@ -3474,25 +3493,33 @@ int efs_raft_snapshot(struct efs_raft *r)
         return EFS_OK;
     if (r->last_applied <= r->snap_idx)
         return EFS_OK;
-    if (r->snap_barrier && (rc = r->snap_barrier(r->app)) != EFS_OK)
-        return rc;
-    if (r->snap_open) {
-        void *h = NULL;
-        uint64_t total = 0;
+    /* Open first: an answer of "nothing queued" must neither record a snap point nor pay the barrier. */
+    void *h = NULL;
+    uint64_t total = 0;
+    int opened = 0;
 
+    if (r->snap_open) {
         rc = r->snap_open(r->app, r->last_applied, &h, &total);
         if (rc == EFS_ERR_BUSY) {
-            /* Export is queued. The snap point below is this index;
+            /* The export of this index is queued. The snap point below is this index;
              * send_snap reads the file when it is ready. */
         } else if (rc != EFS_OK) {
             return rc;
         } else {
-            if (r->snap_handle && r->snap_close)
-                r->snap_close(r->snap_handle);
-            r->snap_handle = h;
-            r->snap_total = total;
-            r->snap_handle_incl = r->last_applied;
+            opened = 1;
         }
+    }
+    if (r->snap_barrier && (rc = r->snap_barrier(r->app)) != EFS_OK) {
+        if (opened && r->snap_close)
+            r->snap_close(h);
+        return rc;
+    }
+    if (opened) {
+        if (r->snap_handle && r->snap_close)
+            r->snap_close(r->snap_handle);
+        r->snap_handle = h;
+        r->snap_total = total;
+        r->snap_handle_incl = r->last_applied;
     }
     rc = log_term(r, r->last_applied, &t);
     if (rc != EFS_OK)

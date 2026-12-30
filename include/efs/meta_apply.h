@@ -177,6 +177,11 @@ int efs_meta_apply_append_owns(struct efs_kv *, efs_ino_t, const struct efs_opid
 /* Completes the OPEN reservations of *session (required) that end at or below published_size. */
 int efs_meta_apply_append_catchup(struct efs_kv *, efs_ino_t, uint64_t generation,
     uint64_t content_epoch, uint64_t published_size, uint32_t limit, const struct efs_opid *session);
+int efs_meta_apply_append_owned_top(struct efs_kv *kv, efs_ino_t ino, uint64_t generation,
+    const struct efs_opid *session, uint64_t *offset);
+/* *last: the offset the caller's previous call took (UINT64_MAX before the first); the same one again is BUSY. */
+int efs_meta_give_back_append(struct efs_kv *kv, efs_ino_t ino, uint64_t generation, const struct efs_opid *close_id,
+    uint64_t *last, const struct efs_txid *tx, const struct efs_meta_append_ops *ops, void *ctx, unsigned *wait);
 int efs_meta_retire_append_barriers(struct efs_kv *, efs_ino_t,
     const struct efs_opid *session, const struct efs_txid *,
     const struct efs_meta_append_ops *, void *ctx);
@@ -242,8 +247,9 @@ int efs_meta_collect_append_completion(struct efs_kv *kv, efs_ino_t ino,
  * publications are scanned, never recorded. While a lower reservation stays OPEN, a pin that claims past the start
  * keeps the range too (K211). A caller that commits a release must check efs_meta_pub_staged_past, and for 2
  * efs_meta_pub_claimed_past, again after its PREPAREs. */
+/* wait_stage (the K625 give-back): a staged publication or a pin past the offset is EFS_ERR_BUSY, not a hole. */
 int efs_meta_collect_append_discard(struct efs_kv *, struct efs_kv *stored, efs_ino_t, uint64_t offset, int outcome,
-    int (*emit)(void *,const struct efs_kv_item *,uint32_t),void *ctx,int *released);
+    int wait_stage, int (*emit)(void *,const struct efs_kv_item *,uint32_t),void *ctx,int *released);
 int efs_meta_collect_append_barrier_retirement(struct efs_kv *, efs_ino_t,
     int (*emit)(void *,const struct efs_kv_item *,uint32_t),void *ctx);
 
@@ -653,6 +659,12 @@ int efs_meta_apply_resolve_tx(struct efs_kv *kv, efs_ino_t parent,
                               const char *name, efs_txn_coord_fn coord,
                               void *ctx, struct efs_meta_dentry *dent,
                               struct efs_meta_row *row);
+
+/* The same reads, also giving the stored row's EFS_META_INO_BYTES: a PREPARE that DELs the row compares exactly what
+ * the decision was taken on (K681, K682). image may be NULL. */
+int efs_meta_apply_get_inode_image(struct efs_kv *kv, efs_ino_t ino, struct efs_meta_row *out, uint8_t *image);
+int efs_meta_apply_resolve_tx_image(struct efs_kv *kv, efs_ino_t parent, const char *name, efs_txn_coord_fn coord,
+                                    void *ctx, struct efs_meta_dentry *dent, struct efs_meta_row *row, uint8_t *image);
 
 /* One hop of a LOOKUP_PATH walk: the inode the component resolved to, with
  * the fields the caller needs for the ancestor exec check. Size/mtime are

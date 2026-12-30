@@ -269,10 +269,12 @@ static void test_hold_covers_batch(void)
     CHECK(st_append(s, 4, 1, "d") == EFS_OK, "append 4");
     covered = efs_raft_disk_covered_index(d, EFS_RAFT_GROUP_SHARD, synced);
     CHECK(covered == 3, "a later hold is not covered by the previous fsync");
+    CHECK(s->durable_index(s) == 3, "apply may not pass the synced tail");
     CHECK(efs_raft_disk_sync_release_wait(d) == EFS_OK, "release 2");
     synced = efs_raft_disk_synced_bytes(d);
     covered = efs_raft_disk_covered_index(d, EFS_RAFT_GROUP_SHARD, synced);
     CHECK(covered == 4, "second fsync covers the new record");
+    CHECK(s->durable_index(s) == 4, "the fsync releases apply");
     efs_raft_disk_close(d);
     rmtree(g_dir);
 }

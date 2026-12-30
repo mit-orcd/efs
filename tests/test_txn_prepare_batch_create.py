@@ -131,6 +131,9 @@ HEAD = r'''
 #include "efs/protocol.h"
 #include "efs/telemetry.h"
 #include <assert.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -264,6 +267,8 @@ static void fill_txid(struct efs_raft_host *h,struct efs_txid *t){(void)h;memset
 static int host_namespace_leader_hint(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;return -1;}
 static int host_hosts(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;return 1;}
 static void host_need_both(uint8_t *need){need[0]=0;need[1]=2;}
+/* K652: the parent is there in this harness, so its receipt look is never reached */
+static int host_k652_receipt_gone(struct efs_raft_host *h,efs_ino_t parent,const char *name,int remove,const struct efs_opid_req *q,int *hint,struct efs_msg_inode_reply *out){(void)h;(void)parent;(void)name;(void)remove;(void)q;(void)hint;(void)out;return 0;}
 static int host_expiry_births(struct efs_raft_host *h){(void)h;return BIRTHS;}
 static int host_expiry_on(struct efs_raft_host *h){(void)h;return BIRTHS||FENCE;}
 static int dirop_fail_on(int rc){(void)rc;return 0;}

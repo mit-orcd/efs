@@ -26,6 +26,9 @@ fn = cut('static int host_halted_hint(') + fn + cut('static int host_read_index_
 
 C = r'''
 #include <stdint.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>

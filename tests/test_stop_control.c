@@ -15,6 +15,7 @@ static int test_unlock(pthread_rwlock_t *gate);
 #include <assert.h>
 #include <signal.h>
 #include <sys/file.h>
+#include <sys/wait.h>
 #include "test_tmpdir.h"
 
 struct admission_hook {
@@ -322,6 +323,19 @@ int main(void)
     for(int i=1;i<EFS_STOP_PARK;i++) {struct pollfd q={.fd=held[i],.events=POLLIN};assert(poll(&q,1,50)==0);close(held[i]);}
     close(extra);
     rmdir(mount);
+    /* K535: a start ended by a signal between the claim and the listen leaves a path
+     * on which the next start succeeds; while it lives, the next one is refused. */
+    {char m[PATH_MAX];snprintf(m,sizeof(m),"%s-killed",mount);int ready[2],status;char c;
+     assert(!pipe(ready));
+     pid_t held_by=fork();assert(held_by>=0);
+     if(!held_by) {if(efs_stop_claim(m) || write(ready[1],"x",1)!=1)_exit(1); for(;;)pause();}
+     assert(read(ready[0],&c,1)==1);
+     assert(efs_stop_claim(m)==-1);
+     assert(!kill(held_by,SIGKILL) && waitpid(held_by,&status,0)==held_by);
+     pid_t next=fork();assert(next>=0);
+     if(!next) {if(efs_stop_start(m,drain))_exit(1); efs_stop_finish();_exit(0);}
+     assert(waitpid(next,&status,0)==next && WIFEXITED(status) && !WEXITSTATUS(status));
+     close(ready[0]);close(ready[1]);}
     /* Path derivation: $TMPDIR (trailing '/' dropped), else /tmp; an
      * endpoint that does not fit sun_path is refused, never truncated. */
     char path[108],want[160];

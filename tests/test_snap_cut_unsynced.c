@@ -13,10 +13,12 @@
  *   the power loss   a copy of the directory in which every file holds only what an fsync/fdatasync had made
  *                    durable (names are taken as durable); the flusher's barriers are held during the window
  * No efsd is started. Controls: the same loss with no cut, and with the cut after the barrier. Arms: the freeze in
- * host_snap_open refused (BUSY, a flush already running); the KV WAL's fdatasync failing at the cut, so no SNAP
- * record may be written, one line is logged over two cycles and the rows come back from the log; and that failure with
- * the freeze refused too. The last is where the sync's return code is what stops the cut: with rows still in the
- * memtable and no flush running, the freeze itself fails on the failed WAL. */
+ * host_snap_open refused (a flush already running): nothing is queued, so nothing is recorded or cut; the KV WAL's
+ * fdatasync failing at the cut, so no SNAP record may be written, one line is logged over two cycles and the rows come
+ * back from the log; and that failure with the freeze refused too, where the open stops the cut before the barrier.
+ * Then: a freeze refused for 100 passes says so once and pays no barrier, and the pass after it can freeze records
+ * the snap point. Last: the export is queued and the barrier then fails (the stand-in says so; a real failed fdatasync
+ * stays failed): nothing is recorded, and once it works again the ended export is recorded with its file. */
 #include "../src/server/raft_host.c"
 #include "efs/kv_lsm.h"
 #include "test_tmpdir.h"
@@ -141,6 +143,15 @@ static int row_apply(void *app, uint64_t index, uint64_t term, const uint8_t *cm
 
 static uint32_t start_voters = 1; /* test_snap_offered_unsynced.c: a follower of 3 */
 
+static unsigned barriers; /* calls of the core's snap_barrier */
+static int fail_barrier;
+
+static int counted_barrier(void *app)
+{
+    barriers++;
+    return fail_barrier ? EFS_ERR_IO : host_snap_barrier(app);
+}
+
 static unsigned image_acks; /* replies that say "I hold the state at ROWS" */
 
 static int no_send(void *net, const struct efs_raft_msg *m)
@@ -188,7 +199,7 @@ static struct efs_raft_disk *start(struct efs_raft_host *h, const char *root)
     cfg.snap_open = host_snap_open;
     cfg.snap_read = host_snap_read;
     cfg.snap_close = host_snap_close;
-    cfg.snap_barrier = host_snap_barrier;
+    cfg.snap_barrier = counted_barrier;
     MUST((h->g[0].r = efs_raft_new(&cfg)) != NULL);
     return d;
 }
@@ -209,23 +220,25 @@ static void lead(struct efs_raft *r)
     MUST(efs_raft_role(r) == EFS_RAFT_LEADER);
 }
 
-/* Two pump cycles' cut with the KV sync failing: returns how many lines it logged. */
-static unsigned cut_twice_logged(struct efs_raft_host *h, int *rc)
+/* `passes` pump cycles' cut: rc[] gets the first and last answer; returns how many of the lines with `needle` were
+ * logged. No export pass here: an export waits for the flusher, which the caller is holding. */
+static unsigned cut_logged(struct efs_raft_host *h, unsigned passes, const char *needle, int *rc)
 {
     char path[EFS_MAX_PATH + 16], line[256];
     unsigned said = 0;
     snprintf(path, sizeof(path), "%s/cut.err", base);
     int err = dup(2), out = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
     MUST(err >= 0 && out >= 0 && dup2(out, 2) == 2);
-    rc[0] = host_maybe_snapshot(h, 0);
-    rc[1] = host_maybe_snapshot(h, 0);
+    for (unsigned i = 0; i < passes; i++) {
+        rc[i ? 1 : 0] = host_maybe_snapshot(h, 0);
+    }
     MUST(dup2(err, 2) == 2);
     close(err);
     close(out);
     FILE *f = fopen(path, "r");
     MUST(f != NULL);
     while (fgets(line, sizeof(line), f))
-        if (strstr(line, "kv wal sync failed, log not cut"))
+        if (strstr(line, needle))
             said++;
     fclose(f);
     return said;
@@ -264,12 +277,20 @@ static unsigned scenario(int cut, unsigned *bad)
         int rc[2];
         window_full = 1;
         set_fail(1);
-        unsigned said = cut_twice_logged(&h, rc);
+        unsigned said = cut_logged(&h, 2, "kv wal sync failed, log not cut", rc);
         window_full = 0;
         printf("cut=%d: cut returned %d then %d, snap=%llu, lines logged=%u\n", cut, rc[0], rc[1],
                (unsigned long long)efs_raft_snap_index(h.g[0].r), said);
-        if (rc[0] != EFS_ERR_IO || rc[1] != EFS_ERR_IO || efs_raft_snap_index(h.g[0].r) != 0 || said != 1)
+        /* 3: the export is queued, the barrier fails, the next cycle finds the export queued and does nothing.
+         * 5: the refused freeze answers first; the barrier is never reached. */
+        int first = cut == 3 ? EFS_ERR_IO : EFS_ERR_AGAIN, next = cut == 3 ? EFS_OK : EFS_ERR_AGAIN;
+        if (rc[0] != first || rc[1] != next || efs_raft_snap_index(h.g[0].r) != 0 || said != (cut == 3 ? 1u : 0u))
             (*bad)++;
+    } else if (cut == 4) {
+        window_full = 1;
+        MUST(host_maybe_snapshot(&h, 0) == EFS_ERR_AGAIN);
+        window_full = 0;
+        MUST(efs_raft_snap_index(h.g[0].r) == 0);
     } else if (cut) {
         window_full = 1;
         MUST(host_maybe_snapshot(&h, 0) == EFS_OK);
@@ -310,6 +331,89 @@ static unsigned scenario(int cut, unsigned *bad)
     return missing;
 }
 
+/* The freeze refused over and over (its flush held in the flusher's barrier), then possible again. */
+static void refused_then_queued(unsigned *bad)
+{
+    static struct efs_raft_host h; /* large */
+    uint64_t idx = 0;
+    int rc[2];
+
+    snprintf(live, sizeof(live), "%s/live6", base);
+    MUST(mkdir(live, 0700) == 0);
+    kept[0] = 0;
+    struct efs_raft_disk *d = start(&h, live);
+    lead(h.g[0].r);
+    set_armed(1);
+    MUST(efs_kv_lsm_sync_hold(h.kv) == EFS_OK);
+    for (uint32_t i = 1; i <= ROWS; i++) {
+        MUST(efs_raft_propose(h.g[0].r, (const uint8_t *)&i, 4, &idx) == EFS_OK);
+        if (i == ROWS / 2)
+            MUST(efs_kv_lsm_flush_nowait(h.kv) == EFS_OK);
+    }
+    MUST(efs_raft_tick(h.g[0].r) == EFS_OK);
+    MUST(efs_raft_applied(h.g[0].r) == idx);
+    barriers = 0;
+    window_full = 1;
+    unsigned said = cut_logged(&h, 100, "raft-snap: kv store busy, no image started", rc);
+    uint64_t snap = efs_raft_snap_index(h.g[0].r);
+    printf("refused 100 passes: answers %d..%d, snap=%llu, barriers=%u, lines=%u\n", rc[0], rc[1],
+           (unsigned long long)snap, barriers, said);
+    if (rc[0] != EFS_ERR_AGAIN || rc[1] != EFS_ERR_AGAIN || snap != 0 || barriers != 0 || said != 1)
+        (*bad)++;
+    set_armed(0);
+    int last = EFS_ERR_AGAIN;
+    for (time_t end = time(NULL) + 30; last == EFS_ERR_AGAIN && time(NULL) < end; sched_yield())
+        last = host_maybe_snapshot(&h, 0);
+    window_full = 0;
+    snap = efs_raft_snap_index(h.g[0].r);
+    printf("then: answer %d, snap=%llu of %llu, barriers=%u\n", last, (unsigned long long)snap,
+           (unsigned long long)idx, barriers);
+    if (last != EFS_OK || snap != idx || barriers != 1)
+        (*bad)++;
+    MUST(efs_kv_lsm_sync_release(h.kv) == EFS_OK);
+    h.gc_running = 1;
+    host_snap_export_pass(&h);
+    stop(&h, d);
+}
+
+/* The export queued (BUSY), then the barrier fails; later it works and the export has ended. */
+static void queued_then_barrier_fails(unsigned *bad)
+{
+    static struct efs_raft_host h; /* large */
+    uint64_t idx = 0;
+
+    snprintf(live, sizeof(live), "%s/live7", base);
+    MUST(mkdir(live, 0700) == 0);
+    kept[0] = 0;
+    struct efs_raft_disk *d = start(&h, live);
+    lead(h.g[0].r);
+    for (uint32_t i = 1; i <= ROWS; i++)
+        MUST(efs_raft_propose(h.g[0].r, (const uint8_t *)&i, 4, &idx) == EFS_OK);
+    MUST(efs_raft_tick(h.g[0].r) == EFS_OK);
+    MUST(efs_raft_applied(h.g[0].r) == idx);
+    window_full = 1;
+    int first = EFS_ERR_AGAIN;
+    fail_barrier = 1;
+    for (time_t end = time(NULL) + 30; first == EFS_ERR_AGAIN && time(NULL) < end; sched_yield())
+        first = host_maybe_snapshot(&h, 0);
+    uint64_t snap = efs_raft_snap_index(h.g[0].r);
+    int queued = h.g[0].snap_exporting;
+    printf("barrier fails: answer %d, snap=%llu, export queued=%d\n", first, (unsigned long long)snap, queued);
+    if (first != EFS_ERR_IO || snap != 0 || !queued)
+        (*bad)++;
+    h.gc_running = 1;
+    host_snap_export_pass(&h);
+    fail_barrier = 0;
+    int then = host_maybe_snapshot(&h, 0);
+    window_full = 0;
+    snap = efs_raft_snap_index(h.g[0].r);
+    printf("works again: answer %d, snap=%llu of %llu, file ready=%d for %llu\n", then, (unsigned long long)snap,
+           (unsigned long long)idx, h.g[0].snap_ready, (unsigned long long)h.g[0].snap_incl);
+    if (then != EFS_OK || snap != idx || !h.g[0].snap_ready || h.g[0].snap_incl != idx)
+        (*bad)++;
+    stop(&h, d);
+}
+
 int main(void)
 {
     main_thread = pthread_self();
@@ -319,6 +423,8 @@ int main(void)
     unsigned none = scenario(0, &bad), after = scenario(2, &bad);
     MUST(none == 0 && after == 0); /* the loss model and the log replay are sound */
     unsigned inside = scenario(1, &bad), busy = scenario(4, &bad), failed = scenario(3, &bad), both = scenario(5, &bad);
+    refused_then_queued(&bad);
+    queued_then_barrier_fails(&bad);
     if (inside || busy || failed || both || bad) {
         printf("FAIL: applied rows gone with nothing reporting it: pump order %u, freeze refused %u, sync failing %u,"
                " both %u; %u broken expectations (files under %s)\n", inside, busy, failed, both, bad, base);

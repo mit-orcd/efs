@@ -33,6 +33,7 @@ static struct {
     pthread_rwlock_t gate;
     pthread_t server, worker;
     int listener, started, worker_started, prepared;
+    int claim; /* the start lock's descriptor + 1 from efs_stop_claim() to listen(); 0: none */
     int quit, quiesce, done, result, detached, forced;
     pthread_mutex_t control_mu;
     unsigned pending_opens; /* OPEN/CREATE admitted before quiesce and handed to another thread */
@@ -376,7 +377,10 @@ static void efs_stop_unlink_owned(void)
         unlink(g_stop.path);
     g_stop.path[0]=0;
 }
-static int efs_stop_start(const char *mount,int (*drain)(uint64_t,int))
+/* K535: every refusal of a start, made before anything is mounted: a refused start
+ * must never unmount a path it did not mount. The start lock stays held until
+ * efs_stop_start() listens, or until the process ends. */
+static int efs_stop_claim(const char *mount)
 {
     struct sockaddr_un addr={.sun_family=AF_UNIX};
     if(efs_stop_path(mount,addr.sun_path,sizeof(addr.sun_path))) {
@@ -401,8 +405,6 @@ static int efs_stop_start(const char *mount,int (*drain)(uint64_t,int))
         if(lockfd>=0)close(lockfd);
         return -1;
     }
-    int fd=efs_stop_socket();
-    if(fd<0) {close(lockfd);return -1;}
     struct stat st;
     if(lstat(addr.sun_path,&st)==0) {
         int probe=efs_stop_socket();
@@ -436,10 +438,24 @@ static int efs_stop_start(const char *mount,int (*drain)(uint64_t,int))
         }
         if(probe>=0)close(probe);
         if(active || !S_ISSOCK(st.st_mode) || st.st_uid!=geteuid()) {
-            close(fd);close(lockfd);return -1;
+            close(lockfd);return -1;
         }
-        if(unlink(addr.sun_path)!=0 && errno!=ENOENT) {close(fd);close(lockfd);return -1;}
+        if(unlink(addr.sun_path)!=0 && errno!=ENOENT) {close(lockfd);return -1;}
     }
+    g_stop.claim=lockfd+1;
+    return 0;
+}
+static int efs_stop_start(const char *mount,int (*drain)(uint64_t,int))
+{
+    if(!g_stop.claim && efs_stop_claim(mount))
+        return -1;
+    int lockfd=g_stop.claim-1;
+    g_stop.claim=0;
+    struct sockaddr_un addr={.sun_family=AF_UNIX};
+    struct stat st;
+    if(efs_stop_path(mount,addr.sun_path,sizeof(addr.sun_path))) {close(lockfd);return -1;}
+    int fd=efs_stop_socket();
+    if(fd<0) {close(lockfd);return -1;}
     if(bind(fd,(struct sockaddr *)&addr,sizeof(addr))!=0) {close(fd);close(lockfd);return -1;}
     if(chmod(addr.sun_path,0600)!=0 || listen(fd,4)!=0) {
         close(fd);unlink(addr.sun_path);close(lockfd);return -1;

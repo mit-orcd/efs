@@ -30,7 +30,7 @@ parts += [fn(rpc, p) for p in (
     'static int rpc_type_mutates(',
     'static int rpc_identified(', 'static const char *rpc_req_ident(',
     'static uint64_t rpc_resolve_ms(', 'static void rpc_unbind_request_end(', 'static int rpc_send_recv_shard_once(',
-    'static int rpc_resolve_identified(', 'static int rpc_send_recv_shard(',
+    'static int rpc_resolve_identified(', 'static int rpc_cut_end(', 'static int rpc_send_recv_shard(',
     'static int rpc_send_recv_owner(', 'static int getattr_exhausted(',
     'int efs_client_rpc_getattr(', '\nint efs_client_rpc_lookup_parent(', 'int efs_client_rpc_getchunks_fileid(')]
 
@@ -78,6 +78,7 @@ static unsigned g_group_leader[2];
 static struct { unsigned node_count; } g_client = { 3 };
 static struct efs_meta_read_routes g_read_routes = { .mu = PTHREAD_MUTEX_INITIALIZER };
 static int efs_client_node_is_down(efs_node_id_t n) { (void)n; return 0; }
+#define efs_client_node_avoid efs_client_node_is_down
 static uint32_t raft_group_voters(uint8_t g, int n) { (void)g; (void)n; return 7; }
 static uint64_t checkout_deadline; /* what a connection checkout inside the loop was bounded by */
 static struct efs_conn *efs_client_conn_get(efs_node_id_t n) { connection.node = n; checkout_deadline = deadline; sends += w.refused; return w.refused ? NULL : &connection; }
@@ -168,7 +169,7 @@ void efs_client_published_cut(efs_ino_t i, uint64_t s) { (void)i; (void)s; }
 static int rpc_status_to_efs(uint8_t s) { return s == EFS_INODE_RPC_OK ? EFS_OK : EFS_ERR_IO; }
 static __thread uint64_t rpc_tl_sent;
 static __thread uint32_t rpc_tl_answer_nid, rpc_tl_answer_status;
-static __thread unsigned rpc_tl_lost;
+static __thread unsigned rpc_tl_lost;static __thread __attribute__((unused)) int rpc_tl_expired;static __thread __attribute__((unused)) unsigned rpc_tl_cut; /* K589 */
 static int rpc_send_recv_dual_once(uint8_t t, const void *q, uint32_t n, uint8_t e, void *r, uint32_t l, int ms)
 { (void)t; (void)q; (void)n; (void)e; (void)r; (void)l; (void)ms; abort(); }
 ''' + ''.join(parts) + r'''

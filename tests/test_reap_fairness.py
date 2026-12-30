@@ -38,6 +38,8 @@ struct fake_server {pthread_mutex_t lock;uint64_t quota,gc_scan_errors,gc_reap_s
 /* The owner is stubbed: this test runs host_gc_metadata_waiting's text over a settable answer. */
 struct group_views {int busy;};
 static int group_view_waiting(struct group_views *gv){return gv->busy;}
+struct host_group{uint64_t import_seq;};
+static struct host_group reap_group;
 struct efs_raft_host {struct fake_server *s;struct efs_kv *kv;pthread_mutex_t wait_mu;void *wait_head;struct group_views gv;int gc_running,running;uint8_t reap_cursor[2][11];uint32_t reap_cursor_len[2];};
 struct reap_times {uint64_t scan,sweep,fence,done;};
 static struct efs_node node;static int missing_node,scan_error,refuse,busy_lane;
@@ -53,6 +55,7 @@ int efs_meta_unpack_reap(const uint8_t *value,uint32_t len,uint64_t *gen,uint64_
 int efs_kv_key_reap_prefix(uint32_t anchor,uint8_t *key,uint32_t *len){key[0]=anchor>>8;key[1]=anchor;key[2]=22;*len=3;return EFS_OK;}
 uint32_t efs_kv_lane_shard(efs_ino_t ino,uint8_t lane){(void)ino;(void)lane;return 1;}
 uint32_t efs_kv_inode_shard(efs_ino_t ino){(void)ino;return 1;}
+static struct host_group *group_slot(struct efs_raft_host *h,uint8_t group){(void)h;(void)group;return &reap_group;}
 static int host_hosts(struct efs_raft_host *h,uint8_t group){(void)h;(void)group;return 1;}
 static unsigned ix(efs_ino_t ino){assert(ino>=11&&ino<=14);return (unsigned)(ino-11);}
 /* Lane 0 of inode i holds chunks[i] rows; UINT32_MAX = lane key gone. */

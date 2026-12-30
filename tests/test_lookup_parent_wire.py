@@ -26,6 +26,7 @@ static void rpc_learn_leader(const struct efs_msg_inode_reply*r){(void)r;learned
 static void vic_note(const struct efs_inode*r){(void)r;notes++;}
 '''+fn(client,'static int rpc_status_to_efs(')+fn(client,'int efs_client_rpc_lookup_parent(')+fn(client,'void efs_client_lookup_note(')+fn(client,'int efs_client_rpc_lookup(')+r'''
 struct efs_raft_host {int n;};
+#define host_no_second_hop(h) 0 /* K583: these requests come from a client */
 static int peers, peer_failure, peer_calls, leader_notes;
 static int host_pick_peer(struct efs_raft_host*h,const uint8_t*g,int n,int skip){(void)h;(void)g;(void)n;return peers?skip==0?1:0:-1;}
 static void host_fwd_leader_note(uint8_t g,int n){(void)g;(void)n;leader_notes++;}

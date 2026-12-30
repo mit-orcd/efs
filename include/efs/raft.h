@@ -175,6 +175,9 @@ struct efs_raft_store {
     /* Optional. Bytes of log commands with index > snap_idx. The host
      * snapshots when this reaches EFS_RAFT_SNAP_BYTES. */
     uint64_t (*log_new_bytes)(void *ctx);
+    /* Optional. Highest index this store has synced. Nothing above it is applied: applied rows must never outlive
+     * their log entry across a power cut (K567). Absent means every appended entry is durable. */
+    uint64_t (*durable_index)(void *ctx);
 };
 
 /* Snapshot once the log has grown by this many command bytes, and keep
@@ -189,8 +192,10 @@ typedef int (*efs_raft_send_ready_fn)(void *net, int peer, uint8_t group);
 typedef int (*efs_raft_apply_fn)(void *app, uint64_t index, uint64_t term,
                                  const uint8_t *cmd, uint32_t clen);
 /* Snapshot of applied index `incl`. open returns a handle and the user
- * blob length. BUSY = the bytes are not readable yet (export in
- * progress); NOT_FOUND = this index has no snapshot, try last_applied.
+ * blob length. BUSY = the export of `incl` is queued or being written, the
+ * bytes are not readable yet; AGAIN = nothing is being made for `incl` and
+ * nothing can be queued just now; NOT_FOUND = this index has no snapshot,
+ * try last_applied.
  * read copies n bytes at offset. close drops the handle.
  * chunk is the follower: write user bytes at offset (offset 0 restarts
  * the staging file). done=1 means this chunk finishes the blob and the
@@ -316,8 +321,9 @@ int efs_raft_durable(struct efs_raft *r, uint64_t idx);
 int efs_raft_note_durable(struct efs_raft *r, uint64_t idx);
 /* Compact log prefix through last_applied. snap_open (if set) captures
  * the state at that index so InstallSnapshot can rebuild a learner that
- * never applied 1..snap_idx. The bytes may become readable later (BUSY);
- * the snap point is recorded either way. KV already durable through
+ * never applied 1..snap_idx. The bytes may become readable later (BUSY:
+ * the export of that index is queued); the snap point is recorded then.
+ * Any other refusal of snap_open records nothing. KV already durable through
  * last_applied — no snapshot past that (step 4). */
 int efs_raft_snapshot(struct efs_raft *r);
 /* Crash restart without dropping the log: KV is already durable through

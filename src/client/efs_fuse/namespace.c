@@ -6,6 +6,7 @@
 #include "open.h"
 #include "append.h"
 #include "release.h"
+#include "attr_wait.h"
 
 /* A busy directory RPC is EBUSY. Mapping it to EIO made a leader-freeze
  * rmdir look like metadata corruption (Sep 23, fcstor007). */
@@ -274,6 +275,8 @@ again: /* K406: the name answered EXIST and was gone at the lookup: a new create
             (void)efs_client_create_reset(&pending_create->request);
             efs_pending_create_free(pending_create);
             if(stage_rc!=EFS_OK) {
+                /* The create has failed: a parked open would answer it later with this description. */
+                efs_open_call_begin(NULL);
                 (void)efs_open_attach_delegation(ino, fi); /* D83: rights the open step gave go back with the release */
                 (void)efs_fuse_release_ino(ino,fi);
                 return fuse_open_step_errno(stage_rc, "stage-open", parent.ino, name);

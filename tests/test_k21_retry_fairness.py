@@ -46,6 +46,8 @@ static uint64_t efs_open_retry_order(struct efs_open_ref *r);
 static int barrier_rc=EFS_ERR_BUSY;
 static int open_wait_barrier(struct efs_open_ref *r,uint64_t o,uint32_t p,uint64_t x,uint64_t y,int all){(void)r;(void)o;(void)p;(void)x;(void)y;(void)all;return barrier_rc;}
 static int visits[16];
+static void efs_open_give_back_try(efs_ino_t i){(void)i;}
+static void efs_open_give_back_done(void){}
 static int efs_open_release_pending(efs_ino_t ino){
  visits[ino]++;
  pthread_mutex_lock(&g_open_mu);struct efs_open_ref *r=open_ref_find(ino);

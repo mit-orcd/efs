@@ -42,6 +42,7 @@ static void efs_conn_set_recv_timeout(struct efs_conn *c,int ms){(void)c;(void)m
 static struct {uint64_t flock_token;unsigned node_count;} g_client={.node_count=4};
 static struct efs_meta_read_routes g_read_routes={.mu=PTHREAD_MUTEX_INITIALIZER};
 static int efs_client_node_is_down(efs_node_id_t n){(void)n;return 0;}
+#define efs_client_node_avoid efs_client_node_is_down
 static void rpc_learn_leader(const struct efs_msg_inode_reply*r){(void)r;}
 static unsigned g_group_leader[2];
 static efs_node_id_t g_last_ok[2] __attribute__((unused)); static void __attribute__((unused)) rpc_note_ok(uint8_t g, efs_node_id_t n){(void)g;(void)n;} enum { RPC_BUSY_MOVE_N = 3 };
@@ -101,13 +102,14 @@ int efs_conn_recv_msg(struct efs_conn *c,uint8_t *type,void **payload,uint32_t *
  r->inode.ino=42;r->inode.parent=1;strcpy(r->inode.name,"unique");
  if(mode==4)r->status=EFS_INODE_RPC_EXIST;
  else if(mode==5||(mode==2&&sends==1))r->status=EFS_INODE_RPC_BUSY;
+ else if(script==3&&sends==1){r->status=EFS_INODE_RPC_NOT_PRIMARY;r->uncached=1;} /* the byte, on a type no server marks */
  else if((mode==3||script==1)&&sends==1){r->status=EFS_INODE_RPC_NOT_PRIMARY;r->primary_id=2;}
  else if(script==2&&sends==1)r->status=EFS_INODE_RPC_NOT_PRIMARY; /* no hint to follow */
  return 0;
 }
 '''
 code += r'''
-static __thread uint64_t rpc_tl_sent;static __thread __attribute__((unused)) uint32_t rpc_tl_answer_nid, rpc_tl_answer_status; /* K237 */static __thread unsigned rpc_tl_lost; /* W155 */
+static __thread uint64_t rpc_tl_sent;static __thread __attribute__((unused)) uint32_t rpc_tl_answer_nid, rpc_tl_answer_status; /* K237 */static __thread unsigned rpc_tl_lost;static __thread __attribute__((unused)) int rpc_tl_expired;static __thread __attribute__((unused)) unsigned rpc_tl_cut; /* K589 */ /* W155 */
 static __thread __attribute__((unused)) int rpc_tl_busy_to_caller;
 '''+busy_skip+r'''
 static __thread efs_node_id_t rpc_tl_avoid __attribute__((unused));
@@ -117,7 +119,7 @@ code += '\n'.join(function(n) for n in ['rpc_status_to_efs','stale_retryable','s
 code += r'''
 static int rpc_send_recv_dual_once(uint8_t type,const void *req,uint32_t len,uint8_t expect,void *reply,uint32_t size,int unused){(void)unused;return rpc_send_recv_shard_once(1,type,req,len,expect,reply,size,0,NULL,NULL);}
 '''
-code += '\n'.join(function(n) for n in ['rpc_resolve_identified','rpc_send_recv_shard','rpc_send_recv_owner'])
+code += '\n'.join(function(n) for n in ['rpc_resolve_identified','rpc_cut_end','rpc_send_recv_shard','rpc_send_recv_owner'])
 code += r'''
 static int rpc_send_recv_dual(uint8_t type,const void *req,uint32_t len,uint8_t expect,void *reply,uint32_t size,int unused){(void)unused;return rpc_send_recv_shard(1,type,req,len,expect,reply,size,0,NULL);}
 '''+ '\n'.join(function(n) for n in ['rpc_create_target', 'efs_client_rpc_create', 'efs_client_rpc_symlink'])+r'''
@@ -170,6 +172,13 @@ int main(void){
   deadline_ms=past;mode=9;sends=appends=0;struct efs_msg_inode_reply r;
   assert(rpc_send_recv_shard_once(1,EFS_MSG_INODE_APPEND,packet,sizeof(packet),EFS_MSG_INODE_APPEND_REPLY,&r,sizeof(r),0,NULL,NULL)==EFS_OK);
   assert(appends==1&&stamped[0]==0&&flagged[0]==0);
+ }
+ { /* K589: the byte on a type outside the marked list is not a stop's mark */
+  unsigned char packet[APPEND_LEN];memset(packet,0,sizeof(packet));
+  ((struct efs_msg_inode_append*)packet)->len=4096;deadline_ms=0;mode=9;script=3;sends=appends=0;rpc_tl_cut=0;
+  struct efs_msg_inode_reply r;
+  assert(rpc_send_recv_shard_once(1,EFS_MSG_INODE_APPEND,packet,sizeof(packet),EFS_MSG_INODE_APPEND_REPLY,&r,sizeof(r),0,NULL,NULL)==EFS_OK);
+  assert(sends==2 && !rpc_tl_cut);script=0;
  }
  deadline_ms=0;active=0;
  puts("CREATE retry identity: send/recv loss, BUSY, leader redirect, real EEXIST and exhausted BUSY for files/directories/maximum symlinks; invalid targets rejected before admission PASS");puts("APPEND remaining time stamped per send, followed hint flagged PASS");return 0;

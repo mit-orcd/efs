@@ -497,7 +497,7 @@ struct efs_msg_pack_compact_reply {
  * 26 = fragment checksums are 8 bytes (K363); retained abandon, 185/186 (K372); shared with times-fix and K398;
  * 27 = the raft status carries young, log_floor, match_age and image (K475); the declaration and its reply carry the
  * cluster's identity (K398). */
-#define EFS_PROTOCOL_VERSION 28u /* 1.0.2: K546; the number is shared by the 1.0.2 changes */
+#define EFS_PROTOCOL_VERSION 32u /* 1.0.4: K625's lease-edge bit; 29 to 31 are other branches'. 28 was 1.0.2 */
 /* features bit: the declaring end is a daemon (peer_pool.c); a client declares 0. */
 #define EFS_HELLO_F_SERVER 1ull
 /* K398: an operator's tool (efs-mgmt, the harnesses): served with cluster 0. Not authentication. */
@@ -868,7 +868,7 @@ struct efs_msg_raft_status_reply {
     uint64_t kv_has_root; /* 1 once the mkfs command applied locally */
     uint64_t export_salt; /* valid when kv_has_root */
     uint32_t ngroups;
-    uint32_t pad;
+    uint32_t formation_complete; /* both local membership records are stored */
     /* K22/W23 node bound: KV unflushed memtable/WAL tail vs its derived
      * budget, L0 bytes vs cap, applies deferred at the budget, and
      * proposals refused at the 3/4 admission watermark. */
@@ -1464,7 +1464,8 @@ struct efs_msg_inode_reply {
      * Uses former alignment padding; primary_id/inode offsets stay. */
     uint8_t read_node_id;
     /* Successful LOOKUP/GETATTR of a regular file only: no mount held cache rights on it when the row was read, so no
-     * returned write is missing from it (K236). 0 proves nothing. Former alignment padding too. */
+     * returned write is missing from it (K236). 0 proves nothing. Former alignment padding too.
+     * On NOT_PRIMARY, 1 = a stopping member's cut (K589): the change may have been made. */
     uint8_t uncached;
     /* A BUSY truncate only: this member sees a lock, a pinned publication or an OPEN append on the file, each of
      * which ends when its owner or recovery finishes it (K335). 0 on every other BUSY. Former alignment padding too. */
@@ -1474,6 +1475,19 @@ struct efs_msg_inode_reply {
     efs_node_id_t primary_id;
     struct efs_inode inode;
 };
+
+/* K589: the requests whose NOT_PRIMARY may carry `uncached` = 1 for "a stopping member cut this; the change may have
+ * been made". The server sets the byte and the mount reads it for these types only. */
+static inline int efs_msg_stop_cut_marked(uint8_t type)
+{
+    switch (type) {
+    case EFS_MSG_INODE_CREATE: case EFS_MSG_INODE_UNLINK: case EFS_MSG_INODE_LINK: case EFS_MSG_INODE_RENAME_AT:
+    case EFS_MSG_INODE_SETATTR: case EFS_MSG_INODE_FLOCK: case EFS_MSG_XATTR: case EFS_MSG_CREATE_RETAINED:
+        return 1;
+    default:
+        return 0;
+    }
+}
 
 /* LOOKUP-only parent evidence, collected under this request's fresh quorum
  * proof. ABSENT proves the requested parent itself is missing; NONE cannot

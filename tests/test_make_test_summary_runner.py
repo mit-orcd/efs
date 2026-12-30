@@ -17,11 +17,12 @@ source = Path(os.environ.get('EFS_SUMMARY_RUNNER_SOURCE', root / 'scripts/make_t
 runner = source.split('python3 - <<"EOP"\n', 1)[1].rsplit('\nEOP', 1)[0]
 
 
-def run(cmds, timeout=None, jobs=None, budget_rows=None, stubs=None):
+def run(cmds, timeout=None, jobs=None, budget_rows=None, stubs=None, files=()):
     """Run the runner on cmds; return (status, summary lines, directory).
     stubs: {test name: source} written as tests/<name>.py."""
     d = tempfile.mkdtemp(prefix='efs-summary-runner-')
     Path(d, 'cmds.txt').write_text(cmds)
+    for f in files: Path(d, f).write_text('built')
     for name, body in (stubs or {}).items():
         Path(d, 'tests').mkdir(exist_ok=True)
         Path(d, 'tests', name + '.py').write_text(body)
@@ -42,7 +43,7 @@ def head(line, total, fail, notrun, status):
     assert line.startswith(want), (line, want)
 
 
-def check_private_fuse_layout(layout, loads=None, fu=False):
+def check_private_fuse_layout(layout, loads=None, fu=False, given=None):
     """Run the real shell entry point with observable make/pkg-config tools.
     The mocked build's efs-fuse reports libfuse `loads` (default: the pin)."""
     pin=(root/'scripts/deps/libfuse.version').read_text().strip()
@@ -60,14 +61,15 @@ def check_private_fuse_layout(layout, loads=None, fu=False):
         (d/'bin/make').write_text('#!'+sys.executable+'\n'
             'import os,sys,json\n'
             'a=sys.argv[1:]\n'
-            'with open("make-calls.jsonl","a") as f: f.write(json.dumps(dict(args=a,pkg=os.environ.get("PKG_CONFIG_PATH"),ld=os.environ.get("LD_LIBRARY_PATH")))+"\\n")\n'
+            'with open("make-calls.jsonl","a") as f: f.write(json.dumps(dict(args=a,pkg=os.environ.get("PKG_CONFIG_PATH"),ld=os.environ.get("LD_LIBRARY_PATH"),id=os.environ.get("EFS_GIT_ID")))+"\\n")\n'
             'v=[x for x in a if x.startswith("print-")]\n'
             'if v:\n'
             '    if os.environ.get("MOCK_FU"): print({"print-FAULT_UNITS_DIR":"tests/faults/units","print-CC":"mockcc","print-K416_CPPFLAGS":"-Iinclude"}[v[0]])\n'
             'elif "-n" in a: print(\'test "$K416_CC" = mockcc && test "$K416_CPPFLAGS" = -Iinclude\' if os.environ.get("MOCK_FU") else "true")\n')
         for tool in (d/'bin').iterdir(): tool.chmod(0o700)
         env=dict(os.environ,PATH=str(d/'bin')+os.pathsep+os.environ['PATH'], EFS_FUSE_PREFIX=str(prefix),EFS_BUILD_JOBS='2',EFS_TEST_JOBS='1',TMPDIR=str(d/'tmp'),**({'MOCK_FU':'1'} if fu else {}))
-        env.pop('PKG_CONFIG_PATH',None);env.pop('LD_LIBRARY_PATH',None)
+        env.pop('PKG_CONFIG_PATH',None);env.pop('LD_LIBRARY_PATH',None);env.pop('EFS_GIT_ID',None)
+        if given: env['EFS_GIT_ID']=given  # the gate's parts set it for a tree with no .git
         r=subprocess.run(['bash',str(script)],env=env,capture_output=True,text=True,timeout=20)
         if loads:
             assert r.returncode==1,(r.stdout,r.stderr)
@@ -79,6 +81,10 @@ def check_private_fuse_layout(layout, loads=None, fu=False):
         rows=[r for r in rows if not any(x.startswith('print-') for x in r['args'])]  # Makefile-variable reads, not builds
         assert len(rows)==(3 if fu else 2),rows
         if fu: assert any('tests/faults/units/test_raft' in x for x in rows[1]['args']),rows
+        # One build id, pinned before the runner writes a file: an id the Makefile reads again between the build and
+        # `make -n` turns "-dirty" there and every object is listed again.
+        assert rows[0]['id'] and len({r['id'] for r in rows})==1,[r['id'] for r in rows]
+        if given: assert rows[0]['id']==given,rows[0]
         for row in rows:
             assert row['pkg']==str(lib/'pkgconfig') and row['ld']==str(lib),(layout,row)
             flags=next(x for x in row['args'] if x.startswith('FUSE_LIBS='))
@@ -147,6 +153,7 @@ check_store_scratch()
 check_private_fuse_layout('lib64')
 check_private_fuse_layout('lib')
 check_private_fuse_layout('lib', loads='3.18.2')
+check_private_fuse_layout('lib', given='0123456789ab')
 check_private_fuse_layout('lib64', fu=True)  # the fault-unit block builds and exports; the command sees K416_CC
 
 dirs = []
@@ -394,7 +401,6 @@ try:
     tsv = Path(d, 'timings.tsv').read_text().splitlines()
     assert tsv[0] == 'index\tseconds\trc\tcommand\tbudget' and len(tsv) == 5, tsv
     assert {l.split('\t')[4] for l in tsv[1:]} == {'100', '90', '0.1', ''}, tsv
-
     # Overtime: over 3 times the budget AND more than 60 s above it, each side of both.
     rule = {}
     exec(next(l for l in runner.splitlines() if l.startswith('def overtime(')), rule)
@@ -416,6 +422,16 @@ try:
     assert len(s) == 2 and s[1].split('\t')[:3] == ['0', '0', 'sleep 0.6'], s
     assert s[1].split('\t')[3].startswith('FAIL overtime 0.') and s[1].split('\t')[3].endswith(' budget 0.1'), s
     assert Path(d, 'after').read_text() == 'after\n' and Path(d, 'tmp/fail-0.log').exists()
+    # The pool runs listed lines in no order: a listed compile, archive or link of a file that is already there
+    # would rewrite it under its readers, so the run is refused and nothing starts.
+    for line, out in (('gcc -O3 -c -o built.o a.c', 'built.o'), ('gcc -O3 -o built built.o', 'built'),
+                      ('ar rcs built.a a.o', 'built.a')):
+        rc, s, d = run('touch ran\n' + line + '\n', files=[out]); dirs.append(d)
+        assert rc == 1 and s[0].startswith('TOTAL 0 FAIL 1 NOTRUN 0 STATUS FAIL (') and out in s[0], (line, rc, s)
+        assert not Path(d, 'ran').exists(), line
+    # A line a test runs for itself (an output named by a shell variable, or a file not there yet) is no rebuild.
+    rc, s, d = run('gcc --version -o "${bin:-absent2}" > /dev/null\ngcc --version -o absent > /dev/null\n', files=['built']); dirs.append(d)
+    head(s[0], 2, 0, 0, 'PASS')
 finally:
     if sys.exc_info()[0] is None:
         for d in dirs: shutil.rmtree(d, ignore_errors=True)

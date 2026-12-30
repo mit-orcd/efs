@@ -104,6 +104,8 @@
 #define EFS_MD_REQ_SESSION_CLEANUP_PROBE 94
 #define EFS_MD_SESSION_CLEANUP_PROBE_LEN 33u
 #define EFS_MD_REQ_CLOSE_APPEND_NEXT 37 /* RPC only: [ino:8][identity:36] */
+#define EFS_MD_REQ_GIVE_BACK_APPEND 119 /* RPC only (K625): [ino:8][generation:8][uuid:16][epoch:4][seq:8] */
+#define EFS_MD_GIVE_BACK_APPEND_LEN 45
 #define EFS_MD_CMD_CLOSE_STEP 36 /* [ino:8][identity:36][phase:1], 46 bytes */
 #define EFS_MD_REQ_SWEEP_NEXT 35 /* RPC only: leader selects exact keys; never log */
 #define EFS_MD_CMD_PUBLICATION_ADMIT 31 /* immutable durable pending intent */

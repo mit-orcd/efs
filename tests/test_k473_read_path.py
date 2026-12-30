@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 
+from k559_stubs import STUB, DEADLINE, NOW
 from sanitize_env import cflags, wrap
 
 root = Path(__file__).resolve().parents[1]
@@ -29,6 +30,7 @@ def swap(s, start, end, new):
 
 
 code = g['code'][:g['code'].index('int main(void){')]
+code = code.replace(NOW, '')  # this file links progress.c, whose clock it is
 # The writer's cache: a chunk it holds is served while unpublished, or while the map still names its generation.
 a = code.index('int efs_dcache_copy_unpub(')  # K185's holds nothing
 code = code[:a] + code[code.index('\n', a) + 1:]
@@ -339,7 +341,7 @@ void efs_buf_pressure_progress(void){}
 int efs_export_get_chunk(struct efs_export*e,efs_ino_t i,uint32_t c,struct efs_chunk_entry*o){(void)e;(void)i;(void)c;(void)o;return -1;}
 int efs_client_pull_chunks_range_absent(efs_ino_t i,uint32_t a,uint32_t b,uint8_t*absent){(void)b;*absent=1;if(land_in_pull)put_win_close(i,a);return EFS_OK;}
 static int fetch_published_once(efs_ino_t i,uint32_t c,uint8_t*b,uint32_t n,struct efs_chunk_entry*o,int*h){(void)i;(void)c;(void)b;(void)n;(void)o;(void)h;return EFS_ERR_NOT_FOUND;}
-''' + fn(read, 'int efs_client_fetch_published_chunk_obs(') + r'''
+''' + STUB + DEADLINE + fn(read, 'int efs_client_fetch_published_chunk_obs(') + r'''
 int main(void){
  uint8_t b[8];
  pthread_mutex_init(&g_client.idx_mu,NULL);

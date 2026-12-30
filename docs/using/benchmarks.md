@@ -41,6 +41,16 @@ actually checked; they never qualify a whole fixture implicitly. All errors
 return nonzero and cannot print `BENCH_OK`. Wall time includes client setup,
 publication and shutdown, not just data RPCs.
 
+A write waits for room in the client pool as a mount's `write()` does (K578): it holds the request before writing,
+and a writer that finds none REPORTs its file and waits; the wait ends 30 s after the last movement. The pool limit is
+unchanged. A failed run prints no rate. A failed run prints its
+`BENCH_FAIL` line before it closes down. A run in which no fragment is stored and no byte read any more (members gone:
+some library calls then end only after minutes) exits non-zero 60 to 120 s later, with `BENCH_FAIL ... stalled` if it had printed no line
+yet, and leaves its session to expire. Since 1.0 and before
+K578 the only REPORT came at the end and a run past the pool failed, so every older write figure held all its data
+unsaved; a run near or past the pool size (256 MiB) now includes REPORTs while it writes, so do not compare its rate
+with an older one.
+
 `--meta --size N` means N bytes **per file**, with normal client initialization
 and checked publication; it is separate from the sequential-file data workload.
 Its existing `--files`, `--dirs`, `--phases`, `--workers` and `--keep` options remain.

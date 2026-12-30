@@ -73,19 +73,19 @@ static int apply_staging(struct kv_lsm *l)
  * the entry) until the same block has failed on every attempt across
  * apply_io_dwell_ms, at least KV_APPLY_IO_PASSES of them: an error of a moment
  * must not halt a group, and a member that retries for ever looks alive and
- * applies nothing. */
+ * applies nothing. K580: a read refused memory is NOMEM, never STORE: no verdict either, the entry is tried again. */
 #define KV_APPLY_IO_PASSES 3
 #define KV_APPLY_IO_DWELL_MS 2000u
 static int apply_read_failed(struct kv_lsm *l, int rc, const uint8_t *key, uint32_t klen)
 {
-    if (!apply_staging(l) || rc >= 0 || rc == EFS_ERR_NOT_FOUND || rc == EFS_ERR_NOMEM)
+    if (!apply_staging(l) || rc >= 0 || rc == EFS_ERR_NOT_FOUND)
         return rc;
     if (!apply_scope.failed) {
         uint64_t ms = 0;
         unsigned passes = rc == EFS_ERR_IO ? kv_seg_apply_io_failed(&ms) : 0;
         uint32_t dwell = l->apply_io_dwell_ms ? l->apply_io_dwell_ms : KV_APPLY_IO_DWELL_MS;
         int lasting = passes >= KV_APPLY_IO_PASSES && ms >= dwell;
-        apply_scope.failed = rc == EFS_ERR_IO && !lasting ? EFS_ERR_IO : EFS_ERR_STORE;
+        apply_scope.failed = rc == EFS_ERR_NOMEM || (rc == EFS_ERR_IO && !lasting) ? rc : EFS_ERR_STORE;
         if (rc == EFS_ERR_IO && passes)
             efs_telemetry_log(0, "kv-store: apply read error, pass %u over %llu ms%s\n", passes,
                               (unsigned long long)ms, lasting ? ", lasting" : ", retried");
@@ -1192,7 +1192,7 @@ static int merge_scan(struct kv_lsm *l, int private_read,
     if (need > cap) {
         src = calloc(need, sizeof(*src));
         if (!src)
-            return EFS_ERR_NOMEM;
+            return apply_read_failed(l, EFS_ERR_NOMEM, seek, seek_len);
         src_heap = 1;
         cap = need;
     } else {
@@ -1737,7 +1737,7 @@ static int replay_item(void *user, uint8_t op, const uint8_t *key,
     return rc;
 }
 
-struct efs_kv *efs_kv_lsm_open(const char *dir, const struct efs_kv_lsm_cfg *cfg)
+static struct efs_kv *lsm_open_store(const char *dir, const struct efs_kv_lsm_cfg *cfg, int inspect)
 {
     struct efs_kv *kv;
     struct kv_lsm *l;
@@ -1749,7 +1749,7 @@ struct efs_kv *efs_kv_lsm_open(const char *dir, const struct efs_kv_lsm_cfg *cfg
     dlen = strlen(dir);
     if (dlen == 0 || dlen >= KV_LSM_PATH_MAX)
         return NULL;
-    if (mkdir_p(dir) != EFS_OK)
+    if (!inspect && mkdir_p(dir) != EFS_OK)
         return NULL;
     kv = calloc(1, sizeof(*kv));
     l = calloc(1, sizeof(*l));
@@ -1859,6 +1859,25 @@ struct efs_kv *efs_kv_lsm_open(const char *dir, const struct efs_kv_lsm_cfg *cfg
         free(kv);
         return NULL;
     }
+    if (inspect) {
+        /* A closed view must never repair a log, rewrite the MANIFEST,
+         * collect orphan files, or start either background writer. */
+        static const struct efs_kv_ops reads = {
+            .get = lsm_get, .scan = lsm_scan, .scan_prefix = lsm_scan_prefix,
+            .scan_from = lsm_scan_from, .destroy = lsm_destroy,
+        };
+        if (!(l->durable_reader & EFS_KV_READER_WAL_NUMBERED) ||
+            (inspect == 2 && !l->n_l0 && !l->n_l1) ||
+            kv_wal_read_only(dir, inspect == 2, replay_item, l) != EFS_OK ||
+            kv_mtab_merge(&l->mt, &l->pending_mt) != EFS_OK) {
+            lsm_destroy(l);
+            free(kv);
+            return NULL;
+        }
+        kv->ops = &reads;
+        kv->ctx = l;
+        return kv;
+    }
     if(query_checkpoint_load(l)!=EFS_OK)memset(l->query_lineage,0,sizeof(l->query_lineage));
     gc_orphans(l);
     /* Replayed records rebuild the memtable and stay in the log until a flush
@@ -1875,13 +1894,27 @@ struct efs_kv *efs_kv_lsm_open(const char *dir, const struct efs_kv_lsm_cfg *cfg
     }
     kv->ops = &lsm_ops;
     kv->ctx = l;
-    if (kv_flusher_start(l) != EFS_OK) {
+    if (kv_flusher_start(l) != EFS_OK || kv_compactor_start(l) != EFS_OK) {
         lsm_destroy(l);
         free(kv);
         return NULL;
     }
-    kv_compactor_start(l);
     return kv;
+}
+
+struct efs_kv *efs_kv_lsm_open(const char *dir, const struct efs_kv_lsm_cfg *cfg)
+{
+    return lsm_open_store(dir, cfg, 0);
+}
+
+struct efs_kv *efs_kv_lsm_inspect(const char *dir)
+{
+    return lsm_open_store(dir, NULL, 1);
+}
+
+struct efs_kv *efs_kv_lsm_inspect_bulk(const char *dir)
+{
+    return lsm_open_store(dir, NULL, 2);
 }
 
 void efs_kv_lsm_close(struct efs_kv *kv)

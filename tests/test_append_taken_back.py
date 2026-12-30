@@ -31,6 +31,9 @@ sub('static struct { struct dcache_ent e[4]; } g_dcache;',
     'static struct { struct dcache_ent e[4]; pthread_mutex_t shard[1]; uint64_t pressure_slots[1][1], chain_slots[1]; } '
     'g_dcache={.shard={PTHREAD_MUTEX_INITIALIZER},.pressure_slots={{0xf}}};')
 sub('int main(void) {\n    int lost=0;', 'int k491_main(void) {\n    int lost=0;')
+# its no-op stub becomes a declaration: this test has its own definition below
+sub('static void dcache_set_dirty(struct dcache_ent *e,uint32_t s) {(void)e;(void)s;}',
+    'static void dcache_set_dirty(struct dcache_ent *e,uint32_t s);')
 source += '#include "efs/write_extent.h"\n#define DCACHE_SHARDS 1\n#define DCACHE_SLOTS 64\n' \
     + ''.join(map(struct, ('dcache_init', 'unit_span', 'unit_ino', 'efs_append_stage'))) + r'''
 static struct {pthread_mutex_t dirty_mu,idx_mu;struct efs_export export;} g_client={PTHREAD_MUTEX_INITIALIZER,PTHREAD_MUTEX_INITIALIZER,{0}};

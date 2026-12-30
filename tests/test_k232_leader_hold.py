@@ -36,6 +36,7 @@ static atomic_int lead_seen, lead_id = -1, accepting = 1, hosted = 1, routed;
 static pthread_mutex_t deleg_park_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t deleg_park_cv = PTHREAD_COND_INITIALIZER;
 static uint64_t deleg_park_published;
+static uint64_t deleg_refusals; /* K675 */
 static __thread int host_serving_forward;
 static uint64_t efs_delegation_changes(void) { return 0; }
 static void host_view_get(struct group_views *gv, uint8_t g, struct host_view *v)

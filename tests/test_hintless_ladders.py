@@ -37,7 +37,9 @@ uint32_t efs_kv_lane_shard(efs_ino_t i,uint8_t l){(void)i;(void)l;return 0;}
 static int rpc_status_to_efs(uint8_t st){return st==EFS_INODE_RPC_OK?EFS_OK:st==EFS_INODE_RPC_NOT_FOUND?EFS_ERR_NOT_FOUND:st==EFS_INODE_RPC_NOT_PRIMARY?EFS_ERR_NOT_PRIMARY:EFS_ERR_IO;}
 static void rpc_retry_peer(uint32_t s,efs_node_id_t n,efs_node_id_t *t,efs_node_id_t *k,int f){(void)s;(void)n;(void)t;(void)k;(void)f;retry_peer++;}
 void efs_client_node_note_fail(efs_node_id_t n){(void)n;note_fail++;}
+void efs_client_node_note_reply(efs_node_id_t n){(void)n;}
 int efs_client_node_is_down(efs_node_id_t n){(void)n;return 0;}
+#define efs_client_node_avoid efs_client_node_is_down
 /* three voters; every picker skips the refused one while another exists */
 static void rpc_forget_leader(uint8_t g,efs_node_id_t n,efs_node_id_t h){(void)g;(void)h;forgets++;if(noted==(int)n)noted=0;}
 /* raft_voter_conn_skip: the noted leader first when it is not the skip, else the lowest voter that is not the skip */

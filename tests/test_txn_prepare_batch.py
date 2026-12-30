@@ -47,7 +47,7 @@ def program(s):
     fns = ['static int host_parts_add(', 'static int host_prep(', 'static int host_prep_async(',
            'static int host_prep_raw_pack(', 'static int host_prep_raw(', 'static int host_prep_value(',
            'static int host_prep_ino_delta(', 'static int host_prep_dseq_bump(', 'static int host_has_opid(',
-           'static int host_prep_opid(', 'static int host_prep_lane_stamp(', 'static int host_dent_drop_prep(']
+           'static int host_prep_opid(', 'static int host_prep_lane_stamp(', 'static int host_dent_drop_prep(', 'static int host_rmdir_victim_prepare(']
     body = '\n'.join(cut(s, f) for f in fns)
     ha = hb = 0  # devel (the red case) has no PREPARE helper
     if 'struct host_unlink_prep {' in s:
@@ -72,6 +72,9 @@ HEAD = r'''
 #include "efs/protocol.h"
 #include "efs/telemetry.h"
 #include <assert.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -160,6 +163,8 @@ static int host_ug_capture(struct efs_raft_host *h,struct host_ug *u,struct efs_
  (void)h;(void)u;(void)row;(void)hint;(void)covered;return EFS_OK;}
 static int host_victim_check(struct efs_raft_host *h,const struct efs_victim *v,efs_ino_t ino,uint64_t gen,
  const struct efs_meta_row *row,int *hint,uint8_t covered){(void)h;(void)v;(void)ino;(void)gen;(void)row;(void)hint;(void)covered;return EFS_OK;}
+static int opened; /* an OPEN applied between the first lease read and the PREPAREs */
+static int host_victim_lease_moved(struct efs_raft_host *h,const struct efs_meta_row *victim){(void)h;(void)victim;return opened?EFS_ERR_STALE:EFS_OK;} /* K626: the second lease read */
 static int host_ug_txid(struct efs_raft_host *h,struct host_ug *u,struct efs_txn_parts *parts){(void)h;(void)u;(void)parts;abort();}
 static int host_ug_pin(struct efs_raft_host *h,struct host_ug *u,int *hint){(void)h;(void)u;(void)hint;abort();}
 static int host_ug_pack(const struct host_ug *u,uint8_t tag,uint8_t *out,uint32_t cap,uint32_t *n){(void)u;(void)tag;(void)out;(void)cap;(void)n;abort();}
@@ -187,6 +192,9 @@ int efs_meta_apply_resolve_tx(struct efs_kv *kv,efs_ino_t parent,const char *nam
  struct efs_meta_dentry *dent,struct efs_meta_row *row){
  (void)kv;(void)parent;(void)name;(void)coord;(void)ctx;memset(dent,0,sizeof(*dent));dent->ino=F_INO;
  memset(row,0,sizeof(*row));row->ino=F_INO;row->mode=S_IFREG|0644;row->nlink=NLINK;row->generation=1;return EFS_OK;}
+int efs_meta_apply_resolve_tx_image(struct efs_kv *kv,efs_ino_t parent,const char *name,efs_txn_coord_fn coord,void *ctx,
+ struct efs_meta_dentry *dent,struct efs_meta_row *row,uint8_t *image){
+ memset(image,0,EFS_META_INO_BYTES);return efs_meta_apply_resolve_tx(kv,parent,name,coord,ctx,dent,row);}
 int efs_meta_capture_dentry_drop(struct efs_kv *kv,const struct efs_meta_row *parent_row,efs_ino_t parent,const char *name,
  const struct efs_meta_dentry *expected,struct efs_meta_dentry_drop *out){
  (void)kv;(void)parent_row;(void)parent;(void)name;(void)expected;memset(out,0,sizeof(*out));
@@ -300,6 +308,15 @@ int main(int argc,char **argv){
    assert(final_rc==EFS_OK && commits==1 && !drops && n==p);
    if(fwds!=fw[i].fwds){printf("K290 FAIL %s: %u forwarded proposals, want %u\n",fw[i].label,fwds,fw[i].fwds);bad=1;}
   }
+ }
+ /* K626: an OPEN between the two lease reads of a last link's removal, by unlink() and by expiry: STALE, every part
+  * dropped (the deadline record with them), so a later attempt finds the lease and keeps the row */
+ for(unsigned k=2;k<=4;k+=2){
+  unsigned n,np_all;reset();layout_case(cs[k].layout,cs[k].nlink,cs[k].tomb,cs[k].delloc,cs[k].exp);
+  run(cs[k].label,cs[k].opid,&n);np_all=commit_parts_n;
+  reset();layout_case(cs[k].layout,cs[k].nlink,cs[k].tomb,cs[k].delloc,cs[k].exp);opened=1;run("open-between",cs[k].opid,&n);opened=0;
+  if(final_rc!=EFS_ERR_STALE || commits || drops!=1 || drop_parts_n!=np_all){
+   printf("K626 FAIL %s: the row was removed under an OPEN (rc=%d commits=%u)\n",cs[k].label,final_rc,commits);bad=1;}
  }
  if(bad)return 1;
  puts("unlink-txn: PREPAREs batched (one wait), one quorum read per group, refusal drops every part PASS");

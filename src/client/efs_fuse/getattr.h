@@ -33,7 +33,7 @@ struct readdir_collect_arg {
 };
 
 /* Per-opendir listing. fi->fh is this pointer (files carry an open-description handle).
- * col only grows while the handle lives, so an entry's index (its cookie) stays. */
+ * col only grows until offset 0 is read again, so an entry's index (its cookie) stays. */
 struct efs_dirh {
     efs_ino_t ino;
     struct readdir_collect_arg col;
@@ -54,6 +54,7 @@ int efs_fuse_getattr_ino(fuse_ino_t ino, struct stat *stbuf,
 struct efs_dirh *dirh_new(efs_ino_t ino);
 void dirh_free(struct efs_dirh *dh);
 int dirh_fill(struct efs_dirh *dh, fuse_ino_t ino, size_t want);
+void dirh_rewind(struct efs_dirh *dh);
 int efs_fuse_access_ino(fuse_ino_t ino, int mask);
 
 #endif

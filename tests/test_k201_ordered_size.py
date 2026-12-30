@@ -117,6 +117,8 @@ static struct {struct dcache_ent e[DCACHE_SLOTS]; pthread_mutex_t shard[DCACHE_S
  uint64_t pressure_slots[DCACHE_SHARDS][DCACHE_SLOTS/DCACHE_SHARDS/64];} g_dcache;
 static uint32_t dcache_slot(efs_ino_t ino,uint32_t ci){(void)ino;return ci%DCACHE_SLOTS;}
 static pthread_mutex_t *dcache_mu(uint32_t s){return &g_dcache.shard[s%DCACHE_SHARDS];}
+static pthread_mutex_t g_io[DCACHE_SHARDS]={PTHREAD_MUTEX_INITIALIZER,PTHREAD_MUTEX_INITIALIZER};
+static __attribute__((unused)) pthread_mutex_t *dcache_io_mu(uint32_t s){return &g_io[s%DCACHE_SHARDS];}
 static struct dcache_ent *dcache_find_meta(uint32_t s,efs_ino_t ino,uint32_t ci){
  for(struct dcache_ent *e=&g_dcache.e[s];e;e=e->next)if(e->ino==ino&&e->ci==ci)return e;
  return NULL;}
@@ -163,6 +165,10 @@ static int putid_fill(efs_ino_t i,uint32_t ci,struct efs_chunk_rec *r,uint64_t *
 static void putid_miss_note(efs_ino_t i,uint32_t ci,const efs_node_id_t *n){(void)i;(void)ci;(void)n;}
 #define rec_ticket(r,a,b,c,d) ((void)(r))
 static void export_forget_unreported(efs_ino_t i,uint32_t ci){(void)i;(void)ci;forgot++;}
+/* K625: no give-back here, so report_drop_chunk() never takes its keep-below arm. */
+static const efs_ino_t t_give_back_drop;
+static void dcache_set_dirty(struct dcache_ent *e,uint32_t s) {(void)e;(void)s;}
+static void dcache_pin_add(struct dcache_ent *e) {(void)e;}
 /* K217: the order of a give-up's steps: identity, cache entry, count, image, row. */
 static uint64_t g_dcache_discards,at_drop,at_invalid;
 uint64_t efs_dcache_discards(void);

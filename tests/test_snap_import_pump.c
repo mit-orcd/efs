@@ -1478,9 +1478,62 @@ static void test_k199_resolve_halt(void)
     CHECK(k < 512 && grow_blocks_failed == 2 && grow_items_failed == 2, "every allocation was tried, each growth one");
 }
 
+/* K591: an undecided intent of an odd (group 0) shard, born now. */
+#define K591_SHARD 5u
+static void put_intent(struct efs_kv *src)
+{
+    static const uint8_t pay[14];
+    struct efs_txn_parts p = { .n = 1, .shard = { K591_SHARD } };
+    struct efs_txid t;
+    struct timespec ts;
+    uint8_t key[EFS_KV_KEY_MAX];
+    uint32_t kl = 0;
+    uint64_t ns;
+
+    clock_gettime(CLOCK_REALTIME, &ts);
+    ns = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+    memset(&t, 7, sizeof(t));
+    memcpy(t.bytes, &ns, sizeof(ns));
+    CHECK(efs_kv_key_dentry(K591_SHARD, 7, "held", key, &kl) == EFS_OK, "key");
+    CHECK(efs_txn_apply_prepare(src, EFS_TXN_EXCL, &t, &p, key, kl, pay, sizeof(pay)) == EFS_OK, "prepare");
+}
+
+/* The member never applied the PREPARE of an intent that came in an image: the install marks every shard, so the
+ * recovery pass of a member that then leads looks at it. */
+static void test_imported_intent_is_swept(void)
+{
+    struct fixture f;
+
+    fixture_extra = put_intent;
+    fixture_make(&f);
+    fixture_extra = NULL;
+    f.h->g[0].r = (struct efs_raft *)&f;
+    f.h->g[0].hosted = 1;
+    f.h->running = 1;
+    f.h->pump_efd = -1;
+    imported_calls = 0;
+    CHECK(send_chunk(&f) == EFS_ERR_BUSY, "chunk queues the import");
+    host_snap_import_pass(f.h);
+    pump_until_installed(&f, 64);
+    CHECK(imported_calls == 1, "the image is installed");
+    /* the member then leads, an age period later */
+    for (uint32_t s = 0; s <= EFS_KV_SHARD_MASK; s++)
+        if (f.h->rec_mark[s])
+            f.h->rec_mark[s] = 1;
+    f.h->rec_cold_next = K591_SHARD;
+    stub_role = EFS_RAFT_LEADER;
+    host_txn_recover_pass(f.h);
+    stub_role = EFS_RAFT_FOLLOWER;
+    imported_calls = 0;
+    CHECK(f.h->rec_observed[K591_SHARD], "the pass finds the intent the image brought");
+    fixture_free(&f);
+}
+
+#ifndef SNAP_PUMP_NO_MAIN /* tests/test_k631_resync_view.c includes this fixture */
 int main(void)
 {
     CHECK(snap_import_host_main() == 0, "tests/test_snap_import_host.c checks");
+    test_imported_intent_is_swept();
     test_newer_chunk_keeps_import_and_pump_installs();
     imported_calls = 0;
     test_kv_busy_does_not_spin_the_pump();
@@ -1528,3 +1581,4 @@ int main(void)
     printf("PASS K113: newer snapshot chunk keeps the import, the pump steps and installs it without a leader retry\n");
     return 0;
 }
+#endif

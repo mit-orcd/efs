@@ -47,6 +47,14 @@ cd "$(dirname "$0")/.." || exit 2
 [ -f Makefile ] || { echo "make_test_summary: no Makefile in $PWD" >&2; exit 2; }
 # A previous run's markers and results must never decide this run.
 rm -f build.failed enum.failed libfuse.log store-scratch.log summary.txt progress.txt timings.tsv cmds.txt tmp/fail-*.log
+# One build id for the whole run, read before this script writes a file: its own files are untracked, so the
+# Makefile's id would turn "-dirty" between the build and `make -n`, and every object would be listed again (the same
+# rule as the Makefile's).
+if [ -z "${EFS_GIT_ID:-}" ]; then
+    EFS_GIT_ID=$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
+    [ -z "$(git status --porcelain 2>/dev/null | head -1)" ] || EFS_GIT_ID=$EFS_GIT_ID-dirty
+fi
+export EFS_GIT_ID
 mkdir -p tmp  # C tests mkdtemp under TMPDIR and assert on failure
 # Caller may choose a short XFS directory outside Git (Unix sockets have a
 # small path limit; qualification drivers refuse raw outputs in a worktree).
@@ -120,6 +128,16 @@ for l in lines:
     if not l.endswith(chr(92)):
         if cur.strip(): cmds.append(cur)
         cur=""
+# The pool runs these lines in no order, so none may rebuild what is there: a compile or link listed for a built
+# target would rewrite it under a test that starts or links it. A test's own "$bin" or a file not there yet passes.
+for i,c in enumerate(cmds):
+    w=c.split()
+    if w[0] not in ("gcc","cc","clang","ar"): continue
+    out=w[2:3] if w[0]=="ar" else [w[k+1] for k in range(len(w)-1) if w[k]=="-o"][:1]
+    if out and os.path.isfile(out[0]):
+        with open("summary.txt","w") as f:
+            f.write("TOTAL 0 FAIL 1 NOTRUN 0 STATUS FAIL (the list rebuilds a built target: %s, cmds.txt command %d; nothing was run)\n"%(out[0],i))
+        sys.exit(1)
 limit=float(os.environ.get("EFS_TEST_CMD_TIMEOUT","900"))
 os.makedirs("tmp",exist_ok=True)
 # tests/budgets.tsv (W160): per test-long command its wall-time budget in

@@ -979,6 +979,48 @@ int efs_client_put_verdict(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t
     return state == EFS_PUT_TICKET_PUBLISHED;
 }
 
+/* K625: every ticket this mount holds for ino from chunk ci on is made terminal on the host, so that no copy of a
+ * REPORT that names it can store anything later: an ADMITTED one is rejected and read back; PUBLISHED, REJECTED,
+ * RETIRED and unknown ones are terminal already. Else the error, BUSY for one still admitted or still being PUT.
+ * shortcut: two or three RPCs per ticket, one ticket at a time, under the caller's edge stripe; batch the status
+ * reads if a large remainder shows in the close() timing. */
+int efs_client_put_reject_from(efs_ino_t ino, uint32_t ci, uint32_t *rejected)
+{
+    for (uint64_t last = 0;;) {
+        struct efs_put_ticket t;
+        pthread_mutex_lock(&g_ledger.mu);
+        const struct ledger_entry *e = ledger_after(last);
+        int ours = 0, putting = 0;
+        if (e) {
+            t = e->ticket;
+            putting = e->putting;
+            ours = t.ino == ino && t.ci >= ci;
+        }
+        pthread_mutex_unlock(&g_ledger.mu);
+        if (!e)
+            return EFS_OK;
+        last = t.id.seq;
+        if (!ours)
+            continue;
+        if (putting)
+            return EFS_ERR_BUSY;
+        uint32_t state = 0;
+        int rc = efs_client_rpc_put_ticket(&t, 1, &state);
+        if (rc == EFS_OK && state == EFS_PUT_TICKET_ADMITTED) {
+            (*rejected)++;
+            efs_client_put_done(ino, t.ci, t.object);
+            rc = efs_client_rpc_put_ticket_reject(&t);
+            if (rc == EFS_OK)
+                rc = efs_client_rpc_put_ticket(&t, 1, &state);
+            if (rc == EFS_OK && state == EFS_PUT_TICKET_ADMITTED)
+                rc = EFS_ERR_BUSY; /* a staged multi-chunk publication may still publish it */
+        }
+        /* STALE: at or below the stream's retirement floor. */
+        if (rc != EFS_OK && rc != EFS_ERR_NOT_FOUND && rc != EFS_ERR_STALE)
+            return rc;
+    }
+}
+
 /* One stream, one SETTLE (*state = leading retired count). */
 static int settle_stream(const struct settle_batch *sb, int *progress)
 {

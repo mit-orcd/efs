@@ -1,0 +1,15 @@
+r13|python3 tests/test_k559_mounted.py
+r14|EFS_RDMA_DEV=mlx5_2 EFS_TRANSPORT=rdma EFS_TEST_HOST=172.16.223.59 python3 tests/test_k559_mounted.py
+r15|python3 tests/test_k625_refused_append.py
+r16|EFS_RDMA_DEV=mlx5_2 EFS_TRANSPORT=rdma EFS_TEST_HOST=172.16.223.59 python3 tests/test_k625_refused_append.py
+r17|python3 scripts/evidence/k550/cell.py full 1
+r18|EFS_RDMA_DEV=mlx5_2 EFS_TRANSPORT=rdma EFS_TEST_HOST=172.16.223.59 python3 scripts/evidence/k550/cell.py full 1
+r31|EFS_TRANSPORT=rdma EFS_TEST_HOST=172.16.223.59 EFS_RDMA_DEV=mlx5_2 python3 scripts/evidence/k550/twice.py
+r46|MEMBER_PROOF=1 python3 scripts/evidence/member-fault-102/held_put.py stop
+r47|MEMBER_PROOF=1 python3 scripts/evidence/member-fault-102/held_put.py kill
+r57|EFS_TRANSPORT=rdma EFS_TEST_HOST=172.16.223.59 K106_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_2 MEMBER_PROOF=1 python3 scripts/evidence/member-fault-102/held_put.py stop
+r58|EFS_TRANSPORT=rdma EFS_TEST_HOST=172.16.223.59 K106_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_2 MEMBER_PROOF=1 python3 scripts/evidence/member-fault-102/held_put.py kill
+r60|python3 tests/test_k684_mounted.py
+r61|EFS_TRANSPORT=rdma EFS_TEST_HOST=172.16.223.59 EFS_RDMA_DEV=mlx5_2 python3 tests/test_k684_mounted.py
+r63|C3_KEEP=$R/c3logs C3_FOUR=1 C3_SIZE=65536 C3_BASE=1 C3_SHORT=1 python3 tests/test_c3_both_holders.py
+r62|cd $R/tree62 && python3 scripts/evidence/k583/hop_counters.py head && make -j16 efsd efs-mgmt efs-fuse tests/faults/efsd && python3 scripts/evidence/k583/hop_cell.py $R/w62

@@ -195,14 +195,15 @@ TEST_BINS += tests/test_wb_interface tests/test_open_interface tests/test_find_r
 TEST_BINS += tests/test_wal_failed_halt
 TEST_BINS += tests/test_wal_failed_three
 TEST_BINS += tests/test_crc32 tests/test_kv_seg_stdio tests/test_kv_compact_manifest_view tests/test_kv_snap_import tests/test_kv_manifest_order tests/test_kv_fold_reopen tests/test_kv_manifest_open tests/test_kv_seg_open_errno tests/test_k503_export_memory tests/test_k503_merge tests/test_k507_damaged_apply tests/test_k580_flush_error
-TEST_BINS += tests/test_snap_import_host tests/test_snap_import_pump
+TEST_BINS += tests/test_snap_import_host tests/test_snap_import_pump tests/test_k664_import_stamp
+TEST_BINS += tests/test_k591_rec_mark_order
 TEST_BINS += tests/test_snap_cut_unsynced
 TEST_BINS += tests/test_snap_offered_unsynced
 TEST_BINS += tests/test_k176_full_verdict
 
 SERVER_SRCS = src/server/put_fence.c src/server/put_upload.c src/server/put_orphan.c src/server/efsd.c src/server/store.c src/server/store_nvme.c src/server/storage_roots.c \
               src/server/handler.c \
-              src/server/cluster.c \
+              src/server/cluster.c src/server/meta_rejoin.c src/server/cluster_nodes.c src/server/meta_nodes.c src/server/server_health.c \
               src/server/peer_pool.c src/server/writer.c \
               src/server/iostats.c src/server/thread.c \
               src/server/raft_host.c src/server/append_queue.c src/server/group_view.c src/server/read_proof.c src/server/reclaim.c src/server/segment_store.c src/server/segment_rebuild.c \
@@ -234,7 +235,7 @@ $(SIM_OBJS): $(wildcard include/efs/*.h) src/sim/sim_internal.h .build_id.stamp
 BENCH_CLIENT_SRC = src/client/efs_bench.c src/bench/bench_local.c src/bench/blake3_bench.c src/bench/io_bench.c src/bench/storage_principles.c
 # Reuse production storage/writer code without linking daemon/network startup.
 # Separate sectioned objects let the linker discard unrelated server functions.
-BENCH_STORE_OBJS = src/bench/store.o src/bench/store_nvme.o src/bench/storage_roots.o \
+BENCH_STORE_OBJS = src/bench/store.o src/bench/cluster_nodes.o src/bench/meta_nodes.o src/bench/store_nvme.o src/bench/storage_roots.o \
                    src/bench/writer.o src/bench/iostats.o src/bench/thread.o src/bench/reclaim.o
 src/bench/%.o: src/server/%.c .build_id.stamp
 	$(CC) $(CFLAGS) $(INCLUDES) -DEFS_BENCH_BUILD -ffunction-sections -fdata-sections -c -o $@ $<
@@ -410,6 +411,7 @@ test-report-pressure:
 	python3 tests/test_rdma_setup_reentry.py
 	python3 tests/test_rdma_handler_alignment.py
 	python3 tests/test_rdma_handoff.py
+	python3 tests/test_k588_pend_wakeup.py
 	python3 tests/test_rdma_registry_probe.py
 	python3 tests/test_heartbeat_shutdown.py
 	python3 tests/test_k423_band.py
@@ -443,6 +445,7 @@ test-report-pressure:
 	python3 tests/test_get_pair_readiness.py
 	python3 tests/test_put_reply_deadline.py
 	python3 tests/test_k35_placement.py
+	python3 tests/test_k585_replace_below_quorum.py
 	python3 tests/test_put_tcp_frame.py
 	python3 tests/test_put_window_deadline.py
 	python3 tests/test_harness_build.py
@@ -561,6 +564,9 @@ test-wb-runtime:
 	python3 tests/test_k497_superseded_stale.py
 	python3 tests/test_k459_late_write_unit.py
 	python3 tests/test_k459_lost_end_unit.py
+	python3 tests/test_k625_older_mark.py
+	python3 tests/test_k625_tell_next.py
+	python3 tests/test_k625_put_gap.py
 	python3 tests/test_k459_inval_unit.py
 	python3 tests/test_wb_fault.py
 	python3 tests/test_stale_recovery.py
@@ -727,12 +733,15 @@ check:
 .PHONY: test-bins
 test-bins: all $(TEST_SPECIAL_BINS) decoder-bins tests/test_apply_wait tests/test_k543_lastkey_fault tests/test_k543_overlap_line \
 	tests/test_k506_wrap_len tests/test_k506_wrap_compact tests/test_k506_lastkey_fault \
-	tests/test_k507_apply_read tests/test_k507_apply_compact tests/test_k507_apply_time tests/test_k549_pair_merge tests/test_k507_key_length
+	tests/test_k507_apply_read tests/test_k507_apply_compact tests/test_k507_apply_time tests/test_k549_pair_merge tests/test_k507_key_length efs-kv-bench
 
 # make test: the fast, CPU-bound unit suite for every edit (each command well
 # under a second; about a minute in all). Slow tests belong in test-long.
 test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k548_rebuild_named.py
+	python3 tests/test_d253_formation_complete.py
+	python3 tests/test_d253_inspect.py
+	python3 tests/test_d253_bench_lat.py
 	python3 tests/test_applied_checkpoint_processes.py
 	python3 tests/test_applied_checkpoint_oracle.py
 	python3 tests/test_k566_perror_export.py
@@ -766,6 +775,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k136_digest_verdict.py
 	python3 tests/test_k136_create_capture.py
 	python3 tests/test_k161_retained_create_parent.py
+	python3 tests/test_k583_held_follower_create.py
 	python3 tests/test_k189_still_local.py
 	python3 tests/test_k161_fault_hooks.py
 	python3 tests/test_k164_rmdir_order.py
@@ -897,6 +907,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k159_lookup_retry.py
 	python3 tests/test_fuse_lease_retention.py
 	python3 tests/test_k547_no_grant0_bytes.py
+	python3 tests/test_k653_silent_image.py
+	python3 tests/test_k663_raft_open_errors.py
 	python3 tests/test_k21_retry_fairness.py
 	python3 tests/test_inode_lock_stripes.py
 	python3 tests/test_create_admission_wait.py
@@ -935,6 +947,11 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_not_running_answer.py
 	python3 tests/test_not_running_reply.py
 	python3 tests/test_remote_cmd_stopping_leader.py
+	python3 tests/test_k589_stopped_forward.py
+	python3 tests/test_k589_ticket_admit_eio.py
+	python3 tests/test_k589_stop_cut_reply.py
+	python3 tests/test_k664_reply_stamp.py
+	python3 tests/test_k590_resend_unhosted.py
 	python3 tests/test_dual_ladder_not_primary.py
 	python3 tests/test_k497_report_unformed.py
 	python3 tests/test_k497_second_copy.py
@@ -983,6 +1000,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_put_ticket_owner.py
 	python3 tests/test_k171_ticket_wait.py
 	python3 tests/test_k397_file_grant.py
+	python3 tests/test_k587_create_attach.py
 	python3 tests/test_put_ticket_compact.py
 	python3 tests/test_stage3_tiny_ticket_rounds.py
 	python3 tests/test_stage3_round_phases.py
@@ -1107,6 +1125,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k401_prefetch.py
 	python3 tests/test_k668_view_kept.py
 	python3 tests/test_k668_read_recall.py
+	python3 tests/test_k675_poll.py
 	python3 tests/test_k401_stale_image.py
 	python3 tests/test_query_capacity_mount.py
 	python3 tests/test_rollup_allocation_failure.py
@@ -1309,6 +1328,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_mkdir_committed_reply.py
 	python3 tests/test_namespace_receipt_pending.py
 	python3 tests/test_k210_receipt_after_name_check.py
+	python3 tests/test_k652_parent_gone_resend.py
+	python3 tests/test_mkdir_parent_gone.py
 	python3 tests/test_query_loaded_oracle.py
 	python3 tests/test_valgrind_verdict.py
 	python3 tests/test_txn_parts_bounds.py
@@ -1351,7 +1372,9 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_kv_seg_stdio
 	./tests/test_kv_snap_import
 	./tests/test_snap_import_host
+	./tests/test_k591_rec_mark_order
 	./tests/test_snap_import_pump
+	./tests/test_k664_import_stamp
 	./tests/test_snap_cut_unsynced
 	./tests/test_snap_offered_unsynced
 	./tests/test_kv_compact_manifest_view
@@ -1360,6 +1383,10 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_kv_seg_open_errno
 	./tests/test_k580_flush_error sweep
 	./tests/test_k580_flush_error drain
+	./tests/test_k580_flush_error merge
+	./tests/test_k580_flush_error nothread
+	./tests/test_k580_flush_error listalloc
+	./tests/test_k580_flush_error nomemread
 	./tests/test_k503_export_memory
 	./tests/test_k503_merge
 	./tests/test_k507_damaged_apply
@@ -1414,8 +1441,16 @@ src/wire/wire.o: include/efs/raft.h
 $(LIB): $(COMMON_OBJS)
 	ar rcs $@ $^
 
-efsd: $(SERVER_OBJS) $(LIB)
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(SERVER_OBJS) $(LIB) $(LDFLAGS)
+# Shared metadata code is linkable without building client or FUSE objects.
+META_LIB = libefs-meta.a
+META_MEMBER_OBJS = src/server/server_health.o src/server/meta_rejoin.o src/server/meta_nodes.o src/server/cluster_nodes.o
+META_CORE_OBJS = $(filter-out src/client/%,$(COMMON_OBJS))
+$(META_LIB): $(META_MEMBER_OBJS) $(META_CORE_OBJS)
+	$(AR) rcs $@ $^
+
+FULL_SERVER_OBJS = $(filter-out $(META_MEMBER_OBJS),$(SERVER_OBJS))
+efsd: $(FULL_SERVER_OBJS) $(META_LIB) $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(FULL_SERVER_OBJS) $(META_LIB) $(LIB) $(LDFLAGS)
 
 efs-fuse: $(CLIENT_OBJS) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -o $@ $(CLIENT_OBJS) $(LIB) $(LDFLAGS) $(FUSE_LIBS)
@@ -1434,6 +1469,10 @@ efs-bench: $(BENCH_CLIENT_OBJ) $(BENCH_STORE_OBJS) $(LIB)
 # Metadata KV store bench (src/bench/README.md); not part of `all`.
 KV_BENCH_SRC = src/bench/efs_kv_bench.c src/bench/kv_model.c src/bench/kv_bulk.c src/bench/kv_ops.c
 # --wrap: --model efsd counts the time the store's locks are waited on.
+# D253: count and checksum the replicated rows of a stopped metadata store, writing nothing; not part of `all`.
+efs-meta-inspect: src/bench/meta_inspect.c $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
+
 efs-kv-bench: $(KV_BENCH_SRC) src/bench/kv_scale.h src/bench/kv_model.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/meta/meta_apply -Wl,--wrap=pthread_mutex_lock,--wrap=pthread_rwlock_rdlock,--wrap=pthread_rwlock_wrlock -o $@ $(KV_BENCH_SRC) $(LIB) $(LDFLAGS) -lm
 
@@ -1481,6 +1520,7 @@ test-client-memory: tests/test_reply_buffers tests/test_bufpool tests/test_buf_m
 	python3 tests/test_k401_prefetch.py
 	python3 tests/test_k668_view_kept.py
 	python3 tests/test_k668_read_recall.py
+	python3 tests/test_k675_poll.py
 	python3 tests/test_k401_stale_image.py
 	python3 tests/test_client_memory.py
 	python3 tests/test_client_allocator.py
@@ -1499,30 +1539,30 @@ $(CLIENT_OBJS): $(wildcard src/client/efs_fuse/*.h) src/client/reply_buffers.h s
 $(META_APPLY_SRCS:.c=.o): $(wildcard src/meta/meta_apply/*.h)
 src/raft/raft_disk.o src/raft/raft_log.o: src/raft/raft_disk_internal.h
 
-tests/test_store_durability: tests/test_store_durability.c src/server/store.c src/server/reclaim.c src/server/segment_store.c src/server/storage_roots.c src/server/server_internal.h src/bench/writer.o $(LIB)
+tests/test_store_durability: tests/test_store_durability.c src/server/store.c src/server/cluster_nodes.c src/server/meta_nodes.c src/server/reclaim.c src/server/segment_store.c src/server/storage_roots.c src/server/server_internal.h src/bench/writer.o $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/bench/writer.o $(LIB) $(LDFLAGS)
 
-tests/test_verification_matrix: tests/test_verification_matrix.c src/server/store.c src/server/reclaim.c src/server/segment_store.c src/server/storage_roots.c src/server/server_internal.h src/bench/writer.o $(LIB)
+tests/test_verification_matrix: tests/test_verification_matrix.c src/server/store.c src/server/cluster_nodes.c src/server/meta_nodes.c src/server/reclaim.c src/server/segment_store.c src/server/storage_roots.c src/server/server_internal.h src/bench/writer.o $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/bench/writer.o $(LIB) $(LDFLAGS)
 
 # K598: the handler's RDMA dispatch lines, as they are, for test_store_overwrite's copy count.
 tests/k598_dispatch.inc: src/server/handler.c
 	sed -n '/^ *type = frame\[4\];/,/^ *rdma_frame = 1;/p' $< > $@
 
-tests/test_store_overwrite: tests/test_store_overwrite.c tests/k598_dispatch.inc src/common/rdma_message.c src/server/store.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/bench/writer.o src/bench/storage_roots.o $(LIB)
+tests/test_store_overwrite: tests/test_store_overwrite.c tests/k598_dispatch.inc src/common/rdma_message.c src/server/store.c src/server/cluster_nodes.c src/server/meta_nodes.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/bench/writer.o src/bench/storage_roots.o $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -U_FORTIFY_SOURCE -Dmemcpy=k598_memcpy -Dmemmove=k598_memmove -c -o $@_rmsg.o src/common/rdma_message.c
 	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< $@_rmsg.o src/bench/writer.o src/bench/storage_roots.o $(LIB) $(LDFLAGS)
 
-tests/test_store_gc: tests/test_store_gc.c src/server/store.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB)
+tests/test_store_gc: tests/test_store_gc.c src/server/store.c src/server/cluster_nodes.c src/server/meta_nodes.c src/server/server_health.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB) $(LDFLAGS)
 
-tests/test_reclaim: tests/test_reclaim.c src/server/store.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/bench/writer.o src/bench/storage_roots.o $(LIB)
+tests/test_reclaim: tests/test_reclaim.c src/server/store.c src/server/cluster_nodes.c src/server/meta_nodes.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/bench/writer.o src/bench/storage_roots.o $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/bench/writer.o src/bench/storage_roots.o $(LIB) $(LDFLAGS)
 
-tests/test_ba_delete_accounting: tests/test_ba_delete_accounting.c src/server/store.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/bench/writer.o $(LIB)
+tests/test_ba_delete_accounting: tests/test_ba_delete_accounting.c src/server/store.c src/server/cluster_nodes.c src/server/meta_nodes.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/bench/writer.o $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/bench/writer.o $(LIB) $(LDFLAGS)
 
-tests/test_ba_upload_retire: tests/test_ba_upload_retire.c tests/test_reclaim.c src/server/store.c src/server/store_nvme.c src/server/put_upload.c src/server/put_fence.c src/server/reclaim.c src/server/segment_store.c src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB)
+tests/test_ba_upload_retire: tests/test_ba_upload_retire.c tests/test_reclaim.c src/server/store.c src/server/cluster_nodes.c src/server/meta_nodes.c src/server/store_nvme.c src/server/put_upload.c src/server/put_fence.c src/server/reclaim.c src/server/segment_store.c src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB) $(LDFLAGS)
 
 tests/test_k462_drive_spread: tests/test_k462_drive_spread.c src/server/server_internal.h
@@ -1660,8 +1700,8 @@ blake3-bench: $(BLAKE3_OBJS) src/bench/blake3_bench.o FORCE
 clean:
 	rm -f $(COMMON_OBJS) $(SERVER_OBJS) $(CLIENT_OBJS) $(BENCH_CLIENT_OBJ) $(BENCH_STORE_OBJS) $(MGMT_OBJ)
 	rm -f src/sim/sim.o src/sim/sim_raft.o src/sim/sim_ctrl.o src/sim/sim_txn.o src/sim/sim_ns.o src/sim/sim_sess.o src/sim/sim_dir.o src/sim/sim_lock.o src/sim/sim_disk.o src/sim/opid.o
-	rm -f $(LIB) efsd efs-fuse efs-bench efs-kv-bench efs-mgmt blake3-bench
-	rm -f tests/live/k201_committed_read tests/test_k88_chunk_hints tests/perf/tcp_rdma/xprt_bench tests/faults/fault_sim tests/faults/symlink-replay-client tests/faults/flock-client tests/faults/mapttl-client tests/faults/mapttl_ops.o tests/faults/fullwait-client tests/faults/fullwait_write.o tests/faults/fullwait_delegation.o tests/faults/fullwait_fuse_write.o tests/faults/test_follower_bound tests/faults/test_reduce_scan_unlocked tests/faults/test_kv_compact_crash tests/faults/efsd tests/faults/efsd-cap128 tests/nodirect_fs tests/k598_dispatch.inc tests/test_store_overwrite_rmsg.o
+	rm -f $(LIB) $(META_LIB) efsd efs-fuse efs-bench efs-kv-bench efs-meta-inspect efs-mgmt blake3-bench
+	rm -f tests/live/k201_committed_read tests/test_k88_chunk_hints tests/perf/tcp_rdma/xprt_bench tests/faults/fault_sim tests/faults/symlink-replay-client tests/faults/flock-client tests/faults/mapttl-client tests/faults/mapttl_ops.o tests/faults/fullwait-client tests/faults/fullwait_write.o tests/faults/fullwait_delegation.o tests/faults/fullwait_fuse_write.o tests/faults/fullwait_append.o tests/faults/test_follower_bound tests/faults/test_reduce_scan_unlocked tests/faults/test_kv_compact_crash tests/faults/efsd tests/faults/efsd-cap128 tests/nodirect_fs tests/k598_dispatch.inc tests/test_store_overwrite_rmsg.o
 	rm -rf tests/faults/server tests/faults/kv
 	rm -f $(TEST_BINS) tests/test_put_storage_fence tests/test_put_seq_floor tests/test_put_stream_sweep tests/test_put_upload_server tests/test_put_orphan_server
 	rm -f tests/test_ba_delete_accounting tests/test_ba_upload_retire
@@ -1719,6 +1759,8 @@ tests/test_k005_unregistered_units: tests/test_k005_unregistered_units.o $(LIB)
 tests/test_namespace_session: tests/test_namespace_session.o $(LIB)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
 
+tests/test_k591_rec_mark_order: tests/test_k591_rec_mark_order.c src/server/raft_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_k591_rec_mark_order.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB) $(LDFLAGS)
 tests/test_txn_resolve_faults: tests/test_txn_resolve_faults.o $(LIB)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS)
 
@@ -1731,7 +1773,7 @@ tests/test_put_storage_fence: tests/test_put_storage_fence.c src/server/put_fenc
 	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< $(LIB) $(LDFLAGS)
 
 # K133: per-stream sequence floor of a storage member (real certificates, real lock).
-tests/test_k340_first_write: tests/test_k340_first_write.c src/server/store.c src/server/store_nvme.c src/server/put_fence.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB)
+tests/test_k340_first_write: tests/test_k340_first_write.c src/server/store.c src/server/cluster_nodes.c src/server/meta_nodes.c src/server/store_nvme.c src/server/put_fence.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB) $(LDFLAGS)
 
 tests/test_put_seq_floor: tests/test_put_seq_floor.c src/server/put_fence.c src/server/server_internal.h $(LIB)
@@ -1787,7 +1829,7 @@ tests/test_k503_export_memory: tests/test_k503_export_memory.c src/kv/kv_lsm.c s
 tests/test_kv_seg_open_errno: tests/test_kv_seg_open_errno.c src/kv/kv_lsm_internal.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
 
-tests/test_k580_flush_error: override LDFLAGS += -Wl,--wrap=calloc
+tests/test_k580_flush_error: override LDFLAGS += -Wl,--wrap=calloc -Wl,--wrap=fsync -Wl,--wrap=pthread_create -Wl,--wrap=malloc -Wl,--wrap=efs_txn_key_exclusive
 tests/test_k580_flush_error: tests/test_k580_flush_error.c src/kv/kv_lsm_internal.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
 
@@ -1872,7 +1914,10 @@ tests/faults/fullwait_delegation.o: src/client/efs_fuse/delegation.c $(wildcard 
 tests/faults/fullwait_fuse_write.o: src/client/efs_fuse/write.c $(wildcard src/client/efs_fuse/*.h) $(wildcard src/client/*.h) $(wildcard include/efs/*.h) .build_id.stamp
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(INCLUDES) $(FUSE_CFLAGS) -Isrc/client/efs_fuse -c -o $@ $<
-tests/faults/fullwait-client: tests/faults/fullwait_write.o tests/faults/fullwait_delegation.o tests/faults/fullwait_fuse_write.o $(filter-out src/client/write.o src/client/efs_fuse/delegation.o src/client/efs_fuse/write.o,$(CLIENT_OBJS)) $(LIB)
+tests/faults/fullwait_append.o: src/client/efs_fuse/append.c $(wildcard src/client/efs_fuse/*.h) $(wildcard src/client/*.h) $(wildcard include/efs/*.h) .build_id.stamp
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(INCLUDES) $(FUSE_CFLAGS) -Isrc/client/efs_fuse -c -o $@ $<
+tests/faults/fullwait-client: tests/faults/fullwait_write.o tests/faults/fullwait_delegation.o tests/faults/fullwait_fuse_write.o tests/faults/fullwait_append.o tests/faults/flock_open.o $(filter-out src/client/write.o src/client/efs_fuse/delegation.o src/client/efs_fuse/write.o src/client/efs_fuse/open.o src/client/efs_fuse/append.o,$(CLIENT_OBJS)) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -o $@ $^ $(LDFLAGS) $(FUSE_LIBS)
 
 # K414: the declaration reply hook (EFS_FAULT_HOLD_DECLARE_FILE) is in protocol.c, which the fault daemon takes from
@@ -2106,6 +2151,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memo
 	python3 tests/test_k236_cross_mount.py --own-barrier
 	python3 tests/test_k236_cross_mount.py --reopen
 	python3 tests/test_k236_cross_mount.py --parked-open
+	python3 tests/test_p4_attach_after_recall.py
 	python3 tests/test_k240_report_no_id.py
 	python3 tests/test_k171_exit_overwrite.py
 	python3 tests/test_k190_wave.py none
@@ -2333,6 +2379,7 @@ test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k543_overlap_lin
 	python3 tests/test_k545_wal_failed_image.py
 	python3 tests/test_k595_send_poll.py
 	python3 tests/test_k594_send_copy.py
+	python3 tests/test_k578_room.py
 	python3 tests/test_k33_growth.py
 	python3 tests/test_k35_fsync_degraded.py
 	python3 tests/test_k121_late_entry.py
@@ -2361,6 +2408,8 @@ test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k543_overlap_lin
 	python3 tests/test_k548_mounted.py down
 	python3 tests/test_k548_mounted.py resync
 	python3 tests/test_k668_stale_read.py
+	python3 tests/test_k675_fence_wake.py
+	python3 tests/test_k559_read_retry.py
 # K416: the fault-build units and harnesses. Its own fault libefs.a in FAULT_UNITS_DIR, never the plain $(LIB), so
 # a case behind EFS_FAULTS cannot be skipped silently. FAULT_UNITS_DIR and FAULT_UNITS_EXTRA (e.g. -fsanitize=thread,
 # with its own LDFLAGS and a separate dir) give the tsan run. The target needs EFS_STORE_ROOT (the run's store
@@ -2450,9 +2499,11 @@ tests/test_kv_seg_stdio: override LDFLAGS += -Wl,--wrap=malloc -Wl,--wrap=setvbu
 tests/test_kv_snap_import: override LDFLAGS += -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=free
 # Compiles the real raft_host.c in this TU, like tests/decoders/apply; --wrap lets the
 # test cancel an import from inside its open and see that the pass takes h->mu before its export.
-tests/test_snap_import_pump: override LDFLAGS += -Wl,--wrap=fdatasync -Wl,--wrap=calloc -Wl,--wrap=efs_kv_import_step -Wl,--wrap=efs_kv_import_open -Wl,--wrap=efs_kv_lsm_flush -Wl,--wrap=pthread_mutex_lock -Wl,--wrap=efs_raft_snap_imported -Wl,--wrap=efs_raft_apply_failed -Wl,--wrap=efs_raft_request_resync -Wl,--wrap=efs_raft_resync_pending -Wl,--wrap=efs_raft_applied -Wl,--wrap=efs_raft_snap_index -Wl,--wrap=efs_raft_voters -Wl,--wrap=efs_raft_role -Wl,--wrap=efs_raft_snap_import_drop -Wl,--wrap=efs_kv_lsm_sync_now -Wl,--wrap=pthread_cond_wait -Wl,--wrap=efs_raft_term -Wl,--wrap=efs_raft_commit -Wl,--wrap=efs_raft_leader -Wl,--wrap=efs_raft_read_round -Wl,--wrap=efs_raft_read_pending -Wl,--wrap=efs_raft_read_index -Wl,--wrap=efs_raft_read_context -Wl,--wrap=efs_raft_read_quorum -Wl,--wrap=efs_raft_read_proven -Wl,--wrap=fsync
+tests/test_snap_import_pump tests/test_k664_import_stamp: override LDFLAGS += -Wl,--wrap=fdatasync -Wl,--wrap=calloc -Wl,--wrap=efs_kv_import_step -Wl,--wrap=efs_kv_import_open -Wl,--wrap=efs_kv_lsm_flush -Wl,--wrap=pthread_mutex_lock -Wl,--wrap=efs_raft_snap_imported -Wl,--wrap=efs_raft_apply_failed -Wl,--wrap=efs_raft_request_resync -Wl,--wrap=efs_raft_resync_pending -Wl,--wrap=efs_raft_applied -Wl,--wrap=efs_raft_snap_index -Wl,--wrap=efs_raft_voters -Wl,--wrap=efs_raft_role -Wl,--wrap=efs_raft_snap_import_drop -Wl,--wrap=efs_kv_lsm_sync_now -Wl,--wrap=pthread_cond_wait -Wl,--wrap=efs_raft_term -Wl,--wrap=efs_raft_commit -Wl,--wrap=efs_raft_leader -Wl,--wrap=efs_raft_read_round -Wl,--wrap=efs_raft_read_pending -Wl,--wrap=efs_raft_read_index -Wl,--wrap=efs_raft_read_context -Wl,--wrap=efs_raft_read_quorum -Wl,--wrap=efs_raft_read_proven -Wl,--wrap=fsync
 tests/test_snap_import_pump: tests/test_snap_import_pump.c tests/test_snap_import_host.c src/server/raft_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_snap_import_pump.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB) $(LDFLAGS)
+tests/test_k664_import_stamp: tests/test_k664_import_stamp.c tests/test_snap_import_pump.c tests/test_snap_import_host.c src/server/raft_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_k664_import_stamp.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB) $(LDFLAGS)
 tests/test_snap_cut_unsynced: override LDFLAGS += -Wl,--wrap=fsync -Wl,--wrap=fdatasync -Wl,--wrap=efs_raft_log_new_bytes
 tests/test_snap_cut_unsynced: tests/test_snap_cut_unsynced.c src/server/raft_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_snap_cut_unsynced.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB) $(LDFLAGS)

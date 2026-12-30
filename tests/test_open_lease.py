@@ -52,6 +52,7 @@ int efs_client_rpc_getchunks_fileid(efs_export_id_t ex,efs_ino_t ino,uint64_t ge
  fileid_calls++;(void)ex;(void)ino;(void)gen;(void)start;(void)recs;(void)count;*out=99;return EFS_OK;
 }
 void efs_client_put_fileid_note(efs_ino_t ino,uint64_t gen) { assert(ino && gen); }
+static uint64_t efs_delegation_surrenders(efs_ino_t ino) { (void)ino; return 0; }
 void efs_delegation_abandon(efs_ino_t ino,uint64_t gen) { assert(ino && gen); } /* D83: only after a create's open step went out */
 int efs_client_lease_begin(struct efs_client_lease_request *r,efs_ino_t ino,uint64_t gen,unsigned flags,uint64_t token) {
  assert(!r->active&&gen==99&&!token);
@@ -88,6 +89,15 @@ int efs_client_rpc_flock(efs_export_id_t ex, efs_ino_t ino, uint32_t op, uint64_
 """ + csrc.hblock('efs_fuse','#define CLOSE_ADMIT_SPINS') + refs + r'''
 static int open_wait_barrier(struct efs_open_ref*r,uint64_t o,uint32_t p,uint64_t a,uint64_t b,int all){(void)o;(void)p;(void)a;(void)b;(void)all;assert(!r->waits&&!r->wait_count&&!g_open_wait_nodes);return EFS_OK;}
 void efs_client_append_closed(efs_ino_t i){assert(i==42);}
+/* K625: no append of this mount is unstored in these cells, so the last release does not try the give-back. */
+static __thread efs_ino_t t_give_back_held __attribute__((unused)), t_give_back_releaser __attribute__((unused));
+uint64_t efs_client_append_granted(efs_ino_t i){(void)i;return 0;}
+static int give_back_due(efs_ino_t i,int*slot,uint64_t*from){(void)i;(void)slot;(void)from;return 0;}
+static void append_unlock(efs_ino_t i){(void)i;abort();}
+void efs_client_give_back_unclaim(int slot){(void)slot;abort();}
+void efs_open_give_back_try(efs_ino_t i){(void)i;}
+void efs_open_give_back_done(void){}
+int efs_client_give_back_drop(efs_ino_t i,uint64_t from){(void)i;(void)from;abort();}
 static int efs_open_flock_release_locked(efs_ino_t i,uint64_t o){assert(!g_open_wait_nodes);return efs_client_rpc_flock(g_client.export_id,i,EFS_FLOCK_UN,o);}
 static void efs_fuse_plock_release_desc(fuse_ino_t i,struct fuse_file_info *f){(void)i;(void)f;}
 ''' + '\n'.join(function(n) for n in ['efs_open_note', 'efs_open_set_leased', 'efs_open_retry_order', 'efs_close_note', 'efs_open_release_pending_run', 'efs_open_release_pending', 'efs_open_close_unadmitted', 'wb_lock_budget','efs_open_lease_resume_wait','efs_open_acquire_fileid_run','efs_open_acquire_fileid_mode','efs_open_acquire_fileid','efs_open_acquire', 'efs_fuse_release_ino']) + r"""

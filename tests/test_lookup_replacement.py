@@ -10,6 +10,9 @@ code=r'''
 static int host_namespace_leader_hint(void *h,unsigned g){(void)h;(void)g;return -1;}
 
 #include <efs/meta_apply.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <efs/protocol.h>
 #include <efs/raft.h>
 #include <assert.h>

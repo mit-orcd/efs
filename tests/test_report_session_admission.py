@@ -6,6 +6,9 @@ import csrc
 root=Path(__file__).resolve().parents[1];s=csrc.module('raft_host','EFS_REPORT_SESSION_SOURCE');a=s.index('struct host_report_session_work {');b=s.index('/* I16 leader-side probe:',a)
 source=r'''
 #include <pthread.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <stdint.h>
 #include <assert.h>
 #include <unistd.h>
@@ -36,6 +39,8 @@ static uint32_t efs_kv_lane_shard(uint64_t ino,uint32_t lane) {(void)ino;return 
 static int efs_session_accept(void *kv,uint32_t shard,const uint8_t *uuid,uint32_t epoch) {
  (void)kv;(void)shard;assert(uuid[0]==17&&epoch==2);return refusal ? refusal : existing ? EFS_OK : EFS_ERR_UNREGISTERED;
 }
+static __thread int host_request_cut; /* raft_host.c's per-request, per-thread flag (K589) */
+static pthread_t handler_thread;static int cut_workers;
 static int mock_admit(struct efs_raft_host *h,uint32_t shard,const struct efs_opid_req *q,int *hint) {
  (void)h;assert(q->id.client_uuid[0]==17 && q->id.session_epoch==2 && q->id.seq==1 && !q->ack);
  __atomic_add_fetch(&calls[shard],1,__ATOMIC_RELAXED);
@@ -45,6 +50,7 @@ static int mock_admit(struct efs_raft_host *h,uint32_t shard,const struct efs_op
  for(unsigned retry=0;!__atomic_load_n(&gate_open,__ATOMIC_ACQUIRE)&&retry<10000;retry++)usleep(100);
  assert(__atomic_load_n(&gate_open,__ATOMIC_ACQUIRE));
  usleep(1000);__atomic_sub_fetch(&active,1,__ATOMIC_RELAXED);
+ if(cut_workers && !pthread_equal(pthread_self(),handler_thread)){host_request_cut=1;return -1;} /* a stop cut its forward */
  *hint=3;return (int)shard==fail_shard ? EFS_ERR_STALE : EFS_OK;
 }
 static int host_namespace_session_prepare_owner(struct efs_raft_host *h,const struct efs_opid_req *q,int *hint) {
@@ -68,7 +74,7 @@ static void *tracked_malloc(size_t n) {return no_memory ? NULL : malloc(n);}
 ''' + s[a:b] + r'''
 #undef pthread_create
 #undef malloc
-static void reset(void) {no_memory=0;memset(calls,0,sizeof(calls));active=max_active=create_calls=owner_calls=0;existing=refusal=owner_refusal=0;fail_shard=-1;fail_after=99;gate_open=0;expected_parallel=1;}
+static void reset(void) {no_memory=0;memset(calls,0,sizeof(calls));active=max_active=create_calls=owner_calls=0;existing=refusal=owner_refusal=0;fail_shard=-1;cut_workers=0;host_request_cut=0;fail_after=99;gate_open=0;expected_parallel=1;}
 int main(void) {
  struct efs_raft_host h={0};struct efs_opid session={.client_uuid={17},.session_epoch=2};int hint=-1;
  struct efs_chunk_rec recs[16];for(unsigned i=0;i<16;i++)recs[i]=(struct efs_chunk_rec){1,i};
@@ -97,6 +103,11 @@ int main(void) {
  reset();refusal=EFS_ERR_BUSY;assert(host_report_session_admit(&h,recs,16,&session,&hint)==EFS_ERR_BUSY);assert(!active && !create_calls && !owner_calls);
  reset();fail_shard=1;hint=-1;assert(host_report_session_admit(&h,recs,16,&session,&hint)==EFS_ERR_STALE);
  assert(hint==3 && !active && max_active<=4);for(unsigned i=0;i<64;i++)assert(calls[i]<=1);
+ /* K589: a stop cuts the forward of a worker's admission: the handler's thread has to learn it. */
+ reset();handler_thread=pthread_self();cut_workers=1;expected_parallel=4;
+ assert(host_report_session_admit(&h,recs,16,&session,&hint)==-1 && !active);
+ assert(host_request_cut);
+ reset();assert(!host_report_session_admit(&h,recs,16,&session,&hint) && !host_request_cut);
  /* K182: the shard list is heap memory; without it nothing is admitted. */
  reset();no_memory=1;assert(host_report_session_admit(&h,recs,16,&session,&hint)==EFS_ERR_NOMEM);
  assert(!active && !create_calls && !owner_calls);for(unsigned shard=0;shard<64;shard++)assert(!calls[shard]);

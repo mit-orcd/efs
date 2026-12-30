@@ -33,6 +33,9 @@ pred = 'static int host_halted_hint(struct efs_raft_host *h, uint8_t g) { (void)
 
 VERDICT = r'''
 #include <stdint.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <stdio.h>
 #include "efs/common.h"
 #include "efs/kv_key.h"
@@ -51,6 +54,8 @@ static struct efs_raft sound;
 static struct efs_raft_host host = {{{&sound, 1, 0, 1}, {&sound, 1, 0, 2}}, (struct efs_kv *)1, 0}, *g_host = &host;
 __attribute__((unused)) static int efs_raft_apply_failed(const struct efs_raft *r) { return r->failed; }
 static int read_proof_read(int *rp, uint8_t g, int *hint) { (void)rp; (void)g; (void)hint; return EFS_OK; }
+static uint64_t server_raft_host_read_stamp(void) { return 0; }
+static int server_raft_host_read_stable(uint64_t s) { (void)s; return 1; } /* K664 */
 static int host_accepting(struct efs_raft_host *h) { (void)h; return 1; }
 static int host_group_incompatible(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 0; }
 static int host_hosts(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 1; }

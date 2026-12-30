@@ -1334,6 +1334,7 @@ static int cmd_raft_status(int argc, char **argv)
            (unsigned long long)r->kv_has_root,
            (unsigned long long)r->export_salt,
            r->ngroups);
+    printf("  formation_complete=%u\n", r->formation_complete);
     /* K22/W23: the node's memory/lag bound. */
     printf("  bound kv_mt_bytes=%llu kv_mem_budget=%llu kv_l0_bytes=%llu kv_l0_cap=%llu "
            "kv_apply_deferred=%llu admit_busy=%llu kv_flushes=%llu kv_compactions=%llu\n",

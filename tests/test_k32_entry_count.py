@@ -97,6 +97,14 @@ __attribute__((weak)) void efs_telemetry_log(int critical, const char *format, .
 #include <sys/stat.h>
 #define EFS_FAULTS 0
 #define HOST_NGROUPS 2
+/* K664: no image import here */
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
+#define host_request_stale() 0
+#define server_raft_host_read_stable(s) ((void)(s), 1)
+#define server_raft_host_read_stamp() 0
+static __thread int host_request_proposed;
 struct efs_raft_host {
     pthread_mutex_t mu; struct efs_raft_disk *disk; struct efs_kv *kv;
     uint64_t obs_pub_units, obs_pub_unit_aborts, obs_pub_sets, obs_pub_set_splits;

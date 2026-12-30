@@ -24,6 +24,9 @@ else:
 int efs_lease_hold_apply(struct efs_kv*kv,efs_ino_t ino,uint64_t gen,unsigned open,const struct efs_opid_req*q){return open?efs_lease_open(kv,ino,gen,q->id.client_uuid,q->id.session_epoch):efs_lease_close(kv,ino,gen,q->id.client_uuid,q->id.session_epoch);}
 '''
 code=prefix+r'''
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include "efs/protocol.h"
 '''+common.init[common.ia:common.ib]+codec+lease+effect+helpers+r'''
 static int hold(struct efs_kv*kv,uint64_t seq,uint64_t ack,unsigned open,uint64_t gen){struct efs_meta_setattr a=attrs(seq,ack,0);return efs_lease_hold_apply(kv,42,gen,open,&a.request);}

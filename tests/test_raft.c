@@ -676,6 +676,73 @@ static void test_note_durable_without_apply(void)
  * heartbeat (50 ms of apply-sleep per forwarded command on a loopback
  * cluster with the two metadata leaders on different nodes). Its own ack
  * must carry the commit to it. */
+/* K567: a member applies no further than its own store has synced, whoever committed the entry. */
+static struct efs_raft_store k567_store[3];
+static uint64_t k567_synced[3];
+static uint64_t k567_get(int i){return k567_synced[i];}
+static uint64_t k567_d0(void *c){(void)c;return k567_get(0);}
+static uint64_t k567_d1(void *c){(void)c;return k567_get(1);}
+static uint64_t k567_d2(void *c){(void)c;return k567_get(2);}
+static void test_k567_apply_waits_for_own_sync(void)
+{
+    static uint64_t (*const d[3])(void *)={k567_d0,k567_d1,k567_d2};
+    struct net n={.n=3};struct app app[3]={0};struct efs_raft_store *store[3];
+    struct efs_raft_cfg cfg={0};cfg.n=3;cfg.send=send_now;cfg.net=&n;
+    cfg.apply=apply_cmd;cfg.heartbeat_ticks=1;
+    for(int i=0;i<3;i++) {
+        store[i]=efs_raft_mem_create();k567_store[i]=*store[i];k567_store[i].durable_index=d[i];
+        k567_synced[i]=UINT64_MAX;cfg.id=i;cfg.store=&k567_store[i];cfg.store_ctx=store[i];
+        cfg.election_ticks=4+i*4;cfg.app=&app[i];n.r[i]=test_raft_new(&cfg);
+    }
+    CHECK(elect(&n,20)==1,"k567 fixture elects");
+    for(int who=0;who<2;who++) { /* 0: the leader's own sync is late; 1: a follower's */
+        int lid=leader_id(&n),m=who?(lid+1)%3:lid,before=app[m].n;uint64_t index=0;uint8_t cmd='K';
+        k567_synced[m]=efs_raft_applied(n.r[m]);
+        CHECK(efs_raft_propose(n.r[lid],&cmd,1,&index)==EFS_OK,"k567 propose");
+        elect(&n,3);
+        CHECK(efs_raft_commit(n.r[m])>=index,"k567 committed");
+        CHECK(efs_raft_applied(n.r[m])<index && app[m].n==before,
+              who?"follower applies nothing it has not synced":"leader applies nothing it has not synced");
+        k567_synced[m]=UINT64_MAX;elect(&n,3);
+        CHECK(efs_raft_applied(n.r[m])>=index && app[m].n==before+1,"the sync releases the apply");
+    }
+    for(int i=0;i<3;i++){efs_raft_free(n.r[i]);efs_raft_mem_free(store[i]);}
+}
+
+/* A truncation must lower the leader's synced mark: the mark left above the cut tail lets a later leadership count its
+ * own vote for entries it has not synced, so one follower's copy is then the only synced one. */
+static void test_truncate_lowers_durable_mark(void)
+{
+    struct net n={.n=3};struct app app[3]={0};struct efs_raft_store *store[3];
+    struct efs_raft_cfg cfg={0};cfg.n=3;cfg.send=send_now;cfg.net=&n;
+    cfg.apply=apply_cmd;cfg.heartbeat_ticks=1;
+    for(int i=0;i<3;i++) {
+        store[i]=efs_raft_mem_create();cfg.id=i;cfg.store=store[i];cfg.store_ctx=store[i];
+        cfg.election_ticks=4+i*4;cfg.app=&app[i];n.r[i]=test_raft_new(&cfg);
+    }
+    CHECK(elect(&n,20)==1,"mark fixture elects");
+    int a=leader_id(&n),f=(a+1)%3,g=(a+2)%3;uint64_t high=0,index=0;uint8_t cmd='M';
+    efs_raft_arm_durable(n.r[a]);
+    n.drop[f]=n.drop[g]=1;
+    for(int j=0;j<10;j++)CHECK(efs_raft_propose_local(n.r[a],&cmd,1,&high)==EFS_OK,"mark tail");
+    CHECK(efs_raft_note_durable(n.r[a],high)==EFS_OK,"tail synced on the old leader only");
+    n.drop[f]=n.drop[g]=0;n.drop[a]=1;n.isolate[a]=1;
+    elect(&n,80);
+    CHECK(leader_id(&n)>=0 && leader_id(&n)!=a,"the other two elect");
+    n.drop[a]=0;n.isolate[a]=0;elect(&n,8);
+    int b=leader_id(&n);
+    CHECK(b>=0 && b!=a && efs_raft_transfer(n.r[b],a)==EFS_OK,"hand back");
+    elect(&n,8);
+    CHECK(leader_id(&n)==a,"old leader leads again");
+    n.drop[g]=1; /* one follower is behind: the quorum is this leader plus f */
+    CHECK(efs_raft_propose_local(n.r[a],&cmd,1,&index)==EFS_OK && index<=high,"new entry below the old mark");
+    CHECK(efs_raft_submit(n.r[a],index)==EFS_OK && efs_raft_flush(n.r[a])==EFS_OK,"mark send");
+    elect(&n,3);
+    CHECK(efs_raft_commit(n.r[a])<index,"one synced copy of three does not commit");
+    CHECK(efs_raft_durable(n.r[a],index)==EFS_OK && efs_raft_commit(n.r[a])>=index,"the own sync then commits");
+    for(int i=0;i<3;i++){efs_raft_free(n.r[i]);efs_raft_mem_free(store[i]);}
+}
+
 static void test_second_ack_commit_probe(void)
 {
     struct net n={.n=3};struct app app[3]={0};struct efs_raft_store *store[3];
@@ -6039,6 +6106,88 @@ static void test_k475_match_age(void)
     efs_raft_mem_free(st);
 }
 
+
+/* K653: a member that answers every piece of its image has answered: right after the install its ack_age is young,
+ * although image replies did not renew it and no append was answered meanwhile. */
+static void test_k653_image_reply_is_answer(void)
+{
+    struct net n; struct efs_raft_store *st[3]; struct app app[3];
+    struct efs_raft_cfg cfg;
+    boot_n(&n,st,app,&cfg,3,7);
+    cfg.snap_open=snap_open;cfg.snap_read=snap_read;
+    cfg.snap_close=snap_close;cfg.snap_chunk=snap_chunk;
+    for(int i=0;i<3;i++) {
+        efs_raft_free(n.r[i]);cfg.id=i;cfg.store=st[i];cfg.store_ctx=st[i];
+        cfg.app=&app[i];cfg.election_ticks=10+(uint32_t)i*10;cfg.heartbeat_ticks=1;
+        n.r[i]=test_raft_new(&cfg);
+    }
+    CHECK(elect(&n,40)==1,"k653 election");
+    int leader=leader_id(&n);
+    if(leader<0){free_n(&n,st,3);return;}
+    int follower=(leader+1)%3;
+    n.drop[follower]=1;
+    for(int i=0;i<40;i++) {
+        uint8_t cmd=(uint8_t)('a'+i%26); uint64_t idx=0;
+        CHECK(efs_raft_propose(n.r[leader],&cmd,1,&idx)==EFS_OK,"k653 propose");
+        for(int t=0;t<2;t++) for(int j=0;j<3;j++) if(j!=follower) (void)efs_raft_tick(n.r[j]);
+    }
+    CHECK(efs_raft_snapshot(n.r[leader])==EFS_OK,"k653 leader snapshot");
+    n.drop[follower]=0;
+    struct efs_raft_peer_progress pp; int installed=0;
+    for(int t=0;t<400 && !installed;t++) {
+        for(int j=0;j<3;j++) (void)efs_raft_tick(n.r[j]);
+        if(leader_id(&n)!=leader) break;
+        CHECK(efs_raft_peer_progress(n.r[leader],follower,&pp)==EFS_OK,"k653 progress");
+        if(app[follower].snap_at && pp.image==0 && efs_raft_applied(n.r[follower])>=app[follower].snap_at) installed=1;
+    }
+    CHECK(installed,"k653 the follower installed the image");
+    if(installed) {
+        printf("K653 after install: image=%llu ack_age=%llu match_age=%llu\n",(unsigned long long)pp.image,
+               (unsigned long long)pp.ack_age,(unsigned long long)pp.match_age);
+        CHECK(pp.ack_age!=UINT64_MAX && pp.ack_age<20,"k653 image replies count as answers: ack_age young after the install");
+    }
+    free_n(&n,st,3);
+}
+
+static void test_k653_starved_leader_with_image_under_way(void)
+{
+    struct net n; struct efs_raft_store *st[3]; struct app app[3];
+    struct efs_raft_cfg cfg;
+    boot_n(&n,st,app,&cfg,3,7);
+    cfg.snap_open=snap_open;cfg.snap_read=snap_read;
+    cfg.snap_close=snap_close;cfg.snap_chunk=snap_chunk;
+    for(int i=0;i<3;i++) {
+        efs_raft_free(n.r[i]);cfg.id=i;cfg.store=st[i];cfg.store_ctx=st[i];
+        cfg.app=&app[i];cfg.election_ticks=10+(uint32_t)i*10;cfg.heartbeat_ticks=1;
+        n.r[i]=test_raft_new(&cfg);
+    }
+    CHECK(elect(&n,40)==1,"k653 election");
+    int leader=leader_id(&n);
+    if(leader<0){free_n(&n,st,3);return;}
+    int follower=(leader+1)%3;
+    n.drop[follower]=1;
+    for(int i=0;i<40;i++) {
+        uint8_t cmd=(uint8_t)('a'+i%26); uint64_t idx=0;
+        CHECK(efs_raft_propose(n.r[leader],&cmd,1,&idx)==EFS_OK,"k653 propose");
+        for(int t=0;t<2;t++) for(int j=0;j<3;j++) if(j!=follower) (void)efs_raft_tick(n.r[j]);
+    }
+    CHECK(efs_raft_snapshot(n.r[leader])==EFS_OK,"k653 leader snapshot");
+    app[follower].hold_snapshot=1; /* the import stays under way: every piece is answered, no append is */
+    n.drop[follower]=0;
+    struct efs_raft_peer_progress pp={0};
+    for(int t=0;t<400 && !app[follower].snapshot_busy_calls;t++)
+        for(int j=0;j<3;j++) (void)efs_raft_tick(n.r[j]);
+    CHECK(app[follower].snapshot_busy_calls,"k653 starved: the image reached its import");
+    efs_raft_set_listener_starved(n.r[leader],1);
+    for(int t=0;t<10;t++) for(int j=0;j<3;j++) (void)efs_raft_tick(n.r[j]);
+    CHECK(efs_raft_peer_progress(n.r[leader],follower,&pp)==EFS_OK && pp.image,"k653 starved: the image is under way");
+    printf("K653 starved: image=%llu ack_age=%llu peers_known=%d\n",(unsigned long long)pp.image,
+           (unsigned long long)pp.ack_age,efs_raft_starved_peers_known(n.r[leader]));
+    CHECK(efs_raft_starved_peers_known(n.r[leader]),"k653 starved: a member that answers its image does not hold the hand-over back");
+    app[follower].hold_snapshot=0;
+    free_n(&n,st,3);
+}
+
 int main(int argc, char **argv)
 {
     run_init(argc, argv);
@@ -6054,6 +6203,8 @@ int main(int argc, char **argv)
     for (ack_window_fixture_mode=0;ack_window_fixture_mode<(g_list?1:2);ack_window_fixture_mode++) {
         RUN(test_wall_heartbeat_coarse_pump);
         RUN(test_note_durable_without_apply);
+        RUN(test_k567_apply_waits_for_own_sync);
+        RUN(test_truncate_lowers_durable_mark);
         RUN(test_second_ack_commit_probe);
         RUN(test_readindex_control);
         RUN(test_read_quorum_before_apply);
@@ -6131,6 +6282,8 @@ int main(int argc, char **argv)
         RUN(test_ae_batch_catchup);
         RUN(test_ae_catchup_flow_control);
         RUN(test_snapshot_busy_survives_delayed_append);
+        RUN(test_k653_image_reply_is_answer);
+        RUN(test_k653_starved_leader_with_image_under_way);
         RUN(test_snapshot_imported_without_retry);
         RUN(test_snapshot_refused_for_good);
         RUN(test_snapshot_refused_passing);

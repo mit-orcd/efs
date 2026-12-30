@@ -1,11 +1,13 @@
 #include "../common/parse_host_port.h"
 #include "efs/cli_help.h"
 #include "client_internal.h"
+#include "progress.h"
 #include "efs/tmpdir.h"
 #include "../bench/bench_local.h"
 #include "../bench/blake3_bench.h"
 #include "../bench/io_bench.h"
 #include "../bench/storage_principles.h"
+#include "bench_lat.h"
 #include "efs/checksum.h"
 #include "efs/session.h"
 #include "efs/kv_key.h"
@@ -407,7 +409,7 @@ static void *worker_main(void *arg)
 
 /* Normal client lifecycle: committed membership, a session for identified
  * mutations/tickets, and the same dcache/REPORT batch machinery as FUSE. */
-static int published_client_start(const char *seed, const char *export_name)
+static int discover_client(const char *seed, const char *export_name)
 {
     char host[64]; uint16_t port;
     if (parse_host_port(seed, host, sizeof(host), &port)) return EFS_ERR_INVAL;
@@ -424,6 +426,12 @@ static int published_client_start(const char *seed, const char *export_name)
     efs_client_setup_mount_token();
     int rc = efs_client_discover_nodes(&g_client, host, port);
     if (rc == EFS_OK) rc = efs_client_view_mount();
+    return rc;
+}
+
+static int published_client_start(const char *seed, const char *export_name)
+{
+    int rc = discover_client(seed, export_name);
     if (rc == EFS_OK) rc = efs_client_session_start();
     if (rc != EFS_OK) {
         fprintf(stderr, "bench client initialization: %s (%d)\n", efs_strerror(rc), rc);
@@ -502,6 +510,53 @@ struct data_worker {
     int reading, rc;
 };
 
+/* K578: with members gone some library calls end only after minutes (no quorum: the put pool, REPORT and shutdown's
+ * flush join), so the run ends itself when nothing has been stored or read between two alarms this long apart, twice
+ * the 30 s clock. It leaves the session for the servers to expire. */
+#define BENCH_STALL_S 60
+static volatile sig_atomic_t g_bench_said; /* the result line is out */
+static void bench_stalled(int sig)
+{
+    static const char line[] = "BENCH_FAIL kind=data rc=-1 stalled: nothing stored or read for 60 s\n";
+    static uint64_t puts_seen;
+    (void)sig;
+    uint64_t puts = efs_dcache_puts_done(); /* one relaxed atomic load: safe here */
+    if (puts != puts_seen) {
+        puts_seen = puts;
+        alarm(BENCH_STALL_S);
+        return;
+    }
+    if (!g_bench_said && write(STDOUT_FILENO, line, sizeof(line) - 1) < 0) _exit(2);
+    _exit(1);
+}
+
+/* K578: efs_client_write() takes no pool room of its own (a mount's write() reserves it above the library). Hold the
+ * request before the write, with the library's own waiter; a writer that finds none REPORTs its file first. In a wait
+ * scope the wait ends BUSY after 30 s without movement. */
+static int bench_room(efs_ino_t ino, size_t n)
+{
+    uint64_t chunks = (n + EFS_CHUNK_SIZE - 1) / EFS_CHUNK_SIZE + 2;
+    uint64_t bytes = chunks * 4 * EFS_CHUNK_SIZE, meta = chunks * EFS_DCACHE_ENTRY_BUDGET;
+    int rc = efs_buf_reserve_request(bytes, meta);
+    if (rc != EFS_ERR_BUSY) return rc;
+    struct efs_buf_pressure_waiter waiter = {0};
+    efs_buf_pressure_begin(&waiter);
+    efs_buf_pressure_need(bytes, meta);
+    for (;;) {
+        efs_buf_pressure_reset();
+        rc = efs_client_report_dirty_ino(ino, 1);
+        if (rc != EFS_OK) break;
+        efs_rdcache_trim();
+        efs_dcache_trim_metadata();
+        rc = efs_buf_reserve_request(bytes, meta);
+        if (rc != EFS_ERR_BUSY) break;
+        rc = efs_buf_pressure_wait(0);
+        if (rc != EFS_OK) break;
+    }
+    efs_buf_pressure_end(&waiter);
+    return rc;
+}
+
 static void *data_worker_main(void *arg)
 {
     struct data_worker *w = arg;
@@ -563,16 +618,27 @@ ready:
                     for (size_t j = 0; j < n; j++)
                         if (buf[j] != 'A') { w->rc = EFS_ERR_IO; break; }
                 }
-            } else w->rc = efs_client_write(ino, offset, n, buf);
+            } else {
+                struct efs_wait_scope scope; /* K578: as a mount's write(): ends 30 s after the last progress */
+                efs_wait_scope_enter(&scope, 0);
+                w->rc = bench_room(ino, n);
+                if (w->rc == EFS_OK) w->rc = efs_client_write(ino, offset, n, buf);
+                efs_buf_unreserve();
+                efs_wait_scope_leave(&scope);
+            }
             if (w->rc != EFS_OK) break;
             offset += n; w->bytes += n;
+            if (w->reading) alarm(BENCH_STALL_S); /* a write()'s progress is a stored PUT: the handler looks */
         }
         if (w->rc || !w->reading || !deadline) break;
     } while (now_sec() < deadline);
     if (!w->reading && w->rc == EFS_OK) {
+        struct efs_wait_scope scope;
+        efs_wait_scope_enter(&scope, 0);
         w->rc = efs_client_report_dirty_ino(ino, 1);
         if (efs_wb_description_sync(wb, 0) && w->rc == EFS_OK)
             w->rc = EFS_ERR_IO;
+        efs_wait_scope_leave(&scope);
     }
 done:
     if (wb) efs_wb_description_close(wb);
@@ -582,6 +648,16 @@ done:
     }
     free(buf);
     return NULL;
+}
+
+static void bench_result(int reading, uint64_t bytes, double wall, unsigned nw, uint64_t id, int rc, const char *name)
+{
+    char rate[64] = ""; /* K578: a failed run has no rate */
+    if (!rc) snprintf(rate, sizeof(rate), " logical_GiB_s=%.6f", bytes/(1073741824.0*wall));
+    printf("BENCH_%s kind=%s logical_bytes=%llu wall_s=%.6f%s workers=%u id=%llu rc=%d path=/%s\n",
+           rc ? "FAIL" : "OK", reading ? "read" : "write", (unsigned long long)bytes, wall, rate,
+           nw, (unsigned long long)id, rc, name);
+    fflush(stdout);
 }
 
 static int run_data_bench(const char *seed, const char *export_name, int reading,
@@ -603,6 +679,8 @@ static int run_data_bench(const char *seed, const char *export_name, int reading
     pthread_t threads[64]; struct data_worker workers[64];
     struct data_gate gate = {.mu=PTHREAD_MUTEX_INITIALIZER, .cv=PTHREAD_COND_INITIALIZER};
     unsigned launched = 0;
+    signal(SIGALRM, bench_stalled);
+    alarm(BENCH_STALL_S);
     for (unsigned i = 0; rc == EFS_OK && i < nw; i++) {
         workers[i] = (struct data_worker){.id=i, .limit=total/nw+(i<total%nw),
             .io_size=io_size, .run_id=id, .reading=reading, .gate=&gate};
@@ -629,17 +707,19 @@ static int run_data_bench(const char *seed, const char *export_name, int reading
     }
     pthread_cond_destroy(&gate.cv);
     pthread_mutex_destroy(&gate.mu);
+    if (!bytes || (!seconds && total && bytes != total)) rc = EFS_ERR_IO;
+    /* K578: a failed run says so before the teardown, which may not end by itself. */
+    if (rc) {
+        bench_result(reading, bytes, now_sec()-started, nw, id, rc, name);
+        g_bench_said = 1;
+    }
     if (efs_dcache_flush_all() != EFS_OK || efs_client_report_dirty(1) != EFS_OK)
         rc = EFS_ERR_IO;
     efs_client_view_stop();
     if (efs_client_shutdown() != EFS_OK) rc = EFS_ERR_IO;
+    alarm(0);
     stop_perf_recorder();
-    if (!bytes || (!seconds && total && bytes != total)) rc = EFS_ERR_IO;
-    double wall = now_sec()-started;
-    printf("BENCH_%s kind=%s logical_bytes=%llu wall_s=%.6f logical_GiB_s=%.6f "
-           "workers=%u id=%llu rc=%d path=/%s\n", rc ? "FAIL" : "OK",
-           reading ? "read" : "write", (unsigned long long)bytes, wall,
-           bytes/(1073741824.0*wall), nw, (unsigned long long)id, rc, name);
+    if (!g_bench_said) bench_result(reading, bytes, now_sec()-started, nw, id, rc, name);
     return rc ? 1 : 0;
 }
 
@@ -690,6 +770,9 @@ struct meta_state {
     struct meta_dir *dirs;
     struct meta_file *files;
     char *write_buf;
+    double rate;        /* calls per second over all workers; 0: as fast as answered */
+    uint64_t t0_ns;     /* the running phase's start */
+    uint64_t slot;      /* atomic: its next scheduled call */
 };
 
 struct meta_warg {
@@ -700,6 +783,9 @@ struct meta_warg {
     uint64_t ops;
     uint64_t fail;
     int first_rc;
+    uint64_t *lat;      /* one latency in ns per call */
+    size_t nlat, caplat;
+    uint64_t late;      /* calls started over 1 ms after their scheduled time */
 };
 
 static int u64_dec(char *dst, size_t cap, uint64_t v)
@@ -752,6 +838,46 @@ static uint32_t parse_meta_phases(const char *s)
     return m;
 }
 
+static uint64_t mono_ns(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+/* The time the next call's latency counts from: now, or with --rate its scheduled time. */
+static uint64_t meta_begin(struct meta_warg *a)
+{
+    struct meta_state *st = a->st;
+    if (st->rate <= 0)
+        return mono_ns();
+    uint64_t due = bench_slot_ns(st->t0_ns, __atomic_fetch_add(&st->slot, 1, __ATOMIC_RELAXED), st->rate);
+    uint64_t now = mono_ns();
+    if (now < due) {
+        struct timespec ts = {(time_t)(due / 1000000000ull), (long)(due % 1000000000ull)};
+        while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR)
+            ;
+    } else if (now - due > 1000000ull) {
+        a->late++;
+    }
+    return due;
+}
+
+static void meta_end(struct meta_warg *a, uint64_t since)
+{
+    if (a->nlat == a->caplat) {
+        size_t cap = a->caplat ? a->caplat * 2 : 1024;
+        uint64_t *lat = realloc(a->lat, cap * sizeof(*lat));
+        if (!lat) {
+            a->fail++; /* a run with a lost sample is not a result */
+            return;
+        }
+        a->lat = lat;
+        a->caplat = cap;
+    }
+    a->lat[a->nlat++] = mono_ns() - since;
+}
+
 static void *meta_worker(void *arg)
 {
     struct meta_warg *a = arg;
@@ -761,8 +887,10 @@ static void *meta_worker(void *arg)
     switch (a->phase) {
     case MP_MKDIR:
         for (uint32_t i = (uint32_t)w; i < st->ndirs; i += (uint32_t)nw) {
+            uint64_t t = meta_begin(a);
             efs_ino_t ino = efs_client_create(EFS_ROOT_INO, st->dirs[i].name,
                                               S_IFDIR | 0755, 0, 0);
+            meta_end(a, t);
             if (ino == 0) {
                 a->fail++;
                 continue;
@@ -777,11 +905,13 @@ static void *meta_worker(void *arg)
             struct efs_client_create_request held = {0};
             int write = st->write_size && st->write_buf;
             efs_ino_t ino = 0;
+            uint64_t t = meta_begin(a);
             if (!write)
                 ino = efs_client_create(st->dirs[di].ino, st->files[i].name, S_IFREG | 0644, 0, 0);
             else if (bench_create_held(st->dirs[di].ino, st->files[i].name, 0, 0, &ino, &held) != EFS_OK)
                 ino = 0;
             if (ino == 0) {
+                meta_end(a, t);
                 a->fail++;
                 continue;
             }
@@ -798,13 +928,17 @@ static void *meta_worker(void *arg)
                 if (held.complete && bench_release(&held) != EFS_OK)
                     a->fail++;
             }
+            meta_end(a, t);
             a->ops++;
         }
         break;
     case MP_STAT:
         for (uint32_t i = (uint32_t)w; i < st->nfiles; i += (uint32_t)nw) {
             struct efs_inode row;
-            if (efs_client_lookup(st->files[i].path, &row) != 0)
+            uint64_t t = meta_begin(a);
+            int lrc = efs_client_lookup(st->files[i].path, &row);
+            meta_end(a, t);
+            if (lrc != 0)
                 a->fail++;
             else
                 a->ops++;
@@ -819,7 +953,9 @@ static void *meta_worker(void *arg)
                 if (!a->first_rc)
                     a->first_rc = -1;
             } else {
+                uint64_t t = meta_begin(a);
                 int grc = efs_client_rpc_getattr(g_client.export_id, ino, &row);
+                meta_end(a, t);
                 if (grc != EFS_OK) {
                     a->fail++;
                     if (!a->first_rc)
@@ -837,9 +973,11 @@ static void *meta_worker(void *arg)
             while (!done) {
                 struct efs_inode ents[EFS_READDIR_MAX];
                 uint32_t n = EFS_READDIR_MAX;
+                uint64_t t = meta_begin(a);
                 int rc = efs_client_rpc_readdir_cur(g_client.export_id,
                                                     st->dirs[i].ino, ents, &n,
                                                     &src, name_cur, &done);
+                meta_end(a, t);
                 if (rc != EFS_OK) {
                     a->fail++;
                     break;
@@ -857,11 +995,17 @@ static void *meta_worker(void *arg)
                 a->fail++;
                 continue;
             }
-            if (efs_client_chmod(ino, 0644) != 0)
+            uint64_t t = meta_begin(a);
+            int src = efs_client_chmod(ino, 0644);
+            meta_end(a, t);
+            if (src != 0)
                 a->fail++;
             else
                 a->ops++;
-            if (efs_client_utimens(ino, now, 0) != 0)
+            t = meta_begin(a);
+            src = efs_client_utimens(ino, now, 0);
+            meta_end(a, t);
+            if (src != 0)
                 a->fail++;
             else
                 a->ops++;
@@ -879,18 +1023,23 @@ static void *meta_worker(void *arg)
                 a->fail++;
                 continue;
             }
-            if (efs_client_rename_at(ino, st->dirs[di].ino,
-                                     st->files[i].name, st->dirs[di].ino,
-                                     tmp) != 0) {
+            uint64_t t = meta_begin(a);
+            int mrc = efs_client_rename_at(ino, st->dirs[di].ino,
+                                           st->files[i].name, st->dirs[di].ino,
+                                           tmp);
+            meta_end(a, t);
+            if (mrc != 0) {
                 a->fail++;
                 if (!a->first_rc)
                     a->first_rc = g_client.last_err ? g_client.last_err : -1;
                 continue;
             }
             a->ops++;
-            if (efs_client_rename_at(ino, st->dirs[di].ino, tmp,
-                                     st->dirs[di].ino,
-                                     st->files[i].name) != 0) {
+            t = meta_begin(a);
+            mrc = efs_client_rename_at(ino, st->dirs[di].ino, tmp,
+                                       st->dirs[di].ino, st->files[i].name);
+            meta_end(a, t);
+            if (mrc != 0) {
                 a->fail++;
                 if (!a->first_rc)
                     a->first_rc = g_client.last_err ? g_client.last_err : -1;
@@ -901,8 +1050,13 @@ static void *meta_worker(void *arg)
     case MP_UNLINK:
         for (uint32_t i = (uint32_t)w; i < st->nfiles; i += (uint32_t)nw) {
             uint32_t di = st->files[i].dir_idx;
-            if (di >= st->ndirs ||
-                efs_client_unlink(st->dirs[di].ino, st->files[i].name, false) != 0)
+            int urc = -1;
+            if (di < st->ndirs) {
+                uint64_t t = meta_begin(a);
+                urc = efs_client_unlink(st->dirs[di].ino, st->files[i].name, false);
+                meta_end(a, t);
+            }
+            if (urc != 0)
                 a->fail++;
             else
                 a->ops++;
@@ -931,6 +1085,8 @@ static int run_meta_phase(struct meta_state *st, enum meta_phase phase,
         return -1;
     }
     double t0 = now_sec();
+    st->t0_ns = mono_ns();
+    st->slot = 0;
     for (int i = 0; i < nw; i++) {
         args[i].id = i;
         args[i].nworkers = nw;
@@ -948,15 +1104,40 @@ static int run_meta_phase(struct meta_state *st, enum meta_phase phase,
     double wall = now_sec() - t0;
     if (wall < 1e-9)
         wall = 1e-9;
-    uint64_t ops = 0, fail = 0;
+    uint64_t ops = 0, fail = 0, late = 0;
+    size_t nlat = 0;
     for (int i = 0; i < nw; i++) {
         ops += args[i].ops;
         fail += args[i].fail;
+        late += args[i].late;
+        nlat += args[i].nlat;
     }
+    uint64_t *lat = malloc((nlat ? nlat : 1) * sizeof(*lat));
+    if (!lat) {
+        fail++;
+        nlat = 0;
+    }
+    size_t at = 0;
+    for (int i = 0; i < nw; i++) {
+        if (lat && args[i].nlat)
+            memcpy(lat + at, args[i].lat, args[i].nlat * sizeof(*lat));
+        at += args[i].nlat;
+        free(args[i].lat);
+    }
+    if (nlat) bench_lat_sort(lat, nlat);
     printf("BENCH_OK kind=meta phase=%s rw=%s ops=%llu wall_s=%.3f ops_s=%.1f "
            "workers=%d fail=%llu",
            name, rw, (unsigned long long)ops, wall, (double)ops / wall, nw,
            (unsigned long long)fail);
+    printf(" calls=%zu calls_s=%.1f p50_us=%llu p90_us=%llu p99_us=%llu p999_us=%llu max_us=%llu",
+           nlat, (double)nlat / wall, (unsigned long long)bench_pct(lat, nlat, 500) / 1000,
+           (unsigned long long)bench_pct(lat, nlat, 900) / 1000,
+           (unsigned long long)bench_pct(lat, nlat, 990) / 1000,
+           (unsigned long long)bench_pct(lat, nlat, 999) / 1000,
+           (unsigned long long)bench_pct(lat, nlat, 1000) / 1000);
+    if (st->rate > 0)
+        printf(" rate=%.1f late=%llu", st->rate, (unsigned long long)late);
+    free(lat);
     for (int i = 0; i < nw; i++) {
         if (args[i].first_rc)
             printf(" first_rc_w%d=%d", i, args[i].first_rc);
@@ -993,10 +1174,66 @@ static int meta_preformat(struct meta_state *st)
     return 0;
 }
 
+/* No session, lease or fixture creation. A directory's listing ends
+ * only on the server's done marker, even for an empty filtered page. */
+static int read_saved_paths(const char *seed, const char *export_name, const char *list)
+{
+    FILE *f = fopen(list, "r");
+    if (!f) { perror(list); return 1; }
+    int rc = discover_client(seed, export_name);
+    if (rc != EFS_OK) {
+        fprintf(stderr, "read-only discovery failed: %d\n", rc);
+        fclose(f);
+        return 1;
+    }
+    char *path = NULL;
+    size_t cap = 0, stats = 0, attrs = 0, dirs = 0, errors = 0;
+    ssize_t n;
+    while ((n = getline(&path, &cap, f)) >= 0) {
+        while (n && (path[n-1] == '\n' || path[n-1] == '\r')) path[--n] = 0;
+        struct efs_msg_inode_lookup_path_reply item;
+        struct efs_inode row;
+        if (!n || path[0] != '/' || strlen(path) != (size_t)n ||
+            (size_t)n >= sizeof(((struct efs_msg_inode_lookup_path *)0)->path) ||
+            efs_client_rpc_lookup_path(g_client.export_id, EFS_ROOT_INO, path, 0, &item) != EFS_OK) {
+            fprintf(stderr, "stat failed: %s\n", path);
+            errors++;
+            continue;
+        }
+        stats++;
+        if (efs_client_rpc_getattr(g_client.export_id, item.inode.ino, &row) != EFS_OK) {
+            fprintf(stderr, "getattr failed: %s\n", path);
+            errors++;
+            continue;
+        }
+        attrs++;
+        if (!S_ISDIR(row.mode)) continue;
+        uint32_t source = 0, done = 0;
+        char cookie[EFS_MAX_NAME] = "";
+        while (!done) {
+            struct efs_inode entries[EFS_READDIR_MAX];
+            uint32_t count = EFS_READDIR_MAX;
+            if (efs_client_rpc_readdir_cur(g_client.export_id, row.ino, entries, &count,
+                                          &source, cookie, &done) != EFS_OK) {
+                fprintf(stderr, "readdir failed: %s\n", path);
+                errors++;
+                break;
+            }
+        }
+        if (done) dirs++;
+    }
+    if (!feof(f) || ferror(f) || !stats) errors++;
+    free(path);
+    fclose(f);
+    if (efs_client_shutdown() != EFS_OK) errors++;
+    printf("read-only stat=%zu getattr=%zu readdir=%zu errors=%zu\n", stats, attrs, dirs, errors);
+    return errors != 0;
+}
+
 static int run_meta_bench(const char *seed, const char *export_name,
                           uint32_t nfiles, uint32_t ndirs, uint64_t write_size,
                           uint32_t phases, int keep, uint64_t id, int nworkers,
-                          int want_perf)
+                          int want_perf, double rate)
 {
     char host[64];
     uint16_t port = 0;
@@ -1030,6 +1267,7 @@ static int run_meta_bench(const char *seed, const char *export_name,
     st.nfiles = nfiles;
     st.write_size = write_size;
     st.keep = keep;
+    st.rate = rate;
     st.dirs = calloc(ndirs, sizeof(*st.dirs));
     st.files = calloc(nfiles ? nfiles : 1, sizeof(*st.files));
     if (!st.dirs || !st.files) {
@@ -1254,6 +1492,9 @@ int main(int argc, char **argv)
     uint32_t meta_phases = META_PHASE_ALL;
     int meta_keep = 0;
     uint64_t meta_id = 0;
+    double meta_rate = 0.0;
+    const char *paths = NULL;
+    int fixture_options = 0;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--time") == 0 && i + 1 < argc) {
@@ -1271,6 +1512,7 @@ int main(int argc, char **argv)
             if (mode == BENCH_MODE_META) return 1;
             mode = BENCH_MODE_READ;
         } else if (strcmp(argv[i], "--io-size") == 0 && i + 1 < argc) {
+            fixture_options = 1;
             uint64_t n = efs_parse_quota(argv[++i]);
             if (!n || n > (16u << 20)) { fprintf(stderr, "--io-size must be 1 byte to 16 MiB\n"); return 1; }
             io_size = (size_t)n;
@@ -1289,22 +1531,34 @@ int main(int argc, char **argv)
         } else if (strcmp(argv[i], "--export") == 0 && i + 1 < argc) {
             meta_export = argv[++i];
         } else if (strcmp(argv[i], "--files") == 0 && i + 1 < argc) {
+            fixture_options = 1;
             meta_files = (uint32_t)strtoul(argv[++i], NULL, 10);
             if (meta_files == 0) {
                 fprintf(stderr, "Invalid --files\n");
                 return 1;
             }
         } else if (strcmp(argv[i], "--dirs") == 0 && i + 1 < argc) {
+            fixture_options = 1;
             meta_dirs = (uint32_t)strtoul(argv[++i], NULL, 10);
             if (meta_dirs == 0) {
                 fprintf(stderr, "Invalid --dirs\n");
                 return 1;
             }
         } else if (strcmp(argv[i], "--phases") == 0 && i + 1 < argc) {
+            fixture_options = 1;
             meta_phases = parse_meta_phases(argv[++i]);
             if (meta_phases == 0) {
                 fprintf(stderr, "Invalid --phases (mkdir,create,stat,getattr,"
                                 "readdir,setattr,rename,unlink,all)\n");
+                return 1;
+            }
+        } else if (strcmp(argv[i], "--read-only") == 0 && i + 1 < argc && !paths) {
+            paths = argv[++i];
+        } else if (strcmp(argv[i], "--rate") == 0 && i + 1 < argc) {
+            char *end; errno = 0; const char *value = argv[++i];
+            meta_rate = strtod(value, &end);
+            if (errno || !*value || *end || !isfinite(meta_rate) || meta_rate <= 0.0) {
+                fprintf(stderr, "Invalid --rate\n");
                 return 1;
             }
         } else if (strcmp(argv[i], "--keep") == 0) {
@@ -1341,10 +1595,22 @@ int main(int argc, char **argv)
         usage(argv[0]);
         return 1;
     }
+    if (paths) {
+        if (mode != BENCH_MODE_META || size_bytes || meta_rate || want_perf ||
+            fixture_options || meta_keep || nworkers_arg || have_time || have_id) {
+            fprintf(stderr, "use --meta --read-only PATHS with a seed and no workload options\n");
+            return 1;
+        }
+        return read_saved_paths(seed, meta_export, paths);
+    }
+    if (meta_rate > 0.0 && mode != BENCH_MODE_META) {
+        fprintf(stderr, "--rate goes with --meta\n");
+        return 1;
+    }
     if (mode == BENCH_MODE_META) {
         return run_meta_bench(seed, meta_export, meta_files, meta_dirs,
                               size_bytes, meta_phases, meta_keep, meta_id,
-                              nworkers_arg, want_perf);
+                              nworkers_arg, want_perf, meta_rate);
     }
     if (mode == BENCH_MODE_WRITE || mode == BENCH_MODE_READ) {
         unsigned nw = nworkers_arg ? (unsigned)nworkers_arg : 1;

@@ -26,6 +26,9 @@ code=r'''
 #include "efs/session.h"
 #include "efs/raft.h"
 #include <assert.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -133,6 +136,7 @@ host_path=Path(os.environ.get('EFS_U4_MTIME_HOST_SOURCE',root/'src/server/raft_h
 support=hf.host_support.replace('struct efs_kv*kv;int running;};','struct efs_kv*kv;int running;uint64_t obs_opid_replay;int telemetry;};\n#define efs_telemetry_printf(...) ((void)0)\n')+'\n#define HOST_UTIMENS_LEN 109\n#define APPLY_LOG(...) do{if(0)printf(__VA_ARGS__);}while(0)\n'
 extra=r'''
 struct host_txn_read_context {struct efs_raft_host*host;uint8_t covered;int unhosted_coordinator;};
+static __thread int host_request_unhosted; /* K590: its own test */
 static int host_txn_read_coord(void*ctx,const struct efs_txid*t,uint32_t sh,int*d){(void)ctx;(void)t;(void)sh;*d=EFS_TXN_COMMIT;return 0;}
 int efs_txn_opid_replay(struct efs_kv*kv,const uint8_t*k,uint32_t kn,uint64_t seq,efs_txn_coord_fn coord,void*ctx,struct efs_opid_reply*rep){(void)kv;(void)k;(void)kn;(void)coord;(void)ctx;if(!receipt_intent||seq!=receipt_seq)return 0;if(!committed_pending)return EFS_ERR_BUSY;memset(rep,0,sizeof(*rep));rep->seq=seq;return 1;}
 int efs_meta_apply_get_inode_tx(struct efs_kv*kv,efs_ino_t ino,efs_txn_coord_fn coord,void*ctx,struct efs_meta_row*r){(void)coord;(void)ctx;return efs_meta_apply_get_inode(kv,ino,r);}

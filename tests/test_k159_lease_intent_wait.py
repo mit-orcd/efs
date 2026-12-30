@@ -21,6 +21,9 @@ assert 'cmd[1] == EFS_MD_SESS_LEASE_EDGE_DEFERRED &&' in site and 'host_lease_in
 assert site.count('host_propose_wait_idx(') == 2, 'one re-proposal, not a loop'
 src = r'''
 #include <assert.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <stdint.h>
 #include <string.h>
 #define EFS_OK 0
