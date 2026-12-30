@@ -417,6 +417,7 @@ test-report-pressure:
 	python3 tests/test_k423_band.py
 	python3 tests/test_wb_worker_budget.py
 	python3 tests/test_wb_drain_budget.py
+	python3 tests/test_k408_wb.py
 	python3 tests/test_append_flush_budget.py
 	python3 tests/test_append_lock_attribution.py
 	python3 tests/test_append_lock_per_inode.py
