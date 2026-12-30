@@ -1907,7 +1907,7 @@ tests/faults/fullwait_delegation.o: src/client/efs_fuse/delegation.c $(wildcard 
 tests/faults/fullwait_fuse_write.o: src/client/efs_fuse/write.c $(wildcard src/client/efs_fuse/*.h) $(wildcard src/client/*.h) $(wildcard include/efs/*.h) .build_id.stamp
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(INCLUDES) $(FUSE_CFLAGS) -Isrc/client/efs_fuse -c -o $@ $<
-tests/faults/fullwait-client: tests/faults/fullwait_write.o tests/faults/fullwait_delegation.o tests/faults/fullwait_fuse_write.o $(filter-out src/client/write.o src/client/efs_fuse/delegation.o src/client/efs_fuse/write.o,$(CLIENT_OBJS)) $(LIB)
+tests/faults/fullwait-client: tests/faults/fullwait_write.o tests/faults/fullwait_delegation.o tests/faults/fullwait_fuse_write.o tests/faults/flock_open.o $(filter-out src/client/write.o src/client/efs_fuse/delegation.o src/client/efs_fuse/write.o src/client/efs_fuse/open.o,$(CLIENT_OBJS)) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -o $@ $^ $(LDFLAGS) $(FUSE_LIBS)
 
 # K414: the declaration reply hook (EFS_FAULT_HOLD_DECLARE_FILE) is in protocol.c, which the fault daemon takes from

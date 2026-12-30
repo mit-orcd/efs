@@ -16,6 +16,7 @@ import fcntl
 import os
 import re
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -57,7 +58,7 @@ def stays(path, old=CHUNK):
     return look(path, old) == (old, b'')
 
 
-def cell(cluster, owner, peer, fds):
+def cell(cluster, owner, peer, fds, work):
     env = cluster.env
     names = ('closed', 'held', 'reader', 'mid')
     old = {name: CHUNK for name in names}
@@ -70,7 +71,8 @@ def cell(cluster, owner, peer, fds):
         return int(match[1])
 
     stored = k.payload('k625-stored', CHUNK)
-    for name in names:
+    old.update(again=CHUNK, late=CHUNK)  # the reopen arm and the held-CLOSE arm
+    for name in old:
         fds[name] = fd = os.open(owner.path / name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         assert os.pwrite(fd, stored[:old[name]], 0) == old[name]
         os.fsync(fd)
@@ -93,8 +95,8 @@ def cell(cluster, owner, peer, fds):
             raise AssertionError(f'64 files of {size} bytes did not fill a member of {QUOTA} bytes')
     print(f'member 3 full: data_usage_bytes={used()} of {QUOTA}', flush=True)
 
-    tails = {name: k.payload(f'k625-{name}', PART) for name in names}
-    for name in names:  # all written before any flush: a refused flush is remembered too
+    tails = {name: k.payload(f'k625-{name}', PART) for name in old}
+    for name in old:  # all written before any flush: a refused flush is remembered too
         fcntl.fcntl(fds[name], fcntl.F_SETFL, os.O_APPEND)  # the same descriptor, so the mount keeps its rights
         wrote, err = outcome(os.write, fds[name], tails[name])
         print(f'{name}: write()={wrote} {name_of(err)}', flush=True)
@@ -140,9 +142,64 @@ def cell(cluster, owner, peer, fds):
     for mount, who in ((peer, 'peer'), (owner, 'owner')):
         check(f'mid: the stored bytes read right, {who}', (mount.path / 'mid').read_bytes() == stored[:old['mid']])
 
+    def lines():
+        return re.findall(r'^.*? give-back ino=.*$', owner.logp.read_text(errors='replace'), re.M)
+
+    # A reopen between the last store attempt and the edge stripe: the bytes stay with the mount.
+    hold = work / 'give-back-hold'
+    hold.touch()
+    if not refused('again: close()', os.close, fds.pop('again')):
+        print('NOTRUN: the flush was not refused ENOSPC', flush=True)
+        return 77
+    began = time.monotonic()
+    while 'test-give-back-hold' not in owner.logp.read_text(errors='replace'):
+        assert time.monotonic() - began < 30, 'the releaser never reached the hold'
+        time.sleep(0.05)
+    before = len(lines())
+    fds['again'] = os.open(owner.path / 'again', os.O_RDWR)
+    hold.unlink()
+    time.sleep(2)
+    check('reopen before the stripe: bytes kept, nothing dropped',
+          len(lines()) == before and os.fstat(fds['again']).st_size == CHUNK + PART and stays(peer.path / 'again'))
+    check('reopen before the stripe: the kept bytes read', os.pread(fds['again'], PART, CHUNK) == tails['again'])
+    refused('again: last close()', os.close, fds.pop('again'))
+    check('reopen before the stripe: dropped at the next last close', stays(peer.path / 'again'))
+
+    # The first CLOSE that gives back is held by the members; the peer appends meanwhile.
+    busy = work / 'give-back-busy'
+    busy.touch()
+    if not refused('late: close()', os.close, fds.pop('late')):
+        print('NOTRUN: the flush was not refused ENOSPC', flush=True)
+        return 77
+    check('held CLOSE: the peer keeps the stored size', stays(peer.path / 'late'))
+
     cluster.stop(3)
     cluster.start(3, quota='1G')
     cluster.wait_members([1, 2, 3], 3)
+
+    said_by_peer = {}
+    add = k.payload('k625-meanwhile', PART)
+
+    def append():
+        t0 = time.monotonic()
+        fd = os.open(peer.path / 'late', os.O_WRONLY | os.O_APPEND)
+        wrote, err = outcome(os.write, fd, add)
+        _, flushed = outcome(os.close, fd)
+        said_by_peer.update(wrote=wrote, err=name_of(err), close=name_of(flushed), s=time.monotonic() - t0)
+
+    thread = threading.Thread(target=append)
+    thread.start()
+    thread.join(5)
+    waiting = thread.is_alive()
+    size_held = (peer.path / 'late').stat().st_size
+    busy.unlink()
+    thread.join(60)
+    print(f'held CLOSE: peer append waiting after 5 s={waiting}, then {said_by_peer}, size while held {size_held}',
+          flush=True)
+    size, tail = look(peer.path / 'late')
+    check('held CLOSE released: the peer append lands at the old end or said why not',
+          not thread.is_alive() and ((size, tail) == (CHUNK + PART, add) if said_by_peer.get('close') == 'ok'
+                                     else (size, tail) == (CHUNK, b'')))
     began = time.monotonic()
     while time.monotonic() - began < 30 and any((peer.path / n).stat().st_size == old[n] for n in names):
         time.sleep(1)
@@ -166,8 +223,9 @@ def cell(cluster, owner, peer, fds):
     said = re.findall(r'^.*? give-back ino=.*$', owner.logp.read_text(errors='replace'), re.M)
     print(*said, sep='\n', flush=True)
     check('one give-back line per dropped file, at the old end',
-          len(said) == len(names) and
-          all(sum(f'from={at} bytes={PART}' in line for line in said) == list(old.values()).count(at) for at in old.values()))
+          len(said) == len(old) and
+          all(sum(f'from={at} bytes={PART}' in line for line in said) == list(old.values()).count(at)
+              for at in old.values()))
     failed = [what for what, passed in results.items() if not passed]
     print(f'RESULT {"PASS" if not failed else "FAIL " + "; ".join(failed)}', flush=True)
     return 1 if failed else 0
@@ -180,18 +238,20 @@ def main():
     work = Path(tempfile.mkdtemp(prefix='k625-'))
     env = {key: val for key, val in os.environ.items() if not key.startswith('EFS_FAULT_')}
     env['EFS_FAULT_PACK_MIN_AGE_MS'] = '600000'
+    env['EFS_FAULT_GIVE_BACK_BUSY_FILE'] = str(work / 'give-back-busy')  # members: while it exists
     cluster = k.Cluster(work, 'cluster', [1, 2, 3], env)
     try:
         for node in (1, 2, 3):
             cluster.start(node, join=None if node == 1 else 1, quota='4M' if node == 3 else '1G')
         cluster.wait_members([1, 2, 3], 3)
         k.FUSE = k.root / 'tests/faults/fullwait-client'
-        mount_env = dict(cluster.env, EFS_FAULT_FULL_WAIT_MS='1000')
+        mount_env = dict(cluster.env, EFS_FAULT_FULL_WAIT_MS='1000',
+                         EFS_FAULT_GIVE_BACK_HOLD_FILE=str(work / 'give-back-hold'))
         owner = k.Mount(cluster, 1, 'owner', env=mount_env)
         peer = k.Mount(cluster, 2, 'peer', env=mount_env)
         fds = {}
         try:
-            return cell(cluster, owner, peer, fds)
+            return cell(cluster, owner, peer, fds, work)
         finally:
             for fd in fds.values():  # a descriptor left open keeps the mount busy
                 outcome(os.close, fd)

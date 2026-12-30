@@ -565,6 +565,15 @@ void efs_open_give_back_try(efs_ino_t ino)
     if (!due)
         return;
     int rc = efs_append_flush_report("release", ino);
+#if EFS_FAULTS
+    /* K625 test hook: while the named file exists the releaser waits here, its attempt made, the stripe not taken */
+    const char *hold = getenv("EFS_FAULT_GIVE_BACK_HOLD_FILE");
+    if (hold && !access(hold, F_OK)) {
+        fprintf(stderr, "test-give-back-hold ino=%llu rc=%d\n", (unsigned long long)ino, rc);
+        while (!access(hold, F_OK))
+            usleep(10000);
+    }
+#endif
     pthread_mutex_lock(&g_open_mu);
     if ((r = open_ref_find(ino))) {
         r->tried = opens + 1;

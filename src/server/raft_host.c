@@ -25124,6 +25124,11 @@ static int host_give_back_append(struct efs_raft_host *h,const uint8_t *cmd)
     efs_ino_t ino=rd64be(cmd+1);
     struct efs_opid id={0};
     memcpy(id.client_uuid,cmd+17,EFS_OPID_UUID_LEN);id.session_epoch=rd32be(cmd+33);id.seq=rd64be(cmd+37);
+#if EFS_FAULTS
+    /* K625 test hook: while the named file exists the give-back is not done, so the CLOSE stays unanswered */
+    const char *busy=getenv("EFS_FAULT_GIVE_BACK_BUSY_FILE");
+    if(busy && !access(busy,F_OK))return EFS_ERR_BUSY;
+#endif
     uint8_t groups[2];host_need_both(groups);
     if(!host_hosts(h,groups[0]) || !host_hosts(h,groups[1])) {
         int target=host_pick_peer(h,groups,2,-1);
