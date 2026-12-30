@@ -187,7 +187,7 @@ static void late_copy(int reject)
  struct efs_meta_pub p=publication(ino,gen,2,216,0);
  p.ticketed=1;p.fresh_object=1;p.put_fragment_len=32;p.put_member_mask=(1u<<EFS_NUM_FRAGMENTS)-1;
  p.put_id.client_uuid[0]=42;p.put_id.session_epoch=1;p.put_id.seq=3;p.publication_id=p.put_id;
- p.candidate_gen=efs_meta_candidate_gen(p.put_id.client_uuid,1,3,0,0);
+ p.candidate_gen=efs_meta_candidate_gen(p.put_id.client_uuid,1,3,2,0);
  for(unsigned i=0;i<EFS_NUM_FRAGMENTS;i++)memset(p.ch.checksums[i],i+1,EFS_SUM_SIZE);
  struct efs_put_ticket t;
  int est=efs_session_establish(kv,efs_kv_lane_shard(ino,2%EFS_META_LANES),a.id.client_uuid,1);assert(est==EFS_OK || est==EFS_ERR_EXIST);
