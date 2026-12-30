@@ -16,6 +16,9 @@ h=s.split('/* RESOLVE_DIAG_BEGIN:',1)[1].split('\n',1)[1].split('/* RESOLVE_DIAG
 c=ns['code'].replace('struct efs_raft_host {void *kv;pthread_mutex_t mu;};','struct efs_raft_host {void *kv;pthread_mutex_t mu;void *telemetry;int raft_id;};')
 pre=r'''
 #include <errno.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <limits.h>
 #include <stdarg.h>
 #include <time.h>

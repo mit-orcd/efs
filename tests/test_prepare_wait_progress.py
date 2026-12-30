@@ -18,6 +18,9 @@ code=r'''
 #include "efs/protocol.h"
 #include "apply_wait.h"
 #include <assert.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <stdint.h>
 #include <stdio.h>
 #define HOST_READ_TRIES 80
@@ -69,6 +72,9 @@ unapplied=r'''
 #include "efs/protocol.h"
 #include "apply_wait.h"
 #include <assert.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <stdint.h>
 #include <stdio.h>
 #include <time.h>

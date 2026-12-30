@@ -34,6 +34,9 @@ def struct(name, source):
 
 
 HARNESS = r'''
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include "efs/common.h"
 #include "efs/protocol.h"
 #include "efs/meta_apply.h"
@@ -42,6 +45,9 @@ HARNESS = r'''
 #include "efs/txn.h"
 #include "efs/kv_key.h"
 #include <assert.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -147,10 +153,16 @@ with tempfile.TemporaryDirectory(prefix='efs-k161-') as t:
 
 # ---- Part 2: the shared reader ------------------------------------------------------------------------------
 HELPER = r'''
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include "efs/common.h"
 #include "efs/meta_apply.h"
 #include "efs/txn.h"
 #include <assert.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -225,6 +237,9 @@ print('K161 handlers mkdir, link, rename_at (new parent), readdir read their par
 # create right after a cross-group mkdir still answered ENOENT there even though the handler's own read saw the
 # directory. The walk: dir 50 (an intent only) under the root, which carries the expiry policy.
 WALK = r'''
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include "efs/common.h"
 #include "efs/meta_apply.h"
 #include "efs/txn.h"
@@ -283,6 +298,9 @@ with tempfile.TemporaryDirectory(prefix='efs-k161e-') as t:
 
 # ---- Part 5: the rename ancestry guard chain (rename a directory into a just-made directory) ----------------
 CHAIN = r'''
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include "efs/common.h"
 #include "efs/meta_apply.h"
 #include "efs/txn.h"
@@ -469,6 +487,9 @@ print('K161 apply readers (%d functions) read through efs_meta_apply_get_parent_
 # a silent no-op. The harness runs the real server_raft_host_setattr (mode, and atime-only through host_utimens)
 # with a directory that is only an intent and an apply that answers BUSY.
 SETATTR = r'''
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include "efs/common.h"
 #include "efs/protocol.h"
 #include "efs/meta_apply.h"
@@ -478,6 +499,9 @@ SETATTR = r'''
 #include "efs/txn.h"
 #include "efs/kv_key.h"
 #include <assert.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

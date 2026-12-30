@@ -21,6 +21,9 @@ lookup = body('static int host_opid_replay(') + body('static int host_k652_recei
 
 head = r'''
 #include <stdint.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

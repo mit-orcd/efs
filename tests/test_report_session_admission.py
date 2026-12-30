@@ -6,6 +6,9 @@ import csrc
 root=Path(__file__).resolve().parents[1];s=csrc.module('raft_host','EFS_REPORT_SESSION_SOURCE');a=s.index('struct host_report_session_work {');b=s.index('/* I16 leader-side probe:',a)
 source=r'''
 #include <pthread.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <stdint.h>
 #include <assert.h>
 #include <unistd.h>

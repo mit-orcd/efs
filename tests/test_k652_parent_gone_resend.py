@@ -28,6 +28,9 @@ rename = body('void server_raft_host_rename_at(efs_ino_t old_parent, const char 
 
 head = r'''
 #include <stdint.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <string.h>
 #include <stdio.h>
 #define EFS_OK 0

@@ -130,6 +130,22 @@ int main(void)
     done(&f);
     host_request_read_groups = 1u << 0;
 
+    /* the two other ways a group is counted: an applied wait, and a read's own mark */
+    for (int by = 0; by < 2; by++) {
+        member(&f);
+        server_raft_host_request_begin();
+        uint64_t at = server_raft_host_read_stamp();
+        if (by)
+            host_read_mark(f.h, f.h->g[0].group == EFS_RAFT_GROUP_SHARD ? 0u : 1u);
+        else
+            CHECK(!host_wait_applied(f.h, f.h->g[0].group, 0, NULL), "the wait passes");
+        CHECK(host_request_read_groups == 1u << 0, "the group is marked");
+        one_batch(&f);
+        expect(server_raft_host_read_stable(at), 0, "an import after the wait or the marked read");
+        done(&f);
+    }
+    host_request_read_groups = 1u << 0;
+
     /* a publish pass that sampled during the import and finished after the settle */
     uint64_t seen[HOST_NGROUPS];
     member(&f);

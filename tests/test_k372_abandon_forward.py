@@ -32,6 +32,9 @@ HARNESS = r'''
 #include "efs/opid.h"
 #include "efs/kv_key.h"
 #include <assert.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <stdio.h>
 #include <string.h>
 struct efs_raft_host { int running; int n; int groups; int raft_id; void *kv; };
