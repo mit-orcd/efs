@@ -2816,12 +2816,12 @@ static int host_pack_sweep_next(struct efs_raft_host *h, uint8_t group,
                                 const uint8_t *request, uint32_t len,
                                 uint8_t *cmd, uint32_t *clen)
 {
-    host_read_mark_all();
     uint32_t indices[EFS_META_SWEEP_BATCH_MAX], n;
     if (len != 18 || request[0] != EFS_MD_REQ_SWEEP_NEXT ||
         !rd64be(request+1) || !rd64be(request+9) || request[17] >= EFS_META_LANES ||
         group != efs_raft_shard_group(efs_kv_lane_shard(rd64be(request+1),request[17])))
         return EFS_ERR_INVAL;
+    host_read_mark(h, efs_kv_lane_shard(rd64be(request+1),request[17])); /* the lane's rows only */
     int rc=efs_meta_lane_sweep_select(h->kv,rd64be(request+1),rd64be(request+9),
                                       request[17],indices,&n);
     if (rc != EFS_OK) return rc;
@@ -32995,9 +32995,9 @@ static int host_pub_moved_rc(void)
  * image. With nothing proposed by this pass it is answered as a moved stamp; after a proposal it stays. */
 static int host_report_answer(int rc, uint64_t seen, int proposed_at)
 {
-    (void)seen;
-    (void)proposed_at;
-    return rc;
+    if (rc == EFS_OK || host_request_proposed != proposed_at || server_raft_host_read_stable(seen))
+        return rc;
+    return host_pub_moved_rc();
 }
 
 /* K32: how many units from u on publish as one set (at least one). */
