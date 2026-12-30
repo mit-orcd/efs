@@ -450,7 +450,8 @@ static void packed_cases(void)
     GOOD(decode(1),expect);
     assert(!probe_calls && !down_mask && served[K_SEG][0]==1 && served[K_SEG][1]==2);
     reset();down_mask=1u<<1;reprobe_ok=0;set_mode(K_SEG,2,M_NOTFOUND,M_NOTFOUND);
-    assert(decode(1)==EFS_ERR_IO && probe_calls==1 && served[K_SEG][0]==0 &&
+    /* K559: one good and one only silent can still make two: not reached (NET), the caller waits. */
+    assert(decode(1)==EFS_ERR_NET && probe_calls==1 && served[K_SEG][0]==0 &&
            served[K_SEG][1]==1 && served[K_SEG][2]==1);
     reset();set_mode(K_SEG,0,M_NOTFOUND,M_NOTFOUND);set_mode(K_SEG,2,M_NOTFOUND,M_NOTFOUND);
     assert(decode(1)==EFS_ERR_IO && !probe_calls); /* no fabricated second copy */
@@ -473,7 +474,7 @@ static void packed_cases(void)
              * absent fragment or unchecked payload becomes a success. */
             reset(); reprobe_mask=0; down_mask = 1u << (returned + 1);
             set_mode(K_SEG, missing, M_NOTFOUND, M_NOTFOUND);
-            assert(decode(1) == EFS_ERR_IO);
+            assert(decode(1) == EFS_ERR_NET); /* K559: the holder is only not reached */
         }
     }
     /* A verified segment, but the reference names a neighbour's slice

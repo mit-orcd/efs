@@ -4,7 +4,8 @@ production read paths and prefetch functions of read.c against a model: one file
 that never evicts, fetches that finish at once. One chunk fetch is k fragment GETs (2 at 2+1); a demand fetch is one
 a read() waits for. A source with seq_note() keeps the sequential state per open file: each model descriptor then
 gets its own. EFS_K401_SOURCE selects another read.c."""
-from k559_stubs import STUB as K559
+from k559_stubs import STUB, NOW
+K559 = STUB + NOW
 import os
 from pathlib import Path
 import subprocess

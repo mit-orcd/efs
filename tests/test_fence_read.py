@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise production captured-view reads with deterministic object/GC stubs."""
-from k559_stubs import STUB as K559
+from k559_stubs import STUB, NOW, DEADLINE
+K559 = STUB + NOW + DEADLINE
 from pathlib import Path
 import os,re,shlex,subprocess,tempfile
 root=Path(__file__).resolve().parents[1]

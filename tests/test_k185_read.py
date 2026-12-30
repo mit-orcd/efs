@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """K185: no read exit returns data or end of file from a size or a chunk mapping that predates a truncate it has
 seen. Compiles the production seen-epoch table (ops.c) and read rounds (read.c) against a model server."""
-from k559_stubs import STUB as K559
+from k559_stubs import STUB, NOW
+K559 = STUB + NOW
 from pathlib import Path
 import re
 import subprocess

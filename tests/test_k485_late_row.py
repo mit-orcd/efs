@@ -14,7 +14,8 @@ disabled (built a second time that way).
 
 usage: test_k485_late_row.py [case]   (all without an argument)
 """
-from k559_stubs import STUB as K559
+from k559_stubs import STUB, NOW, DEADLINE
+K559 = STUB + NOW + DEADLINE
 from pathlib import Path
 import os
 import subprocess

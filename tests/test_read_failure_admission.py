@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Production read admission must not turn metadata failures into EOF."""
-from k559_stubs import STUB as K559
+from k559_stubs import STUB, NOW
+K559 = STUB + NOW
 from pathlib import Path
 import subprocess,tempfile
 root=Path(__file__).resolve().parents[1];s=(root/'src/client/read.c').read_text();a=s.index('static int client_read_run(');b=s.index('    uint64_t file_size = inode.size;',a)

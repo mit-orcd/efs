@@ -8,3 +8,6 @@ struct read_wait { uint64_t began, end, cap, prev; unsigned pass; int best; };
 static __attribute__((unused)) void read_wait_done(struct read_wait *w) { (void)w; }
 static __attribute__((unused)) int read_unreached(struct read_wait *w, int *rc) { (void)w; (void)rc; return 0; }
 '''
+# For a harness with no clock or call deadline of its own.
+NOW = 'uint64_t efs_wait_now_ms(void) { return 0; }\n'
+DEADLINE = 'uint64_t efs_client_rpc_deadline_ms(void) { return 0; }\n'
