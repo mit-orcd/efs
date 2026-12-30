@@ -26804,6 +26804,20 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
     if (rc == EFS_OK) {
         stage = 4;
         rc = host_get_dir_row(h, parent, &txn.covered, &prow);
+        if (rc == EFS_ERR_NOT_FOUND) { /* K679/K652: no parent, so prow is unfilled: the receipt or ENOENT */
+            if (!host_hosts(h, EFS_RAFT_GROUP_SHARD) || !host_hosts(h, EFS_RAFT_GROUP_SHARD2)) {
+                uint8_t need[2];
+                host_need_both(need);
+                host_fwd_create(h, parent, name, mode, uid, gid, 0, 0, q, out, need, 2, NULL, 0);
+                return;
+            }
+            int hit = host_k652_receipt_gone(h, parent, name, 0, q, &hint, out);
+            if (hit > 0)
+                return;
+            if (hit < 0)
+                rc = hit;
+            goto mkdir_done;
+        }
     }
     if (rc == EFS_OK && !S_ISDIR(prow.mode))
         rc = EFS_ERR_INVAL;
@@ -26865,7 +26879,8 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
     }
     /* A duplicate may commit after the floor check. With deferred admission
      * let ordered apply check its receipt before judging an existing name. */
-    if (rc == EFS_ERR_NOT_FOUND || (rc == EFS_OK && admission_deferred))
+    /* stage 5: only the name lookup's own NOT_FOUND means the name is free */
+    if (stage == 5 && (rc == EFS_ERR_NOT_FOUND || (rc == EFS_OK && admission_deferred)))
         rc = EFS_OK;
     if (rc == EFS_OK &&
         efs_raft_shard_group(psh) == efs_raft_shard_group(csh) &&

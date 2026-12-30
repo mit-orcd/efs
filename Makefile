@@ -1331,6 +1331,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_namespace_receipt_pending.py
 	python3 tests/test_k210_receipt_after_name_check.py
 	python3 tests/test_k652_parent_gone_resend.py
+	python3 tests/test_mkdir_parent_gone.py
 	python3 tests/test_query_loaded_oracle.py
 	python3 tests/test_valgrind_verdict.py
 	python3 tests/test_txn_parts_bounds.py
