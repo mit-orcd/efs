@@ -808,8 +808,9 @@ Historical October 22 legend (retained):
 | K682 | link() of a symbolic link while its only name is being removed: both calls return 0, and the new name answers EIO | server, namespace; loss of a symbolic link and a name that points at nothing; narrow window | OPEN | no | [K682](k/K682.md) |
 | K683 | fsync() takes 60 s when a server takes no connection any more and stops while it holds the call's COMMIT | client, fsync(); waiting time beside one failed server | OPEN | no | [K683](k/K683.md) |
 | K684 | read() returns EIO after 16 s when a metadata server takes longer than that to answer the request for the file's size | client, false error on read(); no wrong byte | OPEN | no | [K684](k/K684.md) |
+| K685 | the rate of stat() falls into two groups between runs of one build: about 33,000 or 23,000 calls a second with 16 programs | speed of stat(); spread between equal runs | OPEN | no | [K685](k/K685.md) |
 
-Current counts: 80 FIXED / 274 VERIFIED / 17 VERIFY / 24 CLOSED / 9 DECIDED / 280 OPEN (684 rows).
+Current counts: 80 FIXED / 274 VERIFIED / 17 VERIFY / 24 CLOSED / 9 DECIDED / 281 OPEN (685 rows).
 <!-- K-REGISTER:END -->
 
 
