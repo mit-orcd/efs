@@ -78,6 +78,7 @@ static unsigned g_group_leader[2];
 static struct { unsigned node_count; } g_client = { 3 };
 static struct efs_meta_read_routes g_read_routes = { .mu = PTHREAD_MUTEX_INITIALIZER };
 static int efs_client_node_is_down(efs_node_id_t n) { (void)n; return 0; }
+#define efs_client_node_avoid efs_client_node_is_down
 static uint32_t raft_group_voters(uint8_t g, int n) { (void)g; (void)n; return 7; }
 static uint64_t checkout_deadline; /* what a connection checkout inside the loop was bounded by */
 static struct efs_conn *efs_client_conn_get(efs_node_id_t n) { connection.node = n; checkout_deadline = deadline; sends += w.refused; return w.refused ? NULL : &connection; }

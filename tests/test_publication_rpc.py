@@ -47,6 +47,7 @@ static struct efs_conn *efs_client_conn_get(efs_node_id_t n){last_target=n;targe
 static unsigned down_mask; static efs_node_id_t picked;
 int efs_client_node_is_down(efs_node_id_t n) { return !!(down_mask & (1u << n)); }
 #define efs_client_node_note_reply(n) ((void)(n))
+#define efs_client_node_avoid efs_client_node_is_down
 static struct efs_conn *raft_voter_conn_skip(uint32_t shard, efs_node_id_t *nid, efs_node_id_t skip) {
     assert(shard==efs_kv_lane_shard(123,17));
     for (efs_node_id_t i = 1; i <= 3; ++i)

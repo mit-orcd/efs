@@ -42,6 +42,7 @@ static void efs_conn_set_recv_timeout(struct efs_conn *c,int ms){(void)c;(void)m
 static struct {uint64_t flock_token;unsigned node_count;} g_client={.node_count=4};
 static struct efs_meta_read_routes g_read_routes={.mu=PTHREAD_MUTEX_INITIALIZER};
 static int efs_client_node_is_down(efs_node_id_t n){(void)n;return 0;}
+#define efs_client_node_avoid efs_client_node_is_down
 static void rpc_learn_leader(const struct efs_msg_inode_reply*r){(void)r;}
 static unsigned g_group_leader[2];
 static efs_node_id_t g_last_ok[2] __attribute__((unused)); static void __attribute__((unused)) rpc_note_ok(uint8_t g, efs_node_id_t n){(void)g;(void)n;} enum { RPC_BUSY_MOVE_N = 3 };

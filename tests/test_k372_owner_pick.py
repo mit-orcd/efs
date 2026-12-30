@@ -30,6 +30,7 @@ static int down[EFS_RAFT_MAX_PEERS + 1], streak[EFS_RAFT_MAX_PEERS + 1];
 static struct efs_conn conns[EFS_RAFT_MAX_PEERS + 1];
 static void efs_meta_read_route_reset(void *r) { (void)r; }
 static int efs_client_node_is_down(efs_node_id_t id) { return down[id]; }
+#define efs_client_node_avoid efs_client_node_is_down
 static struct efs_conn *efs_client_conn_get(efs_node_id_t id) { return &conns[id]; }
 static void efs_client_node_note_fail(efs_node_id_t id) {
     if (!count_failures) return;
