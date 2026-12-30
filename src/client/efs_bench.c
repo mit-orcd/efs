@@ -1608,6 +1608,158 @@ finish:
     return failed;
 }
 
+/* Read a retained fill without creating a fixture. Resolve a stratified
+ * sample of inode numbers before timing getattr. A newline starts the
+ * clock once the observer is ready. */
+#define FILL_SAMPLES 65536u
+struct read_plan {
+    unsigned cap, files, workers;
+    int attributes, missing;
+    efs_ino_t *parents, *inodes;
+    uint64_t end;
+    unsigned next, failed;
+};
+
+struct read_result {
+    struct read_plan *plan;
+    uint64_t *ns;
+    size_t count, capacity;
+    uint64_t member[2][4]; /* group 0 or 2, then ambiguous or member 1..3 */
+};
+
+static unsigned read_id(const struct read_plan *p, unsigned slot)
+{
+    return (unsigned)((uint64_t)slot * p->files / FILL_SAMPLES);
+}
+
+static void *read_filled(void *arg)
+{
+    struct read_result *r = arg;
+    struct read_plan *p = r->plan;
+    while (mono_ns() < p->end && !__atomic_load_n(&p->failed, __ATOMIC_RELAXED)) {
+        if (r->count == r->capacity) {
+            size_t cap = r->capacity ? r->capacity * 2 : 16384;
+            uint64_t *ns = realloc(r->ns, cap * sizeof(*ns));
+            if (!ns) goto fail;
+            r->capacity = cap;
+            r->ns = ns;
+        }
+        /* An odd stride visits each of the 2^16 slots once per cycle. */
+        unsigned k = __atomic_fetch_add(&p->next, 1, __ATOMIC_RELAXED);
+        unsigned slot = k * 40503u % FILL_SAMPLES;
+        unsigned id = read_id(p, slot);
+        char name[32];
+        snprintf(name, sizeof(name), "%c%012u", p->missing ? 'x' : 'f', id);
+        efs_ino_t key = p->attributes ? p->inodes[slot] : p->parents[id / p->cap];
+        struct efs_inode row;
+        uint64_t start = mono_ns();
+        int rc = p->attributes ? efs_client_rpc_getattr(g_client.export_id, key, &row)
+                               : efs_client_rpc_lookup(g_client.export_id, key, name, &row);
+        uint64_t elapsed = mono_ns() - start;
+        if (rc != (p->missing ? EFS_ERR_NOT_FOUND : EFS_OK) ||
+            (!p->missing && (!S_ISREG(row.mode) || !row.ino ||
+                             (p->attributes && row.ino != key)))) {
+            fprintf(stderr, "read failed slot=%u rc=%d\n", slot, rc);
+            goto fail;
+        }
+        uint64_t mask = efs_client_rpc_last_sent();
+        unsigned member = mask == 1 ? 1 : mask == 2 ? 2 : mask == 4 ? 3 : 0;
+        ++r->member[(efs_kv_inode_shard(key) & 1) ? 0 : 1][member];
+        r->ns[r->count++] = elapsed;
+    }
+    return NULL;
+fail:
+    __atomic_store_n(&p->failed, 1, __ATOMIC_RELAXED);
+    return NULL;
+}
+
+/* --meta-fill-read SEED CAP FILES WORKERS lookup|getattr|missing */
+static int run_fill_read(int argc, char **argv)
+{
+    if (argc != 7) return 1;
+    struct read_plan p = {0};
+    unsigned *fields[] = {&p.cap, &p.files, &p.workers};
+    for (unsigned i = 0; i < 3; ++i) {
+        const char *s = argv[3+i];
+        char *end;
+        unsigned long x = strtoul(s, &end, 10);
+        if (!*s || *end || *s == '-' || x > (1u << 27)) return 1;
+        *fields[i] = (unsigned)x;
+    }
+    p.attributes = !strcmp(argv[6], "getattr");
+    p.missing = !strcmp(argv[6], "missing");
+    if ((!p.attributes && !p.missing && strcmp(argv[6], "lookup")) ||
+        (p.cap != 50000 && p.cap != 200000) || p.files < FILL_SAMPLES ||
+        (p.workers != 1 && p.workers != 32)) return 1;
+    if (published_client_start(argv[2], "default", 0) != EFS_OK) return 1;
+    int failed = 1;
+    struct read_result results[32] = {0};
+    pthread_t threads[32];
+    unsigned dirs = (p.files + p.cap - 1) / p.cap;
+    p.parents = calloc(dirs, sizeof(*p.parents));
+    p.inodes = calloc(FILL_SAMPLES, sizeof(*p.inodes));
+    uint64_t *latency = NULL;
+    if (!p.parents || !p.inodes) goto out;
+    struct efs_inode row;
+    for (unsigned i = 0; i < dirs; ++i) {
+        char path[64];
+        snprintf(path, sizeof(path), "/fill-%u-%u", p.cap, i);
+        if (efs_client_lookup(path, &row) || !S_ISDIR(row.mode)) goto out;
+        p.parents[i] = row.ino;
+    }
+    for (unsigned k = 0; p.attributes && k < FILL_SAMPLES; ++k) {
+        unsigned id = read_id(&p, k);
+        char name[32];
+        snprintf(name, sizeof(name), "f%012u", id);
+        if (efs_client_rpc_lookup(g_client.export_id, p.parents[id/p.cap], name, &row) ||
+            !S_ISREG(row.mode) || !row.ino) goto out;
+        p.inodes[k] = row.ino;
+    }
+    puts("ready");
+    if (getchar() != '\n') goto out;
+    unsigned launched = 0;
+    uint64_t start = mono_ns();
+    p.end = start + 60000000000ull;
+    for (; launched < p.workers; ++launched) {
+        results[launched].plan = &p;
+        if (pthread_create(&threads[launched], NULL, read_filled, &results[launched])) {
+            __atomic_store_n(&p.failed, 1, __ATOMIC_RELAXED);
+            break;
+        }
+    }
+    for (unsigned i = 0; i < launched; ++i) pthread_join(threads[i], NULL);
+    double seconds = (mono_ns() - start) * 1e-9;
+    printf("done %u\n", p.next);
+    if (p.failed || !p.next) goto out;
+    latency = malloc((size_t)p.next * sizeof(*latency));
+    if (!latency) goto out;
+    size_t n = 0;
+    uint64_t member[2][4] = {{0}};
+    for (unsigned i = 0; i < launched; ++i) {
+        struct read_result *r = &results[i];
+        if (r->count) memcpy(latency + n, r->ns, r->count * sizeof(*latency));
+        n += r->count;
+        for (int g = 0; g < 2; ++g)
+            for (int m = 0; m < 4; ++m) member[g][m] += r->member[g][m];
+    }
+    if (n != p.next) goto out;
+    bench_lat_sort(latency, n);
+    printf("read %s %u calls %zu seconds %.6f rate %.3f median_ms %.6f p99_ms %.6f\n",
+           argv[6], p.workers, n, seconds, n / seconds,
+           bench_pct(latency, n, 500) * 1e-6, bench_pct(latency, n, 990) * 1e-6);
+    for (int g = 0; g < 2; ++g)
+        printf("group %d ambiguous %llu n1 %llu n2 %llu n3 %llu\n", g * 2,
+               (unsigned long long)member[g][0], (unsigned long long)member[g][1],
+               (unsigned long long)member[g][2], (unsigned long long)member[g][3]);
+    failed = 0;
+out:
+    for (unsigned i = 0; i < 32; ++i) free(results[i].ns);
+    free(latency);
+    free(p.parents);
+    free(p.inodes);
+    return efs_client_shutdown() == EFS_OK ? failed : 1;
+}
+
 int main(int argc, char **argv)
 {
     efs_version_check_argv("efs-bench", argc, argv);
@@ -1616,6 +1768,7 @@ int main(int argc, char **argv)
     setlinebuf(stderr);
     bench_fatal_install();
     if (argc > 1 && !strcmp(argv[1], "--meta-fill")) return run_fill(argc, argv);
+    if (argc > 1 && !strcmp(argv[1], "--meta-fill-read")) return run_fill_read(argc, argv);
 
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--bench")) {
