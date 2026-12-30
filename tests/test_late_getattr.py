@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A GETATTR/LOOKUP reply asked before this mount's ftruncate() and adopted after it returned. Not in any gate.
+"""A GETATTR/LOOKUP reply asked before this mount's ftruncate() and adopted after it returned. K564 checks the table and the caller.
 
 Usage: test_late_getattr.py [source tree, default this one]     (another tree: built with this tree's harness)
 
@@ -142,7 +142,8 @@ int main(int argc, char **argv)
     printf("  table: st_size=%llu (want %llu), row epoch=%llu, latest-epoch note=%llu (after ftruncate: %llu, server %llu)\n",
            (unsigned long long)table_size(), (unsigned long long)to, (unsigned long long)table_epoch(),
            (unsigned long long)efs_client_epoch_get(INO), (unsigned long long)ep_after, (unsigned long long)srv.epoch);
-    int bad = (table_size() != to) << 1;
+    assert(trc == EFS_OK);
+    int bad = (table_size() != to || table_epoch() != ep_after) << 1;
     if (!strcmp(what, "stat")) {
         struct efs_inode r;
         assert(efs_client_stat_ino(INO, &r) == EFS_OK);
@@ -173,12 +174,16 @@ ns['STUBS'] = S
 CS = 131072
 ARMS = [(k, 'shrunk', CS, to, e) for k in ('getattr', 'lookup') for to in (0, CS) for e in (0, 1)] + [(k, w, CS, 0, e) for k in ('getattr', 'lookup') for w in ('stat', 'read') for e in (0, 1)] + \
        [(k, w, CS, 4 * CS, 0) for k in ('getattr', 'lookup') for w in ('stat', 'read')]
+failed = []
 with tempfile.TemporaryDirectory() as d:
     exe = ns['build'](Path(d))
     for arm in ARMS:
         r = subprocess.run([exe] + [str(x) for x in arm], capture_output=True, text=True, timeout=60)
         print(r.stdout.rstrip())
         print('  -> arm %s %s %d->%d early=%d rc=%d %s' % (arm + (r.returncode, r.stderr.strip()[-300:])))
+
+        if r.returncode:
+            failed.append((arm, r.returncode))
 
 # Part 2: the size a REPORT claims while the table's size (its upper cap) is wrong.
 k201 = root / 'tests/test_k201_ordered_size.py'
@@ -198,6 +203,7 @@ try:
     exec(compile(k, str(k201), 'exec'), {'__file__': str(k201), '__name__': '__main__'})
 except SystemExit as e:
     if e.code not in (None, 0):
-        print('claim: NOTRUN on this tree: %s' % str(e)[-120:])
-except Exception as e:
-    print('claim: NOTRUN on this tree: %s' % str(e)[-120:])
+        raise
+if failed:
+    raise SystemExit('K564 failed arms (caller=1, table=2): %s' % failed)
+print('K564 PASS: all %d caller and table checks' % len(ARMS))

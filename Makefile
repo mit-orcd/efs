@@ -573,6 +573,7 @@ test-wb-runtime:
 	python3 tests/test_k485_unreported_base.py
 	python3 tests/test_k485_late_row.py
 	python3 tests/test_stale_pull_order.py
+	python3 tests/test_late_getattr.py
 	python3 tests/test_k485_errno.py
 	python3 tests/test_k500_base_label.py
 	python3 tests/test_k508_discard_putback.py
