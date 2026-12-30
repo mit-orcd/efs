@@ -7,7 +7,7 @@ This page lists only repairs that have a commit on one of four branches: `grok/1
 `57813e3ac2`, `grok/104` and `v1.0.3-alpha`); `claude/104-k559` (head `b52caa8c10`, contains `v1.0.3-alpha`, without
 `grok/104`). Heads as read on Dec 29 while work on them went on. None is on devel or marked FIXED, no run of them
 all together on top of 1.0.3 was read, and the list will change. Accepted by reading, with no test verdict yet: K535,
-K567, K579, K583, K585, K588, K589, K590, K591, K601, K614, K626, K629, K630, K662 and K663. The others are not accepted.
+K567, K579, K583, K585, K588, K589, K590, K591, K601, K614, K626, K629, K630, K662 and K663. K578 is accepted by code reading, its second reading is open. The others are not accepted.
 
 ## Repairs
 
@@ -57,8 +57,9 @@ K567, K579, K583, K585, K588, K589, K590, K591, K601, K614, K626, K629, K630, K6
 - On `claude/104-k559`: `efsd` started by `server.sh` ended when its terminal ended. It now stays up.
   ([K630](../status/k/K630.md))
 - `unlink()`, `link()` or `rename()` sent again returned `ENOENT` when the parent directory was gone, although the
-  first copy succeeded. It now returns 0. On `claude/104-server` `rmdir()`, a plain create, `symlink()` and `mknod()`
-  sent again are covered too. ([K652](../status/k/K652.md))
+  first copy succeeded. It now returns 0. On `claude/104-server` `rmdir()`, a plain create, `symlink()` and
+  `mknod()` sent again are covered too. On `claude/104-server`, `mkdir()` in a directory just removed by another
+  process no longer writes log entries from an unread row (K679). ([K652](../status/k/K652.md))
 - The server log no longer calls a stopped server answering, or an answering server silent, around a metadata image.
   ([K653](../status/k/K653.md))
 - After a refused allocation, thread or merge, a metadata store could go on and differ from the others or crash (units
@@ -66,6 +67,12 @@ K567, K579, K583, K585, K588, K589, K590, K591, K601, K614, K626, K629, K630, K6
 - A failed `fstat()` of the Raft log at start was taken for an empty log, so confirmed files could be missing. The
   server now refuses to start and names the error. Left: damaged-record replay, the durable mark and the zero KV log
   header. ([K663](../status/k/K663.md))
+
+## Known limit (placeholder)
+
+Placeholder until the sentence arrives with the code of K675 (decision D255). Nothing here is marked repaired. A mount
+cut off from the members can return older bytes for up to 1 s after an operator fenced it; a mount that can be reached
+is stopped at once; `stat()` and `read()` calls not served from memory keep the 30 s.
 
 ## Build and test
 
