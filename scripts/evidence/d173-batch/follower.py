@@ -52,8 +52,8 @@ class Intervals:
         else:
             # A paired barrier belongs to both groups. Count its interval
             # once, never as time spent solely on the other group.
-            self.segments = sorted((a, b, (g, other-1) if other else (g,))
-                                   for b, g, a, rc, other, *_ in ev["P"])
+            self.segments = sorted((a, b, (g, extra[0]-1) if extra and extra[0] else (g,))
+                                   for b, g, a, rc, *extra in ev["P"])
         self.ends = [b for _, b, _ in self.segments]
         require(all(not row[3] for row in ev["P"]), "failed receive persistence")
         require(all(a <= b and (not i or a >= self.ends[i-1])

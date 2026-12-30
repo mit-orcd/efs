@@ -23,6 +23,14 @@ class FollowerTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             Intervals({"P": [(10, 2, 5, 1)]})
 
+    def test_shared_barrier(self):
+        # The optional fifth field is the other group plus one. Group
+        # zero must survive encoding, with only one interval on the pump.
+        pump = Intervals({"P": [(30, 2, 10, 0, 1, 0, 0), (50, 0, 30, 0, 3, 0, 0)]})
+        for group in (0, 2):
+            self.assertEqual(pump.overlap(20, 45, group), (25, 0))
+        self.assertEqual(pump.overlap(20, 45, 3), (0, 25))
+
     def test_follower_state(self):
         for t, name in [(9, "before_sync"), (10, "in_sync"), (20, "covered"),
                         (30, "reply_started")]:
