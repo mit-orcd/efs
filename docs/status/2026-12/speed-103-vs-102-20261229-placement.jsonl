@@ -1,0 +1,26 @@
+{"run": "pl/xb/tcp-1-old", "round": 1, "label": "xb", "arm": "old", "bad": [], "rate": 264.7881117984462, "leaders_start": "{0: 1, 2: 1}", "leaders_end": "{0: 1, 2: 1}"}
+{"run": "pl/xa/tcp-1-old", "round": 1, "label": "xa", "arm": "old", "bad": [], "rate": 278.39217438837414, "leaders_start": "{0: 1, 2: 1}", "leaders_end": "{0: 1, 2: 1}"}
+{"run": "pl/yo/tcp-1-old", "round": 1, "label": "yo", "arm": "old", "bad": [], "rate": 264.7335286221235, "leaders_start": "{0: 1, 2: 1}", "leaders_end": "{0: 1, 2: 1}"}
+{"run": "pl/yn/tcp-1-new2", "round": 1, "label": "yn", "arm": "new2", "bad": [], "rate": 272.1623679513718, "leaders_start": "{0: 1, 2: 1}", "leaders_end": "{0: 1, 2: 1}"}
+{"run": "pl/yn/tcp-2-new2", "round": 2, "label": "yn", "arm": "new2", "bad": [], "rate": 265.65708027065773, "leaders_start": "{0: 1, 2: 1}", "leaders_end": "{0: 1, 2: 1}"}
+{"run": "pl/yo/tcp-2-old", "round": 2, "label": "yo", "arm": "old", "bad": [], "rate": 276.86898963220494, "leaders_start": "{0: 1, 2: 1}", "leaders_end": "{0: 1, 2: 1}"}
+{"run": "pl/xa/tcp-2-old", "round": 2, "label": "xa", "arm": "old", "bad": [], "rate": 274.678181391899, "leaders_start": "{0: 1, 2: 1}", "leaders_end": "{0: 1, 2: 1}"}
+{"run": "pl/xb/tcp-2-old", "round": 2, "label": "xb", "arm": "old", "bad": [], "rate": 260.03113369961994, "leaders_start": "{0: 1, 2: 1}", "leaders_end": "{0: 1, 2: 1}"}
+{"run": "pl/xb/tcp-3-old", "round": 3, "label": "xb", "arm": "old", "bad": [], "rate": 268.6999547399815, "leaders_start": "{0: 1, 2: 1}", "leaders_end": "{0: 1, 2: 1}"}
+{"run": "pl/xa/tcp-3-old", "round": 3, "label": "xa", "arm": "old", "bad": [], "rate": 271.5551538166729, "leaders_start": "{0: 1, 2: 1}", "leaders_end": "{0: 1, 2: 1}"}
+{"run": "pl/yo/tcp-3-old", "round": 3, "label": "yo", "arm": "old", "bad": [], "rate": 248.84116741120928, "leaders_start": "{0: 1, 2: 1}", "leaders_end": "{0: 1, 2: 1}"}
+{"run": "pl/yn/tcp-3-new2", "round": 3, "label": "yn", "arm": "new2", "bad": [], "rate": 277.38765107213436, "leaders_start": "{0: 1, 2: 1}", "leaders_end": "{0: 1, 2: 1}"}
+{"run": "pl/yn/tcp-4-new2", "round": 4, "label": "yn", "arm": "new2", "bad": [], "rate": 272.4412448820011, "leaders_start": "{0: 1, 2: 1}", "leaders_end": "{0: 1, 2: 1}"}
+{"run": "pl/yo/tcp-4-old", "round": 4, "label": "yo", "arm": "old", "bad": [], "rate": 276.12991650823193, "leaders_start": "{0: 1, 2: 1}", "leaders_end": "{0: 1, 2: 1}"}
+{"run": "pl/xa/tcp-4-old", "round": 4, "label": "xa", "arm": "old", "bad": [], "rate": 269.59055287278755, "leaders_start": "{0: 1, 2: 1}", "leaders_end": "{0: 1, 2: 1}"}
+{"run": "pl/xb/tcp-4-old", "round": 4, "label": "xb", "arm": "old", "bad": [], "rate": 272.5425255385983, "leaders_start": "{0: 1, 2: 1}", "leaders_end": "{0: 1, 2: 1}"}
+{"run": "pl/xb/tcp-5-old", "round": 5, "label": "xb", "arm": "old", "bad": [], "rate": 269.63999148205176, "leaders_start": "{0: 1, 2: 1}", "leaders_end": "{0: 1, 2: 1}"}
+{"run": "pl/xa/tcp-5-old", "round": 5, "label": "xa", "arm": "old", "bad": [], "rate": 270.4161333983118, "leaders_start": "{0: 1, 2: 1}", "leaders_end": "{0: 1, 2: 1}"}
+{"run": "pl/yo/tcp-5-old", "round": 5, "label": "yo", "arm": "old", "bad": [], "rate": 264.06517956132365, "leaders_start": "{0: 1, 2: 1}", "leaders_end": "{0: 1, 2: 1}"}
+{"run": "pl/yn/tcp-5-new2", "round": 5, "label": "yn", "arm": "new2", "bad": [], "rate": 269.68179518503985, "leaders_start": "{0: 1, 2: 1}", "leaders_end": "{0: 1, 2: 1}"}
+{"run": "pl/yn/tcp-6-new2", "round": 6, "label": "yn", "arm": "new2", "bad": [], "rate": 273.20361618957065, "leaders_start": "{0: 1, 2: 1}", "leaders_end": "{0: 1, 2: 1}"}
+{"run": "pl/yo/tcp-6-old", "round": 6, "label": "yo", "arm": "old", "bad": [], "rate": 268.809473840773, "leaders_start": "{0: 1, 2: 1}", "leaders_end": "{0: 1, 2: 1}"}
+{"run": "pl/xa/tcp-6-old", "round": 6, "label": "xa", "arm": "old", "bad": [], "rate": 245.63173655054965, "leaders_start": "{0: 1, 2: 1}", "leaders_end": "{0: 1, 2: 1}"}
+{"run": "pl/xb/tcp-6-old", "round": 6, "label": "xb", "arm": "old", "bad": [], "rate": 276.61265060096184, "leaders_start": "{0: 1, 2: 1}", "leaders_end": "{0: 1, 2: 1}"}
+{"run": "pl-kinds/yo/tcp-1-old", "round": 1, "label": "yo", "arm": "old", "bad": [], "rate": 289.740403883222, "leaders_start": "{0: 1, 2: 1}", "leaders_end": "{0: 1, 2: 1}", "kinds": {"calls": 3200, "sec": 11.04, "types": {"43": 19200, "47": 9600, "87": 3200, "165": 8, "245": 12}}}
+{"run": "pl-kinds/yn/tcp-1-new2", "round": 1, "label": "yn", "arm": "new2", "bad": [], "rate": 283.11639187026896, "leaders_start": "{0: 1, 2: 1}", "leaders_end": "{0: 1, 2: 1}", "kinds": {"calls": 3200, "sec": 11.3, "types": {"43": 19200, "47": 9600, "87": 3200, "165": 8, "245": 12}}}

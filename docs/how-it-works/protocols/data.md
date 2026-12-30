@@ -25,10 +25,10 @@ down, a write that cannot place its full stripe either blocks on repair or
 commits a degraded stripe that is explicitly queued for re-striping — never
 silently under-protected.
 
-**Every persistent data identity is scoped by `FileID`, not by `ino`.** An
-ino is reused after deletion, and the inode generation is what makes a
-handle ABA-safe ([§5 of the spec](../architecture.md)) — so the data
-plane must carry the same incarnation, or a delayed fragment PUT from the
+**Every persistent data identity is scoped by `FileID`, not by `ino`.** The
+allocator does not hand an ino out again after deletion (K398,
+[architecture](../architecture.md)); should that guard ever fail, the data
+plane must still carry the incarnation, or a delayed fragment PUT from the
 *previous* occupant of ino 100 can collide with the new one:
 
 ```text

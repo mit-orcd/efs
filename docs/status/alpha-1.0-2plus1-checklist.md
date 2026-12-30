@@ -547,7 +547,7 @@ Historical October 22 legend (retained):
 | K421 | the client follows a NOT_PRIMARY hint with no pause for chunk-map reads and session commands, up to 15 times in a call, so two servers that name each other get a burst of requests | client routing (src/client/inode_rpc.c rpc_send_recv_shard) | OPEN | no | [K421](k/K421.md) |
 | K422 | a file of 16 KiB + 1 B to 64 KiB takes three 69,632 B fragment files, 3.19 to 12.7 times its size; the second data fragment is all zeros | data layout, small files above the packing threshold | OPEN | no | [K422](k/K422.md) |
 | K423 | a burst of small files takes up to 26 times its settled space until the packer catches up, so write() or close() can meet ENOSPC or a quota that the settled data would fit | space accounting, small-file packing lag | FIXED | no | [K423](k/K423.md) |
-| K424 | a mount remembered only 64 files it had read, so two files could collide and each read() asked the servers again | client read path, many files | VERIFY | no | [K424](k/K424.md) |
+| K424 | a mount remembered only 64 files it had read, so two files could collide and each read() asked the servers again | client read path, many files | FIXED | no | [K424](k/K424.md) |
 | K425 | a mount started right after umount of the same mount point returned can fail with 'cannot establish safe-stop control channel' while the old efs-fuse is still exiting | client mount lifecycle | FIXED | no | [K425](k/K425.md) |
 | K426 | posix_fallocate() past the room claimed by another mount returned 0 on devel where ENOSPC was expected (test_b6_room_claimant, once) | space accounting, cross-mount room claims | FIXED | no | [K426](k/K426.md) |
 | K427 | unlink(), rmdir(), rename(), mkdir() and the first stat() of a file, and read() during a copy, sometimes take one heartbeat (about 50 ms) instead of about 1 ms | metadata and read latency, commit propagation | FIXED | no | [K427](k/K427.md) |
@@ -791,7 +791,7 @@ Historical October 22 legend (retained):
 | K665 | 32 sequential readers on one mount are slower than 16 and fetch 1.16 bytes for each byte read | performance, measured | OPEN | unstated | [K665](k/K665.md) |
 | K666 | raft-status does not count the REPORT records a server refused | diagnostic missing | OPEN | unstated | [K666](k/K666.md) |
 | K667 | one program reading a file in order waits for most reads while twenty other reads on the same open file come between them | performance, a cost the repair brought | OPEN | unstated | [K667](k/K667.md) |
-| K668 | a read() answered from the mount's own cache still asks a server for the file's attributes first: about 100 of 103 µs for 4 KiB | performance, measured | VERIFY | no | [K668](k/K668.md) |
+| K668 | a read() answered from the mount's own cache still asks a server for the file's attributes first: about 100 of 103 µs for 4 KiB | performance, measured | VERIFIED | no | [K668](k/K668.md) |
 | K669 | creating a file sends the create request to the server twice, first only to ask whether it is already known | performance, measured | OPEN | no | [K669](k/K669.md) |
 | K670 | efs-bench over RDMA sets up no connection, and its last line still says BENCH_OK | benchmark tool; no mount is affected | OPEN | no | [K670](k/K670.md) |
 | K671 | eight readers are slower on eight files of one directory than on one shared file: 0.764 against 1.404 GiB/s (RDMA, 64 KiB reads) | client read path, many files | OPEN | no | [K671](k/K671.md) |
@@ -802,8 +802,14 @@ Historical October 22 legend (retained):
 | K676 | fallocate() and posix_fallocate() can grow a file one byte past the size at which ftruncate() gives EFBIG | client; error code of a call at the size limit | OPEN | no | [K676](k/K676.md) |
 | K677 | a member that fails to read a fragment from its own drive answers "not found" and logs nothing | server; a failed drive read is reported as a missing fragment | OPEN | no | [K677](k/K677.md) |
 | K678 | many programs that create files through one mount wait for one of the mount's 16 places for operations in progress | performance; creates from one mount into many directories | OPEN | no | [K678](k/K678.md) |
+| K679 | mkdir() in a directory another process has just removed answers ENOENT, but the server first writes entries to its log, built from a row it never read | server; useless log entries with undefined content; by source and one unit | OPEN | no | [K679](k/K679.md) |
+| K680 | read() calls that wait for silent servers hold the mount's fetch workers and request threads: other calls on that mount wait too | client, read path; waiting time of unrelated calls | OPEN | no | [K680](k/K680.md) |
+| K681 | rename() of a directory over an empty directory can remove a file another process has just created there: create() returned a descriptor, the file is gone | server, namespace; loss of a file whose creation was answered with success; narrow window | OPEN | no | [K681](k/K681.md) |
+| K682 | link() of a symbolic link while its only name is being removed: both calls return 0, and the new name answers EIO | server, namespace; loss of a symbolic link and a name that points at nothing; narrow window | OPEN | no | [K682](k/K682.md) |
+| K683 | fsync() takes 60 s when a server takes no connection any more and stops while it holds the call's COMMIT | client, fsync(); waiting time beside one failed server | OPEN | no | [K683](k/K683.md) |
+| K684 | read() returns EIO after 16 s when a metadata server takes longer than that to answer the request for the file's size | client, false error on read(); no wrong byte | OPEN | no | [K684](k/K684.md) |
 
-Current counts: 79 FIXED / 273 VERIFIED / 19 VERIFY / 24 CLOSED / 9 DECIDED / 274 OPEN (678 rows).
+Current counts: 80 FIXED / 274 VERIFIED / 17 VERIFY / 24 CLOSED / 9 DECIDED / 280 OPEN (684 rows).
 <!-- K-REGISTER:END -->
 
 

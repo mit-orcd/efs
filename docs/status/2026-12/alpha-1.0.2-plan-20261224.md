@@ -115,6 +115,9 @@ are joined.
 | `QUERY_DISK_FORMAT` | 7 | 7 | 8 | asked for at the join |
 | Durability record | `EFSDUR03` | `EFSDUR04` (K490) | `EFSDUR04` after the join | `EFSDUR04` |
 
+`EFS_PROTOCOL_VERSION` 31 is for D173 if it lands without C2 and C3. 32 is given to 1.0.4 ([K625](../k/K625.md), the give-back at the
+last `close()`): 1.0.3 and 1.0.4 refuse each other. A branch that joins after 1.0.4 takes a higher number than 32.
+
 Dec 28: `EFS_ERR_NOT_RESIDENT` (D184 step 2, Astra's branch) gets -40; -38 is `EFS_ERR_STORE`'s. The next free error number is
 -41.
 

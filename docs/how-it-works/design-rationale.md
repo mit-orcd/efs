@@ -224,8 +224,8 @@ namespace-as-database minimalism — is where the design earns an identity.
   [architecture.md](architecture.md)).
 - **Kernel module.** Stay on FUSE; the low-level (inode-based) FUSE API
   migration is a separate, orthogonal client rewrite.
-- **Clock-based leader leases on the authoritative read path.** Clocks are
-  not correctness inputs.
+- **Clock-based leader leases on the authoritative read path.** A clock
+  never makes a right (D255).
 - **Hard-disk support.** EFS is flash/NVMe-only (§1 hardware envelope of the
   spec). No seek-aware layouts, no rotational-latency hiding, no SMR
   handling — the design spends the assumptions flash makes true (cheap

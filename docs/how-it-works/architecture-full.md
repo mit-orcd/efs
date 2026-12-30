@@ -184,8 +184,9 @@ are excluded from the claim rather than silently failing it.
 - The network can drop, delay, reorder, duplicate, and partition messages.
   Partitions heal.
 - Clocks are loosely synchronized (NTP). Used for expiry/TTL and cache hints
-  only — **never** for correctness of replication, fencing, or reads. In
-  particular there are **no clock-based leader leases** on the authoritative
+  only. **A clock never makes a right**; it may bound how long a limit lasts
+  that the release notes state (D255: a mount cut off from the members, for
+  up to 1 s after its fence). In particular there are **no clock-based leader leases** on the authoritative
   read path.
 - A node that loses its local storage rejoins empty and rebuilds from peers.
 - Clients are **fail-stop / non-Byzantine**: they may crash, disconnect,
@@ -758,7 +759,7 @@ heartbeats coalesced, WAL group-committed across groups, KV applies batched)
 Authoritative reads (LOOKUP/GETATTR/readdir) go to the **shard leader**,
 which establishes quorum-backed read authority (ReadIndex-style) and waits
 until its applied index covers the read before reading the KV. There are
-**no clock-based leader leases** (clocks are never correctness inputs, §2).
+**no clock-based leader leases** (a clock never makes a right, §2).
 Implementation acceptance requires a fresh authority round for each admitted
 request/batch: an old completed quorum cannot authorize indefinitely later
 reads. The isolated-core/source finding is [W82](../backlog/work-items.md#w82).
@@ -1267,7 +1268,7 @@ stuck, because signals interrupt it and fencing tears it down.
 
 **Inode-scoped ephemeral state is keyed by `FileID`, not `ino`** — leases,
 locks and append reservations alike — so a delayed CLOSE or UNLOCK naming a
-previous occupant of a reused ino cannot release a live file's state. Any
+removed file cannot release a live file's state. Any
 operation acting through an inode handle validates the inode generation
 before mutating; a mismatch is a stale-handle error, never a silent no-op.
 
@@ -1589,8 +1590,8 @@ this document is the invariant they are measured against.
 - **Control plane** — the small Raft group that owns cluster membership and
   desired placement.
 - **FileID** — `(ino, inode_generation)`; the incarnation-scoped identity that
-  keys every persistent data-plane object, so a reused ino cannot inherit a
-  predecessor's in-flight writes.
+  keys every persistent data-plane object. A number is not handed out again
+  (K398), so no file inherits a predecessor's in-flight writes.
 - **Chunk generation** — the immutable version of a logical chunk's fragment
   set, named by a **globally unique candidate identity** (never a successor
   number); publication is atomic via metadata commit, and ordering comes from
@@ -1993,6 +1994,88 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D258 (Dec 30, 2026): the repair of K684 goes into alpha 1.0.4
+
+Mike, typed in the tech lead's session: "Yes, into 1.0.4", to the question whether the repair of [K684](../status/k/K684.md) goes into 1.0.4.
+
+- `read()` fails with `EIO` after 16 s when a server answers the request for the file's size later than that; 1.0.3 does the same.
+- Told to Mike with the question: a server that needs more than 16 s for every single answer still ends in `EIO`, at 30 s.
+
+### D257 (Dec 30, 2026): the repairs of K681 and K682 go into alpha 1.0.4
+
+Mike, typed in the tech lead's session: "Yes, both", "Yes, K681 and K682 both go into 1.0.4."
+
+- [K681](../status/k/K681.md): `rename()` of a directory over an empty directory can remove a file just created there.
+- [K682](../status/k/K682.md): `link()` of a symbolic link whose only name is being removed; the new name answers `EIO`.
+- The notes of 1.0.4 name both as errors of the releases before it; the notes of 1.0.0 to 1.0.3 stay as they are.
+
+### D256 (Dec 29, 2026): on a full store the last close() drops the appended bytes that did not fit
+
+Mike, typed in the tech lead's session: "Yes, drop it", to the question whether, at the last `close()`, the mount drops the
+appended data that did not fit ([K625](../status/k/K625.md), alpha 1.0.4). The alternative was to state today's behaviour as a limit.
+
+- Only for `ENOSPC` (full store or quota), only at the last `close()` of the file on that mount. If the bytes fit by then, they
+  are stored and `close()` returns 0. After an `fsync()` or `close()` that answered `ENOSPC` with another descriptor still open,
+  the mount keeps them.
+- Dropped is everything not stored at or past the start of the append that did not fit; for these bytes this replaces
+  [K285](../status/k/K285.md)'s "bytes stay". Bytes before that point stay kept. The file keeps its stored length on every mount.
+- `EIO` with servers away stays as [K397](../status/k/K397.md) and D131 say.
+- Told to Mike with the question: a last `close()` of a read-only descriptor returns 0 although bytes are dropped there; the
+  writer had its `ENOSPC` before.
+- By source reading so far; no code before the rules are read by the tech lead and fable.
+
+### D255 (Dec 29, 2026): the rule on clocks is amended; K675 keeps 1.0.3's speed
+
+Mike, typed in the tech lead's session: "K675: (2). Amend the rule to "a clock never makes a right; it may bound how long a limit
+lasts that the release notes state"." This amends [D247](#appendix-4--decisions--taken-and-pending); its "no" to a fence that waits on the mount's clock stands.
+
+- [K675](../status/k/K675.md) is built as way (e) of [its page](../status/2026-12/k675-design-20261229.md), in 1.0.4: the request per second and file goes, a mount
+  that can be reached is stopped as soon as the fence is applied, a mount that is cut off can return older bytes for up to 1 s,
+  as in 1.0.3. The release notes of 1.0.4 state that limit.
+- Not covered by the amendment: leases of a leader by the clock (still forbidden), and any limit the release notes do not state.
+
+### D254 (Dec 30, 2026): two more packages, 1.0.10 for Grok and 1.0.11 for Astra
+
+Mike, relayed by fable: "make one more package for grok 1.0.10", then "one more paclkage for astra 1.0.11". Rows, files, ports and
+clashes: [the package page](../status/2026-12/packages-110-111-20261230.md). Both start from `v1.0.3-alpha` and are joined after 1.0.4 to 1.0.9.
+The release a row ends in stays Mike's decision.
+
+### D253 (Dec 29, 2026): as much of the metadata database code as possible goes into 1.0.4
+
+Mike, typed in the tech lead's session: "merge as much as possible of the astra metadata db code changes into 1.0.4, does't have to
+be all". Changes [D239](#appendix-4--decisions--taken-and-pending) and D240 in the release only; the source is Astra's branch `astra/meta-102`, which stays as it is.
+
+The tech lead's cut, by reading the difference between the branch at `778daed32181` and devel `75f2276dbc` (nothing run):
+
+1. **First, on `claude/104-meta`:** what leaves a normal server, its stores and its messages as they are: the server functions shared
+   by both kinds of server in files and a library of their own (`libefs-meta.a`), the list of calls into file storage, the check
+   whether forming the cluster has finished (`efs-mgmt`), reading a stopped store without changing it, and the metadata
+   measurements of `efs-bench`.
+2. **Then, if it is ready and read before 1.0.4's release run:** the server that holds metadata only ([D173](#appendix-4--decisions--taken-and-pending)). It
+   needs a new protocol number and a changed start and stop of every server. One thing has to change in it first: the branch
+   stores the time stamps of a large directory under a new kind of key (70). A normal server of 1.0.4 would then not find
+   those a 1.0.3 store already has. A normal server keeps the old kind; only a metadata-only server uses the new one.
+
+Rule for both: 1.0.4 opens the stores of 1.0.3, and the release is not held up for the second part.
+
+### D252 (Dec 29, 2026): K536 and K541 leave 1.0.4 for a later release
+
+Mike, typed in the tech lead's session: "Yes, move K536 and K541 from 1.0.4 to a later release." Which one is not named. Changes
+[D233](#appendix-4--decisions--taken-and-pending) and D243 for these two rows.
+
+Why: their repair is one rework of the client's upload waits, about 50 commits on `claude/102-trial-with-new` (kept), which had
+regressions of its own there. Both errors are in 1.0 and are reported to the caller; no wrong bytes were seen. The growing
+`fallocate()` (D238, under [K541](../status/k/K541.md)) stays in 1.0.4 if it can be repaired without that rework.
+
+### D251 (Dec 30, 2026): 1.0.8 and 1.0.9 start as packages with code changes
+
+Mike's words, typed to the reviewer and relayed: "produce for grok and astra each the 1.0.8 and 1.0.9 packages with a handful of
+fizes, let them fix the code", without clashing with running work. This ends the wait on 1.0.8 of Dec 29 and replaces the shrunk
+draft of 1.0.9. Rows, files and texts: [packages](../status/2026-12/packages-108-109-20261230.md).
+
+Order of joining: 1.0.4, then 1.0.5 to 1.0.7, then 1.0.8 and 1.0.9. A package is work on a branch; the release each row ends in
+is Mike's when it is joined.
+
 ### D250 (Dec 29, 2026): 1.0.5 and 1.0.6 stay open
 
 Asked "Close 1.0.5 and 1.0.6 without a release?", Mike answered, typed in the tech lead's session: "Keep them open".
@@ -2024,6 +2107,8 @@ Taken over: branch `grok/104` at `7f06a1b9b1`, 79 commits on `v1.0.2-alpha`. It 
 repairs count as accepted only row by row, after a first and a second reading.
 
 ### D247 (Dec 29, 2026): K675 is not built on a clock; the rule on clocks stays
+
+**The rule's wording is amended by [D255](#appendix-4--decisions--taken-and-pending).**
 
 Asked whether to build [K675](../status/k/K675.md) as designed (a fence that waits 3.5 s, a proof of 3 s on the mount's clock), Mike
 answered, typed in the tech lead's session: "No, do not build K675 as designed; keep the rule that clocks are never used for
@@ -3278,6 +3363,9 @@ The price, in POSIX terms: on the fenced mount only, between the fence and its n
 Supersedes the "approved recovery contract" of fence plus attestation in `docs/testing/k236-delegation-20261202.md` (line 169). The coordinator found no user decision for that contract: the word comes from the K236 work record written in commit `3fbfc8463` (Dec 2); it is not in this register. The coordinator's reading, not the user's words: the work goes to the K236 session.
 
 Addendum (Dec 8, wave 329, coordinator, from the build): the release point is the fence's FINISH step (its receipt), before cleanup; the fence also ends the fenced session's metadata barrier (`truncate()`; `unlink()` takes none in the mount). The fenced mount's `read()` returns -1 `EIO` once it knows it is fenced, also on a descriptor opened before the fence; it learns that from a refused call or the recall poll, and it uses no cache right without an ACTIVE session proof younger than the D64 budget (30 s, on a clock that counts suspend). `raft-session attest-terminated` is removed. Outside the bound: mapped pages already in the kernel; a paused VM whose clock stops.
+
+Addendum (Dec 29, 1.0.3, [release notes](../release-notes/alpha-1.0.3.md)): for a `read()` answered from the mount's kept view
+the session proof must be younger than 1 s, not 30 s (K668); other uses of a cache right, `stat()` among them, keep 30 s.
 
 ### D91 — K260 and K261 block Alpha 1.0 (user, Dec 7)
 
@@ -11035,8 +11123,8 @@ namespace-as-database minimalism — is where the design earns an identity.
   [architecture.md](#architecture)).
 - **Kernel module.** Stay on FUSE; the low-level (inode-based) FUSE API
   migration is a separate, orthogonal client rewrite.
-- **Clock-based leader leases on the authoritative read path.** Clocks are
-  not correctness inputs.
+- **Clock-based leader leases on the authoritative read path.** A clock
+  never makes a right (D255).
 - **Hard-disk support.** EFS is flash/NVMe-only (§1 hardware envelope of the
   spec). No seek-aware layouts, no rotational-latency hiding, no SMR
   handling — the design spends the assumptions flash makes true (cheap
@@ -11595,10 +11683,10 @@ down, a write that cannot place its full stripe either blocks on repair or
 commits a degraded stripe that is explicitly queued for re-striping — never
 silently under-protected.
 
-**Every persistent data identity is scoped by `FileID`, not by `ino`.** An
-ino is reused after deletion, and the inode generation is what makes a
-handle ABA-safe ([§5 of the spec](#architecture)) — so the data
-plane must carry the same incarnation, or a delayed fragment PUT from the
+**Every persistent data identity is scoped by `FileID`, not by `ino`.** The
+allocator does not hand an ino out again after deletion (K398,
+[architecture](#architecture)); should that guard ever fail, the data
+plane must still carry the incarnation, or a delayed fragment PUT from the
 *previous* occupant of ino 100 can collide with the new one:
 
 ```text
