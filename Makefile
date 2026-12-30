@@ -954,6 +954,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k589_stopped_forward.py
 	python3 tests/test_k589_ticket_admit_eio.py
 	python3 tests/test_k589_stop_cut_reply.py
+	python3 tests/test_k664_reply_stamp.py
 	python3 tests/test_k590_resend_unhosted.py
 	python3 tests/test_dual_ladder_not_primary.py
 	python3 tests/test_k497_report_unformed.py

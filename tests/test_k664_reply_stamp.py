@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""K664: a read answered while an image import was writing this member's store is replaced, and no request type is
+left unclassified.
+
+Every request type of the protocol is in one of: STAMPED (its handler case sends through stamped_send), OWN (stamped,
+but with its own error field), PENDING (reads or changes the metadata store, not wired yet: the row stays open while
+this is not empty) or NONE (needs no stamp, with the reason). A new type is in none of them and fails here. The real
+stamped_send is compiled with a stub connection: a stable stamp sends the handler's reply, a moved one sends what
+not_running_reply.h builds for that request (NOT_PRIMARY, no data), and a reply that cannot be built is not sent."""
+from pathlib import Path
+import re, shlex, os, subprocess, sys, tempfile
+root = Path(__file__).resolve().parents[1]
+handler = (root / 'src/server/handler.c').read_text()
+proto = (root / 'include/efs/protocol.h').read_text()
+requests = {m[0][8:] for m in re.findall(r'^\s+(EFS_MSG_[A-Z0-9_]+)\s*=\s*(\d+)', proto, re.M)
+            if not m[0].endswith(('_REPLY', '_ACK'))}
+
+STAMPED = ['XATTR', 'INODE_READLINK', 'INODE_APPEND_HOLDERS', 'INODE_LOOKUP', 'INODE_GETATTR', 'INODE_LOOKUP_PATH',
+           'INODE_READDIR', 'PUBLICATION_STATUS', 'LANE_WRITER_VIEW', 'INODE_WRITER_VIEW', 'INODE_GETCHUNKS']
+OWN = ['INODE_ROWS_READ', 'MEMBERSHIP_READ', 'QUERY_SNAPSHOT']
+PENDING = {
+    **{n: 'mutation: replaced only when it proposed nothing' for n in (
+        'INODE_CREATE', 'INODE_UNLINK', 'INODE_RENAME_AT', 'INODE_SETATTR', 'INODE_APPEND', 'INODE_LINK',
+        'INODE_HOLD', 'INODE_FLOCK', 'CREATE_RETAINED', 'RETAINED_ABANDON', 'REPORT_CHUNKS', 'PUBLICATION',
+        'PUBLICATION_RETIRE', 'LANE_BOOTSTRAP')},
+    'RAFT_MKFS': 'the queries answered in raft_host.c', 'PACK_OBJECT_READ': 'served to a peer',
+    'RECOVERY_SCAN': 'served to a peer'}
+NONE = {
+    **{n: 'process, connection or counter state' for n in (
+        'HEARTBEAT', 'HELLO', 'CLIENT_HELLO', 'RDMA_SETUP', 'VERSION', 'GET_FEATURES', 'LIST_NODES', 'STATUS',
+        'IO_STATS', 'SYNC_STATS', 'SETTINGS', 'BENCH_PUT', 'QUERY_STATS', 'GC_STATUS', 'SHRINK_QUOTA')},
+    **{n: 'fragment and segment store, not the metadata store' for n in (
+        'GET_CHUNK', 'PUT_CHUNK', 'REBUILD_PUT', 'PUT_ORPHAN_DELETE', 'PUT_SEGMENT', 'GET_SEGMENT', 'SEGMENT_AUDIT',
+        'GC_SEGMENT_BATCH', 'GC_FRAG_BATCH', 'GC_INODE_BATCH', 'DATA_COMMIT', 'DATA_PROVE', 'PACK_COMPACT')},
+    'STORAGE_SESSION_FENCE': 'session epochs only grow',
+    **{n: 'the raft protocol and its administration' for n in (
+        'RAFT', 'RAFT_STATUS', 'RAFT_RESYNC', 'RAFT_STEP_DOWN', 'KV_DIGEST')}}
+listed = STAMPED + OWN + list(PENDING) + list(NONE)
+assert len(listed) == len(set(listed)), 'a type is listed twice'
+assert requests == set(listed), 'unclassified: %s; gone: %s' % (requests - set(listed), set(listed) - requests)
+
+
+def block(name):
+    """The handler's case for NAME, up to the next case at the same depth."""
+    at = handler.index('case EFS_MSG_%s:' % name, handler.index('server_raft_host_request_begin();'))
+    end = re.compile(r'\n        case EFS_MSG_(?!%s:)' % name).search(handler, at + 1)
+    return handler[at:end.start() if end else len(handler)]
+
+
+for n in STAMPED:
+    if n in ('INODE_GETATTR', 'PUBLICATION_STATUS'):   # a send shared with types that are not replaced here
+        assert 'type == EFS_MSG_%s ? stamped_send(' % n in handler, n + ' answers without the stamp'
+    else:
+        assert 'stamped_send(' in block(n), n + ' answers without the stamp'
+assert 'req->op == EFS_XATTR_GET || req->op == EFS_XATTR_LIST' in block('XATTR'), 'SET and REMOVE are not replaced'
+for n in OWN:
+    assert 'server_raft_host_read_stable(stamp)' in block(n), n + ' answers without the stamp'
+assert handler.index('uint64_t stamp = server_raft_host_read_stamp();') < handler.index(
+    'server_raft_host_request_begin();'), 'the stamp is not taken before the request is served'
+
+a = handler.index('static int stamped_send(')
+send = handler[a:handler.index('\n}\n', a) + 3]
+code = r'''
+#include <assert.h>
+#include <stdio.h>
+#include "efs/common.h"
+static int stable, sent; static uint8_t got_type, got[1 << 20]; static uint32_t got_len;
+int server_raft_host_read_stable(uint64_t stamp){ assert(stamp == 4); return stable; }
+int server_raft_host_active(void){ return 1; }
+#include "not_running_reply.h"
+int efs_conn_send_msg(struct efs_conn *c, uint8_t type, const void *p, uint32_t len)
+{ (void)c; sent++; got_type = type; got_len = len; memcpy(got, p, len); return 0; }
+''' + send + r'''
+int main(void){
+    static uint8_t mine[64]; memset(mine, 7, sizeof(mine));
+    stable = 1;
+    assert(!stamped_send(0, EFS_MSG_INODE_LOOKUP, 0, 0, 4, EFS_MSG_INODE_LOOKUP_REPLY, mine, sizeof(mine)));
+    assert(sent == 1 && got_len == sizeof(mine) && got[0] == 7);
+    stable = 0;
+    for (size_t i = 0; i < sizeof(not_running_table) / sizeof(not_running_table[0]); i++) {
+        const struct not_running_entry *e = &not_running_table[i];
+        if (e->request == EFS_MSG_RAFT_MKFS) continue;
+        sent = 0;
+        assert(!stamped_send(0, e->request, 0, 0, 4, e->reply, mine, sizeof(mine)));
+        assert(sent == 1 && got_type == e->reply && got_len == e->len && got[e->status] == EFS_INODE_RPC_NOT_PRIMARY);
+        for (uint32_t b = 0; b < e->len; b++)   /* no data: nothing but the status (and READDIR's format) */
+            assert(!got[b] || b == e->status || e->request == EFS_MSG_INODE_READDIR);
+    }
+    sent = 0;                                   /* a type the table lacks keeps fail-closed: nothing is sent */
+    assert(stamped_send(0, EFS_MSG_HEARTBEAT, 0, 0, 4, EFS_MSG_HEARTBEAT_ACK, mine, 1) == -1 && !sent);
+    puts("PASS"); return 0;
+}
+'''
+with tempfile.TemporaryDirectory() as d:
+    Path(d, 't.c').write_text(code)
+    exe = Path(d, 't')
+    subprocess.run([*shlex.split(os.environ.get('CC', 'cc')), '-std=gnu11', '-Wall', '-Wextra', '-Werror',
+                    '-Wno-unused-function', '-Wno-unused-parameter', '-Iinclude', '-Isrc/server', '-Ideps/blake3',
+                    str(Path(d, 't.c')), '-o', str(exe)], cwd=root, check=True)
+    r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+    print(r.stdout + r.stderr, end='')
+    sys.exit(r.returncode)
