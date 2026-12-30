@@ -362,7 +362,7 @@ PLAIN_OK = {
     'host_unlink_impl': (1, 'the parent of the removed name (as rmdir)'),
     'host_remove_reply': (1, 'the reply stat of an inode just unlinked (a miss falls back to the receipt)'),
     'server_raft_host_setattr': (1, 'after a known receipt: NOT_FOUND answers OK because the effect already happened'),
-    'server_raft_host_rename_at': (1, 'the source parent (a resolved directory, it holds the source name)'),
+    'server_raft_host_rename_at': (2, 'the source parent (a resolved directory, it holds the source name) and the replaced victim (NOT_FOUND becomes STALE, the client re-runs)'),
     'host_resolve_caught_up': (1, 'NOT_FOUND maps to BUSY: the caller retries'),
     'host_try_single_append_inode': (1, 'speculative append-file row after fresh inode-group proof, not a directory parent; an unhandled miss/error rejoins the full authority and reload, whose NOT_FOUND maps to BUSY'),
     'host_append_owner': (1, 'the content epoch for a granted reply, with no quorum read: a miss answers epoch 0, which only makes a later owed end refused'),
@@ -395,7 +395,7 @@ def census(src):
             fn = m.group(1)
         if fn == 'host_get_dir_row':
             continue
-        plain[fn] = plain.get(fn, 0) + len(re.findall(r'efs_meta_apply_get_inode\(', line))
+        plain[fn] = plain.get(fn, 0) + len(re.findall(r'efs_meta_apply_get_inode(?:_image)?\(', line))  # K681: with the row's bytes
         helper[fn] = helper.get(fn, 0) + len(re.findall(r'host_get_dir_row\(', line))
     return ({k: v for k, v in plain.items() if v}, {k: v for k, v in helper.items() if v})
 
