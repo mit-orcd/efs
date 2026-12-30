@@ -17637,6 +17637,7 @@ void server_raft_host_mkfs(struct efs_msg_raft_mkfs_reply *out)
         out->rc = EFS_ERR_NOT_PRIMARY;
         return;
     }
+again:
     out->salt = __atomic_load_n(&h->salt, __ATOMIC_ACQUIRE);
     if (__atomic_load_n(&h->formed, __ATOMIC_ACQUIRE) &&
         !host_hosts(h, EFS_RAFT_GROUP_SHARD)) {
@@ -17684,6 +17685,9 @@ void server_raft_host_mkfs(struct efs_msg_raft_mkfs_reply *out)
         }
         for (int tries = 0; tries < 100 && !ready; tries++) {
             ready = host_formation_ready(h, &want, missing, sizeof(missing));
+            /* K629: the automatic formation completed during this wait: answer as for a formed cluster. */
+            if (__atomic_load_n(&h->formed, __ATOMIC_ACQUIRE))
+                goto again;
             if (!ready)
                 usleep(200000);
         }
