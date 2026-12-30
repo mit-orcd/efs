@@ -75,7 +75,8 @@ assert handler.index('uint64_t stamp = server_raft_host_read_stamp();') < handle
 host = (root / 'src/server/raft_host.c').read_text()
 report = host[host.index('static void host_report_once('):host.index('static int host_report_blocked(const')
               if 'static int host_report_blocked(const' in host else host.index('void server_raft_host_report(')]
-assert report.count('host_pub_moved(seen, i, count)') == 2 and report.count('seen = server_raft_host_read_stamp();') == 2, 'pack'
+assert report.count('host_pub_moved(seen, i, count)') == 2 and report.count('seen = server_raft_host_read_stamp();') == 1, 'pack'
+assert report.index('seen = server_raft_host_read_stamp();') < report.index('efs_meta_apply_get_inode('), 'before the first row read'
 assert report.index('read_stable(u->stamp)') < report.index('host_pub_place(&units, bat)'), 'before placing'
 
 # the queries answered inside raft_host.c come through RAFT_MKFS: every EFS_MD_REQ_* is one that only reads (replaced

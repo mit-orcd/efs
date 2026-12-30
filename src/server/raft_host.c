@@ -34568,6 +34568,8 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
         memset(bat, 0, sizeof(bat));
         for (unsigned n = 0; n < HOST_NGROUPS; n++) bat[n].session = session;
         memset(ic, 0, sizeof(ic));
+        /* K664: before the first row read; every unit's verdict may use these rows */
+        uint64_t seen = server_raft_host_read_stamp();
         /* One get_inode per ino, then one ACTIVATE_LANE mask per ino
          * (was up to 64 propose_wait rounds on a new file). */
         for (i = 0; i < count && rc == EFS_OK; i++) {
@@ -34731,7 +34733,6 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                     if (efs_raft_shard_group(efs_kv_lane_shard(recs[j].ino, recs[j].chunk_index % EFS_META_LANES)) !=
                         efs_raft_shard_group(efs_kv_inode_shard(recs[j].ino)))
                         host_pub_unit_other = 1;
-                uint64_t seen = server_raft_host_read_stamp();
                 for (j = i; u && rc == EFS_OK && j <= e; j++) {
                     clen = 0;
                     rc = host_pub_pack(h, &recs[j], size, &hint, 1, cached, session, 0,
@@ -34784,7 +34785,6 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                 continue;
             }
             t0 = now_us_();
-            uint64_t seen = server_raft_host_read_stamp();
             rc = host_pub_pack(h, &recs[i], size, &hint, 1, cached, session, 0, cmd, &clen,
                                &lg);
             t_pack += now_us_() - t0;
