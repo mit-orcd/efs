@@ -113,7 +113,8 @@ static void *fixture_calloc(size_t n,size_t size) {
 static unsigned append_closed;
 void efs_client_append_closed(efs_ino_t ino){assert(ino==42);append_closed++;}
 /* K625: no append of this mount is unstored in these cells, so the last release does not try the give-back. */
-static __thread efs_ino_t t_give_back_held __attribute__((unused));
+static __thread efs_ino_t t_give_back_held __attribute__((unused)), t_give_back_releaser __attribute__((unused));
+uint64_t efs_client_append_granted(efs_ino_t i){(void)i;return 0;}
 static int give_back_due(efs_ino_t i,int*slot,uint64_t*from){(void)i;(void)slot;(void)from;return 0;}
 static void append_unlock(efs_ino_t i){(void)i;abort();}
 void efs_client_give_back_unclaim(int slot){(void)slot;abort();}

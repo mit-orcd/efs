@@ -718,7 +718,10 @@ static int efs_open_release_pending_run(efs_ino_t ino)
     pthread_mutex_lock(&g_open_mu);
     struct efs_open_ref *done = open_ref_find(ino);
     if (done && !done->n && done->close_pending && !done->wait_count) {
-        efs_client_append_closed(ino); /* K188: the row goes, nothing is owed any more */
+        /* K188: the row goes, nothing is owed any more. K625: not when an open() finishes the CLOSE of an unstored
+         * append: the row it makes next needs the entry for its own last close. */
+        if (t_give_back_releaser == ino || !efs_client_append_granted(ino))
+            efs_client_append_closed(ino);
         open_ref_unlink(done);
         free(done);
     }
