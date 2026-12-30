@@ -51,7 +51,10 @@ at the old end.
 **One member stopped** (SIGSTOP 40 s). `scripts/evidence/k625/stopped_close.py TREE` runs unchanged on base and head, three
 rounds each at `f79ad81a2f` against `4cfe00f5aa`: the `close()` with member 2 stopped returned `EIO` in 5.7 to 6.0 s on both
 ("no quorum"), and 45 s later both showed the same: `stat()` `EIO` on the other mount, the grown size on the writing mount.
-So that errno and time are not from this change. On the repair the mount then logs `give-back-kept ... reason=flush rc=-8`
+So that errno and time are not from this change. A second run with the `stat()` timed and repeated (`d835d13338`, two rounds
+each on base and head, fcstor006): that `EIO` is the first `stat()` only (30001 ms, `reply-eio call=attr-resume`, the member
+it had stopped hearing); the next answered in 162 ms with size 135168 and the appended bytes not there. Once member 3 had
+room, both mounts read the appended bytes 45 s later, with no reopen; which background path stored them was not traced. On the repair the mount then logs `give-back-kept ... reason=flush rc=-8`
 and sends the plain CLOSE, also for the file closed just before the stop, whose release was still in its last attempt. In the
 cell (`K625_STOP=2`, `4403b6d33c`) the other mount saw the grown size without the appended bytes: the first "K625 remains
 when" line.
