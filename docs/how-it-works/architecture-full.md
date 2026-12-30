@@ -1908,6 +1908,8 @@ Mike, typed in the reviewer's session and relayed to the tech lead, asked what e
   join adds over what was read.
 - A test beyond the chart that a session holds necessary is neither run nor dropped quietly: it is named to the reviewer with
   its reason and duration, and Mike decides.
+- First case, the same day: asked "Should the 10-minute test that opens a 1.0.3 store with 1.0.4 stay in the 1.0.4 release
+  run?", Mike answered "ok". It stays, once, for this release only.
 
 ### D260 (Dec 30, 2026): no speed comparison in the release test of 1.0.4; the test process is the one in the tracker
 
