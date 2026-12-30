@@ -119,6 +119,15 @@ def cell(cluster, owner, peer, fds, work):
             break
     else:
         raise AssertionError('no file on the same open-edge stripe')
+    # 'over': like 'mid', and a second descriptor overwrites below the stored end, in the same chunk, unpublished.
+    old['over'] = CHUNK - 1000
+    fds['over'] = os.open(owner.path / 'over', os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    assert os.pwrite(fds['over'], stored[:old['over']], 0) == old['over']
+    os.fsync(fds['over'])
+    for _ in range(3):
+        assert os.pwrite(fds['over'], stored[:PART], 0) == PART
+        os.fsync(fds['over'])
+    fds['over-p'] = os.open(owner.path / 'over', os.O_WRONLY)
     # Fill member 3 from the peer, so the owner has no refusal to remember and its write() is not refused up front
     # (K176). Large files first, then small ones, each until one is refused.
     for size in (1 << 20, CHUNK, PART):
@@ -307,6 +316,12 @@ def cell(cluster, owner, peer, fds, work):
             check('no append is staged over an unpublished pwrite(), so nothing is dropped',
                   not lines_of or bool(err))
 
+    patch, at = k.payload('k625-over', 100), old['over'] - 2000
+    wrote, err = outcome(os.pwrite, fds['over-p'], patch, at)
+    print(f'over: overwrite below the stored end={wrote} {name_of(err)}', flush=True)
+    for fd in ('over-p', 'over'):
+        print(f'over: close()={name_of(outcome(os.close, fds.pop(fd))[1])}', flush=True)
+
     # A flush takes the append stripe and then waits for the publication slot: the releaser must not hold the slot and
     # wait for the stripe.
     def count(tag):
@@ -412,6 +427,32 @@ def cell(cluster, owner, peer, fds, work):
               flush=True)
         landed = landed and not err and not flushed and (size, tail) == (CHUNK + len(end), end)
     check('f later appends land at the old end', landed)
+
+    # 'over' again, with room: the bytes written after the reopen must all land, and nothing may answer EIO.
+    time.sleep(2)
+    seen = look(peer.path / 'over', 0)
+    print(f'over: before the reopen the peer sees st_size={seen[0]}', flush=True)
+    said_over = {}
+    fd, said_over['open'] = outcome(os.open, owner.path / 'over', os.O_WRONLY)
+    first, second = k.payload('k625-over-1', PART), k.payload('k625-over-2', PART)
+    end = old['over']
+    if fd is not None:
+        said_over['pwrite'] = outcome(os.pwrite, fd, first, end)[1]
+        app, said_over['open-append'] = outcome(os.open, owner.path / 'over', os.O_WRONLY | os.O_APPEND)
+        if app is not None:
+            said_over['append'] = outcome(os.write, app, second)[1]
+            said_over['fsync-append'] = outcome(os.fsync, app)[1]
+            said_over['close-append'] = outcome(os.close, app)[1]
+        said_over['fsync'] = outcome(os.fsync, fd)[1]
+        said_over['close'] = outcome(os.close, fd)[1]
+    got = (peer.path / 'over').read_bytes()
+    base = stored[:old['over']]
+    patched = base[:at] + patch + base[at + len(patch):]
+    print(f'over: after the reopen {({n: name_of(e) if e else "ok" for n, e in said_over.items()})}; peer st_size='
+          f'{len(got)}; overwrite {"there" if got[:end] == patched else "gone" if got[:end] == base else "NEITHER"}; '
+          f'pwrite bytes {got[end:end + PART] == first}; appended bytes {got[end + PART:] == second}', flush=True)
+    check('over: after a reopen every accepted byte lands and nothing answers EIO',
+          not any(said_over.values()) and got in (base + first + second, patched + first + second))
 
     said = re.findall(r'^.*? give-back ino=.*$', owner.logp.read_text(errors='replace'), re.M)
     print(*said, sep='\n', flush=True)
