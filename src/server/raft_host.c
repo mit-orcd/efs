@@ -22900,6 +22900,19 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
                 hint = hh;
         }
     }
+    if (rc == EFS_ERR_NOT_FOUND) { /* K652: the parent directory is gone; an applied create sent again still has its receipt */
+        if (!host_hosts(h, EFS_RAFT_GROUP_SHARD) || !host_hosts(h, EFS_RAFT_GROUP_SHARD2)) {
+            uint8_t need[2];
+            host_need_both(need);
+            host_fwd_create(h, parent, name, mode, uid, gid, flags, owner, q, out, need, 2, target, target_len);
+            return;
+        }
+        int hit = host_k652_receipt_gone(h, parent, name, 0, q, &hint, out);
+        if (hit > 0)
+            return;
+        if (hit < 0)
+            rc = hit;
+    }
     if (rc == EFS_OK) {
         /* Pending CREATE uses the same committed participant floor as other
          * namespace mutations. First touch still registers/establishes it;
