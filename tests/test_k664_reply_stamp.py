@@ -70,6 +70,14 @@ for n in OWN:
 assert handler.index('uint64_t stamp = server_raft_host_read_stamp();') < handler.index(
     'server_raft_host_request_begin();'), 'the stamp is not taken before the request is served'
 
+# REPORT judges from the store before each unit: each verdict is taken back if an import touched the store since
+# before its first read, at both pack sites and once more before anything is placed
+host = (root / 'src/server/raft_host.c').read_text()
+report = host[host.index('static void host_report_once('):host.index('static int host_report_blocked(const')
+              if 'static int host_report_blocked(const' in host else host.index('void server_raft_host_report(')]
+assert report.count('host_pub_moved(seen)') == 2 and report.count('seen = server_raft_host_read_stamp();') == 2, 'pack'
+assert report.index('host_pub_moved(u->stamp)') < report.index('host_pub_place(&units, bat)'), 'before placing'
+
 a = handler.index('static int stamped_send(')
 send = handler[a:handler.index('\n}\n', a) + 3]
 a = handler.index('static int import_replaces(')
