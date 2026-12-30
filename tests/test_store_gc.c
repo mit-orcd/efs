@@ -163,6 +163,14 @@ static int probe_get(struct efsd_server *s,struct efs_export *ex,efs_ino_t ino,u
  if(rc==EFS_OK)assert(ok==EFS_STORE_SUM_PRESENT&&len==EFS_FRAGMENT_SIZE&&!memcmp(out,body,len));
  return rc;
 }
+/* Keep checking the original search order when no location is known at all,
+ * as after an allocation failure or for a file copied in externally. */
+static void forget_root_locations(void)
+{
+ memset(frag_loc_cache,0,sizeof(frag_loc_cache));
+ if(frag_idx)memset(frag_idx,0,frag_idx_cap*sizeof(*frag_idx));
+ frag_idx_count=0;
+}
 static void test_root_probe(const uint8_t *body)
 {
  static struct efsd_server s={.id=3,.node_count=1,.storage_path_count=NROOTS,.nwriters=2};
@@ -191,15 +199,19 @@ static void test_root_probe(const uint8_t *body)
  for(uint32_t ci=0;ci<64;ci++)
   assert(probe_get(&s,&ex,600,ci,body,out)==(home[ci]<NROOTS-1?EFS_OK:EFS_ERR_NOT_FOUND));
  s.storage_path_count=NROOTS;
- /* Written outside its home (home full or failed): home, then 0..n-1. */
+ /* Written outside its home (home full or failed): the retained location,
+  * or, without one, home followed by 0..n-1. */
  for(int r=0;r<NROOTS;r++){
   if(r==h)continue;
   assert(!server_unlink_fragment_files(&s,&ex,600,hc,0));
   efs_tls_write_root=r;
   assert(!server_write_fragment_with_sum_sync(&s,&ex,600,hc,0,body,EFS_FRAGMENT_SIZE,sum));
+  assert(!probe_get(&s,&ex,600,hc,body,out)&&!probe_misses);
+  forget_root_locations();
   assert(!probe_get(&s,&ex,600,hc,body,out)&&probe_misses==1+r-(h<r));
   if(r==h-1||r==h+1){
    /* Home unreadable: the good copy is served from either side. */
+   forget_root_locations();
    bad_root=dir[h];assert(!probe_get(&s,&ex,600,hc,body,out));bad_root=NULL;
    /* Home missing altogether: found. */
    char away[EFS_TEST_PATH+8];snprintf(away,sizeof(away),"%s.away",dir[h]);
@@ -215,6 +227,8 @@ static void test_root_probe(const uint8_t *body)
   int old=(int)((uint32_t)(k^(k>>32))%NROOTS),new=(int)(path_spread_hash(&s,4096*5,ci,0)%NROOTS);
   efs_tls_write_root=old;
   assert(!server_write_fragment_with_sum_sync(&s,&ex,4096*5,ci,0,body,EFS_FRAGMENT_SIZE,sum));
+  assert(!probe_get(&s,&ex,4096*5,ci,body,out)&&!probe_misses);
+  forget_root_locations();
   assert(!probe_get(&s,&ex,4096*5,ci,body,out));
   assert(probe_misses==(old==new?0:1+old-(new<old)));
   extra+=probe_misses;probe_misses=0;
@@ -247,6 +261,7 @@ static void test_root_probe(const uint8_t *body)
   assert(!server_read_fragment_with_sum(&s,&ex,600,hc,0,out,&len,got,&ok)); /* cache hit */
   assert(ok==EFS_STORE_SUM_PRESENT&&len==EFS_FRAGMENT_SIZE&&!memcmp(out,body,len));
   uint64_t refused=server_fragment_refusals();
+   forget_root_locations();
   assert(!probe_get(&s,&ex,600,hc,body,out));
   /* Logged when the scan meets it: at home, or before the good copy. */
   assert(server_fragment_refusals()==refused+(pair[i][0]==h||pair[i][0]<pair[i][1]));

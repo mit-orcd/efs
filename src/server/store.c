@@ -521,6 +521,208 @@ static void frag_loc_note(efs_export_id_t export_id, efs_ino_t ino,
 static void frag_gc_note_write(const struct efs_export *ex, efs_ino_t ino, uint32_t chunk_index,
                                uint32_t fragment_index, uint32_t root);
 
+/* K505: locations of fragments stored away from their home root. Unlike
+ * frag_loc_cache, entries are not displaced by other fragments or generations.
+ * The index is only a hint: every read is verified, and a missing entry falls
+ * back to the ordinary scan. Out of memory leaves the ordinary scan in use. */
+struct frag_idx_entry {
+    uint64_t hash, ino, gen;
+    uint32_t eid, ci, fi, root1;
+};
+static pthread_rwlock_t frag_idx_lock = PTHREAD_RWLOCK_INITIALIZER;
+static struct frag_idx_entry *frag_idx;
+static size_t frag_idx_cap, frag_idx_count;
+static __thread struct efsd_server *t_frag_idx_server;
+static __thread uint32_t t_frag_idx_root;
+
+static struct frag_idx_entry frag_idx_key(efs_export_id_t eid, efs_ino_t ino,
+                                          uint32_t ci, uint32_t fi, uint64_t gen)
+{
+    struct frag_idx_entry e = { .ino = ino, .gen = gen, .eid = eid, .ci = ci, .fi = fi };
+    uint64_t h = (uint64_t)ino * 0x9e3779b97f4a7c15ull;
+    h ^= (uint64_t)ci * 0xbf58476d1ce4e5b9ull;
+    h ^= (uint64_t)fi * 0x94d049bb133111ebull;
+    h ^= (uint64_t)eid * 0x2545f4914f6cdd1dull;
+    h ^= gen * 0xd6e8feb86659fd93ull;
+    h ^= h >> 30; h *= 0xbf58476d1ce4e5b9ull;
+    h ^= h >> 27; h *= 0x94d049bb133111ebull;
+    h ^= h >> 31;
+    e.hash = h;
+    return e;
+}
+
+/* The slot of the key, or the empty slot where it belongs. */
+static size_t frag_idx_find(const struct frag_idx_entry *k)
+{
+    size_t i = (size_t)k->hash & (frag_idx_cap - 1);
+    while (frag_idx[i].root1) {
+        const struct frag_idx_entry *e = &frag_idx[i];
+        if (e->hash == k->hash && e->ino == k->ino && e->gen == k->gen &&
+            e->eid == k->eid && e->ci == k->ci && e->fi == k->fi)
+            break;
+        i = (i + 1) & (frag_idx_cap - 1);
+    }
+    return i;
+}
+
+static int frag_idx_resize(size_t cap)
+{
+    if (cap > SIZE_MAX / sizeof(*frag_idx)) return -1;
+    struct frag_idx_entry *next = calloc(cap, sizeof(*next));
+    if (!next) return -1;
+    for (size_t i = 0; i < frag_idx_cap; i++) {
+        if (!frag_idx[i].root1) continue;
+        size_t j = (size_t)frag_idx[i].hash & (cap - 1);
+        while (next[j].root1) j = (j + 1) & (cap - 1);
+        next[j] = frag_idx[i];
+    }
+    free(frag_idx);
+    frag_idx = next;
+    frag_idx_cap = cap;
+    return 0;
+}
+
+static int frag_idx_get(struct frag_idx_entry k, uint32_t *root)
+{
+    if (!__atomic_load_n(&frag_idx_count, __ATOMIC_ACQUIRE)) return 0;
+    int found = 0;
+    pthread_rwlock_rdlock(&frag_idx_lock);
+    if (frag_idx_cap) {
+        size_t i = frag_idx_find(&k);
+        if (frag_idx[i].root1) {
+            *root = frag_idx[i].root1 - 1;
+            found = 1;
+        }
+    }
+    pthread_rwlock_unlock(&frag_idx_lock);
+    return found;
+}
+
+static void frag_idx_note(struct efsd_server *s, struct frag_idx_entry k, uint32_t root)
+{
+    uint32_t n = s->storage_path_count;
+    if (n <= 1 || !k.gen || root >= n ||
+        root == path_spread_hash(s, k.ino, k.ci, k.fi) % n)
+        return;
+    uint32_t old;
+    if (frag_idx_get(k, &old) && old == root) return;
+    pthread_rwlock_wrlock(&frag_idx_lock);
+    size_t i = frag_idx_cap ? frag_idx_find(&k) : 0;
+    int exists = frag_idx_cap && frag_idx[i].root1;
+    if (!exists && (!frag_idx_cap || (__atomic_load_n(&frag_idx_count, __ATOMIC_RELAXED) + 1) > frag_idx_cap - frag_idx_cap / 4)) {
+        size_t cap = frag_idx_cap ? frag_idx_cap * 2 : 1024;
+        if (cap < frag_idx_cap || frag_idx_resize(cap)) {
+            pthread_rwlock_unlock(&frag_idx_lock);
+            return;
+        }
+        i = frag_idx_find(&k);
+    }
+    k.root1 = root + 1;
+    frag_idx[i] = k;
+    if (!exists)
+        __atomic_store_n(&frag_idx_count, __atomic_load_n(&frag_idx_count, __ATOMIC_RELAXED) + 1, __ATOMIC_RELEASE);
+    pthread_rwlock_unlock(&frag_idx_lock);
+}
+
+/* Remove only the recorded root: deleting another copy must retain the hint.
+ * root_path, when given, names that root without scanning the other roots. */
+static void frag_idx_drop(struct efsd_server *s, struct frag_idx_entry k,
+                          const char *root_path, size_t root_len, int all_roots,
+                          uint32_t root)
+{
+    if (!__atomic_load_n(&frag_idx_count, __ATOMIC_ACQUIRE)) return;
+    uint32_t old;
+    if (!frag_idx_get(k, &old)) return;
+    pthread_rwlock_wrlock(&frag_idx_lock);
+    size_t i = frag_idx_cap ? frag_idx_find(&k) : 0;
+    if (frag_idx_cap && frag_idx[i].root1) {
+        uint32_t at = frag_idx[i].root1 - 1;
+        int match = all_roots || at == root;
+        if (root_path)
+            match = s && at < EFS_MAX_STORAGE_PATHS &&
+                    strlen(s->storage_paths[at]) == root_len &&
+                    !memcmp(s->storage_paths[at], root_path, root_len);
+        if (match) {
+            size_t mask = frag_idx_cap - 1, j = i;
+            for (;;) {
+                j = (j + 1) & mask;
+                if (!frag_idx[j].root1) break;
+                size_t home = (size_t)frag_idx[j].hash & mask;
+                /* Keep j when its home lies cyclically in (i, j]. */
+                if (i <= j ? (i < home && home <= j) : (i < home || home <= j))
+                    continue;
+                frag_idx[i] = frag_idx[j];
+                i = j;
+            }
+            memset(&frag_idx[i], 0, sizeof(frag_idx[i]));
+            __atomic_store_n(&frag_idx_count, __atomic_load_n(&frag_idx_count, __ATOMIC_RELAXED) - 1, __ATOMIC_RELEASE);
+            if (frag_idx_cap > 1024 && __atomic_load_n(&frag_idx_count, __ATOMIC_RELAXED) < frag_idx_cap / 8)
+                (void)frag_idx_resize(frag_idx_cap / 2);
+        }
+    }
+    pthread_rwlock_unlock(&frag_idx_lock);
+}
+
+static int frag_idx_number(const char **p, uint64_t max, uint64_t *v)
+{
+    const char *q = *p;
+    uint64_t x = 0;
+    if (*q < '0' || *q > '9') return 0;
+    while (*q >= '0' && *q <= '9') {
+        unsigned d = (unsigned)(*q++ - '0');
+        if (d > max || x > (max - d) / 10) return 0;
+        x = x * 10 + d;
+    }
+    *p = q;
+    *v = x;
+    return 1;
+}
+
+static int frag_idx_parse(const char *p, struct frag_idx_entry *e)
+{
+    uint64_t eid, ino = 0, dir, ci, fi, gen, v;
+    if (strncmp(p, "/data/exports/", 14)) return 0;
+    p += 14;
+    if (!frag_idx_number(&p, UINT32_MAX, &eid) || *p++ != '/') return 0;
+    for (unsigned g = 0; g < EFS_INO_PATH_SEGS; g++) {
+        const char *start = p;
+        if (!frag_idx_number(&p, 9999, &v) || p - start != 4 || *p++ != '/') return 0;
+        if (ino > (UINT64_MAX - v) / 10000) return 0;
+        ino = ino * 10000 + v;
+    }
+    if (!frag_idx_number(&p, UINT32_MAX, &dir) || *p++ != '/' ||
+        !frag_idx_number(&p, UINT32_MAX, &ci) || *p++ != '.' ||
+        !frag_idx_number(&p, EFS_NUM_FRAGMENTS - 1, &fi) || *p++ != '.' ||
+        !frag_idx_number(&p, UINT64_MAX, &gen) || *p || !gen || dir != (ci >> 10))
+        return 0;
+    *e = frag_idx_key((efs_export_id_t)eid, (efs_ino_t)ino, (uint32_t)ci, (uint32_t)fi, gen);
+    return 1;
+}
+
+static void frag_idx_forget_path(struct efsd_server *s, const char *path)
+{
+    if (!s || !__atomic_load_n(&frag_idx_count, __ATOMIC_ACQUIRE)) return;
+    int saved = errno;
+    const char *p = path + strlen(path);
+    unsigned slashes = 0;
+    while (p > path) {
+        --p;
+        if (*p == '/' && ++slashes == 2 + EFS_INO_PATH_SEGS + 1)
+            break;
+    }
+    struct frag_idx_entry k;
+    if (slashes == 3 + EFS_INO_PATH_SEGS && p - path >= 13 &&
+        !memcmp(p - 13, "/data/exports", 13) && frag_idx_parse(p - 13, &k))
+        frag_idx_drop(s, k, path, (size_t)(p - 13 - path), 0, 0);
+    errno = saved;
+}
+
+static void frag_idx_usage_context(struct efsd_server *s, uint32_t root)
+{
+    t_frag_idx_server = s && s->storage_path_count > 1 ? s : NULL;
+    t_frag_idx_root = root;
+}
+
 int server_fragment_path(struct efsd_server *s, struct efs_export *ex,
                          efs_ino_t ino, uint32_t chunk_index, uint32_t fragment_index,
                          char *path, size_t path_len)
@@ -538,6 +740,8 @@ int server_fragment_path(struct efsd_server *s, struct efs_export *ex,
     frag_gc_note_write(ex, ino, chunk_index, fragment_index, root);
     frag_loc_note(ex->id, ino, chunk_index, fragment_index,
                   efs_tls_chunk_gen, root);
+    frag_idx_note(s, frag_idx_key(ex->id, ino, chunk_index, fragment_index,
+                                  efs_tls_chunk_gen), root);
     return 0;
 }
 
@@ -558,6 +762,8 @@ int server_unlink_fragment_files(struct efsd_server *s, struct efs_export *ex,
         snprintf(sum_path, sizeof(sum_path), "%s.sum", path);
         unlink(sum_path);
     }
+    frag_idx_drop(s, frag_idx_key(ex->id, ino, chunk_index, fragment_index,
+                                  efs_tls_chunk_gen), NULL, 0, 1, 0);
     return EFS_OK;
 }
 
@@ -649,6 +855,8 @@ static int gc_unlink_file(struct efsd_server *s, const char *path)
 {
     uint64_t start = gc_clock_us();
     int rc = unlink(path), saved_errno = errno;
+    if (rc == 0 || saved_errno == ENOENT)
+        frag_idx_forget_path(s, path);
     /* An already absent object is an idempotent success, not an I/O error. */
     gc_io_add(s, 1, start, 0, rc < 0 && saved_errno != ENOENT);
     errno = saved_errno;
@@ -2680,6 +2888,8 @@ int server_recovery_drop(struct efsd_server *s, const char *path, uint64_t bytes
     } else if (server_put_sync_void_all("recovery dropped a file under an unknown root") != EFS_OK)
         return EFS_ERR_IO;
     int removed_here = !unlink(path);
+    if (removed_here)
+        frag_idx_forget_path(s, path);
     if (!removed_here && errno != ENOENT)
         return EFS_ERR_IO;
     /* Account the physical effect even when the following namespace
@@ -3278,6 +3488,7 @@ static int read_fragment_verified(struct efsd_server *s, struct efs_export *ex,
     uint32_t n = s->storage_path_count ? s->storage_path_count : 1;
     uint32_t cached = n, home = 0;
     struct frag_loc *loc = NULL;
+    int indexed = 0;
     if (n != 1) {
         loc = &frag_loc_cache[frag_loc_slot(ex->id, ino, chunk_index,
                                             fragment_index)];
@@ -3289,6 +3500,15 @@ static int read_fragment_verified(struct efsd_server *s, struct efs_export *ex,
             FRAG_LOC_GET(loc, gen) == efs_tls_chunk_gen && root < n)
             cached = root;
         home = path_spread_hash(s, ino, chunk_index, fragment_index) % n;
+        if (cached == n) {
+            uint32_t indexed_root;
+            if (frag_idx_get(frag_idx_key(ex->id, ino, chunk_index, fragment_index,
+                                          efs_tls_chunk_gen), &indexed_root) &&
+                indexed_root < n) {
+                cached = indexed_root;
+                indexed = 1;
+            }
+        }
     }
     int failed = EFS_ERR_NOT_FOUND;
     for (uint32_t k = 0; k < n + 2; k++) {
@@ -3298,14 +3518,21 @@ static int read_fragment_verified(struct efsd_server *s, struct efs_export *ex,
         int rc = fragment_read_root(s, ri, ex, ino, chunk_index, fragment_index,
                                     data, data_len, checksum);
         if (rc == EFS_OK) {
-            if (loc && ri != cached)
+            if (loc && (ri != cached || indexed))
                 frag_loc_note(ex->id, ino, chunk_index, fragment_index,
                               efs_tls_chunk_gen, ri);
+            if (loc && ri != cached && ri != home)
+                frag_idx_note(s, frag_idx_key(ex->id, ino, chunk_index, fragment_index,
+                                              efs_tls_chunk_gen), ri);
             *sum_ok = EFS_STORE_SUM_PRESENT;
             return EFS_OK;
         }
-        if (ri == cached)
+        if (ri == cached) {
             FRAG_LOC_SET(loc, valid, 0);
+            if (indexed)
+                frag_idx_drop(s, frag_idx_key(ex->id, ino, chunk_index, fragment_index,
+                                              efs_tls_chunk_gen), NULL, 0, 0, ri);
+        }
         if (rc == EFS_ERR_FRAG_FORMAT || rc == EFS_ERR_FRAG_IDENTITY ||
             rc == EFS_ERR_CHECKSUM ||
             (failed == EFS_ERR_NOT_FOUND && rc != EFS_ERR_NOT_FOUND))
@@ -3492,6 +3719,9 @@ static uint64_t compute_dir_usage(const char *path, size_t root_len)
         if (S_ISDIR(st.st_mode)) {
             bytes = compute_dir_usage(full_path, root_len);
         } else if (S_ISREG(st.st_mode)) {
+            struct frag_idx_entry k;
+            if (t_frag_idx_server && frag_idx_parse(full_path + root_len, &k))
+                frag_idx_note(t_frag_idx_server, k, t_frag_idx_root);
             uint64_t payload;
             bytes = fragment_payload_bytes((uint64_t)st.st_size, &payload) == EFS_OK
                 ? payload : (uint64_t)st.st_size;
@@ -3529,7 +3759,9 @@ static void *usage_scan_worker(void *arg)
     for (;;) {
         uint32_t root = __atomic_fetch_add(&batch->next, 1, __ATOMIC_RELAXED);
         if (root >= batch->count) break;
+        frag_idx_usage_context(batch->server, root);
         batch->usage[root] = server_compute_usage(batch->server->storage_paths[root]);
+        frag_idx_usage_context(NULL, 0);
     }
     return NULL;
 }
