@@ -2655,6 +2655,90 @@ static int discard_send(void *net, const struct efs_raft_msg *msg)
     (void)net; (void)msg;
     return EFS_OK;
 }
+
+/* A solo proposal commits immediately. Count only reads of that entry. */
+static struct {
+    struct efs_raft_store *store;
+    uint64_t index;
+    uint32_t size;
+    unsigned gets, fail_at, applied;
+    int error;
+    uint8_t payload[4096];
+} short_apply;
+
+static int short_apply_get(void *ctx, uint64_t index, uint64_t *term,
+                           uint8_t *cmd, uint32_t *clen)
+{
+    if (index == short_apply.index) {
+        short_apply.gets++;
+        CHECK(cmd && *clen == (short_apply.gets == 1 ? 128 : short_apply.size),
+              "apply uses local storage first and exact allocation on retry");
+        if (short_apply.gets == short_apply.fail_at)
+            return short_apply.error;
+    }
+    return short_apply.store->get(ctx, index, term, cmd, clen);
+}
+
+static int short_apply_check(void *app, uint64_t index, uint64_t term,
+                             const uint8_t *cmd, uint32_t clen)
+{
+    (void)app;
+    CHECK(index == short_apply.index && term && clen == short_apply.size &&
+          cmd && memcmp(cmd, short_apply.payload, clen) == 0, "exact apply payload");
+    short_apply.applied++;
+    return EFS_OK;
+}
+
+static void test_short_apply(void)
+{
+    static const struct { uint32_t size; unsigned fail_at; int error; } cases[] = {
+        {0, 0, EFS_OK}, {1, 0, EFS_OK}, {128, 0, EFS_OK}, {129, 0, EFS_OK},
+        {4096, 0, EFS_OK}, {8, 1, EFS_ERR_INVAL}, {128, 1, EFS_ERR_IO},
+        {129, 2, EFS_ERR_IO}
+    };
+    struct efs_raft_store *st = efs_raft_mem_create(), ops;
+    struct efs_raft_cfg cfg = {0};
+    struct efs_raft *r;
+    CHECK(st != NULL, "short apply store");
+    if (!st) return;
+    short_apply.store = st;
+    short_apply.index = 0;
+    ops = *st;
+    ops.get = short_apply_get;
+    cfg.id = 0; cfg.n = 1; cfg.voters = 1; cfg.store = &ops;
+    cfg.store_ctx = st; cfg.send = discard_send; cfg.apply = short_apply_check;
+    cfg.election_ticks = 2; cfg.heartbeat_ticks = 1;
+    r = test_raft_new(&cfg);
+    CHECK(r != NULL, "short apply fixture");
+    if (!r) { efs_raft_mem_free(st); return; }
+    for (int i = 0; i < 8; i++) efs_raft_tick(r);
+    for (size_t i = 0; i < sizeof(short_apply.payload); i++)
+        short_apply.payload[i] = (uint8_t)(i + 1);
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        uint64_t idx = 0;
+        short_apply.index = efs_raft_applied(r) + 1;
+        short_apply.size = cases[i].size;
+        short_apply.fail_at = cases[i].fail_at;
+        short_apply.error = cases[i].error;
+        short_apply.gets = short_apply.applied = 0;
+        CHECK(efs_raft_propose(r, short_apply.payload, short_apply.size, &idx)
+              == cases[i].error, "apply propagates store result");
+        CHECK(idx == short_apply.index && efs_raft_commit(r) == idx, "committed");
+        if (short_apply.fail_at) {
+            CHECK(short_apply.gets == short_apply.fail_at && !short_apply.applied &&
+                  efs_raft_applied(r) == idx - 1, "failed get leaves entry pending");
+            short_apply.gets = short_apply.fail_at = 0;
+            CHECK(efs_raft_propose(r, NULL, 0, &idx) == EFS_OK, "retry via no-op");
+        }
+        CHECK(short_apply.gets == (short_apply.size <= 128 ? 1u : 2u),
+              "one read for short commands, two for larger commands");
+        CHECK(short_apply.applied == (short_apply.size != 0) &&
+              efs_raft_applied(r) == idx, "apply once in order, skip no-op");
+    }
+    efs_raft_free(r);
+    efs_raft_mem_free(st);
+}
+
 static int fail_cfg_save(void *ctx, uint32_t old, uint32_t next)
 {
     (void)ctx; (void)old; (void)next;
@@ -6154,6 +6238,7 @@ int main(int argc, char **argv)
         RUN(test_readindex_control);
         RUN(test_read_quorum_before_apply);
         RUN(test_read_applied_floor);
+        RUN(test_short_apply);
         RUN(test_follower_apply_retry);
         RUN(test_recv_batch);
         RUN(test_recv_batch_noop);

@@ -673,25 +673,28 @@ static int apply_committed(struct efs_raft *r)
     while (r->last_applied < r->commit_index) {
         uint64_t idx = r->last_applied + 1;
         uint64_t term = 0;
-        uint32_t clen = 0;
-        uint8_t *cmd = NULL;
+        uint8_t small[128], *cmd = small, *heap = NULL;
+        uint32_t clen = sizeof(small);
         int rc;
 
         if (idx <= r->snap_idx) {
             r->last_applied = r->snap_idx;
             continue;
         }
-        rc = r->store->get(r->store_ctx, idx, &term, NULL, &clen);
-        if (rc == EFS_ERR_INVAL) {
-            cmd = clen ? malloc(clen) : NULL;
-            if (clen && !cmd) {
+        /* Keep short commands local through the callback. A short buffer
+         * is the only get error that reports a larger required size. */
+        rc = r->store->get(r->store_ctx, idx, &term, cmd, &clen);
+        if (rc == EFS_ERR_INVAL && clen > sizeof(small)) {
+            heap = malloc(clen);
+            if (!heap) {
                 apply_note(r, EFS_ERR_NOMEM, idx);
                 return EFS_ERR_NOMEM;
             }
+            cmd = heap;
             rc = r->store->get(r->store_ctx, idx, &term, cmd, &clen);
         }
         if (rc != EFS_OK) {
-            free(cmd);
+            if (heap) free(heap);
             return rc;
         }
         if (is_cfg_cmd(cmd, clen)) {
@@ -705,14 +708,14 @@ static int apply_committed(struct efs_raft *r)
             beat_retract(r); /* K367: the peer set may have lost a member */
             rc = save_cfg(r);
             if (rc != EFS_OK) {
-                free(cmd);
+                if (heap) free(heap);
                 return rc;
             }
             maybe_leave(r);
         } else if (r->apply && clen > 0) {
             /* K545/K507: a failed apply is retried once per election timeout; heartbeats call here far more often. */
             if (r->apply_try_io && r->ticks - r->apply_try_tick < (uint64_t)r->election_ticks) {
-                free(cmd);
+                if (heap) free(heap);
                 return EFS_ERR_IO;
             }
             r->apply_try_tick = r->ticks;
@@ -720,7 +723,7 @@ static int apply_committed(struct efs_raft *r)
             r->apply_try_io = rc == EFS_ERR_IO || (rc == EFS_ERR_NOMEM && r->apply_try_io); /* no memory after EIO stays throttled */
             apply_note(r, rc, idx);
             if (rc != EFS_OK) {
-                free(cmd);
+                if (heap) free(heap);
                 /* K545: a failed read on a leader does not wait out low_capacity's dwell: the same read blocking may
                  * reach K507's halt first. The dwell stays for the other causes. */
                 if (rc == EFS_ERR_IO && r->role == EFS_RAFT_LEADER && !solo(r)) {
@@ -731,7 +734,7 @@ static int apply_committed(struct efs_raft *r)
                 return rc;
             }
         }
-        free(cmd);
+        if (heap) free(heap);
         r->last_applied = idx;
     }
     if (r->read_in_flight &&
