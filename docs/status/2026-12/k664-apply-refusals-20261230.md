@@ -16,12 +16,11 @@ Found by where each tag is written in `src/`; the rows each pass reads before pr
 | `DROP` | `host_drop_parts`, `host_txn_recover_one` | recovery: `host_leads()`; inside a request: that request's look |
 | `PACK_CANCEL` | `packer.c` | leader of the group only |
 | `PUT_TICKET_SETTLE`, `_BATCH` | the mount (`inode_rpc.c`), from its own uploads | no server row chooses it |
-| session `COLLECT`, `FENCE_LOC` | `session_revoke.c` | not read |
-| session `LEASE_LOCK_BATCH` | the session cleanup batch in `raft_host.c` | not read |
+| session `COLLECT`, `FENCE_LOC` | `session_revoke.c` | the coordinator's own values |
+| session `LEASE_LOCK_BATCH` | the session cleanup batch in `raft_host.c` | read proofs of both groups |
 
-**Open:** the daemon's passes carry no stamp, so there is no look before their proposals. "Led group only" keeps the
-led group's rows whole; it is not a cover for a row of the other group, whose replica here may be importing. That is the
-not-checked case under "The server's own readers" in the design page.
+The daemon's passes carry no stamp. What each reads of the group this member does not lead, and the one that needed
+a look (reap), is the table "The daemon's passes, row by row" in the design page.
 
 ## Per command
 
