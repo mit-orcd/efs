@@ -196,6 +196,14 @@ int main(void)
         CHECK(host_report_answer(EFS_ERR_STALE, seen, at - 1) == EFS_ERR_STALE, "after a proposal it stands");
         CHECK(host_report_answer(EFS_ERR_STALE, seen, at) == EFS_ERR_NOT_PRIMARY,
               "under an import with nothing proposed it is asked again");
+        /* a repack: only a verdict a row can give is replaced, the rest goes out as it is */
+        host_report_repacking = 1;
+        const int keeps[] = {EFS_ERR_BUSY, EFS_ERR_NO_QUORUM, EFS_ERR_NET, EFS_ERR_NOT_PRIMARY};
+        for (unsigned i = 0; i < 4; i++)
+            CHECK(host_report_answer(keeps[i], seen, at) == keeps[i], "no verdict from a row: as it is");
+        CHECK(host_report_answer(EFS_ERR_INVAL, seen, at) == EFS_ERR_STALE, "a repack's INVAL is asked again");
+        CHECK(host_report_answer(EFS_ERR_QUOTA, seen, at) == EFS_ERR_STALE, "a repack's QUOTA is asked again");
+        host_report_repacking = 0;
     }
     done(&f);
     host_request_read_groups = 1u << 0;
