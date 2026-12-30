@@ -8,9 +8,11 @@ No assertion on the time. The mount log is printed afterwards so that its lines 
 import os, signal, subprocess, sys, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import k33_daemons  # noqa: E402
 from k33_daemons import Cluster, Mount  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
+k33_daemons.EFSD = ROOT / 'efsd'  # the production daemon
 PART = 128 * 1024
 work = Path(os.environ['K581_WORK']) if os.environ.get('K581_WORK') else Path(os.environ.get('TMPDIR', '/tmp'))
 env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_TEST_')}
