@@ -6805,7 +6805,7 @@ static int host_remote_cmd(struct efs_raft_host *h,uint8_t group,
                           const uint8_t *cmd,uint32_t clen,
                           struct efs_msg_raft_mkfs_reply *rep,int prefer_rid)
 {
-    if (!clen || !md_query_reads(cmd[0])) /* K664: the peer checks its own stamp; a forwarded act is not taken back */
+    if (clen && !md_query_reads(cmd[0])) /* K664: the peer checks its own stamp; a forwarded act is not taken back */
         host_request_proposed = 1;
     if(host_cmd_resendable(cmd,clen))return host_remote_cmd_resend(h,group,cmd,clen,rep,prefer_rid);
     if(!host_submit_read_only(cmd,clen))return host_remote_cmd_impl(h,group,cmd,clen,rep,prefer_rid);
@@ -19018,13 +19018,14 @@ static int md_query_reads(uint8_t cmd)
     return 0;
 }
 
-struct host_moved_guard { uint64_t seen; uint8_t cmd; struct efs_msg_raft_mkfs_reply *out; };
+struct host_moved_guard { uint64_t seen; uint8_t cmd, proof_only; struct efs_msg_raft_mkfs_reply *out; };
 
 /* K664: on every way out of server_raft_host_submit(), for the daemon's own callers as for a connection's. A ticket's
  * admit and settle answer from the store too, and sent again they answer the same, so theirs is taken back as well. */
 static void host_submit_moved(const struct host_moved_guard *g)
 {
-    if (server_raft_host_read_stable(g->seen) ||
+    /* An empty command is a follower's read proof: an index from Raft, no row read. */
+    if (g->proof_only || server_raft_host_read_stable(g->seen) ||
         (server_raft_host_request_proposed() && !md_query_reads(g->cmd) &&
          g->cmd != EFS_MD_CMD_PUT_TICKET_ADMIT && g->cmd != EFS_MD_CMD_PUT_TICKET_SETTLE))
         return;
@@ -19038,7 +19039,7 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
 {
     __attribute__((cleanup(host_serving_forward_restore))) int serving_outer = host_serving_forward;
     __attribute__((cleanup(host_submit_moved))) const struct host_moved_guard moved = {
-        server_raft_host_read_stamp(), payload && plen > 1 ? payload[1] : 0, out};
+        server_raft_host_read_stamp(), payload && plen > 1 ? payload[1] : 0, plen == 1, out};
     uint8_t group;
     struct efs_raft_host *h = g_host;
     const uint8_t *cmd;

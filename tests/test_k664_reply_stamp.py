@@ -94,6 +94,10 @@ for fn in ('void server_raft_host_inodes_reaped(', 'int server_raft_host_pack_st
     body = host_text[host_text.index(fn):]
     assert 'server_raft_host_read_stable(seen)' in body[:body.index('\n}\n')], fn + ' answers without the stamp'
 
+# a follower's read proof (an empty command) reads no row: not taken back, and sending it on proposes nothing
+assert 'if (g->proof_only || server_raft_host_read_stable(g->seen)' in host_text, 'read proof'
+assert 'if (clen && !md_query_reads(cmd[0]))' in host_text, 'a sent read proof is not a proposal'
+
 a = handler.index('static int stamped_send(')
 send = handler[a:handler.index('\n}\n', a) + 3]
 a = handler.index('static int import_replaces(')
