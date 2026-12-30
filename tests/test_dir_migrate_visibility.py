@@ -33,6 +33,9 @@ end = source.index('\nstatic int host_dir_migrate(', start)
 head = r'''
 
 #include <efs/meta_apply.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <efs/dir_layout.h>
 #include <efs/txn.h>
 #include <efs/kv_key.h>

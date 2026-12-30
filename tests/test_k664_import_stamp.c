@@ -136,10 +136,15 @@ int main(void)
         server_raft_host_request_begin();
         uint64_t at = server_raft_host_read_stamp();
         if (by)
-            host_read_mark(f.h, f.h->g[0].group == EFS_RAFT_GROUP_SHARD ? 0u : 1u);
+        {
+            uint32_t sh = 0;
+            while (efs_raft_shard_group(sh) != f.h->g[0].group && sh < EFS_SESSION_BITS)
+                sh++;
+            host_read_mark(f.h, sh);
+        }
         else
             CHECK(!host_wait_applied(f.h, f.h->g[0].group, 0, NULL), "the wait passes");
-        CHECK(host_request_read_groups == 1u << 0, "the group is marked");
+        CHECK(host_request_read_groups == 1u << 0, by ? "a marked read counts its group" : "a wait counts its group");
         one_batch(&f);
         expect(server_raft_host_read_stable(at), 0, "an import after the wait or the marked read");
         done(&f);

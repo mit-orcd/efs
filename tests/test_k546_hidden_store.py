@@ -52,6 +52,9 @@ code = r'''
 #include "efs/telemetry.h"
 #include "efs/txn.h"
 #include <stddef.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <assert.h>
 #include <dirent.h>
 #include <errno.h>

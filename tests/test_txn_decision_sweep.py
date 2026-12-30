@@ -59,6 +59,9 @@ code = ''.join(define(n) for n in ('HOST_RETIRE_LEN', 'HOST_REC_AGE_NS', 'HOST_R
 #include "efs/txn.h"
 #include "efs/meta_apply.h" /* W77: RESOLVE/RETIRE apply through the publication stages */
 #include <assert.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
