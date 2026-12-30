@@ -38,7 +38,8 @@ def main():
         gate.write_bytes(b'')
         start, rc = time.monotonic(), 0
         try:
-            os.write(fd, data)
+            for at in range(0, len(data), 128 << 10): # one write() per chunk: separate records, not one unit
+                os.write(fd, data[at:at + (128 << 10)])
             os.fsync(fd)
             os.close(fd)
         except OSError as e:
