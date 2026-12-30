@@ -13085,7 +13085,8 @@ int efs_client_give_back_reject(efs_ino_t ino, uint64_t *from)
 static int give_back_blocked(efs_ino_t ino, uint64_t from)
 {
     uint32_t first = (uint32_t)(from / data_chunk_size());
-    int blocked = efs_rw_writing(ino) || pub_accepting(ino);
+    /* A byte given up earlier and still standing lies at or below `from`: the walk would start there. */
+    int blocked = efs_rw_writing(ino) || pub_accepting(ino) || efs_client_lost_byte(ino) != UINT64_MAX;
     for (uint32_t sh = 0; !blocked && sh < DCACHE_SHARDS; ++sh) {
         pthread_mutex_lock(&g_dcache.shard[sh]);
         for (uint32_t s = sh; s < DCACHE_SLOTS; s += DCACHE_SHARDS)
