@@ -61,12 +61,17 @@ def main():
         print(f'b, member 2 stopped: close()={err} {ms:.0f} ms', flush=True)
         cont.join()
         time.sleep(45)
-        fd = os.open(peer.path / 'b', os.O_RDONLY)
-        size, tail = os.fstat(fd).st_size, os.pread(fd, PART, CHUNK)
-        os.close(fd)
+        for what, mount in (('other', peer), ('writing', owner)):
+            st, serr, _ = timed(os.stat, mount.path / 'b')
+            fd, err, ms = timed(os.open, mount.path / 'b', os.O_RDONLY)
+            tail = None
+            if fd is not None:
+                tail, err, _ = timed(os.pread, fd, PART, CHUNK)
+                timed(os.close, fd)
+            print(f'b, 45 s later on the {what} mount: stat()={serr} st_size {st.st_size if st else "-"}; open/read={err} '
+                  f'after {ms:.0f} ms; appended bytes {"there" if tail == k.payload("b", PART) else "not there"}',
+                  flush=True)
         said = re.findall(rf'^.*\bino={ino}\b.*$', owner.logp.read_text(errors='replace'), re.M)
-        print(f'b, 45 s later on the other mount: st_size {size}, appended bytes '
-              f'{"there" if tail == k.payload("b", PART) else "not there"}', flush=True)
         print(*(line[:200] for line in said[:12]), sep='\n', flush=True)
     finally:
         cluster.stop_all()
