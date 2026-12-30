@@ -811,8 +811,9 @@ Historical October 22 legend (retained):
 | K685 | the rate of stat() falls into two groups between runs of one build: about 33,000 or 23,000 calls a second with 16 programs | speed of stat(); spread between equal runs | OPEN | no | [K685](k/K685.md) |
 | K686 | after a last close() that failed with EIO, appended bytes stay unstored: other mounts see the grown size without them until the writing mount can store them | client last close(), append reservation | OPEN | no | [K686](k/K686.md) |
 | K687 | chown() of a set-user-ID or set-group-ID file by a process that holds CAP_CHOWN but neither owns the file nor holds CAP_FOWNER returns EPERM; Linux returns 0 | client, chown() permission | OPEN | no | [K687](k/K687.md) |
+| K688 | a metadata leader sends log entries a second time when a late reply confirms only part of the batch it is waiting for | metadata, Raft replication, speed | OPEN | no | [K688](k/K688.md) |
 
-Current counts: 80 FIXED / 274 VERIFIED / 17 VERIFY / 24 CLOSED / 9 DECIDED / 283 OPEN (687 rows).
+Current counts: 80 FIXED / 274 VERIFIED / 17 VERIFY / 24 CLOSED / 9 DECIDED / 284 OPEN (688 rows).
 <!-- K-REGISTER:END -->
 
 
