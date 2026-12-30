@@ -14,7 +14,7 @@ import subprocess
 import sys
 import tempfile
 
-from k559_stubs import STUB, DEADLINE
+from k559_stubs import STUB, DEADLINE, NOW
 from sanitize_env import cflags, wrap
 
 root = Path(__file__).resolve().parents[1]
@@ -30,6 +30,7 @@ def swap(s, start, end, new):
 
 
 code = g['code'][:g['code'].index('int main(void){')]
+code = code.replace(NOW, '')  # this file links progress.c, whose clock it is
 # The writer's cache: a chunk it holds is served while unpublished, or while the map still names its generation.
 a = code.index('int efs_dcache_copy_unpub(')  # K185's holds nothing
 code = code[:a] + code[code.index('\n', a) + 1:]
