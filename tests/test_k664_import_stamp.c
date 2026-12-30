@@ -66,6 +66,8 @@ static void done(struct fixture *f)
     g_host = NULL;
     stub_applied = stub_snap_index = 0;
     stub_resync_pending = 0;
+    for (int i = 0; i < HOST_NGROUPS; i++)
+        efs_kv_import_close(f->h->g[i].import_im); /* an arm may leave its import half done */
     fixture_free(f);
 }
 
