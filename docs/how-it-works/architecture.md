@@ -1237,7 +1237,7 @@ stuck, because signals interrupt it and fencing tears it down.
 
 **Inode-scoped ephemeral state is keyed by `FileID`, not `ino`** — leases,
 locks and append reservations alike — so a delayed CLOSE or UNLOCK naming a
-previous occupant of a reused ino cannot release a live file's state. Any
+removed file cannot release a live file's state. Any
 operation acting through an inode handle validates the inode generation
 before mutating; a mismatch is a stale-handle error, never a silent no-op.
 
@@ -1559,8 +1559,8 @@ this document is the invariant they are measured against.
 - **Control plane** — the small Raft group that owns cluster membership and
   desired placement.
 - **FileID** — `(ino, inode_generation)`; the incarnation-scoped identity that
-  keys every persistent data-plane object, so a reused ino cannot inherit a
-  predecessor's in-flight writes.
+  keys every persistent data-plane object. A number is not handed out again
+  (K398), so no file inherits a predecessor's in-flight writes.
 - **Chunk generation** — the immutable version of a logical chunk's fragment
   set, named by a **globally unique candidate identity** (never a successor
   number); publication is atomic via metadata commit, and ordering comes from

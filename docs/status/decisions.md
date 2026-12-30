@@ -29,6 +29,12 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D254 (Dec 30, 2026): two more packages, 1.0.10 for Grok and 1.0.11 for Astra
+
+Mike, relayed by fable: "make one more package for grok 1.0.10", then "one more paclkage for astra 1.0.11". Rows, files, ports and
+clashes: [the package page](2026-12/packages-110-111-20261230.md). Both start from `v1.0.3-alpha` and are joined after 1.0.4 to 1.0.9.
+The release a row ends in stays Mike's decision.
+
 ## D253 (Dec 29, 2026): as much of the metadata database code as possible goes into 1.0.4
 
 Mike, typed in the tech lead's session: "merge as much as possible of the astra metadata db code changes into 1.0.4, does't have to
