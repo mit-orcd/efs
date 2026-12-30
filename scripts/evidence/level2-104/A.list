@@ -1,0 +1,22 @@
+r01|RENAME_LAYOUT=hashed python3 scripts/evidence/rename-over-dir/window.py even create
+r03|RENAME_LAYOUT=local python3 scripts/evidence/rename-over-dir/window.py even create
+r05|RENAME_LAYOUT=hashed python3 scripts/evidence/rename-over-dir/window.py even link
+r06|RENAME_LAYOUT=local python3 scripts/evidence/rename-over-dir/window.py even link
+r07|RENAME_LAYOUT=hashed python3 scripts/evidence/rename-over-dir/window.py even mkdir
+r08|RENAME_LAYOUT=local python3 scripts/evidence/rename-over-dir/window.py even mkdir
+r09|RENAME_LAYOUT=hashed python3 scripts/evidence/rename-over-dir/window.py even rename
+r10|RENAME_LAYOUT=local python3 scripts/evidence/rename-over-dir/window.py even rename
+r11|python3 scripts/evidence/rename-over-dir/window_unlink.py symlink
+r12|python3 scripts/evidence/rename-over-dir/window_unlink.py rename
+r33|python3 scripts/evidence/k664/replaced_reply_cell.py
+r34|python3 scripts/evidence/k664/report_unit_cell.py
+r35|python3 scripts/evidence/k664/dirty_group_cell.py
+k522|python3 tests/test_k522_rewind_mounted.py
+k589-fsync|python3 scripts/evidence/k589/stop_fsync_cell.py
+k589-ns-mkdir|python3 scripts/evidence/k589/stop_ns_cell.py mkdir
+k589-ns-rename|python3 scripts/evidence/k589/stop_ns_cell.py rename
+k589-cut|python3 scripts/evidence/k589/stop_cut_cell.py
+k590|python3 scripts/evidence/k589/resend_unhosted_cell.py
+k614-term|python3 tests/test_k614_second_signal.py TERM
+k614-hup|python3 tests/test_k614_second_signal.py HUP
+k626|python3 scripts/evidence/k626/open_unlink.py
