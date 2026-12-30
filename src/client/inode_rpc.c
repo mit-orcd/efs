@@ -2849,7 +2849,12 @@ static int rpc_mkfs_exchange(efs_node_id_t nid,struct efs_conn *conn,const uint8
 #endif
     if(!conn || efs_conn_send_msg(conn,EFS_MSG_RAFT_MKFS,body,len))return -1;
     efs_client_conn_await_reply(nid,conn);
-    return efs_conn_recv_msg(conn,type,payload,bytes);
+    int lost=efs_conn_recv_msg(conn,type,payload,bytes);
+#if EFS_FAULTS
+    /* a cut also loses the reply of a request already waiting at the member */
+    if(!lost && rpc_fault_cut("EFS_FAULT_CLIENT_CUT_FILE"))return -1;
+#endif
+    return lost;
 }
 
 /* Raw session replies carry an EFS rc, not an inode status byte. Keep this
@@ -5949,6 +5954,10 @@ int efs_client_delegation_next(uint32_t anchor, const struct efs_opid *id,
         return EFS_ERR_NET;
 #endif
     int rc = delegation_query(anchor, EFS_MD_REQ_DELEGATION_NEXT, *ino, *gen, id, &r, unparked);
+#if EFS_FAULTS
+    if (rpc_fault_cut("EFS_FAULT_CLIENT_POLL_CUT_FILE"))
+        return EFS_ERR_NET; /* a poll already parked when the cut began */
+#endif
     if (rc == EFS_OK) {
         *ino = r.index;
         *gen = r.salt;

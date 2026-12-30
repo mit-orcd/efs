@@ -9,6 +9,7 @@ Red before K675: the parked request answers ok when its 0.9 s run out, and only 
 Then two guards, one new mount each (A, with a second mount B writing): all of A's metadata requests are cut, or only
 its recall poll, A is fenced and B writes without fsync() or close(): no read() on A that began more than 1 s after B's
 write() returned gives the old bytes.
+The guards are red for a wrong build: EFS_READ_KEPT_PROOF_MS 10000 in include/efs/common.h.
 usage: test_k675_fence_wake.py. Needs FUSE and tests/faults/flock-client.
 """
 import os, re, subprocess, sys, tempfile, threading, time
@@ -44,14 +45,20 @@ def cut_off(c, env, work, name, hook):
             at = time.monotonic()
             try:
                 reads.append((at, 'old' if os.pread(fa, 4096, 0) == b'o' * 4096 else 'new'))
-            except OSError:
-                reads.append((at, 'error'))
+            except OSError as e:
+                reads.append((at, f'errno {e.errno}'))
             time.sleep(0.01)
     t = threading.Thread(target=read, daemon=True)
     t.start()
     time.sleep(1.5)
     assert reads and reads[-1][1] == 'old', f'{name}: A does not read its own file before the cut: {reads[-3:]}'
+    ino = os.fstat(fa).st_ino
+    before = a.text().count(f'read kept ino={ino} ')
+    time.sleep(0.5)
+    print(f'REC: {name}: {a.text().count(f"read kept ino={ino} ") - before} read()s from the kept view in 0.5 s '
+          f'before the cut; own right: {[l for l in a.text().splitlines() if f"ino={ino} " in l and "phase=" in l][-1:]}', flush=True)
     gate.touch()
+    cut = time.monotonic()
     fb = None
     try:
         out = fence.communicate(session + '\n', timeout=120)[0]
@@ -69,6 +76,9 @@ def cut_off(c, env, work, name, hook):
     os.close(fa)
     assert f'host-fault: {hook} taken' in a.text(), f'{name}: mount A never met its cut'
     late = max((at - written for at, what in reads if what == 'old' and at > written), default=0.0)
+    last = max((at - cut for at, what in reads if what == 'old'), default=0.0)
+    print(f'REC: {name}: the write() returned {written - cut:.3f} s after the cut, the last old read() started '
+          f'{last:.3f} s after it', flush=True)
     print(f'REC: {name}: longest old read() started {late:.3f} s after the write() returned; reads after it: '
           f'{sorted({what for at, what in reads if at > written})}', flush=True)
     return None if late <= 1.0 else f'{name}: old bytes {late:.3f} s after mount B stored new ones'
