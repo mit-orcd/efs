@@ -1146,6 +1146,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_declaration_gate_handler.py
 	python3 tests/test_rdma_fork_poller.py
 	python3 tests/test_k484_session_retry.py
+	python3 tests/test_k408_evict.py
 	python3 tests/test_kv_kind_unique.py
 	python3 tests/test_live_protocol_version.py
 	python3 tests/test_live_ticketed_put.py
