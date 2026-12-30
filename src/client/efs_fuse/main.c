@@ -1,6 +1,7 @@
 #include "delegation.h"
 #include "attr_wait.h"
 #include "efs/metrics.h"
+#include "efs/condclock.h"
 /* efs-fuse: mutation-gated operation wrappers, the operation table, destroy, startup and main. */
 #include "fuse_internal.h"
 #include "efs/busy_pace.h"
@@ -491,44 +492,162 @@ static void ll_removexattr(fuse_req_t req, fuse_ino_t ino, const char *name)
     efs_stop_mutation_leave();
 }
 
+/* K483. libfuse joins workers that are in a callback before its loop
+ * returns. Count exactly those callbacks, including reads outside the stop
+ * gate. A parked reply handed to another thread no longer holds a worker. */
+static unsigned active_callbacks;
+
+#define COUNT_CALL(op, params, args)                                      \
+    static void counted_##op params                                       \
+    {                                                                     \
+        __atomic_add_fetch(&active_callbacks, 1, __ATOMIC_RELAXED);       \
+        ll_##op args;                                                     \
+        __atomic_sub_fetch(&active_callbacks, 1, __ATOMIC_RELAXED);       \
+    }
+
+COUNT_CALL(lookup, (fuse_req_t req, fuse_ino_t parent, const char *name),
+           (req, parent, name))
+COUNT_CALL(forget, (fuse_req_t req, fuse_ino_t ino, uint64_t nlookup),
+           (req, ino, nlookup))
+COUNT_CALL(forget_multi, (fuse_req_t req, size_t count, struct fuse_forget_data *forgets),
+           (req, count, forgets))
+COUNT_CALL(getattr, (fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi),
+           (req, ino, fi))
+COUNT_CALL(setattr, (fuse_req_t req, fuse_ino_t ino, struct stat *attr, int to_set, struct fuse_file_info *fi),
+           (req, ino, attr, to_set, fi))
+COUNT_CALL(readlink, (fuse_req_t req, fuse_ino_t ino),
+           (req, ino))
+COUNT_CALL(mknod, (fuse_req_t req, fuse_ino_t parent, const char *name, mode_t mode, dev_t rdev),
+           (req, parent, name, mode, rdev))
+COUNT_CALL(mkdir, (fuse_req_t req, fuse_ino_t parent, const char *name, mode_t mode),
+           (req, parent, name, mode))
+COUNT_CALL(unlink, (fuse_req_t req, fuse_ino_t parent, const char *name),
+           (req, parent, name))
+COUNT_CALL(rmdir, (fuse_req_t req, fuse_ino_t parent, const char *name),
+           (req, parent, name))
+COUNT_CALL(symlink, (fuse_req_t req, const char *link, fuse_ino_t parent, const char *name),
+           (req, link, parent, name))
+COUNT_CALL(rename, (fuse_req_t req, fuse_ino_t parent, const char *name, fuse_ino_t newparent, const char *newname, unsigned int flags),
+           (req, parent, name, newparent, newname, flags))
+COUNT_CALL(link, (fuse_req_t req, fuse_ino_t ino, fuse_ino_t newparent, const char *newname),
+           (req, ino, newparent, newname))
+COUNT_CALL(open, (fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi),
+           (req, ino, fi))
+COUNT_CALL(read, (fuse_req_t req, fuse_ino_t ino, size_t size, off_t off, struct fuse_file_info *fi),
+           (req, ino, size, off, fi))
+COUNT_CALL(write, (fuse_req_t req, fuse_ino_t ino, const char *buf, size_t size, off_t off, struct fuse_file_info *fi),
+           (req, ino, buf, size, off, fi))
+COUNT_CALL(write_buf, (fuse_req_t req, fuse_ino_t ino, struct fuse_bufvec *bufv, off_t off, struct fuse_file_info *fi),
+           (req, ino, bufv, off, fi))
+COUNT_CALL(flush, (fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi),
+           (req, ino, fi))
+COUNT_CALL(release, (fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi),
+           (req, ino, fi))
+COUNT_CALL(fsync, (fuse_req_t req, fuse_ino_t ino, int datasync, struct fuse_file_info *fi),
+           (req, ino, datasync, fi))
+COUNT_CALL(fallocate, (fuse_req_t req, fuse_ino_t ino, int mode, off_t offset, off_t length, struct fuse_file_info *fi),
+           (req, ino, mode, offset, length, fi))
+COUNT_CALL(opendir, (fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi),
+           (req, ino, fi))
+COUNT_CALL(readdir, (fuse_req_t req, fuse_ino_t ino, size_t size, off_t off, struct fuse_file_info *fi),
+           (req, ino, size, off, fi))
+COUNT_CALL(releasedir, (fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi),
+           (req, ino, fi))
+COUNT_CALL(statfs, (fuse_req_t req, fuse_ino_t ino),
+           (req, ino))
+COUNT_CALL(access, (fuse_req_t req, fuse_ino_t ino, int mask),
+           (req, ino, mask))
+COUNT_CALL(create, (fuse_req_t req, fuse_ino_t parent, const char *name, mode_t mode, struct fuse_file_info *fi),
+           (req, parent, name, mode, fi))
+COUNT_CALL(getlk, (fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi, struct flock *lock),
+           (req, ino, fi, lock))
+COUNT_CALL(setlk, (fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi, struct flock *lock, int sleep),
+           (req, ino, fi, lock, sleep))
+COUNT_CALL(flock, (fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi, int op),
+           (req, ino, fi, op))
+COUNT_CALL(lseek, (fuse_req_t req, fuse_ino_t ino, off_t off, int whence, struct fuse_file_info *fi),
+           (req, ino, off, whence, fi))
+COUNT_CALL(setxattr, (fuse_req_t req, fuse_ino_t ino, const char *name, const char *value, size_t size, int flags),
+           (req, ino, name, value, size, flags))
+COUNT_CALL(getxattr, (fuse_req_t req, fuse_ino_t ino, const char *name, size_t size),
+           (req, ino, name, size))
+COUNT_CALL(listxattr, (fuse_req_t req, fuse_ino_t ino, size_t size),
+           (req, ino, size))
+COUNT_CALL(removexattr, (fuse_req_t req, fuse_ino_t ino, const char *name),
+           (req, ino, name))
+#undef COUNT_CALL
+
+struct loop_watch {
+    struct fuse_session *session;
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    int done;
+};
+
+/* Observe libfuse's exit flag without replacing its signal handlers. The
+ * condition wakes the observer on normal return, even on an idle mount. */
+static void *watch_loop_exit(void *arg)
+{
+    struct loop_watch *w = arg;
+    pthread_mutex_lock(&w->mu);
+    while (!w->done) {
+        if (fuse_session_exited(w->session)) {
+            unsigned calls = __atomic_load_n(&active_callbacks, __ATOMIC_RELAXED);
+            if (calls) {
+                pthread_mutex_unlock(&w->mu);
+                fprintf(stderr, "efs-fuse: unmount: waiting for %u active FUSE call%s\n",
+                        calls, calls == 1 ? "" : "s");
+                return NULL;
+            }
+        }
+        struct timespec until;
+        efs_cond_deadline_us(&until, 20000);
+        int rc = pthread_cond_timedwait(&w->cv, &w->mu, &until);
+        if (rc && rc != ETIMEDOUT)
+            break;
+    }
+    pthread_mutex_unlock(&w->mu);
+    return NULL;
+}
+
 static const struct fuse_lowlevel_ops efs_ll_ops = {
     .init = efs_fuse_init,
     .destroy = efs_fuse_destroy,
-    .lookup = ll_lookup,
-    .forget = ll_forget,
-    .forget_multi = ll_forget_multi,
-    .getattr = ll_getattr,
-    .setattr = ll_setattr,
-    .readlink = ll_readlink,
-    .mknod = ll_mknod,
-    .mkdir = ll_mkdir,
-    .unlink = ll_unlink,
-    .rmdir = ll_rmdir,
-    .symlink = ll_symlink,
-    .rename = ll_rename,
-    .link = ll_link,
-    .open = ll_open,
-    .read = ll_read,
-    .write = ll_write,
-    .write_buf = ll_write_buf,
-    .flush = ll_flush,
-    .release = ll_release,
-    .fsync = ll_fsync,
-    .fallocate = ll_fallocate,
-    .opendir = ll_opendir,
-    .readdir = ll_readdir,
-    .releasedir = ll_releasedir,
-    .statfs = ll_statfs,
-    .access = ll_access,
-    .create = ll_create,
-    .getlk = ll_getlk,
-    .setlk = ll_setlk,
-    .flock = ll_flock,
-    .lseek = ll_lseek,
-    .setxattr = ll_setxattr,
-    .getxattr = ll_getxattr,
-    .listxattr = ll_listxattr,
-    .removexattr = ll_removexattr,
+    .lookup = counted_lookup,
+    .forget = counted_forget,
+    .forget_multi = counted_forget_multi,
+    .getattr = counted_getattr,
+    .setattr = counted_setattr,
+    .readlink = counted_readlink,
+    .mknod = counted_mknod,
+    .mkdir = counted_mkdir,
+    .unlink = counted_unlink,
+    .rmdir = counted_rmdir,
+    .symlink = counted_symlink,
+    .rename = counted_rename,
+    .link = counted_link,
+    .open = counted_open,
+    .read = counted_read,
+    .write = counted_write,
+    .write_buf = counted_write_buf,
+    .flush = counted_flush,
+    .release = counted_release,
+    .fsync = counted_fsync,
+    .fallocate = counted_fallocate,
+    .opendir = counted_opendir,
+    .readdir = counted_readdir,
+    .releasedir = counted_releasedir,
+    .statfs = counted_statfs,
+    .access = counted_access,
+    .create = counted_create,
+    .getlk = counted_getlk,
+    .setlk = counted_setlk,
+    .flock = counted_flock,
+    .lseek = counted_lseek,
+    .setxattr = counted_setxattr,
+    .getxattr = counted_getxattr,
+    .listxattr = counted_listxattr,
+    .removexattr = counted_removexattr,
 };
 
 static int parse_addr(const char *str, char *host, size_t host_len, uint16_t *port)
@@ -1590,7 +1709,23 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
     }
     (void)ll_inval_start();
     efs_client_size_cut_hook = ll_inval_cut;
+    struct loop_watch watch = { .session = g_fuse_se, .mu = PTHREAD_MUTEX_INITIALIZER };
+    pthread_t observer;
+    int ready = efs_cond_init(&watch.cv) == 0;
+    int watching = ready && pthread_create(&observer, NULL, watch_loop_exit, &watch) == 0;
+    if (!watching)
+        fprintf(stderr, "efs-fuse: cannot observe active calls during unmount\n");
     ret = fuse_session_loop_mt(g_fuse_se, config);
+    if (watching) {
+        pthread_mutex_lock(&watch.mu);
+        watch.done = 1;
+        pthread_cond_signal(&watch.cv);
+        pthread_mutex_unlock(&watch.mu);
+        pthread_join(observer, NULL);
+    }
+    if (ready)
+        pthread_cond_destroy(&watch.cv);
+    pthread_mutex_destroy(&watch.mu);
     efs_delegation_stop_callbacks();
     fuse_loop_cfg_destroy(config);
     efs_stop_detach();
