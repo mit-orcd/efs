@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 163 diagnostic keys in 426 (key, function) rows, 38 error codes; 512 `fprintf(stderr` calls carry no key and are not listed.
+Found: 163 diagnostic keys in 427 (key, function) rows, 38 error codes; 512 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -123,6 +123,7 @@ Found: 163 diagnostic keys in 426 (key, function) rows, 38 error codes; 512 `fpr
 | `force-discard` | `src/client/write.c` | `dcache_log_discard` | `client/write` |
 | `fsync-split` | `src/client/efs_fuse/write.c` | `fuse_fsync_run` | `client/efs_fuse.write` |
 | `gc-health` | `src/server/cluster.c` | `heartbeat_thread` | `server/cluster` |
+| `host-fault` | `src/client/inode_rpc.c` | `rpc_fault_cut` | `client/inode_rpc` |
 | `host-fault` | `src/server/raft_host.c` | `apply_dir_cmd` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `apply_session_cmd` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_ask_leader` | `server/raft_host` |
