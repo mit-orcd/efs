@@ -29,6 +29,8 @@ int efs_writer_state_free(struct efs_writer_state *s) {assert(!s);return 0;}
 void efs_buf_metadata_free(void *p,uint32_t n) {(void)n;free(p);}
 static void putid_drop(efs_ino_t i,uint32_t c,uint64_t g) {(void)i;(void)c;(void)g;}
 static void export_forget_unreported(efs_ino_t i,uint32_t c) {(void)i;(void)c;}
+/* K625: no give-back here, so report_drop_chunk() never takes its keep-below arm. */
+static void dcache_set_dirty(struct dcache_ent *e,uint32_t s) {(void)e;(void)s;}
 static unsigned g_taken_back;
 static void (*in_gap)(void);
 static int gap_unlock(pthread_mutex_t *m) {

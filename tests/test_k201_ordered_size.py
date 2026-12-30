@@ -163,6 +163,10 @@ static int putid_fill(efs_ino_t i,uint32_t ci,struct efs_chunk_rec *r,uint64_t *
 static void putid_miss_note(efs_ino_t i,uint32_t ci,const efs_node_id_t *n){(void)i;(void)ci;(void)n;}
 #define rec_ticket(r,a,b,c,d) ((void)(r))
 static void export_forget_unreported(efs_ino_t i,uint32_t ci){(void)i;(void)ci;forgot++;}
+/* K625: no give-back here, so report_drop_chunk() never takes its keep-below arm. */
+static const efs_ino_t t_give_back_drop;
+static void dcache_set_dirty(struct dcache_ent *e,uint32_t s) {(void)e;(void)s;}
+static void dcache_pin_add(struct dcache_ent *e) {(void)e;}
 /* K217: the order of a give-up's steps: identity, cache entry, count, image, row. */
 static uint64_t g_dcache_discards,at_drop,at_invalid;
 uint64_t efs_dcache_discards(void);

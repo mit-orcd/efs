@@ -393,6 +393,18 @@ void efs_wb_loss_cleared(efs_ino_t ino)
 }
 
 /* K459: the REPORT ended the byte itself: a loss no call has reported outlives it, also with no descriptor open. */
+/* K625: a loss the next fsync() or close() hears of, on a descriptor opened later too. */
+static void wb_error_tell_next(efs_ino_t ino)
+{
+    pthread_mutex_lock(&g_wb_error_mu);
+    struct wb_inode_error *n = wb_error_get(ino, 0);
+    if (n) {
+        efs_wb_error_lose(&n->state);
+        n->state.unreported = 1;
+    }
+    pthread_mutex_unlock(&g_wb_error_mu);
+}
+
 static void wb_loss_ended(efs_ino_t ino)
 {
     pthread_mutex_lock(&g_wb_error_mu);
@@ -12742,6 +12754,24 @@ static int report_drop_chunk(efs_ino_t ino, uint32_t ci, int dead, uint32_t *chu
     int settled = e && !e->dirty && e->object_gen && e->committed_object == e->object_gen &&
                   e->committed_seq == e->object_seq;
     int busy = e && !settled && (e->dirty || e->stalled || dcache_unpublished(e));
+    uint32_t a, n;
+    /* K625: the give-back's cut left this chunk only bytes below the lost one: kept, and uploaded again from the cut
+     * body. An object uploaded before the cut has the dropped bytes and must not be reported. */
+    if (ino == t_give_back_drop && e && !past && !held && !settled && e->wend <= lost - (uint64_t)ci * cs &&
+        (busy || (e->own && dcache_run(e->own, e->len, 0, &a, &n)))) {
+        e->object_gen = e->object_seq = 0;
+        ++e->mutation;
+        if (!e->dirty) {
+            dcache_set_dirty(e, s);
+            dcache_pin_add(e);
+            dcache_note_dirty_bytes((int64_t)e->len);
+        }
+        pthread_mutex_unlock(dcache_mu(s));
+        putid_drop(ino, ci, 0);
+        export_forget_unreported(ino, ci);
+        dcache_forget_images(ino, ci);
+        return 1;
+    }
     if (e && (past || settled) && !held) {
         wend = e->wend;
         if (e->stalled) { /* its pending error ends here: the loss is recorded by the caller */
@@ -13046,9 +13076,30 @@ int efs_client_give_back_reject(efs_ino_t ino, uint64_t *from)
  * `from` on (efs_client_give_back_reject).
  * 1: dropped, the caller's CLOSE gives the reservations back. Caller holds the open-edge and append stripes and the
  * file's publication slot. */
+/* K625: 1 when the lost mark could not end after the cut; a later REPORT would then discard the bytes kept below it. A
+ * write() or PUT still under way from the chunk of `from` on, a writer's own ranges there (the cut leaves them), or no
+ * way to tell the kernel of the new end. */
+static int give_back_blocked(efs_ino_t ino, uint64_t from)
+{
+    uint32_t first = (uint32_t)(from / data_chunk_size());
+    int blocked = efs_rw_writing(ino) || pub_accepting(ino);
+    for (uint32_t sh = 0; !blocked && sh < DCACHE_SHARDS; ++sh) {
+        pthread_mutex_lock(&g_dcache.shard[sh]);
+        for (uint32_t s = sh; s < DCACHE_SLOTS; s += DCACHE_SHARDS)
+            for (struct dcache_ent *e = &g_dcache.e[s]; e; e = e->next)
+                blocked |= e->ino == ino && e->ci >= first && (e->snapshots || efs_writer_state_owned(e->writer));
+        pthread_mutex_unlock(&g_dcache.shard[sh]);
+    }
+    return blocked || (efs_client_size_cut_hook && efs_client_size_cut_hook(ino, from));
+}
+
 int efs_client_give_back_drop(efs_ino_t ino, uint64_t from)
 {
     uint64_t end = efs_client_append_granted(ino);
+    if (give_back_blocked(ino, from)) {
+        efs_client_give_back_kept(ino, "held", EFS_ERR_BUSY);
+        return 0;
+    }
     if (!give_back_prepare(ino, from)) {
         efs_client_give_back_kept(ino, "record", EFS_ERR_NOMEM);
         return 0;
@@ -13068,6 +13119,10 @@ int efs_client_give_back_drop(efs_ino_t ino, uint64_t from)
     }
     report_lost_end(ino);
     t_give_back_drop = 0;
+    if (efs_client_lost_byte(ino) != UINT64_MAX) { /* no memory inside the drop: the next fsync() is told */
+        efs_client_give_back_kept(ino, "mark", EFS_ERR_NOMEM);
+        wb_error_tell_next(ino);
+    }
     fprintf(stderr, "give-back ino=%llu from=%llu bytes=%llu\n", (unsigned long long)ino, (unsigned long long)from,
             (unsigned long long)(end - from));
     return 1;
