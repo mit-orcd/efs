@@ -89,10 +89,6 @@ everywhere, then start the servers and mount again. There is no rolling upgrade 
   `open()` had returned a descriptor. ([K681](../status/k/K681.md))
 - `link()` of a symbolic link while its only name was being removed: both calls returned 0 and the new name answered
   `EIO`. ([K682](../status/k/K682.md))
-- A growing `fallocate()` failed 8 s after its start; it now fails only after 30 s without progress.
-  ([K541](../status/k/K541.md), first part)
-- A metadata server refused memory while applying an entry could apply it again and differ from the others. It now
-  refuses the entry, and a store whose compactor thread cannot start does not open. ([K580](../status/k/K580.md))
 
 ## Known limits
 
@@ -106,21 +102,21 @@ everywhere, then start the servers and mount again. There is no rolling upgrade 
 - A metadata server that is **always** about 20 s late still gives `EIO` at 30 s. ([K684](../status/k/K684.md))
 - If every member's reply to a `mkdir()` is taken back for the whole call (each one was installing a metadata image
   while it answered), the call ends `EIO` after about 38 s (30 s retry deadline, then 8 s identity resolve), and the
-  directory may nevertheless exist. During an image install, calls through the importing member complete fewer rounds
-  (46 against 61 in one pair), none failed; with no install no difference was seen (six pairs, median 0.995 of the build
-  without the repair). ([K664](../status/k/K664.md))
+  directory may nevertheless exist. During an image install, calls through a mount on the importing member completed fewer
+  rounds (54 against 66, one run each), none failed; with no install no difference was seen (six pairs, median 0.995 of
+  the build without the repair). ([K664](../status/k/K664.md))
 - Full store: rejecting a remainder of many chunks costs up to three calls per ticket while the file's append stripe is
   held; a mount that ends before that pass leaves a plain `CLOSE`, so the size can move as before. When the give-back is
   kept after the tickets were rejected and a plain `CLOSE` follows, the bytes are stored later (by source only; no run
   has had that state). ([K625](../status/k/K625.md))
 - After a last `close()` that failed with `EIO`, appended bytes stay unstored: other mounts see the grown size without
-  them until the writing mount can store them. ([K686](../status/k/K686.md))
+  them until the writing mount can store them. (K686)
 - `fsync()` can return 0 when only one good copy of a chunk is left: one copy known to be missing and a second damaged
   afterwards with nothing reporting it. A later `read()` returns `EIO`. ([K479](../status/k/K479.md))
 - `fsync()` returns `EIO` about 30 s after the servers stop taking new connections (every member starved, in the test).
   The listed test `k106_accept_starved` failed so in 1.0.4's address-checker run, 30.7 s after the first refused
-  connection. It passed in 1.0.2's address-checker run; 1.0.3 ran only the entries that hold a touched file, and no
-  record there says this one ran. ([K538](../status/k/K538.md))
+  connection. 1.0.2's run page records its address-checker part (part 2) as PASS and names no red for this entry; 1.0.3 ran
+  only the entries that hold a touched file, and no record there says this one ran. ([K538](../status/k/K538.md))
 
 <!-- K208 OUTCOME: fill here -->
 **K208 (place held).** The 1.0.4 test run was red on `test_k208_shrink_beside_fsync.py`, which said it had tested
