@@ -1413,6 +1413,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k018_trunc_sweep_busy.py
 	python3 tests/test_k015_append_verdict.py
 	python3 tests/test_k386_writer_verdict.py
+	python3 tests/test_k213_whole.py
 	python3 tests/test_seven_clients.py
 	python3 tests/test_k392_verdict.py
 	python3 tests/test_k393_pool_submission.py
