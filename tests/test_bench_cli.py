@@ -28,6 +28,9 @@ def main():
     assert '--bench data' in help_text and '--store' not in help_text
     assert 'cap 1000, 50000 or 200000' in help_text
     assert 'PASS exact counts' in run('efs-bench', '--meta-fill', 'check')
+    for start, count in ((2**28 - 1, 2), (2**28, 1), (2**32, 1), (0, 2**20 + 1)):
+        run('efs-bench', '--meta-fill', '127.0.0.1:1', '50000',
+            str(start), str(count), '32', ok=False)
     for cap in ('0', '999'):
         assert 'capacity must be' in run('efs-bench', '--meta-fill', '127.0.0.1:1',
                                          cap, '0', '10000', '4', ok=False)

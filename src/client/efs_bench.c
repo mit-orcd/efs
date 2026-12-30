@@ -1467,8 +1467,23 @@ static int fill_capacity_ok(unsigned cap)
     return cap == 1000 || cap == 50000 || cap == 200000;
 }
 
+/* Limit the exclusive end independently of the per-job file count.
+ * Leave room to round the final parent up to its full capacity. */
+enum { FILL_ID_LIMIT = 1u << 28 };
+
+static int fill_range_ok(unsigned start, unsigned count)
+{
+    return start <= FILL_ID_LIMIT && count <= FILL_ID_LIMIT - start;
+}
+
 static int fill_check(void)
 {
+    struct fill_batch last = {.cap=50000, .first=267600000/50000, .dirs=2};
+    if (!fill_range_ok(267600000, 100000) ||
+        fill_number(&last, 99999) != 267699999 ||
+        !fill_range_ok(FILL_ID_LIMIT - 1, 1) ||
+        fill_range_ok(FILL_ID_LIMIT - 1, 2) ||
+        fill_range_ok(FILL_ID_LIMIT + 1, 0)) return 1;
     if (!fill_capacity_ok(1000) || !fill_capacity_ok(50000) || !fill_capacity_ok(200000) ||
         fill_capacity_ok(0) || fill_capacity_ok(999)) return 1;
     for (unsigned start = 0; start < 35; ++start) {
@@ -1569,7 +1584,7 @@ static int run_fill(int argc, char **argv)
         char *end;
         errno = 0;
         unsigned long v = strtoul(arg, &end, 10);
-        if (errno || !*arg || *end || *arg == '-' || v > (1u << 27)) return 1;
+        if (errno || !*arg || *end || *arg == '-' || v > FILL_ID_LIMIT) return 1;
         values[i] = (unsigned)v;
     }
     unsigned cap = values[0], start = values[1], count = values[2], workers = values[3];
@@ -1579,7 +1594,7 @@ static int run_fill(int argc, char **argv)
     }
     if (workers > 64 ||
         count > (1u << 20) || (!count && (start || !workers)) ||
-        start + count > (1u << 27) || (!workers && start % cap)) return 1;
+        !fill_range_ok(start, count) || (!workers && start % cap)) return 1;
     struct fill_batch b = {.cap=cap, .start=start, .first=start/cap,
                            .end=count ? start+count : cap*32};
     b.dirs = (b.end - 1) / cap - b.first + 1;
@@ -1708,7 +1723,7 @@ static int run_fill_read(int argc, char **argv)
         const char *s = argv[3+i];
         char *end;
         unsigned long x = strtoul(s, &end, 10);
-        if (!*s || *end || *s == '-' || x > (1u << 27)) return 1;
+        if (!*s || *end || *s == '-' || x > FILL_ID_LIMIT) return 1;
         *fields[i] = (unsigned)x;
     }
     p.attributes = !strcmp(argv[6], "getattr");
