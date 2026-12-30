@@ -133,9 +133,12 @@ everywhere, then start the servers and mount again. There is no rolling upgrade 
 - By source, not run: `chown()` of a set-user-ID or set-group-ID file by a caller with `CAP_CHOWN` who is not its owner
   and lacks `CAP_FOWNER` returns `EPERM` where Linux returns 0; nothing is changed. (K687)
 
-<!-- K208 OUTCOME: fill here -->
-**K208 (place held).** The 1.0.4 test run was red on `test_k208_shrink_beside_fsync.py`, which said it had tested
-nothing; no cause is established ([level 2 run](../status/2026-12/level2-104-20261230.md)).
+- `test_k208_shrink_beside_fsync.py` can end "tested nothing": it needs a shrink to land in a short gap by chance. This
+  is a limit of the test, not of the product. In a control of ten runs on one idle host, each alone, alternating this
+  tree and 1.0.3 (`fa53680e6cfe`), the situation it looks for came up in 4 of 5 runs on each; the other two runs, one on
+  each side, ended "tested nothing". No `pwrite()`, `fsync()` or `ftruncate()` returned an error, and the longest
+  `fsync()` per cell was at most 0.005 s ([level 2 run](../status/2026-12/level2-104-20261230.md#k208-control-run-guards-timing-s-4-of-5-103-4-of-5)).
+  (K690)
 
 ## Build and test
 
@@ -147,6 +150,7 @@ nothing; no cause is established ([level 2 run](../status/2026-12/level2-104-202
 - [Release run](../status/2026-12/release-run-104-20261230.md) on `376482a5d582`: the thread-checker and address-checker
   lists and the 1.0.3-store cell passed; one entry of each list is not a plain pass (named there).
 - [Level 2 run](../status/2026-12/level2-104-20261230.md) on the same tree: **FAIL** on `make test-all` for
-  `test_k208_shrink_beside_fsync.py` (above) beside the listed known red `test_k211_turn_content`. The mounted rows and
+  `test_k208_shrink_beside_fsync.py` beside the listed known red `test_k211_turn_content`. The K208 red is classed as the
+  test's timing (K690, under Known limits): it came under that run's 8 jobs, but the test also missed on an idle host. The mounted rows and
   the POSIX suites over TCP and RDMA passed; the K585 and K590 cells are NOTRUN, and K652 has no mounted cell.
 - Not tested: power loss and host failure.
