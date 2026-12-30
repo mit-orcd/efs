@@ -12271,7 +12271,12 @@ static void host_gc_orphan_pass(struct efs_raft_host *h, uint8_t group, uint32_t
                 if (page == SLICES || scan.count == 32) break;
                 memcpy(scan.skip, resume, n);
                 scan.skip_len = n;
-                sched_yield(); /* scan_work released the view and all iterators */
+                /* A reply can wait through many applies. Reacquiring at
+                 * once can block every one, even after sched_yield().
+                 * Leave a short gap for a batch when a group has waiters.
+                 * The view and all iterators have already been released. */
+                if (group_view_waiting(&h->gv)) usleep(500);
+                else sched_yield();
             }
         }
         if (rc < 0) {

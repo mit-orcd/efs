@@ -47,7 +47,7 @@ struct stats { uint64_t gc_scan_errors, gc_orphan_seen[2]; };
 struct efs_raft_host {
     struct efs_kv *kv;
     struct stats *s;
-    int gc_running, orphan_discovery_done[2];
+    int gc_running, orphan_discovery_done[2], gv;
     uint8_t orphan_cursor[2][11], orphan_discovery_cursor[2][EFS_KV_KEY_MAX];
     uint32_t orphan_cursor_len[2], orphan_discovery_len[2];
 };
@@ -114,7 +114,13 @@ void gap(void)
     if (action==STOP) __atomic_store_n(&h.gc_running,0,__ATOMIC_RELEASE);
     assert(!pthread_rwlock_unlock(&db.view_rw));
 }
-#define sched_yield() gap()
+int group_view_waiting(int *waiters)
+{
+    assert(waiters == &h.gv);
+    return *waiters;
+}
+#define sched_yield() do { assert(!h->gv); gap(); } while (0)
+#define usleep(usec) do { assert(h->gv && (usec)==500); gap(); } while (0)
 '''
 gc = (fn(host,'static int gc_gi(')
       + host[host.index('static int host_gc_scan_work('):host.index('static int host_append_close_batched(', host.index('struct orphan_scan {'))]
@@ -129,6 +135,7 @@ static uint64_t cursor(void)
 static void check(void)
 {
     reset(5000);
+    h.gv = 1; /* foreground waiters must get a gap after every page */
     unsigned ids[]={256,257,4081,4082,5000};
     for (unsigned i=0;i<5;i++) row(&db.mt,ino(ids[i]),0,21);
     pass();
