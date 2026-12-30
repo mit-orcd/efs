@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Instrument an unpacked EFS test build. Never modify a checkout."""
+from pathlib import Path
+import sys
+
+root = Path.cwd()
+if (root / ".git").exists() or not (root / "src/raft/raft_log.c").is_file():
+    sys.exit("run in a fresh git archive, outside the checkout")
+changes = {}
+
+
+def edit(file, old, new):
+    path = root / "src" / file
+    src = changes.get(path, path.read_text())
+    if src.count(old) != 1:
+        sys.exit(f"{file}: expected one occurrence of {old[:80]!r}")
+    changes[path] = src.replace(old, new)
+
+
+# Fixed space. No printing, allocation, extra disk writes or mutex in the
+# measured region. One monotonic clock per member. No cross-VM subtraction.
+header = '''
+#include "efs/batch_obs.h"
+void d173_event(unsigned kind, uint64_t a, uint64_t b, uint64_t c,
+                uint64_t d, uint64_t e, uint64_t f);
+void d173_dump(void);
+#define STAMP() efs_batch_obs_now_us()
+'''
+edit("common/batch_obs.c", "int efs_batch_obs_on;", r'''
+int efs_batch_obs_on;
+enum { D173_LIMIT = 524288 };
+struct d173_row { uint64_t kind, us, a, b, c, d, e, f; };
+static struct d173_row d173_rows[D173_LIMIT];
+static unsigned d173_used;
+void d173_event(unsigned kind, uint64_t a, uint64_t b, uint64_t c,
+                uint64_t d, uint64_t e, uint64_t f)
+{
+    uint64_t t = efs_batch_obs_now_us();
+    unsigned slot = __atomic_fetch_add(&d173_used, 1, __ATOMIC_RELAXED);
+    if (slot < D173_LIMIT)
+        d173_rows[slot] = (struct d173_row){kind,t,a,b,c,d,e,f};
+}
+void d173_dump(void)
+{
+    const char *path = getenv("D173_EVENTS");
+    if (!path) return;
+    unsigned n = __atomic_load_n(&d173_used, __ATOMIC_RELAXED);
+    FILE *out = fopen(path, "wbx");
+    if (!out) { perror("d173 trace"); return; }
+    if (n > D173_LIMIT || fwrite(d173_rows, sizeof(*d173_rows), n, out) != n ||
+        fclose(out)) fprintf(stderr, "d173 trace incomplete n=%u\n", n);
+    else fprintf(stderr, "d173 trace complete n=%u\n", n);
+}
+''')
+# Written only at normal shutdown, after the teardown thread has joined.
+edit("server/efsd.c", "    /* A report still blocked",
+     "    d173_dump();\n    /* A report still blocked")
+# Count only Raft ENTRY records. Keep both the ordinal and end offset.
+edit("raft/raft_log.c", "        d->obs_entries++;", """        d->obs_entries++;
+        d173_event('L', group, b, a, d->obs_entries, d->base+d->bytes, clen ? cmd[0] : 0);""")
+edit("raft/raft_log.c", "            if (fdatasync(d->fd) != 0) {",
+     """            uint64_t probe_begin = STAMP();
+            if (fdatasync(d->fd) != 0) {
+                d173_event('!', 1, entries, 0, 0, 0, 0);""")
+edit("raft/raft_log.c", """                pthread_mutex_lock(&d->mu);
+                if (d->sync_done < want)""",
+     """                uint64_t probe_end = STAMP();
+                pthread_mutex_lock(&d->mu);
+                d173_event('S', d->obs_synced_entries, entries, d->base+cover,
+                           probe_begin, probe_end, d->base+d->synced_bytes);
+                if (d->sync_done < want)""")
+edit("raft/raft_log.c", "    if (BO_ON()) d->obs_synced_entries = d->obs_entries;",
+     """    d173_event('!', 2, d->obs_entries, 0, 0, 0, 0);
+    if (BO_ON()) d->obs_synced_entries = d->obs_entries;""")
+# Preserve the existing short-circuit old/current WAL sync order. Record a
+# logical barrier covering WAL records, not a count of key-value mutations.
+edit("kv/kv_wal.c", "        target = w->appended;", """        target = w->appended;
+        uint64_t probe_prior = w->synced, probe_switch = w->old_last;""")
+edit("kv/kv_wal.c", "        rc = (old < 0 || fdatasync(old) == 0) && fdatasync(fd) == 0 ? EFS_OK : EFS_ERR_IO;",
+     """        uint64_t probe_begin = STAMP();
+        rc = (old < 0 || fdatasync(old) == 0) && fdatasync(fd) == 0 ? EFS_OK : EFS_ERR_IO;
+        d173_event(rc == EFS_OK ? 'K' : '!', probe_prior, target,
+                   old >= 0, probe_switch, probe_begin, 0);""")
+# A peer's Raft match, never the transport reply. All D/A/C events used
+# for a create are emitted on the same leader that proposed it.
+edit("raft/raft.c", "        uint64_t old_match = r->match_index[in->from];",
+     """        uint64_t old_match = r->match_index[in->from];
+        if (in->match_index > old_match)
+            d173_event('A', r->group, r->current_term, old_match, in->match_index,
+                       in->from, r->id);""")
+edit("raft/raft.c", """    if (idx > r->durable_idx)
+        r->durable_idx = idx;""",
+     """    if (idx > r->durable_idx) {
+        d173_event('D', r->group, r->current_term, r->durable_idx, idx, r->id, 0);
+        r->durable_idx = idx;
+    }""")
+edit("raft/raft.c", "            r->commit_index = n;",
+     """            d173_event('C', r->group, r->current_term, r->commit_index, n, bits, r->id);
+            r->commit_index = n;""")
+edit("raft/raft.c", "        r->last_applied = idx;\n",
+     "        r->last_applied = idx;\n        d173_event('I', r->group, term, idx, 0, 0, 0);\n")
+edit("server/raft_host.c", """    uint8_t cmd[HOST_CMD_MAX+EFS_META_SYMLINK_MAX+4];""",
+     """    uint64_t probe_enter = STAMP();
+    uint8_t cmd[HOST_CMD_MAX+EFS_META_SYMLINK_MAX+4];""")
+edit("server/raft_host.c", """        if (rc == EFS_OK)
+            rc = host_propose(h, dg, cmd, clen, &idx, &term, &hint);
+        if (rc == EFS_OK)
+            rc = host_wait_verdict(h, dg, idx, term, &hint);
+        /* Coverage comes only""",
+     """        uint64_t probe_propose = STAMP();
+        if (rc == EFS_OK)
+            rc = host_propose(h, dg, cmd, clen, &idx, &term, &hint);
+        uint64_t probe_return = STAMP();
+        if (rc == EFS_OK)
+            rc = host_wait_verdict(h, dg, idx, term, &hint);
+        if (rc == EFS_OK && S_ISREG(mode) && name[0] == 'f') {
+            uint64_t id = strtoull(name + 1, NULL, 10);
+            d173_event('F', dg, term, idx, probe_propose, probe_return, id);
+            d173_event('B', dg, term, idx, probe_enter, parent, id);
+        }
+        /* Coverage comes only""")
+# Optional second experiment. Record the handoff to the member outbox
+# of each successfully queued data window, including retransmissions.
+if sys.argv[1:] == ["--send"]:
+    edit("raft/raft.c", "            BO_COUNT(why);", """            BO_COUNT(why);
+            d173_event('T', r->group, r->current_term, ni, ni+m.nentries-1, to, r->id);""")
+elif sys.argv[1:]:
+    sys.exit("usage: instrument.py [--send]")
+for path, source in changes.items():
+    path.write_text((header if path.name != "batch_obs.c" else "") + source)
+    print(path.relative_to(root))
