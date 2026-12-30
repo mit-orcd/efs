@@ -204,6 +204,12 @@ with tempfile.TemporaryDirectory(prefix='efs-owner-') as work:
         assert out.returncode==0 and 'stopped, orderly (rc 0' in out.stdout,(out.returncode,out.stdout,out.stderr)
         assert not (hup/'log/efsd.pid').exists() and (hup/'log/efsd.exit').exists()
         print('server wrapper: daemon survives its terminal; stop orderly PASS')
+        # A daemon that exits at once still makes the start fail and say so.
+        (directory/'fail.c').write_text('int main(void){return 1;}')
+        subprocess.run(['cc',str(directory/'fail.c'),'-o',str(tree/'efsd')],check=True)
+        out=subprocess.run(['bash',str(tree/'scripts/server.sh'),addr,str(hup)],capture_output=True,text=True,timeout=30,stdin=subprocess.DEVNULL)
+        assert out.returncode!=0 and 'efsd did not stay up' in out.stdout and 'efsd started' not in out.stdout,(out.returncode,out.stdout,out.stderr)
+        print('server wrapper: a daemon that exits at once fails the start PASS')
     finally:
         try:os.kill(started,9)
         except ProcessLookupError:pass
