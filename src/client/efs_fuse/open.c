@@ -629,13 +629,13 @@ static int efs_open_release_pending_run(efs_ino_t ino)
         int full = give_back_due(ino);
         rc = efs_client_lease_begin(request, ino, owner->lease_generation,
                                      EFS_LEASE_EDGE_CLOSE, 0);
-        if (rc != EFS_OK) return rc;
         /* Attempt, identity, drop, send: nothing is dropped that no CLOSE will answer for. The request is not sent
          * yet, so its flags may still be set. */
-        if (full && efs_client_give_back_drop(ino))
+        if (rc == EFS_OK && full && efs_client_give_back_drop(ino))
             request->flags |= EFS_LEASE_EDGE_GIVE_BACK;
         if (full)
             append_unlock(ino);
+        if (rc != EFS_OK) return rc;
         efs_client_append_closed(ino); /* K188: nothing may claim an end that was just given back */
     }
     if (request->active) {
@@ -647,6 +647,7 @@ static int efs_open_release_pending_run(efs_ino_t ino)
     pthread_mutex_lock(&g_open_mu);
     struct efs_open_ref *done = open_ref_find(ino);
     if (done && !done->n && done->close_pending && !done->wait_count) {
+        efs_client_append_closed(ino); /* a row that lost its lease began no CLOSE */
         open_ref_unlink(done);
         free(done);
     }

@@ -279,6 +279,13 @@ void efs_client_receipt_collector_stop(void) {}
 void lookup_pin_expire(void) {}
 void efs_client_stage_pin(efs_ino_t ino) { (void)ino; stage_pins++; }
 void efs_client_append_closed(efs_ino_t ino) { (void)ino; } /* K188: asserted in test_fuse_lease_retention.py */
+/* K625: no append of this mount is unstored in these cells, so the last release does not try the give-back. */
+uint64_t efs_client_append_granted(efs_ino_t ino) { (void)ino; return 0; }
+int efs_client_give_back_drop(efs_ino_t ino) { (void)ino; abort(); }
+void efs_client_give_back_kept(efs_ino_t ino, const char *reason, int rc) { (void)ino; (void)reason; (void)rc; abort(); }
+int efs_append_flush_report(const char *caller, efs_ino_t ino) { (void)caller; (void)ino; abort(); }
+int append_lock_flush(efs_ino_t ino) { (void)ino; abort(); }
+void append_unlock(efs_ino_t ino) { (void)ino; abort(); }
 void efs_client_stage_unpin(efs_ino_t ino) { (void)ino; stage_unpins++; }
 int efs_client_stat_refresh(efs_ino_t ino, struct efs_inode *out)
 {

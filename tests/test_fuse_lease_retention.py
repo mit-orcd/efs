@@ -112,6 +112,10 @@ static void *fixture_calloc(size_t n,size_t size) {
 #define calloc fixture_calloc
 static unsigned append_closed;
 void efs_client_append_closed(efs_ino_t ino){assert(ino==42);append_closed++;}
+/* K625: no append of this mount is unstored in these cells, so the last release does not try the give-back. */
+static int give_back_due(efs_ino_t i){(void)i;return 0;}
+static void append_unlock(efs_ino_t i){(void)i;abort();}
+int efs_client_give_back_drop(efs_ino_t i){(void)i;abort();}
 '''
 for name in ('wb_lock_budget','efs_open_note','efs_open_set_leased','efs_open_retry_order','efs_close_note','efs_open_release_pending_run','efs_open_release_pending','efs_open_close_unadmitted','open_retry_better','efs_open_drain_pending','efs_open_lease_resume_wait','efs_open_acquire_fileid_run','efs_open_acquire_fileid_mode','efs_open_acquire_fileid','efs_open_acquire','efs_open_adopt','efs_open_acquire_created'):
  source+='\n'+function(name)
@@ -157,8 +161,8 @@ static void adoption_open_race(void) {
  assert(g_open_refs->n==2 && server_hold && opens==1 && adopts==1);
  pause_adoption=0;int leased=0;append_closed=0;
  assert(!efs_close_note(42,&leased) && server_hold && !closes && !append_closed);
- assert(efs_close_note(42,&leased) && leased && append_closed==1); /* K188: only the last close drops owed ends */
- assert(!efs_open_release_pending(42) && !g_open_refs && !server_hold && closes==1);
+ assert(efs_close_note(42,&leased) && leased && !append_closed); /* K625: the CLOSE reads the entry before it drops it */
+ assert(!efs_open_release_pending(42) && !g_open_refs && !server_hold && closes==1 && append_closed); /* K188 */
  opens=closes=adopts=0;
  puts("CREATE adoption/competing OPEN barrier: one lease, two descriptors, last-close ownership PASS");
 }
