@@ -511,7 +511,10 @@ struct efs_raft_host {
     uint64_t rec_mark[EFS_KV_SHARD_MASK + 1];
     uint64_t rec_generation[EFS_KV_SHARD_MASK + 1];
     uint8_t rec_observed[EFS_KV_SHARD_MASK + 1];
-    /* K591, pump: the shards the entry being applied marks once it is committed. */
+    /* K591, pump: the shards the entry being applied marks once it is committed. No lock of their own: only the apply
+     * touches them, one thread at a time. With more than one voter that is host_pump's, the one caller of
+     * efs_raft_tick(); a one-voter group applies on the proposer's thread inside efs_raft_propose(), under mu, which
+     * the pump's tick holds too. */
     uint64_t rec_apply[(EFS_KV_SHARD_MASK + 64) / 64];
     int rec_apply_any;
     uint32_t rec_hot_next, rec_cold_next; /* The recovery thread owns scan cursors. */
