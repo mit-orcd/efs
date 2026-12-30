@@ -563,7 +563,7 @@ static int efs_client_decode_placed_chunk_attempts(efs_ino_t ino, uint32_t chunk
          * ENOENT on an open file (K41: nor a network error when a holder
          * answered). */
         int src = packed_short(ino, &ce, &pctx, prc);
-        if (src != EFS_OK) { /* K559: as for a plain chunk */
+        if (src != EFS_OK && (prc == EFS_ERR_NET || prc == EFS_ERR_NOT_FOUND)) { /* K559: as for a plain chunk */
             int could = 0;
             t_miss.good = 0;
             for (int i = 0; i < EFS_NUM_FRAGMENTS; i++) {
@@ -636,6 +636,7 @@ static int efs_client_decode_placed_chunk_attempts(efs_ino_t ino, uint32_t chunk
     for (int attempt = 0; attempt < max_attempts; attempt++) {
         if (efs_client_rpc_past_deadline())
             return EFS_ERR_BUSY;
+        could = 0;
         efs_read_peer_prefer(&read_peer_order, nodes, order, read_peer_now_ms());
         int have[EFS_NUM_FRAGMENTS] = {0, 0, 0};
         int good = 0;
@@ -910,6 +911,9 @@ int efs_client_fetch_published_chunk_obs(efs_ino_t ino, uint32_t ci,
     if (!t_pool_job) {
         wait.began = efs_wait_now_ms();
         wait.cap = efs_client_rpc_deadline_ms();
+        if (!wait.cap)
+            wait.cap = wait.began + EFS_IO_TIMEOUT_MS;
+        t_miss.good = 0;
     }
 again:;
     int row = buf && len && len == data_chunk_size() ? efs_client_row_refresh(ino, ci, &mine) : 0;
@@ -3724,8 +3728,10 @@ static int shared_read_round(efs_ino_t ino, uint64_t offset, size_t size, char *
         if (with_attr)
             attr_rc = jobs[n].rc;
         for (uint32_t j = 0; j < n; ++j) {
-            if (rc == EFS_OK && !*moved)
+            if (rc == EFS_OK && !*moved) {
                 rc = jobs[j].rc;
+                t_miss = jobs[j].miss;
+            }
             if ((rc == EFS_ERR_NOT_FOUND || rc == EFS_ERR_DECODE || rc == EFS_ERR_CHECKSUM || rc == EFS_ERR_IO) &&
                 jobs[j].rc == rc) {
                 /* Reclamation can overtake the fragment fetch, which then
@@ -3794,6 +3800,7 @@ int efs_client_read(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size
     int shared = ino == efs_client_strict_ino;
     READ_TIMED(ino);
     t_lost_since = 0;
+    t_miss.good = 0;
     struct read_wait wait __attribute__((cleanup(read_wait_done))) = {.began = efs_wait_now_ms()};
     for (unsigned round = 0; round < READ_SNAPSHOT_ROUNDS;) {
         timing.rounds++;
@@ -3853,6 +3860,7 @@ int efs_client_read_open(efs_ino_t ino, uint64_t offset, size_t size,
         return efs_client_read(ino, offset, size, buf, out_len);
     READ_TIMED(ino);
     t_lost_since = 0;
+    t_miss.good = 0;
     struct read_wait wait __attribute__((cleanup(read_wait_done))) = {.began = efs_wait_now_ms()};
     for (unsigned round = 0; round < READ_SNAPSHOT_ROUNDS;) {
         timing.rounds++;
