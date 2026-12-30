@@ -511,7 +511,10 @@ struct efs_raft_host {
     uint64_t rec_mark[EFS_KV_SHARD_MASK + 1];
     uint64_t rec_generation[EFS_KV_SHARD_MASK + 1];
     uint8_t rec_observed[EFS_KV_SHARD_MASK + 1];
-    /* K591, pump: the shards the entry being applied marks once it is committed. */
+    /* K591, pump: the shards the entry being applied marks once it is committed. No lock of their own: only the apply
+     * touches them, one thread at a time. With more than one voter that is host_pump's, the one caller of
+     * efs_raft_tick(); a one-voter group applies on the proposer's thread inside the propose call, under mu, which
+     * the pump's tick holds too. */
     uint64_t rec_apply[(EFS_KV_SHARD_MASK + 64) / 64];
     int rec_apply_any;
     uint32_t rec_hot_next, rec_cold_next; /* The recovery thread owns scan cursors. */
@@ -6160,6 +6163,30 @@ static __thread struct host_fwd *host_submit_fwd;
 /* K268: an exchange of this thread ended because this member is stopping. It is not sent again. */
 static __thread int host_submit_stopped;
 
+/* K589: the same, for the whole request. A later forward of it clears the flag above; only the next request clears
+ * this one, so the reply can tell that the request has no verdict. */
+static __thread int host_request_cut;
+
+/* K590: this request's receipt read needed a coordinator group this member does not host, and nothing has sent the
+ * request on. Other reads route themselves or keep their error. */
+static __thread int host_request_unhosted;
+
+void server_raft_host_request_begin(void)
+{
+    host_request_cut = 0;
+    host_request_unhosted = 0;
+}
+
+int server_raft_host_request_unhosted(void)
+{
+    return host_request_unhosted;
+}
+
+int server_raft_host_request_cut(void)
+{
+    return host_request_cut;
+}
+
 /* Waits for the first of a forwarded command's reply, at most io_ms: 0 to receive it, -1 to drop the connection.
  * K268: a stop drains the handlers before it cuts the peer connections, so a handler waiting here on a hung member
  * held the exit for the whole 30 s. Once this member stops, the target is dialled (hello, EFS_CONNECT_TIMEOUT_SEC):
@@ -6189,6 +6216,7 @@ static int host_reply_wait(struct efs_conn *pc, const char *host, uint16_t port,
             struct efs_conn *alive = server_peer_conn_new(host, port);
             if (!alive) {
                 host_submit_stopped = 1;
+                host_request_cut = 1;
                 return -1;
             }
             efs_conn_destroy(alive);
@@ -7993,14 +8021,16 @@ static void host_inode_forward(struct efs_raft_host *h, uint8_t req_type,
                                const uint8_t *groups, int ng)
 {
     int tries, rid, skip = -1;
+    uint8_t cut = 0; /* K589: a peer's stop cut the change; only a verdict clears it */
 
+    host_request_unhosted = 0; /* K590: it is being sent on: not a second time */
     memset(out, 0, sizeof(*out));
     out->status = EFS_INODE_RPC_NOT_PRIMARY;
     if (host_no_second_hop(h)) return;
     for (tries = 0; tries < __atomic_load_n(&h->n,__ATOMIC_ACQUIRE); tries++) {
         rid = host_pick_peer(h, groups, ng, skip);
         if (rid < 0)
-            return;
+            break;
         if (host_inode_rpc_peer(h, rid, req_type, req, reqlen, reply_type,
                                 out, sizeof(*out)) != 0) {
             skip = rid;
@@ -8014,8 +8044,19 @@ static void host_inode_forward(struct efs_raft_host *h, uint8_t req_type,
             host_fwd_leader_note(groups[0], (int)out->primary_id - 1);
         if (out->status != EFS_INODE_RPC_NOT_PRIMARY)
             return;
+        cut |= out->uncached != 0;
         skip = rid;
     }
+    out->uncached = cut;
+}
+
+/* K590: the request as it came, to a member of both groups. */
+void server_raft_host_forward_dual(uint8_t type, const void *req, uint32_t len, uint8_t reply_type,
+                                   struct efs_msg_inode_reply *out)
+{
+    uint8_t need[2];
+    host_need_both(need);
+    host_inode_forward(g_host, type, req, len, reply_type, out, need, 2);
 }
 
 /* Forwarded directory RPCs keep the client's op-id suffix (I16): the
@@ -17599,6 +17640,7 @@ void server_raft_host_mkfs(struct efs_msg_raft_mkfs_reply *out)
         out->rc = EFS_ERR_NOT_PRIMARY;
         return;
     }
+again:
     out->salt = __atomic_load_n(&h->salt, __ATOMIC_ACQUIRE);
     if (__atomic_load_n(&h->formed, __ATOMIC_ACQUIRE) &&
         !host_hosts(h, EFS_RAFT_GROUP_SHARD)) {
@@ -17646,6 +17688,9 @@ void server_raft_host_mkfs(struct efs_msg_raft_mkfs_reply *out)
         }
         for (int tries = 0; tries < 100 && !ready; tries++) {
             ready = host_formation_ready(h, &want, missing, sizeof(missing));
+            /* K629: the automatic formation completed during this wait: answer as for a formed cluster. */
+            if (__atomic_load_n(&h->formed, __ATOMIC_ACQUIRE))
+                goto again;
             if (!ready)
                 usleep(200000);
         }
@@ -19228,10 +19273,11 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         if(clen!=EFS_MD_DEGRADED_MARK_LEN || group!=degraded_mark_cmd_group(cmd)){out->rc=EFS_ERR_INVAL;return;}
         if(!host_hosts(h,group)) {
             rc=host_remote_cmd(h,group,cmd,clen,out,-1);
-            if(rc!=EFS_OK)out->rc=rc;
+            if(rc!=EFS_OK)out->rc=host_request_cut?EFS_ERR_NOT_PRIMARY:rc; /* K589: a mark applies once */
             return;
         }
         out->rc=host_propose_wait_idx(h,group,cmd,clen,&hint,&idx);
+        if(out->rc!=EFS_OK && host_request_cut){out->rc=EFS_ERR_NOT_PRIMARY;hint=-1;} /* a follower forwards it */
         out->index=idx;out->leader_hint=hint;return;
     }
     if(clen && cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS_BATCH) {
@@ -22340,6 +22386,7 @@ struct host_report_session_work {
     int ready;
     int rc;
     int hint;
+    int cut; /* K589: a worker's host_request_cut, for the handler's thread */
 };
 static pthread_mutex_t host_report_session_parallel = PTHREAD_MUTEX_INITIALIZER;
 static void *host_report_session_worker(void *value)
@@ -22360,6 +22407,7 @@ static void *host_report_session_worker(void *value)
             break;
         }
     }
+    if (host_request_cut) __atomic_store_n(&work->cut, 1, __ATOMIC_RELEASE);
     return NULL;
 }
 static int host_report_session_admit(struct efs_raft_host *h,
@@ -22430,6 +22478,7 @@ static int host_report_session_admit(struct efs_raft_host *h,
     host_report_session_worker(&work);
     for (unsigned i = 0; i < started; ++i) pthread_join(threads[i], NULL);
     if (parallel) pthread_mutex_unlock(&host_report_session_parallel);
+    if (work.cut) host_request_cut = 1;
     if (work.rc && work.hint >= 0) *hint = work.hint;
     rc = work.rc;
 done:
@@ -22462,6 +22511,7 @@ static int host_opid_replay(struct efs_raft_host *h, uint32_t shard,
             struct host_txn_read_context txn={.host=h};
             rc=efs_txn_opid_replay(h->kv,key,bytes,q->id.seq,
                                    host_txn_read_coord,&txn,rep);
+            if (rc<0 && txn.unhosted_coordinator) host_request_unhosted=1;
         }
         if (rc<0) return rc;
         if (rc>0) hit=rc;
@@ -22656,7 +22706,9 @@ static int host_k652_receipt_gone(struct efs_raft_host *h, efs_ino_t parent, con
     }
     if (!hit)
         return 0;
-    if (remove)
+    if (remove == 2)
+        host_rmdir_reply(parent, name, &rep, *hint, out);
+    else if (remove)
         host_remove_reply(h, parent, name, &rep, *hint, out);
     else
         host_opid_reply_ino(h, parent, name, &rep, 0, out);
@@ -22850,6 +22902,19 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
             if (rc != EFS_OK)
                 hint = hh;
         }
+    }
+    if (rc == EFS_ERR_NOT_FOUND) { /* K652: the parent directory is gone; an applied create sent again still has its receipt */
+        if (!host_hosts(h, EFS_RAFT_GROUP_SHARD) || !host_hosts(h, EFS_RAFT_GROUP_SHARD2)) {
+            uint8_t need[2];
+            host_need_both(need);
+            host_fwd_create(h, parent, name, mode, uid, gid, flags, owner, q, out, need, 2, target, target_len);
+            return;
+        }
+        int hit = host_k652_receipt_gone(h, parent, name, 0, q, &hint, out);
+        if (hit > 0)
+            return;
+        if (hit < 0)
+            rc = hit;
     }
     if (rc == EFS_OK) {
         /* Pending CREATE uses the same committed participant floor as other
@@ -26742,6 +26807,20 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
     if (rc == EFS_OK) {
         stage = 4;
         rc = host_get_dir_row(h, parent, &txn.covered, &prow);
+        if (rc == EFS_ERR_NOT_FOUND) { /* K679/K652: no parent, so prow is unfilled: the receipt or ENOENT */
+            if (!host_hosts(h, EFS_RAFT_GROUP_SHARD) || !host_hosts(h, EFS_RAFT_GROUP_SHARD2)) {
+                uint8_t need[2];
+                host_need_both(need);
+                host_fwd_create(h, parent, name, mode, uid, gid, 0, 0, q, out, need, 2, NULL, 0);
+                return;
+            }
+            int hit = host_k652_receipt_gone(h, parent, name, 0, q, &hint, out);
+            if (hit > 0)
+                return;
+            if (hit < 0)
+                rc = hit;
+            goto mkdir_done;
+        }
     }
     if (rc == EFS_OK && !S_ISDIR(prow.mode))
         rc = EFS_ERR_INVAL;
@@ -26803,7 +26882,8 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
     }
     /* A duplicate may commit after the floor check. With deferred admission
      * let ordered apply check its receipt before judging an existing name. */
-    if (rc == EFS_ERR_NOT_FOUND || (rc == EFS_OK && admission_deferred))
+    /* stage 5: only the name lookup's own NOT_FOUND means the name is free */
+    if (stage == 5 && (rc == EFS_ERR_NOT_FOUND || (rc == EFS_OK && admission_deferred)))
         rc = EFS_OK;
     if (rc == EFS_OK &&
         efs_raft_shard_group(psh) == efs_raft_shard_group(csh) &&
@@ -27409,6 +27489,19 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
             rc = host_read_index(h, efs_raft_shard_group(dsh), &hint);
     } else
         dsh = 0;
+    if (rc == EFS_ERR_NOT_FOUND) { /* K652: the parent directory is gone; an applied rmdir sent again still has its receipt */
+        if (!host_hosts(h, EFS_RAFT_GROUP_SHARD) || !host_hosts(h, EFS_RAFT_GROUP_SHARD2)) {
+            uint8_t need[2];
+            host_need_both(need);
+            host_fwd_unlink(h, parent, name, 1, q, v, out, need, 2);
+            return;
+        }
+        int hit = host_k652_receipt_gone(h, parent, name, 2, q, &hint, out);
+        if (hit > 0)
+            return;
+        if (hit < 0)
+            rc = hit;
+    }
     if (rc == EFS_OK) {
         /* I16: a committed rmdir's retry finds no dentry; answer the
          * recorded OK instead of ENOENT. */
@@ -28133,9 +28226,10 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
             rc = host_ug_pin(h, &ug, &hint);
         if (rc == EFS_OK)
             rc = host_still_local(h, parent, prow.layout);
-        if (rc == EFS_OK && last && !held && !expiry)
+        if (rc == EFS_OK && last && !held)
             /* K626: the leases were read before the PREPAREs. An OPEN applied since then holds the file, and the
-             * row must stay: drop the parts and answer STALE, so the retry reads the lease and keeps the row. */
+             * row must stay: drop the parts and answer STALE, so the retry (or the next expiry pass, the deadline
+             * record being one of the dropped parts) reads the lease and keeps the row. */
             rc = host_victim_lease_moved(h, &row);
         if (rc != EFS_OK)
             (void)host_drop_parts(h, &t, &parts, &hint);
@@ -28576,6 +28670,7 @@ static void host_utimens(efs_ino_t ino, uint32_t mask, uint64_t mtime,
             struct host_txn_read_context txn={.host=h,.covered=(uint8_t)(1u<<g)};
             int present=efs_meta_apply_get_inode_tx(h->kv,ino,host_txn_read_coord,&txn,&row);
             if(present==EFS_ERR_NOT_FOUND){set_inode_rc(out,EFS_OK,hint);out->inode.ino=ino;return;}
+            if(present!=EFS_OK && txn.unhosted_coordinator) host_request_unhosted=1; /* K590: send it on */
             if(present!=EFS_OK){set_inode_rc(out,present,hint);return;}
             goto collect;
         }

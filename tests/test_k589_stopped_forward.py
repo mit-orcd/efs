@@ -21,6 +21,8 @@ def function(name):
 
 a = s.index('if(clen && (cmd[0]==EFS_MD_CMD_PUT_TICKET_ADMIT || cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS ||')
 route = s[a:s.index('        if(!host_hosts(h,group)) {', a)] + '\n    }\n'
+m = s.index('    if(clen && cmd[0]==EFS_MD_CMD_DEGRADED_MARK) {')
+mark_route = s[m:s.index('    if(clen && cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS_BATCH)', m)]
 
 code = r'''
 #include "efs/common.h"
@@ -60,7 +62,7 @@ struct efs_conn { int fd, recv_timeout_ms; };
 struct host_fwd { uint64_t end_us; struct { int cut, target; } lw; int replied, lost, cut; };
 struct server_peer_arm { int (*arm)(int, void *); void (*disarm)(void *); void *arg; int *cut; };
 static __thread struct host_fwd *host_submit_fwd;
-static __thread int host_submit_stopped;
+static __thread int host_submit_stopped, host_request_cut;
 static __thread int host_serving_forward;
 
 /* The script: is this member stopping, and does the leader answer (with leader_rc)? */
@@ -110,7 +112,8 @@ static int host_local_leader(struct efs_raft_host *h, uint8_t g) { (void)h; (voi
 static int host_local_view(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 1; }
 static int host_pick_probe(struct efs_raft_host *h, uint8_t g, int skip) { (void)h; (void)g; (void)skip; return -1; }
 static void host_fwd_leader_note(uint8_t g, int rid) { (void)g; (void)rid; }
-static int host_hosts(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 1; }
+static int hosted = 1;
+static int host_hosts(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return hosted; }
 static int host_group_retired(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 0; }
 static int host_unpack_settle(const uint8_t *c, uint32_t n, struct efs_put_ticket *t, uint32_t *count)
 { (void)c; (void)n; memset(t, 0, sizeof(*t)); *count = 1; return EFS_OK; }
@@ -128,7 +131,38 @@ static void submit(struct efs_raft_host *h, uint8_t group, const uint8_t *cmd, u
     (void)hint; (void)rc;
 }
 
+/* The degraded mark's own branch: not hosted it forwards itself, hosted its proposal forwards when this member follows. */
+static uint8_t degraded_mark_cmd_group(const uint8_t *cmd) { (void)cmd; return 2; }
+static int host_propose_wait_idx(struct efs_raft_host *h, uint8_t group, const uint8_t *cmd, uint32_t clen, int *hint,
+                                 uint64_t *idx)
+{
+    struct efs_msg_raft_mkfs_reply rep;
+    int rc = host_remote_cmd(h, group, cmd, clen, &rep, -1);
+    *hint = 0; *idx = 0;
+    return rc != EFS_OK ? rc : rep.rc;
+}
+static void mark(struct efs_raft_host *h, uint8_t group, const uint8_t *cmd, uint32_t clen,
+                 struct efs_msg_raft_mkfs_reply *out)
+{
+    int rc = EFS_OK, hint = -1; uint64_t idx = 0;
+    ''' + mark_route + r'''
+    (void)hint; (void)rc; (void)idx;
+}
+
 static int failed;
+static void arm_mark(const char *name, int here, int stop, int answer, int lrc, int want)
+{
+    struct efs_raft_host h = { .raft_id = 1 };
+    struct efs_msg_raft_mkfs_reply out;
+    uint8_t cmd[EFS_MD_DEGRADED_MARK_LEN] = { EFS_MD_CMD_DEGRADED_MARK };
+    memset(&out, 0, sizeof(out));
+    out.leader_hint = -1;
+    hosted = here; stopping = stop; answers = answer; leader_rc = lrc; sends = 0; host_request_cut = 0;
+    mark(&h, 2, cmd, sizeof(cmd), &out);
+    int ok = out.rc == want && sends == 1 && (want != EFS_ERR_NOT_PRIMARY || out.leader_hint == -1);
+    printf("%s: rc=%d hint=%d (wanted rc=%d) %s\n", name, out.rc, out.leader_hint, want, ok ? "PASS" : "RED");
+    failed += !ok;
+}
 static void arm(const char *name, uint8_t kind, int stop, int answer, int lrc, int want)
 {
     struct efs_raft_host h = { .raft_id = 1 };
@@ -154,6 +188,10 @@ int main(void)
     /* after the cuts, on the same handler thread */
     arm("control: stopping, leader answers IO", EFS_MD_CMD_PUT_TICKET_ADMIT, 1, 1, EFS_ERR_IO, EFS_ERR_IO);
     arm("control: serving, leader answers IO", EFS_MD_CMD_PUT_TICKET_ADMIT, 0, 1, EFS_ERR_IO, EFS_ERR_IO);
+    for (int here = 0; here < 2; here++) {
+        arm_mark("mark, stopping, leader silent", here, 1, 0, 0, EFS_ERR_NOT_PRIMARY);
+        arm_mark("mark control: stopping, leader answers IO", here, 1, 1, EFS_ERR_IO, EFS_ERR_IO);
+    }
     return failed != 0;
 }
 '''

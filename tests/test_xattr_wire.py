@@ -9,6 +9,7 @@ a = s.index('        case EFS_MSG_XATTR: {')
 b = s.index('        case EFS_MSG_BENCH_PUT:', a)
 case = s[a:b]
 code = r'''
+#define stop_cut_reply(t,i,s,p,c) ((void)0) /* K589: its own test */
 #include "efs/protocol.h"
 #include "efs/opid.h"
 #include <assert.h>

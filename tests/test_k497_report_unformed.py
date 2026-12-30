@@ -36,7 +36,7 @@ static struct efs_client_state_stub { uint32_t node_count; } g_stub = {3};
 static const char *script[4];
 static int npick, picked[4096], nok, npause;
 static unsigned long long now_ms, end_ms = 30000;
-static __thread uint64_t rpc_tl_sent;static __thread __attribute__((unused)) uint32_t rpc_tl_answer_nid, rpc_tl_answer_status; static __thread unsigned rpc_tl_lost;
+static __thread uint64_t rpc_tl_sent;static __thread __attribute__((unused)) uint32_t rpc_tl_answer_nid, rpc_tl_answer_status; static __thread unsigned rpc_tl_lost;static __thread __attribute__((unused)) unsigned rpc_tl_cut; /* K589 */
 static __thread efs_node_id_t rpc_tl_avoid __attribute__((unused));
 static struct efs_conn conns[4];
 static uint8_t reply_type;
