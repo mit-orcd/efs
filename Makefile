@@ -2378,6 +2378,7 @@ test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k543_overlap_lin
 	python3 tests/test_k548_mounted.py down
 	python3 tests/test_k548_mounted.py resync
 	python3 tests/test_k668_stale_read.py
+	python3 tests/test_k559_read_retry.py
 # K416: the fault-build units and harnesses. Its own fault libefs.a in FAULT_UNITS_DIR, never the plain $(LIB), so
 # a case behind EFS_FAULTS cannot be skipped silently. FAULT_UNITS_DIR and FAULT_UNITS_EXTRA (e.g. -fsanitize=thread,
 # with its own LDFLAGS and a separate dir) give the tsan run. The target needs EFS_STORE_ROOT (the run's store
