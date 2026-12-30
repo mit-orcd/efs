@@ -145,14 +145,19 @@ def main():
                      '%s after %.1f s' % (what[:16], took))
 
         if cell('kill'):
+            holding(True)
             p = reader(b.path / 'kill')
             time.sleep(8)
+            waiting = p.poll() is None
             p.kill()
             sent = time.monotonic()
             p.wait(timeout=60)
-            case('kill', time.monotonic() - sent < 10, 'gone %.1f s after kill -9' % (time.monotonic() - sent))
+            holding(False)
+            case('kill', waiting and time.monotonic() - sent < 10,
+                 'waiting=%s, gone %.1f s after kill -9' % (waiting, time.monotonic() - sent))
 
         if cell('crowd'):
+            holding(True)
             ps = [reader(b.path / ('crowd%d' % n)) for n in range(80)]
             time.sleep(4)
             what, took = ended(reader(b.path / 'healthy', 0, HEAD * CS))
