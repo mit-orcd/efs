@@ -1415,6 +1415,24 @@ static int host_beat_take(struct efs_raft_host *h, struct host_outbox *tx, uint8
     return n;
 }
 
+/* This sender is the sole owner. Keep the handshake deadlines in the
+ * constructor. Before first use, bound both TCP directions and the RDMA
+ * reply wait. A partially configured connection cannot enter the outbox. */
+static int host_sender_connect(struct host_outbox *tx, const char *host, uint16_t port)
+{
+    if (tx->conn) return 0;
+    struct efs_conn *pc = server_peer_conn_new(host, port);
+    if (!pc) return -1;
+    pc->recv_timeout_ms = HOST_SEND_IO_MS;
+    if (pc->fd >= 0 && (efs_set_recv_timeout(pc->fd, HOST_SEND_IO_MS) != 0 ||
+                        efs_set_send_timeout(pc->fd, HOST_SEND_IO_MS) != 0)) {
+        efs_conn_destroy(pc);
+        return -1;
+    }
+    tx->conn = pc;
+    return 0;
+}
+
 static void *host_sender(void *arg)
 {
     struct host_outbox *tx = arg;
@@ -1475,15 +1493,13 @@ static void *host_sender(void *arg)
                 free(bufs[i]);
             continue;
         }
-        if (!tx->conn)
-            tx->conn = server_peer_conn_new(host, port);
-        pc = tx->conn;
-        if (!pc) {
+        if (host_sender_connect(tx, host, port) != 0) {
             __atomic_add_fetch(&tx->st_fail, (uint64_t)n, __ATOMIC_RELAXED);
             for (i = 0; i < n; i++)
                 free(bufs[i]);
             continue;
         }
+        pc = tx->conn;
         if (obs) {
             uint64_t gw;
             t1 = now_us_();
@@ -1492,14 +1508,6 @@ static void *host_sender(void *arg)
             if (gw > __atomic_load_n(&tx->st_get_max_us, __ATOMIC_RELAXED))
                 __atomic_store_n(&tx->st_get_max_us, gw, __ATOMIC_RELAXED);
         }
-        /* Every conn kind. Until Sep 30 2026 this was TCP-only, so an
-         * RDMA lane waited EFS_IO_TIMEOUT_MS (30 s) for one RAFT_REPLY
-         * while every heartbeat behind it sat in the queue; the unheard
-         * peer campaigned and deposed the leader (426 group-2 terms in
-         * 13 min under one ecopy, results/measure/20260930-040600-*). */
-        efs_conn_set_recv_timeout(pc, HOST_SEND_IO_MS);
-        if (pc->fd >= 0)
-            efs_set_send_timeout(pc->fd, HOST_SEND_IO_MS);
         /* A fresh conn was sized at 1 above; RDMA may allow fewer than
          * the frames popped if the conn changed kind. Send what fits. */
         depth = host_sender_depth(pc);

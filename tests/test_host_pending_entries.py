@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Actual host enqueue refusal preserves ordered work."""
+"""Host enqueue refusal, private sender timeout setup and replacement."""
 from pathlib import Path
 import os, shlex, subprocess, tempfile
 import csrc
@@ -39,6 +39,35 @@ static void wr32be(uint8_t*p,uint32_t n){for(int i=3;i>=0;i--){p[i]=n;n>>=8;}}
 static void wr64be(uint8_t*p,uint64_t n){for(int i=7;i>=0;i--){p[i]=n;n>>=8;}}
 '''+struct('host_outbox_item')+'\n'+struct('host_outbox')+r'''
 struct efs_raft_host {int raft_id,tx_running;pthread_mutex_t outbox_mu;struct host_outbox tx[7];};
+struct efs_conn {int fd,recv_timeout_ms;};
+static struct efs_conn fresh;
+static int opened,closed,reads,writes,fd=8,fail;
+static struct efs_conn *server_peer_conn_new(const char *host,uint16_t port){
+ assert(host && port==3);opened++;fresh=(struct efs_conn){.fd=fd};
+ return fail==3?NULL:&fresh;
+}
+static void efs_conn_destroy(struct efs_conn*c){assert(c==&fresh);closed++;}
+static int efs_set_recv_timeout(int f,int ms){assert(f==8 && ms==250);reads++;return fail==1?-1:0;}
+static int efs_set_send_timeout(int f,int ms){assert(f==8 && ms==250);writes++;return fail==2?-1:0;}
+''' + next(l for l in s.splitlines() if l.startswith('#define HOST_SEND_IO_MS ')) + '\n' + fn('host_sender_connect') + r'''
+static void test_sender_timeouts(void){
+ struct host_outbox tx={0};
+ for(int n=0;n<8;n++)assert(host_sender_connect(&tx,"peer",3)==0);
+ assert(tx.conn==&fresh && fresh.recv_timeout_ms==250 && opened==1 && reads==1 && writes==1);
+ efs_conn_destroy(tx.conn);tx.conn=NULL;
+ /* The replacement can have the same address and descriptor. Each
+  * incomplete setup is discarded and can never be reused. */
+ for(fail=1;fail<=3;fail++)assert(host_sender_connect(&tx,"peer",3)!=0 && !tx.conn);
+ assert(opened==4 && closed==3 && reads==3 && writes==2);
+ fail=0;
+ assert(!host_sender_connect(&tx,"peer",3) && tx.conn->recv_timeout_ms==250);
+ assert(opened==5 && reads==4 && writes==3);
+ efs_conn_destroy(tx.conn);tx.conn=NULL;
+ fd=-1;
+ assert(!host_sender_connect(&tx,"peer",3) && tx.conn->recv_timeout_ms==250);
+ assert(opened==6 && reads==4 && writes==3);
+ efs_conn_destroy(tx.conn);
+}
 static void *host_sender(void*p){return p;}
 static int efsd_pthread_create(pthread_t*t,void*(*f)(void*),void*p){(void)t;(void)f;(void)p;return 1;}
 int efs_wire_raft_encode(const struct efs_raft_msg*m,uint8_t*b,uint32_t c,uint32_t*n){(void)m;(void)b;(void)c;(void)n;abort();}
@@ -49,6 +78,7 @@ static struct efs_raft_msg message(int type,int group,int peer){
 }
 static int send(struct efs_raft_host*h,int type,int group,int peer){struct efs_raft_msg m=message(type,group,peer);int rc=host_send(h,&m);assert(!m.wire);return rc;}
 int main(void){
+ test_sender_timeouts();
  {
   struct efs_raft_host*h=calloc(1,sizeof(*h));assert(h);pthread_mutex_init(&h->outbox_mu,NULL);h->tx_running=1;
   for(int p=0;p<7;p++){h->tx[p].started=1;pthread_cond_init(&h->tx[p].cv,NULL);}
