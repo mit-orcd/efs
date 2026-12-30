@@ -65,7 +65,7 @@ def one_run(series, rnd, t, arm, scale, out, only=''):
             rc, text = orcd('fcstor005', f'mkdir -p {R}/{run} && screen -dmS h104 bash -c "timeout 900 python3 '
                             f'{H}/speed.py hold {run} {arm} {t} > {R}/{run}/hold.out 2>&1"')
             assert rc == 0, text[-300:]
-        time.sleep(EXPECT[t] if scale == 1 else 240)
+        time.sleep(120 if only else EXPECT[t] if scale == 1 else 240)
         for _ in range(2):
             text = orcd('fcstor004', f"timeout 540 bash -c 'until grep -q ^DONE {client}; do sleep 2; done'; "
                         f'grep -E "^(RESULT|DONE)|Error|assert" {client} | tail -4')[1]
