@@ -17,6 +17,7 @@ real files), absence and a dropped connection. Every case reads with no
 EFS_* setting: a read either returns the exact written bytes, decoded from
 verified fragments only, or fails with EFS_ERR_CHECKSUM.
 """
+from k559_stubs import STUB as K559
 from sanitize_env import libefs  # K416: the libefs.a this harness links
 from pathlib import Path
 import os
@@ -292,7 +293,7 @@ int efs_client_get_fragment(efs_node_id_t node_id, efs_ino_t ino,
                             uint32_t expected_frag_len, uint8_t *data,
                             uint32_t *data_len, uint8_t checksum[EFS_SUM_SIZE],
                             uint64_t chunk_generation);
-''' + production + r'''
+''' + K559 + production + r'''
 /* ---- cases ----------------------------------------------------------- */
 static uint8_t base_image[CS], span_image[CS], file_image[CS], seg_payload[512];
 static uint8_t out[CS];
@@ -449,7 +450,8 @@ static void packed_cases(void)
     GOOD(decode(1),expect);
     assert(!probe_calls && !down_mask && served[K_SEG][0]==1 && served[K_SEG][1]==2);
     reset();down_mask=1u<<1;reprobe_ok=0;set_mode(K_SEG,2,M_NOTFOUND,M_NOTFOUND);
-    assert(decode(1)==EFS_ERR_IO && probe_calls==1 && served[K_SEG][0]==0 &&
+    /* K559: one good and one only silent can still make two: not reached (NET), the caller waits. */
+    assert(decode(1)==EFS_ERR_NET && probe_calls==1 && served[K_SEG][0]==0 &&
            served[K_SEG][1]==1 && served[K_SEG][2]==1);
     reset();set_mode(K_SEG,0,M_NOTFOUND,M_NOTFOUND);set_mode(K_SEG,2,M_NOTFOUND,M_NOTFOUND);
     assert(decode(1)==EFS_ERR_IO && !probe_calls); /* no fabricated second copy */
@@ -472,7 +474,7 @@ static void packed_cases(void)
              * absent fragment or unchecked payload becomes a success. */
             reset(); reprobe_mask=0; down_mask = 1u << (returned + 1);
             set_mode(K_SEG, missing, M_NOTFOUND, M_NOTFOUND);
-            assert(decode(1) == EFS_ERR_IO);
+            assert(decode(1) == EFS_ERR_NET); /* K559: the holder is only not reached */
         }
     }
     /* A verified segment, but the reference names a neighbour's slice

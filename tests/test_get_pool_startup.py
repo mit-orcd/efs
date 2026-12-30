@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Production GET-pool startup cleans partial initialization and supports restart."""
+from k559_stubs import STUB as K559
 from pathlib import Path
 import subprocess,tempfile
 root=Path(__file__).resolve().parents[1];s=(root/'src/client/read.c').read_text()
@@ -14,7 +15,7 @@ code=r'''
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
-'''+block('get_batch')+block('chunk_get_job')+'\n'+s[a:b]+r'''
+'''+K559+block('get_batch')+block('chunk_get_job')+'\n'+s[a:b]+r'''
 static int fail_kind,mi,ci,ti,md,cd,joined;
 static int mock_mi(pthread_mutex_t*m,const pthread_mutexattr_t*a){mi++;return fail_kind==1&&mi==2?EAGAIN:pthread_mutex_init(m,a);}
 static int mock_ci(pthread_cond_t*c,const pthread_condattr_t*a){ci++;return fail_kind==2&&ci==2?EAGAIN:pthread_cond_init(c,a);}
