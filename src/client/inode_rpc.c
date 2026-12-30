@@ -1091,7 +1091,13 @@ static int rpc_hintless_refused(uint32_t shard, efs_node_id_t nid, efs_node_id_t
 static int rpc_fault_cut(const char *env)
 {
     const char *gate = getenv(env);
-    return gate && access(gate, F_OK) == 0;
+    static int said[2]; /* once each: the cell asserts the cut was taken */
+    int poll = strstr(env, "POLL") != NULL;
+    if (!gate || access(gate, F_OK) != 0)
+        return 0;
+    if (!__atomic_exchange_n(&said[poll], 1, __ATOMIC_RELAXED))
+        fprintf(stderr, "host-fault: %s taken\n", env);
+    return 1;
 }
 #endif
 static int rpc_send_recv_dual(uint8_t type, const void *req, uint32_t req_len,

@@ -9,7 +9,7 @@ Red before K675: the parked request answers ok when its 0.9 s run out, and only 
 Then two guards, one new mount each (A, with a second mount B writing): all of A's metadata requests are cut, or only
 its recall poll, A is fenced and B writes without fsync() or close(): no read() on A that began more than 1 s after B's
 write() returned gives the old bytes.
-usage: test_k675_fence_wake.py. Needs FUSE.
+usage: test_k675_fence_wake.py. Needs FUSE and tests/faults/flock-client.
 """
 import os, re, subprocess, sys, tempfile, threading, time
 from pathlib import Path
@@ -19,12 +19,17 @@ import k33_daemons as k33
 from k33_daemons import MGMT, NO_COPY, Cluster, Mount, fuse_ok
 
 SIZE, FENCED = 128 * 1024, -27
+CUT_CLIENT = Path(__file__).resolve().parent / 'faults/flock-client'  # inode_rpc.c with EFS_FAULTS
 
 
 def cut_off(c, env, work, name, hook):
     """Guard: A is cut off (hook), fenced, and B writes. None, or how long A went on serving the old bytes."""
     gate = work / f'{name}.cut'
-    a = Mount(c, 1, name, env=dict(env, **{hook: str(gate)}))
+    plain, k33.FUSE = k33.FUSE, CUT_CLIENT # the hooks exist only in a client built with EFS_FAULTS
+    try:
+        a = Mount(c, 1, name, env=dict(env, **{hook: str(gate)}))
+    finally:
+        k33.FUSE = plain
     b = Mount(c, 2, f'{name}-b', env=env)
     fence = subprocess.Popen(['sh', '-c', 'read u && exec "$0" raft-session "$1" fence "$u"', str(MGMT), c.ep(2)],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **NO_COPY)
@@ -62,6 +67,7 @@ def cut_off(c, env, work, name, hook):
         if fb is not None:
             os.close(fb)
     os.close(fa)
+    assert f'host-fault: {hook} taken' in a.text(), f'{name}: mount A never met its cut'
     late = max((at - written for at, what in reads if what == 'old' and at > written), default=0.0)
     print(f'REC: {name}: longest old read() started {late:.3f} s after the write() returned; reads after it: '
           f'{sorted({what for at, what in reads if at > written})}', flush=True)
