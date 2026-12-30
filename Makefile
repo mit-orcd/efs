@@ -1780,6 +1780,11 @@ tests/test_k504_first_drive: tests/test_k504_first_drive.c src/server/put_fence.
 test-k435-manual: all tests/faults/efsd
 	python3 tests/test_k435_ended_sessions.py
 
+# Manual K380 regression on a private cluster, expected red pending repair.
+.PHONY: test-k380-manual
+test-k380-manual: efs-fuse efs-mgmt tests/faults/efsd
+	python3 tests/live/k380_reclaim_rebuild.py
+
 .PHONY: test-k486-manual
 test-k486-manual: all tests/faults/efsd
 	python3 tests/test_k486_other_copies.py
