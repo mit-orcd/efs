@@ -11,22 +11,22 @@ from pathlib import Path
 import re, shlex, os, subprocess, sys, tempfile
 root = Path(__file__).resolve().parents[1]
 handler = (root / 'src/server/handler.c').read_text()
+host_text = (root / 'src/server/raft_host.c').read_text()
 proto = (root / 'include/efs/protocol.h').read_text()
 requests = {m[0][8:] for m in re.findall(r'^\s+(EFS_MSG_[A-Z0-9_]+)\s*=\s*(\d+)', proto, re.M)
             if not m[0].endswith(('_REPLY', '_ACK'))}
 
 STAMPED = ['XATTR', 'INODE_READLINK', 'INODE_APPEND_HOLDERS', 'INODE_LOOKUP', 'INODE_GETATTR', 'INODE_LOOKUP_PATH',
            'INODE_READDIR', 'PUBLICATION_STATUS', 'LANE_WRITER_VIEW', 'INODE_WRITER_VIEW', 'INODE_GETCHUNKS']
-OWN = ['INODE_ROWS_READ', 'MEMBERSHIP_READ', 'QUERY_SNAPSHOT']
+OWN = ['INODE_ROWS_READ', 'MEMBERSHIP_READ', 'QUERY_SNAPSHOT', 'RAFT_MKFS', 'PACK_OBJECT_READ', 'RECOVERY_SCAN']
 # a mutation: a refusal is replaced when the request proposed nothing; a success only where its reply carries what was
 # read from the store AND a resend of the same identity is answered from its receipt (RESENT)
 RESENT = ['INODE_CREATE', 'INODE_UNLINK', 'INODE_RENAME_AT', 'INODE_SETATTR', 'INODE_LINK', 'CREATE_RETAINED',
           'LANE_BOOTSTRAP']
 KEPT = ['INODE_APPEND', 'INODE_HOLD', 'INODE_FLOCK', 'RETAINED_ABANDON', 'PUBLICATION', 'PUBLICATION_RETIRE']
-PENDING = {
-    'REPORT_CHUNKS': 'three spots of it not read yet',
-    'RAFT_MKFS': 'the queries answered in raft_host.c', 'PACK_OBJECT_READ': 'served to a peer',
-    'RECOVERY_SCAN': 'served to a peer'}
+PENDING = {}
+# REPORT: every verdict of its records is checked where it is read (host_pub_moved, below), not at the reply
+INSIDE = ['REPORT_CHUNKS']
 NONE = {
     **{n: 'process, connection or counter state' for n in (
         'HEARTBEAT', 'HELLO', 'CLIENT_HELLO', 'RDMA_SETUP', 'VERSION', 'GET_FEATURES', 'LIST_NODES', 'STATUS',
@@ -37,7 +37,7 @@ NONE = {
     'STORAGE_SESSION_FENCE': 'session epochs only grow',
     **{n: 'the raft protocol and its administration' for n in (
         'RAFT', 'RAFT_STATUS', 'RAFT_RESYNC', 'RAFT_STEP_DOWN', 'KV_DIGEST')}}
-listed = STAMPED + OWN + RESENT + KEPT + list(PENDING) + list(NONE)
+listed = STAMPED + OWN + RESENT + KEPT + INSIDE + list(PENDING) + list(NONE)
 assert len(listed) == len(set(listed)), 'a type is listed twice'
 assert requests == set(listed), 'unclassified: %s; gone: %s' % (requests - set(listed), set(listed) - requests)
 
@@ -77,6 +77,20 @@ report = host[host.index('static void host_report_once('):host.index('static int
               if 'static int host_report_blocked(const' in host else host.index('void server_raft_host_report(')]
 assert report.count('host_pub_moved(seen)') == 2 and report.count('seen = server_raft_host_read_stamp();') == 2, 'pack'
 assert report.index('read_stable(u->stamp)') < report.index('host_pub_place(&units, bat)'), 'before placing'
+
+# the queries answered inside raft_host.c come through RAFT_MKFS: every EFS_MD_REQ_* is one that only reads (replaced
+# whenever the stamp moved) or one that acts (replaced when it proposed nothing)
+reqs = set(re.findall(r'\bEFS_MD_REQ_[A-Z0-9_]+(?=\s*=|\s+\d)', (root / 'include/efs/meta_cmd.h').read_text()))
+a = handler.index('static int md_query_reads(')
+reads = set(re.findall(r'case (EFS_MD_REQ_\w+):', handler[a:handler.index('\n}\n', a)]))
+ACTS = {'EFS_MD_REQ_' + n for n in ('SWEEP_NEXT', 'CLOSE_APPEND_NEXT', 'SESSION_APPEND_NEXT', 'EXPIRY_POLICY_SET',
+        'EXPIRY_CLOCK_RESET', 'EXPIRY_DELETE', 'EXPIRY_ENABLE', 'EXPIRY_ID', 'EXPIRY_SWITCH', 'MEMBER_ADD',
+        'SESSION_CLEANUP_PROBE', 'DIR_MIGRATE')}
+assert len(reqs) > 25 and not reads & ACTS and reads | ACTS == reqs, 'unclassified queries: %s' % (reqs ^ (reads | ACTS))
+assert 'md_query_reads(' in block('RAFT_MKFS') and 'server_raft_host_request_proposed()' in block('RAFT_MKFS')
+for fn in ('void server_raft_host_inodes_reaped(', 'int server_raft_host_pack_state('):
+    body = host_text[host_text.index(fn):]
+    assert 'server_raft_host_read_stable(seen)' in body[:body.index('\n}\n')], fn + ' answers without the stamp'
 
 a = handler.index('static int stamped_send(')
 send = handler[a:handler.index('\n}\n', a) + 3]
