@@ -25,9 +25,7 @@ def parse(text):
 
 def rule(s, base):
     """s, base: how many of each side's five runs engaged (stale + repack > 0)."""
-    if s >= 4 and base < 4:
-        return 'ASK: S >= 4 says "guard timing", base < 4 says "cannot tell"; the rule gives both'
-    if s >= 4:
+    if s >= 4:  # decides by itself, whatever the base does
         return "guard's timing: test row, tag not blocked"
     if s <= 1 and base >= 4:
         return "1.0.4 changed the timing between a REPORT's pack and apply: found before the tag"
@@ -57,8 +55,7 @@ def self_check():
     bad = ('K208 shrink beside fsync: FAIL\n  fsync() of 4096 at 0: Input/output error after 30.00 s\n'
            '  no report-repack line on any member: the run tested nothing\n')
     assert parse(bad) == (None, [], ['fsync() of 4096 at 0: Input/output error after 30.00 s'])
-    assert rule(5, 5).startswith("guard's") and rule(4, 4).startswith("guard's")
-    assert rule(5, 3).startswith('ASK')
+    assert all(rule(*p).startswith("guard's") for p in ((5, 5), (4, 4), (5, 3), (4, 0)))
     assert rule(1, 4).startswith('1.0.4') and rule(0, 5).startswith('1.0.4')
     assert all(rule(*p).startswith('the test cannot') for p in ((2, 5), (3, 5), (1, 3), (0, 0)))
     print('self-check OK')
