@@ -116,6 +116,7 @@ static unsigned g_group_leader[2];
 static struct { unsigned node_count; } g_client = { 3 };
 static struct efs_meta_read_routes g_read_routes = { .mu = PTHREAD_MUTEX_INITIALIZER };
 static int efs_client_node_is_down(efs_node_id_t n) { (void)n; return 0; }
+#define efs_client_node_avoid efs_client_node_is_down
 static struct efs_conn *efs_client_conn_get(efs_node_id_t n) { connection.node = n; return &connection; }
 static uint32_t raft_group_voters(uint8_t g, int n) { (void)g; (void)n; return 7; }
 static struct efs_conn *raft_voter_conn_skip(uint32_t s, efs_node_id_t *n, efs_node_id_t skip)
@@ -198,7 +199,7 @@ void efs_client_published_cut(efs_ino_t i, uint64_t s) { (void)i; (void)s; }
 static int rpc_status_to_efs(uint8_t s) { return s == EFS_INODE_RPC_OK ? EFS_OK : EFS_ERR_IO; }
 static __thread uint64_t rpc_tl_sent;
 static __thread uint32_t rpc_tl_answer_nid, rpc_tl_answer_status;
-static __thread unsigned rpc_tl_lost;static __thread __attribute__((unused)) unsigned rpc_tl_cut; /* K589 */
+static __thread unsigned rpc_tl_lost;static __thread __attribute__((unused)) int rpc_tl_expired;static __thread __attribute__((unused)) unsigned rpc_tl_cut; /* K589 */
 static int rpc_send_recv_dual_once(uint8_t t, const void *q, uint32_t n, uint8_t e, void *r, uint32_t l, int ms)
 { (void)t; (void)q; (void)n; (void)e; (void)r; (void)l; (void)ms; abort(); }
 ''' + ''.join(parts) + r'''

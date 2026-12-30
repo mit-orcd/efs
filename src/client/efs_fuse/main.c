@@ -1599,7 +1599,8 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
     /* K614: a second SIGTERM, SIGHUP or SIGINT while the unmount flushes, settles and revokes the session
      * must not end the process before the revoke. Removing libfuse's handlers here would give those signals
      * their default action; keeping them would let one call fuse_session_exit() on the session that
-     * fuse_session_destroy() frees. Ignore them until the finishing is over. */
+     * fuse_session_destroy() frees. Ignored until the process ends, so only SIGKILL ends it earlier:
+     * fuse_remove_signal_handlers() below resets only libfuse's own handlers, and compares se without reading it. */
     {
         struct sigaction ign;
         memset(&ign, 0, sizeof ign);

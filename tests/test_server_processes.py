@@ -4,6 +4,8 @@ from pathlib import Path
 import importlib.util
 import json
 import os
+import pty
+import socket
 import subprocess
 import tempfile
 import time
@@ -171,6 +173,46 @@ with tempfile.TemporaryDirectory(prefix='efs-owner-') as work:
     finally:
         for proc in (unrelated,daemon):
             if proc.poll() is None:proc.terminate();proc.wait(5)
+    # K630: server.sh is its terminal's first program (script -qec, screen -dm, ssh -t): the terminal ends with the
+    # script, and the daemon it started must not get SIGHUP. The recorded PID, stop and the exit file must stay right.
+    tree=directory/'tree';(tree/'scripts').mkdir(parents=True)
+    for f in ('server.sh','server_processes.py'):
+        (tree/'scripts'/f).write_bytes((root/'scripts'/f).read_bytes())
+    (directory/'orderly.c').write_text(FAKE.replace('mode="none"','mode="orderly"'))  # server.sh appends nothing before the storage
+    subprocess.run(['cc',str(directory/'orderly.c'),'-o',str(tree/'efsd')],check=True)
+    hup=directory/'hup';(hup/'mdraft').mkdir(parents=True);(hup/'mdraft/identity.bin').touch()
+    with socket.socket() as probe:
+        probe.bind(('127.0.0.1',0));port=probe.getsockname()[1]
+    addr=f'127.0.0.1:{port}'
+    pid,master=pty.fork()
+    if pid==0:
+        os.execvp('bash',['bash',str(tree/'scripts/server.sh'),addr,str(hup)])
+    output=b''
+    try:
+        while True:
+            chunk=os.read(master,4096)
+            if not chunk:break
+            output+=chunk
+    except OSError:pass  # Linux: EIO once the slave side is gone
+    _,status=os.waitpid(pid,0);os.close(master)
+    assert status==0 and b'efsd started' in output,(status,output)
+    started=int((hup/'log/efsd.pid').read_text())
+    try:
+        time.sleep(1)
+        assert module.identity(started) is not None and Path(str(hup/'log/efsd.pid')+'.identity').exists(),'efsd died with its terminal'
+        out=subprocess.run(['bash',str(tree/'scripts/server.sh'),'stop',str(hup)],capture_output=True,text=True,timeout=30)
+        assert out.returncode==0 and 'stopped, orderly (rc 0' in out.stdout,(out.returncode,out.stdout,out.stderr)
+        assert not (hup/'log/efsd.pid').exists() and (hup/'log/efsd.exit').exists()
+        print('server wrapper: daemon survives its terminal; stop orderly PASS')
+        # A daemon that exits at once still makes the start fail and say so.
+        (directory/'fail.c').write_text('int main(void){return 1;}')
+        subprocess.run(['cc',str(directory/'fail.c'),'-o',str(tree/'efsd')],check=True)
+        out=subprocess.run(['bash',str(tree/'scripts/server.sh'),addr,str(hup)],capture_output=True,text=True,timeout=30,stdin=subprocess.DEVNULL)
+        assert out.returncode!=0 and 'efsd did not stay up' in out.stdout and 'efsd started' not in out.stdout,(out.returncode,out.stdout,out.stderr)
+        print('server wrapper: a daemon that exits at once fails the start PASS')
+    finally:
+        try:os.kill(started,9)
+        except ProcessLookupError:pass
 # Real launch coverage lives outside TemporaryDirectory so a failed retirement
 # preserves its owned stores/logs rather than removing a live daemon's root.
 subprocess.run(['python3',str(root/'tests/live/server_wrapper_start.py')],check=True,timeout=360)

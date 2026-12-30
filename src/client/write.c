@@ -5618,6 +5618,7 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *ticket,
     int early = 0, sent_n = 0, acks0 = acks, owed = 0;
     for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
         sent_n += pending[i];
+    const uint64_t sent_ms = report_clock_ms(); /* K550 */
     while (acks < 2 && (int64_t)report_clock_ms() < deadline_ms) {
         /* Harvest replies that are already here (RDMA CQE / readable fd).
          * Quick (non-spinning) checks: a full-budget spin per conn per
@@ -5758,7 +5759,9 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *ticket,
              * of this loop, at most one poll slice (2 s) after it is set; its reply is not read again (the
              * conn is dropped), so a late reply cannot be counted. The per-PUT silent-dial mark adds
              * nothing here: a member that was silent for this PUT's dial has no conn in this loop. */
-            if (efs_client_node_is_down(nodes[i])) {
+            /* K550: no reply to this PUT for the admission time and no new connection either */
+            if (efs_client_put_give_up(nodes, pending, EFS_NUM_FRAGMENTS, i, acks, report_clock_ms() - sent_ms) ||
+                efs_client_node_is_down(nodes[i])) {
                 efs_client_conn_drop(nodes[i], conns[i]);
                 if (failed_out)
                     failed_out[i] = 1;

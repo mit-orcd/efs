@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Production read admission must not turn metadata failures into EOF."""
+from k559_stubs import STUB, NOW
+K559 = STUB + NOW
 from pathlib import Path
 import subprocess,tempfile
 root=Path(__file__).resolve().parents[1];s=(root/'src/client/read.c').read_text();a=s.index('static int client_read_run(');b=s.index('    uint64_t file_size = inode.size;',a)
@@ -16,6 +18,7 @@ int efs_chunk_size_valid(uint32_t cs){return cs==131072;}
 #include <string.h>
 struct efs_client g_client;
 __thread efs_ino_t efs_client_strict_ino;
+__thread uint64_t efs_client_read_began;
 /* This fixture exercises exclusive admission. K185 models shared reads. */
 #define READ_CHANGED 2
 static __thread uint64_t t_lost_since;
@@ -38,7 +41,7 @@ int efs_client_ino_has_unpublished_data(efs_ino_t i) {(void)i;return 0;}
 void efs_client_map_opened(efs_ino_t i) {(void)i;}
 int efs_client_size_unpublished(efs_ino_t i,struct efs_inode *r) {(void)i;(void)r;return EFS_ERR_IO;}
 static int size_rc;int efs_client_size_catch_up(efs_ino_t i,uint64_t at,int *grew) {(void)i;(void)at;*grew=0;return size_rc;}
-'''+f+r'''
+'''+K559+f+r'''
 int main(void) {
  char buf[4];size_t got=77;pthread_mutex_init(&g_client.idx_mu,NULL);
  stat_rc=EFS_ERR_NET;assert(efs_client_read(1,0,4,buf,&got)==EFS_ERR_NET&&!got);

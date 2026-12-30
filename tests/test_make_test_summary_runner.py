@@ -430,7 +430,7 @@ try:
         assert rc == 1 and s[0].startswith('TOTAL 0 FAIL 1 NOTRUN 0 STATUS FAIL (') and out in s[0], (line, rc, s)
         assert not Path(d, 'ran').exists(), line
     # A line a test runs for itself (an output named by a shell variable, or a file not there yet) is no rebuild.
-    rc, s, d = run('gcc --version -o "$bin" > /dev/null\ngcc --version -o absent > /dev/null\n', files=['built']); dirs.append(d)
+    rc, s, d = run('gcc --version -o "${bin:-absent2}" > /dev/null\ngcc --version -o absent > /dev/null\n', files=['built']); dirs.append(d)
     head(s[0], 2, 0, 0, 'PASS')
 finally:
     if sys.exc_info()[0] is None:

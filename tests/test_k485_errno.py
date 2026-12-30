@@ -5,6 +5,7 @@ The real efs_client_read_open() (read.c), efs_rc_to_errno() (namespace.c), fuse_
 (efs_fuse/write.c) run with the step below them failing; the printed number is what the FUSE reply carries. close()
 is a source check: efs_fuse_flush_ino() answers -EIO for every failure but the quota.
 """
+from k559_stubs import STUB as K559
 from pathlib import Path
 import subprocess
 import sys
@@ -45,6 +46,7 @@ struct fuse_file_info { int flags; };
 struct efs_wait_scope { int none; };
 static efs_ino_t efs_client_strict_ino;
 static int efs_client_read_right;
+static uint64_t efs_client_read_began;
 static void efs_client_map_opened(efs_ino_t ino) { (void)ino; }
 static int fail, cancelled;
 /* The clock read_timing_end() reads for its slow-read line, and the record's cancel (progress.c): no record here. */
@@ -70,7 +72,7 @@ static int efs_client_data_commit(efs_ino_t i) { (void)i; return EFS_OK; }
 static void efs_fuse_log_err(const char *w, int rc, efs_ino_t i, uint64_t o, size_t s, const char *n) {
     (void)w; (void)rc; (void)i; (void)o; (void)s; (void)n;
 }
-''' + line(read, 'static __thread uint64_t t_lost_since;') \
+''' + K559 + line(read, 'static __thread uint64_t t_lost_since;') \
     + read[read.index('\nstruct read_timing {') + 1:read.index('\n', read.index('efs_wait_now_ms(), 0}')) + 1] \
     + line(read, '#define READ_CHANGED ') + line(read, '#define READ_SNAPSHOT_ROUNDS ') \
     + cut(read, 'int efs_client_read_open(') + cut(ns, 'int efs_rc_to_errno(') + cut(write, 'static int fuse_write_errno(') \

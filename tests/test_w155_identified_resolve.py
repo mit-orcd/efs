@@ -68,7 +68,7 @@ uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 int efs_client_rpc_past_deadline(void){return deadline&&now>=deadline;}
 static int rpc_past_deadline(void){return efs_client_rpc_past_deadline();}
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
-static __thread uint64_t rpc_tl_sent;static __thread __attribute__((unused)) uint32_t rpc_tl_answer_nid, rpc_tl_answer_status; /* K237 */static __thread unsigned rpc_tl_lost;
+static __thread uint64_t rpc_tl_sent;static __thread __attribute__((unused)) uint32_t rpc_tl_answer_nid, rpc_tl_answer_status; /* K237 */static __thread unsigned rpc_tl_lost;static __thread __attribute__((unused)) int rpc_tl_expired;
 static __thread __attribute__((unused)) int rpc_tl_busy_to_caller;
 static __thread __attribute__((unused)) unsigned rpc_tl_cut; /* K589 */
 static void rpc_busy_answered(uint8_t t,const void *r){(void)t;(void)r;} /* K335: test_metadata_retry_budget has the real one */
@@ -84,6 +84,7 @@ static struct {unsigned node_count;} g_client={3};
 static struct efs_meta_read_routes g_read_routes={.mu=PTHREAD_MUTEX_INITIALIZER};
 static int up[4]={0,1,1,1};
 static int efs_client_node_is_down(efs_node_id_t n){return !up[n];}
+#define efs_client_node_avoid efs_client_node_is_down
 ''' + busy_skip + r'''
 static struct efs_conn *efs_client_conn_get(efs_node_id_t n){return n<=3&&up[n]?&conns[n]:NULL;}
 static struct efs_conn *raft_voter_conn_skip(uint32_t sh,efs_node_id_t*n,efs_node_id_t skip){(void)sh;

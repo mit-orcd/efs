@@ -14,6 +14,9 @@ code=r'''
 #include "append_queue.h"
 #include "../src/server/append_queue.c"
 #include <assert.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>

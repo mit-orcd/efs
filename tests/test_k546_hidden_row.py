@@ -23,6 +23,9 @@ fn = s[a:s.index('\n}\n', s.index('int server_raft_host_inode_reaped(')) + 3]
 
 C = r'''
 #include <assert.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>

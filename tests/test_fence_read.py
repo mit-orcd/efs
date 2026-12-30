@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Exercise production captured-view reads with deterministic object/GC stubs."""
+from k559_stubs import STUB, NOW, DEADLINE
+K559 = STUB + NOW + DEADLINE
 from pathlib import Path
 import os,re,shlex,subprocess,tempfile
 root=Path(__file__).resolve().parents[1]
@@ -55,7 +57,7 @@ int efs_client_pull_chunks_range_absent(efs_ino_t ino,uint32_t a,uint32_t b,uint
 /* K473: no PUT window in this model. */
 static int t_reader_fetch;
 static int put_win_open_in(efs_ino_t i,uint32_t a,uint32_t b){(void)i;(void)a;(void)b;return 0;}
-'''+function('overlay_chunk_deltas_ce')+'\n'+function('fetch_mapping')+'\n'+function('fetch_published_once')+'\n'+function('efs_client_fetch_published_chunk_obs')+r'''
+'''+K559+function('overlay_chunk_deltas_ce')+'\n'+function('fetch_mapping')+'\n'+function('fetch_published_once')+'\n'+function('efs_client_fetch_published_chunk_obs')+r'''
 #define RDCACHE_WAYS 2
 #define RDCACHE_STRIPES 1
 struct rdcache_ent {

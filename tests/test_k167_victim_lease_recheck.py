@@ -27,6 +27,9 @@ CALL = re.search(r'if \(rc == EFS_OK && xist[^\n]*\n\s*rc = host_victim_lease_mo
 PRE = r'''
 #include "efs/common.h"
 #include <assert.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <stdint.h>
 #include <stdlib.h>
 struct efs_kv { int unused; };

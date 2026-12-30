@@ -17,6 +17,9 @@ code = r'''
 #include "efs/opid.h"
 #include "efs/session.h"
 #include <assert.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <stdio.h>
 #include <string.h>
 struct efs_raft_host { struct efs_kv *kv; };

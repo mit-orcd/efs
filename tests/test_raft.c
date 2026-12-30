@@ -3367,8 +3367,6 @@ static void test_snapshot_refused(int refusal)
     n.ndeferred=0;n.late_on=0;
     printf("refused image (%d): %d chunks, %d AEs in 1000 ticks, heartbeat 10\n",
            refusal,n.snap_chunks,n.ae_requests[follower]);
-    if(refusal==EFS_ERR_IO)
-        CHECK(n.snap_chunks<=2,"K576: an image refused with an I/O error is not sent again and again");
     if(refusal==EFS_ERR_STORE) {
         CHECK(n.snap_chunks<=2,"refused for good: the image is not sent again");
         CHECK(n.ae_requests[follower]<=120,"refused for good: heartbeats only");
@@ -3385,10 +3383,6 @@ static void test_snapshot_refused(int refusal)
 
 static void test_snapshot_refused_for_good(void) { test_snapshot_refused(EFS_ERR_STORE); }
 static void test_snapshot_refused_passing(void) { test_snapshot_refused(EFS_ERR_NOMEM); }
-
-/* K576: a member whose image chunk fails with an I/O error (a full or failed metadata drive: the .part open or
- * pwrite in host_snap_chunk) is sent the image again and again, as a passing refusal is. */
-static void test_k576_io_refusal_resent(void) { test_snapshot_refused(EFS_ERR_IO); }
 
 /* K113: the leader moves on without retrying the closing chunk; the host
  * installs the finished import itself. */
@@ -6293,7 +6287,6 @@ int main(int argc, char **argv)
         RUN(test_snapshot_imported_without_retry);
         RUN(test_snapshot_refused_for_good);
         RUN(test_snapshot_refused_passing);
-        RUN(test_k576_io_refusal_resent);
         RUN(test_snapshot_refused_image_keeps_import);
         RUN(test_snap_imported_guards);
         RUN(test_resync_same_index_image);

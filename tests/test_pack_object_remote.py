@@ -16,6 +16,9 @@ code=r'''
 #include "src/server/server_internal.h"
 #include "efs/pack_mapping.h"
 #include <assert.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <stdio.h>
 #include <string.h>
 struct efs_raft_host {int raft_id,running;struct efs_kv *kv;};

@@ -654,6 +654,12 @@ int efs_meta_apply_resolve_tx(struct efs_kv *kv, efs_ino_t parent,
                               void *ctx, struct efs_meta_dentry *dent,
                               struct efs_meta_row *row);
 
+/* The same reads, also giving the stored row's EFS_META_INO_BYTES: a PREPARE that DELs the row compares exactly what
+ * the decision was taken on (K681, K682). image may be NULL. */
+int efs_meta_apply_get_inode_image(struct efs_kv *kv, efs_ino_t ino, struct efs_meta_row *out, uint8_t *image);
+int efs_meta_apply_resolve_tx_image(struct efs_kv *kv, efs_ino_t parent, const char *name, efs_txn_coord_fn coord,
+                                    void *ctx, struct efs_meta_dentry *dent, struct efs_meta_row *row, uint8_t *image);
+
 /* One hop of a LOOKUP_PATH walk: the inode the component resolved to, with
  * the fields the caller needs for the ancestor exec check. Size/mtime are
  * NOT here — those are a GETATTR. */

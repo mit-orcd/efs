@@ -33,6 +33,9 @@ pred = 'static int host_halted_hint(struct efs_raft_host *h, uint8_t g) { (void)
 
 VERDICT = r'''
 #include <stdint.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <stdio.h>
 #include "efs/common.h"
 #include "efs/kv_key.h"

@@ -868,7 +868,7 @@ struct efs_msg_raft_status_reply {
     uint64_t kv_has_root; /* 1 once the mkfs command applied locally */
     uint64_t export_salt; /* valid when kv_has_root */
     uint32_t ngroups;
-    uint32_t pad;
+    uint32_t formation_complete; /* both local membership records are stored */
     /* K22/W23 node bound: KV unflushed memtable/WAL tail vs its derived
      * budget, L0 bytes vs cap, applies deferred at the budget, and
      * proposals refused at the 3/4 admission watermark. */

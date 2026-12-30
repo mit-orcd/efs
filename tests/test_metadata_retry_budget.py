@@ -45,6 +45,7 @@ enum { EFS_RAFT_GROUP_SHARD = 0, EFS_RAFT_GROUP_SHARD2 = 2 };
 static struct {unsigned node_count;} g_client={4};
 static struct efs_meta_read_routes g_read_routes={.mu=PTHREAD_MUTEX_INITIALIZER};
 static int efs_client_node_is_down(efs_node_id_t n){(void)n;return 0;}
+#define efs_client_node_avoid efs_client_node_is_down
 uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 int efs_client_rpc_past_deadline(void){return deadline&&now>=deadline;}
 static int rpc_past_deadline(void){return efs_client_rpc_past_deadline();}
@@ -86,7 +87,7 @@ int efs_conn_recv_msg(struct efs_conn*c,uint8_t*t,void**p,uint32_t*n){(void)c;ca
  return 0;}struct efs_msg_inode_reply*r=calloc(1,sizeof(*r));assert(r);r->read_node_id=read_hint;r->status=(mkdir_ready && calls>=mkdir_ready) || (ok_at && now>=ok_at) ? EFS_INODE_RPC_OK : reply_status;r->file_held=held;*p=r;*n=sizeof(*r);*t=bad_type?0:EFS_MSG_INODE_GETATTR_REPLY;if(expire_recv)now=deadline;if(stale_hint && calls==1){r->status=EFS_INODE_RPC_STALE;r->primary_id=3;}if(failover){if(calls==1){r->status=EFS_INODE_RPC_NOT_PRIMARY;r->primary_id=2;}else if(failover==1&&calls==2)return 1;else assert(c->node==3);}if(read_stale_loop){int hinted=c->node==1 || (read_stale_loop==2 && c->node==3);r->status=hinted?EFS_INODE_RPC_NOT_PRIMARY:EFS_INODE_RPC_OK;r->primary_id=hinted?2:0;}if(sequence){if(calls==1){r->status=EFS_INODE_RPC_NOT_PRIMARY;r->primary_id=2;}else if(calls==2)r->status=EFS_INODE_RPC_BUSY;else if(sequence==2&&calls==3){r->status=EFS_INODE_RPC_NOT_PRIMARY;r->primary_id=3;}else if(sequence==4&&calls==3)return 1;else r->status=EFS_INODE_RPC_OK;}return fail_recv;}
 static void opid_retry_ack(void *packet,uint32_t length){(void)packet;(void)length;}
 static int efs_client_session_check(void){return EFS_OK;} /* K5 mount session, ready */
-static __thread uint64_t rpc_tl_sent;static __thread __attribute__((unused)) uint32_t rpc_tl_answer_nid, rpc_tl_answer_status; /* K237 */static __thread unsigned rpc_tl_lost;static __thread __attribute__((unused)) unsigned rpc_tl_cut; /* K589 */ /* W155 */
+static __thread uint64_t rpc_tl_sent;static __thread __attribute__((unused)) uint32_t rpc_tl_answer_nid, rpc_tl_answer_status; /* K237 */static __thread unsigned rpc_tl_lost;static __thread __attribute__((unused)) int rpc_tl_expired;static __thread __attribute__((unused)) unsigned rpc_tl_cut; /* K589 */ /* W155 */
 static __thread efs_node_id_t rpc_tl_avoid __attribute__((unused));
 '''+busy_skip+r'''
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}

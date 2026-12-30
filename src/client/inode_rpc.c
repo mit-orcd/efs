@@ -79,6 +79,8 @@ static __thread uint64_t rpc_tl_sent;
 static __thread uint32_t rpc_tl_answer_nid, rpc_tl_answer_status; /* K237: the member that answered last and what it said */
 static __thread unsigned rpc_tl_lost;
 static __thread unsigned rpc_tl_cut; /* K589: a stopping member cut this call's request */
+static __thread int rpc_tl_expired; /* K684: this call ended because its time was up, not by an answer */
+int efs_client_rpc_ended_by_time(void) { return rpc_tl_expired; }
 /* K171: set around a lookup's re-send: the member its query got no answer from, tried last. */
 static __thread efs_node_id_t rpc_tl_avoid;
 
@@ -902,7 +904,7 @@ static struct efs_conn *raft_voter_conn_skip(uint32_t shard,
     int pass;
 
     if (lead && lead != skip && lead <= (efs_node_id_t)n &&
-        (voters & (1u << (lead - 1))) && !efs_client_node_is_down(lead)) {
+        (voters & (1u << (lead - 1))) && !efs_client_node_avoid(lead)) {
         struct efs_conn *conn = efs_client_conn_get(lead);
         if (conn) {
             *nid_out = lead;
@@ -911,7 +913,7 @@ static struct efs_conn *raft_voter_conn_skip(uint32_t shard,
     }
     efs_node_id_t ok = __atomic_load_n(&g_last_ok[group >> 1], __ATOMIC_RELAXED);
     if (ok && ok != skip && ok <= (efs_node_id_t)n && (voters & (1u << (ok - 1))) &&
-        !efs_client_node_is_down(ok)) {
+        !efs_client_node_avoid(ok)) {
         struct efs_conn *conn = efs_client_conn_get(ok);
         if (conn) {
             *nid_out = ok;
@@ -925,7 +927,7 @@ static struct efs_conn *raft_voter_conn_skip(uint32_t shard,
             efs_node_id_t id = (efs_node_id_t)(rid + 1);
             if (pass == 0 && skip && id == skip)
                 continue;
-            if (efs_client_node_is_down(id))
+            if (efs_client_node_avoid(id))
                 continue;
             struct efs_conn *conn = efs_client_conn_get(id);
             if (conn) {
@@ -950,7 +952,7 @@ static struct efs_conn *raft_voter_conn_avoid(uint32_t shard, efs_node_id_t *nid
     efs_node_id_t lead = rpc_leader_of(group);
 
     if (lead && lead != skip && lead <= (efs_node_id_t)n && (voters & (1u << (lead - 1))) &&
-        !(dead & (1ull << (lead - 1))) && !efs_client_node_is_down(lead)) {
+        !(dead & (1ull << (lead - 1))) && !efs_client_node_avoid(lead)) {
         struct efs_conn *conn = efs_client_conn_get(lead);
         if (conn) {
             *nid_out = lead;
@@ -959,7 +961,7 @@ static struct efs_conn *raft_voter_conn_avoid(uint32_t shard, efs_node_id_t *nid
     }
     for (int rid = 0; rid < n && rid < EFS_RAFT_MAX_PEERS; rid++) {
         efs_node_id_t id = (efs_node_id_t)(rid + 1);
-        if (!(voters & (1u << rid)) || id == skip || (dead & (1ull << rid)) || efs_client_node_is_down(id))
+        if (!(voters & (1u << rid)) || id == skip || (dead & (1ull << rid)) || efs_client_node_avoid(id))
             continue;
         struct efs_conn *conn = efs_client_conn_get(id);
         if (conn) {
@@ -992,7 +994,7 @@ static struct efs_conn *raft_dual_voter_conn(efs_node_id_t *nid_out,
 
     efs_node_id_t ok = __atomic_load_n(&g_last_ok[EFS_RAFT_GROUP_SHARD >> 1], __ATOMIC_RELAXED);
     if (ok && ok != skip && ok <= (efs_node_id_t)n && (dual & (1u << (ok - 1))) &&
-        !efs_client_node_is_down(ok)) {
+        !efs_client_node_avoid(ok)) {
         struct efs_conn *conn = efs_client_conn_get(ok);
         if (conn) {
             *nid_out = ok;
@@ -1007,7 +1009,7 @@ static struct efs_conn *raft_dual_voter_conn(efs_node_id_t *nid_out,
             efs_node_id_t id = (efs_node_id_t)(rid + 1);
             if (!(dual & (1u << rid)) ||
                 (pass == 0 ? id == skip : !skip || id != skip) ||
-                efs_client_node_is_down(id))
+                efs_client_node_avoid(id))
                 continue;
             struct efs_conn *conn = efs_client_conn_get(id);
             if (conn) {
@@ -1359,6 +1361,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
     rpc_tl_answer_nid = rpc_tl_answer_status = 0;
     rpc_tl_sent = 0;
     rpc_tl_lost = 0;
+    rpc_tl_expired = 0;
     if (rpc_type_mutates(type, req, req_len)) {
         int ready = efs_client_session_check();
         if (ready != EFS_OK)
@@ -1434,7 +1437,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
             bypass_read_cache = 0;
             conn = nid && nid != skip && nid <= __atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE) &&
                    !(failed_read_hints & (1ull << (nid - 1))) &&
-                   !efs_client_node_is_down(nid) ? efs_client_conn_get(nid) : NULL;
+                   !efs_client_node_avoid(nid) ? efs_client_conn_get(nid) : NULL;
             if (!conn)
                 conn = raft_voter_conn_skip(shard, &nid, skip);
         } else {
@@ -1723,6 +1726,7 @@ exhausted:
     {
         char ident[64];
         int expired = efs_client_rpc_past_deadline();
+        rpc_tl_expired = expired;
         int stalled = !expired && deadline_bounded && efs_wait_over(&w);
         fprintf(stderr, "inode-rpc: retry-stop type=%u attempts=%d reason=%s "
                 "last_status=%u elapsed_ms=%llu deadline_ms=%llu id=%s\n",
@@ -3768,6 +3772,7 @@ int efs_client_rpc_publication(const struct efs_msg_publication *request, int qu
             if(query_only==2)return EFS_ERR_NET;
             rpc_retry_peer(shard,nid,&target,&skip,1);continue;
         }
+        if(query_only==2) efs_client_node_note_reply(nid); /* K538: not awaited, so the release notes nothing */
         efs_client_conn_release(nid,conn);
         if(type!=(query_only==2?EFS_MSG_PUBLICATION_RETIRE_REPLY:query_only?EFS_MSG_PUBLICATION_STATUS_REPLY:EFS_MSG_PUBLICATION_REPLY) || len!=sizeof(*out)) {
             free(payload);return EFS_ERR_PROTO;
@@ -5638,6 +5643,7 @@ static int query_snapshot_rpc(const struct efs_msg_query_snapshot *req,uint32_t 
                 if (pinned) return last;
                 skip=nid;target=0;
             } else {
+                if (pinned) efs_client_node_note_reply(nid); /* K538: not awaited, so the release notes nothing */
                 efs_client_conn_release(nid,conn);
                 if (type!=EFS_MSG_QUERY_SNAPSHOT_REPLY || len<sizeof(*reply)) { free(payload);return EFS_ERR_PROTO; }
                 memcpy(reply,payload,sizeof(*reply));

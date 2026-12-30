@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 163 diagnostic keys in 427 (key, function) rows, 38 error codes; 512 `fprintf(stderr` calls carry no key and are not listed.
+Found: 165 diagnostic keys in 429 (key, function) rows, 38 error codes; 520 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -169,7 +169,7 @@ Found: 163 diagnostic keys in 427 (key, function) rows, 38 error codes; 512 `fpr
 | `kv-export` | `src/kv/kv_lsm.c` | `vx_open` | `kv/kv_lsm` |
 | `kv-export` | `src/kv/kv_lsm.c` | `vx_pull` | `kv/kv_lsm` |
 | `kv-fault` | `src/kv/kv_compact.c` | `compactor_main` | `kv/kv_compact` |
-| `kv-fault` | `src/kv/kv_lsm.c` | `efs_kv_lsm_open` | `kv/kv_lsm` |
+| `kv-fault` | `src/kv/kv_lsm.c` | `lsm_open_store` | `kv/kv_lsm` |
 | `kv-flush` | `src/kv/kv_compact.c` | `flush_one` | `kv/kv_compact` |
 | `kv-flush` | `src/kv/kv_compact.c` | `kv_flush_finish_jobs` | `kv/kv_compact` |
 | `kv-flush-prof` | `src/kv/kv_compact.c` | `flush_one` | `kv/kv_compact` |
@@ -197,7 +197,8 @@ Found: 163 diagnostic keys in 427 (key, function) rows, 38 error codes; 512 `fpr
 | `node-full` | `src/client/node_cache.c` | `efs_client_conn_get` | `client/node_cache` |
 | `node-full` | `src/client/node_cache.c` | `node_exchange` | `client/node_cache` |
 | `node-full-ended` | `src/client/node_cache.c` | `node_full_ended_locked` | `client/node_cache` |
-| `node-waiter-cut` | `src/client/node_cache.c` | `efs_client_conn_await_reply` | `client/node_cache` |
+| `node-noconn-cut` | `src/client/node_cache.c` | `conn_await` | `client/node_cache` |
+| `node-waiter-cut` | `src/client/node_cache.c` | `conn_await` | `client/node_cache` |
 | `open-parked` | `src/client/efs_fuse/delegation.c` | `finish_pending_open` | `client/efs_fuse.delegation` |
 | `opid-admission` | `src/client/inode_rpc.c` | `opid_begin` | `client/inode_rpc` |
 | `opid-append-flag` | `src/client/inode_rpc.c` | `append_flagged` | `client/inode_rpc` |
@@ -415,6 +416,7 @@ Found: 163 diagnostic keys in 427 (key, function) rows, 38 error codes; 512 `fpr
 | `rdma-trace` | `src/common/rdma.c` | `harvest_recv_wcs` | `common/rdma` |
 | `rdma-trace` | `src/server/handler.c` | `server_handle_conn` | `server/handler` |
 | `read-fragments` | `src/client/read.c` | `efs_client_decode_placed_chunk_attempts` | `client/read` |
+| `read-only` | `src/client/efs_bench.c` | `read_saved_paths` | `client/efs_bench` |
 | `read-prof` | `src/server/raft_host.c` | `read_prof_tick` | `server/raft_host` |
 | `read-proof` | `src/server/read_proof.c` | `read_proof_fault_hold` | `server/read_proof` |
 | `readdir-trace` | `src/common/protocol.c` | `efs_readdir_trace` | `common/protocol` |

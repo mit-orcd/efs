@@ -37,6 +37,9 @@ int efs_client_stat_refresh(efs_ino_t n,struct efs_inode *r){(void)n;(void)r;ref
 int efs_client_pull_chunks_range(efs_ino_t n,uint32_t a,uint32_t b){(void)n;(void)a;(void)b;pulls++;return pull_rc;}
 static uint64_t map_epoch;
 /* K263: conn_pool_size stays 0 here, so every view takes the serial path. */
+static int read_size_rc(int rc){return rc;} /* K684: no RPC here ends by time */
+__thread uint64_t efs_client_read_began;
+__attribute__((weak)) uint64_t efs_wait_now_ms(void){return 0;}
 struct efs_conn *efs_client_rpc_getattr_send(efs_ino_t n,efs_node_id_t *id){(void)n;(void)id;assert(0);return NULL;}
 int efs_client_rpc_getattr_recv(efs_ino_t n,efs_node_id_t id,struct efs_conn *c,struct efs_inode *r){(void)n;(void)id;(void)c;(void)r;assert(0);return EFS_ERR_NET;}
 uint64_t efs_client_map_open_stamp(efs_ino_t n){(void)n;return 0;}
@@ -84,6 +87,8 @@ static void efs_delegation_leave(struct efs_delegation_use *use)
 static int efs_rc_to_errno(int rc){return rc ? -EIO : 0;}
 
 static fuse_req_t t_req;static uint64_t ll_t0;
+__thread int (*efs_client_read_killed)(void);
+static int fuse_req_killed(fuse_req_t r){(void)r;return 0;} /* K559; the wait: test_k559_read_retry.py */
 static int err, copies, replies;
 static uint64_t copy_deadline;
 static int virt_kind(fuse_ino_t ino){(void)ino;return 0;}
@@ -134,7 +139,7 @@ int main(void){struct efs_read_ref refs[2];pthread_mutex_init(&g_client.idx_mu,N
  unpub=0;row_epoch=seen=map_epoch=3;opened=0;assert(efs_client_read_refs(42,0,262144,refs,2)==2&&!opened);for(int i=0;i<2;i++)efs_rdcache_unpin(refs[i].pin);
  /* The actual FUSE entry point owns one deadline and preserves the
   * caller's earlier deadline across both fast and copying paths. */
- view_rc=EFS_ERR_NET;deadline=0;now_ms=100;view_ms=200;
+ view_rc=EFS_ERR_IO;deadline=0;now_ms=100;view_ms=200;
  ll_read(NULL,42,131072,0,NULL);
  assert(err==EIO&&!copies&&!replies&&used_deadline==16100&&!deadline);
  view_rc=EFS_OK;snap_same=0;deadline=1000;now_ms=100;err=0;
@@ -153,6 +158,10 @@ int main(void){struct efs_read_ref refs[2];pthread_mutex_init(&g_client.idx_mu,N
  delegation_error=0;delegation_shared=1;err=0;
  ll_read(NULL,42,131072,0,NULL);
  assert(!err&&copies==2&&!deadline&&!delegation_depth&&!efs_client_strict_ino);
+ /* K684: a size not reached is left to the copy path, once, also when the 16 s are used up; it is not EIO here. */
+ delegation_shared=0;view_rc=EFS_ERR_NET;view_ms=17000;deadline=0;now_ms=100;err=0;
+ ll_read(NULL,42,131072,0,NULL);
+ assert(copies==3&&!deadline&&!delegation_depth); /* this copy path waits for nothing: the mounted cell has its bytes */
 
  return 0;
 }
@@ -181,6 +190,7 @@ pull = (ops_part('struct pull_absent {', '\n};') + ops_part('static uint32_t pul
 code = r'''
 #include "client_internal.h"
 #include <assert.h>
+static int read_size_rc(int rc){return rc;} /* K684: no RPC here ends by time */
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>

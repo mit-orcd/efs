@@ -58,6 +58,7 @@ int efs_client_rpc_past_deadline(void){return rpc_past_deadline();}
 uint64_t efs_client_rpc_deadline_ms(void){return end_ms;}
 int efs_client_session_check(void){return EFS_OK;}
 int efs_client_node_is_down(efs_node_id_t n){(void)n;return 0;} /* the closer still accepts, so it is never marked down */
+#define efs_client_node_avoid efs_client_node_is_down
 struct efs_conn *efs_client_conn_get(efs_node_id_t n){if(*script[n]=='d'){if(script[n][1])script[n]++;return NULL;}return &conns[n];}
 static int was_cut;
 int efs_client_conn_was_cut(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;return was_cut;}

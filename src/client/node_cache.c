@@ -595,8 +595,10 @@ static int node_index_or_await(efs_node_id_t id)
 void efs_client_node_note_reply(efs_node_id_t node_id)
 {
     int idx = node_index_for_id(node_id);
-    if (idx >= 0)
+    if (idx >= 0) {
         __atomic_store_n(&g_client.node_reply_ms[idx], monotonic_ms(), __ATOMIC_RELAXED);
+        __atomic_store_n(&g_client.node_noconn[idx], 0, __ATOMIC_RELAXED); /* K550: a reply ends the connect mark */
+    }
 }
 
 void efs_client_node_note_ok(efs_node_id_t node_id)
@@ -850,6 +852,15 @@ static int node_exchange(const char *host, uint16_t port, int idx, int bg)
     pthread_mutex_lock(&g_client.conn_lock[idx]);
     if (unconnected && g_client.node_mute[idx] && g_client.node_down_until_ms[idx] > 0)
         silent = 1;
+    if (ok || refused)
+        __atomic_store_n(&g_client.node_noconn[idx], 0, __ATOMIC_RELAXED);
+    else if (unconnected && !silent && g_client.node_noaccept[idx] != NOACCEPT_FULL &&
+             !NODE_ANSWERED_SINCE(idx, monotonic_ms() - EFS_NODE_ADMISSION_MS))
+        if (!__atomic_load_n(&g_client.node_noconn[idx], __ATOMIC_RELAXED)) { /* K550: each mark its own number */
+            static int marks;
+            __atomic_store_n(&g_client.node_noconn[idx], __atomic_add_fetch(&marks, 1, __ATOMIC_RELAXED),
+                             __ATOMIC_RELAXED);
+        }
     if (ok) {
         node_full_ended_locked(idx);
         g_client.node_mute[idx] = g_client.node_noaccept[idx] = 0;
@@ -1263,6 +1274,7 @@ dial: ;
                 return NULL;
             }
             g_client.conn[idx][free_slot] = nc;
+            g_client.conn_awaited[idx][free_slot] = 0;
             node_full_ended_locked(idx);
             node_refused[idx] = 0;
             g_client.node_mute[idx] = g_client.node_noaccept[idx] = 0;
@@ -1318,6 +1330,12 @@ void efs_client_conn_release(efs_node_id_t node_id, struct efs_conn *conn)
     if (s >= 0) {
         efs_conn_expect_reply(conn, 0, NULL, 0); /* K270: never pooled with a destination */
         g_client.conn_busy[idx][s] = 0;
+        /* K538: every caller that waits and reads its reply ends here, so a member that answers is noted once
+         * for all of them: a dial it leaves unanswered meanwhile does not mark it down. */
+        if (g_client.conn_awaited[idx][s]) {
+            efs_client_node_note_reply(g_client.nodes[idx].id);
+            g_client.conn_awaited[idx][s] = 0;
+        }
         if (g_client.conn_wait[idx][s] == CONN_WAIT_CUT) { /* shut down by a cut: never pooled again */
             efs_conn_destroy(conn);
             g_client.conn[idx][s] = NULL;
@@ -1402,7 +1420,27 @@ void efs_client_conn_drop(efs_node_id_t node_id, struct efs_conn *conn)
  * its declaration, so those recv calls fail and take the callers' existing retry. The waiter's own deadline still
  * ends the wait as before. Over RDMA (K205) conn->fd is the control socket: it carries no reply, and shutting it
  * down retires the conn, so the same cut ends the owner's wait. */
-void efs_client_conn_await_reply(efs_node_id_t node_id, struct efs_conn *conn)
+/* K550: is there a member the request could go to instead? With none, a mark ends no wait. */
+static int node_other_unmarked(int idx)
+{
+    int64_t now = monotonic_ms();
+    for (uint32_t i = 0; i < g_client.node_count; i++) {
+        if ((int)i == idx || __atomic_load_n(&g_client.node_noconn[i], __ATOMIC_RELAXED))
+            continue;
+        pthread_mutex_lock(&g_client.conn_lock[i]);
+        int up = g_client.node_down_until_ms[i] <= now;
+        pthread_mutex_unlock(&g_client.conn_lock[i]);
+        if (up)
+            return 1;
+    }
+    return 0;
+}
+
+/* K550: the connect mark this thread last cut for: not cut twice for one mark, so a live member that is only slow is
+ * waited for; a mark set again after the member answered is a new one. */
+static __thread int noconn_cut_mark;
+
+static void conn_await(efs_node_id_t node_id, struct efs_conn *conn, int cut_noconn)
 {
     int idx = node_index_for_id(node_id);
     if (idx < 0 || !conn || conn->fd < 0)
@@ -1432,6 +1470,18 @@ void efs_client_conn_await_reply(efs_node_id_t node_id, struct efs_conn *conn)
         }
         if (!remaining)
             break;
+        /* K550: this wait's own admission time without a reply, and the member takes no connect */
+        int mark = __atomic_load_n(&g_client.node_noconn[idx], __ATOMIC_RELAXED);
+        if (cut_noconn && mark && mark != noconn_cut_mark && now - start >= EFS_NODE_ADMISSION_MS &&
+            node_other_unmarked(idx)) {
+            pthread_mutex_lock(&g_client.conn_lock[idx]);
+            node_cut_slot_locked(idx, slot, conn->fd);
+            pthread_mutex_unlock(&g_client.conn_lock[idx]);
+            noconn_cut_mark = mark;
+            fprintf(stderr, "node-noconn-cut: node=%u no reply for %lld ms and no connect\n",
+                    (unsigned)node_id, (long long)(now - start));
+            break;
+        }
         if (now - last >= EFS_NODE_PROBE_MS) {
             char host[64] = {0};
             uint16_t port;
@@ -1494,9 +1544,21 @@ void efs_client_conn_await_reply(efs_node_id_t node_id, struct efs_conn *conn)
             break;
     }
     pthread_mutex_lock(&g_client.conn_lock[idx]);
-    if (g_client.conn_wait[idx][slot] == 1)
+    if (g_client.conn_wait[idx][slot] == 1) {
         g_client.conn_wait[idx][slot] = 0; /* a cut mark stays for release */
+        g_client.conn_awaited[idx][slot] = 1;
+    }
     pthread_mutex_unlock(&g_client.conn_lock[idx]);
+}
+
+void efs_client_conn_await_reply(efs_node_id_t node_id, struct efs_conn *conn)
+{
+    conn_await(node_id, conn, 1);
+}
+
+void efs_client_conn_await_commit(efs_node_id_t node_id, struct efs_conn *conn)
+{
+    conn_await(node_id, conn, 0);
 }
 
 static char g_shutdown_reason[384]; /* K453: holds the 320-byte session end reason with the operator's fence command */
@@ -1847,4 +1909,38 @@ void efs_client_conn_park_give(efs_node_id_t nid)
     pthread_mutex_lock(&g_client.conn_lock[idx]);
     node_parked[idx]--;
     pthread_mutex_unlock(&g_client.conn_lock[idx]);
+}
+
+int efs_client_node_noconn(efs_node_id_t node_id)
+{
+    int idx = node_index_for_id(node_id);
+    if (idx < 0 || !__atomic_load_n(&g_client.node_noconn[idx], __ATOMIC_RELAXED))
+        return 0;
+    pthread_mutex_lock(&g_client.conn_lock[idx]);
+    node_probe_maybe_start(idx, monotonic_ms());
+    pthread_mutex_unlock(&g_client.conn_lock[idx]);
+    return 1;
+}
+
+int efs_client_node_avoid(efs_node_id_t node_id)
+{
+    return efs_client_node_is_down(node_id) || efs_client_node_noconn(node_id);
+}
+
+int efs_client_put_give_up(const efs_node_id_t *nodes, const int *pending, int n, int i, int acks, uint64_t waited_ms)
+{
+    int idx = node_index_for_id(nodes[i]);
+    if (idx < 0 || (int64_t)waited_ms < EFS_NODE_PROBE_MS)
+        return 0;
+    pthread_mutex_lock(&g_client.conn_lock[idx]);
+    node_probe_maybe_start(idx, monotonic_ms());
+    pthread_mutex_unlock(&g_client.conn_lock[idx]);
+    if ((int64_t)waited_ms < EFS_NODE_ADMISSION_MS || !__atomic_load_n(&g_client.node_noconn[idx], __ATOMIC_RELAXED))
+        return 0;
+    for (int j = 0; j < n; j++)
+        acks += j != i && pending[j] && !efs_client_node_avoid(nodes[j]);
+    if (acks < 2) /* two copies must still be able to come */
+        return 0;
+    efs_client_op_silent_mark(nodes[i]);
+    return 1;
 }
