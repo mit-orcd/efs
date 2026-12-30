@@ -111,10 +111,10 @@ def main():
         for i in (1, 2, 3):
             c.start(i, join=None if i == 1 else 1)
         ready()
-        assert not seals(c), seals()
+        assert not seals(), seals()
 
         mount_session(c, "first", write=True)
-        mounted = seals(c)
+        mounted = seals()
         assert len(mounted) == 1, mounted
         first = next(iter(mounted))
 
@@ -125,7 +125,7 @@ def main():
         fi = list(ended.nodes).index(3)
         finish(c, ended)
         ended_name = ended.wire[:16].hex()
-        assert ended_name in seals(c), seals(c)
+        assert ended_name in seals(), seals()
         assert put_status(c, ended, fi) == ticket_put.STALE
 
         live_ino = ticket_put.create(helper, c.ports[1], "k435-live", **kw)
@@ -136,7 +136,7 @@ def main():
         c.stop(3)
         assert member.returncode == 0, member.returncode
 
-        before = seals(c)
+        before = seals()
         # A certificate for the still-active session, at a floor for which no
         # FINISH has been committed. It was present when the server starts.
         helper_src = work / "k435cert.c"
@@ -166,9 +166,9 @@ def main():
         c.restart(3)
         ready()
         end = time.monotonic() + 10
-        while time.monotonic() < end and (first in seals(c) or ended_name in seals(c)):
+        while time.monotonic() < end and (first in seals() or ended_name in seals()):
             time.sleep(.1)
-        after = seals(c)
+        after = seals()
         print("K435 member 3: seals before restart=%d, after=%d; mounted session %s, ticketed session %s" %
               (len(before) + 1, len(after), "kept" if first in after else "collected",
                "kept" if ended_name in after else "collected"), flush=True)
@@ -179,17 +179,17 @@ def main():
         assert fragments(c, ended.ino) == before_fragments, "old upload stored a fragment"
         assert live_cert.is_file() and live_cert.read_bytes() == live_bytes, "certificate without committed FINISH was collected"
 
-        known = seals(c)
+        known = seals()
         mount_session(c, "second")
-        later = seals(c) - known
-        assert len(later) == 1, (known, seals(c))
+        later = seals() - known
+        assert len(later) == 1, (known, seals())
         m = k.Mount(c, 1, "reader")
         try:
             fuse(m.path)
             assert (m.path / "k435").read_bytes() == b"k435" * 1024
         finally:
             m.close()
-        assert later <= seals(c), "a certificate written after startup was collected before the next restart"
+        assert later <= seals(), "a certificate written after startup was collected before the next restart"
         print("K435 controls: certificate without FINISH and later certificate kept; old upload refused", flush=True)
 
         assert first not in after and ended_name not in after, (
