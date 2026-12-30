@@ -86,9 +86,11 @@ everywhere, then start the servers and mount again. There is no rolling upgrade 
 - `read()` returned `EIO` after 16 s when the metadata server asked for the file's size was slow to answer. It now waits
   30 s in all. ([K684](../status/k/K684.md))
 - `rename()` of a directory over an empty directory could remove a file another process had just created there, although
-  `open()` had returned a descriptor. ([K681](../status/k/K681.md))
+  `open()` had returned a descriptor. Now, when the file is created first, it stays and `rename()` returns `ENOTEMPTY`
+  or `EEXIST`. [K681](../status/k/K681.md) stays OPEN for the rest.
 - `link()` of a symbolic link while its only name was being removed: both calls returned 0 and the new name answered
-  `EIO`. ([K682](../status/k/K682.md))
+  `EIO`. Now both calls still return 0: the `unlink()` or `rename()` removes one name only, and the name `link()` made
+  works. [K682](../status/k/K682.md) stays OPEN for the rest.
 - A growing `fallocate()` ended 8 s after its start while the servers did not answer. It now ends as `truncate()` does,
   30 s after the last completed metadata call. [K541](../status/k/K541.md) stays OPEN for the rest.
 - A metadata server refused memory while it applied an entry could count the entry as applied with a shorter result than
@@ -121,7 +123,12 @@ everywhere, then start the servers and mount again. There is no rolling upgrade 
 - `fsync()` returns `EIO` about 30 s after the servers stop taking new connections (every member starved, in the test).
   The listed test `k106_accept_starved` failed so in 1.0.4's address-checker run, 30.7 s after the first refused
   connection. 1.0.2's run page records its address-checker part (part 2) as PASS and names no red for this entry; 1.0.3 ran
-  only the entries that hold a touched file, and no record there says this one ran. ([K538](../status/k/K538.md))
+  only the entries that hold a touched file, and no record there says this one ran. The test starves every member, a case the K550 repair does not claim to cover: it
+  covers one such member. ([K538](../status/k/K538.md))
+- `test_k211_turn_content` is a known red: the first writer's bytes differ at two offsets (4194304 and 9437024 in this
+  release's run) after every call returned success. ([K388](../status/k/K388.md))
+- By source, not run: `chown()` of a set-user-ID or set-group-ID file by a caller with `CAP_CHOWN` who is not its owner
+  and lacks `CAP_FOWNER` returns `EPERM` where Linux returns 0; nothing is changed. (K687)
 
 <!-- K208 OUTCOME: fill here -->
 **K208 (place held).** The 1.0.4 test run was red on `test_k208_shrink_beside_fsync.py`, which said it had tested
