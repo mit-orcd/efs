@@ -52,6 +52,7 @@ static __thread int (*efs_client_read_killed)(void);static int ll_read_killed(vo
 static uint64_t stats_now_ms(void){return 0;}
 static __thread efs_ino_t efs_client_strict_ino;
 static __thread int efs_client_read_right;
+static __thread uint64_t efs_client_read_began;
 struct efs_read_seq { int unused; };
 static void efs_read_seq_request(struct efs_read_seq *q) { (void)q; }
 struct efs_file_handle { struct efs_file_delegation *delegation; struct efs_read_seq seq; };
