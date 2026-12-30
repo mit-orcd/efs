@@ -35137,13 +35137,13 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
          * reached the client was the 9-client fsync EIO. */
         if (rc == EFS_ERR_NOT_FOUND)
             rc = EFS_ERR_BUSY;
-        rc = host_report_answer(rc, seen, proposed_at);
 #if EFS_RESOLVE_DIAG
         if (!no_resolve && (rc == EFS_OK || rc == EFS_ERR_STALE) && rp)
             rd_report_stamp(rp,2);
 #endif
         if (!no_resolve && (rc == EFS_OK || rc == EFS_ERR_STALE))
             rc = host_report_resolve(h, recs, count, irecs, ino_count, session, rc, &hint,report_covered);
+        rc = host_report_answer(rc, seen, proposed_at);
         /* Same bounded slow-call policy as report-split. Unlike that line,
          * these disjoint phases include ReadIndex/admission and append
          * completion; finish alone must not be mistaken for all REPORT work. */
