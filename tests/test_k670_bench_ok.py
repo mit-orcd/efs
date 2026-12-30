@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k
 
 ROOT = Path(__file__).resolve().parents[1]
+k.EFSD = ROOT / 'efsd'  # the production daemon, as tests/test_bench_published.py starts it
 env = {key: value for key, value in os.environ.items() if not key.startswith('EFS_')}
 env['EFS_TRANSPORT'] = 'tcp'
 work = Path(tempfile.mkdtemp(prefix='efs-k670-', dir=os.environ.get('TMPDIR')))
