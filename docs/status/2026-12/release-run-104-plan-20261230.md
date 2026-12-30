@@ -80,6 +80,11 @@ titles none is the only mounted run of a path 1.0.4 changes; they were not read 
 
 ## Old-store cell: 1.0.4 opens a store written by 1.0.3
 
+**For:** it checks the statement "1.0.4 opens the stores of 1.0.3". **Bar:** every entry of the manifest equal, the
+later changes hold over a remount, exit 0. A red is a finding that goes to the tech lead with its log lines and then to
+Mike, with "a 1.0.3 store is not carried over" in the notes as the alternative. It is no reason for a repair by this work
+and it blocks no other part.
+
 Basis: the rule line of D253 on devel's decisions page ("1.0.4 opens the stores of 1.0.3").
 [cell.py](../../../scripts/evidence/upgrade104/cell.py): three members and one mount on one host, TCP. 1.0.3 writes
 small, large, sparse and appended files, a hard link, a symbolic link, an xattr, a set mode and times, and a directory

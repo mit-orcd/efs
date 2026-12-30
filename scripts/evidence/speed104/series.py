@@ -2,6 +2,7 @@
 """Drive the 1.0.4 comparison from the Mac. The five hosts are held alone by the caller first.
 usage: series.py run SERIES BASE_ARM CAND_ARM OUT.jsonl     16 TCP and 6 RDMA pairs, spares 2 and 1, stops at 4 h 30 min
        series.py smoke SERIES OUT.jsonl                     one pair of each kind of arm base against itself, 1/20
+       series.py stat SERIES OUT.jsonl CALLS                six TCP pairs of base against itself, stat1 only
        series.py verdict OUT.jsonl
        series.py selftest
 One command per look: a run's client part is started in a screen, the Mac sleeps its expected time, then looks."""
@@ -21,7 +22,7 @@ def orcd(host, cmd):
     return r.returncode, r.stdout + r.stderr
 
 
-def one_run(series, rnd, t, arm, scale, out):
+def one_run(series, rnd, t, arm, scale, out, only=''):
     run = f'{series}/{t}-{rnd}-{arm}'
     born, result, proof = None, None, []
     try:
@@ -31,7 +32,7 @@ def one_run(series, rnd, t, arm, scale, out):
             born = born or text.split()[-1]
         client = f'{R}/{run}/client.out'
         rc, text = orcd('fcstor004', f'mkdir -p {R}/{series} && mkdir {R}/{run} && screen -dmS s104 bash -c "timeout 900 '
-                        f'python3 {H}/speed.py {run} {arm} {t} {born} {scale} > {client} 2>&1; echo DONE >> {client}"')
+                        f'python3 {H}/speed.py {run} {arm} {t} {born} {scale} {only} > {client} 2>&1; echo DONE >> {client}"')
         assert rc == 0, text[-300:]
         if t == 'tcp':             # the second mount of the shared-mode cells
             rc, text = orcd('fcstor005', f'mkdir -p {R}/{run} && screen -dmS h104 bash -c "timeout 900 python3 '
@@ -107,7 +108,7 @@ def verdict(out, base, cand):
                 print(f'rdma {arm}: eight files / shared file, median {statistics.median(q):.3f}')
 
 
-def series(name, base, cand, out, rounds, spare, scale):
+def series(name, base, cand, out, rounds, spare, scale, only=''):
     t0 = time.time()
     open(out, 'a').close()
     for rnd in range(1, max(rounds[t] + spare[t] for t in rounds) + 1):
@@ -120,7 +121,7 @@ def series(name, base, cand, out, rounds, spare, scale):
                     print('STOPPED at 4 h 30 min', flush=True)
                     return
                 try:
-                    one_run(name, rnd, t, arm, scale, out)
+                    one_run(name, rnd, t, arm, scale, out, only)
                 except (AssertionError, subprocess.TimeoutExpired) as e:      # one lost run, not the series
                     print(f'{name}/{t}-{rnd}-{arm}: lost: {e}', flush=True)
 
@@ -146,6 +147,12 @@ if __name__ == '__main__':
     elif cmd == 'smoke':           # arm "same" is a copy of base's binaries: a pair needs two names
         series(a[0], 'base', 'same', a[1], dict.fromkeys(ROUNDS, 1), dict.fromkeys(ROUNDS, 0), 0.05)
         print('SMOKE, no figures')
+    elif cmd == 'stat':            # a length for stat1, from 1.0.3 alone: does it resolve 3 % within 16 rounds
+        series(a[0], 'base', 'same', a[1], {'tcp': 6}, {'tcp': 0}, 1, f'stat1:{int(a[2])}')
+        got = pairs([json.loads(line) for line in open(a[1])], 'tcp', 'base', 'same')
+        res = judge([c['stat1'] / b['stat1'] for b, c in got], 6)[2]
+        print('NOTRUN: fewer than six pairs' if res is None else
+              f'stat1 {a[2]} calls: resolution at 16 rounds {100 * res * (6 / 16) ** 0.5:.1f} %')
     elif cmd == 'verdict':
         verdict(*a)
     else:

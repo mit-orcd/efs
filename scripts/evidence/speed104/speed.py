@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The client's part of one run (one arm, one transport) of the 1.0.4 comparison, on fcstor004.
-usage: speed.py RUN ARM T BORN SCALE     BORN: epoch second member 1 was started; SCALE shrinks the counts (smoke)
+usage: speed.py RUN ARM T BORN SCALE [CELL:COUNT]     that one cell at that count (the stat() length trial); BORN: epoch second member 1 was started; SCALE shrinks the counts (smoke)
 speed.py hold RUN ARM T   on fcstor005: a second mount that keeps the shared-mode files open
 Prints one line per cell and one RESULT line. Barrier start and timing as guard102/guard.py. Deletes only what the
 unlink cells time (the workload, not cleanup)."""
@@ -237,10 +237,14 @@ class Run:
         raise AssertionError('client still running')
 
 
-def main(run, arm, t, born, scale):
+def main(run, arm, t, born, scale, only=None):
     r, scale = Run(run, arm, t), float(scale)
     cells = [c for c in CELLS if c[0] in (TCP_CELLS if t == 'tcp' else RDMA_CELLS)]
     counts = {c[0]: max(1, int(c[3] * scale)) for c in CELLS}
+    if only:
+        name, n = only.split(':')
+        cells = [c for c in CELLS if c[0] == name]
+        counts = dict(dict.fromkeys(counts, 0), **{name: int(n)})     # no unlink files to make
     out = {'run': run, 'arm': arm, 't': t, 'cells': {}, 'requests': {}, 'bad': []}
     for _ in range(30):
         rc, text = r.mgmt('raft-mkfs', ADDR)
