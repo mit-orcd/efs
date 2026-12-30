@@ -30,6 +30,8 @@ void efs_telemetry_log(int critical, const char *format, ...) {
 #define efs_kv_key_lane fake_key_lane
 #define efs_raft_shard_group fake_shard_group
 struct server {uint64_t gc_scan_errors,gc_reap_seen[2],gc_reap_capped[2],gc_first_reap[2],gc_first_seen_us[2];};
+struct host_group{uint64_t import_seq;};
+static struct host_group reap_group;
 struct efs_raft_host {struct efs_kv *kv;struct server *s;int gc_running,running;uint8_t reap_cursor[2][REAP_KEY_LEN];uint32_t reap_cursor_len[2];};
 struct reap_times {uint64_t scan,sweep,fence,done;};
 '''+ctx+r'''
@@ -58,6 +60,7 @@ static int host_gc_scan_work(struct efs_raft_host *h,const uint8_t *p,uint32_t n
 static uint32_t efs_kv_lane_shard(efs_ino_t ino,uint8_t lane) {(void)ino;return lane;}
 static uint32_t efs_kv_inode_shard(efs_ino_t ino) {return (uint32_t)ino;}
 static uint8_t efs_raft_shard_group(uint32_t sh) {return (sh&1)?0:2;}
+static struct host_group *group_slot(struct efs_raft_host *h,uint8_t group){(void)h;(void)group;return &reap_group;}
 static int host_hosts(struct efs_raft_host *h,uint8_t group) {(void)h;(void)group;return hosted;}
 static int efs_kv_key_lane(uint32_t sh,efs_ino_t ino,uint64_t gen,uint8_t lane,uint8_t *out,uint32_t *len) {
  (void)sh;assert(gen==7);out[0]=(uint8_t)ix(ino);out[1]=lane;*len=2;return 0;
