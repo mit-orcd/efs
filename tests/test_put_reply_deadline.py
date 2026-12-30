@@ -35,6 +35,7 @@ static int efs_net_remaining_ms(int cap){if(!deadline)return cap;uint64_t now=re
 static _Atomic int down3;static unsigned dropped3,touched3;
 static int dcalls,w21,w23,op3;static unsigned dials3;
 static int efs_client_node_is_down(efs_node_id_t n){if(mode==21)return n==3&&dcalls++>=1;return n==3&&down3;}
+#define efs_client_put_give_up(n,p,c,i,a,waited) ((void)(waited),0) /* K550: the connect mark has its own unit */
 static int efs_client_op_silent(efs_node_id_t n){return n==3&&op3;}
 static int asked_ms; /* the longest wait the code asked poll() for */
 static int test_poll(struct pollfd *f,nfds_t n,int t){if(t>asked_ms)asked_ms=t;return poll(f,n,t>20?20:t);} /* a poll slice of 20 ms stands for the 2 s slice */

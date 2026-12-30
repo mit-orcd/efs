@@ -31,6 +31,7 @@ static void (*efs_client_leader_moved)(void);
 static struct efs_meta_read_routes g_read_routes={.mu=PTHREAD_MUTEX_INITIALIZER};
 static efs_node_id_t rpc_leader_of(uint8_t g){return leaders[g>>1];}
 static int efs_client_node_is_down(efs_node_id_t id){return !!(down&(1u<<id));}
+#define efs_client_node_avoid efs_client_node_is_down
 static struct efs_conn *efs_client_conn_get(efs_node_id_t id){assert(id>0&&id<=g_client.node_count);calls[id]++;return unavailable&(1u<<id)?NULL:&conns[id];}
 static struct efs_conn *rpc_primary_conn(efs_node_id_t *out){(void)out;return NULL;}
 ''' + fn('static uint32_t raft_group_voters(') + fn('static struct efs_conn *raft_voter_conn_skip(') + fn('static struct efs_conn *raft_voter_conn(') + fn('static struct efs_conn *raft_dual_voter_conn(') + fn('static void rpc_note_leader(') + r'''

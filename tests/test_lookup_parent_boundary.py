@@ -21,6 +21,8 @@ static struct efs_conn *server_peer_conn_get(const char*h,uint16_t p){(void)h;(v
 static void server_peer_conn_drop(const char*h,uint16_t p,struct efs_conn*c){(void)h;(void)p;(void)c;drops++;}
 static void server_peer_conn_release(const char*h,uint16_t p,struct efs_conn*c){(void)h;(void)p;(void)c;releases++;}
 static struct efs_msg_inode_lookup_reply sent;
+#define stamped_send(c,t,p,n,s,r,b,l) (efs_conn_send_msg(c,r,b,l), 0) /* K664: its own test */
+static int close_conn;
 int efs_conn_send_msg(struct efs_conn*c,uint8_t t,const void*p,uint32_t len){(void)c;sends++;
  if(t==EFS_MSG_INODE_LOOKUP_REPLY){assert(len==sizeof(sent));memcpy(&sent,p,len);}
  else { assert(t==EFS_MSG_INODE_LOOKUP&&len==sizeof(struct efs_msg_inode_lookup)); }

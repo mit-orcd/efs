@@ -751,7 +751,9 @@ static void *cleaner(void *ignored)
 }
 
 /* D92: a shard of this group on which the mount holds rights, +1; 0 none. A fence leaves its floor there, so the
- * member can refuse the recall poll of a fenced holder that does nothing else. */
+ * member can refuse the recall poll of a fenced holder that does nothing else.
+ * K675: a mount that can be reached is stopped within 1 s, usually at once. A first right taken while the poll is
+ * parked with seq 0 is seen at the next poll (HOST_DELEGATION_PARK_MS, 0.9 s park) or at the 1 s proof age. */
 static uint64_t held_shard(uint8_t group)
 {
     uint64_t found = 0;

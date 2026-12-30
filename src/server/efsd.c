@@ -10,6 +10,7 @@
 #include "efs/member_view.h"
 #include "efs/version.h"
 #include "server_internal.h"
+#include "storage_port.h"
 #include "discovery.h"
 #include <arpa/inet.h>
 #include "storage_roots.h"

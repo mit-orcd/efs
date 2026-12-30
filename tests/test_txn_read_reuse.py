@@ -9,6 +9,9 @@ code=r'''
 #include "efs/txn.h"
 #include "efs/raft.h"
 #include <assert.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <stdio.h>
 struct efs_raft_host {struct efs_kv *kv;int raft_id;};
 static __thread int g_coord_hint=-1;

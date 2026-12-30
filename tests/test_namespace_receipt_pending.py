@@ -15,6 +15,9 @@ if os.environ.get('EFS_TEST_DUPLICATE_RECEIPT_READ'):
 a=s.index('static int host_opid_replay(');b=s.index('\n}',a)+2
 source=r'''
 #include <stdint.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include <string.h>
 #include <assert.h>
 #include <stdio.h>
@@ -33,6 +36,7 @@ struct efs_raft_host {void *telemetry,*kv;uint64_t obs_opid_replay;};
 static unsigned probes,checks,keys,telemetry_calls;
 static void efs_telemetry_printf(void *p,const char *fmt,...){(void)p;assert(strstr(fmt,"opid-receipt: replay"));telemetry_calls++;}
 static int result,pending,key_error,resolve_during_check,committed_pending;
+static int host_request_unhosted; /* raft_host.c's per-request flag (K590) */
 struct host_txn_read_context {struct efs_raft_host *host;uint8_t covered;int unhosted_coordinator;};
 static int host_txn_read_coord(void *,void *,uint32_t,int *);
 static int efs_opid_req_valid(const struct efs_opid_req *q){return q && q->id.seq && q->id.client_uuid[0];}

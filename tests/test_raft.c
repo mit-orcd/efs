@@ -6149,6 +6149,45 @@ static void test_k653_image_reply_is_answer(void)
     free_n(&n,st,3);
 }
 
+static void test_k653_starved_leader_with_image_under_way(void)
+{
+    struct net n; struct efs_raft_store *st[3]; struct app app[3];
+    struct efs_raft_cfg cfg;
+    boot_n(&n,st,app,&cfg,3,7);
+    cfg.snap_open=snap_open;cfg.snap_read=snap_read;
+    cfg.snap_close=snap_close;cfg.snap_chunk=snap_chunk;
+    for(int i=0;i<3;i++) {
+        efs_raft_free(n.r[i]);cfg.id=i;cfg.store=st[i];cfg.store_ctx=st[i];
+        cfg.app=&app[i];cfg.election_ticks=10+(uint32_t)i*10;cfg.heartbeat_ticks=1;
+        n.r[i]=test_raft_new(&cfg);
+    }
+    CHECK(elect(&n,40)==1,"k653 election");
+    int leader=leader_id(&n);
+    if(leader<0){free_n(&n,st,3);return;}
+    int follower=(leader+1)%3;
+    n.drop[follower]=1;
+    for(int i=0;i<40;i++) {
+        uint8_t cmd=(uint8_t)('a'+i%26); uint64_t idx=0;
+        CHECK(efs_raft_propose(n.r[leader],&cmd,1,&idx)==EFS_OK,"k653 propose");
+        for(int t=0;t<2;t++) for(int j=0;j<3;j++) if(j!=follower) (void)efs_raft_tick(n.r[j]);
+    }
+    CHECK(efs_raft_snapshot(n.r[leader])==EFS_OK,"k653 leader snapshot");
+    app[follower].hold_snapshot=1; /* the import stays under way: every piece is answered, no append is */
+    n.drop[follower]=0;
+    struct efs_raft_peer_progress pp={0};
+    for(int t=0;t<400 && !app[follower].snapshot_busy_calls;t++)
+        for(int j=0;j<3;j++) (void)efs_raft_tick(n.r[j]);
+    CHECK(app[follower].snapshot_busy_calls,"k653 starved: the image reached its import");
+    efs_raft_set_listener_starved(n.r[leader],1);
+    for(int t=0;t<10;t++) for(int j=0;j<3;j++) (void)efs_raft_tick(n.r[j]);
+    CHECK(efs_raft_peer_progress(n.r[leader],follower,&pp)==EFS_OK && pp.image,"k653 starved: the image is under way");
+    printf("K653 starved: image=%llu ack_age=%llu peers_known=%d\n",(unsigned long long)pp.image,
+           (unsigned long long)pp.ack_age,efs_raft_starved_peers_known(n.r[leader]));
+    CHECK(efs_raft_starved_peers_known(n.r[leader]),"k653 starved: a member that answers its image does not hold the hand-over back");
+    app[follower].hold_snapshot=0;
+    free_n(&n,st,3);
+}
+
 int main(int argc, char **argv)
 {
     run_init(argc, argv);
@@ -6244,6 +6283,7 @@ int main(int argc, char **argv)
         RUN(test_ae_catchup_flow_control);
         RUN(test_snapshot_busy_survives_delayed_append);
         RUN(test_k653_image_reply_is_answer);
+        RUN(test_k653_starved_leader_with_image_under_way);
         RUN(test_snapshot_imported_without_retry);
         RUN(test_snapshot_refused_for_good);
         RUN(test_snapshot_refused_passing);

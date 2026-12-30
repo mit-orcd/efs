@@ -10,6 +10,9 @@ def function(name):
     return source[begin:source.index('\n}', begin) + 2]
 code = r'''
 #include <stdint.h>
+#define host_read_mark(h,s) ((void)0)
+#define host_read_mark_group(h,g) ((void)0)
+#define host_read_mark_all() ((void)0)
 #include "efs/meta_cmd.h"
 #include <string.h>
 #include <assert.h>

@@ -37,6 +37,11 @@ struct efs_kv_lsm_cfg {
 /* Creates dir if absent, else recovers from it: load segments, replay the
  * WAL tail. A torn trailing record is discarded — it was never ACKed. */
 struct efs_kv *efs_kv_lsm_open(const char *dir, const struct efs_kv_lsm_cfg *cfg);
+/* An immutable, stopped store with its complete numbered WAL. The caller
+ * excludes writers. Only GET and scan are supported. Close as usual. */
+struct efs_kv *efs_kv_lsm_inspect(const char *dir);
+/* Only for a new bulk MANIFEST and segments before the first WAL exists. */
+struct efs_kv *efs_kv_lsm_inspect_bulk(const char *dir);
 /* Every live segment gets a point-get filter, built in the background. */
 void efs_kv_lsm_close(struct efs_kv *kv);
 /* Install once before starting readers. Called on a typed stored-value

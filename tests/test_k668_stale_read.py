@@ -28,8 +28,8 @@ B's write() and ftruncate() are stored when they return, without fsync().
 Before B's change and in phase "regained" A's trace must show reads answered from the kept view ("read kept").
 Wrong builds, one line each: ll_run.c `efs_client_read_right = rc == EFS_OK;` (right); read.c read_view_paired passes
 k.opened in place of efs_client_map_open_stamp(ino) (open fence); EFS_IO_TIMEOUT_MS in place of
-EFS_READ_KEPT_ATTR_MS in read.c (session age).
-Case reask: reads over 5 s ask about once a second (the view's own age; red in tests/test_k668_view_kept.py).
+EFS_READ_KEPT_PROOF_MS in read.c (session age).
+Case reask: reads over 5 s under the right ask for no attributes (K675).
 Both phases run per file; a failed file is counted and the run goes on, so one run shows every case and phase.
 usage: test_k668_stale_read.py [FILES_PER_CASE]   (default 5). K668_CASES limits the cases. Needs FUSE.
 """
@@ -165,9 +165,8 @@ def rewrite(a, b, held_ok):
 
 
 def reask(a, b, held_ok):
-    """A file read for longer than EFS_READ_KEPT_ATTR_MS, with no open and no own change, asks again about once per that
-    time, else answers from the kept view. An ask is a read() with no "read kept" line in A's trace. Without the view's age
-    limit: 0 or 1. The wrong answer itself (K664, a member importing an image) cannot be produced on a mount."""
+    """K675: a file read for 5 s under the right, with no open and no own change, is answered from the kept view: no
+    read() asks for the attributes again (before K675 about one a second did)."""
     expect = bytearray(payload(10, SIZE))
     fa = os.open(a.path / 'reask', os.O_RDWR | os.O_CREAT, 0o644)
     try:
@@ -182,7 +181,7 @@ def reask(a, b, held_ok):
             time.sleep(0.05)
         asked = n - (kept(a, ino) - before)
         print(f'REC: reask: {n} read()s over 5 s, {asked} asked for the attributes', flush=True)
-        return None if 4 <= asked <= 7 else f'{asked} of {n} read()s over 5 s asked for the attributes (want 4 to 7)'
+        return None if asked <= 1 else f'{asked} of {n} read()s over 5 s asked for the attributes (want none)'
     finally:
         os.close(fa)
 

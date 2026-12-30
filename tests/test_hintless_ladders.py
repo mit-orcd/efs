@@ -42,6 +42,7 @@ static void rpc_retry_peer(uint32_t s,efs_node_id_t n,efs_node_id_t *t,efs_node_
 void efs_client_node_note_fail(efs_node_id_t n){(void)n;note_fail++;}
 void efs_client_node_note_reply(efs_node_id_t n){(void)n;}
 int efs_client_node_is_down(efs_node_id_t n){(void)n;return 0;}
+#define efs_client_node_avoid efs_client_node_is_down
 /* three voters; every picker skips the refused one while another exists */
 static void rpc_forget_leader(uint8_t g,efs_node_id_t n,efs_node_id_t h){(void)g;(void)h;forgets++;if(noted==(int)n)noted=0;}
 /* raft_voter_conn_skip: the noted leader first when it is not the skip, else the lowest voter that is not the skip */

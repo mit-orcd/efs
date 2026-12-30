@@ -29,7 +29,7 @@ uint64_t efs_net_deadline_ms(void){return 0;} /* progress.c */
 void efs_client_rpc_set_deadline_ms(uint64_t d){(void)d;}
 struct efs_conn *efs_client_conn_get(efs_node_id_t n){(void)n;return down?NULL:&c1;}
 int efs_conn_send_msg(struct efs_conn *c,uint8_t t,const void *b,uint32_t l){(void)c;(void)t;(void)b;(void)l;order[order_n++]='s';return sendfail;}
-void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;order[order_n++]='h';hook_calls++;down=1;}
+void efs_client_conn_await_commit(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;order[order_n++]='h';hook_calls++;down=1;}
 int efs_conn_recv_msg(struct efs_conn *c,uint8_t *t,void **p,uint32_t *l){(void)c;order[order_n++]='r';if(!answers)return -1;
  struct efs_msg_data_commit_reply *r=calloc(1,sizeof(*r));r->rc=answers>0?EFS_OK:EFS_ERR_IO;r->boot_epoch=1;
  *t=EFS_MSG_DATA_COMMIT_REPLY;*p=r;*l=sizeof(*r);return 0;}

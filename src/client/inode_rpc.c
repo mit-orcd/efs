@@ -78,6 +78,9 @@ static void rpc_note_slow_ok(uint8_t type, int attempt, int saw_busy,
 static __thread uint64_t rpc_tl_sent;
 static __thread uint32_t rpc_tl_answer_nid, rpc_tl_answer_status; /* K237: the member that answered last and what it said */
 static __thread unsigned rpc_tl_lost;
+static __thread unsigned rpc_tl_cut; /* K589: a stopping member cut this call's request */
+static __thread int rpc_tl_expired; /* K684: this call ended because its time was up, not by an answer */
+int efs_client_rpc_ended_by_time(void) { return rpc_tl_expired; }
 /* K171: set around a lookup's re-send: the member its query got no answer from, tried last. */
 static __thread efs_node_id_t rpc_tl_avoid;
 
@@ -901,7 +904,7 @@ static struct efs_conn *raft_voter_conn_skip(uint32_t shard,
     int pass;
 
     if (lead && lead != skip && lead <= (efs_node_id_t)n &&
-        (voters & (1u << (lead - 1))) && !efs_client_node_is_down(lead)) {
+        (voters & (1u << (lead - 1))) && !efs_client_node_avoid(lead)) {
         struct efs_conn *conn = efs_client_conn_get(lead);
         if (conn) {
             *nid_out = lead;
@@ -910,7 +913,7 @@ static struct efs_conn *raft_voter_conn_skip(uint32_t shard,
     }
     efs_node_id_t ok = __atomic_load_n(&g_last_ok[group >> 1], __ATOMIC_RELAXED);
     if (ok && ok != skip && ok <= (efs_node_id_t)n && (voters & (1u << (ok - 1))) &&
-        !efs_client_node_is_down(ok)) {
+        !efs_client_node_avoid(ok)) {
         struct efs_conn *conn = efs_client_conn_get(ok);
         if (conn) {
             *nid_out = ok;
@@ -924,7 +927,7 @@ static struct efs_conn *raft_voter_conn_skip(uint32_t shard,
             efs_node_id_t id = (efs_node_id_t)(rid + 1);
             if (pass == 0 && skip && id == skip)
                 continue;
-            if (efs_client_node_is_down(id))
+            if (efs_client_node_avoid(id))
                 continue;
             struct efs_conn *conn = efs_client_conn_get(id);
             if (conn) {
@@ -949,7 +952,7 @@ static struct efs_conn *raft_voter_conn_avoid(uint32_t shard, efs_node_id_t *nid
     efs_node_id_t lead = rpc_leader_of(group);
 
     if (lead && lead != skip && lead <= (efs_node_id_t)n && (voters & (1u << (lead - 1))) &&
-        !(dead & (1ull << (lead - 1))) && !efs_client_node_is_down(lead)) {
+        !(dead & (1ull << (lead - 1))) && !efs_client_node_avoid(lead)) {
         struct efs_conn *conn = efs_client_conn_get(lead);
         if (conn) {
             *nid_out = lead;
@@ -958,7 +961,7 @@ static struct efs_conn *raft_voter_conn_avoid(uint32_t shard, efs_node_id_t *nid
     }
     for (int rid = 0; rid < n && rid < EFS_RAFT_MAX_PEERS; rid++) {
         efs_node_id_t id = (efs_node_id_t)(rid + 1);
-        if (!(voters & (1u << rid)) || id == skip || (dead & (1ull << rid)) || efs_client_node_is_down(id))
+        if (!(voters & (1u << rid)) || id == skip || (dead & (1ull << rid)) || efs_client_node_avoid(id))
             continue;
         struct efs_conn *conn = efs_client_conn_get(id);
         if (conn) {
@@ -991,7 +994,7 @@ static struct efs_conn *raft_dual_voter_conn(efs_node_id_t *nid_out,
 
     efs_node_id_t ok = __atomic_load_n(&g_last_ok[EFS_RAFT_GROUP_SHARD >> 1], __ATOMIC_RELAXED);
     if (ok && ok != skip && ok <= (efs_node_id_t)n && (dual & (1u << (ok - 1))) &&
-        !efs_client_node_is_down(ok)) {
+        !efs_client_node_avoid(ok)) {
         struct efs_conn *conn = efs_client_conn_get(ok);
         if (conn) {
             *nid_out = ok;
@@ -1006,7 +1009,7 @@ static struct efs_conn *raft_dual_voter_conn(efs_node_id_t *nid_out,
             efs_node_id_t id = (efs_node_id_t)(rid + 1);
             if (!(dual & (1u << rid)) ||
                 (pass == 0 ? id == skip : !skip || id != skip) ||
-                efs_client_node_is_down(id))
+                efs_client_node_avoid(id))
                 continue;
             struct efs_conn *conn = efs_client_conn_get(id);
             if (conn) {
@@ -1085,6 +1088,20 @@ static int rpc_hintless_refused(uint32_t shard, efs_node_id_t nid, efs_node_id_t
     return rpc_writer_retry_pause(attempt);
 }
 
+/* K675 test hook: while the named file exists, this mount's metadata requests are not sent (a mount cut off). */
+#if EFS_FAULTS
+static int rpc_fault_cut(const char *env)
+{
+    const char *gate = getenv(env);
+    static int said[2]; /* once each: the cell asserts the cut was taken */
+    int poll = strstr(env, "POLL") != NULL;
+    if (!gate || access(gate, F_OK) != 0)
+        return 0;
+    if (!__atomic_exchange_n(&said[poll], 1, __ATOMIC_RELAXED))
+        fprintf(stderr, "host-fault: %s taken\n", env);
+    return 1;
+}
+#endif
 static int rpc_send_recv_dual(uint8_t type, const void *req, uint32_t req_len,
                               uint8_t expect, void *reply, uint32_t reply_len,
                               int recv_ms);
@@ -1337,9 +1354,14 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
                                     uint32_t reply_len, uint32_t copy_cap,
                                     uint32_t *copied, uint64_t *dead)
 {
+#if EFS_FAULTS
+    if (rpc_fault_cut("EFS_FAULT_CLIENT_CUT_FILE"))
+        return EFS_ERR_NET;
+#endif
     rpc_tl_answer_nid = rpc_tl_answer_status = 0;
     rpc_tl_sent = 0;
     rpc_tl_lost = 0;
+    rpc_tl_expired = 0;
     if (rpc_type_mutates(type, req, req_len)) {
         int ready = efs_client_session_check();
         if (ready != EFS_OK)
@@ -1415,7 +1437,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
             bypass_read_cache = 0;
             conn = nid && nid != skip && nid <= __atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE) &&
                    !(failed_read_hints & (1ull << (nid - 1))) &&
-                   !efs_client_node_is_down(nid) ? efs_client_conn_get(nid) : NULL;
+                   !efs_client_node_avoid(nid) ? efs_client_conn_get(nid) : NULL;
             if (!conn)
                 conn = raft_voter_conn_skip(shard, &nid, skip);
         } else {
@@ -1559,6 +1581,10 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
             }
         }
         last_status = r->status;
+        if (r->status == EFS_INODE_RPC_NOT_PRIMARY && r->uncached && efs_msg_stop_cut_marked(type)) {
+            rpc_tl_cut = 1;
+            rpc_tl_lost++; /* as a lost reply: the same-identity resolve may still settle it */
+        }
         if (read_route && r->status == EFS_INODE_RPC_OK && r->read_node_id &&
             r->read_node_id <= __atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE)) {
             rpc_learn_leader(r);
@@ -1700,6 +1726,7 @@ exhausted:
     {
         char ident[64];
         int expired = efs_client_rpc_past_deadline();
+        rpc_tl_expired = expired;
         int stalled = !expired && deadline_bounded && efs_wait_over(&w);
         fprintf(stderr, "inode-rpc: retry-stop type=%u attempts=%d reason=%s "
                 "last_status=%u elapsed_ms=%llu deadline_ms=%llu id=%s\n",
@@ -1770,16 +1797,31 @@ static int rpc_resolve_identified(int dual, uint32_t shard, uint8_t type,
     return rc;
 }
 
+/* K589: a stopping member cut the request (it may have been carried out) and no later answer settled it: the caller
+ * gets EIO, never EBUSY or a retry that says nothing was done. */
+static int rpc_cut_end(uint8_t type, const void *req, uint32_t req_len, const void *reply, int rc)
+{
+    char ident[64];
+
+    if (!rpc_tl_cut || (rc == EFS_OK && *(const uint8_t *)reply != EFS_INODE_RPC_BUSY))
+        return rc;
+    fprintf(stderr, "inode-rpc: outcome-unknown type=%u id=%s rc=%d: cut by a stopping member, not settled, EIO\n",
+            type, rpc_req_ident(type, req, req_len, ident, sizeof(ident)), rc);
+    return EFS_ERR_IO;
+}
+
 static int rpc_send_recv_shard(uint32_t shard, uint8_t type, const void *req,
                                uint32_t req_len, uint8_t expect, void *reply,
                                uint32_t reply_len, uint32_t copy_cap,
                                uint32_t *copied)
 {
     EFS_METRIC_SCOPE(EM_RPC);
+    rpc_tl_cut = 0;
     int rc = rpc_send_recv_shard_once(shard, type, req, req_len, expect, reply,
                                       reply_len, copy_cap, copied, NULL);
-    return rpc_resolve_identified(0, shard, type, req, req_len, expect, reply, reply_len,
-                                  copy_cap, copied, 0, rc);
+    rc = rpc_resolve_identified(0, shard, type, req, req_len, expect, reply, reply_len,
+                                copy_cap, copied, 0, rc);
+    return rpc_cut_end(type, req, req_len, reply, rc);
 }
 
 static int rpc_send_recv_owner(efs_ino_t ino, uint8_t type, const void *req,
@@ -2455,6 +2497,12 @@ struct efs_conn *efs_client_rpc_getattr_send(efs_ino_t ino, efs_node_id_t *nid)
     *nid = getattr_route(req.export_id, ino);
     if (*nid && !efs_client_node_is_down(*nid))
         conn = efs_client_conn_get(*nid);
+#if EFS_FAULTS
+    if (conn && rpc_fault_cut("EFS_FAULT_CLIENT_CUT_FILE")) {
+        efs_client_conn_release(*nid, conn);
+        conn = NULL;
+    }
+#endif
     if (!conn)
         conn = raft_voter_conn_skip(efs_export_shard_of(ino, EFS_KV_SHARD_BITS), nid, 0);
     if (conn && efs_conn_send_msg(conn, EFS_MSG_INODE_GETATTR, &req, sizeof(req)) != 0) {
@@ -2800,9 +2848,17 @@ int efs_client_retry_pause(unsigned attempt)
 static int rpc_mkfs_exchange(efs_node_id_t nid,struct efs_conn *conn,const uint8_t *body,uint32_t len,
                              uint8_t *type,void **payload,uint32_t *bytes)
 {
+#if EFS_FAULTS
+    if(rpc_fault_cut("EFS_FAULT_CLIENT_CUT_FILE"))return -1;
+#endif
     if(!conn || efs_conn_send_msg(conn,EFS_MSG_RAFT_MKFS,body,len))return -1;
     efs_client_conn_await_reply(nid,conn);
-    return efs_conn_recv_msg(conn,type,payload,bytes);
+    int lost=efs_conn_recv_msg(conn,type,payload,bytes);
+#if EFS_FAULTS
+    /* a cut also loses the reply of a request already waiting at the member */
+    if(!lost && rpc_fault_cut("EFS_FAULT_CLIENT_CUT_FILE"))return -1;
+#endif
+    return lost;
 }
 
 /* Raw session replies carry an EFS rc, not an inode status byte. Keep this
@@ -4814,6 +4870,10 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
                                    uint8_t expect, void *reply, uint32_t reply_len,
                                    int recv_ms)
 {
+#if EFS_FAULTS
+    if (rpc_fault_cut("EFS_FAULT_CLIENT_CUT_FILE"))
+        return EFS_ERR_NET;
+#endif
     rpc_tl_sent = 0;
     rpc_tl_lost = 0;
     if (rpc_type_mutates(type, req, req_len)) {
@@ -4963,6 +5023,10 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
         free(payload);
         struct efs_msg_inode_reply *r = reply;
         last_status = r->status;
+        if (r->status == EFS_INODE_RPC_NOT_PRIMARY && r->uncached && efs_msg_stop_cut_marked(type)) {
+            rpc_tl_cut = 1;
+            rpc_tl_lost++; /* as a lost reply: the same-identity resolve may still settle it */
+        }
         rpc_tl_answer_nid = nid;
         rpc_tl_answer_status = r->status;
         if (r->status == EFS_INODE_RPC_BUSY) {
@@ -5065,9 +5129,11 @@ static int rpc_send_recv_dual(uint8_t type, const void *req, uint32_t req_len,
                               uint8_t expect, void *reply, uint32_t reply_len,
                               int recv_ms)
 {
+    rpc_tl_cut = 0;
     int rc = rpc_send_recv_dual_once(type, req, req_len, expect, reply, reply_len, recv_ms);
-    return rpc_resolve_identified(1, 0, type, req, req_len, expect, reply, reply_len, 0,
-                                  NULL, recv_ms, rc);
+    rc = rpc_resolve_identified(1, 0, type, req, req_len, expect, reply, reply_len, 0,
+                                NULL, recv_ms, rc);
+    return rpc_cut_end(type, req, req_len, reply, rc);
 }
 
 uint64_t efs_client_rpc_last_sent(void)
@@ -5890,7 +5956,15 @@ int efs_client_delegation_next(uint32_t anchor, const struct efs_opid *id,
                                efs_ino_t *ino, uint64_t *gen, int *unparked)
 {
     struct efs_msg_raft_mkfs_reply r;
+#if EFS_FAULTS
+    if (rpc_fault_cut("EFS_FAULT_CLIENT_POLL_CUT_FILE"))
+        return EFS_ERR_NET;
+#endif
     int rc = delegation_query(anchor, EFS_MD_REQ_DELEGATION_NEXT, *ino, *gen, id, &r, unparked);
+#if EFS_FAULTS
+    if (rpc_fault_cut("EFS_FAULT_CLIENT_POLL_CUT_FILE"))
+        return EFS_ERR_NET; /* a poll already parked when the cut began */
+#endif
     if (rc == EFS_OK) {
         *ino = r.index;
         *gen = r.salt;

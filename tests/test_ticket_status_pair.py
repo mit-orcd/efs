@@ -62,7 +62,7 @@ with tempfile.TemporaryDirectory(prefix='efs-status-batch-') as d:
  exe=str(Path(d)/'t')
  def cut(head):
   a=s.index(head);return s[a:s.index('\n}',a)+2]+'\n'
- Path(d,'remote_cmd.inc').write_text(cut('static int host_submit_read_only(')+cut('static int host_remote_cmd(struct'))
+ Path(d,'remote_cmd.inc').write_text('static int host_request_proposed __attribute__((unused)); static int md_query_reads(uint8_t c) { (void)c; return 0; } /* K664 */\n'+cut('static int host_submit_read_only(')+cut('static int host_remote_cmd(struct'))
  subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-g','-Wall','-Wextra','-Werror','-D_GNU_SOURCE']+sanitize_env.cflags()+
   ['-I'+str(root/'include'),'-I'+d,str(root/'tests/test_status_batch.c'),'-o',exe,'-pthread'],check=True)
  subprocess.run([exe],check=True)

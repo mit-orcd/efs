@@ -21,7 +21,7 @@ read = (root / 'src/client/read.c').read_text()
 
 
 def function(name):
-    match = re.search(r'^(?:static )?[^\n;]*\b' + name + r'\([^;]*?\)\n\{', read, re.M)
+    match = re.search(r'^(?:static )?[A-Za-z_][^\n;]*\b' + name + r'\([^;]*?\)\n\{', read, re.M)
     assert match, name
     return match.start(), read[match.start():read.index('\n}\n', match.end()) + 3]
 
@@ -252,6 +252,7 @@ static int virtual_sleep(useconds_t us) { vnow += us / 1000 ? us / 1000 : 1; ret
 static efs_ino_t efs_client_strict_ino;
 static __thread uint64_t t_lost_since;
 static __thread int efs_client_read_right;
+static __thread uint64_t efs_client_read_began;
 static uint64_t efs_wait_now_ms(void) { return vnow; }
 static int efs_wait_cancelled(void) { return vnow >= kill_at; }
 static uint64_t efs_client_rpc_deadline_ms(void) { return deadline_ms; }

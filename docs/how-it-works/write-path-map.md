@@ -323,7 +323,7 @@ unit and `prepared_refs` under `g_unit_mu`; commit uses the cache shard locks.
 
 Entry points: the five stage operations called from the FUSE append path.
 
-Functions: `efs_client_append_stage_alloc` `efs_client_append_stage_enter` `efs_client_append_stage_leave` `efs_client_append_stage_commit` `efs_client_append_stage_free` `efs_client_append_staged` `efs_client_append_ahead` `efs_client_append_granted` `efs_client_append_stored` `efs_client_give_back_claim` `efs_client_give_back_unclaim` `give_back_prepare` `efs_client_give_back_reject` `efs_client_give_back_drop` `efs_client_give_back_kept`
+Functions: `efs_client_append_stage_alloc` `efs_client_append_stage_enter` `efs_client_append_stage_leave` `efs_client_append_stage_commit` `efs_client_append_stage_free` `efs_client_append_staged` `efs_client_append_ahead` `efs_client_append_granted` `efs_client_append_stored` `efs_client_give_back_claim` `efs_client_give_back_unclaim` `give_back_prepare` `efs_client_give_back_reject` `efs_client_give_back_drop` `efs_client_give_back_kept` `give_back_blocked` `wb_error_tell_next`
 
 The give-back (D256): at the last release of a file, when the last store attempt was refused for room, the appended
 bytes that did not fit are dropped (`efs_client_give_back_drop`) and the CLOSE asks the members to take the reservations

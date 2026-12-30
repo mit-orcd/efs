@@ -41,6 +41,7 @@ static struct efs_conn *efs_client_conn_get(efs_node_id_t nid) {
 /* K106: the hinted-member-or-voter pick under test (production text below) needs the node table and the voter pick */
 static unsigned down_mask; static efs_node_id_t picked;
 int efs_client_node_is_down(efs_node_id_t n) { return !!(down_mask & (1u << n)); }
+#define efs_client_node_avoid efs_client_node_is_down
 static struct efs_conn *raft_voter_conn_skip(uint32_t shard, efs_node_id_t *nid, efs_node_id_t skip) {
     (void)shard;
     for (efs_node_id_t i = 1; i <= 3; ++i)

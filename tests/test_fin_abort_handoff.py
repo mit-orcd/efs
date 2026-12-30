@@ -25,6 +25,7 @@ resolve_batch = s[s.rindex('static int host_resolve_batch('):]
 resolve_batch = resolve_batch[:resolve_batch.index('\n}') + 2]
 code = r'''
 #include <assert.h>
+static int host_request_proposed __attribute__((unused)); static inline int host_request_stale(void) { return 0; } /* K664 */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdarg.h>

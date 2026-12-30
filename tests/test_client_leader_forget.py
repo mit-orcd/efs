@@ -47,6 +47,7 @@ static struct { unsigned node_count; } g_client = { 3 };
 static struct efs_conn conns[4];
 static unsigned asked_halted;
 static int efs_client_node_is_down(efs_node_id_t n) { (void)n; return 0; } /* not yet marked: halted moments ago */
+#define efs_client_node_avoid efs_client_node_is_down
 static struct efs_conn *efs_client_conn_get(efs_node_id_t n) { if (n == 3) asked_halted++; conns[n].node = n; return &conns[n]; }
 static struct efs_conn *rpc_primary_conn(efs_node_id_t *nid) { *nid = 1; return &conns[1]; }
 ''' + fn('static uint32_t raft_group_voters(') + '''

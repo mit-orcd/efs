@@ -1737,7 +1737,7 @@ static int replay_item(void *user, uint8_t op, const uint8_t *key,
     return rc;
 }
 
-struct efs_kv *efs_kv_lsm_open(const char *dir, const struct efs_kv_lsm_cfg *cfg)
+static struct efs_kv *lsm_open_store(const char *dir, const struct efs_kv_lsm_cfg *cfg, int inspect)
 {
     struct efs_kv *kv;
     struct kv_lsm *l;
@@ -1749,7 +1749,7 @@ struct efs_kv *efs_kv_lsm_open(const char *dir, const struct efs_kv_lsm_cfg *cfg
     dlen = strlen(dir);
     if (dlen == 0 || dlen >= KV_LSM_PATH_MAX)
         return NULL;
-    if (mkdir_p(dir) != EFS_OK)
+    if (!inspect && mkdir_p(dir) != EFS_OK)
         return NULL;
     kv = calloc(1, sizeof(*kv));
     l = calloc(1, sizeof(*l));
@@ -1859,6 +1859,25 @@ struct efs_kv *efs_kv_lsm_open(const char *dir, const struct efs_kv_lsm_cfg *cfg
         free(kv);
         return NULL;
     }
+    if (inspect) {
+        /* A closed view must never repair a log, rewrite the MANIFEST,
+         * collect orphan files, or start either background writer. */
+        static const struct efs_kv_ops reads = {
+            .get = lsm_get, .scan = lsm_scan, .scan_prefix = lsm_scan_prefix,
+            .scan_from = lsm_scan_from, .destroy = lsm_destroy,
+        };
+        if (!(l->durable_reader & EFS_KV_READER_WAL_NUMBERED) ||
+            (inspect == 2 && !l->n_l0 && !l->n_l1) ||
+            kv_wal_read_only(dir, inspect == 2, replay_item, l) != EFS_OK ||
+            kv_mtab_merge(&l->mt, &l->pending_mt) != EFS_OK) {
+            lsm_destroy(l);
+            free(kv);
+            return NULL;
+        }
+        kv->ops = &reads;
+        kv->ctx = l;
+        return kv;
+    }
     if(query_checkpoint_load(l)!=EFS_OK)memset(l->query_lineage,0,sizeof(l->query_lineage));
     gc_orphans(l);
     /* Replayed records rebuild the memtable and stay in the log until a flush
@@ -1881,6 +1900,21 @@ struct efs_kv *efs_kv_lsm_open(const char *dir, const struct efs_kv_lsm_cfg *cfg
         return NULL;
     }
     return kv;
+}
+
+struct efs_kv *efs_kv_lsm_open(const char *dir, const struct efs_kv_lsm_cfg *cfg)
+{
+    return lsm_open_store(dir, cfg, 0);
+}
+
+struct efs_kv *efs_kv_lsm_inspect(const char *dir)
+{
+    return lsm_open_store(dir, NULL, 1);
+}
+
+struct efs_kv *efs_kv_lsm_inspect_bulk(const char *dir)
+{
+    return lsm_open_store(dir, NULL, 2);
 }
 
 void efs_kv_lsm_close(struct efs_kv *kv)

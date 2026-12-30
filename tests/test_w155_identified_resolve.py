@@ -37,6 +37,7 @@ client = ''.join([
     fn('static int rpc_type_mutates('), fn('static int rpc_identified('),
     fn('static const char *rpc_req_ident('), fn('static uint64_t rpc_resolve_ms(').replace('return 8000;', 'return %d;' % int(os.environ.get('W155_RESOLVE_MS', '8000'))),
     fn('static void rpc_unbind_request_end(')+fn('static int rpc_send_recv_shard_once('), fn('static int rpc_resolve_identified('),
+    fn('static int rpc_cut_end(') if 'static int rpc_cut_end(' in s else '',
     fn('static int rpc_send_recv_shard('), fn('static int rpc_send_recv_dual_once(', 2),
     fn('static int rpc_send_recv_dual(', 2)])
 
@@ -67,8 +68,9 @@ uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 int efs_client_rpc_past_deadline(void){return deadline&&now>=deadline;}
 static int rpc_past_deadline(void){return efs_client_rpc_past_deadline();}
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
-static __thread uint64_t rpc_tl_sent;static __thread __attribute__((unused)) uint32_t rpc_tl_answer_nid, rpc_tl_answer_status; /* K237 */static __thread unsigned rpc_tl_lost;
+static __thread uint64_t rpc_tl_sent;static __thread __attribute__((unused)) uint32_t rpc_tl_answer_nid, rpc_tl_answer_status; /* K237 */static __thread unsigned rpc_tl_lost;static __thread __attribute__((unused)) int rpc_tl_expired;
 static __thread __attribute__((unused)) int rpc_tl_busy_to_caller;
+static __thread __attribute__((unused)) unsigned rpc_tl_cut; /* K589 */
 static void rpc_busy_answered(uint8_t t,const void *r){(void)t;(void)r;} /* K335: test_metadata_retry_budget has the real one */
 static __thread efs_node_id_t rpc_tl_avoid __attribute__((unused));
 static int rpc_send_recv_dual_once(uint8_t,const void*,uint32_t,uint8_t,void*,uint32_t,int);
@@ -82,6 +84,7 @@ static struct {unsigned node_count;} g_client={3};
 static struct efs_meta_read_routes g_read_routes={.mu=PTHREAD_MUTEX_INITIALIZER};
 static int up[4]={0,1,1,1};
 static int efs_client_node_is_down(efs_node_id_t n){return !up[n];}
+#define efs_client_node_avoid efs_client_node_is_down
 ''' + busy_skip + r'''
 static struct efs_conn *efs_client_conn_get(efs_node_id_t n){return n<=3&&up[n]?&conns[n]:NULL;}
 static struct efs_conn *raft_voter_conn_skip(uint32_t sh,efs_node_id_t*n,efs_node_id_t skip){(void)sh;
@@ -117,6 +120,7 @@ static int efs_client_session_check(void){return EFS_OK;}
 static struct efs_opid_window win;
 static unsigned applies,replays,sends,served;
 static int drop_request,drop_reply,down_after_first;
+static int cut_reply,always=-1; /* K589: the first answer is a stopping member's cut; every answer is this status */
 int efs_conn_send_msg(struct efs_conn*c,uint8_t t,const void*p,uint32_t n){
  sends++;
  struct efs_msg_inode_reply *r=&c->r;memset(r,0,sizeof(*r));c->have=0;
@@ -132,6 +136,8 @@ int efs_conn_send_msg(struct efs_conn*c,uint8_t t,const void*p,uint32_t n){
   r->status=rep.rc==EFS_OK?EFS_INODE_RPC_OK:EFS_INODE_RPC_ERROR;r->inode.ino=rep.ino;
  }
  c->have=1;
+ if(cut_reply){cut_reply--;memset(r,0,sizeof(*r));r->status=EFS_INODE_RPC_NOT_PRIMARY;r->uncached=1;}
+ else if(always>=0){memset(r,0,sizeof(*r));r->status=(uint8_t)always;}
  if(drop_reply){drop_reply--;c->have=0;}
  if(down_after_first){up[1]=up[2]=up[3]=0;}
  return 0;}
@@ -143,7 +149,7 @@ int efs_conn_recv_msg(struct efs_conn*c,uint8_t*t,void**p,uint32_t*n){
 static uint8_t uuid[EFS_OPID_UUID_LEN]={0x13,0x55};
 static uint64_t seq;
 static void reset(void){now=1000;deadline=0;up[1]=up[2]=up[3]=1;memset(conns,0,sizeof(conns));
- applies=replays=sends=served=0;drop_request=drop_reply=down_after_first=0;efs_opid_window_init(&win,uuid,3);}
+ applies=replays=sends=served=0;drop_request=drop_reply=down_after_first=0;cut_reply=0;always=-1;efs_opid_window_init(&win,uuid,3);}
 static uint32_t packet(uint8_t type,uint8_t *buf){
  struct efs_opid_req q;memset(&q,0,sizeof(q));memcpy(q.id.client_uuid,uuid,EFS_OPID_UUID_LEN);
  q.id.session_epoch=3;q.id.seq=++seq;q.ack=seq-1;
@@ -178,6 +184,17 @@ int main(void){
  /* RENAME_AT on the shard path: applied, reply lost. */
  reset();drop_reply=1;memset(&r,0,sizeof(r));rc=call(0,EFS_MSG_INODE_RENAME_AT,&r);
  assert(rc==EFS_OK && r.status==EFS_INODE_RPC_OK && applies==1 && replays==1);
+ /* K589: a cut, then nothing settles it: EIO, whether nobody answers or the answers are BUSY or NOT_PRIMARY. */
+ for(int path=0;path<2;path++){
+  reset();cut_reply=1;down_after_first=1;rc=call(path,EFS_MSG_INODE_CREATE,&r);assert(rc==EFS_ERR_IO && applies==1);
+  reset();cut_reply=1;always=EFS_INODE_RPC_BUSY;rc=call(path,EFS_MSG_INODE_CREATE,&r);assert(rc==EFS_ERR_IO);
+  reset();cut_reply=1;always=EFS_INODE_RPC_NOT_PRIMARY;rc=call(path,EFS_MSG_INODE_CREATE,&r);assert(rc==EFS_ERR_IO);
+  /* settled by a later answer: the original reply */
+  reset();cut_reply=1;memset(&r,0,sizeof(r));rc=call(path,EFS_MSG_INODE_CREATE,&r);
+  assert(rc==EFS_OK && r.status==EFS_INODE_RPC_OK && applies==1 && replays==1);
+  /* a plain NOT_PRIMARY without a hint keeps what it was */
+  reset();always=EFS_INODE_RPC_NOT_PRIMARY;rc=call(path,EFS_MSG_INODE_CREATE,&r);assert(rc==EFS_ERR_BUSY);
+ }
  puts("W155 identified ops: applied+lost reply replayed, lost request applied once, unknown after the bound, unidentified unchanged, CREATE shard/dual and RENAME_AT PASS");
  return 0;}
 '''
@@ -197,7 +214,7 @@ with tempfile.TemporaryDirectory(prefix='efs-w155-ident-') as d:
     assert re.search(r'inode-rpc: retry type=45 attempt=0 why=recv rc=-?\d+ nid=1 id=13550000/3/\d+', log), log
     assert re.search(r'inode-rpc: resolve type=45 id=13550000/3/\d+ rc=-13 lost=1: reply lost', log), log
     assert len(re.findall(r'inode-rpc: resolve type=45 id=\S+ outcome=answered status=0', log)) == 4, log
-    assert len(re.findall(r'inode-rpc: resolve type=45 id=\S+ outcome=unknown', log)) == 2, log
+    assert len(re.findall(r'inode-rpc: resolve type=45 id=\S+ outcome=unknown', log)) == 2 + 6, log
     assert re.search(r'inode-rpc: resolve type=87 id=\S+ outcome=answered status=0', log), log
     assert 'resolve type=47' not in log, log  # GETATTR is never resolved
     print(out.stdout.strip())

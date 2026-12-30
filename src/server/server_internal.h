@@ -229,6 +229,19 @@ int server_raft_host_degraded_check(const uint8_t mark[EFS_REBUILD_MARK_LEN]);
 struct efs_put_ticket;
 int server_raft_host_put_orphan_proof(const struct efs_put_ticket *t, const uint32_t *at, unsigned n, uint64_t *mask);
 int server_raft_host_degraded_now(uint8_t group, uint64_t *chunks);
+/* K589: did this member's stop cut a forward of the request this thread is serving. */
+void server_raft_host_request_begin(void);
+void server_raft_host_request_stamp(uint64_t stamp);
+int server_raft_host_request_proposed(void);
+/* K664: taken before a request's first read of the metadata store, looked at again after its last one. */
+uint64_t server_raft_host_read_stamp(void);
+int server_raft_host_read_stable(uint64_t stamp);
+int server_raft_host_request_cut(void);
+/* K590: did that request need a coordinator group this member does not host; if so, serve it on a member of both. */
+int server_raft_host_request_unhosted(void);
+struct efs_msg_inode_reply;
+void server_raft_host_forward_dual(uint8_t type, const void *req, uint32_t len, uint8_t reply_type,
+                                   struct efs_msg_inode_reply *out);
 /* D31: this member's durable storage session floor for uuid (0: none). */
 /* K36 sweep: removes an abandoned seal temp file under that UUID's seal lock. */
 int server_put_session_recover_tmp(struct efsd_server *, const char *name);

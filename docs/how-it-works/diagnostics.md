@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 168 diagnostic keys in 427 (key, function) rows, 38 error codes; 512 `fprintf(stderr` calls carry no key and are not listed.
+Found: 170 diagnostic keys in 434 (key, function) rows, 38 error codes; 521 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -126,7 +126,9 @@ Found: 168 diagnostic keys in 427 (key, function) rows, 38 error codes; 512 `fpr
 | `give-back` | `src/client/write.c` | `efs_client_give_back_drop` | `client/write` |
 | `give-back-again` | `src/client/write.c` | `efs_client_give_back_reject` | `client/write` |
 | `give-back-kept` | `src/client/write.c` | `efs_client_give_back_kept` | `client/write` |
+| `host-fault` | `src/client/inode_rpc.c` | `rpc_fault_cut` | `client/inode_rpc` |
 | `host-fault` | `src/server/raft_host.c` | `apply_dir_cmd` | `server/raft_host` |
+| `host-fault` | `src/server/raft_host.c` | `apply_session_cmd` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_ask_leader` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_dir_spread_pass` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_fault_ae_gap` | `server/raft_host` |
@@ -140,14 +142,17 @@ Found: 168 diagnostic keys in 427 (key, function) rows, 38 error codes; 512 `fpr
 | `host-fault` | `src/server/raft_host.c` | `host_fault_report_refuse` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_fault_report_stale` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_fault_resolve_held` | `server/raft_host` |
+| `host-fault` | `src/server/raft_host.c` | `host_pub_moved` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_remove_replay` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_report_once` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_unlink_impl` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_unlink_txn` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `server_fault_hold_prepare` | `server/raft_host` |
+| `host-fault` | `src/server/raft_host.c` | `server_raft_host_submit` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `set_inode_rc` | `server/raft_host` |
 | `host-fault` | `src/server/status_batch.h` | `host_status_batch_serve` | `server/status_batch` |
 | `inode-rpc` | `src/client/inode_rpc.c` | `efs_client_rpc_setattr` | `client/inode_rpc` |
+| `inode-rpc` | `src/client/inode_rpc.c` | `rpc_cut_end` | `client/inode_rpc` |
 | `inode-rpc` | `src/client/inode_rpc.c` | `rpc_note_slow_ok` | `client/inode_rpc` |
 | `inode-rpc` | `src/client/inode_rpc.c` | `rpc_resolve_identified` | `client/inode_rpc` |
 | `inode-rpc` | `src/client/inode_rpc.c` | `rpc_send_recv_dual_once` | `client/inode_rpc` |
@@ -167,7 +172,7 @@ Found: 168 diagnostic keys in 427 (key, function) rows, 38 error codes; 512 `fpr
 | `kv-export` | `src/kv/kv_lsm.c` | `vx_open` | `kv/kv_lsm` |
 | `kv-export` | `src/kv/kv_lsm.c` | `vx_pull` | `kv/kv_lsm` |
 | `kv-fault` | `src/kv/kv_compact.c` | `compactor_main` | `kv/kv_compact` |
-| `kv-fault` | `src/kv/kv_lsm.c` | `efs_kv_lsm_open` | `kv/kv_lsm` |
+| `kv-fault` | `src/kv/kv_lsm.c` | `lsm_open_store` | `kv/kv_lsm` |
 | `kv-flush` | `src/kv/kv_compact.c` | `flush_one` | `kv/kv_compact` |
 | `kv-flush` | `src/kv/kv_compact.c` | `kv_flush_finish_jobs` | `kv/kv_compact` |
 | `kv-flush-prof` | `src/kv/kv_compact.c` | `flush_one` | `kv/kv_compact` |
@@ -195,7 +200,8 @@ Found: 168 diagnostic keys in 427 (key, function) rows, 38 error codes; 512 `fpr
 | `node-full` | `src/client/node_cache.c` | `efs_client_conn_get` | `client/node_cache` |
 | `node-full` | `src/client/node_cache.c` | `node_exchange` | `client/node_cache` |
 | `node-full-ended` | `src/client/node_cache.c` | `node_full_ended_locked` | `client/node_cache` |
-| `node-waiter-cut` | `src/client/node_cache.c` | `efs_client_conn_await_reply` | `client/node_cache` |
+| `node-noconn-cut` | `src/client/node_cache.c` | `conn_await` | `client/node_cache` |
+| `node-waiter-cut` | `src/client/node_cache.c` | `conn_await` | `client/node_cache` |
 | `open-parked` | `src/client/efs_fuse/delegation.c` | `finish_pending_open` | `client/efs_fuse.delegation` |
 | `opid-admission` | `src/client/inode_rpc.c` | `opid_begin` | `client/inode_rpc` |
 | `opid-append-flag` | `src/client/inode_rpc.c` | `append_flagged` | `client/inode_rpc` |
@@ -413,6 +419,7 @@ Found: 168 diagnostic keys in 427 (key, function) rows, 38 error codes; 512 `fpr
 | `rdma-trace` | `src/common/rdma.c` | `harvest_recv_wcs` | `common/rdma` |
 | `rdma-trace` | `src/server/handler.c` | `server_handle_conn` | `server/handler` |
 | `read-fragments` | `src/client/read.c` | `efs_client_decode_placed_chunk_attempts` | `client/read` |
+| `read-only` | `src/client/efs_bench.c` | `read_saved_paths` | `client/efs_bench` |
 | `read-prof` | `src/server/raft_host.c` | `read_prof_tick` | `server/raft_host` |
 | `read-proof` | `src/server/read_proof.c` | `read_proof_fault_hold` | `server/read_proof` |
 | `readdir-trace` | `src/common/protocol.c` | `efs_readdir_trace` | `common/protocol` |

@@ -15,6 +15,8 @@ code=r'''
 #include <string.h>
 #include <unistd.h>
 #define HOST_NGROUPS 2
+#define host_import_sample(h,seen) ((void)(h),(void)(seen)) /* K664: no import here */
+#define host_import_lower(h,seen) ((void)0)
 /* the owner is stubbed; its struct is the host's first member so a stub can find the host */
 struct group_views {int unused;};
 struct efs_raft_host {struct group_views gv;pthread_mutex_t mu;struct efs_raft *r[2];struct {int hosted;struct efs_raft *r;} g[2];unsigned acks[2],votes[2],applies[2],published,woken,read_votes;int fail_read_vote;uint64_t published_commit[2];};

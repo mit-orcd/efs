@@ -42,7 +42,7 @@ struct efs_raft_host {
     struct efs_membership members;
 };
 static struct efs_raft_host *g_host;
-static int forms_during_look, never_forms, looks;
+static int forms_during_look, never_forms, looks, proposed;
 static int host_accepting(struct efs_raft_host *h) { (void)h; return 1; }
 static int host_hosts(struct efs_raft_host *h, int g) { (void)h; (void)g; return 1; }
 static uint32_t group_voters(int g, int n) { (void)g; (void)n; return 7; }
@@ -53,10 +53,10 @@ static uint64_t now_us_(void) { return 1; }
 #define efs_telemetry_log(level, ...) fprintf(stderr, __VA_ARGS__)
 #define usleep(us) ((void)0)
 static int host_form(struct efs_raft_host *h, const struct efs_membership *w, int *hint)
-{ (void)w; *hint = 0; return h->formed ? EFS_OK : EFS_ERR_UNFORMED; }
+{ proposed = w->count; *hint = 0; return h->formed ? EFS_OK : EFS_ERR_UNFORMED; }
 static int host_formation_ready(struct efs_raft_host *h, struct efs_membership *w, char *missing, size_t cap)
 {
-    (void)w;
+    w->count = 7;  /* a candidate set that must never be proposed over a formed cluster */
     looks++;
     if (forms_during_look)
         h->formed = 1;  /* the automatic formation completes: no promised state from here on */
@@ -73,7 +73,7 @@ MAIN = r'''
 static int call(int formed_at_entry, int during)
 {
     static struct store s;
-    struct efs_raft_host h = { .formed = formed_at_entry, .n = 4, .s = &s,
+    struct efs_raft_host h = { .formed = formed_at_entry, .n = 4, .s = &s, .members = { 4 },
                                .mu = PTHREAD_MUTEX_INITIALIZER, .mb_mu = PTHREAD_MUTEX_INITIALIZER,
                                .mb_cv = PTHREAD_COND_INITIALIZER };
     struct efs_msg_raft_mkfs_reply out;
@@ -88,6 +88,8 @@ int main(void)
     int formed = call(1, 0), never = call(0, 0), met = call(0, 1);
     printf("formed at entry: rc=%d\nnever formed: rc=%d\nformed during the wait: rc=%d after %d looks\n",
            formed, never, met, looks);
+    /* K629: over a formed cluster only its own committed membership is proposed, never the waiting set */
+    if (met == EFS_OK && proposed != 4) return 1;
     if (formed != EFS_OK || never != EFS_ERR_UNFORMED) return 2;
     return met == EFS_OK ? 0 : 1;
 }

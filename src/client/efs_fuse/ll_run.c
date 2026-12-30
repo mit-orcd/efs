@@ -385,7 +385,7 @@ static void ll_read_body(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
 {
     EFS_METRIC_SCOPE(EM_FUSE_READ);
     char *buf;
-    int n, owned = 0;
+    int n, owned = 0, waits = 0;
     t_req = req;
     ll_t0 = stats_now_ms();
     /* Zero-copy reply: a chunk-aligned read whose chunks are all in the
@@ -400,7 +400,11 @@ static void ll_read_body(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
         struct efs_read_ref refs[LL_READ_REFS_MAX];
         int nr = efs_client_read_refs(file, (uint64_t)off, size, refs,
                                       LL_READ_REFS_MAX);
-        if (nr < 0 || efs_client_rpc_past_deadline()) {
+        /* K684: the size was not reached in time: the copy path below waits for it (once). */
+        if (nr == EFS_ERR_NET) {
+            waits = 1;
+            nr = 0;
+        } else if (nr < 0 || efs_client_rpc_past_deadline()) {
             for (int i = 0; i < nr; ++i)
                 efs_rdcache_unpin(refs[i].pin);
             t_req = NULL;
@@ -425,7 +429,7 @@ static void ll_read_body(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
             return;
         }
     }
-    if (efs_client_rpc_past_deadline()) {
+    if (!waits && efs_client_rpc_past_deadline()) {
         t_req = NULL;
         fuse_reply_err(req, EIO);
         return;
@@ -475,8 +479,10 @@ void ll_read(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
         struct efs_file_handle *h = efs_file_handle(fi);
         efs_read_seq_request(h ? &h->seq : NULL);
         efs_client_read_killed = ll_read_killed;
+        efs_client_read_began = efs_wait_now_ms(); /* K684 */
         ll_read_body(req, ino, size, off, fi);
         efs_client_read_killed = NULL;
+        efs_client_read_began = 0;
         efs_read_seq_request(NULL);
     } else
         fuse_reply_err(req, -efs_rc_to_errno(rc));

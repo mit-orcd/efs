@@ -98,6 +98,9 @@ int efs_decl_gate_frame(struct efs_decl_gate *g, struct efs_conn *c, uint8_t typ
 static int handler_stop_gate(void) { return 0; }
 /* W153: a formed cluster; the unformed refusal is test_w153_formation's. */
 int server_raft_host_formed(void) { return 1; }
+static void server_raft_host_request_begin(void) {}
+static uint64_t server_raft_host_read_stamp(void) { return 0; }
+static void server_raft_host_request_stamp(uint64_t s) { (void)s; }
 static int server_answer_not_running(struct efs_conn *c, uint8_t t, const void *p, uint32_t n)
 { (void)c; (void)t; (void)p; (void)n; return 0; }
 /* K395: no member-allowance connection in this fixture. */
@@ -181,7 +184,7 @@ int main(void)
 '''
 with tempfile.TemporaryDirectory(prefix='efs-node-left-') as d:
     path = Path(d)/'test.c'; path.write_text(source)
-    subprocess.run(shlex.split(os.environ.get('CC', 'cc'))+['-std=gnu11', '-Wall', '-Wextra', '-Werror',
+    subprocess.run(shlex.split(os.environ.get('CC', 'cc'))+['-std=gnu11', '-Wall', '-Wextra', '-Werror','-Wno-unused-variable',
                    '-I'+str(root/'include'), str(path), '-o', str(path.with_suffix(''))], check=True)
     subprocess.run([str(path.with_suffix(''))], check=True, stderr=subprocess.DEVNULL)
 print('node-left: ID 24 retired, handler and remover deleted; a NODE_LEFT frame gets no reply, '
