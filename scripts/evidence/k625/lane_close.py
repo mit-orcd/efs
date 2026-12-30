@@ -2,12 +2,13 @@
 """K625 F2b: another mount's pwrite() publishes into the range of an O_APPEND that was refused, before the writer's
 drop. Three members (member 3 at 4 MiB, then restarted with room).
 
-usage: lane_close.py TREE   (a built tree: all efsd efs-mgmt tests/faults/efsd tests/faults/fullwait-client;
+usage: lane_close.py TREE MODE   (a built tree: all efsd efs-mgmt tests/faults/efsd tests/faults/fullwait-client;
 EFS_STORE_ROOT, TMPDIR set)
 A: write(), fsync(), O_APPEND write() of 4096 on the full store, close(). Member 3 gets room. B: pwrite() of 2048 at the
-old end, fsync(), close(). A's mount is stopped (SIGSTOP) from before the restart until B is done; on the repair a hold
-keeps A's release between its last store attempt and the drop. Then both mounts report size and bytes. The base tree has
-no such hook and no drop."""
+old end, fsync(), close(). Then both mounts report size and bytes. On the repair a hold keeps A's release between its
+last store attempt and the drop until B is done; the base tree has no such hook and no drop.
+MODE running: A keeps running. stopped: A is stopped (SIGSTOP) from before the restart until B is done. opened: as
+stopped, and B's descriptor is open before A appends."""
 import errno
 import fcntl
 import os
@@ -22,6 +23,8 @@ from close_open_time import CHUNK, PART, k, timed
 
 
 def main():
+    mode = sys.argv[2]
+    assert mode in ('running', 'stopped', 'opened'), mode
     work = Path(tempfile.mkdtemp(prefix='k625l-'))
     env = {key: val for key, val in os.environ.items() if not key.startswith('EFS_FAULT_')}
     env['EFS_FAULT_PACK_MIN_AGE_MS'] = '600000'
@@ -44,7 +47,7 @@ def main():
             os.fsync(fd)
         # B's descriptor for the later pwrite(), opened before A appends: an open() for writing while A is stopped waits
         # for A and answers EIO.
-        g = os.open(b.path / 'f', os.O_WRONLY)
+        g = os.open(b.path / 'f', os.O_WRONLY) if mode == 'opened' else None
         for size in (1 << 20, CHUNK, PART):
             for i in range(64):
                 h = os.open(b.path / f'fill-{size}-{i}', os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -62,18 +65,25 @@ def main():
         print(f'A: O_APPEND write()={werr} close()={cerr}', flush=True)
         time.sleep(3)
         # A runs nothing while member 3 gets room and B writes: none of its own flushes can store its bytes first.
-        a.p.send_signal(signal.SIGSTOP)
+        if mode != 'running':
+            a.p.send_signal(signal.SIGSTOP)
         stopped = time.monotonic()
         cluster.stop(3)
         cluster.start(3, quota='1G')
         cluster.wait_members([1, 2, 3], 3)
-        said = [timed(os.pwrite, g, theirs, CHUNK)[1], timed(os.fsync, g)[1], timed(os.close, g)[1]]
+        said = []
+        if g is None:
+            g, oerr, _ = timed(os.open, b.path / 'f', os.O_WRONLY)
+            said = [oerr]
+        if g is not None:
+            said += [timed(os.pwrite, g, theirs, CHUNK)[1], timed(os.fsync, g)[1], timed(os.close, g)[1]]
         held = 'test-give-back-hold' in a.logp.read_text(errors='replace')
         seen = timed(os.stat, b.path / 'f')[0]
-        print(f'B: pwrite/fsync/close={said}; st_size then {seen.st_size if seen else "-"}; A release held={held}', flush=True)
+        print(f'B: [open/]pwrite/fsync/close={said}; st_size then {seen.st_size if seen else "-"}; A release held={held}', flush=True)
         hold.unlink(missing_ok=True)
-        print(f'A was stopped {time.monotonic() - stopped:.1f} s', flush=True)
-        a.p.send_signal(signal.SIGCONT)
+        if mode != 'running':
+            print(f'A was stopped {time.monotonic() - stopped:.1f} s', flush=True)
+            a.p.send_signal(signal.SIGCONT)
         time.sleep(45)
         for what, mount in (('A', a), ('B', b)):
             st, serr, _ = timed(os.stat, mount.path / 'f')
