@@ -211,18 +211,40 @@ def in_capture(stage, row, until, limits):
     return stage in "EWYORGJ" and row[4] == 0 and row[5] <= limits[row[1]]
 
 
+def digest_positions(path):
+    """Require the same applied, committed index at all three voters."""
+    import re
+    heads = re.findall(r"kvdigest group=(\d+) applied=(\d+) commit=(\d+)", path.read_text())
+    positions = {int(g): int(a) for g, a, c in heads if a == c}
+    require(set(positions) == {0, 2} and len(heads) == 6 and
+            all(heads.count((str(g), str(v), str(v))) == 3 for g, v in positions.items()),
+            ("unmatched digest indices", path))
+    return positions
+
+
+def check_prefix(directory, events, limits):
+    # A restarted cluster may start after a saved cut. Never infer the
+    # start from the first observed append, which could hide missing data.
+    origin = directory / "origin.txt"
+    start = {0: 0, 2: 0}
+    if origin.exists():
+        start = digest_positions(origin)
+        ready = digest_positions(directory / "pre.txt")
+        for g in start:
+            require(0 < start[g] <= ready[g] < limits[g], ("bad saved cut", g))
+    for g, end in limits.items():
+        indices = [row[3] for row in events["L"] if row[1] == g]
+        require(len(indices) == end - start[g] and
+                all(idx == want for want, idx in enumerate(indices, start[g] + 1)),
+                ("incomplete digest prefix", g, start[g], end, indices[:2], indices[-2:]))
+
+
 def through_digest(directory, events):
     """Keep through five idle seconds after each member's last applied
     digest index. A graceful shutdown may elect another leader afterwards.
     Require every replica's full measured prefix, including the idle tail.
     """
-    import re
-    heads = re.findall(r"kvdigest group=(\d+) applied=(\d+) commit=(\d+)",
-                       (directory/"digest.txt").read_text())
-    limits = {int(g): int(a) for g, a, c in heads if a == c}
-    require(set(limits) == {0, 2} and len(heads) == 6 and
-            all(heads.count((str(g), str(v), str(v))) == 3 for g, v in limits.items()),
-            "unmatched digest indices")
+    limits = digest_positions(directory / "digest.txt")
     for ev in events:
         ledger(ev)  # also verify barrier coverage for shutdown activity
         marks = [t for t, g, _, idx, *_ in ev["I"] if idx == limits[g]]
@@ -231,9 +253,7 @@ def through_digest(directory, events):
         require(all(t <= until for t, *_ in ev["F"]), "late create")
         for k in ev:
             ev[k] = [row for row in ev[k] if in_capture(k, row, until, limits)]
-        for g, end in limits.items():
-            require([r[3] for r in ev["L"] if r[1] == g] == list(range(1, end+1)),
-                    ("incomplete digest prefix", g))
+        check_prefix(directory, ev, limits)
 
 
 def analyze(directory, cases):
