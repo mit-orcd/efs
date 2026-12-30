@@ -80,6 +80,44 @@ each name once. The pages do not form a snapshot. The management tool's
 plain text cannot reliably represent names containing commas, line breaks
 or the delimiter ` names=`. Check the exit status before using a listing.
 
+## Measure empty files
+
+Use a new test namespace. The first line writes 10,000 empty files into
+ten directories. The second reads the same directories and checks each
+distinct name against the plan. Both should print ten `plan ok` lines.
+
+```sh
+./efs-bench --meta-fill "$A" 1000 0 10000 4
+./efs-bench --meta-fill "$A" 1000 0 10000 0
+```
+
+Directory capacity can be 1000, 50000 or 200000. Use a new aligned start
+for another batch. For example, start at 10000 after this example. Set
+the worker count to zero only for verification.
+
+For per-operation timings, use a separate fixture. This test retains its
+files and fails if a phase loses operations or runs into report pressure.
+
+```sh
+python3 tests/live/d173_bench_empty.py "$A"
+```
+
+Both benchmarks use the empty-inode CREATE reply. Neither queues a chunk
+report when it creates an empty file. Supplying `--size` to `--meta` still
+requires a cluster with fragment storage.
+
+For a local baseline without client traffic or replication, point `D` at
+a new empty directory on the assigned data volume, separate from all
+member stores. This keeps the KV and Raft directories for inspection.
+
+```sh
+./efs-bench --bench meta --meta-storage "$D" --time 5 --skip-ceiling --keep
+```
+
+Compare single-entry and 32-entry appends in entries per second. The
+batch latency measures all 32 entries together. Neither rate is a
+replicated file creation rate.
+
 ## Stop and rejoin
 
 Pause writers before stopping the cluster. Check each stop returned zero.

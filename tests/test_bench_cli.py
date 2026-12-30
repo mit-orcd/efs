@@ -55,6 +55,7 @@ def main():
             run('efs-bench', '--bench', 'data', '--storage', root,
                 '--writers', bad, ok=False)
         run('efs-bench', '--bench', 'data', '--storage', '', ok=False)
+        run('efs-bench', '--bench', 'data', '--storage', root, '--keep', ok=False)
         for qd in ['0', '257', 'nan']:
             run('efs-bench', '--bench', 'data', '--storage', root, '--qd', qd, ok=False)
         run('efs-bench', '--bench', 'meta', '--storage', root, '--qd', '1', ok=False)
@@ -177,10 +178,12 @@ def main():
     if args.smoke:
         for kind, option in [('meta', '--meta-storage'), ('data', '--storage')]:
             with tempfile.TemporaryDirectory(prefix='efs-bench-smoke-') as root:
-                opts = ['--writers', '2', '--qd', '2', '--window', '2', '--skip-ceiling'] if kind == 'data' else ['--skip-ceiling']
+                opts = ['--writers', '2', '--qd', '2', '--window', '2', '--skip-ceiling'] if kind == 'data' else ['--skip-ceiling', '--keep']
                 out = run('efs-bench', '--bench', kind, option, root,
                           '--time', '.03', *opts, timeout=180)
                 assert f'BENCH_OK kind={kind}' in out, out
+                if kind == 'meta':
+                    assert all(any((pathlib.Path(root) / name).iterdir()) for name in ('kv', 'raft'))
                 print(out, end='')
     if args.smoke and sys.platform.startswith('linux'):
         # Fail actual backend durability calls, rather than mocking the CLI.
