@@ -23,7 +23,7 @@ import errno, hashlib, os, sys, time
 kind, d = sys.argv[1], sys.argv[2]
 data = bytes(range(251)) * 1100
 fd = None
-if kind == 'fsync':
+if kind in ('fsync', 'fsync-commit'):
     fd = os.open(d + '/w', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644); os.write(fd, data)
 if kind == 'write-put':
     fd = os.open(d + '/wp', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
@@ -35,6 +35,7 @@ call = {'stat-absent': lambda: os.stat(d + '/nothing').st_size,
         'rename': lambda: os.rename(d + '/a', d + '/b'),
         'unlink': lambda: os.unlink(d + '/u'),
         'fsync': lambda: os.fsync(fd),
+        'fsync-commit': lambda: os.fsync(fd),
         'write-put': lambda: (os.write(fd, data), os.fsync(fd))[0],
         'read': lambda: (lambda b: '%d sha256 %s written %s %s' % (len(b), hashlib.sha256(b).hexdigest()[:16], hashlib.sha256(data).hexdigest()[:16],
                                                        'same' if b == data else 'DIFFERENT BYTES'))(os.pread(fd, len(data), 0))}[kind]
@@ -51,7 +52,8 @@ KINDS = ('stat-absent', 'mkdir', 'open-creat', 'rename', 'unlink', 'fsync', 'rea
 # the request each held round stops the member on
 HELD = {'mkdir': 'EFS_MSG_INODE_CREATE', 'open-creat': 'EFS_MSG_CREATE_RETAINED', 'rename': 'EFS_MSG_INODE_RENAME_AT',
         'unlink': 'EFS_MSG_INODE_UNLINK', 'fsync': 'EFS_MSG_REPORT_CHUNKS', 'write-put': 'EFS_MSG_PUT_CHUNK',
-        'read': 'EFS_MSG_INODE_GETATTR'}
+        'read': 'EFS_MSG_INODE_GETATTR',
+        'fsync-commit': 'EFS_MSG_DATA_COMMIT'}
 
 
 def prepare(d):
