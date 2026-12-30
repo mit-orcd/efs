@@ -13,6 +13,7 @@ def function(name):
     return s[m.start():s.index('\n}',m.end())+2]
 code=r'''
 #define LL_REPLACED(req, ino) do { } while (0)
+#define LL_REQUEST(q) ((void)0) /* the extend branch is test_k510_truncate_caller.py's */
 #include <efs/metadata.h>
 #include "delegation_fixture.h"
 #include <assert.h>
@@ -25,10 +26,8 @@ struct fuse_file_info {uint64_t fh;};
 #define FALLOC_FL_KEEP_SIZE 1
 static fuse_req_t t_req;static uint64_t ll_t0;
 static struct {uint64_t export_id;} g_client;
-static uint64_t efs_client_metadata_seq, deadline;
+static uint64_t efs_client_metadata_seq;
 static uint64_t stats_now_ms(void){return 100;}
-static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
-static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 static int fuse_kill_privileges(uint64_t ino){assert(ino==42 && fixture_barriers);return 0;}
 static int flush_rc,stat_rc,truncate_rc,mutations,stat_calls,depth,replied=-1;
 static uint64_t row_size=100;

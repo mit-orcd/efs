@@ -607,15 +607,12 @@ void ll_fallocate_run(fuse_req_t req, fuse_ino_t ino, int mode, off_t offset,
     else if (end > INT64_MAX)
         rc = -EFBIG;
     else if (end > row.size) {
-        uint64_t previous = efs_client_rpc_deadline_ms();
-        uint64_t deadline = stats_now_ms() + 8000;
-        efs_client_rpc_set_deadline_ms(previous && previous < deadline ? previous : deadline);
+        LL_REQUEST(q); /* D238: ends 30 s after the last completed metadata call, as truncate(), not after a fixed 8 s */
         efs_client_metadata_seq = barrier.id.seq;
         rc = fuse_kill_privileges(ino);
         if (!rc)
             rc = efs_rc_to_errno(efs_client_extend(ino, end));
         efs_client_metadata_seq = 0;
-        efs_client_rpc_set_deadline_ms(previous);
     }
     (void)fi;
     int end_rc = efs_metadata_end(&barrier);

@@ -109,6 +109,7 @@ product = (re.search(r'^#define FUSE_UNIT_GATED.*$', f, re.M)[0] + '\n' + fn(f, 
 
 code = r'''
 #define LL_REPLACED(req, ino) do { } while (0)
+#define LL_REQUEST(q) ((void)0) /* the extend branch is test_k510_truncate_caller.py's */
 #include "client_internal.h"
 #include "tests/delegation_fixture.h"
 __thread uint64_t efs_client_metadata_seq;
