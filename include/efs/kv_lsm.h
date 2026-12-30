@@ -273,8 +273,8 @@ int efs_kv_lsm_snapshot_revisions(struct efs_kv_lsm_snapshot *s,
                                   uint64_t *out, uint32_t n);
 
 
-/* Block until background compaction has caught up (n_l0 below the
- * trigger and no compaction in progress). */
+/* Wait for background compaction to drain below the file trigger or
+ * exhaust mergeable ranges, with no compaction still in progress. */
 int efs_kv_lsm_quiesce(struct efs_kv *kv);
 
 /* W44 step a: what the CALLING THREAD's prefix scans (merge_scan) did

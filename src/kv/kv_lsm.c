@@ -3266,7 +3266,11 @@ int efs_kv_lsm_quiesce(struct efs_kv *kv)
     l = kv->ctx;
     lsm_lock(l);
     l0max = l->cfg.l0_max ? l->cfg.l0_max : KV_LSM_L0_DEFAULT;
-    while (!l->io_failed && (l->imm || l->compact_busy || l->n_l0 >= l0max)) {
+    l->compact_drains++;
+    /* A single file per range can already exceed the global trigger.
+     * Wait for legal merges, never for an impossible cross-range fold. */
+    while (!l->io_failed && (l->imm || l->compact_busy ||
+                              (!l->compact_idle && l->n_l0 >= l0max))) {
         if (l->imm) {
             lsm_cond_wait(l, &l->cv);
             continue;
@@ -3274,6 +3278,9 @@ int efs_kv_lsm_quiesce(struct efs_kv *kv)
         if (!l->compact_started) {
             int rc = kv_compact_locked(l, 0);
 
+            if (rc == EFS_ERR_BUSY && l->compact_idle)
+                rc = EFS_OK;
+            l->compact_drains--;
             lsm_unlock(l);
             return rc;
         }
@@ -3281,6 +3288,7 @@ int efs_kv_lsm_quiesce(struct efs_kv *kv)
         pthread_cond_signal(&l->compact_cv);
         lsm_cond_wait(l, &l->cv);
     }
+    l->compact_drains--;
     lsm_unlock(l);
     return l->io_failed ? EFS_ERR_IO : EFS_OK;
 }

@@ -607,7 +607,8 @@ int kv_compact_locked(struct kv_lsm *l, int async)
     int wide = 0;
     int chosen = -1;
     uint64_t l0b[KV_RANGE_N], l1b[KV_RANGE_N];
-    uint32_t l0n[KV_RANGE_N];
+    uint32_t l0n[KV_RANGE_N], oldest[KV_RANGE_N];
+    uint32_t skip_l0 = UINT32_MAX;
     uint32_t l0max;
     int over_files;
     int l0_only;
@@ -650,6 +651,7 @@ int kv_compact_locked(struct kv_lsm *l, int async)
         else if (rlo >= 0 && rlo < KV_RANGE_N) {
             l0b[rlo] += kv_seg_data_bytes(l->l0[i].seg);
             l0n[rlo]++;
+            oldest[rlo] = i; /* MANIFEST order is newest first, not sequence order. */
         }
     }
     if (!wide) {
@@ -687,15 +689,37 @@ int kv_compact_locked(struct kv_lsm *l, int async)
             uint32_t bn = 0;
             int pick = -1;
 
+            /* A small flush should not copy a large older run on every
+             * pass. Keep at most one such run per range, and only for
+             * ordinary background folds. Explicit drains, a configured
+             * file cap and global file pressure retain full folds. */
+            int tiers = async && !l->cfg.l0_max && !l->compact_drains &&
+                        l->n_l0 < KV_RANGE_N;
+            int deferred = 0;
             for (r = 0; r < KV_RANGE_N; r++) {
                 if (!over_files || l0n[r] < 2)
                     continue;
-                if (pick < 0 || l0n[r] > bn ||
-                    (l0n[r] == bn && l0b[r] > l0b[pick])) {
-                    bn = l0n[r];
+                uint32_t inputs = l0n[r], skip = UINT32_MAX;
+                if (tiers) {
+                    uint64_t base = kv_seg_data_bytes(l->l0[oldest[r]].seg);
+                    if (base >= (1u << 20) && l0b[r] - base <= base / 8) {
+                        if (inputs == 2) {
+                            deferred = 1;
+                            continue;
+                        }
+                        skip = oldest[r];
+                        inputs--;
+                    }
+                }
+                if (pick < 0 || inputs > bn ||
+                    (inputs == bn && l0b[r] > l0b[pick])) {
+                    bn = inputs;
                     pick = r;
+                    skip_l0 = skip;
                 }
             }
+            if (pick < 0 && !deferred)
+                l->compact_idle = 1; /* Only singleton ranges remain. */
             if (pick >= 0) {
                 chosen = pick;
                 l0_only = 1;
@@ -730,7 +754,10 @@ int kv_compact_locked(struct kv_lsm *l, int async)
         }
         rlo = key_range(fk, fl);
         rhi = key_range(lk, ll);
-        if (!wide && (rlo != chosen || rhi != chosen))
+        /* Only an L0-only fold may leave an older version behind.
+         * The selected newer runs remain contiguous within the range,
+         * and the normal L0 emitter retains their tombstones. */
+        if (i == skip_l0 || (!wide && (rlo != chosen || rhi != chosen)))
             continue;
         if (!have_range || kv_key_cmp(fk, fl, lo, lol) < 0) {
             lo = fk;
@@ -1185,7 +1212,7 @@ int kv_maybe_flush_locked(struct kv_lsm *l)
     l->bp_logged = 0;
     if (l->n_l0 >= l0max && !l->compact_started) {
         rc = kv_compact_locked(l, 0);
-        if (rc != EFS_OK)
+        if (rc != EFS_OK && !(rc == EFS_ERR_BUSY && l->compact_idle))
             return rc;
     }
     /* BUSY: the last one is still being written. The keys stay here and in the WAL; the apply must not fail. */
