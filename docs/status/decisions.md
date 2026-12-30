@@ -29,6 +29,14 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D248 (Dec 29, 2026): the tech lead finishes 1.0.4 from Grok's state
+
+Mike's words, typed to the reviewer and relayed: "the tech lead can finish the 1.0.4, grok has already done a lot of work, so
+continue where it stopped including a redesign of K675". This changes D243 in who builds 1.0.4.
+
+Taken over: branch `grok/104` at `7f06a1b9b1`, 79 commits on `v1.0.2-alpha`. It is joined with `v1.0.3-alpha` on `claude/104`; its
+repairs count as accepted only row by row, after a first and a second reading.
+
 ## D247 (Dec 29, 2026): K675 is not built on a clock; the rule on clocks stays
 
 Asked whether to build [K675](k/K675.md) as designed (a fence that waits 3.5 s, a proof of 3 s on the mount's clock), Mike
