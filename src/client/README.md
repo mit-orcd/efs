@@ -26,7 +26,6 @@
 - `stage_evict.c` — staging-table evictor; `bufpool.c` — shared body/scratch budget; `buf_memory_limit.h` — startup cgroup-v2 ancestor ceiling and proportional body-budget bound; `node_cache.c` — peer up/down marks.
 - `put_phase.c` / `put_phase.h` — compile-OFF PUT phase observer; fixed shared atomic rows, external native bounded snapshot reader, no operation-path output. See [diagnostic contract](../../docs/how-it-works/put-phase-diagnostic.md).
 - `put_ticket_owner.c` — the active PUT ticket ledger. [PUT to REPORT ownership](../../docs/how-it-works/put-report-transfer.md) traces landed bytes, dirty snapshots, exact acknowledgement and settlement.
-- `publication_ack_owner.c`, `publication_writeback.c` — epoch-owned writer publication queues; these staged interfaces are not called by the active REPORT driver.
 - `stop_phase.c` — unmount progress observer; `commands/` — Python generators for command help (not C).
 - Header-only: `client_internal.h` (shared client state), `metadata_read_route.h`, `read_peer_order.h`, `reply_buffers.h`, `sparse_metadata.h`, `stop_control.h`.
 

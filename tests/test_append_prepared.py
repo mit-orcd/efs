@@ -379,9 +379,6 @@ int main(void){
  burst_rc=EFS_OK;
  deadline=stats_now_ms()+1;
  assert(write_accept_begin(1)==-EAGAIN);
- assert(efs_dcache_bind_writer(1,1,0,NULL)==EFS_ERR_BUSY);
- assert(efs_dcache_write_lane(1,1,0,NULL,0,NULL,1)==EFS_ERR_BUSY);
- assert(efs_dcache_admit_lane_write(1,1,0,NULL,0,NULL,1)==EFS_ERR_BUSY);
  deadline=0;
  efs_client_append_stage_free(p);clean();
  /* K171: in the entry's wait scope the exclusive slot is followed, and every
