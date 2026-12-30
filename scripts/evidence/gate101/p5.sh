@@ -15,7 +15,7 @@ body() {
     [ "$SMALL" = 1 ] && only="--gates identity"
     p5_env
     local rc=0
-    python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-3 --private-port-base 18900 --port-base 18940 --candidate $C \
+    python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-3 --candidate $C \
         --work $STORE/q3r/w --out $STORE/q3r/o --rdma-dev $RDMA_DEV --rdma-ip $RDMA_IP $only > $D/qualify.out 2>&1 || rc=$?
     tail -1 $D/qualify.out
     # --out is on the local store: the soak step keeps its members and mounts under it, and $D is NFS. Its evidence comes back here

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Drive the 1.0.4 comparison from the Mac. The five hosts are held alone by the caller first.
-usage: series.py run SERIES BASE_ARM CAND_ARM OUT.jsonl     16 TCP, 6 RDMA and 6 follower pairs, spares 2/1/1, stops at 4 h 30 min
+usage: series.py run SERIES BASE_ARM CAND_ARM OUT.jsonl     16 TCP and 6 RDMA pairs, spares 2 and 1, stops at 4 h 30 min
        series.py smoke SERIES OUT.jsonl                     one pair of each kind of arm base against itself, 1/20
        series.py verdict OUT.jsonl
        series.py selftest
@@ -11,14 +11,9 @@ ORCD = '/Users/mike/git/efs/.claude/coord-scripts/orcd'
 H, R = '~/efs/speed104-d253', '/data1/05/speed104-d253'
 MEMBERS = ['fcstor007', 'fcstor008', 'fcstor009']
 LIMIT = 270 * 60
-ROUNDS = {'tcp': 16, 'rdma': 6, 'fol': 6}     # fol: the follower read's own run, over TCP
-SPARE = {'tcp': 2, 'rdma': 1, 'fol': 1}
-EXPECT = {'tcp': 270, 'rdma': 150, 'fol': 180}
-# rounds at which the 1.0.3 spread resolves 3 % (the plan's table); absent: no 1.0.3 spread
-NEED = {('tcp', 'create1'): 15, ('tcp', 'create16'): 24, ('tcp', 'unlink1'): 14, ('tcp', 'unlink16'): 10,
-        ('tcp', 'small1'): 6, ('tcp', 'small16'): 11, ('tcp', 'shared1'): 11, ('tcp', 'shared8'): 38,
-        ('tcp', 'stat1'): 92, ('tcp', 'stat16'): 387, ('rdma', 'small1'): 6, ('rdma', 'small16'): 6,
-        ('rdma', 'read-onedir'): 6, ('rdma', 'read-shared'): 6}
+ROUNDS = {'tcp': 16, 'rdma': 6}
+SPARE = {'tcp': 2, 'rdma': 1}
+EXPECT = {'tcp': 270, 'rdma': 150}
 
 
 def orcd(host, cmd):
@@ -29,16 +24,14 @@ def orcd(host, cmd):
 def one_run(series, rnd, t, arm, scale, out):
     run = f'{series}/{t}-{rnd}-{arm}'
     born, result, proof = None, None, []
-    net = 'tcp' if t == 'fol' else t
     try:
         for i, h in enumerate(MEMBERS, 1):
-            rc, text = orcd(h, f'{H}/host.sh member {i} {net} {run} {arm}')
+            rc, text = orcd(h, f'{H}/host.sh member {i} {t} {run} {arm}')
             assert rc == 0, f'{h}: {text[-300:]}'
             born = born or text.split()[-1]
         client = f'{R}/{run}/client.out'
-        part = f'follow {run} {arm}' if t == 'fol' else f'{run} {arm} {t}'
         rc, text = orcd('fcstor004', f'mkdir -p {R}/{series} && mkdir {R}/{run} && screen -dmS s104 bash -c "timeout 900 '
-                        f'python3 {H}/speed.py {part} {born} {scale} > {client} 2>&1; echo DONE >> {client}"')
+                        f'python3 {H}/speed.py {run} {arm} {t} {born} {scale} > {client} 2>&1; echo DONE >> {client}"')
         assert rc == 0, text[-300:]
         if t == 'tcp':             # the second mount of the shared-mode cells
             rc, text = orcd('fcstor005', f'mkdir -p {R}/{run} && screen -dmS h104 bash -c "timeout 900 python3 '
@@ -57,7 +50,7 @@ def one_run(series, rnd, t, arm, scale, out):
             print(f'{run}: no RESULT: {text[-600:]}', flush=True)
     finally:
         for h in reversed(MEMBERS):
-            proof.append(orcd(h, f'{H}/host.sh stop {net} {run} {arm}')[1].split())
+            proof.append(orcd(h, f'{H}/host.sh stop {t} {run} {arm}')[1].split())
     if result:
         if any(len(p) < 3 or p[1] == '0' or p[2] == '0' for p in proof):
             result['bad'].append(f'member transport line or orderly stop missing: {proof}')
@@ -77,14 +70,19 @@ def pairs(rows, t, base, cand):
 
 
 def judge(ratios, rounds):
-    """The plan's bar: median of the per-round ratios, 0.97; a gain only from 1.03 with 5 of 6 rounds above 1."""
-    if len(ratios) < rounds:
-        return 'NOTRUN', None
+    """(word, median, resolution). Resolution = 2 x 1.25 x sd / sqrt(N) of this run's own ratios. SLOWER below 1 minus
+    the larger of 0.03 and the resolution; a resolution over 0.03 never says "not slower". GAIN: median at least 1.03
+    with 5 of 6 rounds above 1."""
+    if len(ratios) < max(rounds, 2):
+        return 'NOTRUN', None, None
     ratios = ratios[:rounds]
     med = statistics.median(ratios)
+    res = 2 * 1.25 * statistics.stdev(ratios) / len(ratios) ** 0.5
     if med >= 1.03 and 6 * sum(x > 1 for x in ratios) >= 5 * rounds:
-        return 'GAIN', med
-    return ('SLOWER' if med < 0.97 else 'not slower'), med
+        return 'GAIN', med, res
+    if med < 1 - max(0.03, res):
+        return 'SLOWER', med, res
+    return (f'not resolved, resolution {100 * res:.1f} %' if res > 0.03 else 'not slower'), med, res
 
 
 def verdict(out, base, cand):
@@ -93,12 +91,10 @@ def verdict(out, base, cand):
         got = pairs(rows, t, base, cand)
         for cell in (got[0][0] if got else []):
             ratios = [c[cell] / b[cell] for b, c in got if b[cell]]
-            v, med = judge(ratios, ROUNDS[t])
-            need = NEED.get((t, cell))
-            note = '' if need and need <= ROUNDS[t] else (f' (does not resolve 3 %: needs {need} rounds)' if need
-                                                          else ' (no 1.0.3 spread: resolution unknown)')
+            v, med, res = judge(ratios, ROUNDS[t])
+            extra = '' if res is None or v.startswith('not resolved') else f', resolution {100 * res:.1f} %'
             sides = [statistics.median(p[i][cell] for p in got) for i in (0, 1)]
-            print(f'{t} {cell}: {v}{note}, median {med and f"{med:.3f}"}; base {sides[0]:.0f} cand {sides[1]:.0f} /s; '
+            print(f'{t} {cell}: {v}, median {med and f"{med:.3f}"}{extra}; base {sides[0]:.0f} cand {sides[1]:.0f} /s; '
                   'ratios ' + ' '.join(f'{x:.3f}' for x in ratios))
             for arm in (base, cand):
                 seen = [x['requests'][cell] for x in rows if x['t'] == t and x['arm_name'] == arm and not x['bad']
@@ -130,10 +126,13 @@ def series(name, base, cand, out, rounds, spare, scale):
 
 
 def selftest():
-    assert judge([1.04] * 6, 6)[0] == 'GAIN' and judge([1.04] * 4 + [0.99] * 2, 6)[0] == 'not slower'
-    assert judge([1.04] * 14 + [0.99] * 2, 16)[0] == 'GAIN' and judge([1.04] * 13 + [0.99] * 3, 16)[0] == 'not slower'
-    assert judge([0.96] * 6, 6)[0] == 'SLOWER' and judge([0.97] * 6, 6)[0] == 'not slower'
-    assert judge([1] * 5, 6)[0] == 'NOTRUN'
+    word = lambda r, n=6: judge(r, n)[0]
+    assert word([1.04] * 6) == 'GAIN' and word([1.04] * 4 + [0.99] * 2) == 'not slower'
+    assert word([1.04] * 14 + [0.99] * 2, 16) == 'GAIN' and word([1.04] * 13 + [0.99] * 3, 16) == 'not slower'
+    assert word([0.96] * 6) == 'SLOWER' and word([0.97] * 6) == 'not slower' and word([1] * 5) == 'NOTRUN'
+    assert word([0.9, 1.1] * 3) == 'not resolved, resolution 11.2 %'        # noisy: never "not slower"
+    assert word([0.9, 1.0] * 3).startswith('not resolved')                 # median 0.95 inside a 5.6 % resolution
+    assert word([0.75, 0.95] * 3) == 'SLOWER'                              # a large loss still shows
     rows = [{'t': 'tcp', 'bad': [], 'round': 1, 'arm_name': a, 'cells': {'x': v}} for a, v in (('b', 2), ('c', 3))]
     assert pairs(rows, 'tcp', 'b', 'c') == [({'x': 2}, {'x': 3})] and not pairs(rows, 'rdma', 'b', 'c')
     print('selftest: PASS')

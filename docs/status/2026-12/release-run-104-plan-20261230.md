@@ -4,60 +4,79 @@ Dec 30, 2026. Level 3 of the [test plan](../../testing/test-plan.md) on the fina
 the alpha set over TCP and RDMA, the [by-hand cells](byhand-cells-104-20261230.md), one
 [speed comparison](speed-104-vs-103-plan-20261230.md), and one old-store cell. No script here removes anything.
 
-## What is not cited, and what runs once
+## One list for level 2 and the release run
 
-`src/server`, `src/meta`, `include/efs/protocol.h` and `src/client` differ from 1.0.3, so no earlier release's result is
-cited: every gate101 part runs except 10b and 10c (D210). The four POSIX suites run once, inside part 4 (TCP) and part 5
-(RDMA); there is no separate POSIX run. The guard of 1.0.2 is replaced by the speed comparison.
-
-## Parts
+The group's level 2 and the release run are one list ([test plan](../../testing/test-plan.md): no test twice).
+**Level 2**, on the joined head: the units, `test-long`, the sanitizers and the by-hand rows. The release run cites
+those results when `src`, `include`, `tests`, `scripts` and `Makefile` are the same trees at S; it runs what level 2 did
+not, and the POSIX suites on S in any case (inside part 4, TCP, and part 5, RDMA). Nothing from 1.0.3 is cited: `src`
+differs. Parts 10b and 10c are left out (D210). The guard of 1.0.2 is replaced by the speed comparison.
 
 Minutes: **M** = measured in the [1.0.3 run](gate103-run-20261229.md), **P**, **T** = from the
 [1.0.2 start list](release-run-start-list-20261229.md) (1.0.1's part time; a trial there), **planned** = no measurement.
 Commands are `scripts/evidence/gate101/<part> S <host>` with `GATE_RELEASE=S`, `GATE_SLOT=05` as the start list shows.
-Ports: parts 4 and 5 now pass `qualify.py` `--private-port-base 18900 --port-base 18940` (1.0.3: 18700 and 18740). These two
-scripts are changed, so by the test plan each owes one trial before the run unless the tech lead waives it for a
-port-only change. Comparison: 18900. Old-store cell: 18940 to 18942. Every other part uses its harness's own ports.
+Ports: each part's own, unchanged (parts 4 and 5: `qualify.py`'s 18700 and 18740, on a host held alone, as in 1.0.3).
+Comparison: 18900. Old-store cell: 18940 to 18942.
+
+## Level 2 parts
+
+| host | parts in order | min | ports | alone |
+|---|---|---|---|---|
+| fstor007 | p1 (27 M), p1b (33 T), p1c (2 M) | 62 | harness | no |
+| fcstor006 | p2 (17 P), p3 (33 T) | 50 | harness | no |
+
+## By-hand rows (level 2)
+
+Rows of [the list](byhand-cells-104-20261230.md), each once, on the joined head. Every host builds its own tree of the
+build named; more than one host may use one build. Minutes are not measured (the list gives about 2 min each for 60, 61).
+
+| host | build | rows | transport |
+|---|---|---|---|
+| fstor007 | A | 1 to 12, 33, 34 | TCP |
+| fcstor004 | B | 13, 14, 60, 61 | TCP, RDMA (`mlx5_2`) |
+| fcstor005 | C | 15 to 32 | TCP, RDMA (`mlx5_2`), function cells |
+| node9900 | C, D | 36 (D); 38, 39, 41 to 43, 46, 47, 59 (C) | TCP |
+| fcstor003 | C | 48 to 54, 56 to 58 | RDMA (`mlx5_2`) |
+
+Row 35 (K664 lagging member) has no script yet. Ports: each test's own.
+
+**Struck** (the list page itself is not edited):
+
+| row | why |
+|---|---|
+| 37 | part 10a runs the same `test_k106_halt_fsync_live.py` on a plain build, five times |
+| 40 | `make test-long` holds `test_k106_accept_starved.py handover` |
+| 45 | `make test-long` holds `test_k109_stalled_member_unmount.py` |
+| 44, 55 | recorded end is FAIL: such a run shows nothing |
+
+**Kept against the ruling's list, after the check:**
+
+- 38 (`K106_META=1`): no gate part and no make list sets it.
+- 39 (`K106_TRUNC=1`): part 6c runs it, but on an `EFS_FAULTS=1` build, not a plain one.
+- 59: the row runs every kind of `test_k106_inflight_live.py`; `make test-long` runs three (`commit`, `report`,
+  `reportrewrite`).
+
+## Release parts
 
 | lane | host | parts in order | min | ports | alone |
 |---|---|---|---|---|---|
 | Mac | - | static lines, `make docs-check`, `test_cluster_stop.py`, `check_rows.py` | not measured | none | - |
-| A | fstor007 | p1 (27 M), p1b (33 T), p1c (2 M), p8c (10 T), p6a p6c p6d p6e (28 P), pcells k14c5 (8 M), p7 d (32 T) | 140 | harness | no |
-| B | fcstor006 | p1 (25 P, `G` once on an fcstor host), p7 g (90 planned), p3 (33 T), p2 (17 P), p10a (35 T), p7k121 (20 planned) | 220 | harness | p1 |
-| C | fcstor003 | p5 (90 M), a13 again (1 M), p7 a (27 P), p7 b (5 T), p7 c (22 T), old-store cell (10 planned) | 156 | p5: 18900, 18940; cell: 18940-18942 | p5, p7 a, p7 b |
+| A | fstor007 | p8c (10 T), p6a p6c p6d p6e (28 P), pcells k14c5 (8 M), p7 d (32 T) | 78 | harness | no |
+| B | fcstor006 | p1 (25 P, `G` once on an fcstor host, as the test plan asks), p7 g (90 planned), p10a (35 T), p7k121 (20 planned) | 170 | harness | p1 |
+| C | fcstor003 | p5 (90 M), a13 again (1 M), p7 a (27 P), p7 b (5 T), p7 c (22 T), old-store cell (10 planned) | 156 | p5: 18700, 18740; cell: 18940-18942 | p5, p7 a, p7 b |
 | D | node9900 | p7 f (32 T), p7k122 (1 T) | 35 | harness | yes |
-| X | fcstor004, 005 + 007 to 009 | the speed comparison, with its smoke pair | 250 planned | 18900 | all five |
+| X | fcstor004, 005 + 007 to 009 | the speed comparison | 180 planned | 18900 | all five |
 | Y, after X | fcstor004 | p6b (105 P; 158 once on a shared host) | 105 | harness | yes |
-| Y, after X | fcstor005 | p4 (85 M), p4b (1 T) | 86 | p4: 18900, 18940 | p4 |
+| Y, after X | fcstor005 | p4 (85 M), p4b (1 T) | 86 | p4: 18700, 18740 | p4 |
 | Y, after X | fcstor003 + 008, 009, 011 | p8 (15 T), p9 (6 T), p8b on 008 (2 T) | 23 | harness | no |
 | last | VM efs4 | p7 e | 4 | harness | - |
 
-Part 5's a13 card line is expected red on an fcstor host, as in 1.0.3 (the line is unchanged); a13 then runs once more
-alone with `P5_GATES=a13-node-addition`. Parts 8, 8c and 9 open and take over stores of 1.0.1, not of 1.0.3.
+Lanes A to D and X start together; Y starts when X has ended (and p8 when C has ended). About 5 h of wall time
+(X 180 + p6b 105 min), without repeats. Part 5's a13 card line is expected red on an fcstor host, as in 1.0.3; a13 then
+runs once more alone with `P5_GATES=a13-node-addition`. Parts 8, 8c and 9 open and take over stores of 1.0.1.
 
-Lanes A, B, C, D and X start together. Y starts when X has ended (and p8 when C has ended): X holds fcstor004, 005,
-007, 008 and 009. About 6 h of wall time (X 250 + p6b 105 min), by-hand cells not counted, without repeats.
-
-`pcells.sh ot`, `k549/release.sh`, the member-fault `cells.sh` and `gates.sh` and the wire cells of the 1.0.2 list are
-**not** planned: the tech lead says whether any is wanted.
-
-## By-hand cells
-
-61 rows of [the list](byhand-cells-104-20261230.md), each once on S. Row 35 (K664 lagging member) has no script yet.
-Builds A, B, C, D each in their own tree, so one host per build keeps them apart:
-
-| host | rows | transport | min |
-|---|---|---|---|
-| fcstor005, after X and p4 | build A: 1 to 12, 33, 34 | TCP | not measured |
-| fcstor006, after lane B | build C: 15 to 32, 37 to 59 | TCP and RDMA (`mlx5_2`) | not measured |
-| fcstor003, after lane C | builds B and D: 13, 14, 36, 60, 61 | TCP and RDMA (`mlx5_2`, as the rows name it) | about 4 for 60 and 61 (the list); the rest not measured |
-
-Ports: each test's own.
-
-**Overlaps with gate parts, for the tech lead to strike or keep** (same test on S twice): rows 37 to 39 (and 48 to 50
-over RDMA only in the list) against p6c and p10a (`test_k106_halt_fsync_live.py`, TCP); rows 40, 41 against p2 and p3
-(there as sanitizer builds, so not the same cell); row 45 against p6d and `make test-long`; row 59 against
-`make test-long` (p6b).
+Not planned: `pcells.sh ot`, `k549/release.sh`, the member-fault `cells.sh` and `gates.sh`, the wire cells. By their
+titles none is the only mounted run of a path 1.0.4 changes; they were not read line by line.
 
 ## Old-store cell: 1.0.4 opens a store written by 1.0.3
 

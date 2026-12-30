@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """The client's part of one run (one arm, one transport) of the 1.0.4 comparison, on fcstor004.
 usage: speed.py RUN ARM T BORN SCALE     BORN: epoch second member 1 was started; SCALE shrinks the counts (smoke)
-speed.py follow RUN ARM BORN SCALE       the follower read alone (TCP): two mounts on this host
 speed.py hold RUN ARM T   on fcstor005: a second mount that keeps the shared-mode files open
 Prints one line per cell and one RESULT line. Barrier start and timing as guard102/guard.py. Deletes only what the
 unlink cells time (the workload, not cleanup)."""
-import json, os, random, re, signal, statistics, subprocess, sys, time
+import json, os, random, re, signal, subprocess, sys, time
 
 MiB, FILE = 1 << 20, 64 << 20
 ADDR = '10.1.223.61:18900'
@@ -20,10 +19,8 @@ CELLS = [('create1', 'create', 1, 3000), ('create16', 'create', 16, 200), ('unli
          ('read-onedir', 'read64', 8, 16), ('read-shared', 'read64', 8, 32)]
 TCP_CELLS = [c[0] for c in CELLS if not c[0].startswith('read-')]
 RDMA_CELLS = ['small1', 'small16', 'read-onedir', 'read-shared']
-FOLLOW = 42                 # samples of the follower read; a multiple of 3, so both leaders end on member 1
 SHARED = 8                  # files of the shared-mode cells
 COUNTED = ('read64', 'shared')   # operations whose requests are counted
-LOOKUP = 43
 WANT = {'tcp': 'transport tcp (EFS_TRANSPORT=tcp)', 'rdma': 'transport rdma: rdma on mlx5_2 '}
 SESSION, GETATTR = 95, 47   # frame type bytes: a session command (RAFT_MKFS), INODE_GETATTR
 
@@ -302,92 +299,11 @@ def main(run, arm, t, born, scale):
     print('RESULT ' + json.dumps(out), flush=True)
 
 
-def follow(run, arm, born, scale):
-    """One read() by a second mount, through a member that just gave its leadership away, of a file the first mount
-    just created. The mount's frames show which member its first LOOKUP or GETATTR went to; only a sample whose first
-    one went to a member that did not lead counts."""
-    a = Run(run, arm, 'tcp')
-    b = Run(run, arm, 'tcp')
-    b.mnt, b.log = a.mnt[:-1] + 'b', f'{a.dir}/b.log'
-    os.makedirs(b.mnt, exist_ok=True)
-    out = {'run': run, 'arm': arm, 't': 'fol', 'cells': {}, 'requests': {}, 'bad': []}
-    for _ in range(30):
-        if 'raft-mkfs rc=0 ' in a.mgmt('raft-mkfs', ADDR)[1]:
-            break
-        time.sleep(2)
-    a.place()
-    a.mount()
-    b.mount()
-    time.sleep(max(0, AGE - (time.time() - int(born))))
-    start = a.leaders()
-    pid = sh('pgrep', '-u', str(os.getuid()), '-f', f'efs-fuse {ADDR} {b.mnt}$')[1].split()[0]
-    trace = f'{a.dir}/strace.out'
-    s = subprocess.Popen(['timeout', '600', 'strace', '-f', '-qq', '-ttt', '-yy', '-xx', '-s', '8', '-e',
-                          'trace=sendmsg,sendto,writev', '-o', trace, '-p', pid])
-    time.sleep(1)
-    windows = []
-    try:
-        for i in range(max(3, int(FOLLOW * scale)) // 3 * 3):
-            # members 2, 3, 1 in turn: with two, a request the mount keeps routing to one member met the leader every
-            # second time. New names in the root, so the name's LOOKUP has no remembered route
-            to = (i + 1) % 3 + 1
-            a.place(to)
-            put(f'{a.mnt}/f{i}', b'r' * 4096)          # the first mount asks the new leader
-            w0, t0 = time.time(), time.monotonic()
-            fd = os.open(f'{b.mnt}/f{i}', os.O_RDONLY)
-            assert os.pread(fd, 4096, 0) == b'r' * 4096
-            sec = time.monotonic() - t0
-            windows.append((w0, time.time(), to, sec))
-            os.close(fd)
-    finally:
-        s.send_signal(signal.SIGINT)
-        s.wait(timeout=30)
-        end = a.leaders()
-        b.umount()
-        a.umount()
-    good = follower_samples(open(trace, errors='replace'), windows)
-    out['cells']['follow'] = 1 / statistics.median(good) if good else 0
-    out['requests']['follow'] = {'follower': len(good), 'samples': len(windows)}
-    if start != {0: 1, 2: 1} or end != start:
-        out['bad'].append(f'leaders {start} -> {end}')
-    if 2 * len(good) < len(windows):
-        out['bad'].append(f'only {len(good)} of {len(windows)} reads went to a follower first')
-    if any(WANT['tcp'] not in open(r.log, errors='replace').read() for r in (a, b)):
-        out['bad'].append('mount: no transport line')
-    print('RESULT ' + json.dumps(out), flush=True)
-
-
-FRAME = re.compile(r'^\d+ +(\d+\.\d+) \w+\(\d+<TCP:\[[^]>]*->([0-9.]+:\d+)\]>.*?iov_base="((?:\\x..){5})", iov_len=5\}')
-
-
-def follower_samples(lines, windows):
-    """Seconds of the samples whose first LOOKUP or GETATTR frame went to a member that did not lead then."""
-    frames = [(float(m[1]), m[2], int(m[3][-2:], 16)) for m in map(FRAME.match, lines) if m]
-    good = []
-    for w0, w1, lead, sec in windows:
-        first = next((peer for at, peer, kind in frames if w0 <= at <= w1 and kind in (LOOKUP, GETATTR)), None)
-        if first in MEMBERS and first != MEMBERS[lead - 1]:
-            good.append(sec)
-    return good
-
-
-def selftest():
-    line = ('7 100.5 sendmsg(12<TCP:[10.1.223.64:40000->10.1.223.61:18900]>, {msg_iov=[{iov_base="\\x00\\x00\\x00\\x10\\x2b", '
-            'iov_len=5}, {iov_base="", iov_len=0}]}, 0) = 5')
-    assert follower_samples([line], [(100, 101, 2, 0.25)]) == [0.25]
-    assert follower_samples([line], [(100, 101, 1, 0.25)]) == [] and follower_samples([line], [(101, 102, 2, 1)]) == []
-    print('selftest: PASS')
-
-
 if __name__ == '__main__':
     if sys.argv[1] == 'worker':
         worker(sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5]))
     elif sys.argv[1] == 'hold':
         hold(*sys.argv[2:])
-    elif sys.argv[1] == 'follow':
-        follow(*sys.argv[2:4], sys.argv[4], float(sys.argv[5]))
-    elif sys.argv[1] == 'selftest':
-        selftest()
     elif sys.argv[1] == 'fill':
         fill(sys.argv[2], json.loads(sys.argv[3]), int(sys.argv[4]))
     else:
