@@ -76,7 +76,7 @@ host = (root / 'src/server/raft_host.c').read_text()
 report = host[host.index('static void host_report_once('):host.index('static int host_report_blocked(const')
               if 'static int host_report_blocked(const' in host else host.index('void server_raft_host_report(')]
 assert report.count('host_pub_moved(seen)') == 2 and report.count('seen = server_raft_host_read_stamp();') == 2, 'pack'
-assert report.index('host_pub_moved(u->stamp)') < report.index('host_pub_place(&units, bat)'), 'before placing'
+assert report.index('read_stable(u->stamp)') < report.index('host_pub_place(&units, bat)'), 'before placing'
 
 a = handler.index('static int stamped_send(')
 send = handler[a:handler.index('\n}\n', a) + 3]

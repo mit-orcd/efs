@@ -32771,10 +32771,36 @@ struct host_pub_unit {
     uint64_t far; /* K190: its furthest record, chunk << 32 | the bytes of it the writer wrote (UINT32_MAX: unknown) */
     uint8_t owed; /* K190: the file's size record carries an append end (K194), which far does not reach */
     uint8_t keep; /* K190 D: a plain record of a file's set past its old size: it stays a unit, not a batch command */
+    uint64_t stamp; /* K664: the import stamp from before the first store read of this unit's verdict */
     const struct efs_meta_row *row; /* K190: the REPORT's cached row of the file, NULL when it caches none */
     uint8_t group[EFS_PUB_UNIT_MAX];
     uint8_t cmd[][HOST_REPORT_REC_LEN]; /* room for the unit's records: one for a plain record (K190) */
 };
+
+/* K664: the second pass of a REPORT (a repack) has committed records behind it. */
+static __thread int host_report_repacking;
+
+/* K664: whether an image import touched this store since `seen`: a verdict read since then is not one. */
+static int host_pub_moved(uint64_t seen)
+{
+#if EFS_FAULTS
+    /* test-only: the second look of the process, while the named file exists, says it moved (once) */
+    const char *gate = getenv("EFS_FAULT_PUB_STAMP_MOVED_FILE");
+    static unsigned looks;
+    if (gate && !access(gate, F_OK) && __atomic_add_fetch(&looks, 1, __ATOMIC_RELAXED) == 2 && !unlink(gate)) {
+        fprintf(stderr, "host-fault: report unit's stamp moved\n");
+        return 1;
+    }
+#endif
+    return !server_raft_host_read_stable(seen);
+}
+
+/* What a REPORT answers for such a verdict. First pass: nothing of it is proposed yet, and the mount sends it again
+ * under its publication id. Repack: the records left are lost as to a STALE, which the mount replays. */
+static int host_pub_moved_rc(void)
+{
+    return host_report_repacking ? EFS_ERR_STALE : EFS_ERR_NOT_PRIMARY;
+}
 
 /* K32: how many units from u on publish as one set (at least one). */
 static uint32_t host_pub_set_len(const struct host_pub_unit *u)
@@ -33107,8 +33133,10 @@ static int host_pub_set_settled(struct efs_raft_host *h, const struct efs_txid *
      * held here). A failed read or a reclaimed record is unknown and a new id could publish the bytes twice.
      * `== EFS_OK` is redundant, a failed read leaving aborted 0; it states the rule here. */
     int aborted = 0, hh = -1; /* the ReadIndex's hint; the answers below carry none */
+    uint64_t seen = server_raft_host_read_stamp();
     again = again && rc == EFS_ERR_PROTO &&
-            host_commit_aborted(h, t, ish, &hh, &aborted) == EFS_OK && aborted == 1;
+            host_commit_aborted(h, t, ish, &hh, &aborted) == EFS_OK && aborted == 1 &&
+        server_raft_host_read_stable(seen); /* K664 */
     __atomic_fetch_add(&h->obs_pub_unit_aborts, 1, __ATOMIC_RELAXED);
     (void)host_pub_unit_abort(h, t, parts, ish, hint);
     return again ? EFS_ERR_REPORT_ABORTED : EFS_ERR_STALE;
@@ -34639,6 +34667,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                     if (efs_raft_shard_group(efs_kv_lane_shard(recs[j].ino, recs[j].chunk_index % EFS_META_LANES)) !=
                         efs_raft_shard_group(efs_kv_inode_shard(recs[j].ino)))
                         host_pub_unit_other = 1;
+                uint64_t seen = server_raft_host_read_stamp();
                 for (j = i; u && rc == EFS_OK && j <= e; j++) {
                     clen = 0;
                     rc = host_pub_pack(h, &recs[j], size, &hint, 1, cached, session, 0,
@@ -34652,7 +34681,10 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                 }
                 host_pub_unit_other = 0;
                 t_pack += now_us_() - t0;
+                if (u && host_pub_moved(seen))
+                    rc = host_pub_moved_rc();
                 if (u) {
+                    u->stamp = seen;
                     u->ino = recs[i].ino;
                     u->ci0 = recs[i].chunk_index;
                     u->row = cached;
@@ -34688,9 +34720,12 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                 continue;
             }
             t0 = now_us_();
+            uint64_t seen = server_raft_host_read_stamp();
             rc = host_pub_pack(h, &recs[i], size, &hint, 1, cached, session, 0, cmd, &clen,
                                &lg);
             t_pack += now_us_() - t0;
+            if (host_pub_moved(seen))
+                rc = host_pub_moved_rc();
             if (raft_dbg_on())
                 efs_telemetry_log(0,
                         "raft-host: report pub ino=%llu ci=%u sz=%llu rc=%d clen=%u\n",
@@ -34746,6 +34781,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                     u->ci0 = recs[i].chunk_index;
                     u->row = cached;
                     u->n = 1;
+                    u->stamp = seen;
                     u->group[0] = lg;
                     memcpy(u->cmd[0], cmd, HOST_REPORT_REC_LEN);
                     host_pub_unit_reach(u, &recs[i], size);
@@ -34792,6 +34828,10 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
 #endif
         if (cut.rc == EFS_OK)
             cut.rc = host_pub_reserved(h, units, pubid != NULL);
+        /* K664: narrow read the store after the packs; nothing is proposed yet */
+        for (struct host_pub_unit *u = units; cut.rc == EFS_OK && u; u = u->next)
+            if (!server_raft_host_read_stable(u->stamp))
+                cut.rc = host_pub_moved_rc();
         int prc = cut.rc == EFS_OK ? host_pub_place(&units, bat) : cut.rc;
         free(cut.v);
         if (prc != EFS_OK) { /* an unlowered claim is never proposed */
@@ -35006,7 +35046,9 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
                           (unsigned long long)recs[0].ino, count, (unsigned long long)epoch);
         host_report_note.phase = NULL;
         memset(&host_report_note.stale, 0, sizeof(host_report_note.stale));
+        host_report_repacking = 1;
         host_report_once(recs, count, irecs, ino_count, flags, session, pubid, out);
+        host_report_repacking = 0;
     }
     while (h && recs && count && out->status == EFS_INODE_RPC_BUSY &&
            host_report_note.phase && !strcmp(host_report_note.phase, "wait")) {
