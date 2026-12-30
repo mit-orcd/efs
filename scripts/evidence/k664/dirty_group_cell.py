@@ -18,6 +18,9 @@ import k33_daemons as k  # noqa: E402
 import k475_silent_live as k475  # noqa: E402
 
 HOLD_S = 40
+OLD, NEW = 40, 40
+def body(i, n):
+    return bytes([1 + i % 250]) * n
 
 
 def main():
@@ -35,7 +38,17 @@ def main():
         c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
         k.place_leaders(c, 1, groups=(0, 2), timeout=30)
         m = k.Mount(c, 2, 'a')
+        for i in range(OLD):
+            (m.path / ('old%d' % i)).write_bytes(body(i, 4096))
         c.stop(3)
+        # what member 3 lacks: files grown and files made while it was down, their lanes in both groups
+        for i in range(OLD):
+            with open(m.path / ('old%d' % i), 'ab') as f:
+                f.write(body(i, 1 << 20))
+        os.mkdir(m.path / 'new')
+        for i in range(NEW):
+            (m.path / 'new' / ('g%d' % i)).write_bytes(body(i, 1 << 20))
+        os.symlink('old0', m.path / 'link')
         for r in range(1, 41):
             subprocess.run([str(root / 'efs-bench'), c.ep(1), '--meta', '--files', '2000', '--dirs', '16', '--workers',
                             '16', '--phases', 'mkdir,create', '--keep', '--id', str(r)], env=c.env, check=True,
@@ -53,6 +66,37 @@ def main():
         if not done(0) or done(2):
             print('NOTRUN: group 0 imported=%s group 2 imported=%s' % (bool(done(0)), bool(done(2)))); return 2
         k.place_leaders(c, 3, groups=(0,), timeout=60)
+        # during the install, through a fresh mount on the member itself: the right answer or an error, never another
+        r = k.Mount(c, 3, 'r')
+        seen, errors, false = 0, [], []
+        def look(what, fn, want):
+            nonlocal seen
+            if len(errors) >= 4:
+                return
+            try:
+                got = fn()
+            except OSError as e:
+                if e.errno == errno.ENOENT:
+                    false.append((what, 'ENOENT'))
+                else:
+                    errors.append((what, errno.errorcode.get(e.errno, e.errno)))
+                return
+            seen += 1
+            if got != want:
+                false.append((what, got if isinstance(got, (int, str)) else len(got)))
+        for i in range(OLD):
+            p = r.path / ('old%d' % i)
+            look('size old%d' % i, lambda: os.stat(p).st_size, 4096 + (1 << 20))
+            look('read old%d' % i, p.read_bytes, body(i, 4096) + body(i, 1 << 20))
+        look('list new', lambda: sorted(os.listdir(r.path / 'new')), sorted('g%d' % i for i in range(NEW)))
+        for i in range(NEW):
+            p = r.path / 'new' / ('g%d' % i)
+            look('size g%d' % i, lambda: os.stat(p).st_size, 1 << 20)
+            look('read g%d' % i, p.read_bytes, body(i, 1 << 20))
+        look('readlink', lambda: os.readlink(r.path / 'link'), 'old0')
+        r.close()
+        print('K664 reads on the importing member answered=%d errors=%s false=%s held=%s %s' %
+              (seen, errors[:6], false[:8], not done(2), 'PASS' if not false and not done(2) else 'FAIL'), flush=True)
         commit0 = lambda: max((int(x) for x in re.findall(r'^  group 0 .*?commit=(\d+)', k475.raft_status(c, 3),
                                                           re.M | re.S)), default=0)
         first0 = commit0()
@@ -72,7 +116,7 @@ def main():
         held = not done(2)
         lead = c.leader_placement(3)[0] == c.node_id(3)
         moved0 = commit0() - first0
-        ok = not bad and held and lead and n >= 20 and moved0 > 0
+        ok = not false and not bad and held and lead and n >= 20 and moved0 > 0
         print('K664 dirty group rounds=%d failed=%d slowest=%.1fs held=%s leads0=%s group0-commits=%d first=%s %s' %
               (n, len(bad), slow, held, lead, moved0, bad[:6], 'PASS' if ok else 'FAIL' if held else 'NOTRUN'),
               flush=True)
