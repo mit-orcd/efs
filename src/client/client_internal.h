@@ -1033,6 +1033,8 @@ int efs_client_get_fragment(efs_node_id_t node_id, efs_ino_t ino, uint32_t chunk
 
 /* Store a fragment on a node. Returns 0 on success. */
 /* Read bytes from a file. Returns 0 on success. */
+/* K559: set by the FUSE read handler on its thread; nonzero (a pending SIGKILL) ends a wait for unreached fragments. */
+extern __thread int (*efs_client_read_killed)(void);
 int efs_client_read(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size_t *out_len);
 int efs_client_read_open(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size_t *out_len);
 /* K401: where the sequential readers of one open file stand. Zero but for mu. */

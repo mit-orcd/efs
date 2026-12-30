@@ -47,7 +47,9 @@ static pthread_cond_t work = PTHREAD_COND_INITIALIZER;
 static unsigned live, replies, closes;
 static struct attr_call *attr_call;
 static struct pending_attr *resuming_attr;
-static fuse_req_t t_req;static uint64_t ll_t0;static uint64_t stats_now_ms(void){return 0;}
+static fuse_req_t t_req;static uint64_t ll_t0;
+static __thread int (*efs_client_read_killed)(void);static int ll_read_killed(void){return 0;} /* K559 */
+static uint64_t stats_now_ms(void){return 0;}
 static __thread efs_ino_t efs_client_strict_ino;
 static __thread int efs_client_read_right;
 struct efs_read_seq { int unused; };
