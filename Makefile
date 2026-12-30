@@ -1718,6 +1718,11 @@ GC_ARGS ?= --posix
 test-gc-live: all
 	python3 tests/live/gc_reclamation.py --mode $(GC_MODE) $(GC_ARGS)
 
+# Manual K435 regression on a private cluster, expected red pending repair.
+.PHONY: test-k435-manual
+test-k435-manual: efs-fuse efs-mgmt tests/faults/efsd
+	python3 tests/live/k435_ended_sessions.py
+
 tests/test_put_ticket.o: tests/live/ticket_probe_mutation.h
 
 tests/test_put_ticket: tests/test_put_ticket.o $(LIB)
