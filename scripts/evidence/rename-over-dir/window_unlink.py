@@ -4,7 +4,8 @@
     python3 scripts/evidence/rename-over-dir/window_unlink.py symlink|fifo|rename|leak
 
 symlink, fifo: unlink("a") of a one-name symlink or FIFO is held (EFS_FAULT_UNLINK_HOLD_CAPTURED_FILE), link("a", "b")
-  from the other mount, release. POSIX: link() answers 0 and "b" works, or it fails.
+  from the other mount, release. POSIX: link() answers 0 and "b" works, or it fails. The hold stays armed after the
+  release: a removal that lost is run again and is held a second time ("ran_again"); it must then remove "a" alone.
 rename: the same with rename("r", "a") over the symlink (EFS_FAULT_RENAME_HOLD_PRECHECK_FILE).
 leak: a regular file with names "a" and "b", unlink() of both held together, released. POSIX: the file is gone; a row left
   with link count 0 and no reap record is never reclaimed. Built rowread next to this file (see rowread.c).
@@ -113,6 +114,11 @@ def main():
                                  args=(out, 'link', lambda: os.link(m.path / a, m.path / b, follow_symlinks=False)))
             t.start(); t.join(timeout=4); ts.append(t)
             out['link_returned_while_held'] = not t.is_alive()
+            os.close(os.open(gate, os.O_RDWR | os.O_NONBLOCK))  # free the holder, the gate stays
+            end = time.monotonic() + 15
+            while held() < 2 and ts[0].is_alive() and time.monotonic() < end:
+                time.sleep(0.05)
+            out['ran_again'] = held() >= 2
             release(gate)
         for t in ts:
             t.join(30)
@@ -136,8 +142,11 @@ def main():
         else:
             works = 'fifo' if ARM == 'fifo' else 'link->target'
             linked = out.get('link') == 0
-            defect = linked and any(out[x]['b'] != works for x in ('other_mount', 'held_mount'))
-            setup = out['threads_done']
+            left = 'link->newer' if ARM == 'rename' else 'ENOENT'  # what "a" is once one name is removed
+            want = {'a': left, 'b': works}
+            removed = out.get('rename' if ARM == 'rename' else 'unlink_a') == 0
+            defect = linked and not (removed and all(out[x] == want for x in ('other_mount', 'held_mount')))
+            setup = out['threads_done'] and linked and out['ran_again']
         print('UNWIN ' + json.dumps(out), flush=True)
         print('UNWIN ' + ('DEFECT' if defect else 'no defect in this run'), flush=True)
         rc = 1 if defect else (0 if setup else 2)
