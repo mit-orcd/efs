@@ -70,5 +70,36 @@ class PrefixTests(unittest.TestCase):
                     check_prefix(d, logs, end)
 
 
+class PhysicalTests(unittest.TestCase):
+    def test_view_overlap(self):
+        from analyze import ROW
+        from physical import view_intervals, overlap_us
+        with tempfile.TemporaryDirectory() as temp:
+            d = Path(temp)
+            n = d / "n1.bin"
+            def row(tag, a, b, same=1):
+                return ROW.pack(ord("X"), b + 2, tag, a, b, 0, 7, same)
+            # Release may precede recording. Use interval fields, not file order.
+            n.write_bytes(row(5, 20, 80) + row(4, 25, 82) + row(5, 5, 10))
+            scans, writes = view_intervals(d, 1)
+            self.assertEqual(overlap_us(8, 23, scans), 5)
+            self.assertEqual(overlap_us(10, 20, scans), 0)
+            self.assertEqual(overlap_us(25, 82, scans), 55)
+            self.assertEqual(overlap_us(70, 78, writes), 8)
+            for bad in (row(5, 1, 40) + row(5, 30, 50), row(4, 5, 20, 0), row(4, 6, 5)):
+                n.write_bytes(bad)
+                with self.assertRaises(ValueError):
+                    view_intervals(d, 1)
+
+    def test_pass_clock(self):
+        from physical import maintenance
+        with tempfile.TemporaryDirectory() as temp:
+            log = Path(temp) / "n3.log"
+            log.write_text('2026-12-30T11:01:02.000Z batch-obs {"mono_us":1000000}\n'
+                           '2026-12-30T11:01:02.123Z raft-host: gc-pass ms=29 orphan=28\n'
+                           '2026-12-30T11:01:07.000Z batch-obs {"mono_us":6000000}\n')
+            self.assertEqual(maintenance(log), (0, [(1094000, 1123000, 28000)]))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -22,7 +22,7 @@ def add(groups, key, **values):
     group.update(values)
 
 
-def reduce_run(directory):
+def reduce_run(directory, host_of=host):
     # Every vote duration below is measured entirely on the leader clock.
     by_file = defaultdict(list)
     for p in table(directory, "followers"):
@@ -47,8 +47,8 @@ def reduce_run(directory):
         if votes[1][0] != c["append_quorum"]:
             raise ValueError("vote order disagrees with measured quorum")
         tied = votes[1][0] == votes[2][0]
-        cross = int(not tied and host(votes[0][1]) != host(votes[1][1]))
-        remote = int(not tied and any(host(v[1]) != host(leader) for v in votes[:2]))
+        cross = int(not tied and host_of(votes[0][1]) != host_of(votes[1][1]))
+        remote = int(not tied and any(host_of(v[1]) != host_of(leader) for v in votes[:2]))
         propose = c["proposal_return_us"] - c["proposal_us"]
         verdict = c["verdict_us"] - c["proposal_return_us"]
         if c["pre"] + propose + verdict != c["through_verdict"]:
