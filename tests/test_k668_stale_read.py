@@ -28,7 +28,7 @@ B's write() and ftruncate() are stored when they return, without fsync().
 Before B's change and in phase "regained" A's trace must show reads answered from the kept view ("read kept").
 Wrong builds, one line each: ll_run.c `efs_client_read_right = rc == EFS_OK;` (right); read.c read_view_paired passes
 k.opened in place of efs_client_map_open_stamp(ino) (open fence); EFS_IO_TIMEOUT_MS in place of
-EFS_READ_KEPT_ATTR_MS in read.c (session age).
+EFS_READ_KEPT_PROOF_MS in read.c (session age).
 Case reask: reads over 5 s under the right ask for no attributes (K675).
 Both phases run per file; a failed file is counted and the run goes on, so one run shows every case and phase.
 usage: test_k668_stale_read.py [FILES_PER_CASE]   (default 5). K668_CASES limits the cases. Needs FUSE.

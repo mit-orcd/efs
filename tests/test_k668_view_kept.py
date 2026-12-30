@@ -10,12 +10,10 @@ SRC_H = Path(__file__).resolve().parent.parent / 'src/client'
 SRC = (SRC_H / 'read.c').read_text()
 CLAUSES = {'size': 'size && right', 'right': 'right && ', 'ino': 'k->ino == ino && ', 'range': 'off + size <= k->size && ',
            'open': 'k->opened == opened && ', 'unsaved': '!unsaved &&', 'epoch': 'newest <= k->epoch && ',
-           'held': ' && held',
-           'age': ' &&\n           k->sent_ms && now - k->sent_ms < EFS_READ_KEPT_ATTR_MS'}
+           'held': ' && held'}
 
 known = re.search(r'static struct read_known \{.*?\} read_known\[READ_KNOWN_SLOTS\];', SRC, re.S).group(0)
 kept = re.search(r'static int read_view_kept\(.*?\n}\n', SRC, re.S).group(0)
-limit = re.search(r'#define EFS_READ_KEPT_ATTR_MS (\d+)', (SRC_H.parent.parent / 'include/efs/common.h').read_text())[1]
 if os.environ.get('K668_DROP') in CLAUSES:
     clause = CLAUSES[os.environ['K668_DROP']]
     assert kept.count(clause) == 1, clause
@@ -27,26 +25,21 @@ PROGRAM = r'''
 #include <stdio.h>
 #define READ_KNOWN_SLOTS 4
 typedef uint64_t efs_ino_t;
-#define EFS_READ_KEPT_ATTR_MS ''' + limit + '\n' + known + '\n' + kept + r'''
+''' + known + '\n' + kept + r'''
 int main(void)
 {
-    struct read_known k = {.ino = 7, .opened = 100, .epoch = 3, .size = 4096, .sent_ms = 5000};
+    struct read_known k = {.ino = 7, .opened = 100, .epoch = 3, .size = 4096};
     int bad = 0;
 #define IS(want, name, ...) if (read_view_kept(__VA_ARGS__) != (want)) { printf("FAIL: %s\n", name); bad = 1; }
-    IS(1, "all hold", &k, 7, 0, 4096, 1, 100, 0, 3, 1, 5000)
-    IS(1, "just inside the age", &k, 7, 0, 4096, 1, 100, 0, 3, 1, 5000 + EFS_READ_KEPT_ATTR_MS - 1)
-    IS(0, "too old", &k, 7, 0, 4096, 1, 100, 0, 3, 1, 5000 + EFS_READ_KEPT_ATTR_MS)
-    struct read_known untimed = k;
-    untimed.sent_ms = 0;
-    IS(0, "no send time", &untimed, 7, 0, 4096, 1, 100, 0, 3, 1, 100)
-    IS(0, "size", &k, 7, 0, 0, 1, 100, 0, 3, 1, 5000)
-    IS(0, "right", &k, 7, 0, 4096, 0, 100, 0, 3, 1, 5000)
-    IS(0, "ino", &k, 8, 0, 4096, 1, 100, 0, 3, 1, 5000)
-    IS(0, "range", &k, 7, 1, 4096, 1, 100, 0, 3, 1, 5000)
-    IS(0, "open", &k, 7, 0, 4096, 1, 101, 0, 3, 1, 5000)
-    IS(0, "unsaved", &k, 7, 0, 4096, 1, 100, 1, 3, 1, 5000)
-    IS(0, "epoch", &k, 7, 0, 4096, 1, 100, 0, 4, 1, 5000)
-    IS(0, "held", &k, 7, 0, 4096, 1, 100, 0, 3, 0, 5000)
+    IS(1, "all hold", &k, 7, 0, 4096, 1, 100, 0, 3, 1)
+    IS(0, "size", &k, 7, 0, 0, 1, 100, 0, 3, 1)
+    IS(0, "right", &k, 7, 0, 4096, 0, 100, 0, 3, 1)
+    IS(0, "ino", &k, 8, 0, 4096, 1, 100, 0, 3, 1)
+    IS(0, "range", &k, 7, 1, 4096, 1, 100, 0, 3, 1)
+    IS(0, "open", &k, 7, 0, 4096, 1, 101, 0, 3, 1)
+    IS(0, "unsaved", &k, 7, 0, 4096, 1, 100, 1, 3, 1)
+    IS(0, "epoch", &k, 7, 0, 4096, 1, 100, 0, 4, 1)
+    IS(0, "held", &k, 7, 0, 4096, 1, 100, 0, 3, 0)
     if (!bad)
         puts("PASS: K668 kept view: each condition alone turns it off");
     return bad;

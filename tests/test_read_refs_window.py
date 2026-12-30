@@ -202,7 +202,7 @@ static __thread struct { efs_ino_t ino; uint64_t snap, ver; } rows[NROWS];
 static uint64_t snaps;
 static __thread uint64_t map_ver, note_in_flight;
 static __thread int replace_in_recv, helds, aheads, ahead_lost;
-static void read_known_note(efs_ino_t, uint64_t, const struct efs_inode *, uint64_t);
+static void read_known_note(efs_ino_t, uint64_t, const struct efs_inode *);
 static uint64_t boot = 1; /* efs_client_boot_ms(), planted */
 uint64_t efs_client_boot_ms(void) { return boot; }
 static __thread struct view attr_view, serial_view; /* paired GETATTR; the serial fallback */
@@ -280,7 +280,7 @@ int efs_client_rpc_getchunks(efs_export_id_t x, efs_ino_t n, uint32_t lo, struct
         v.rev = attr_view.rev = note_in_flight;
         note_in_flight = 0;
         fill(&r, &v);
-        read_known_note(n, stamp, &r, efs_client_boot_ms());
+        read_known_note(n, stamp, &r);
     }
     return EFS_OK;
 }
