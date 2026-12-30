@@ -1433,6 +1433,30 @@ static int host_sender_connect(struct host_outbox *tx, const char *host, uint16_
     return 0;
 }
 
+/* The private sender only issues EFS_MSG_RAFT. Its TCP reply is always
+ * length 1 and a type, with no payload. Read exactly one envelope. Short
+ * reads and a stalled peer still use the sender's bounded receive. A bad
+ * frame discards the connection. This is transport completion only. */
+static int host_sender_reply(struct efs_conn *pc)
+{
+    if (!pc->rc) {
+        uint8_t frame[5];
+        pc->last_recv_chan = EFS_CONN_TCP;
+        if (efs_recv_all(pc->fd, frame, sizeof(frame)) != 0 ||
+            rd32be(frame) != 1 || frame[4] != EFS_MSG_RAFT_REPLY)
+            return -1;
+        efs_conn_note_ok(pc);
+        return 0;
+    }
+
+    uint8_t rtype = 0;
+    void *reply = NULL;
+    uint32_t rlen = 0;
+    int rc = efs_conn_recv_msg(pc, &rtype, &reply, &rlen);
+    free(reply);
+    return rc == 0 && rtype == EFS_MSG_RAFT_REPLY ? 0 : -1;
+}
+
 static void *host_sender(void *arg)
 {
     struct host_outbox *tx = arg;
@@ -1555,20 +1579,13 @@ static void *host_sender(void *arg)
                     n_tcp++;
             }
             for (acked = 0; acked < sent && !bad; acked++) {
-                uint8_t rtype = 0;
-                void *reply = NULL;
-                uint32_t rlen = 0;
-
                 /* Channel counts validate complete RPC replies; strict RDMA
                  * never switches to TCP for an oversized request/reply. */
                 pc->recv_chan = n_rdma > 0 ? EFS_CONN_RDMA : EFS_CONN_TCP;
-                if (efs_conn_recv_msg(pc, &rtype, &reply, &rlen) != 0 ||
-                    rtype != EFS_MSG_RAFT_REPLY) {
-                    free(reply);
+                if (host_sender_reply(pc) != 0) {
                     bad = 1;
                     break;
                 }
-                free(reply);
                 if (pc->last_recv_chan == EFS_CONN_RDMA) {
                     if (n_rdma == 0) {
                         bad = 1; /* a reply we did not send for */

@@ -108,7 +108,7 @@ State: `h->tx[]` (`struct host_outbox`: `pri[]`, `ent[]`, counters, `read_probe_
 
 Entry points: none public.
 
-Functions: `host_sender_depth` `host_sender_take` `host_sender_pick` `host_sender_connect` `host_sender` `outbox_nentries` `outbox_entry_lane` `outbox_is_heartbeat` `outbox_is_ae_rep` `outbox_pure_read_control` `outbox_pri_replace` `host_fill_ae_hdr` `host_wire_taken` `host_send_ready` `host_read_probe` `host_send` `host_beat_publish` `host_beat_retract` `host_beat_progress` `host_beat_take` `host_stop_senders`
+Functions: `host_sender_depth` `host_sender_take` `host_sender_pick` `host_sender_connect` `host_sender_reply` `host_sender` `outbox_nentries` `outbox_entry_lane` `outbox_is_heartbeat` `outbox_is_ae_rep` `outbox_pure_read_control` `outbox_pri_replace` `host_fill_ae_hdr` `host_wire_taken` `host_send_ready` `host_read_probe` `host_send` `host_beat_publish` `host_beat_retract` `host_beat_progress` `host_beat_take` `host_stop_senders`
 
 Logs: no keyed lines in [diagnostics](diagnostics.md).
 

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Host enqueue refusal, private sender timeout setup and replacement."""
+"""Host enqueue refusal, private sender timeouts, replacement and replies."""
 from pathlib import Path
 import os, shlex, subprocess, tempfile
 import csrc
 root=Path(__file__).resolve().parents[1]
 s=csrc.module('raft_host')
 def fn(name):
-    starts=[f'static void {name}(',f'static int {name}(']
+    starts=[f'static void {name}(',f'static int {name}(',f'static uint32_t {name}(']
     a=next(s.index(x) for x in starts if x in s)
     return s[a:s.index('\n}',a)+2]
 def struct(name):
@@ -111,3 +111,94 @@ with tempfile.TemporaryDirectory(prefix='efs-host-pending-') as d:
     subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(p),'-pthread','-o',str(p.with_suffix(''))],check=True)
     subprocess.run([str(p.with_suffix(''))],check=True,timeout=10)
 assert 'cfg.send_ready = host_send_ready;' in s, 'default host must install the pre-build guard'
+
+
+# Exercise the actual bounded receive loop. Restricting recv to a byte
+# forces short reads deterministically even if the OS coalesces writes.
+net=(root/'src/common/network.c').read_text()
+def section(start, end):
+    a=net.index(start)
+    return net[a:net.index(end,a)]
+code=r'''
+#define _GNU_SOURCE
+#include "efs/network.h"
+#include "efs/protocol.h"
+#include "efs/byteorder.h"
+#include <assert.h>
+#include <limits.h>
+#include <poll.h>
+#include <stdlib.h>
+#include <sys/time.h>
+#include <time.h>
+#include <unistd.h>
+static unsigned calls, fragment, rdma;
+static ssize_t counted_recv(int fd, void *buf, size_t len, int flags)
+{
+    calls++;
+    return recv(fd, buf, fragment ? 1 : len, flags);
+}
+#define recv counted_recv
+''' + section('static __thread uint64_t net_deadline_ms;', 'static void efs_ignore_sigpipe_once(') + section('static int set_timeout(', 'int efs_set_send_timeout(') + section('static int recv_timeout_ms(', 'static void conn_capture_fd(') + section('void efs_conn_note_ok(', 'struct efs_conn *efs_conn_wrap_tcp(') + r'''
+#undef recv
+int efs_conn_recv_msg(struct efs_conn *c, uint8_t *type, void **payload, uint32_t *len)
+{
+    assert(c->rc);
+    rdma++;
+    c->last_recv_chan = EFS_CONN_RDMA;
+    *type = EFS_MSG_RAFT_REPLY;
+    *payload = NULL;
+    *len = 0;
+    return 0;
+}
+''' + fn('rd32be') + '\n' + fn('host_sender_reply') + r'''
+static void reject(const uint8_t *data, size_t len, int drop, int stall)
+{
+    int fd[2];
+    assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, fd));
+    struct efs_conn c = {.fd=fd[0], .last_recv_chan=EFS_CONN_RDMA};
+    assert(!efs_set_recv_timeout(c.fd, 50));
+    if (len) assert(write(fd[1], data, len) == (ssize_t)len);
+    if (drop) assert(!shutdown(fd[1], SHUT_WR));
+    assert(host_sender_reply(&c) != 0);
+    if (stall) assert(errno == EAGAIN || errno == EWOULDBLOCK);
+    if (drop) assert(errno == ECONNRESET);
+    assert(c.last_recv_chan == EFS_CONN_TCP && !c.last_ok_ms);
+    close(fd[0]);
+    close(fd[1]);
+}
+int main(void)
+{
+    int fd[2];
+    assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, fd));
+    struct efs_conn c = {.fd=fd[0], .last_recv_chan=EFS_CONN_RDMA};
+    assert(!efs_set_recv_timeout(c.fd, 250));
+    uint8_t pair[] = {0,0,0,1,EFS_MSG_RAFT_REPLY, 0,0,0,1,EFS_MSG_RAFT_REPLY};
+    assert(write(fd[1], pair, sizeof(pair)) == sizeof(pair));
+    assert(!host_sender_reply(&c) && calls == 1);
+    assert(c.last_recv_chan == EFS_CONN_TCP && c.last_ok_ms);
+    fragment = 1;
+    assert(!host_sender_reply(&c) && calls == 6);
+    fragment = 0;
+    c.rc = (struct efs_rdma_conn *)&c;
+    assert(!host_sender_reply(&c) && rdma == 1 && calls == 6);
+    assert(c.last_recv_chan == EFS_CONN_RDMA);
+    close(fd[0]);
+    close(fd[1]);
+    reject(pair, 3, 1, 0);             /* partial header, EOF */
+    reject(pair, 4, 1, 0);             /* type missing, EOF */
+    reject(NULL, 0, 0, 1);             /* silent peer */
+    pair[3] = 0;
+    reject(pair, 4, 0, 1);             /* invalid length alone, bounded */
+    reject(pair, 5, 0, 0);
+    pair[3] = 2;
+    reject(pair, 6, 0, 0);             /* unexpected payload */
+    pair[3] = 1;
+    pair[4] = EFS_MSG_RAFT;
+    reject(pair, 5, 0, 0);             /* wrong type */
+}
+'''
+with tempfile.TemporaryDirectory(prefix='efs-host-reply-') as d:
+    p=Path(d)/'test.c';p.write_text(code)
+    subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(p),'-pthread','-o',str(p.with_suffix(''))],check=True)
+    subprocess.run([str(p.with_suffix(''))],check=True,timeout=5)
+print('host sender replies: pipelined, fragmented, malformed, EOF, timeout and RDMA dispatch PASS')
