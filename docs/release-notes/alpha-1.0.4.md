@@ -89,6 +89,11 @@ everywhere, then start the servers and mount again. There is no rolling upgrade 
   `open()` had returned a descriptor. ([K681](../status/k/K681.md))
 - `link()` of a symbolic link while its only name was being removed: both calls returned 0 and the new name answered
   `EIO`. ([K682](../status/k/K682.md))
+- A growing `fallocate()` ended 8 s after its start while the servers did not answer. It now ends as `truncate()` does,
+  30 s after the last completed metadata call. [K541](../status/k/K541.md) stays OPEN for the rest.
+- A metadata server refused memory while it applied an entry could count the entry as applied with a shorter result than
+  the others; it now refuses the entry. A store whose compaction thread cannot start no longer opens, and a failed merge
+  run without that thread stops further metadata changes. [K580](../status/k/K580.md) stays OPEN for the rest.
 
 ## Known limits
 
