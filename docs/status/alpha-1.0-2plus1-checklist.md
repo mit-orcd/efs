@@ -803,8 +803,9 @@ Historical October 22 legend (retained):
 | K677 | a member that fails to read a fragment from its own drive answers "not found" and logs nothing | server; a failed drive read is reported as a missing fragment | OPEN | no | [K677](k/K677.md) |
 | K678 | many programs that create files through one mount wait for one of the mount's 16 places for operations in progress | performance; creates from one mount into many directories | OPEN | no | [K678](k/K678.md) |
 | K679 | mkdir() in a directory another process has just removed answers ENOENT, but the server first writes entries to its log, built from a row it never read | server; useless log entries with undefined content; by source and one unit | OPEN | no | [K679](k/K679.md) |
+| K680 | read() calls that wait for silent servers hold the mount's fetch workers and request threads: other calls on that mount wait too | client, read path; waiting time of unrelated calls | OPEN | no | [K680](k/K680.md) |
 
-Current counts: 80 FIXED / 274 VERIFIED / 17 VERIFY / 24 CLOSED / 9 DECIDED / 275 OPEN (679 rows).
+Current counts: 80 FIXED / 274 VERIFIED / 17 VERIFY / 24 CLOSED / 9 DECIDED / 276 OPEN (680 rows).
 <!-- K-REGISTER:END -->
 
 
