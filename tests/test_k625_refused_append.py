@@ -81,6 +81,18 @@ def cell(cluster, owner, peer, fds, work):
         for _ in range(3):  # the third data call of a mount asks for the cache rights; without them write() stores at once
             assert os.pwrite(fd, stored[:PART], 0) == PART
             os.fsync(fd)
+    # An extending pwrite() beside the appends, on a second descriptor without O_APPEND: 'ext' appends first, 'first'
+    # does the pwrite() first.
+    old['ext'] = CHUNK
+    fds['ext'] = os.open(owner.path / 'ext', os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    fds['first'] = os.open(owner.path / 'first', os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    for name in ('ext', 'first'):
+        assert os.pwrite(fds[name], stored, 0) == CHUNK
+        os.fsync(fds[name])
+        for _ in range(3):
+            assert os.pwrite(fds[name], stored[:PART], 0) == PART
+            os.fsync(fds[name])
+        fds[name + '-p'] = os.open(owner.path / name, os.O_WRONLY)
     # Fill member 3 from the peer, so the owner has no refusal to remember and its write() is not refused up front
     # (K176). Large files first, then small ones, each until one is refused.
     for size in (1 << 20, CHUNK, PART):
@@ -246,6 +258,28 @@ def cell(cluster, owner, peer, fds, work):
     fds['rejected'] = os.open(owner.path / 'rejected', os.O_RDONLY)
     ended.unlink()
     print(f'rejected: tickets rejected {rejected[1]}', flush=True)
+
+    more = k.payload('k625-pwrite', PART)
+    for name, order in (('ext', 'append, then pwrite()'), ('first', 'pwrite(), then append')):
+        if name == 'first':
+            fcntl.fcntl(fds[name], fcntl.F_SETFL, os.O_APPEND)
+        wrote, err = outcome(os.pwrite, fds[name + '-p'], more, CHUNK + 3 * PART)
+        print(f'{order}: extending pwrite()={wrote} {name_of(err)}', flush=True)
+        if name == 'first':
+            appended, aerr = outcome(os.write, fds[name], more)
+            print(f'{order}: O_APPEND write()={appended} {name_of(aerr)}', flush=True)
+        for fd in (name + '-p', name):
+            print(f'{order}: close()={name_of(outcome(os.close, fds.pop(fd))[1])}', flush=True)
+        time.sleep(2)
+        ino = (peer.path / name).stat().st_ino
+        lines_of = re.findall(rf'give-back[^\n]* ino={ino}\b[^\n]*', owner.logp.read_text(errors='replace'))
+        print(f'{order}: peer st_size={(peer.path / name).stat().st_size}; give-back lines {lines_of}', flush=True)
+        if name == 'ext':
+            check('the extending pwrite() after an unpublished append is refused, so the drop has none of its bytes',
+                  err == errno.ENOSPC and stays(peer.path / name))
+        else:
+            check('no append is staged over an unpublished pwrite(), so nothing is dropped',
+                  not lines_of or bool(err))
 
     # The first CLOSE that gives back is held by the members; the peer appends meanwhile.
     busy = work / 'give-back-busy'
