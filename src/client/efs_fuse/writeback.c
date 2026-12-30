@@ -1,4 +1,5 @@
 /* efs-fuse: write-back pool and bounce buffers. */
+#include "efs/condclock.h"
 #include "fuse_internal.h"
 #include "writeback.h"
 #include "support.h"
@@ -91,9 +92,15 @@ static struct efs_wb_state g_wb = {
     .mu = PTHREAD_MUTEX_INITIALIZER,
     .not_empty = PTHREAD_COND_INITIALIZER,
     .room = EFS_LINE_INIT(g_wb.work, EFS_WB_WORKERS_MAX),
-    .idle = PTHREAD_COND_INITIALIZER,
     .left = EFS_CV_INIT,
 };
+
+/* K408: initialize before the first signal as well as the first wait. */
+__attribute__((constructor)) static void wb_idle_clock(void)
+{
+    if (efs_cond_init(&g_wb.idle))
+        abort();
+}
 
 /* glibc mmaps allocations >= 128 KiB. Every 128k/1M write_buf was then
  * mmap + 256 page-faults + munmap, so a single psync stream's FUSE ACK
@@ -253,7 +260,11 @@ static int wb_wait_idle_budget(void)
     uint64_t wait = deadline - now;
     if (wait > 50) wait = 50;
     struct timespec until;
-    clock_gettime(CLOCK_REALTIME, &until);
+#ifdef __APPLE__
+    clock_gettime(CLOCK_REALTIME, &until); /* matches efs_cond_init on macOS */
+#else
+    clock_gettime(CLOCK_MONOTONIC, &until);
+#endif
     until.tv_nsec += (long)wait * 1000000;
     until.tv_sec += until.tv_nsec / 1000000000;
     until.tv_nsec %= 1000000000;
