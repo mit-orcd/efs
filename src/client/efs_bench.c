@@ -1460,21 +1460,53 @@ static int fill_check(void)
     return 0;
 }
 
-/* Read every page, including empty ones before the end marker. */
-static int fill_count(efs_ino_t parent, unsigned expected)
+static int fill_compare(const void *a, const void *b)
 {
-    uint32_t source = 0, done = 0, found = 0;
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+/* While a directory splits, one name may arrive from both the old and
+ * the new lane. Check the sorted distinct names against the entire plan. */
+static int fill_count(efs_ino_t parent, unsigned first, unsigned expected)
+{
+    uint32_t source = 0, done = 0;
     char cursor[EFS_MAX_NAME] = "";
+    char **names = NULL;
+    size_t total = 0, space = 0, distinct = 0;
+    int rc = EFS_OK, match = 1;
     while (!done) {
         struct efs_inode rows[EFS_READDIR_MAX];
         uint32_t n = EFS_READDIR_MAX;
-        int rc = efs_client_rpc_readdir_cur(g_client.export_id, parent, rows, &n, &source, cursor, &done);
-        if (rc != EFS_OK) return rc;
-        found += n;
+        rc = efs_client_rpc_readdir_cur(g_client.export_id, parent, rows, &n, &source, cursor, &done);
+        if (rc != EFS_OK) goto out;
+        for (uint32_t i = 0; i < n; ++i) {
+            if (total == space) {
+                if (space > SIZE_MAX / sizeof(*names) / 2) { rc = EFS_ERR_NOMEM; goto out; }
+                space = space ? 2 * space : expected;
+                char **tmp = realloc(names, space * sizeof(*names));
+                if (!tmp) { rc = EFS_ERR_NOMEM; goto out; }
+                names = tmp;
+            }
+            names[total] = strndup(rows[i].name, sizeof(rows[i].name));
+            if (!names[total]) { rc = EFS_ERR_NOMEM; goto out; }
+            ++total;
+        }
     }
-    if (found == expected) return EFS_OK;
-    fprintf(stderr, "parent %llu has %u entries, expected %u\n", (unsigned long long)parent, found, expected);
-    return EFS_ERR_INVAL;
+    if (total) qsort(names, total, sizeof(*names), fill_compare);
+    for (size_t i = 0; i < total; ++i) {
+        if (i && !strcmp(names[i-1], names[i])) continue;
+        char want[32];
+        snprintf(want, sizeof(want), "f%012zu", first + distinct);
+        if (strcmp(want, names[i])) match = 0;
+        ++distinct;
+    }
+    if (distinct != expected || !match) rc = EFS_ERR_INVAL;
+    printf("parent %llu first %u listed %zu distinct %zu expected %u plan %s\n",
+           (unsigned long long)parent, first, total, distinct, expected, rc ? "different" : "ok");
+out:
+    for (size_t i = 0; i < total; ++i) free(names[i]);
+    free(names);
+    return rc;
 }
 
 static void *fill_worker(void *arg)
@@ -1518,12 +1550,13 @@ static int run_fill(int argc, char **argv)
         char *end;
         errno = 0;
         unsigned long v = strtoul(arg, &end, 10);
-        if (errno || !*arg || *end || *arg == '-' || v > (1u << 26)) return 1;
+        if (errno || !*arg || *end || *arg == '-' || v > (1u << 27)) return 1;
         values[i] = (unsigned)v;
     }
     unsigned cap = values[0], start = values[1], count = values[2], workers = values[3];
-    if ((cap != 50000 && cap != 200000) || !workers || workers > 64 ||
-        count > (1u << 20) || (!count && start)) return 1;
+    if ((cap != 50000 && cap != 200000) || workers > 64 ||
+        count > (1u << 20) || (!count && (start || !workers)) ||
+        start + count > (1u << 27) || (!workers && start % cap)) return 1;
     struct fill_batch b = {.cap=cap, .start=start, .first=start/cap,
                            .end=count ? start+count : cap*32};
     b.dirs = (b.end - 1) / cap - b.first + 1;
@@ -1533,10 +1566,11 @@ static int run_fill(int argc, char **argv)
         char path[64];
         if (count) snprintf(path, sizeof(path), "/fill-%u-%u", cap, b.first + i);
         else snprintf(path, sizeof(path), "/profile-%u-%u", workers, i);
-        if (!i && start % cap) {
+        /* Zero workers verifies a saved batch without creating anything. */
+        if (!workers || (!i && start % cap)) {
             struct efs_inode row;
             if (efs_client_lookup(path, &row) || !S_ISDIR(row.mode) ||
-                fill_count(row.ino, start % cap)) goto finish;
+                (workers && fill_count(row.ino, b.first * cap, start % cap))) goto finish;
             b.parents[i] = row.ino;
         } else {
             b.parents[i] = efs_client_create(EFS_ROOT_INO, path + 1, S_IFDIR | 0755, 0, 0);
@@ -1545,6 +1579,7 @@ static int run_fill(int argc, char **argv)
     }
     pthread_t threads[64];
     unsigned launched = 0;
+    if (!workers) goto verify;
     double start_time = now_sec();
     if (!count) b.until = start_time + 60;
     printf("start %.6f\n", start_time);
@@ -1562,9 +1597,10 @@ static int run_fill(int argc, char **argv)
     double elapsed = now_sec() - start_time;
     printf("created %u seconds %.6f rate %.3f\n", b.count, elapsed, b.count / elapsed);
     if (b.failed || (count ? b.count != count : !b.count || b.count == b.end)) goto finish;
+verify:
     for (unsigned i = 0; count && i < b.dirs; ++i) {
         unsigned n = b.end - (b.first + i) * cap;
-        if (fill_count(b.parents[i], n < cap ? n : cap)) goto finish;
+        if (fill_count(b.parents[i], (b.first + i) * cap, n < cap ? n : cap)) goto finish;
     }
     failed = 0;
 finish:
