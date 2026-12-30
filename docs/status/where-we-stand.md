@@ -1,4 +1,4 @@
-State of Dec 30, 2026
+State of Dec 30, 2026. The figures are of that date; the linked tables are written from the rows and are current.
 
 # Where EFS stands
 
@@ -21,15 +21,15 @@ Alpha 1.0.4 is the bug fix release ([D243](decisions.md)). It holds repairs, als
 
 ## Open rows
 
-There are [685 K rows](index/k-by-state.md). [307](index/k-by-area.md) of them are not closed: [281 OPEN](index/k-by-state.md#open-281), [17 VERIFY](index/k-by-state.md#verify-17) and [9 DECIDED](index/k-by-state.md#decided-9). By the release or package in which their Track line places them:
+There are [685 K rows](index/k-by-state.md). [307](index/k-by-area.md) of them are not closed: [281 OPEN](index/k-by-state.md), [17 VERIFY](index/k-by-state.md) and [9 DECIDED](index/k-by-state.md). By the release or package in which their Track line places them:
 
 | Group | Open rows |
 | --- | ---: |
-| Placed in 1.0.4 | [33](index/k-by-release.md#104-33) |
+| Placed in 1.0.4 | [33](index/k-by-release.md) |
 | Placed in a package 1.0.5 to 1.0.14 | [29](index/k-by-release.md) |
 | Placed in 1.1 or a later release | [43](index/k-by-release.md) |
 | Placed only in a release that is out (1.0.2 or 1.0.3) | [0](index/k-by-release.md) |
-| Placed in no release | [202](index/k-by-release.md#no-release-543) |
+| Placed in no release | [202](index/k-by-release.md) |
 
 A row placed in several is counted in the first group that fits. The groups by area are in [open rows by area](open-by-area.md).
 

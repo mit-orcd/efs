@@ -809,8 +809,10 @@ Historical October 22 legend (retained):
 | K683 | fsync() takes 60 s when a server takes no connection any more and stops while it holds the call's COMMIT | client, fsync(); waiting time beside one failed server | OPEN | no | [K683](k/K683.md) |
 | K684 | read() returns EIO after 16 s when a metadata server takes longer than that to answer the request for the file's size | client, false error on read(); no wrong byte | OPEN | no | [K684](k/K684.md) |
 | K685 | the rate of stat() falls into two groups between runs of one build: about 33,000 or 23,000 calls a second with 16 programs | speed of stat(); spread between equal runs | OPEN | no | [K685](k/K685.md) |
+| K686 | after a last close() that failed with EIO, appended bytes stay unstored: other mounts see the grown size without them until the writing mount can store them | client last close(), append reservation | OPEN | no | [K686](k/K686.md) |
+| K687 | chown() of a set-user-ID or set-group-ID file by a process that holds CAP_CHOWN but neither owns the file nor holds CAP_FOWNER returns EPERM; Linux returns 0 | client, chown() permission | OPEN | no | [K687](k/K687.md) |
 
-Current counts: 80 FIXED / 274 VERIFIED / 17 VERIFY / 24 CLOSED / 9 DECIDED / 281 OPEN (685 rows).
+Current counts: 80 FIXED / 274 VERIFIED / 17 VERIFY / 24 CLOSED / 9 DECIDED / 283 OPEN (687 rows).
 <!-- K-REGISTER:END -->
 
 
