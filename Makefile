@@ -1775,6 +1775,11 @@ tests/test_put_seq_floor: tests/test_put_seq_floor.c src/server/put_fence.c src/
 tests/test_k504_first_drive: tests/test_k504_first_drive.c src/server/put_fence.c src/server/server_internal.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< $(LIB) $(LDFLAGS)
 
+# K435 mounted regression; manual while red, pending collection of ended sessions.
+.PHONY: test-k435-manual
+test-k435-manual: all tests/faults/efsd
+	python3 tests/test_k435_ended_sessions.py
+
 # K140: stream certificate sweep (real files, real lock); mutants: scripts/evidence/k140/k140_mutants.py.
 tests/test_put_stream_sweep: tests/test_put_stream_sweep.c src/server/put_fence.c src/server/server_internal.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< $(LIB) $(LDFLAGS)
