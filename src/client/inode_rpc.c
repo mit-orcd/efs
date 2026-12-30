@@ -1086,6 +1086,14 @@ static int rpc_hintless_refused(uint32_t shard, efs_node_id_t nid, efs_node_id_t
     return rpc_writer_retry_pause(attempt);
 }
 
+/* K675 test hook: while the named file exists, this mount's metadata requests are not sent (a mount cut off). */
+#if EFS_FAULTS
+static int rpc_fault_cut(const char *env)
+{
+    const char *gate = getenv(env);
+    return gate && access(gate, F_OK) == 0;
+}
+#endif
 static int rpc_send_recv_dual(uint8_t type, const void *req, uint32_t req_len,
                               uint8_t expect, void *reply, uint32_t reply_len,
                               int recv_ms);
@@ -1338,6 +1346,10 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
                                     uint32_t reply_len, uint32_t copy_cap,
                                     uint32_t *copied, uint64_t *dead)
 {
+#if EFS_FAULTS
+    if (rpc_fault_cut("EFS_FAULT_CLIENT_CUT_FILE"))
+        return EFS_ERR_NET;
+#endif
     rpc_tl_answer_nid = rpc_tl_answer_status = 0;
     rpc_tl_sent = 0;
     rpc_tl_lost = 0;
@@ -2475,6 +2487,12 @@ struct efs_conn *efs_client_rpc_getattr_send(efs_ino_t ino, efs_node_id_t *nid)
     *nid = getattr_route(req.export_id, ino);
     if (*nid && !efs_client_node_is_down(*nid))
         conn = efs_client_conn_get(*nid);
+#if EFS_FAULTS
+    if (conn && rpc_fault_cut("EFS_FAULT_CLIENT_CUT_FILE")) {
+        efs_client_conn_release(*nid, conn);
+        conn = NULL;
+    }
+#endif
     if (!conn)
         conn = raft_voter_conn_skip(efs_export_shard_of(ino, EFS_KV_SHARD_BITS), nid, 0);
     if (conn && efs_conn_send_msg(conn, EFS_MSG_INODE_GETATTR, &req, sizeof(req)) != 0) {
@@ -2820,6 +2838,9 @@ int efs_client_retry_pause(unsigned attempt)
 static int rpc_mkfs_exchange(efs_node_id_t nid,struct efs_conn *conn,const uint8_t *body,uint32_t len,
                              uint8_t *type,void **payload,uint32_t *bytes)
 {
+#if EFS_FAULTS
+    if(rpc_fault_cut("EFS_FAULT_CLIENT_CUT_FILE"))return -1;
+#endif
     if(!conn || efs_conn_send_msg(conn,EFS_MSG_RAFT_MKFS,body,len))return -1;
     efs_client_conn_await_reply(nid,conn);
     return efs_conn_recv_msg(conn,type,payload,bytes);
@@ -4832,6 +4853,10 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
                                    uint8_t expect, void *reply, uint32_t reply_len,
                                    int recv_ms)
 {
+#if EFS_FAULTS
+    if (rpc_fault_cut("EFS_FAULT_CLIENT_CUT_FILE"))
+        return EFS_ERR_NET;
+#endif
     rpc_tl_sent = 0;
     rpc_tl_lost = 0;
     if (rpc_type_mutates(type, req, req_len)) {
@@ -5913,6 +5938,10 @@ int efs_client_delegation_next(uint32_t anchor, const struct efs_opid *id,
                                efs_ino_t *ino, uint64_t *gen, int *unparked)
 {
     struct efs_msg_raft_mkfs_reply r;
+#if EFS_FAULTS
+    if (rpc_fault_cut("EFS_FAULT_CLIENT_POLL_CUT_FILE"))
+        return EFS_ERR_NET;
+#endif
     int rc = delegation_query(anchor, EFS_MD_REQ_DELEGATION_NEXT, *ino, *gen, id, &r, unparked);
     if (rc == EFS_OK) {
         *ino = r.index;

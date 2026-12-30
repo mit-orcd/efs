@@ -3,14 +3,6 @@
 from pathlib import Path
 import os,subprocess,tempfile
 root=Path(__file__).resolve().parents[1];s=(root/'src/client/read.c').read_text();
-if os.environ.get('K668_DROP') == 'age':
-    drop = ' &&\n           k->sent_ms && now - k->sent_ms < EFS_READ_KEPT_ATTR_MS'
-    assert s.count(drop) == 1
-    s = s.replace(drop, ' && now != 0')
-if os.environ.get('K668_DROP') == 'renew':  # a kept round that renews the view's time
-    kept_round = '            efs_client_read_right = 2;\n'
-    assert s.count(kept_round) == 1
-    s = s.replace(kept_round, kept_round + '            read_known_slot(ino)->sent_ms = efs_client_boot_ms();\n')
 a=s.index('static int read_round_check(');b=s.index('\n}',s.index('int efs_client_read_refs(',a))+2
 ll = (root/'src/client/efs_fuse/ll_run.c').read_text()
 ll = ll[ll.index('#define LL_DATA_DEADLINE_MS'):ll.index('\nvoid ll_write_run(')]
@@ -501,8 +493,7 @@ static void cases_held(void)
 
 /* K263 (d): one request per chunk group, ahead of a reader of a file that does not change. */
 static void cases_ahead(void);
-/* K664: a view and mappings from an older store are served from the kept view for at most EFS_READ_KEPT_ATTR_MS after
- * their GETATTR was sent; using them does not renew that time. */
+/* K675: a kept view answers however old it is; nothing asks the member again for the file's attributes by time. */
 static void cases_age(void)
 {
     warm();
@@ -512,19 +503,13 @@ static void cases_age(void)
     boot = 1000;
     assert(next(0) == EFS_OK && row.revision == 4);
     current(0);
-    attr_view = serial_view = first; /* the member answers right again */
-    map_ver = first.rev;
     sends = serials = 0;
-    for (boot = 1400; boot < 1000 + EFS_READ_KEPT_ATTR_MS; boot += 300) {
+    for (boot = 1400; boot < 100000; boot += 9000) {
         efs_client_read_right = 1;
         assert(next(0) == EFS_OK && efs_client_read_right == 2 && !sends && !serials && row.revision == 4);
     }
-    boot = 1000 + EFS_READ_KEPT_ATTR_MS;
-    efs_client_read_right = 1;
-    assert(next(0) == EFS_OK && sends == 1 && row.revision == first.rev);
-    current(0);
     efs_client_read_right = 0;
-    puts("K664: an older view is asked for again after the age limit PASS");
+    puts("K675: a kept view answers however old it is PASS");
 }
 static void cases_ahead(void)
 {
