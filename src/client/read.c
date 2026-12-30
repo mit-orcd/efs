@@ -1569,6 +1569,21 @@ retry:
             if (!e || c->tick < e->tick)
                 e = c;
         }
+        /* K665: prefer a body already read to read-ahead still waiting for its reader, as rdcache_steal_body() does.
+         * An unread body is protected for 1,024 updates of the cache clock; if every body waits, the oldest is taken. */
+        if (e && e->data && !e->was_read &&
+            (uint32_t)(__atomic_load_n(&g_rdcache.tick, __ATOMIC_RELAXED) - e->tick) < 1024u) {
+            struct rdcache_ent *used_way = NULL;
+            for (int w = 0; w < RDCACHE_WAYS; w++) {
+                struct rdcache_ent *c = &g_rdcache.e[s][w];
+                if (c->pending || c->pins > 0 || !c->data || !c->was_read)
+                    continue;
+                if (!used_way || c->tick < used_way->tick)
+                    used_way = c;
+            }
+            if (used_way)
+                e = used_way;
+        }
         if (!e) {
             pthread_mutex_unlock(mu);
             if (spare)
@@ -1831,6 +1846,21 @@ static int rdcache_claim(efs_ino_t ino, uint32_t ci, uint64_t key)
             continue;
         if (!victim || (victim->data && (!c->data || c->tick < victim->tick)))
             victim = c;
+    }
+    /* K665: prefer a body already read to read-ahead still waiting for its reader, as rdcache_steal_body() does.
+     * An unread body is protected for 1,024 updates of the cache clock; if every body waits, the oldest is taken. */
+    if (victim && victim->data && !victim->was_read &&
+        (uint32_t)(__atomic_load_n(&g_rdcache.tick, __ATOMIC_RELAXED) - victim->tick) < 1024u) {
+        struct rdcache_ent *used_way = NULL;
+        for (int w = 0; w < RDCACHE_WAYS; w++) {
+            struct rdcache_ent *c = &g_rdcache.e[s][w];
+            if (c->pending || c->pins > 0 || !c->data || !c->was_read)
+                continue;
+            if (!used_way || c->tick < used_way->tick)
+                used_way = c;
+        }
+        if (used_way)
+            victim = used_way;
     }
     if (victim) {
         victim->ino = ino;
@@ -2419,6 +2449,21 @@ static int rdcache_acquire(efs_ino_t ino, uint32_t ci, uint8_t *dst,
             }
             if (!e || c->tick < e->tick)
                 e = c;
+        }
+        /* K665: prefer a body already read to read-ahead still waiting for its reader, as rdcache_steal_body() does.
+         * An unread body is protected for 1,024 updates of the cache clock; if every body waits, the oldest is taken. */
+        if (e && e->data && !e->was_read &&
+            (uint32_t)(__atomic_load_n(&g_rdcache.tick, __ATOMIC_RELAXED) - e->tick) < 1024u) {
+            struct rdcache_ent *used_way = NULL;
+            for (int w = 0; w < RDCACHE_WAYS; w++) {
+                struct rdcache_ent *c = &g_rdcache.e[s][w];
+                if (c->pending || c->pins > 0 || !c->data || !c->was_read)
+                    continue;
+                if (!used_way || c->tick < used_way->tick)
+                    used_way = c;
+            }
+            if (used_way)
+                e = used_way;
         }
         if (e) {
             e->ino = ino;
