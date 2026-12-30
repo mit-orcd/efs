@@ -927,10 +927,9 @@ static int manifest_load(struct kv_lsm *l)
 #include "kv_candidates.h"
 
 /* EFS_OK with *op, or NOT_FOUND when no level speaks about the key.
- * Caller holds l->mu. A segment miss drops the lock around the pread
- * so concurrent gets overlap; the segment is pinned so compaction can
- * unlink it without closing the fd. The memtable is newer than every
- * segment and is rechecked after each pread. */
+ * The outermost shared reader drops view_rw only around a pinned
+ * segment pread. Writers and nested readers keep their locks. The
+ * memtables are newer than every segment and rechecked after each pread. */
 static int lookup_mt(struct kv_lsm *l, const uint8_t *key, uint32_t klen,
                      struct kv_buf *out, uint8_t *op)
 {
@@ -1082,9 +1081,8 @@ static int lookup(struct kv_lsm *l, const uint8_t *key, uint32_t klen,
             if (rc != EFS_ERR_NOT_FOUND)
                 return rc;
         }
-        rc = lookup_mt(l, key, klen, out, op);
-        if (rc != EFS_ERR_NOT_FOUND)
-            return rc;
+        /* The view stays locked since the initial search or the last
+         * post-pread recheck. No newer memtable entry can appear here. */
         {
             struct lsm_view now;
 
