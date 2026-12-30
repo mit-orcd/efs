@@ -205,6 +205,72 @@ static void test_i17_visible_at_decision(void)
     efs_kv_mem_free(kv);
 }
 
+struct pair_coord {
+    struct efs_kv *kv;
+    int calls, error;
+};
+
+static int pair_decision(void *user, const struct efs_txid *t, uint32_t shard, int *dec)
+{
+    struct pair_coord *c = user;
+#if EFS_FAULTS
+    CHECK(!efs_kv_lsm_thread_holds_view(), "released the read view before asking the coordinator");
+#endif
+    c->calls++;
+    return c->error ? c->error : efs_txn_decision_get(c->kv, shard, t, dec);
+}
+
+static void test_lsm_intent_read(void)
+{
+    char dir[EFS_TEST_PATH];
+    efs_test_path(dir, sizeof(dir), "efs-intent-read-XXXXXX");
+    CHECK(efs_test_mkdtemp(dir) != NULL, "dir");
+    struct efs_kv *kv = efs_kv_lsm_open(dir, NULL);
+    CHECK(kv != NULL, "real LSM");
+    if (!kv) return;
+    struct pair_coord c = {.kv = kv};
+    struct efs_txid t;
+    struct efs_txn_parts p = two(1, 2);
+    struct efs_txn_pending pend = {0};
+    uint8_t key[EFS_KV_KEY_MAX], old = 7, next = 9, got = 0;
+    uint32_t kl = 0, n = 1;
+    int moved = 0;
+    tid(&t, 3);
+    CHECK(!efs_kv_key_dentry(1, EFS_ROOT_INO, "pair", key, &kl), "dentry");
+    CHECK(!efs_kv_put(kv, key, kl, &old, 1) && !efs_kv_lsm_flush(kv), "persist base");
+    CHECK(!efs_txn_read(kv, key, kl, pair_decision, &c, &got, &n) &&
+          got == old && !c.calls, "no intent needs no decision");
+    CHECK(!efs_txn_prepare_excl(kv, &t, &p, key, kl, 0, EFS_TXN_PUT, &next, 1), "prepare");
+    CHECK(!efs_txn_read_ex(kv, key, kl, pair_decision, &c, &got, &n, &pend) &&
+          got == old && c.calls == 2 && pend.n == 1, "undecided read rechecks and records intent");
+    c.error = EFS_ERR_STALE;
+    CHECK(efs_txn_read(kv, key, kl, pair_decision, &c, &got, &n) == EFS_ERR_BUSY, "stale decision");
+    c.error = EFS_ERR_IO;
+    CHECK(efs_txn_read(kv, key, kl, pair_decision, &c, &got, &n) == EFS_ERR_IO, "failed decision");
+    c.error = 0;
+    CHECK(!efs_txn_decide(kv, efs_txn_coordinator(&t, &p), &t, EFS_TXN_COMMIT), "commit");
+    CHECK(!efs_txn_pending_recheck(&pend, pair_decision, &c, &moved) && moved, "decision changed");
+    CHECK(!efs_txn_read(kv, key, kl, pair_decision, &c, &got, &n) && got == next, "visible before resolve");
+    CHECK(!efs_txn_resolve(kv, &t, 1, EFS_TXN_COMMIT), "resolve");
+    c.calls = 0;
+    got = 0;
+    CHECK(!efs_txn_read(kv, key, kl, pair_decision, &c, &got, &n) &&
+          got == next && !c.calls, "resolved intent tombstone falls through to materialized value");
+    for (int commit = 0; commit <= 1; commit++) {
+        uint64_t ver;
+        int decision = commit ? EFS_TXN_COMMIT : EFS_TXN_ABORT;
+        tid(&t, (uint8_t)(4 + commit));
+        CHECK(!efs_txn_ver_get(kv, key, kl, &ver) &&
+              !efs_txn_prepare_excl(kv, &t, &p, key, kl, ver, EFS_TXN_DEL, NULL, 0), "prepare delete");
+        CHECK(!efs_txn_decide(kv, efs_txn_coordinator(&t, &p), &t, decision), "decide delete");
+        got = 0;
+        int rc = efs_txn_read(kv, key, kl, pair_decision, &c, &got, &n);
+        CHECK(commit ? rc == EFS_ERR_NOT_FOUND : rc == EFS_OK && got == next, "delete visibility");
+        CHECK(!efs_txn_resolve(kv, &t, 1, decision), "resolve delete");
+    }
+    efs_kv_lsm_close(kv);
+}
+
 static void test_i9(void)
 {
     struct efs_kv *kv = efs_kv_mem_create();
@@ -2422,6 +2488,7 @@ int main(int argc, char **argv)
     RUN(test_scan_pending);
     RUN(test_excl_conflict_i16);
     RUN(test_i17_visible_at_decision);
+    RUN(test_lsm_intent_read);
     RUN(test_i9);
     RUN(test_reduce_no_block);
     RUN(test_pending_recheck);

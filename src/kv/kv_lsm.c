@@ -1602,18 +1602,11 @@ static int lsm_put(void *ctx, const uint8_t *key, uint32_t klen,
     return lsm_batch(ctx, &it, 1);
 }
 
-static int lsm_get(void *ctx, const uint8_t *key, uint32_t klen, uint8_t *val,
-                   uint32_t *vlen)
+static int lsm_get_held(struct kv_lsm *l, struct kv_buf *buf,
+                        const uint8_t *key, uint32_t klen, uint8_t *val, uint32_t *vlen)
 {
-    struct kv_lsm *l = ctx;
     uint8_t op = 0;
-    int rc;
-
-    if (!l || !key || klen == 0 || !vlen)
-        return EFS_ERR_INVAL;
-    struct kv_buf *buf = get_buf();
-    int shared = lsm_rlock(l);
-    rc = apply_read_failed(l, lookup(l, key, klen, buf, &op), key, klen);
+    int rc = apply_read_failed(l, lookup(l, key, klen, buf, &op), key, klen);
     if (rc == EFS_OK && op == KV_OP_DEL)
         rc = EFS_ERR_NOT_FOUND;
     if (rc == EFS_OK) {
@@ -1628,6 +1621,18 @@ static int lsm_get(void *ctx, const uint8_t *key, uint32_t klen, uint8_t *val,
             *vlen = need;
         }
     }
+    return rc;
+}
+
+static int lsm_get(void *ctx, const uint8_t *key, uint32_t klen, uint8_t *val,
+                   uint32_t *vlen)
+{
+    struct kv_lsm *l = ctx;
+    if (!l || !key || klen == 0 || !vlen)
+        return EFS_ERR_INVAL;
+    struct kv_buf *buf = get_buf();
+    int shared = lsm_rlock(l);
+    int rc = lsm_get_held(l, buf, key, klen, val, vlen);
     lsm_runlock(l, shared);
     return rc;
 }
@@ -1752,6 +1757,33 @@ static const struct efs_kv_ops lsm_ops = {
     .destroy = lsm_destroy,
     .decode_error = lsm_decode_error,
 };
+
+int efs_kv_lsm_get_first(struct efs_kv *kv,
+    const uint8_t *first, uint32_t flen, uint8_t *fval, uint32_t *fvlen,
+    const uint8_t *key, uint32_t klen, uint8_t *val, uint32_t *vlen, int *first_found)
+{
+    if (!kv || !first || !flen || !fvlen || !key || !klen || !vlen || !first_found)
+        return EFS_ERR_INVAL;
+    /* Wrappers must see both calls, including faults on either key. */
+    if (kv->ops != &lsm_ops) {
+        int rc = efs_kv_get(kv, first, flen, fval, fvlen);
+        *first_found = rc == EFS_OK;
+        return rc == EFS_ERR_NOT_FOUND ? efs_kv_get(kv, key, klen, val, vlen) : rc;
+    }
+    struct kv_lsm *l = kv->ctx;
+    if (!l)
+        return EFS_ERR_INVAL;
+    struct kv_buf *buf = get_buf();
+    /* Do not nest lsm_get here: only an outer reader can release the
+     * view around a pinned pread and recheck the memtables afterwards. */
+    int shared = lsm_rlock(l);
+    int rc = lsm_get_held(l, buf, first, flen, fval, fvlen);
+    *first_found = rc == EFS_OK;
+    if (rc == EFS_ERR_NOT_FOUND)
+        rc = lsm_get_held(l, buf, key, klen, val, vlen);
+    lsm_runlock(l, shared);
+    return rc;
+}
 
 void efs_kv_lsm_set_decode_error(struct efs_kv *kv,
     void (*callback)(void *, const uint8_t *, uint32_t), void *ctx)

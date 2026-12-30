@@ -59,6 +59,14 @@ void efs_kv_lsm_set_decode_error(struct efs_kv *,
 int efs_kv_lsm_thread_holds_view(void);
 #endif
 
+/* Two ordered gets. Read the second key only when the first is absent.
+ * On success first_found selects the output. The live LSM shares read
+ * admission, but may release its view for disk I/O as in any point get.
+ * This does not provide a snapshot across keys. */
+int efs_kv_lsm_get_first(struct efs_kv *kv,
+    const uint8_t *first, uint32_t flen, uint8_t *fval, uint32_t *fvlen,
+    const uint8_t *key, uint32_t klen, uint8_t *val, uint32_t *vlen, int *first_found);
+
 /* Bounded maintenance scan: counts merged keys including tombstones.
  * rc1 with resume_len>0 is a work stop; resume is the last consumed key.
  * Restart inclusively and skip that key in the callback. rc0 is exhaustion;

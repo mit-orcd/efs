@@ -1920,11 +1920,11 @@ int efs_txn_read_ex(struct efs_kv *kv, const uint8_t *key, uint32_t klen,
     rc = efs_kv_key_intent(key, klen, ik, &il);
     if (rc != EFS_OK)
         return rc;
-    rc = efs_kv_get(kv, ik, il, buf, &bl);
-    if (rc == EFS_ERR_NOT_FOUND)
-        return efs_kv_get(kv, key, klen, val, vlen);
-    if (rc != EFS_OK)
+    int intent;
+    rc = efs_kv_lsm_get_first(kv, ik, il, buf, &bl, key, klen, val, vlen, &intent);
+    if (rc != EFS_OK || !intent)
         return rc;
+    /* The intent is a copy. No read lock spans a coordinator call. */
     rc = parse_excl(buf, bl, &t, &p, &op, &nvp, &nv);
     if (rc != EFS_OK)
         return rc;
