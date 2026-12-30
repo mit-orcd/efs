@@ -1993,6 +1993,18 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D247 (Dec 29, 2026): K675 is not built on a clock; the rule on clocks stays
+
+Asked whether to build [K675](../status/k/K675.md) as designed (a fence that waits 3.5 s, a proof of 3 s on the mount's clock), Mike
+answered, typed in the tech lead's session: "No, do not build K675 as designed; keep the rule that clocks are never used for
+correctness of fencing or reads."
+
+So that way is rejected and a design without a clock is written; K675 stays in 1.0.4 (D246). No code before the review and
+Mike's choice.
+
+A fact beside the rule, not part of the answer: the 1 s of 1.0.3 (`EFS_READ_KEPT_ATTR_MS`) and the 30 s of
+D92's addendum use the mount's clock today to bound how long a fenced mount may answer. Whether they change was not asked.
+
 ### D246 (Dec 29, 2026): 1.0.3 is released with its limit of 1 s; a better way (K675) goes to 1.0.4
 
 Mike's words of Dec 29, typed to the reviewer and relayed (not typed in the session that records them): "i dont like this once
