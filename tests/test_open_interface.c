@@ -65,9 +65,12 @@ static int k440_timedwait(pthread_cond_t *cv, pthread_mutex_t *mu, const struct 
 
 void efs_delegation_abandon(efs_ino_t ino, uint64_t gen) { (void)ino; (void)gen; }
 
-int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi, int created)
+uint64_t efs_delegation_surrenders(efs_ino_t ino) { (void)ino; return 0; }
+
+int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi, int created, uint64_t seen)
 {
     (void)created;
+    (void)seen;
     assert(ino && gen && fi);
     return EFS_OK;
 }

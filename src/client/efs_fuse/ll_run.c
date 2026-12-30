@@ -463,6 +463,7 @@ void ll_read(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
     int rc = !virt_kind(ino) && efs_client_session_fenced() ? EFS_ERR_FENCED : efs_delegation_enter(fi, &use);
     if (rc == EFS_OK && use.shared)
         efs_client_strict_ino = ino;
+    efs_client_read_right = rc == EFS_OK && use.owned;
     if (rc == EFS_OK) {
         struct efs_file_handle *h = efs_file_handle(fi);
         efs_read_seq_request(h ? &h->seq : NULL);
@@ -471,6 +472,7 @@ void ll_read(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
     } else
         fuse_reply_err(req, -efs_rc_to_errno(rc));
     efs_client_strict_ino = 0;
+    efs_client_read_right = 0;
     efs_delegation_leave(&use);
 }
 
@@ -605,15 +607,12 @@ void ll_fallocate_run(fuse_req_t req, fuse_ino_t ino, int mode, off_t offset,
     else if (end > INT64_MAX)
         rc = -EFBIG;
     else if (end > row.size) {
-        uint64_t previous = efs_client_rpc_deadline_ms();
-        uint64_t deadline = stats_now_ms() + 8000;
-        efs_client_rpc_set_deadline_ms(previous && previous < deadline ? previous : deadline);
+        LL_REQUEST(q); /* D238: ends 30 s after the last completed metadata call, as truncate(), not after a fixed 8 s */
         efs_client_metadata_seq = barrier.id.seq;
         rc = fuse_kill_privileges(ino);
         if (!rc)
             rc = efs_rc_to_errno(efs_client_extend(ino, end));
         efs_client_metadata_seq = 0;
-        efs_client_rpc_set_deadline_ms(previous);
     }
     (void)fi;
     int end_rc = efs_metadata_end(&barrier);
@@ -707,6 +706,9 @@ void ll_readdir(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
         local.parent_mode = S_IFDIR | 0755;
         dh = &local;
     }
+    /* rewinddir(): offset 0 reads the directory again (K522). Virtual entries do not change. */
+    if (off == 0 && dh->listed && !virt_kind(ino))
+        dirh_rewind(dh);
     /* Cookies: 1='.', 2='..', 3.. = entries. Last emitted is 2+count.
      * The kernel's next READDIR passes that cookie as off. */
     if (dh->done && off >= 2 + (off_t)dh->col.count) {

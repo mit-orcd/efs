@@ -227,6 +227,8 @@ struct efs_client {
      * cut them), the one waiter running the exchange, and when the last ended. */
 #define CONN_WAIT_CUT 2 /* conn_wait: 0 no wait, 1 an owner waits for a reply, 2 a verdict shut the socket */
     int conn_wait[EFS_MAX_NODES][EFS_CLIENT_CONNS_PER_NODE];
+    /* K538: a wait on this slot ended uncut; the release after it (the reply was read) notes the member. */
+    uint8_t conn_awaited[EFS_MAX_NODES][EFS_CLIENT_CONNS_PER_NODE];
     int conn_dial_fd[EFS_MAX_NODES][EFS_CLIENT_CONNS_PER_NODE]; /* fd + 1 of a dial inside its declaration, 0 none */
     int node_exch_busy[EFS_MAX_NODES];
     int64_t node_exch_end_ms[EFS_MAX_NODES];
@@ -438,8 +440,9 @@ int efs_client_session_fenced(void);
  * call on the file system answers EIO, for good. */
 void efs_client_cluster_replaced(uint32_t foreign, uint32_t members);
 int efs_client_other_cluster(void);
-/* D92: EFS_OK while this mount may use a cache right; asks the session's owner group at most once per D64 budget. */
-int efs_client_session_usable(void);
+/* D92: EFS_OK while this mount may use a cache right; asks the session's owner group when the
+ * last proof is age_ms old or older. */
+int efs_client_session_usable(uint64_t age_ms);
 /* D31: revoke this mount's own session at clean unmount (inode_rpc.c). */
 int efs_client_session_end(void);
 /* K150: collect the receipt windows of every touched shard once idle; one thread, every pass. */
@@ -1259,6 +1262,7 @@ int efs_client_rpc_degraded_mark(efs_ino_t ino, uint64_t inode_gen, uint64_t obj
 
 /* Read-mapping freshness (ops.c, 200 ms). */
 extern __thread efs_ino_t efs_client_strict_ino;
+extern __thread int efs_client_read_right; /* K668: ll_read holds the exclusive right; 2: this round used the kept view */
 extern __thread uint64_t efs_client_metadata_seq;
 int efs_client_map_fresh(efs_ino_t ino, uint32_t ci0, uint32_t ci1);
 void efs_client_map_opened(efs_ino_t ino);
@@ -1273,6 +1277,7 @@ void efs_client_read_tagged(const struct efs_map_tag *tag, uint64_t snap);
 void efs_client_map_held(efs_ino_t ino, uint32_t ci0, uint32_t ci1, uint64_t us);
 uint64_t efs_client_map_open_stamp(efs_ino_t ino);
 uint64_t efs_client_map_clock(void);
+uint64_t efs_client_boot_ms(void);
 /* K485: one rising number for row requests, commits and removals. */
 uint64_t efs_client_seq_next(void);
 void efs_client_row_floor_raise(efs_ino_t ino); /* idx_mu held */

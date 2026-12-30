@@ -181,6 +181,18 @@ void dirh_free(struct efs_dirh *dh)
 
 static int dirh_pages(struct efs_dirh *dh, size_t want);
 
+/* rewinddir(): forget what was read; the next pages start at the beginning. */
+void dirh_rewind(struct efs_dirh *dh)
+{
+    free(dh->col.name_index);
+    dh->col.name_index = NULL;
+    dh->col.name_index_cap = 0;
+    dh->col.count = 0;
+    dh->next_src = 0;
+    dh->next_name[0] = '\0';
+    dh->done = 0;
+}
+
 /* Hold entry `want` (from 0), or the whole listing when it is shorter. The first
  * call checks permission; pages are fetched only as far as the reader is. */
 int dirh_fill(struct efs_dirh *dh, fuse_ino_t ino, size_t want)

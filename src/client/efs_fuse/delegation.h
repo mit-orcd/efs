@@ -13,12 +13,15 @@ struct efs_delegation_use {
      * the interval after a FUSE reply allows the description to close. */
     struct efs_file_delegation *file;
     int shared;
+    int owned; /* K668: admitted under the exclusive right: not blocked, not refused, both groups know the right */
     int writing; /* between efs_delegation_write_begin and _end */
     int reading; /* set before enter by a call that stores nothing: a flush refused for room does not refuse it */
 };
 
-/* created: the create's open step gave this mount the cache rights (D83): no request is sent. */
-int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *, int created);
+/* created: the create's open step gave this mount the cache rights (D83): no request is sent, unless a SURRENDER
+ * was sent since `seen`, the efs_delegation_surrenders() taken before that step. */
+uint64_t efs_delegation_surrenders(efs_ino_t ino);
+int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *, int created, uint64_t seen);
 uint64_t efs_delegation_shared_write_begin(struct fuse_file_info *);
 int efs_delegation_shared_write_failed(struct fuse_file_info *, struct efs_wait_scope *);
 uint64_t efs_delegation_flush_begin(struct fuse_file_info *);

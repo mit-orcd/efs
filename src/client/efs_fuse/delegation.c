@@ -59,6 +59,8 @@ static int attr_started;
 /* K301, under mu, by inode bucket: counts what a parked lookup or stat may be waiting for. A shared bucket costs an
  * extra look; a counter of the file's own would keep its record alive for as long as the call is parked. */
 static uint64_t attr_wakes[DELEG_BUCKETS];
+/* under mu, by inode bucket: SURRENDERs sent. A file's record can be gone by the time a create attaches. */
+static uint64_t surrenders[DELEG_BUCKETS];
 static unsigned live;
 static uint64_t sequence;
 
@@ -411,6 +413,16 @@ static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
     }
     /* Only a completed drain permits an ambiguous command reply to be
      * resolved from durable state. A failed flush returns to its caller. */
+    if (action == EFS_DELEG_SURRENDER) {
+        pthread_mutex_lock(&mu);
+        surrenders[f->ino % DELEG_BUCKETS]++; /* before the send: an attach that saw the old count runs before this drain */
+        pthread_mutex_unlock(&mu);
+    }
+#if EFS_FAULTS
+    /* p4: a drain that has stored everything and not yet given the rights back. */
+    if (action == EFS_DELEG_SURRENDER)
+        (void)efs_fault_delegation_hold("surrender", f->ino);
+#endif
     rc = recall_apply(f, id, action, p.revision, w);
     if (mark && rc == EFS_ERR_STALE) { /* refused: the state moved first, perhaps by a peer's recall */
         /* K488: or this SURRENDER applied and was asked again. A recall leaves the mount the owner until it
@@ -869,7 +881,15 @@ static int file_grant(efs_ino_t ino, uint64_t gen, uint64_t *out)
     return rc == EFS_OK || rc == EFS_ERR_NOT_FOUND ? rc : EFS_ERR_BUSY;
 }
 
-int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi, int created)
+uint64_t efs_delegation_surrenders(efs_ino_t ino)
+{
+    pthread_mutex_lock(&mu);
+    uint64_t n = surrenders[ino % DELEG_BUCKETS];
+    pthread_mutex_unlock(&mu);
+    return n;
+}
+
+int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi, int created, uint64_t seen)
 {
     struct efs_file_handle *h = efs_file_handle(fi);
     if (!h || !gen)
@@ -885,6 +905,22 @@ int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi
     f->handles++;
     pthread_mutex_unlock(&mu);
     int rc = EFS_ERR_IO;
+#if EFS_FAULTS
+    /* p4: keeps the create between its reply and this attach until a test lets it go. */
+    if (ok && created)
+        (void)efs_fault_delegation_hold("created-attach", ino);
+#endif
+    int drains = ok && created; /* the create's grant is taken with no drain of this file running */
+    /* A drain can hold the file: wait no longer than this open() may, and ask as any open if it does not let go. */
+    if (drains && wb_lock_budget(&f->transition) != EFS_OK)
+        drains = created = 0;
+    if (drains) {
+        /* A recall may have taken the create's rights already (another mount stat()ed the name): then ask, as any
+         * open. A bucket neighbour's SURRENDER costs one rights query. */
+        created = seen == efs_delegation_surrenders(ino);
+        if (!created)
+            transition_release(f);
+    }
     if (ok && created) {
         /* D83: the open step's reply is the grant (revision 1). A worker tells the other group now; open() does not
          * wait for it, since nothing is published under the grant before file_grant has seen it done. */
@@ -894,6 +930,7 @@ int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi
         f->references++;
         pthread_mutex_unlock(&mu);
         set_mode(f, 1, 0, 1);
+        transition_release(f);
         if (!schedule_callback(f))
             file_put(f);
         rc = EFS_OK;
@@ -1108,9 +1145,10 @@ int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *u
         }
         use->file = f;
         use->shared = !cached && !f->exclusive;
+        use->owned = !cached && f->exclusive && !f->blocked && !f->refused && !f->mirror_due;
     }
     pthread_mutex_unlock(&mu);
-    if (rc == EFS_OK && !use->shared && (rc = efs_client_session_usable()) != EFS_OK)
+    if (rc == EFS_OK && !use->shared && (rc = efs_client_session_usable(EFS_IO_TIMEOUT_MS)) != EFS_OK)
         efs_delegation_leave(use);
     return rc;
 }
@@ -1868,7 +1906,7 @@ int efs_metadata_proved(const struct efs_inode *row)
 /* D92: a stat() answered from the mount's own rights uses them as read() does. */
 static int local_usable(struct efs_metadata_barrier *b)
 {
-    int rc = efs_client_session_usable();
+    int rc = efs_client_session_usable(EFS_IO_TIMEOUT_MS);
     if (rc != EFS_OK)
         efs_delegation_leave(&b->local);
     return rc;

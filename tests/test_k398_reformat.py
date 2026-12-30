@@ -19,6 +19,7 @@ work = Path(tempfile.mkdtemp(prefix='efs-k398-'))
 cluster = k.Cluster(work, 'cluster', [1, 2, 3], env)
 foreign = k.Cluster(work, 'foreign', [1], env)
 mounts, calls, stop = [], [], threading.Event()
+longest = {}  # label: (seconds, start) of its longest call
 FENCED = 'Every call now fails EIO'
 # The table's entries with no walk: teardown, and read/write, which the session fence answers (walked above).
 NOT_WALKED = {'init', 'destroy', 'forget', 'forget_multi', 'release', 'releasedir', 'read', 'write', 'write_buf'}
@@ -129,6 +130,7 @@ def call(label, fn):
     elif isinstance(got, list):
         got = tuple(sorted(got))
     calls.append((start, label, err, got))
+    longest[label] = max(longest.get(label, (0.0, 0.0)), (time.monotonic() - start, start))
     return err
 
 
@@ -141,7 +143,11 @@ def reopen(path):
 
 
 def loop(reading, path):
-    while not stop.is_set():
+    # One full pass after the stop is seen: the stop can come while any of the three calls waits (up to its deadline on
+    # stopped members), and each of them must also have begun after the fence.
+    last = False
+    while not last:
+        last = stop.is_set()
         call('pread old descriptor', lambda: os.pread(reading, 4096, 0))
         call('fstat old descriptor', lambda: os.fstat(reading))
         call('re-open old path', lambda: reopen(path))
@@ -201,8 +207,9 @@ try:
                 stop.set()
             threading.Thread(target=watch, daemon=True).start()
             calls.clear()
+            longest.clear()
             loop(reading, a.path / 'f')
-            records.write_bytes(pickle.dumps(calls))
+            records.write_bytes(pickle.dumps((calls, longest)))
         finally:
             os._exit(0)
     for node in (1, 2, 3):  # one by one: stop_all() would unmount A
@@ -233,7 +240,10 @@ try:
     stopfile.touch()
     assert ended(reader, 60), 'the reader is stuck'
     reader = 0
-    calls.extend(pickle.loads(records.read_bytes()))
+    read_calls, read_longest = pickle.loads(records.read_bytes())
+    calls.extend(read_calls)
+    for label, (took, start) in sorted(read_longest.items()):
+        print(f'reader, longest {label}: {took:.3f} s, begun {start - after:+.3f} s from the fence mark')
     calls.sort(key=lambda c: c[0])
     assert (b.path / 'other-file').read_bytes() == NEW
 
@@ -261,7 +271,9 @@ try:
     for label, got in leaked:
         print(f'LEAKED from the new cluster, {label}: {got!r}')
     assert not leaked and not bad, f'{len(leaked)} leaks, {len(bad)} calls without EIO'
-    assert any(start >= after and label == 'fstat old descriptor' for start, label, _, _ in calls)
+    begun = {label for start, label, _, _ in read_calls if start >= after}
+    missing = {'pread old descriptor', 'fstat old descriptor', 're-open old path'} - begun
+    assert not missing, f'the reader began no call after the fence: {sorted(missing)}'
     assert call('close reading descriptor', lambda: os.close(reading)) == errno.EIO
     a.close()  # fusermount3 -u of the fenced mount succeeds and efs-fuse ends
     mounts.remove(a)

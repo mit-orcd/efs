@@ -2911,6 +2911,7 @@ static int open_started, attr_started, stopping; /* no parked open() or stat() i
 static pthread_cond_t open_ready = PTHREAD_COND_INITIALIZER, attr_ready = PTHREAD_COND_INITIALIZER;
 #define DELEG_BUCKETS 257u
 __attribute__((unused)) static uint64_t attr_wakes[DELEG_BUCKETS];
+__attribute__((unused)) static uint64_t surrenders[DELEG_BUCKETS];
 static uint64_t now, revision, view_cost;
 static unsigned views, applies, scenario;
 static struct efs_delegation_view closing_view;
@@ -3063,7 +3064,7 @@ static void file_put(struct efs_file_delegation *f)
 ''' + delegation[delegation.index('uint64_t efs_delegation_flush_begin('):
                  delegation.index('int efs_delegation_detach(')] + r'''
 ''' + structure((root / 'src/client/efs_fuse/delegation.h').read_text(), 'efs_delegation_use') + r'''
-static int efs_client_session_usable(void) { return EFS_OK; } /* D92: cased in delegation_lifetime.py */
+static int efs_client_session_usable(uint64_t age) { (void)age; return EFS_OK; } /* D92: cased in delegation_lifetime.py */
 void efs_delegation_leave(struct efs_delegation_use *use);
 ''' + delegation[delegation.index('static void wait_again('):
                  delegation.index('static void stop_callbacks(')] + r'''

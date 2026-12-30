@@ -18,6 +18,10 @@ pass silently.
 # Python tests the recipe does not run, each with its reason.
 NOT_WIRED = {
     'tests/test_k625_refused_append.py': 'K625 red cell (O_APPEND on a full member; three daemons, two mounts, fullwait-client): red until fixed; by hand: EFS_STORE_ROOT=<run dir> TMPDIR=<run dir> python3 tests/test_k625_refused_append.py',
+    'tests/test_k579_marker_start.py': 'K579 cell: a TSan efsd restarted with the reclaim marker; by hand: python3 tests/test_k579_marker_start.py EFSD RUNDIR PORT',
+    'tests/test_k614_second_signal.py': 'K614 mounted cell (efs-fuse under gdb, FUSE; 77 without either): by hand: python3 tests/test_k614_second_signal.py [TERM|HUP]',
+    'tests/test_k106_backlog_full.py': 'K550 unit, Linux, up to 40 s per arm, no budgets row yet: by hand: python3 tests/test_k106_backlog_full.py full|open|held',
+    'tests/test_k522_rewind_mounted.py': 'K522 mounted rewinddir() check, three daemons and FUSE: by hand: EFS_STORE_ROOT=<run> TMPDIR=<run> python3 tests/test_k522_rewind_mounted.py',
     'tests/test_k629_mkfs_formed.py': 'K629 red unit: raft-mkfs is refused after 20 s for a cluster the automatic formation completed; red until fixed; by hand: python3 tests/test_k629_mkfs_formed.py',
     'tests/test_k510_truncate_mounted.py': 'K510 mounted arms A to K, 4 to 5 minutes, does not fit test-slow: by hand: gate102 part 7',
     'tests/test_k484_mount_full.py': 'K484 mounted cell (three daemons behind a proxy each and a FUSE mount, Linux), not in make test because it needs a mount and takes six cases on one cluster: by hand, make -j4 all then EFS_STORE_ROOT=<run dir> TMPDIR=<run dir> python3 tests/test_k484_mount_full.py [discovery|declare|full|full-daemon|hold|hold-other|hold-recovers|mute|late]',

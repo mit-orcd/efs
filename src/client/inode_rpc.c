@@ -3015,18 +3015,25 @@ static int session_owner_view(const struct efs_opid *id,uint32_t shard,uint64_t 
     return EFS_OK;
 }
 
+/* K668: the clock of the kept view and of the session proof (ms since boot); 0 when it cannot be read. */
+uint64_t efs_client_boot_ms(void)
+{
+    struct timespec ts;
+    return clock_gettime(CLOCK_BOOTTIME, &ts) ? 0 : (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
+
 /* D92 (c): a cache right is used only on a mount that is not known fenced and whose session the owner group showed
  * ACTIVE at this epoch less than one no-progress budget (D64) ago. Asked at use, no timer. The stamp is the send time,
  * on a clock that counts suspend. */
 static uint64_t session_proof_ms;
-int efs_client_session_usable(void)
+int efs_client_session_usable(uint64_t age_ms)
 {
     if (efs_client_session_fenced()) return EFS_ERR_FENCED;
     struct timespec ts;
     if (clock_gettime(CLOCK_BOOTTIME,&ts)) return EFS_ERR_IO;
     uint64_t now=(uint64_t)ts.tv_sec*1000u+(uint64_t)ts.tv_nsec/1000000u;
     uint64_t proof=__atomic_load_n(&session_proof_ms,__ATOMIC_ACQUIRE);
-    if (proof && now-proof<EFS_IO_TIMEOUT_MS) return EFS_OK;
+    if (proof && now-proof<age_ms) return EFS_OK;
     struct efs_opid id;
     uint64_t view=0;
     int rc=efs_client_publication_id(1,&id);
@@ -3709,6 +3716,7 @@ int efs_client_rpc_publication(const struct efs_msg_publication *request, int qu
             if(query_only==2)return EFS_ERR_NET;
             rpc_retry_peer(shard,nid,&target,&skip,1);continue;
         }
+        if(query_only==2) efs_client_node_note_reply(nid); /* K538: not awaited, so the release notes nothing */
         efs_client_conn_release(nid,conn);
         if(type!=(query_only==2?EFS_MSG_PUBLICATION_RETIRE_REPLY:query_only?EFS_MSG_PUBLICATION_STATUS_REPLY:EFS_MSG_PUBLICATION_REPLY) || len!=sizeof(*out)) {
             free(payload);return EFS_ERR_PROTO;
@@ -5569,6 +5577,7 @@ static int query_snapshot_rpc(const struct efs_msg_query_snapshot *req,uint32_t 
                 if (pinned) return last;
                 skip=nid;target=0;
             } else {
+                if (pinned) efs_client_node_note_reply(nid); /* K538: not awaited, so the release notes nothing */
                 efs_client_conn_release(nid,conn);
                 if (type!=EFS_MSG_QUERY_SNAPSHOT_REPLY || len<sizeof(*reply)) { free(payload);return EFS_ERR_PROTO; }
                 memcpy(reply,payload,sizeof(*reply));

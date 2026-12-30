@@ -321,6 +321,7 @@ test-report-pressure:
 	python3 tests/test_k398_foreign_majority.py
 	python3 tests/test_k398_fsync_fence.py
 	python3 tests/test_k398_ten_store.py
+	python3 tests/test_k398_reader_pass.py
 	python3 tests/test_node_reprobe.py
 	python3 tests/test_node_probe_exchange.py
 	python3 tests/test_node_probe_exchange.py short_read
@@ -913,6 +914,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k159_lookup_retry.py
 	python3 tests/test_fuse_lease_retention.py
 	python3 tests/test_k547_no_grant0_bytes.py
+	python3 tests/test_k653_silent_image.py
+	python3 tests/test_k663_raft_open_errors.py
 	python3 tests/test_k21_retry_fairness.py
 	python3 tests/test_inode_lock_stripes.py
 	python3 tests/test_create_admission_wait.py
@@ -1002,6 +1005,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_put_ticket_owner.py
 	python3 tests/test_k171_ticket_wait.py
 	python3 tests/test_k397_file_grant.py
+	python3 tests/test_k587_create_attach.py
 	python3 tests/test_put_ticket_compact.py
 	python3 tests/test_stage3_tiny_ticket_rounds.py
 	python3 tests/test_stage3_round_phases.py
@@ -1126,6 +1130,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_put_window_chunk.py
 	python3 tests/test_k185_read.py
 	python3 tests/test_k401_prefetch.py
+	python3 tests/test_k668_view_kept.py
+	python3 tests/test_k668_read_recall.py
 	python3 tests/test_k401_stale_image.py
 	python3 tests/test_query_capacity_mount.py
 	python3 tests/test_rollup_allocation_failure.py
@@ -1505,6 +1511,8 @@ test-client-memory: tests/test_reply_buffers tests/test_bufpool tests/test_buf_m
 	python3 tests/test_read_refs_window.py
 	python3 tests/test_k185_read.py
 	python3 tests/test_k401_prefetch.py
+	python3 tests/test_k668_view_kept.py
+	python3 tests/test_k668_read_recall.py
 	python3 tests/test_k401_stale_image.py
 	python3 tests/test_client_memory.py
 	python3 tests/test_client_allocator.py
@@ -2038,7 +2046,6 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memo
 	python3 tests/test_k201_twoends.py
 	python3 tests/test_k207_otrunc_writer.py
 	python3 tests/test_bench_published.py
-	python3 tests/test_k578_bench_room.py
 	./tests/faults/test_follower_bound --stalled-compactor
 	python3 tests/test_decoder_refusal.py
 	python3 tests/test_shutdown_blocked_io.py
@@ -2134,6 +2141,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memo
 	python3 tests/test_k236_cross_mount.py --own-barrier
 	python3 tests/test_k236_cross_mount.py --reopen
 	python3 tests/test_k236_cross_mount.py --parked-open
+	python3 tests/test_p4_attach_after_recall.py
 	python3 tests/test_k240_report_no_id.py
 	python3 tests/test_k171_exit_overwrite.py
 	python3 tests/test_k190_wave.py none
@@ -2361,6 +2369,7 @@ test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k543_overlap_lin
 	python3 tests/test_k545_wal_failed_image.py
 	python3 tests/test_k595_send_poll.py
 	python3 tests/test_k594_send_copy.py
+	python3 tests/test_k578_room.py
 	python3 tests/test_k33_growth.py
 	python3 tests/test_k35_fsync_degraded.py
 	python3 tests/test_k121_late_entry.py
@@ -2388,6 +2397,7 @@ test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k543_overlap_lin
 	python3 tests/test_k548_mounted.py
 	python3 tests/test_k548_mounted.py down
 	python3 tests/test_k548_mounted.py resync
+	python3 tests/test_k668_stale_read.py
 # K416: the fault-build units and harnesses. Its own fault libefs.a in FAULT_UNITS_DIR, never the plain $(LIB), so
 # a case behind EFS_FAULTS cannot be skipped silently. FAULT_UNITS_DIR and FAULT_UNITS_EXTRA (e.g. -fsanitize=thread,
 # with its own LDFLAGS and a separate dir) give the tsan run. The target needs EFS_STORE_ROOT (the run's store
