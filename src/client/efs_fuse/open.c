@@ -28,6 +28,7 @@ struct efs_open_wait {
     struct efs_open_wait *next;
 };
 
+static uint64_t g_open_order; /* g_open_mu */
 struct efs_open_ref {
     efs_ino_t ino;
     uint64_t n;
@@ -40,7 +41,9 @@ struct efs_open_ref {
     struct efs_watch *append_pub; /* the running publication's, on its stack; NULL none */
     int leased; /* first open took HOLD; last close must release it */
     int close_pending; /* retain ownership until release is confirmed */
-    unsigned opens, tried; /* K625: opens of this row; opens + 1 as the last store attempt saw them, 0 none */
+    /* K625: the row's latest open() in mount-wide order, and the one the last store attempt saw (0 none). Not a
+     * per-row count: a row removed and made again would repeat it. */
+    uint64_t opened, tried;
     int tried_rc;
     int created_grant; /* D83: the create's open step granted the cache rights; taken by the attach that follows */
     uint64_t created_seen; /* efs_delegation_surrenders() from before that step */
@@ -166,7 +169,7 @@ static int efs_open_note(efs_ino_t ino)
     if (r) {
         first = (r->n == 0);
         r->n++;
-        r->opens++;
+        r->opened = ++g_open_order;
     }
     pthread_mutex_unlock(&g_open_mu);
     return first;
@@ -575,7 +578,7 @@ void efs_open_give_back_try(efs_ino_t ino)
     struct efs_open_ref *r = open_ref_find(ino);
     /* a completed OPEN request stays in the row until the release resets it */
     int due = r && !r->n && r->close_pending && r->leased && (!r->edge.active || r->edge.complete);
-    unsigned opens = due ? r->opens : 0;
+    uint64_t opened = due ? r->opened : 0;
     pthread_mutex_unlock(&g_open_mu);
     if (!due)
         return;
@@ -585,7 +588,7 @@ void efs_open_give_back_try(efs_ino_t ino)
 #endif
     pthread_mutex_lock(&g_open_mu);
     if ((r = open_ref_find(ino))) {
-        r->tried = opens + 1;
+        r->tried = opened;
         r->tried_rc = rc;
     }
     pthread_mutex_unlock(&g_open_mu);
@@ -605,7 +608,7 @@ static int give_back_due(efs_ino_t ino, int *slot, uint64_t *from)
         return 0;
     pthread_mutex_lock(&g_open_mu);
     struct efs_open_ref *r = open_ref_find(ino);
-    int fresh = r && r->tried == r->opens + 1, rc = fresh ? r->tried_rc : EFS_OK; /* no open() since the attempt */
+    int fresh = r && r->tried && r->tried == r->opened, rc = fresh ? r->tried_rc : EFS_OK; /* no open() since the attempt */
     pthread_mutex_unlock(&g_open_mu);
     if (fresh && rc == EFS_OK)
         return 0;
