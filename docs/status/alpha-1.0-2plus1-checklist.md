@@ -813,8 +813,9 @@ Historical October 22 legend (retained):
 | K687 | chown() of a set-user-ID or set-group-ID file by a process that holds CAP_CHOWN but neither owns the file nor holds CAP_FOWNER returns EPERM; Linux returns 0 | client, chown() permission | OPEN | no | [K687](k/K687.md) |
 | K688 | a metadata leader sends log entries a second time when a late reply confirms only part of the batch it is waiting for | metadata, Raft replication, speed | OPEN | no | [K688](k/K688.md) |
 | K689 | where the time of the test runs goes cannot be reviewed: mounted tests record no phases, and no table of a run's parts is kept | tests and tools; run time | OPEN | no | [K689](k/K689.md) |
+| K690 | test_k208_shrink_beside_fsync can report "tested nothing" by chance, so a release run can turn red with no defect | test; engagement guard depends on timing | OPEN | no | [K690](k/K690.md) |
 
-Current counts: 80 FIXED / 274 VERIFIED / 16 VERIFY / 27 CLOSED / 9 DECIDED / 283 OPEN (689 rows).
+Current counts: 80 FIXED / 274 VERIFIED / 16 VERIFY / 27 CLOSED / 9 DECIDED / 284 OPEN (690 rows).
 <!-- K-REGISTER:END -->
 
 
