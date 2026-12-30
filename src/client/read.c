@@ -59,6 +59,14 @@ struct read_miss { int good; efs_node_id_t node[EFS_NUM_FRAGMENTS]; int rc[EFS_N
 static __thread struct read_miss t_miss;
 static __thread int t_pool_job; /* a pool job never waits (get_job_run) */
 __thread int (*efs_client_read_killed)(void); /* the FUSE read handler's look for its caller's SIGKILL */
+__thread uint64_t efs_client_read_began;
+
+/* K684: a size request that ran out of the read's time is a server not reached, as a silent fragment is (K559). An
+ * answer, however late, ends the RPC by itself and is never turned into NET. */
+static int read_size_rc(int rc)
+{
+    return rc != EFS_OK && efs_client_rpc_ended_by_time() ? EFS_ERR_NET : rc;
+}
 
 struct frag_get_job {
     efs_node_id_t node;
@@ -3088,7 +3096,7 @@ static int read_open_view(efs_ino_t ino, uint64_t off, size_t size,
         return EFS_OK;
     }
     if (rc != EFS_OK)
-        return rc;
+        return read_size_rc(rc);
     if (!unpublished && !efs_client_ino_has_unpublished_data(ino))
         read_known_note(ino, opened, row, sent);
     if (!size || off >= row->size)
@@ -3646,7 +3654,7 @@ static int shared_read_round(efs_ino_t ino, uint64_t offset, size_t size, char *
     if (!size)
         return EFS_OK;
     struct efs_inode before, after;
-    int rc = efs_client_rpc_getattr(g_client.export_id, ino, &before);
+    int rc = read_size_rc(efs_client_rpc_getattr(g_client.export_id, ino, &before));
     if (rc != EFS_OK || offset >= before.size)
         return rc;
     if (size > before.size - offset)
@@ -3803,7 +3811,8 @@ int efs_client_read(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size
     READ_TIMED(ino);
     t_lost_since = 0;
     t_miss.good = 0;
-    struct read_wait wait __attribute__((cleanup(read_wait_done))) = {.began = efs_wait_now_ms()};
+    struct read_wait wait __attribute__((cleanup(read_wait_done))) =
+        {.began = efs_client_read_began ? efs_client_read_began : efs_wait_now_ms()};
     for (unsigned round = 0; round < READ_SNAPSHOT_ROUNDS;) {
         timing.rounds++;
         if (efs_wait_cancelled())
@@ -3823,6 +3832,7 @@ int efs_client_read(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size
             round += moved != READ_CHANGED;
             continue;
         }
+        efs_client_read_began = 0; /* an extent is read: a later one of this read() has its own 30 s */
         /* K187: a short answer ends at the cached size, which another client's write does not move. Ask once; the
          * repeat is not a round. */
         if (!shared && *out_len < size && !asked) {
@@ -3863,7 +3873,8 @@ int efs_client_read_open(efs_ino_t ino, uint64_t offset, size_t size,
     READ_TIMED(ino);
     t_lost_since = 0;
     t_miss.good = 0;
-    struct read_wait wait __attribute__((cleanup(read_wait_done))) = {.began = efs_wait_now_ms()};
+    struct read_wait wait __attribute__((cleanup(read_wait_done))) =
+        {.began = efs_client_read_began ? efs_client_read_began : efs_wait_now_ms()};
     for (unsigned round = 0; round < READ_SNAPSHOT_ROUNDS;) {
         timing.rounds++;
         if (efs_wait_cancelled()) /* K473: a round that never waits still ends; K410's watch sets it */
@@ -3873,8 +3884,13 @@ int efs_client_read_open(efs_ino_t ino, uint64_t offset, size_t size,
         if (efs_client_read_right)
             efs_client_read_right = 1;
         int rc = read_open_view(ino, offset, size, &inode, &leased);
-        if (rc != EFS_OK)
+        if (rc != EFS_OK) {
+            if (read_unreached(&wait, &rc)) { /* K684 */
+                *out_len = 0;
+                continue;
+            }
             return EFS_ERR_IO;
+        }
         rc = client_read_run(ino, offset, size, buf, out_len, &moved,
                              leased ? NULL : &inode);
         /* K668: a kept mapping may name fragments the servers have moved since: ask once, and only then fail. Both
@@ -3894,8 +3910,10 @@ int efs_client_read_open(efs_ino_t ino, uint64_t offset, size_t size,
         }
         if (rc != EFS_OK)
             return rc == EFS_ERR_BUSY || rc == EFS_ERR_NET ? EFS_ERR_IO : rc;
-        if (!moved)
+        if (!moved) {
+            efs_client_read_began = 0;
             return EFS_OK;
+        }
         efs_client_read_right = 0; /* K668: a retry asks; a repeat from the same kept view could not move on */
         *out_len = 0;
         round += moved != READ_CHANGED;

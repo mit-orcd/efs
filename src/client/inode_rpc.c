@@ -79,6 +79,8 @@ static __thread uint64_t rpc_tl_sent;
 static __thread uint32_t rpc_tl_answer_nid, rpc_tl_answer_status; /* K237: the member that answered last and what it said */
 static __thread unsigned rpc_tl_lost;
 static __thread unsigned rpc_tl_cut; /* K589: a stopping member cut this call's request */
+static __thread int rpc_tl_expired; /* K684: this call ended because its time was up, not by an answer */
+int efs_client_rpc_ended_by_time(void) { return rpc_tl_expired; }
 /* K171: set around a lookup's re-send: the member its query got no answer from, tried last. */
 static __thread efs_node_id_t rpc_tl_avoid;
 
@@ -1341,6 +1343,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
     rpc_tl_answer_nid = rpc_tl_answer_status = 0;
     rpc_tl_sent = 0;
     rpc_tl_lost = 0;
+    rpc_tl_expired = 0;
     if (rpc_type_mutates(type, req, req_len)) {
         int ready = efs_client_session_check();
         if (ready != EFS_OK)
@@ -1705,6 +1708,7 @@ exhausted:
     {
         char ident[64];
         int expired = efs_client_rpc_past_deadline();
+        rpc_tl_expired = expired;
         int stalled = !expired && deadline_bounded && efs_wait_over(&w);
         fprintf(stderr, "inode-rpc: retry-stop type=%u attempts=%d reason=%s "
                 "last_status=%u elapsed_ms=%llu deadline_ms=%llu id=%s\n",

@@ -6,6 +6,7 @@ usage: test_k684_mounted.py [TREE]   (TREE: built with make efsd efs-fuse efs-mg
 Three loopback members. The members hold every size request after its row read while the gate exists
 (EFS_FAULT_STAT_LANES_HOLD_FILE, the fault build); fragments and everything else are served. Mount w writes the files,
 mount r reads. "alone": only r has the file open. "shared": w also holds it open for writing. Cases per kind:
+  "cached": r has read the file once before, so the read() starts on the path that answers from the read cache.
   back    the answer is 20 s late: read() returns the bytes.
   never   no answer: read() fails with EIO after about 30 s (D64).
 Each case prints how many requests were held: a case in which none was held is not a result (FAIL)."""
@@ -37,7 +38,10 @@ c = k.Cluster(work, 'c', [1, 2, 3], env)
 # open() first, then wait for a line: the hold starts after the open, so only the read() meets it.
 READER = r'''
 import os, sys, time, hashlib
-fd = os.open(sys.argv[1], os.O_RDONLY); print('open', flush=True); sys.stdin.readline(); start = time.monotonic()
+fd = os.open(sys.argv[1], os.O_RDONLY)
+if sys.argv[3] == 'cached':
+    os.pread(fd, int(sys.argv[2]), 0)
+print('open', flush=True); sys.stdin.readline(); start = time.monotonic()
 try:
     out = hashlib.sha256(os.pread(fd, int(sys.argv[2]), 0)).hexdigest()
 except OSError as e:
@@ -68,7 +72,7 @@ def main():
         w = k.Mount(c, 1, 'w', env=env)
         mounts = [w]
         data = {}
-        for n in ('alone-back', 'alone-never', 'shared-back', 'shared-never'):
+        for n in ('alone-back', 'alone-never', 'shared-back', 'shared-never', 'cached-back'):
             data[n] = os.urandom(SIZE)
             with open(w.path / n, 'wb') as f:
                 f.write(data[n])
@@ -80,7 +84,7 @@ def main():
             if other is not None:
                 os.pwrite(other, data[n][:4096], 0)
                 os.fsync(other)
-            p = subprocess.Popen([sys.executable, '-c', READER, str(r.path / n), str(SIZE)], stdin=subprocess.PIPE,
+            p = subprocess.Popen([sys.executable, '-c', READER, str(r.path / n), str(SIZE), n.split('-')[0]], stdin=subprocess.PIPE,
                                  stdout=subprocess.PIPE, text=True, **k.NO_COPY)
             assert p.stdout.readline().strip() == 'open'
             time.sleep(3)  # past what the open left cached
