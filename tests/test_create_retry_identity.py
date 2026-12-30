@@ -117,7 +117,7 @@ code += '\n'.join(function(n) for n in ['rpc_status_to_efs','stale_retryable','s
 code += r'''
 static int rpc_send_recv_dual_once(uint8_t type,const void *req,uint32_t len,uint8_t expect,void *reply,uint32_t size,int unused){(void)unused;return rpc_send_recv_shard_once(1,type,req,len,expect,reply,size,0,NULL,NULL);}
 '''
-code += '\n'.join(function(n) for n in ['rpc_resolve_identified','rpc_send_recv_shard','rpc_send_recv_owner'])
+code += '\n'.join(function(n) for n in ['rpc_resolve_identified','rpc_cut_end','rpc_send_recv_shard','rpc_send_recv_owner'])
 code += r'''
 static int rpc_send_recv_dual(uint8_t type,const void *req,uint32_t len,uint8_t expect,void *reply,uint32_t size,int unused){(void)unused;return rpc_send_recv_shard(1,type,req,len,expect,reply,size,0,NULL);}
 '''+ '\n'.join(function(n) for n in ['rpc_create_target', 'efs_client_rpc_create', 'efs_client_rpc_symlink'])+r'''
