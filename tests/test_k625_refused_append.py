@@ -125,6 +125,7 @@ def cell(cluster, owner, peer, fds, work):
     content, patch_at = {}, {}
     for name, size, at in (('over', CHUNK - 1000, CHUNK - 3000), ('ovf', CHUNK - 1000, CHUNK - 3000),
                            ('ove', 2 * CHUNK - 1000, 1000), ('ovb', CHUNK - 1000, CHUNK - 3000)):
+        assert size < (size + CHUNK - 1) // CHUNK * CHUNK < size + PART and at + 300 <= size  # the append crosses
         content[name], patch_at[name] = k.payload(f'k625-{name}-stored', size), at
         fds[name] = os.open(owner.path / name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         assert os.pwrite(fds[name], content[name], 0) == size
@@ -490,6 +491,15 @@ def cell(cluster, owner, peer, fds, work):
         first, second = k.payload(f'k625-{name}-1', PART), k.payload(f'k625-{name}-2', PART)
         end = len(base)
         if fd is not None:
+            # First a write that stays in the first chunk: the append that crossed into the next one listed a unit of
+            # both, its member there is dropped, and nothing may have written that chunk again before this fsync().
+            low = k.payload(f'k625-{name}-low', 100)
+            said_over['pwrite-low'] = outcome(os.pwrite, fd, low, at + 200)[1]
+            said_over['fsync-low'] = outcome(os.fsync, fd)[1]
+            patched = patched[:at + 200] + low + patched[at + 300:]
+            stored_low = (peer.path / name).read_bytes()[:len(base)] == patched
+            check(f'{name}: the first fsync() after the reopen stores a write of the first chunk alone',
+                  not said_over['pwrite-low'] and not said_over['fsync-low'] and stored_low)
             said_over['pwrite'] = outcome(os.pwrite, fd, first, end)[1]
             app, said_over['open-append'] = outcome(os.open, owner.path / name, os.O_WRONLY | os.O_APPEND)
             if app is not None:
@@ -500,7 +510,7 @@ def cell(cluster, owner, peer, fds, work):
             said_over['close'] = outcome(os.close, fd)[1]
         got = (peer.path / name).read_bytes()
         print(f'{name}: after the reopen {({n: name_of(e) if e else "ok" for n, e in said_over.items()})}; peer st_size='
-              f'{len(got)}; overwrite {"there" if got[:end] == patched else "gone" if got[:end] == base else "NEITHER"}; '
+              f'{len(got)}; overwrite {"there" if got[:end] == patched else "gone" if got[at:at + 100] == base[at:at + 100] else "NEITHER"}; '
               f'pwrite bytes {got[end:end + PART] == first}; appended bytes {got[end + PART:] == second}', flush=True)
         check(f'{name}: after a reopen every accepted byte lands and nothing answers EIO',
               not any(said_over.values()) and got == patched + first + second)
