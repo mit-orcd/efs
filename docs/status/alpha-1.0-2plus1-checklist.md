@@ -801,8 +801,9 @@ Historical October 22 legend (retained):
 | K675 | read() on a file the mount has to itself rests on a proof up to 1 s old: a mount shut out while it runs can return older bytes that long, and the mount asks again every second | client and metadata, a better design wanted | OPEN | no | [K675](k/K675.md) |
 | K676 | fallocate() and posix_fallocate() can grow a file one byte past the size at which ftruncate() gives EFBIG | client; error code of a call at the size limit | OPEN | no | [K676](k/K676.md) |
 | K677 | a member that fails to read a fragment from its own drive answers "not found" and logs nothing | server; a failed drive read is reported as a missing fragment | OPEN | no | [K677](k/K677.md) |
+| K678 | many programs that create files through one mount wait for one of the mount's 16 places for operations in progress | performance; creates from one mount into many directories | OPEN | no | [K678](k/K678.md) |
 
-Current counts: 79 FIXED / 273 VERIFIED / 19 VERIFY / 24 CLOSED / 9 DECIDED / 273 OPEN (677 rows).
+Current counts: 79 FIXED / 273 VERIFIED / 19 VERIFY / 24 CLOSED / 9 DECIDED / 274 OPEN (678 rows).
 <!-- K-REGISTER:END -->
 
 
