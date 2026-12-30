@@ -28,7 +28,6 @@ struct efs_open_wait {
     struct efs_open_wait *next;
 };
 
-static uint64_t g_open_order; /* g_open_mu */
 struct efs_open_ref {
     efs_ino_t ino;
     uint64_t n;
@@ -169,7 +168,8 @@ static int efs_open_note(efs_ino_t ino)
     if (r) {
         first = (r->n == 0);
         r->n++;
-        r->opened = ++g_open_order;
+        static uint64_t order; /* g_open_mu */
+        r->opened = ++order;
     }
     pthread_mutex_unlock(&g_open_mu);
     return first;
