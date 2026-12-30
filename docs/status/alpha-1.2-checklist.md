@@ -2,6 +2,8 @@
 
 The 76 entries cover fixes, verification, limits with follow-up and completed obligations assigned to Alpha 1.2 by the latest decision or K-row disposition.
 
+K412, K478, K481, K517 and K526 moved to 1.0.7 ([D245](decisions.md)).
+
 ## Fix open
 
 | Row | State | Blocks alpha | Release basis | Close when |
@@ -21,7 +23,6 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K401](k/K401.md) | OPEN | no | D158 (part A in 1.1) | part A in 1.1 (D157, D158), the rest in 1.2: the trigger by source (maybe_prefetch and the size test, beside K265's streak rule); a member-side count on a real cluster. |
 | [K403](k/K403.md) | FIXED | no | D164 | Fix the stuck write-back error and pass both failed mounted cases, refused-discard and put-fails. Close the once-per-description and path-map findings, including lost_note, REPORT-drop EIO, double counting and forced-unmount wend==0. |
 | [K404](k/K404.md) | FIXED | no | Dec 14 row placement | Log the selected RDMA device and fallback in member and mount logs. |
-| [K412](k/K412.md) | OPEN | no | D164 | the red; then a barrier-free time-only record published with the next REPORT on times-fix's age mechanism (age 0 = member's now), after times-fix lands; a client-clock stamp is not a fix (K376). |
 | [K417](k/K417.md) | OPEN | no | D164 | the caller map naming the wait for each tier; no fix before that. |
 | [K423](k/K423.md) | FIXED | no | D164 | pack on arrival or pace small creates to the packer; the ENOSPC case shown on a mount; conditions per figure. |
 | [K425](k/K425.md) | FIXED | no | D164 | a reproducer (umount, then mount at once, in a loop) and the fix, either in efs_stop_start or by umount waiting for the exit. |
@@ -132,7 +133,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K448](k/K448.md) | CLOSED | no | Fable, Dec 22 | four test-long cells fit their rows on every gate host, or the host's sync floor is in the row text |
 | [K449](k/K449.md) | FIXED | no | Fable, Dec 22 | a call meeting a hung but connected member learns within about an election time, not 5 s |
 | [K450](k/K450.md) | FIXED | no | User, Dec 22 (D180) | a caller with CAP_FOWNER gets Linux's result from utimensat() and chmod() |
-| [K451](k/K451.md) | OPEN | no | User, Dec 22 (D180) | touch of the mount's top directory needs write permission or ownership |
+| [K451](k/K451.md) | CLOSED | no | User, Dec 22 (D180) | touch of the mount's top directory needs write permission or ownership |
 | [K452](k/K452.md) | FIXED | no | Fable, Dec 22 | client.sh stop reaches the mount with no metadata leader |
 | [K453](k/K453.md) | FIXED | no | Fable, Dec 22 | a give-up at unmount prints the session uuid and the fence command |
 | [K454](k/K454.md) | OPEN | no | Fable, Dec 22 | no row or inode number of a removed directory stays in the metadata store; metadata track |
@@ -159,10 +160,8 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K475](k/K475.md) | OPEN | yes | fable, Dec 22 | A member whose drive hangs is not reported anywhere; redundancy is lost without a word. |
 | [K476](k/K476.md) | OPEN | no | fable, Dec 22 | A read finds a damaged fragment and nobody repairs or reports it. |
 | [K477](k/K477.md) | OPEN | no | fable, Dec 22 | Small unsaved changes are never written out by time; Linux does it after about 30 s (D188). |
-| [K478](k/K478.md) | OPEN | no | fable, Dec 22 | Four calls return EBUSY where Linux returns EIO after a flush without progress. |
 | [K479](k/K479.md) | OPEN | no | fable, Dec 22 | One mark per chunk: a second damaged copy is counted as good by fsync(). |
 | [K480](k/K480.md) | OPEN | no | fable, Dec 22 | The limit of 4,096 connections per member can't be set, and nobody is told when it is near. |
-| [K481](k/K481.md) | OPEN | no | fable, Dec 22 | fsync() on a full store waits 30 s and mostly returns EIO instead of ENOSPC. |
 | [K482](k/K482.md) | FIXED | yes | fable, Dec 22 | After ftruncate(), a read() of a part just written again can return zeros until it is published. |
 | [K483](k/K483.md) | OPEN | no | fable, Dec 22 | A mount told to stop while calls run prints nothing until they end. |
 | [K484](k/K484.md) | FIXED | no | fable, Dec 22 | A new mount fails at once while the members are at their connection limit, perhaps with wrong advice. |
@@ -198,7 +197,6 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K514](k/K514.md) | OPEN | no | fable, Dec 22 | EIO for a write() that a retry would have stored, two mounts on one part |
 | [K515](k/K515.md) | OPEN | no | fable, Dec 22 | useless traffic to a member that never answers, up to 78 MB/s |
 | [K516](k/K516.md) | OPEN | no | fable, Dec 22 | one slow drive lets 12 mounts fill a member's connections |
-| [K517](k/K517.md) | OPEN | no | fable, Dec 22 | many calls return EBUSY where Linux has EIO |
 | [K518](k/K518.md) | FIXED | no | fable, Dec 22 | calls fail after 1 s behind one older operation |
 | [K519](k/K519.md) | OPEN | no | fable, Dec 22 | a server at its connection limit is listed as DOWN |
 | [K520](k/K520.md) | OPEN | no | fable, Dec 22 | the 17th waiting flock() of a mount fails with EAGAIN |
@@ -207,7 +205,6 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K523](k/K523.md) | OPEN | no | fable, Dec 23 | a mount refused for its version does not say so |
 | [K524](k/K524.md) | OPEN | no | fable, Dec 23 | a restarting member is taken for a full one: two of three copies until the rebuild |
 | [K525](k/K525.md) | OPEN | no | fable, Dec 23 | read() EIO in the instant a silent member answers again |
-| [K526](k/K526.md) | OPEN | no | fable, Dec 23 | truncate() beyond the largest file size gives EIO, not EFBIG |
 | [K527](k/K527.md) | OPEN | no | fable, Dec 23 | rest of K501: older bytes over another mount's newer ones in a narrow window |
 | [K528](k/K528.md) | OPEN | no | fable, Dec 23 | an unanswered upload holds its whole ticket stream |
 | [K529](k/K529.md) | OPEN | no | fable, Dec 23 | a given-up upload can close its ticket stream until remount |

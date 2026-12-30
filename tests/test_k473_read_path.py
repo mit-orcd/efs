@@ -44,7 +44,7 @@ a = code.index('static int read_wait_misses(efs_ino_t i')  # K185's no-window st
 code = code[:a] + code[code.index('#define READ_CHANGED 2\n', a) + len('#define READ_CHANGED 2\n'):]
 code = code.replace('#include "client_internal.h"', '#include "client_internal.h"\n#include "put_window.h"\n#include <pthread.h>\n#include <time.h>\n#include <unistd.h>')
 # The worker: the cache, then the map's object. lose: fetches that find the object replaced; landed: its PUT is done.
-code = swap(code, 'static void get_pool_run(', 'static uint64_t put_key;', r'''static int lose, lose_moves, not_landed[4], gap, gone, apart, collide; static uint64_t stepped; static pthread_t lander;
+code = swap(code, 'static void get_pool_run(', 'static uint64_t put_key;', r'''static int lose, lose_moves, not_landed[4], gap, gone, apart, collide; static uint64_t stepped, spend; static pthread_t lander;
 static void*land(void*a){struct chunk_get_job*j=a;usleep(50000);__atomic_store_n(&not_landed[j->ci],0,__ATOMIC_RELEASE);put_win_close(j->ino,j->ci);free(j);return NULL;}
 static void get_pool_run(struct chunk_get_job*j,uint32_t n){demand_runs++;for(uint32_t i=0;i<n;i++){uint32_t ci=j[i].ci;fetches++;
  if(apart>>ci&1){apart&=~(1<<ci);struct chunk_get_job*c=malloc(sizeof(*c));*c=j[i];not_landed[ci]=1;put_win_open(j[i].ino,ci,7);pthread_create(&lander,NULL,land,c);pthread_detach(lander);stepped+=9000;j[i].rc=EFS_ERR_NOT_FOUND;return;}
@@ -52,12 +52,12 @@ static void get_pool_run(struct chunk_get_job*j,uint32_t n){demand_runs++;for(ui
  if(!efs_dcache_copy(j[i].ino,ci,0,j[i].chunk,CS)){j[i].rc=EFS_OK;continue;}
  if(gap){gap=0;struct chunk_get_job*c=malloc(sizeof(*c));*c=j[i];not_landed[ci]=1;put_win_open(j[i].ino,ci,7);pthread_create(&lander,NULL,land,c);}
  if(collide){static uint64_t seq=1000;put_win_open(j[i].ino,256,++seq);put_win_close(j[i].ino,256);}
- if(lose>0){lose--;if(lose_moves){srv.gen[ci]++;map[ci].gen=srv.gen[ci];}j[i].rc=EFS_ERR_NOT_FOUND;continue;}
+ if(lose>0){lose--;stepped+=spend;if(lose_moves){srv.gen[ci]++;map[ci].gen=srv.gen[ci];}j[i].rc=EFS_ERR_NOT_FOUND;continue;}
  if(__atomic_load_n(&not_landed[ci],__ATOMIC_ACQUIRE)){j[i].rc=EFS_ERR_NOT_FOUND;continue;}
  memset(j[i].chunk,map[ci].have?map[ci].gen:0,CS);j[i].rc=EFS_OK;}}
 ''')
 
-extra = fn(read, 'int efs_client_read_open(') + fn(read, 'int efs_client_read_refs(')
+extra = '__thread int efs_client_read_right;\n' + fn(read, 'int efs_client_read_open(') + fn(read, 'int efs_client_read_refs(')
 if 'static int read_wait_misses(' in read:  # the fix's helpers
     code_helpers = (fn(read, 'static uint64_t rdcache_map_gen(') + fn(read, 'static int read_wait_misses(') +
                     fn(read, 'static int read_lost_fetch(') + '#define READ_CHANGED 2\n')
@@ -70,7 +70,9 @@ if 'static int read_wait_misses(' in read:  # the fix's helpers
     code = code.replace('static int client_read_run(', probe + code_helpers + 'static int client_read_run(', 1)
 
 code += r'''
+static int kept_view;
 static int read_open_view(efs_ino_t i,uint64_t o,size_t n,struct efs_inode*r,int*leased){(void)o;(void)n;*leased=0;
+ if(efs_client_read_right&&kept_view)efs_client_read_right=2;
  memset(r,0,sizeof(*r));r->ino=i;r->size=cli.size;r->content_epoch=cli.epoch;return EFS_OK;}
 static int rdcache_ready(efs_ino_t i,uint32_t c,uint32_t n){(void)i;(void)c;(void)n;return 1;}
 int efs_dcache_has(efs_ino_t i,uint32_t c){(void)i;return ent[c].have;}
@@ -140,6 +142,12 @@ int main(void){
  file();lose=6;lose_moves=1;CASE("lost fetches under a moving map",(rc_=ro(0,CS),ok=!rc_&&got==CS&&all(0,CS,16)));
  file();holds(0,0x22);ent[0].spans=1;lose=6;lose_moves=1;CASE("lost fetches, spans",(rc_=ro(0,CS),ok=!rc_&&got==CS&&all(0,CS,16)));
  file();lose=100;CASE("a fetch lost with nothing moving fails",(rc_=ro(0,CS),ok=rc_!=0&&!got));
+ /* K668: under the exclusive right the mappings may be kept ones naming fragments the servers moved: asked once more */
+ file();efs_client_read_right=1;kept_view=1;lose=1;CASE("from the kept view a failed fetch is asked again",(rc_=ro(0,CS),ok=!rc_&&got==CS&&all(0,CS,10)));
+ file();efs_client_read_right=1;lose=100;CASE("from the kept view, once",(rc_=ro(0,CS),ok=rc_!=0&&!got&&fetches==2));
+ file();efs_client_read_right=1;kept_view=0;lose=1;CASE("a round that asked is not repeated",(rc_=ro(0,CS),ok=rc_!=0&&!got&&fetches==1));
+ file();efs_client_read_right=1;kept_view=1;lose=1;spend=100000;deadline_at=stepped+50000;CASE("a failure after the deadline is not repeated",(rc_=ro(0,CS),ok=rc_!=0&&!got&&fetches==1));spend=0;
+ efs_client_read_right=0;kept_view=0;
  /* a missing object while another chunk of its 1/256 bucket is being written: the 8 s bound (1 s a fetch here), same error */
  file();lose=1000000;collide=1;CASE("a missing object beside writes of its bucket ends after 8 s",(rc_=ro(0,CS),ok=rc_==EFS_ERR_NOT_FOUND&&!got&&fetches>=7&&fetches<=12));
  /* two chunks, each lost once, 9 s apart: the second is not judged by the first one's clock */

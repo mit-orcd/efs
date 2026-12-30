@@ -1,0 +1,860 @@
+{
+  "title": "EFS protocol 29 request policy review inventory",
+  "baseline": "80425f3a717afb88b054e5dcd388780111277134",
+  "source_protocol": 28,
+  "proposed_protocol": 29,
+  "use": "Design and test inventory only. Never load as a runtime ACL. Actor and gate are prerequisites, not authorization. Enforce per-operation, session, membership and object checks in the design.",
+  "default": "deny",
+  "prefix": "EFS_MSG_",
+  "actors": {
+    "authenticated": "Any verified certificate for this trust domain, at declaration only.",
+    "candidate": "Approved unlisted store. Initial formation requires seed or founder purpose. Later admission requires join purpose.",
+    "founder": "Authenticated participant named in the matching durable formation proposal.",
+    "member": "Identity matches a row in the verified committed membership.",
+    "coordinator": "Current authorized group 0 join coordinator verified against trusted membership during preflight.",
+    "mount": "Enrolled trusted mount service.",
+    "monitor": "Read-only diagnostics service.",
+    "operator": "Named individual with the exact required grant."
+  },
+  "gate_semantics": {
+    "never": "Deny in production.",
+    "declaration": "Handshake complete, not yet declared.",
+    "peer": "After declaration, matching promise or committed group authority required.",
+    "membership": "Phase-specific enrollment, formation, refresh or relay.",
+    "bootstrap": "Allow bounded discovery, preflight, health and readiness reads as specified.",
+    "ready": "Formation completion verified and ordinary service gates pass.",
+    "member_task": "Only minimal recovery before readiness, then task-specific checks.",
+    "diagnostic": "Only safe diagnostic views in the current state.",
+    "recovery": "After first committed roster, check current recovery authority.",
+    "administrative": "Require the named grant in the specific phase.",
+    "delegation": "Inherit the delegated operation’s phase. No nested envelopes.",
+    "joining": "Only for the exact outstanding addition at the joining listener."
+  },
+  "forwardable_semantics": "If true, the allowed origin may also be verified through FORWARD from a committed member. This does not grant the forwarder any standalone permission. Check the selected subtype and scope again.",
+  "existing_requests": [
+    {
+      "name": "HEARTBEAT",
+      "wire_id": 0,
+      "eligible_actors": [
+        "founder",
+        "member"
+      ],
+      "gate": "peer",
+      "required_checks": "Named founders and committed members only, after declaration.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "HELLO",
+      "wire_id": 2,
+      "eligible_actors": [
+        "candidate",
+        "founder",
+        "member"
+      ],
+      "gate": "membership",
+      "required_checks": "Check enrollment, promise, direct member refresh and relay separately. A relay is a hint.",
+      "decision": "revise",
+      "forwardable": false
+    },
+    {
+      "name": "GET_CHUNK",
+      "wire_id": 4,
+      "eligible_actors": [
+        "mount",
+        "member"
+      ],
+      "gate": "ready",
+      "required_checks": "Trusted mount reads or authorized internal storage work such as packing and repair.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "PUT_CHUNK",
+      "wire_id": 6,
+      "eligible_actors": [
+        "mount"
+      ],
+      "gate": "ready",
+      "required_checks": "Exact admitted ticket, principal, session, target, checksum and storage fence.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "LIST_NODES",
+      "wire_id": 12,
+      "eligible_actors": [
+        "mount",
+        "monitor",
+        "operator"
+      ],
+      "gate": "bootstrap",
+      "required_checks": "Mount or operational contacts. Limit results to the actor’s permitted view.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "STATUS",
+      "wire_id": 18,
+      "eligible_actors": [
+        "monitor",
+        "operator",
+        "mount",
+        "member"
+      ],
+      "gate": "bootstrap",
+      "required_checks": "Role-specific views. Permit health, mount readiness, capacity and member recovery checks.",
+      "decision": "revise",
+      "forwardable": false
+    },
+    {
+      "name": "SHRINK_QUOTA",
+      "wire_id": 22,
+      "eligible_actors": [],
+      "gate": "never",
+      "required_checks": "Unavailable to production credentials, including operators.",
+      "decision": "disabled",
+      "forwardable": false
+    },
+    {
+      "name": "QUERY_STATS",
+      "wire_id": 25,
+      "eligible_actors": [],
+      "gate": "never",
+      "required_checks": "Unavailable to production credentials, including operators.",
+      "decision": "disabled",
+      "forwardable": false
+    },
+    {
+      "name": "BENCH_PUT",
+      "wire_id": 33,
+      "eligible_actors": [],
+      "gate": "never",
+      "required_checks": "Unavailable to production credentials, including operators.",
+      "decision": "disabled",
+      "forwardable": false
+    },
+    {
+      "name": "GET_FEATURES",
+      "wire_id": 39,
+      "eligible_actors": [
+        "mount"
+      ],
+      "gate": "ready",
+      "required_checks": "Apply query policy and distinguish attribute reads from mutations.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "INODE_LOOKUP",
+      "wire_id": 43,
+      "eligible_actors": [
+        "mount",
+        "member"
+      ],
+      "gate": "ready",
+      "required_checks": "Mount reads, validated forwarding, or narrowly classified internal reads. No general peer access to a mount identity.",
+      "decision": "keep",
+      "forwardable": true
+    },
+    {
+      "name": "INODE_CREATE",
+      "wire_id": 45,
+      "eligible_actors": [
+        "mount"
+      ],
+      "gate": "ready",
+      "required_checks": "Check ownership, epoch, operation ID and lock or mutation semantics for the applicable operation.",
+      "decision": "keep",
+      "forwardable": true
+    },
+    {
+      "name": "INODE_GETATTR",
+      "wire_id": 47,
+      "eligible_actors": [
+        "mount",
+        "member"
+      ],
+      "gate": "ready",
+      "required_checks": "Mount reads, validated forwarding, or narrowly classified internal reads. No general peer access to a mount identity.",
+      "decision": "keep",
+      "forwardable": true
+    },
+    {
+      "name": "INODE_READDIR",
+      "wire_id": 49,
+      "eligible_actors": [
+        "mount",
+        "member"
+      ],
+      "gate": "ready",
+      "required_checks": "Mount reads, validated forwarding, or narrowly classified internal reads. No general peer access to a mount identity.",
+      "decision": "keep",
+      "forwardable": true
+    },
+    {
+      "name": "INODE_UNLINK",
+      "wire_id": 51,
+      "eligible_actors": [
+        "mount"
+      ],
+      "gate": "ready",
+      "required_checks": "Check ownership, epoch, operation ID and lock or mutation semantics for the applicable operation.",
+      "decision": "keep",
+      "forwardable": true
+    },
+    {
+      "name": "RDMA_SETUP",
+      "wire_id": 55,
+      "eligible_actors": [],
+      "gate": "never",
+      "required_checks": "Disabled until a protected RDMA build is separately qualified.",
+      "decision": "disabled",
+      "forwardable": false
+    },
+    {
+      "name": "INODE_SETATTR",
+      "wire_id": 63,
+      "eligible_actors": [
+        "mount"
+      ],
+      "gate": "ready",
+      "required_checks": "Check ownership, epoch, operation ID and lock or mutation semantics for the applicable operation.",
+      "decision": "keep",
+      "forwardable": true
+    },
+    {
+      "name": "INODE_LINK",
+      "wire_id": 65,
+      "eligible_actors": [
+        "mount"
+      ],
+      "gate": "ready",
+      "required_checks": "Check ownership, epoch, operation ID and lock or mutation semantics for the applicable operation.",
+      "decision": "keep",
+      "forwardable": true
+    },
+    {
+      "name": "REPORT_CHUNKS",
+      "wire_id": 67,
+      "eligible_actors": [
+        "mount"
+      ],
+      "gate": "ready",
+      "required_checks": "Limit to the originating session, operation and publication state.",
+      "decision": "keep",
+      "forwardable": true
+    },
+    {
+      "name": "INODE_GETCHUNKS",
+      "wire_id": 69,
+      "eligible_actors": [
+        "mount",
+        "member"
+      ],
+      "gate": "ready",
+      "required_checks": "Mount reads, validated forwarding, or narrowly classified internal reads. No general peer access to a mount identity.",
+      "decision": "keep",
+      "forwardable": true
+    },
+    {
+      "name": "INODE_APPEND",
+      "wire_id": 71,
+      "eligible_actors": [
+        "mount"
+      ],
+      "gate": "ready",
+      "required_checks": "Check ownership, epoch, operation ID and lock or mutation semantics for the applicable operation.",
+      "decision": "keep",
+      "forwardable": true
+    },
+    {
+      "name": "INODE_LOOKUP_PATH",
+      "wire_id": 79,
+      "eligible_actors": [
+        "mount",
+        "operator"
+      ],
+      "gate": "ready",
+      "required_checks": "Mount lookup or operator expiry path resolution with the expiry grant.",
+      "decision": "keep",
+      "forwardable": true
+    },
+    {
+      "name": "INODE_HOLD",
+      "wire_id": 83,
+      "eligible_actors": [
+        "mount"
+      ],
+      "gate": "ready",
+      "required_checks": "Check ownership, epoch, operation ID and lock or mutation semantics for the applicable operation.",
+      "decision": "keep",
+      "forwardable": true
+    },
+    {
+      "name": "INODE_FLOCK",
+      "wire_id": 85,
+      "eligible_actors": [
+        "mount"
+      ],
+      "gate": "ready",
+      "required_checks": "Check ownership, epoch, operation ID and lock or mutation semantics for the applicable operation.",
+      "decision": "keep",
+      "forwardable": true
+    },
+    {
+      "name": "INODE_RENAME_AT",
+      "wire_id": 87,
+      "eligible_actors": [
+        "mount"
+      ],
+      "gate": "ready",
+      "required_checks": "Check ownership, epoch, operation ID and lock or mutation semantics for the applicable operation.",
+      "decision": "keep",
+      "forwardable": true
+    },
+    {
+      "name": "RAFT",
+      "wire_id": 93,
+      "eligible_actors": [
+        "founder",
+        "member"
+      ],
+      "gate": "peer",
+      "required_checks": "Verify sender, destination, boot and group, including founder and learner exceptions. Keep voting rules.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "RAFT_MKFS",
+      "wire_id": 95,
+      "eligible_actors": [],
+      "gate": "never",
+      "required_checks": "Retire the network envelope and its reply. Replace with the separately typed control requests.",
+      "decision": "retire",
+      "forwardable": false
+    },
+    {
+      "name": "RAFT_STATUS",
+      "wire_id": 97,
+      "eligible_actors": [
+        "monitor",
+        "operator",
+        "mount",
+        "member"
+      ],
+      "gate": "bootstrap",
+      "required_checks": "Role-specific views. Permit health, mount readiness, capacity and member recovery checks.",
+      "decision": "revise",
+      "forwardable": false
+    },
+    {
+      "name": "XATTR",
+      "wire_id": 101,
+      "eligible_actors": [
+        "mount"
+      ],
+      "gate": "ready",
+      "required_checks": "Apply query policy and distinguish attribute reads from mutations.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "IO_STATS",
+      "wire_id": 103,
+      "eligible_actors": [
+        "monitor",
+        "operator"
+      ],
+      "gate": "diagnostic",
+      "required_checks": "Bounded, redacted diagnostics. Operators require diagnose. Limit pre-ready calls to boot-safe status.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "VERSION",
+      "wire_id": 105,
+      "eligible_actors": [
+        "monitor",
+        "operator"
+      ],
+      "gate": "diagnostic",
+      "required_checks": "Bounded, redacted diagnostics. Operators require diagnose. Limit pre-ready calls to boot-safe status.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "INODE_WRITER_VIEW",
+      "wire_id": 107,
+      "eligible_actors": [
+        "mount",
+        "member"
+      ],
+      "gate": "ready",
+      "required_checks": "Mount reads, validated forwarding, or narrowly classified internal reads. No general peer access to a mount identity.",
+      "decision": "keep",
+      "forwardable": true
+    },
+    {
+      "name": "LANE_WRITER_VIEW",
+      "wire_id": 109,
+      "eligible_actors": [
+        "member"
+      ],
+      "gate": "ready",
+      "required_checks": "Internal group, publication and writer checks only.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "LANE_BOOTSTRAP",
+      "wire_id": 111,
+      "eligible_actors": [
+        "member"
+      ],
+      "gate": "ready",
+      "required_checks": "Internal group, publication and writer checks only.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "PUBLICATION",
+      "wire_id": 113,
+      "eligible_actors": [
+        "member"
+      ],
+      "gate": "ready",
+      "required_checks": "Internal group, publication and writer checks only.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "PUBLICATION_STATUS",
+      "wire_id": 115,
+      "eligible_actors": [
+        "member"
+      ],
+      "gate": "ready",
+      "required_checks": "Internal group, publication and writer checks only.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "PUBLICATION_RETIRE",
+      "wire_id": 117,
+      "eligible_actors": [
+        "member"
+      ],
+      "gate": "ready",
+      "required_checks": "Internal group, publication and writer checks only.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "GC_STATUS",
+      "wire_id": 119,
+      "eligible_actors": [
+        "monitor",
+        "operator"
+      ],
+      "gate": "diagnostic",
+      "required_checks": "Bounded, redacted diagnostics. Operators require diagnose. Limit pre-ready calls to boot-safe status.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "QUERY_SNAPSHOT",
+      "wire_id": 123,
+      "eligible_actors": [
+        "mount"
+      ],
+      "gate": "ready",
+      "required_checks": "Apply query policy and distinguish attribute reads from mutations.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "CREATE_RETAINED",
+      "wire_id": 125,
+      "eligible_actors": [
+        "mount"
+      ],
+      "gate": "ready",
+      "required_checks": "Limit to the originating session, operation and publication state.",
+      "decision": "keep",
+      "forwardable": true
+    },
+    {
+      "name": "STORAGE_SESSION_FENCE",
+      "wire_id": 127,
+      "eligible_actors": [
+        "member"
+      ],
+      "gate": "member_task",
+      "required_checks": "Check task and target. Before readiness permit only essential recovery for an authenticated committed peer.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "DATA_COMMIT",
+      "wire_id": 151,
+      "eligible_actors": [
+        "mount",
+        "member"
+      ],
+      "gate": "ready",
+      "required_checks": "Durability barrier for a trusted mount or internal storage operation.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "SYNC_STATS",
+      "wire_id": 153,
+      "eligible_actors": [
+        "monitor",
+        "operator"
+      ],
+      "gate": "diagnostic",
+      "required_checks": "Bounded, redacted diagnostics. Operators require diagnose. Limit pre-ready calls to boot-safe status.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "GC_INODE_BATCH",
+      "wire_id": 155,
+      "eligible_actors": [
+        "member"
+      ],
+      "gate": "ready",
+      "required_checks": "Authorized maintenance only. Validate target, generation, durable marks, tickets and each batch item as applicable.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "PUT_SEGMENT",
+      "wire_id": 157,
+      "eligible_actors": [
+        "member"
+      ],
+      "gate": "ready",
+      "required_checks": "Authorized maintenance only. Validate target, generation, durable marks, tickets and each batch item as applicable.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "GET_SEGMENT",
+      "wire_id": 159,
+      "eligible_actors": [
+        "mount",
+        "member"
+      ],
+      "gate": "ready",
+      "required_checks": "Trusted mount reads or authorized internal storage work such as packing and repair.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "GC_SEGMENT_BATCH",
+      "wire_id": 161,
+      "eligible_actors": [
+        "member"
+      ],
+      "gate": "ready",
+      "required_checks": "Authorized maintenance only. Validate target, generation, durable marks, tickets and each batch item as applicable.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "GC_FRAG_BATCH",
+      "wire_id": 163,
+      "eligible_actors": [
+        "member"
+      ],
+      "gate": "ready",
+      "required_checks": "Authorized maintenance only. Validate target, generation, durable marks, tickets and each batch item as applicable.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "CLIENT_HELLO",
+      "wire_id": 165,
+      "eligible_actors": [
+        "authenticated"
+      ],
+      "gate": "declaration",
+      "required_checks": "All verified actors, exactly once. Require the configured cluster and exact protocol. Verify node build and identity when applicable.",
+      "decision": "revise",
+      "forwardable": false
+    },
+    {
+      "name": "PACK_COMPACT",
+      "wire_id": 167,
+      "eligible_actors": [
+        "monitor",
+        "operator"
+      ],
+      "gate": "ready",
+      "required_checks": "Zero-segment summary requires monitor or diagnose. Positive work requires operator maintenance.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "RAFT_RESYNC",
+      "wire_id": 169,
+      "eligible_actors": [
+        "operator"
+      ],
+      "gate": "recovery",
+      "required_checks": "Operator maintenance grant, eligible replica and a valid recovery target.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "RAFT_STEP_DOWN",
+      "wire_id": 171,
+      "eligible_actors": [],
+      "gate": "never",
+      "required_checks": "Unavailable to production credentials, including operators.",
+      "decision": "disabled",
+      "forwardable": false
+    },
+    {
+      "name": "PACK_OBJECT_READ",
+      "wire_id": 173,
+      "eligible_actors": [
+        "member"
+      ],
+      "gate": "member_task",
+      "required_checks": "Check task and target. Before readiness permit only essential recovery for an authenticated committed peer.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "REBUILD_PUT",
+      "wire_id": 175,
+      "eligible_actors": [
+        "member"
+      ],
+      "gate": "ready",
+      "required_checks": "Authorized maintenance only. Validate target, generation, durable marks, tickets and each batch item as applicable.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "PUT_ORPHAN_DELETE",
+      "wire_id": 177,
+      "eligible_actors": [
+        "member"
+      ],
+      "gate": "ready",
+      "required_checks": "Authorized maintenance only. Validate target, generation, durable marks, tickets and each batch item as applicable.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "INODE_READLINK",
+      "wire_id": 179,
+      "eligible_actors": [
+        "mount",
+        "member"
+      ],
+      "gate": "ready",
+      "required_checks": "Mount reads, validated forwarding, or narrowly classified internal reads. No general peer access to a mount identity.",
+      "decision": "keep",
+      "forwardable": true
+    },
+    {
+      "name": "INODE_APPEND_HOLDERS",
+      "wire_id": 181,
+      "eligible_actors": [
+        "mount",
+        "operator"
+      ],
+      "gate": "ready",
+      "required_checks": "Mount coordination or operator holder inspection with the fence grant.",
+      "decision": "keep",
+      "forwardable": true
+    },
+    {
+      "name": "DATA_PROVE",
+      "wire_id": 183,
+      "eligible_actors": [
+        "mount"
+      ],
+      "gate": "ready",
+      "required_checks": "Retain exact fragment and earlier-incarnation proof requirements.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "RETAINED_ABANDON",
+      "wire_id": 185,
+      "eligible_actors": [
+        "mount"
+      ],
+      "gate": "ready",
+      "required_checks": "Limit to the originating session, operation and publication state.",
+      "decision": "keep",
+      "forwardable": true
+    },
+    {
+      "name": "SEGMENT_AUDIT",
+      "wire_id": 241,
+      "eligible_actors": [
+        "member"
+      ],
+      "gate": "member_task",
+      "required_checks": "Check task and target. Before readiness permit only essential recovery for an authenticated committed peer.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "RECOVERY_SCAN",
+      "wire_id": 243,
+      "eligible_actors": [
+        "member"
+      ],
+      "gate": "member_task",
+      "required_checks": "Check task and target. Before readiness permit only essential recovery for an authenticated committed peer.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "MEMBERSHIP_READ",
+      "wire_id": 245,
+      "eligible_actors": [
+        "candidate",
+        "founder",
+        "member",
+        "mount"
+      ],
+      "gate": "bootstrap",
+      "required_checks": "Member availability preflight, peer recovery or mount membership. Each address is a lead until verified against the approved issuer and expected member.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "SETTINGS",
+      "wire_id": 247,
+      "eligible_actors": [
+        "monitor",
+        "operator"
+      ],
+      "gate": "diagnostic",
+      "required_checks": "Bounded, redacted diagnostics. Operators require diagnose. Limit pre-ready calls to boot-safe status.",
+      "decision": "keep",
+      "forwardable": false
+    },
+    {
+      "name": "KV_DIGEST",
+      "wire_id": 249,
+      "eligible_actors": [],
+      "gate": "never",
+      "required_checks": "Unavailable to production credentials, including operators.",
+      "decision": "disabled",
+      "forwardable": false
+    },
+    {
+      "name": "INODE_ROWS_READ",
+      "wire_id": 252,
+      "eligible_actors": [
+        "member"
+      ],
+      "gate": "member_task",
+      "required_checks": "Check task and target. Before readiness permit only essential recovery for an authenticated committed peer.",
+      "decision": "keep",
+      "forwardable": false
+    }
+  ],
+  "proposed_requests": [
+    {
+      "name": "MOUNT_CONTROL",
+      "wire_id": 187,
+      "reply_id": 188,
+      "eligible_actors": [
+        "mount"
+      ],
+      "gate": "ready",
+      "required_checks": "Allow typed owner operations only. Recheck each suboperation and batch item.",
+      "decision": "add",
+      "forwardable": true
+    },
+    {
+      "name": "ADMIN_CONTROL",
+      "wire_id": 189,
+      "reply_id": 190,
+      "eligible_actors": [
+        "operator"
+      ],
+      "gate": "administrative",
+      "required_checks": "Named grant per operation. Pre-ready permits only authorized formation and diagnostic work.",
+      "decision": "add",
+      "forwardable": true
+    },
+    {
+      "name": "PEER_SUBMIT",
+      "wire_id": 191,
+      "reply_id": 192,
+      "eligible_actors": [
+        "founder",
+        "member"
+      ],
+      "gate": "peer",
+      "required_checks": "Validate individual task, group, direction and state. Only formation work for named founders.",
+      "decision": "add",
+      "forwardable": false
+    },
+    {
+      "name": "FORWARD",
+      "wire_id": 193,
+      "reply_id": 194,
+      "eligible_actors": [
+        "member"
+      ],
+      "gate": "delegation",
+      "required_checks": "One hop only. Recheck the effective origin, grants and action against the underlying rule.",
+      "decision": "add",
+      "forwardable": false
+    },
+    {
+      "name": "FORMATION_READ",
+      "wire_id": 195,
+      "reply_id": 196,
+      "eligible_actors": [
+        "member"
+      ],
+      "gate": "recovery",
+      "required_checks": "Authenticated membership match and a group 0 authoritative read. No mutation.",
+      "decision": "add",
+      "forwardable": false
+    },
+    {
+      "name": "JOIN_CONFIRM",
+      "wire_id": 197,
+      "reply_id": 198,
+      "eligible_actors": [
+        "coordinator"
+      ],
+      "gate": "joining",
+      "required_checks": "Only a trusted group 0 coordinator identified by the verified preflight view for this outstanding join.",
+      "decision": "add",
+      "forwardable": false
+    }
+  ],
+  "new_reply_only": [
+    {
+      "name": "RPC_ERROR",
+      "wire_id": 199
+    }
+  ],
+  "new_log_tag": {
+    "EFS_MD_CMD_FORMATION_COMPLETE": 119
+  },
+  "new_kv_kind": {
+    "EFS_KV_KIND_FORMATION_COMPLETE": 70
+  },
+  "new_error_codes": {
+    "EFS_ERR_AUTH": -39,
+    "EFS_ERR_ACCESS": -40
+  }
+}

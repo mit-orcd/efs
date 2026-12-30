@@ -63,7 +63,7 @@ static int efs_dcache_trace_on(void) { return 0; }
 static int identity(struct efs_opid *id) { *id = (struct efs_opid){.client_uuid={1}, .session_epoch=7}; return EFS_OK; }
 static int wb_lock_budget(pthread_mutex_t *m) { return pthread_mutex_lock(m) ? EFS_ERR_IO : EFS_OK; }
 static uint64_t efs_client_last_report_sequence(void) { return 0; }
-static int efs_client_session_usable(void) { return EFS_OK; }
+static int efs_client_session_usable(uint64_t age) { (void)age; return EFS_OK; }
 static void efs_client_map_opened(efs_ino_t ino) { assert(ino == 4097); }
 static void (*efs_client_recall_progress)(efs_ino_t); /* only the drain's thread, under transition */
 static __thread const struct efs_unknown_report *efs_reclaimed_report;

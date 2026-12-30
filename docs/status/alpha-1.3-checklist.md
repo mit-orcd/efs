@@ -2,6 +2,8 @@
 
 Include work assigned to Alpha 1.3 by the latest decision or K-row placement, recording only the assigned part when a row spans releases.
 
+K359 moved to 1.0.6 and was stopped there ([D245](decisions.md)); its release is not named.
+
 ## Packed containers
 
 | Row | State | Blocks alpha | Release basis | Close when |
@@ -50,5 +52,4 @@ Include work assigned to Alpha 1.3 by the latest decision or K-row placement, re
 | [K334](k/K334.md) | OPEN | no | Dec 13 row placement | **Alpha 1.4 ([D192](decisions.md)).** A server protocol design with a safety argument: fewer sequential commits in the give-back, or a barrier accepted while the telling is owed. |
 | [K336](k/K336.md) | OPEN | no | Dec 13 row placement | Remove the sleep: hold the publication until the intent is gone, or resend when it goes; not a tuning of 50 to 400 ms. |
 | [K345](k/K345.md) | DECIDED | no | D123 (option B) | Review and qualify option B after the K329 cell on the K369 head. |
-| [K359](k/K359.md) | OPEN | no | Dec 13 row placement | A measurement; then parallel STATUS requests with a per-member bound. |
 | [K370](k/K370.md) | OPEN | no | Dec 13 row placement | Revisit after the storage and fragment redesign (alpha 1.3, user). Direction recorded, not built: keep waiting while a member answers PENDING, up to a cap. |

@@ -235,6 +235,7 @@ uint64_t efs_wait_now_ms(void)
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
 }
+uint64_t efs_client_boot_ms(void) { return efs_wait_now_ms(); }
 struct efs_metric_scope efs_metric_begin(enum efs_metric id) { struct efs_metric_scope s = {id, 0, 0}; return s; }
 void efs_metric_end(struct efs_metric_scope *s) { (void)s; }
 static uint8_t out[CS];

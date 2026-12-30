@@ -1,0 +1,4 @@
+1. [Commands per call](step1-commands-per-call.md) — **Done**. All eight 2,000-operation windows reconciled to the applied indexes. Create and close averaged 8.0090 records, including 6.9955 for open-file state.
+2. [Large directory](step2-large-directory-2.md) — **Done**. About 15 records per create persisted through 30 minutes idle and 20,000 more creates. Reply waits accounted for about 99% of the profiled unlink gap. Exclusive mount CPU is NOTRUN because the RPC profile cannot separate it from other overhead.
+3. [Restart uploads](step3-restart-uploads.md) — **Done**. Across five shared-host untraced pairs per store count, median throughput fell 9.10% at one store and 7.61% at twelve. The four separate syscall summaries do not establish a cause.
+4. [Holds and processes](paths.md) — **Done**. All supervised processes exited, 27 mounts detached, ports cleared and both shared tracker holds returned. All run directories and stores were retained.
