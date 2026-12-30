@@ -22703,7 +22703,9 @@ static int host_k652_receipt_gone(struct efs_raft_host *h, efs_ino_t parent, con
     }
     if (!hit)
         return 0;
-    if (remove)
+    if (remove == 2)
+        host_rmdir_reply(parent, name, &rep, *hint, out);
+    else if (remove)
         host_remove_reply(h, parent, name, &rep, *hint, out);
     else
         host_opid_reply_ino(h, parent, name, &rep, 0, out);
@@ -27456,6 +27458,19 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
             rc = host_read_index(h, efs_raft_shard_group(dsh), &hint);
     } else
         dsh = 0;
+    if (rc == EFS_ERR_NOT_FOUND) { /* K652: the parent directory is gone; an applied rmdir sent again still has its receipt */
+        if (!host_hosts(h, EFS_RAFT_GROUP_SHARD) || !host_hosts(h, EFS_RAFT_GROUP_SHARD2)) {
+            uint8_t need[2];
+            host_need_both(need);
+            host_fwd_unlink(h, parent, name, 1, q, v, out, need, 2);
+            return;
+        }
+        int hit = host_k652_receipt_gone(h, parent, name, 2, q, &hint, out);
+        if (hit > 0)
+            return;
+        if (hit < 0)
+            rc = hit;
+    }
     if (rc == EFS_OK) {
         /* I16: a committed rmdir's retry finds no dentry; answer the
          * recorded OK instead of ENOENT. */
