@@ -497,6 +497,7 @@ python3 tests/test_nuc_controller_timeout.py	30	1	fast suite, 30 s ceiling	test	
 python3 tests/test_orcd_ready.py	30	1	fast suite, 30 s ceiling	test	harness	Readiness must prove usable recovered leaders, not merely listening sockets
 python3 tests/test_pressure_admission.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.append	Production admission preserves credits and fallback when background is unavailable
 python3 tests/test_pressure_background.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.append	Execute the production worker: coalescing, failure retention, retry and join
+python3 tests/test_k570_pressure.py	30	1	30 s ceiling including the unit build	test	client/write,client/efs_fuse.write	K570: entries visited for existence and ordered pressure selection on 2000 dirty parts
 python3 tests/test_pressure_index.py	30	1	fast suite, 30 s ceiling	test	client/write	Execute production pressure/chain indexes against a full-scan oracle
 python3 tests/test_query_node_warmup.py	30	1	fast suite, 30 s ceiling	test	harness	A successful helper/node must not hide another serving node's stale catalog
 python3 tests/test_runtime_exe_identity.py	30	1	fast suite, 30 s ceiling	test	harness	Actual final verifier identifies mapped executable, not relative/spoofed argv

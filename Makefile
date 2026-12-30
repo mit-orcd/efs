@@ -1092,6 +1092,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k170_replay_refusal.py
 	python3 tests/test_k170_open_flush.py
 	python3 tests/test_pressure_index.py
+	python3 tests/test_k570_pressure.py
 	python3 tests/test_query_node_warmup.py
 	python3 tests/test_runtime_exe_identity.py
 	python3 tests/test_fuse_workers.py
