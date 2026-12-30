@@ -460,7 +460,7 @@ def cell(cluster, owner, peer, fds, work):
           f'{len(got)}; overwrite {"there" if got[:end] == patched else "gone" if got[:end] == base else "NEITHER"}; '
           f'pwrite bytes {got[end:end + PART] == first}; appended bytes {got[end + PART:] == second}', flush=True)
     check('over: after a reopen every accepted byte lands and nothing answers EIO',
-          not any(said_over.values()) and got in (base + first + second, patched + first + second))
+          not any(said_over.values()) and got == patched + first + second)
 
     said = re.findall(r'^.*? give-back ino=.*$', owner.logp.read_text(errors='replace'), re.M)
     print(*said, sep='\n', flush=True)
