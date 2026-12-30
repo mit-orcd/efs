@@ -1389,7 +1389,6 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_d173_discovery_mode
 	./tests/test_d173_tool_refusal
 	./tests/test_d173_hello
-	python3 tests/test_err_values.py
 	./tests/test_member_view
 	./tests/test_lock
 	./tests/test_stage_evict

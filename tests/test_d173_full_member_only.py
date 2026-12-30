@@ -8,6 +8,7 @@ import sys
 root = Path(__file__).resolve().parents[1]
 # call: what it does on a metadata-only member if the guard is missing
 FULL_ONLY = {
+    "server_recovery_start": "starts fragment recovery on a member that holds no fragments",
     "server_read_repair_start": "starts K476's read-repair thread on a member that holds no fragments",
     "server_storage_roots_unmarked": "K494 refuses the restart of a member that has no storage directory",
 }
@@ -39,7 +40,14 @@ def main(path):
         if not calls:
             # K476 is not on devel yet: require its call once it lands
             if name in NOT_LANDED:
-                print("NOTRUN %s: not on this base" % name)
+                # Exercise both branches of the guard check even before K476
+                # adds its call. Never claim the missing thread ran.
+                call = name + "(&server);"
+                safe = "if (!metadata_only && " + call[:-1] + " != 0) return;"
+                if guarded(call, 0) or not guarded(safe, safe.index(name)):
+                    bad.append("%s: guard checker accepted an unsafe call or rejected a safe one" % name)
+                else:
+                    print("%s absent on this base. Guarded and unguarded examples checked." % name)
             else:
                 bad.append("%s: no call found; renamed? update this list" % name)
         elif not all(guarded(text, at) for at in calls):

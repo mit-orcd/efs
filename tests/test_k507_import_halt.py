@@ -22,7 +22,7 @@ harness = r'''
 #define EFS_ERR_STORE (-38)
 #define efs_telemetry_log(level, ...) printf(__VA_ARGS__)
 struct host_group { int incompatible, damaged_row, halt_txn; unsigned group, damaged_key_len; void *host;
-                    uint64_t import_incl, incompat_index; };
+                    uint64_t import_incl, incompat_index; int mode_refused; };
 static void host_pump_kick(void *h) { (void)h; }
 ''' + damaged + r'''
 static void finish(struct host_group *g)
@@ -32,7 +32,12 @@ static void finish(struct host_group *g)
 int main(void)
 {
     /* an import is running (incl 90) when a read outside apply fails; it ends before or after the pump's mark */
-    struct host_group early = {.import_incl = 90}, bad = {.import_incl = 90}, cmd = {1, 2, -5, 1, 0, 0, 90, 7};
+    struct host_group early = {.import_incl = 90}, bad = {.import_incl = 90}, cmd = {1, 2, -5, 1, 0, 0, 90, 7, 0};
+    /* Even a covering image must leave a metadata-mode refusal in place. */
+    struct host_group refused = cmd;
+    refused.mode_refused = 1;
+    finish(&refused);
+    assert(refused.incompatible && refused.damaged_row == 2 && refused.halt_txn == -5);
     host_store_damaged(&early, EFS_ERR_STORE);
     finish(&early);
     assert(early.halt_txn == EFS_ERR_STORE && early.damaged_row == 2);
