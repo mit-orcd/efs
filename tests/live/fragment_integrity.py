@@ -40,10 +40,10 @@ def exact(sock, length):
         result += part
     return result
 
-HELLO=struct.pack('>IB',25,165)+b'EFSP'+struct.pack('=IQQ',28,2,0)  # CLIENT_HELLO, EFS_PROTOCOL_VERSION 28
+HELLO=struct.pack('>IB',25,165)+b'EFSP'+struct.pack('=IQQ',32,2,0)  # CLIENT_HELLO, EFS_PROTOCOL_VERSION 28
 def declare(sock):
     sock.sendall(HELLO);n=struct.unpack('>I',exact(sock,4))[0];reply=exact(sock,n)
-    assert n==17 and reply[0]==166 and struct.unpack('=iI',reply[1:9])==(0,28),('declaration refused',reply)
+    assert n==17 and reply[0]==166 and struct.unpack('=iI',reply[1:9])==(0,32),('declaration refused',reply)
 
 @contextlib.contextmanager
 def fixture_work():

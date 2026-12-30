@@ -254,12 +254,12 @@ def cell(cluster, owner, peer, fds, work):
 
     thread = threading.Thread(target=append)
     thread.start()
-    thread.join(5)
+    thread.join(45)  # past the 30 s an append waits for a standing reservation
     waiting = thread.is_alive()
     size_held = (peer.path / 'late').stat().st_size
     busy.unlink()
     thread.join(60)
-    print(f'held CLOSE: peer append waiting after 5 s={waiting}, then {said_by_peer}, size while held {size_held}',
+    print(f'held CLOSE: peer append waiting after 45 s={waiting}, then {said_by_peer}, size while held {size_held}',
           flush=True)
     size, tail = look(peer.path / 'late')
     check('held CLOSE released: the peer append lands at the old end or said why not',

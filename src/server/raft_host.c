@@ -19343,7 +19343,7 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         out->leader_hint=hint;return;
     }
     if(clen && cmd[0]==EFS_MD_REQ_GIVE_BACK_APPEND) {
-        if(clen!=EFS_MD_REQ_GIVE_BACK_APPEND_LEN || !rd64be(cmd+1) ||
+        if(clen!=EFS_MD_GIVE_BACK_APPEND_LEN || !rd64be(cmd+1) ||
            group!=efs_raft_shard_group(efs_kv_inode_shard(rd64be(cmd+1)))) {
             out->rc=EFS_ERR_INVAL;return;
         }
@@ -19366,7 +19366,7 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
             out->rc=EFS_ERR_INVAL;return;
         }
         if(cmd[1]==EFS_MD_SESS_LEASE_EDGE_DEFERRED) {
-            uint8_t back[EFS_MD_REQ_GIVE_BACK_APPEND_LEN]={EFS_MD_REQ_GIVE_BACK_APPEND};
+            uint8_t back[EFS_MD_GIVE_BACK_APPEND_LEN]={EFS_MD_REQ_GIVE_BACK_APPEND};
             wr64be(back+1,ino);wr64be(back+9,gen);
             memcpy(back+17,q.id.client_uuid,EFS_OPID_UUID_LEN);
             wr32be(back+33,q.id.session_epoch);wr64be(back+37,q.id.seq);
@@ -25134,7 +25134,7 @@ static int host_give_back_append(struct efs_raft_host *h,const uint8_t *cmd)
         int target=host_pick_peer(h,groups,2,-1);
         if(target<0)return EFS_ERR_NOT_PRIMARY;
         struct efs_msg_raft_mkfs_reply reply;
-        return host_remote_cmd(h,efs_raft_shard_group(efs_kv_inode_shard(ino)),cmd,EFS_MD_REQ_GIVE_BACK_APPEND_LEN,
+        return host_remote_cmd(h,efs_raft_shard_group(efs_kv_inode_shard(ino)),cmd,EFS_MD_GIVE_BACK_APPEND_LEN,
                                &reply,target);
     }
     int hint=-1,rc=host_append_authority(h,&hint);
