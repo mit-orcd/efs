@@ -29,6 +29,17 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D249 (Dec 29, 2026): what stays out of 1.0.4
+
+Asked "Add K559 and K630 to 1.0.4 and leave the other 23 for later?", Mike answered, typed in the tech lead's session: "Yes, do that".
+
+- Into 1.0.4: [K559](k/K559.md), its client part (the server part becomes a row of its own), and [K630](k/K630.md).
+- After 1.0.4, release not named, never part of Grok's assignment: [K481](k/K481.md) (its tests stay in 1.0.7, D245),
+  [K552](k/K552.md), [K553](k/K553.md), [K554](k/K554.md), [K555](k/K555.md), [K556](k/K556.md), [K557](k/K557.md), [K564](k/K564.md), [K565](k/K565.md), [K568](k/K568.md),
+  [K569](k/K569.md), [K570](k/K570.md), [K571](k/K571.md), [K572](k/K572.md), [K573](k/K573.md), [K581](k/K581.md), [K582](k/K582.md), [K592](k/K592.md), [K670](k/K670.md).
+- After 1.0.4, each waits for a larger decision: [K576](k/K576.md), [K660](k/K660.md), [K563](k/K563.md) and the full repair of
+  [K461](k/K461.md); K461's small part is in 1.0.4.
+
 ## D248 (Dec 29, 2026): the tech lead finishes 1.0.4 from Grok's state
 
 Mike's words, typed to the reviewer and relayed: "the tech lead can finish the 1.0.4, grok has already done a lot of work, so
