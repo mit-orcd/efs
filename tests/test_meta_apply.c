@@ -12105,7 +12105,7 @@ static void test_k373_limit_append(void)
     CHECK(efs_meta_capture_append(kv, ino, 6, &q, coord_fn, &cc, plan) == EFS_OK && plan->count == EFS_META_LANES + 4,
           "capture fills every image");
     g_k373.last = 0;
-    CHECK(efs_meta_collect_append_discard(kv, kv, ino, off, EFS_META_APPEND_FENCED_HOLE, k373_emit, kv,
+    CHECK(efs_meta_collect_append_discard(kv, kv, ino, off, EFS_META_APPEND_FENCED_HOLE, 0, k373_emit, kv,
                                           &released) == EFS_OK && released == 1, "release");
     CHECK(g_k373.last == EFS_META_LANES + 3, "release batch");
     free(plan);
