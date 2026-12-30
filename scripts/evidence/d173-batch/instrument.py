@@ -121,7 +121,8 @@ edit("server/raft_host.c", """        if (rc == EFS_OK)
         /* Coverage comes only""")
 # Optional second experiment. Record the handoff to the member outbox
 # of each successfully queued data window, including retransmissions.
-if sys.argv[1:] == ["--follower"]:
+view_waits = sys.argv[1:] == ["--follower", "--view-waits"]
+if view_waits or sys.argv[1:] == ["--follower"]:
     # Observe only data and successful non-probe positive matches. No wire
     # bytes change. The same key can recur, so the reader checks FIFO order.
     host = "server/raft_host.c"
@@ -198,11 +199,59 @@ static void d173_frame(unsigned stage, const uint8_t *p, uint32_t len)
     ]:
         edit(host, begin, f"        uint64_t probe_{tag}=STAMP();\n" + begin)
         edit(host, end, f"        if (STAMP()-probe_{tag}>=100) d173_event('X', {tag}, probe_{tag}, 0,0,0,0);\n"+end)
+    if view_waits:
+        # X4 brackets a slow write lock acquisition inside Raft apply.
+        # X5 brackets only the part of discovery known to hold a read lock.
+        # No pointer values are written to the event file.
+        header += """
+extern _Thread_local uint64_t d173_apply_index, d173_apply_group, d173_discovery;
+unsigned d173_same_view(void *);
+"""
+        edit("common/batch_obs.c", "enum { D173_LIMIT", """
+_Thread_local uint64_t d173_apply_index, d173_apply_group, d173_discovery;
+unsigned d173_same_view(void *view)
+{
+    static void *first;
+    void *expected = NULL;
+    return __atomic_compare_exchange_n(&first, &expected, view, 0,
+                                       __ATOMIC_RELAXED, __ATOMIC_RELAXED) ||
+           expected == view;
+}
+enum { D173_LIMIT""")
+        edit(raft, "            rc = r->apply(r->app, idx, term, cmd, clen);", """
+            d173_apply_index = idx;
+            d173_apply_group = r->group;
+            rc = r->apply(r->app, idx, term, cmd, clen);
+            d173_apply_index = 0;""")
+        edit(host, "        int rc = host_gc_scan_work(h, discovery ? NULL : prefix,", """
+        d173_discovery = discovery ? (uint64_t)group + 1 : 0;
+        int rc = host_gc_scan_work(h, discovery ? NULL : prefix,""")
+        edit(host, "orphan_scan_cb, &scan,scan.last,&scan.last_len,sizeof(scan.last));",
+             """orphan_scan_cb, &scan,scan.last,&scan.last_len,sizeof(scan.last));
+        d173_discovery = 0;""")
+        edit("kv/kv_lsm_internal.h", """    if (o->depth++ == 0) {
+        pthread_rwlock_wrlock(&l->view_rw);""", """    if (o->depth++ == 0) {
+        uint64_t probe_start = d173_apply_index ? STAMP() : 0;
+        pthread_rwlock_wrlock(&l->view_rw);
+        if (probe_start) {
+            uint64_t acquired = STAMP();
+            if (acquired - probe_start >= 100)
+                d173_event('X', 4, probe_start, acquired, d173_apply_group,
+                           d173_apply_index, d173_same_view(&l->view_rw));
+        }""")
+        edit("kv/kv_lsm.c", """    int rc=merge_scan(l,0,prefix,plen,start,slen,cb,user,&bound);
+    lsm_runlock(l,shared);""", """    uint64_t probe_read = d173_discovery && shared ? STAMP() : 0;
+    int rc=merge_scan(l,0,prefix,plen,start,slen,cb,user,&bound);
+    uint64_t probe_end = probe_read ? STAMP() : 0;
+    lsm_runlock(l,shared);
+    if (probe_read)
+        d173_event('X', 5, probe_read, probe_end, d173_discovery-1,
+                   bound.consumed, d173_same_view(&l->view_rw));""")
 elif sys.argv[1:] == ["--send"]:
     edit("raft/raft.c", "            BO_COUNT(why);", """            BO_COUNT(why);
             d173_event('T', r->group, r->current_term, ni, ni+m.nentries-1, to, r->id);""")
 elif sys.argv[1:]:
-    sys.exit("usage: instrument.py [--send | --follower]")
+    sys.exit("usage: instrument.py [--send | --follower [--view-waits]]")
 for path, source in changes.items():
     path.write_text((header if path.name != "batch_obs.c" else "") + source)
     print(path.relative_to(root))
