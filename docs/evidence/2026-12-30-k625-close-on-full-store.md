@@ -85,19 +85,24 @@ Each red ran on fcstor004 before its repair.
 the other mount and `close()` with no error on the descriptor opened after the pass ended at the hook. PASS. No background
 REPORT is forced inside that window.
 
-**F3 is RED, not repaired (`over` arm):** the file's stored end (130072) lies in chunk 0; before the last `close()` a second
-descriptor's `pwrite()` returned 100 for bytes at 128072, below that end, not yet stored. Both `close()` answered `ENOSPC`.
-After a reopen with room, `open`, `pwrite()`, `O_APPEND` `write()`, `fsync()` and `close()` all succeeded, the other mount reads
-the new bytes, and the 100 bytes are gone: no call after the reopen reported it. In the one run where the drop did not happen
-in time they were stored. Traced with prints in a host-only copy of `c5de3dcfa7` (fcstor006, not committed):
+**F3, repaired.** Found: the file's stored end (130072) lies in chunk 0; before the last `close()` a second descriptor's
+`pwrite()` returned 100 for bytes at 128072, below that end, not yet stored. Both `close()` answered `ENOSPC`; after a reopen
+with room every call succeeded and the 100 bytes were gone. Traced with prints in a host-only copy of `c5de3dcfa7` (fcstor006):
+the drop cuts chunk 0 and keeps it dirty with the 100 bytes; `report_drop_rest` counted that entry as left, so the lost byte
+outlived the CLOSE; at the next write the REPORT discarded the chunk as given up. Repair (`d359ccc498`): in the give-back an
+entry left with bytes only below the lost one is kept, its earlier object and images are forgotten, it is marked to be uploaded
+again from the cut body, and the lost mark ends. Before anything is dropped the mount now sends the plain CLOSE
+(`give-back-kept reason=held`) if a write or PUT is still under way from that chunk on, a writer's own ranges are there, or the
+kernel cannot be told the new end; if the drop runs out of memory the mark stays and the next `fsync()` hears a write error.
 
-1. The drop cuts chunk 0 at 130072 and keeps it dirty with the 100 bytes (`dcache_cut_at_lost`).
-2. `report_lost_end` returns early because that entry remains (`report_drop_rest` counts it), so the lost byte stays 130072
-   after the CLOSE.
-3. Nothing publishes the entry until the file is written again. Then the chunk is uploaded and its REPORT marks it given up
-   (`report_units_remark`), and `report_drop_chunk` discards it: `report-drop ino= lost=130072 chunks=2 bytes=130072 kept=0`.
+| Arm (`tests/test_k625_refused_append.py`) | before (`e2c659148d`) | after |
+|---|---|---|
+| `over`: overwrite below the end, in its chunk, after the append | 100 bytes gone | on the other mount |
+| `ovf`: the same, reopened while still full | gone | `open()` for writing `ENOSPC`; `fsync()` on an `O_RDONLY` descriptor `ENOSPC`; after room on the other mount |
+| `ove`: overwrite in an earlier chunk | kept | kept |
+| `ovb`: overwrite before the append, same chunk (the append was accepted) | gone | on the other mount |
 
-Only an overwrite in the chunk that holds the stored end was run. `f7b6443dcd` makes the arm require the 100 bytes (red).
+The full-store checks have no red of their own: they guard the repaired state (`795294226b`).
 
 **F2b (`scripts/evidence/k625/lane_close.py TREE MODE`, base `4cfe00f5aa` and `229b5ccf08`, two rounds each):** none of the
 three orders reached another mount's `pwrite()` landing in the range while the writer's bytes were unpublished.

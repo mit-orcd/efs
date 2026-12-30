@@ -85,7 +85,7 @@ reqs = set(re.findall(r'\bEFS_MD_REQ_[A-Z0-9_]+(?=\s*=|\s+\d)', (root / 'include
 a = host_text.index('static int md_query_reads(uint8_t cmd)\n{')
 reads = set(re.findall(r'case (EFS_MD_REQ_\w+):', host_text[a:host_text.index('\n}\n', a)]))
 ACTS = {'EFS_MD_REQ_' + n for n in ('SWEEP_NEXT', 'CLOSE_APPEND_NEXT', 'SESSION_APPEND_NEXT', 'EXPIRY_POLICY_SET',
-        'EXPIRY_CLOCK_RESET', 'EXPIRY_DELETE', 'EXPIRY_ENABLE', 'MEMBER_ADD', 'DIR_MIGRATE')}
+        'EXPIRY_CLOCK_RESET', 'EXPIRY_DELETE', 'EXPIRY_ENABLE', 'MEMBER_ADD', 'DIR_MIGRATE', 'GIVE_BACK_APPEND')}
 assert len(reqs) > 25 and not reads & ACTS and reads | ACTS == reqs, 'unclassified queries: %s' % (reqs ^ (reads | ACTS))
 a = host_text.index('void server_raft_host_submit(')
 assert 'cleanup(host_submit_moved)' in host_text[a:a + 500], 'every way out of submit looks'
