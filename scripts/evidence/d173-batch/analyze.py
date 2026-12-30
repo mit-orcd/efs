@@ -225,7 +225,7 @@ def digest_positions(path):
 def startup_index(path, group):
     """Last local log index before accepting new work, from election logs."""
     import re
-    pattern = re.compile(rf"raft: group={group} (?:prevote granted .*?my_last=(\d+)/"
+    pattern = re.compile(rf"raft: group={group} (?:(?:pre)?vote granted .*?my_last=(\d+)/"
                          r"|became leader term=\d+ noop=(\d+) )")
     with path.open() as log:
         for line in log:

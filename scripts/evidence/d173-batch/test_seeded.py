@@ -28,6 +28,10 @@ class PrefixTests(unittest.TestCase):
                 check_prefix(d, {"L": rows}, end, 3)
             with self.assertRaises(ValueError):
                 check_prefix(d, {"L": rows[1:]}, end, 1)
+            (d / "n3.log").write_text(late.replace("prevote", "vote") + second)
+            check_prefix(d, {"L": [(0, 0, 20, 11)] + rows}, end, 3)
+            with self.assertRaises(ValueError):
+                check_prefix(d, {"L": rows}, end, 3)
             (d / "n1.log").write_text(second)
             with self.assertRaises(ValueError):
                 check_prefix(d, {"L": rows}, end, 1)
