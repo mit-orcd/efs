@@ -73,6 +73,8 @@ struct efs_raft_host { struct host_group g[HOST_NGROUPS]; int rp, raft_id; struc
 static struct efs_raft_host own = {.raft_id = 0}, peer = {.raft_id = 1}, *g_host = &own;
 __attribute__((unused)) static int host_halted_hint(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return -1; }
 static int read_proof_read(int *rp, uint8_t g, int *hint) { (void)rp; (void)g; (void)hint; return EFS_OK; }
+uint64_t server_raft_host_read_stamp(void) { return 0; }
+int server_raft_host_read_stable(uint64_t s) { (void)s; return 1; } /* K664 */
 static int host_accepting(struct efs_raft_host *h) { (void)h; return 1; }
 static struct host_group *group_slot(struct efs_raft_host *h, uint8_t g) { return &h->g[g != EFS_RAFT_GROUP_SHARD]; }
 static struct efs_raft *host_slot_raft(struct host_group *s) { return (struct efs_raft *)s; }
