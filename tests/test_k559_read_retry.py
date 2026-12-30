@@ -178,6 +178,9 @@ static int silent_12s(efs_node_id_t n) { return (n <= 2 && vnow < 13000) ? M_NET
 static int two_gone(efs_node_id_t n) { return n <= 2 ? M_NOTFOUND : M_OK; }
 static int old_silent(efs_node_id_t n) { return n <= 2 ? M_NET : M_OK; }
 static int two_silent(efs_node_id_t n) { return n <= 2 ? M_NET : M_OK; }
+/* All three silent, then one back at 21 s: a fragment more, and the chunk still cannot be made. */
+static int one_returns(efs_node_id_t n) { return n == 3 && vnow >= 21000 ? M_OK : M_NET; }
+static uint64_t budget = 30000; /* the deadline the caller already runs under; 0: none */
 
 static int failures;
 static void check(const char *name, int ok, int rc, uint64_t took) {
@@ -186,7 +189,7 @@ static void check(const char *name, int ok, int rc, uint64_t took) {
 }
 static int run(int (*m)(efs_node_id_t), uint64_t moves_at, uint64_t kill, uint64_t *took) {
     static uint8_t buf[CS];
-    vnow = 1000; deadline_ms = vnow + 30000; kill_at = kill; row_moves_at = moves_at;
+    vnow = 1000; deadline_ms = budget ? vnow + budget : 0; kill_at = kill; row_moves_at = moves_at;
     member = m; pulls = ngets = 0;
     row(&server_row, 7, 1); row(&moved_row, 8, 4); local_row = server_row;
     memset(buf, 0, sizeof(buf));
@@ -210,6 +213,13 @@ int main(void) {
     check("f two silent for ever", rc == EFS_ERR_NET && took >= 29000 && took <= 36000, rc, took);
     rc = run(two_silent, ~0ull, 12000, &took);
     check("e killed during the wait", rc != EFS_OK && took >= 10500 && took < 18000, rc, took);
+    /* A write()'s or flush()'s merge base: its wait ends inside the time it already has, progress or not. */
+    budget = 0;
+    rc = run(one_returns, ~0ull, ~0ull, &took);
+    check("g merge base, no deadline, a fragment more at 20 s", rc == EFS_ERR_NET && took >= 29000 && took <= 38000, rc, took);
+    budget = 10000;
+    rc = run(two_silent, ~0ull, ~0ull, &took);
+    check("h merge base with 10 s left", rc == EFS_ERR_NET && took >= 9000 && took <= 19000, rc, took);
     return failures ? 1 : 0;
 }
 '''
