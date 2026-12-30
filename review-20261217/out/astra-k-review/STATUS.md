@@ -1,11 +1,11 @@
 | Word | Notes |
 | --- | ---: |
-| CURRENT | 6 |
+| CURRENT | 12 |
 | OUTDATED | 0 |
-| PARTLY | 16 |
+| PARTLY | 18 |
 | SAME AS | 0 |
-| OPEN | 2 |
-| Reviewed | 24 / 78 |
+| OPEN | 6 |
+| Reviewed | 36 / 78 |
 
 ## OUTDATED · candidates for a second read
 
