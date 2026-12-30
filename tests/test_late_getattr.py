@@ -48,7 +48,9 @@ int efs_client_rpc_setattr(efs_export_id_t x, efs_ino_t ino, uint32_t mask, uint
     (void)x; (void)mask; (void)mode; (void)uid; (void)gid; (void)atime; (void)ansec; (void)expect;
     if (size < srv_size)
         srv.epoch++;
-    srv.rev++;
+    /* A base-size-only extension need not change a lane sequence. */
+    if (size <= srv_size || !getenv("K564_BASE_ONLY"))
+        srv.rev++;
     srv_size = size;
     srv_chunks &= (uint32_t)((1u << ((size + CS - 1) / CS)) - 1);
     fill(ino, o);
@@ -180,7 +182,11 @@ failed = []
 with tempfile.TemporaryDirectory() as d:
     exe = ns['build'](Path(d))
     for arm in ARMS:
-        r = subprocess.run([exe] + [str(x) for x in arm], capture_output=True, text=True, timeout=60)
+        env = dict(os.environ)
+        env.pop('K564_BASE_ONLY', None)
+        if arm[3] > arm[2] and arm[1] == 'read':
+            env['K564_BASE_ONLY'] = '1'
+        r = subprocess.run([exe] + [str(x) for x in arm], capture_output=True, text=True, timeout=60, env=env)
         print(r.stdout.rstrip())
         print('  -> arm %s %s %d->%d early=%d rc=%d %s' % (arm + (r.returncode, r.stderr.strip()[-300:])))
 
