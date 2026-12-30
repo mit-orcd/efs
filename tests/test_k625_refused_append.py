@@ -163,7 +163,7 @@ def cell(cluster, owner, peer, fds):
         landed = landed and not err and not flushed and (size, tail) == (CHUNK + len(end), end)
     check('f later appends land at the old end', landed)
 
-    said = re.findall(r'^.*?give-back.*$', owner.logp.read_text(errors='replace'), re.M)
+    said = re.findall(r'^.*? give-back ino=.*$', owner.logp.read_text(errors='replace'), re.M)
     print(*said, sep='\n', flush=True)
     check('one give-back line per dropped file, at the old end',
           len(said) == len(names) and

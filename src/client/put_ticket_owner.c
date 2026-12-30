@@ -1014,7 +1014,8 @@ int efs_client_put_reject_from(efs_ino_t ino, uint32_t ci)
             if (rc == EFS_OK && state == EFS_PUT_TICKET_ADMITTED)
                 rc = EFS_ERR_BUSY; /* a staged multi-chunk publication may still publish it */
         }
-        if (rc != EFS_OK && rc != EFS_ERR_NOT_FOUND)
+        /* STALE: at or below the stream's retirement floor. */
+        if (rc != EFS_OK && rc != EFS_ERR_NOT_FOUND && rc != EFS_ERR_STALE)
             return rc;
     }
 }

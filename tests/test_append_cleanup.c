@@ -190,7 +190,10 @@ static void late_copy(int reject)
  p.candidate_gen=efs_meta_candidate_gen(p.put_id.client_uuid,1,3,0,0);
  for(unsigned i=0;i<EFS_NUM_FRAGMENTS;i++)memset(p.ch.checksums[i],i+1,EFS_SUM_SIZE);
  struct efs_put_ticket t;
- assert(efs_put_ticket_from_pub(&p,&t)==EFS_OK && efs_put_ticket_admit(kv,&t)==EFS_OK);
+ int est=efs_session_establish(kv,efs_kv_lane_shard(ino,2%EFS_META_LANES),a.id.client_uuid,1);assert(est==EFS_OK || est==EFS_ERR_EXIST);
+ assert(efs_put_ticket_from_pub(&p,&t)==EFS_OK);
+ int admitted=efs_put_ticket_admit(kv,&t);
+ if(admitted!=EFS_OK){fprintf(stderr,"late_copy: admit rc=%d\n",admitted);abort();}
  assert(efs_meta_apply_publish(kv,&p)==EFS_ERR_BUSY); /* the bar: no receipt, the ticket stays admitted */
  if(reject)assert(efs_put_ticket_reject_only(kv,&t)==EFS_OK);
  while(give_back(kv,ino,gen,&close_a)==EFS_OK){}
