@@ -10,7 +10,7 @@ import os, re, subprocess, sys, time
 from pathlib import Path
 
 SIDES = {'s': '376482a5d5827a232ad4f8bd308603d066ab0ae7', 'base': 'fa53680e6cfe'}
-RUN = Path('/data1/efs/runs/104k208-c60d')
+RUN = Path('/data1/efs/runs/104k208b-c60d')
 MOUNTS = '/data1/efs/mounts/104k208'
 TEST = 'tests/test_k208_shrink_beside_fsync.py'
 ERRORS = re.compile(r'^  (pwrite\(|fsync\(\) of|ftruncate\(|close\(\) on|[AB] sees size|B reads other).*|^Traceback.*', re.M)
@@ -30,6 +30,16 @@ def rule(s, base):
     if s <= 1 and base >= 4:
         return "1.0.4 changed the timing between a REPORT's pack and apply: found before the tag"
     return 'the test cannot tell: test row, the reviewer decides the tag on the reading, limit on the release page'
+
+
+def wait_load(label, limit_s=3600):
+    """No run starts while the 1-minute load is above 4; a run already started stands."""
+    end = time.time() + limit_s
+    while (load := os.getloadavg()[0]) > 4:
+        if time.time() > end:
+            sys.exit(f'NOTRUN from {label}: load {load:.2f} stayed above 4 for {limit_s} s')
+        time.sleep(10)
+    print(f'{label} starts at load {load:.2f}', flush=True)
 
 
 def table(run):
@@ -75,10 +85,12 @@ def main():
         envs[side] = dict(os.environ, EFS_GIT_ID=c, EFS_GIT_DESCRIBE=c, EFS_GIT_BRANCH='gate101', EFS_TRANSPORT='tcp',
                           EFS_STORE_ROOT=str(RUN / f'{side}-stores'), TMPDIR=str(RUN / f'{side}-tmp'),
                           EFS_MOUNT_ROOT=MOUNTS, PYTHONDONTWRITEBYTECODE='1')
+        # tests/faults/efsd: the server the test starts
         with open(RUN / f'{side}-build.log', 'wb') as out:
-            subprocess.run(['make', '-j16', 'all', 'efsd'], cwd=tree, env=envs[side], stdout=out, stderr=out, check=True)
+            subprocess.run(['make', '-j16', 'all', 'efsd', 'tests/faults/efsd'], cwd=tree, env=envs[side], stdout=out, stderr=out, check=True)
     for i in range(1, 6):
         for side in SIDES:  # alternated, so a change in the host's load falls on both
+            wait_load(f'{side}-{i}')
             start = int(time.time())
             with open(RUN / f'{side}-{i}.log', 'wb') as out:
                 try:
