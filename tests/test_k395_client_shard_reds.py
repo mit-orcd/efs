@@ -65,6 +65,7 @@ static unsigned long long efs_request_end_ms(void) { return 0; }
 static unsigned long long efs_wait_now_ms(void) { return 0; }
 static void efs_client_rpc_set_deadline_ms(unsigned long long d) { (void)d; }
 static __thread int rpc_tl_busy_to_caller; /* K410: 0, no SETATTR here */
+static __thread __attribute__((unused)) int rpc_tl_expired;
 '''
 # the shared D.PRE defines raft_group_voters, efs_client_node_is_down, raft_voter_conn, and the stub set
 SHARD_PRE = D.PRE.replace('#include "efs/common.h"\n', '#include "efs/common.h"\n#include <time.h>\n') + EXTRA

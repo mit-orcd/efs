@@ -252,6 +252,7 @@ static int virtual_sleep(useconds_t us) { vnow += us / 1000 ? us / 1000 : 1; ret
 static efs_ino_t efs_client_strict_ino;
 static __thread uint64_t t_lost_since;
 static __thread int efs_client_read_right;
+static __thread uint64_t efs_client_read_began;
 static uint64_t efs_wait_now_ms(void) { return vnow; }
 static int efs_wait_cancelled(void) { return vnow >= kill_at; }
 static uint64_t efs_client_rpc_deadline_ms(void) { return deadline_ms; }

@@ -199,7 +199,7 @@ void efs_client_published_cut(efs_ino_t i, uint64_t s) { (void)i; (void)s; }
 static int rpc_status_to_efs(uint8_t s) { return s == EFS_INODE_RPC_OK ? EFS_OK : EFS_ERR_IO; }
 static __thread uint64_t rpc_tl_sent;
 static __thread uint32_t rpc_tl_answer_nid, rpc_tl_answer_status;
-static __thread unsigned rpc_tl_lost;static __thread __attribute__((unused)) unsigned rpc_tl_cut; /* K589 */
+static __thread unsigned rpc_tl_lost;static __thread __attribute__((unused)) int rpc_tl_expired;static __thread __attribute__((unused)) unsigned rpc_tl_cut; /* K589 */
 static int rpc_send_recv_dual_once(uint8_t t, const void *q, uint32_t n, uint8_t e, void *r, uint32_t l, int ms)
 { (void)t; (void)q; (void)n; (void)e; (void)r; (void)l; (void)ms; abort(); }
 ''' + ''.join(parts) + r'''

@@ -18,6 +18,7 @@ int efs_chunk_size_valid(uint32_t cs){return cs==131072;}
 #include <string.h>
 struct efs_client g_client;
 __thread efs_ino_t efs_client_strict_ino;
+__thread uint64_t efs_client_read_began;
 /* This fixture exercises exclusive admission. K185 models shared reads. */
 #define READ_CHANGED 2
 static __thread uint64_t t_lost_since;
