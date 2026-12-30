@@ -597,6 +597,7 @@ void efs_open_give_back_try(efs_ino_t ino)
 void efs_open_give_back_done(void)
 {
     t_give_back_releaser = 0;
+    t_give_back_held = 0;
 }
 
 /* Under the edge stripe. 1: drop from *from (the append stripe and the publication slot are held); 0: a plain CLOSE, the bytes
