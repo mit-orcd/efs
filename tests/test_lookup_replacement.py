@@ -62,6 +62,10 @@ int efs_meta_apply_getattr_cached(struct efs_kv *kv, efs_ino_t ino,
 static int host_wait_applied(struct efs_raft_host*p,uint8_t g,uint64_t i,int*hint){(void)g;(void)i;(void)hint;waits++;if(stop_in_wait)p->stopping=1;else missing_inode=0;return stop_in_wait?EFS_ERR_BUSY:EFS_OK;}
 static void set_inode_rc(struct efs_msg_inode_reply*r,int rc,int h){last_hint=h;r->status=rc==0?EFS_INODE_RPC_OK:rc==EFS_ERR_BUSY?EFS_INODE_RPC_BUSY:rc==EFS_ERR_NOT_PRIMARY?EFS_INODE_RPC_NOT_PRIMARY:rc==EFS_ERR_NOT_FOUND?EFS_INODE_RPC_NOT_FOUND:rc==EFS_ERR_INVAL?EFS_INODE_RPC_INVAL:EFS_INODE_RPC_ERROR;}
 static void stat_to_inode(const struct efs_meta_stat*s,struct efs_inode*i){i->ino=s->ino;}
+/* No store revision in this fixture. The parent must be read again. */
+#define efs_kv_lsm_ino_revision(k,i) 0
+#define efs_txn_key_exclusive(k,key,n) ((void)(key),(void)(n),EFS_ERR_BUSY)
+#define efs_meta_apply_lookup_row_tx(k,p,n,c,u,d) efs_meta_apply_lookup_tx(k,(p)->ino,n,c,u,d)
 '''.replace('static struct efs_raft_host h=',ACCEPT+'static struct efs_raft_host h=',1).replace('int efs_meta_apply_get_inode_tx(',s[s.index('struct host_txn_read_context {'):s.index('static void stat_to_inode(')]+'int efs_meta_apply_get_inode_tx(',1)+s[a:b]+'\n'+s[w:wb]+r'''
 int main(void){struct efs_msg_inode_lookup_reply r;
  parent_error=EFS_ERR_NOT_FOUND;host_lookup_once(1,"absent-parent",&r);
