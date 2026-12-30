@@ -1894,6 +1894,19 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D260 (Dec 30, 2026): no speed comparison in the release test of 1.0.4; the test process is the one in the tracker
+
+Mike, typed in the reviewer's session and relayed to the tech lead: "drop this speed comparison for 1.0.4 we stick to the test
+process in efs tracker".
+
+- The release run of 1.0.4 has no comparison with 1.0.3. Level 3 is the alpha set on the final commit over TCP and RDMA, with
+  level 2 parts on the same commit cited, as the chart "How code changes are tested" (agreed Dec 29) says.
+- The sentence on a speed comparison in level 3 of [the test plan](../testing/test-plan.md) came in on Dec 28 with the tech
+  lead's six points and was not part of the agreed chart; it is taken out. Whether a release about speed gets a comparison is
+  asked of Mike at that release.
+- The notes of 1.0.4 carry no comparison figures. [K671](../status/k/K671.md) and [K424](../status/k/K424.md)'s figure keep their state (changes D250's
+  note); [K685](../status/k/K685.md) keeps the trial of Dec 30 (1.0.3 against itself) as its newest data.
+
 ### D259 (Dec 30, 2026): 25 old status pages move to docs/status/archive after 1.0.4
 
 Mike, typed in the reviewer's session and relayed to the tech lead: "Move after 1.0.4", to the question on the 27 old pages
@@ -2009,8 +2022,8 @@ Asked "Close 1.0.5 and 1.0.6 without a release?", Mike answered, typed in the te
 
 - State: the packages of Astra ([1.0.5](../status/2026-12/astra-105-closed-20261229.md)) and Grok ([1.0.6](../status/2026-12/grok-106-closed-20261229.md))
   have ended without a change to ship. Neither release has a builder now.
-- 1.0.5 (D244) still holds [K671](../status/k/K671.md), and [K424](../status/k/K424.md)'s figure on 1.0.3's code. Both are measured in 1.0.4's
-  comparison with 1.0.3.
+- 1.0.5 (D244) still holds [K671](../status/k/K671.md), and [K424](../status/k/K424.md)'s figure on 1.0.3's code. Neither is measured in the release test of
+  1.0.4: its comparison with 1.0.3 was dropped ([D260](#d260-dec-30-2026-no-speed-comparison-in-the-release-test-of-104-the-test-process-is-the-one-in-the-tracker)).
 - 1.0.6 (D245) still holds [K608](../status/k/K608.md): the change taken back is tried again with a same-build pair on hosts held alone.
 - Further rows for either are Mike's; none is named yet.
 
