@@ -21,17 +21,17 @@ Alpha 1.0.4 is the bug fix release ([D243](decisions.md)). It holds repairs, als
 
 ## Open rows
 
-There are 685 [K rows](index/k-by-state.md). 307 of them are not closed: 281 OPEN, 17 VERIFY and 9 DECIDED ([counts](index/k-by-state.md)). By the release or package their Track line names:
+There are [685 K rows](index/k-by-state.md). [307](index/k-by-area.md) of them are not closed: [281 OPEN](index/k-by-state.md#open-281), [17 VERIFY](index/k-by-state.md#verify-17) and [9 DECIDED](index/k-by-state.md#decided-9). By the release or package in which their Track line places them:
 
 | Group | Open rows |
 | --- | ---: |
-| Name 1.0.4 | 69 |
-| Name a package 1.0.5 to 1.0.14 | 22 |
-| Name 1.1 or a later release | 44 |
-| Name only a release that is out (1.0.2 or 1.0.3) | 5 |
-| Name no release | 167 |
+| Placed in 1.0.4 | [33](index/k-by-release.md#104-33) |
+| Placed in a package 1.0.5 to 1.0.14 | [29](index/k-by-release.md) |
+| Placed in 1.1 or a later release | [43](index/k-by-release.md) |
+| Placed only in a release that is out (1.0.2 or 1.0.3) | [0](index/k-by-release.md) |
+| Placed in no release | [202](index/k-by-release.md#no-release-543) |
 
-A row that names several is counted in the first group that fits. The groups by area are in [open rows by area](open-by-area.md).
+A row placed in several is counted in the first group that fits. The groups by area are in [open rows by area](open-by-area.md).
 
 ## Before you use alpha 1.0.3
 
