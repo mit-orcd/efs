@@ -244,7 +244,7 @@ static void open_wait_remove(struct efs_open_ref *r,struct efs_open_wait **link)
 
 /* Reserve request capacity before any send. A held FLOCK ledger is reused:
  * its preallocated node guarantees CLOSE can retain an unissued UNLOCK even
- * when all 16 request positions are occupied. Held ledgers are bounded by the
+ * when all EFS_OPID_REPLY_CACHE request positions are occupied. Held ledgers are bounded by the
  * existing 32 lock owners per inode; no ACK slot or server limit grows. */
 static int open_wait_start(struct efs_open_ref *r,struct efs_open_wait **owned,
                             efs_export_id_t export_id,uint64_t generation,

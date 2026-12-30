@@ -1391,7 +1391,7 @@ static int lease_guarded_edge(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,
     rc=efs_txn_key_exclusive(kv,wkey,wklen);
     if(rc!=EFS_OK)return rc;
 
-    /* At most 16 old closed rows are considered, and all retirement is atomic
+    /* At most EDGE_SLOTS old closed rows are considered, and all retirement is atomic
      * with the new floor/effect. A later OPEN on the same key is preserved. */
     struct efs_kv_item items[EDGE_SLOTS+5];uint32_t count=0;
     uint8_t retired[EDGE_SLOTS][EFS_KV_KEY_MAX];uint32_t rlen[EDGE_SLOTS];
