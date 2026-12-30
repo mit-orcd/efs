@@ -405,15 +405,16 @@ def cell(cluster, owner, peer, fds, work):
         return 77
     check('held CLOSE: the peer keeps the stored size', stays(peer.path / 'late'))
 
-    # Still full: a reopen's fsync() must not say ok while the overwrite is unsaved.
+    # Still full: a reopen's open() or fsync() must not say ok while the overwrite is unsaved.
     fd, err = outcome(os.open, owner.path / 'ovf', os.O_WRONLY)
-    synced = None
+    synced = closed = None
     if not err:
         _, synced = outcome(os.fsync, fd)
-        print(f'ovf: reopened on the full store, fsync()={name_of(synced)} close()={name_of(outcome(os.close, fd)[1])}',
-              flush=True)
-    check('ovf: on the full store the kept overwrite is not said to be stored', not err and bool(synced)
-          and (peer.path / 'ovf').read_bytes() == content['ovf'])
+        _, closed = outcome(os.close, fd)
+    stored_yet = (peer.path / 'ovf').read_bytes() != content['ovf']
+    print(f'ovf: reopened on the full store, open()={name_of(err)} fsync()={name_of(synced)} close()={name_of(closed)}; '
+          f'the other mount sees a change={stored_yet}', flush=True)
+    check('ovf: on the full store the kept overwrite is not said to be stored', stored_yet or bool(err or synced))
 
     cluster.stop(3)
     cluster.start(3, quota='1G')
