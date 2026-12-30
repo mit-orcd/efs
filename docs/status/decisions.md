@@ -29,6 +29,22 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D263 (Dec 30, 2026): the 1.0.4 test runs drop what only re-checks repairs of earlier releases
+
+Mike, typed in the tech lead's session: "1.0.4 gate and release run: yes, drop the tests that only re-check repairs of earlier
+releases."
+
+- Dropped from the release run: the cells that qualified repairs of 1.0.0 to 1.0.2 (K22 admission and image import, the K106,
+  K109 and K111 groups, the row cells of 1.0.1 and 1.0.2, K121's arms, K465, K475, the take-over of 1.0.1 stores, K508 on the
+  VM), the two whole qualification cells beyond their POSIX suites, and the unit lists a second time on another host.
+- Dropped from level 2: 51 lines of the fault-build part that run list commands a second time, and 13 mounted member-fault
+  rows that qualify no row of 1.0.4.
+- What runs, once, on the final commit: the unit lists; one mounted run of each path 1.0.4 changed, over TCP and RDMA where
+  both forms exist; the four POSIX suites over TCP and RDMA; the address checker and thread checker lists (decided Dec 19);
+  the cell that opens a 1.0.3 store (D261).
+- The sorting of every part is on the pages of the two run sessions, and the reasons are in
+  [the level 2 table](../../review-20261217/in/104-level2-against-chart-20261230.md).
+
 ## D262 (Dec 30, 2026): K258, K259 and K12 are closed; the window of 64 for K678 on a condition
 
 Mike, typed in the tech lead's session: "Close K258: yes. Close K259: yes. Close K12: yes. K678 window of 64: yes, if a run on
