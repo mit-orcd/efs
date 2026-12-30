@@ -1993,6 +1993,24 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D253 (Dec 29, 2026): as much of the metadata database code as possible goes into 1.0.4
+
+Mike, typed in the tech lead's session: "merge as much as possible of the astra metadata db code changes into 1.0.4, does't have to
+be all". Changes [D239](#appendix-4--decisions--taken-and-pending) and D240 in the release only; the source is Astra's branch `astra/meta-102`, which stays as it is.
+
+The tech lead's cut, by reading the difference between the branch at `778daed32181` and devel `75f2276dbc` (nothing run):
+
+1. **First, on `claude/104-meta`:** what leaves a normal server, its stores and its messages as they are: the server functions shared
+   by both kinds of server in files and a library of their own (`libefs-meta.a`), the list of calls into file storage, the check
+   whether forming the cluster has finished (`efs-mgmt`), reading a stopped store without changing it, and the metadata
+   measurements of `efs-bench`.
+2. **Then, if it is ready and read before 1.0.4's release run:** the server that holds metadata only ([D173](#appendix-4--decisions--taken-and-pending)). It
+   needs a new protocol number and a changed start and stop of every server. One thing has to change in it first: the branch
+   stores the time stamps of a large directory under a new kind of key (70). A normal server of 1.0.4 would then not find
+   those a 1.0.3 store already has. A normal server keeps the old kind; only a metadata-only server uses the new one.
+
+Rule for both: 1.0.4 opens the stores of 1.0.3, and the release is not held up for the second part.
+
 ### D252 (Dec 29, 2026): K536 and K541 leave 1.0.4 for a later release
 
 Mike, typed in the tech lead's session: "Yes, move K536 and K541 from 1.0.4 to a later release." Which one is not named. Changes
