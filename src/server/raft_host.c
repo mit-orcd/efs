@@ -6195,6 +6195,7 @@ static int host_report_primary_pick(struct efs_raft_host *h,
 
 /* STATUS is a complete read-only authority request, not a mutation.
  * Keep its route off the mutation pool and within the read budget. */
+static int md_query_reads(uint8_t cmd); /* K664 */
 static int host_submit_read_only(const uint8_t *cmd,uint32_t clen)
 {
     return !clen || (cmd && (cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS || cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS_BATCH ||
