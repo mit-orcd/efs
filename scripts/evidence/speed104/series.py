@@ -5,7 +5,8 @@ usage: series.py run SERIES BASE_ARM CAND_ARM OUT.jsonl     16 TCP and 6 RDMA pa
        series.py stat SERIES OUT.jsonl CALLS                six TCP pairs of base against itself, stat1 only
        series.py verdict OUT.jsonl
        series.py selftest
-One command per look: a run's client part is started in a screen, the Mac sleeps its expected time, then looks."""
+A run's client part is started in a screen, the Mac sleeps its expected time, then one call waits on the host for its end
+(at most 540 s, at most twice). The next run starts only when "host.sh stop" has answered on all three members."""
 import json, statistics, subprocess, sys, time
 
 ORCD = '/Users/mike/git/efs/.claude/coord-scripts/orcd'
@@ -17,9 +18,35 @@ SPARE = {'tcp': 2, 'rdma': 1}
 EXPECT = {'tcp': 270, 'rdma': 150}
 
 
+class Ended(Exception):
+    pass
+
+
 def orcd(host, cmd):
     r = subprocess.run([ORCD, host, cmd], capture_output=True, text=True, timeout=600)
     return r.returncode, r.stdout + r.stderr
+
+
+def stop_members(cmd, call=orcd, sleep=time.sleep):
+    """"host.sh stop" on all three members, its words for each. A member that gives no answer is asked three times,
+    60 s apart; then the series ends, after the others were asked too."""
+    got, silent = [], []
+    for h in reversed(MEMBERS):
+        for attempt in range(3):
+            if attempt:
+                sleep(60)
+            try:
+                text = call(h, cmd)[1]
+            except subprocess.TimeoutExpired:
+                continue
+            if 'proof ' in text:
+                got.append(text.split())
+                break
+        else:
+            silent.append(h)
+    if silent:
+        raise Ended(f'no answer to host.sh stop from {", ".join(silent)}')
+    return got
 
 
 def one_run(series, rnd, t, arm, scale, out, only=''):
@@ -39,19 +66,18 @@ def one_run(series, rnd, t, arm, scale, out, only=''):
                             f'{H}/speed.py hold {run} {arm} {t} > {R}/{run}/hold.out 2>&1"')
             assert rc == 0, text[-300:]
         time.sleep(EXPECT[t] if scale == 1 else 240)
-        for _ in range(24):
-            text = orcd('fcstor004', f'grep -E "^(RESULT|DONE)|Error|assert" {client} | tail -4')[1]
+        for _ in range(2):
+            text = orcd('fcstor004', f"timeout 540 bash -c 'until grep -q ^DONE {client}; do sleep 2; done'; "
+                        f'grep -E "^(RESULT|DONE)|Error|assert" {client} | tail -4')[1]
             if 'DONE' in text:
                 break
-            time.sleep(30)
         for line in text.splitlines():
             if line.startswith('RESULT '):
                 result = json.loads(line[7:])
         if not result:
             print(f'{run}: no RESULT: {text[-600:]}', flush=True)
     finally:
-        for h in reversed(MEMBERS):
-            proof.append(orcd(h, f'{H}/host.sh stop {t} {run} {arm}')[1].split())
+        proof = stop_members(f'{H}/host.sh stop {t} {run} {arm}')
     if result:
         if any(len(p) < 3 or p[1] == '0' or p[2] == '0' for p in proof):
             result['bad'].append(f'member transport line or orderly stop missing: {proof}')
@@ -102,6 +128,11 @@ def verdict(out, base, cand):
                         and cell in x.get('requests', {})]
                 if seen:
                     print(f'  {arm} counted: ' + ', '.join(f'{k} {statistics.median(q[k] for q in seen):.0f}' for k in seen[0]))
+        if t == 'tcp':            # stat() per run, in time order, with what the mount's host looked like
+            for x in rows:
+                if x['t'] == t and any(c.startswith('stat') for c in x['cells']):
+                    print(f'  {x["run"]} started {x.get("started")}: ' + ', '.join(
+                        f'{c} {x["cells"][c]:.0f} {x.get("host", {}).get(c)}' for c in x['cells'] if c.startswith('stat')))
         if t == 'rdma' and got:          # K671: eight files of one directory against one shared file, within each build
             for i, arm in enumerate((base, cand)):
                 q = [p[i]['read-onedir'] / p[i]['read-shared'] for p in got]
@@ -122,6 +153,9 @@ def series(name, base, cand, out, rounds, spare, scale, only=''):
                     return
                 try:
                     one_run(name, rnd, t, arm, scale, out, only)
+                except Ended as e:
+                    print(f'ENDED: {e}; cells that lack their rounds are NOTRUN', flush=True)
+                    return
                 except (AssertionError, subprocess.TimeoutExpired) as e:      # one lost run, not the series
                     print(f'{name}/{t}-{rnd}-{arm}: lost: {e}', flush=True)
 
@@ -136,6 +170,21 @@ def selftest():
     assert word([0.75, 0.95] * 3) == 'SLOWER'                              # a large loss still shows
     rows = [{'t': 'tcp', 'bad': [], 'round': 1, 'arm_name': a, 'cells': {'x': v}} for a, v in (('b', 2), ('c', 3))]
     assert pairs(rows, 'tcp', 'b', 'c') == [({'x': 2}, {'x': 3})] and not pairs(rows, 'rdma', 'b', 'c')
+    said = {'fcstor007': ['', 'proof 1 1'], 'fcstor008': ['proof 1 1'], 'fcstor009': ['ssh: no route', None, '']}
+    waits = []
+
+    def stub(h, cmd):
+        text = said[h].pop(0)
+        if text is None:
+            raise subprocess.TimeoutExpired(cmd, 600)
+        return 0, text
+    try:
+        stop_members('stop', stub, waits.append)
+        raise AssertionError('a silent member did not end the series')
+    except Ended as e:
+        assert 'fcstor009' in str(e) and 'fcstor007' not in str(e) and waits == [60, 60, 60] and not any(said.values())
+    said = {h: ['proof 2 1'] for h in MEMBERS}
+    assert stop_members('stop', stub, waits.append) == [['proof', '2', '1']] * 3
     print('selftest: PASS')
 
 

@@ -32,13 +32,16 @@ build named; more than one host may use one build. Minutes are not measured (the
 
 | host | build | rows | transport |
 |---|---|---|---|
-| fstor007 | A | 1 to 12, 33, 34 | TCP |
+| fstor007 | A | 1 to 12, 33, 34, 35 | TCP |
 | fcstor004 | B | 13, 14, 60, 61 | TCP, RDMA (`mlx5_2`) |
 | fcstor005 | C | 15 to 32 | TCP, RDMA (`mlx5_2`), function cells |
 | node9900 | C, D | 36 (D); 38, 39, 41 to 43, 46, 47, 59 (C) | TCP |
 | fcstor003 | C | 48 to 54, 56 to 58 | RDMA (`mlx5_2`) |
 
-Row 35 (K664 lagging member) has no script yet. Ports: each test's own.
+Row 35 (K664, lagging member) is `python3 scripts/evidence/k664/dirty_group_cell.py`, from `claude/104-server`
+(`1cea12439d` when read): build A, TCP, exit 0 with four PASS lines (reads on the importing member, calls on it, dirty
+group, lagging member); 1 FAIL; 2 or a printed NOTRUN is no pass. Minutes not measured. **The joined head is not called
+ready until this row is on the list and has run.** Ports: each test's own.
 
 **Struck** (the list page itself is not edited):
 

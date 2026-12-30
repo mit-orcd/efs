@@ -168,6 +168,21 @@ def requests(r, work):
     return {'session': kinds.count(SESSION), 'getattr': kinds.count(GETATTR), 'reads': reads, 'sec': round(sec, 2)}
 
 
+def snapshot(r):
+    """What the mount's process and host look like now: its CPU, that CPU's node, its pages per node, the governor
+    and the load. Read only."""
+    pid = sh('pgrep', '-u', str(os.getuid()), '-f', f'efs-fuse {ADDR} {r.mnt}$')[1].split()[0]
+    cpu = int(open(f'/proc/{pid}/stat').read().rsplit(')', 1)[1].split()[36])      # field 39
+    nodes = [e[4:] for e in os.listdir(f'/sys/devices/system/cpu/cpu{cpu}') if e.startswith('node')]
+    pages = {}
+    for n, c in re.findall(r'\bN(\d+)=(\d+)', open(f'/proc/{pid}/numa_maps').read()):
+        pages[n] = pages.get(n, 0) + int(c)
+    gov = f'/sys/devices/system/cpu/cpu{cpu}/cpufreq/scaling_governor'
+    return {'cpu': cpu, 'node': nodes[0] if nodes else None, 'pages': pages,
+            'governor': open(gov).read().strip() if os.path.exists(gov) else None,
+            'load': open('/proc/loadavg').read().split()[0]}
+
+
 def probe(r, d, threads, secs):
     text = sh(f'{r.home}/probe', 'read', d, str(threads), str(secs))[1]
     return float(text.split('calls_per_s=')[1].split()[0])
@@ -219,6 +234,7 @@ class Run:
         raise AssertionError(f'leaders not on member {to}: {now}')
 
     def mount(self):
+        assert not os.path.ismount(self.mnt), f'{self.mnt} is mounted already: a lost run left it'
         with open(self.log, 'a') as f:
             subprocess.run(['timeout', '60', f'{self.bin}/efs-fuse', ADDR, self.mnt], stdout=f, stderr=f, env=self.env,
                            cwd=self.bin)
@@ -245,7 +261,8 @@ def main(run, arm, t, born, scale, only=None):
         name, n = only.split(':')
         cells = [c for c in CELLS if c[0] == name]
         counts = dict(dict.fromkeys(counts, 0), **{name: int(n)})     # no unlink files to make
-    out = {'run': run, 'arm': arm, 't': t, 'cells': {}, 'requests': {}, 'bad': []}
+    out = {'run': run, 'arm': arm, 't': t, 'cells': {}, 'requests': {}, 'bad': [], 'host': {},
+           'started': time.strftime('%H:%M:%S')}
     for _ in range(30):
         rc, text = r.mgmt('raft-mkfs', ADDR)
         if 'raft-mkfs rc=0 ' in text:
@@ -267,6 +284,8 @@ def main(run, arm, t, born, scale, only=None):
     try:
         for name, op, procs, _ in cells:
             n, t1 = counts[name], time.monotonic()
+            if op == 'stat':
+                before = snapshot(r)
             if op == 'shared':
                 flag(run, 'held', 120)
                 d = f'{m}/sk'
@@ -286,6 +305,8 @@ def main(run, arm, t, born, scale, only=None):
                 if op == 'read64':   # the counted repeat: one pass
                     again = lambda start: (timed(op, dirs, 1, start), procs * (FILE // 65536))[1]
             out['cells'][name] = rate
+            if op == 'stat':
+                out['host'][name] = {'before': before, 'after': snapshot(r)}
             if op in COUNTED and t == 'tcp':
                 out['requests'][name] = q = requests(r, again)
                 print(f'REQUESTS {name} {q}', flush=True)
