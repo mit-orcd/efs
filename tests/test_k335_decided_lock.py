@@ -201,7 +201,7 @@ int main(void)
 
 with tempfile.TemporaryDirectory(prefix='efs-k335-') as d:
     p = Path(d) / 'test.c'
-    p.write_text(code)
+    p.write_text('#define host_read_mark(h,s) ((void)0)\n#define host_read_mark_group(h,g) ((void)0)\n#define host_read_mark_all() ((void)0)\n' + code)
     exe = str(p.with_suffix(''))
     subprocess.run(['cc', *cflags(), '-std=gnu11', '-D_GNU_SOURCE', '-g', *os.environ.get('EFS_TEST_CFLAGS', '').split(), '-I' + str(root / 'include'), '-I' + str(root / 'tests'),
                     '-I' + str(root / 'src/common'), str(p), libefs(), '-lpthread', '-lm', '-ldl',

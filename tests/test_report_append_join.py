@@ -109,7 +109,7 @@ static void check(int cold,int fenced) {
 int main(void){check(0,0);check(1,0);check(0,1);check(1,1);check(0,2);check(1,2);check(0,3);check(1,3);puts("report append join: exact reservation, envelope refusals, publication-first, replay, multi-open fallback and cold recovery PASS");return 0;}
 '''
 with tempfile.TemporaryDirectory(prefix='efs-report-append-') as d:
- p=Path(d)/'test.c';p.write_text(code)
+ p=Path(d)/'test.c';p.write_text('#define host_read_mark(h,s) ((void)0)\n#define host_read_mark_group(h,g) ((void)0)\n#define host_read_mark_all() ((void)0)\n' + code)
  for faults in (0,1):
   subprocess.run(shlex.split(os.environ.get('CC','cc'))+cflags()+['-D_GNU_SOURCE',f'-DEFS_FAULTS={faults}','-std=gnu11','-O1','-g','-I'+str(root/'include'),'-I'+str(root/'tests'),str(p),libefs(),'-pthread','-lm','-o',str(p.with_suffix(''))],check=True)
   subprocess.run([str(p.with_suffix(''))],check=True,timeout=90)
