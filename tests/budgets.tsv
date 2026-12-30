@@ -388,6 +388,7 @@ python3 tests/test_k589_stopped_forward.py	30	1	fast suite, 30 s ceiling	test	se
 python3 tests/test_k589_ticket_admit_eio.py	30	1	fast suite, 30 s ceiling	test	client/put_ticket_owner	A mount takes EFS_ERR_IO to PUT_TICKET_ADMIT as final and asks again on NOT_PRIMARY
 python3 tests/test_k589_stop_cut_reply.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	A stop's cut of an identified request's forward is NOT_PRIMARY for that request only; APPEND, HOLD and unidentified stay ERROR
 python3 tests/test_k590_resend_unhosted.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	A resend whose receipt needs a coordinator this member does not host is served by a member of both groups, not answered EIO
+python3 tests/test_mkdir_parent_gone.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	mkdir() in a removed directory proposes nothing and answers its receipt or ENOENT
 python3 tests/test_dual_ladder_not_primary.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	The dual-group ladder re-picks another voter after a hintless NOT_PRIMARY; the missing skip is refused
 python3 tests/test_k497_report_unformed.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	A member that closes every REPORT loses it to another voter; one lost reply is repeated at its member
 python3 tests/test_hintless_ladders.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	The writer-view ladder asks another voter after a hintless NOT_PRIMARY, skipping the refuser; returning the status is refused
