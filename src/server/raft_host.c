@@ -6815,7 +6815,7 @@ static int host_remote_cmd(struct efs_raft_host *h,uint8_t group,
                           struct efs_msg_raft_mkfs_reply *rep,int prefer_rid)
 {
     if (clen && !md_query_reads(cmd[0])) /* K664: the peer checks its own stamp; a forwarded act is not taken back */
-        host_request_proposed = 1;
+        host_request_proposed++;
     if(host_cmd_resendable(cmd,clen))return host_remote_cmd_resend(h,group,cmd,clen,rep,prefer_rid);
     if(!host_submit_read_only(cmd,clen))return host_remote_cmd_impl(h,group,cmd,clen,rep,prefer_rid);
     uint64_t previous=efs_net_deadline_ms();
@@ -7510,7 +7510,7 @@ static int host_propose_impl(struct efs_raft_host *h, uint8_t group,
             if (leader_hint) *leader_hint = host_halted_hint(h, group);
             return EFS_ERR_NOT_PRIMARY;
         }
-        host_request_proposed = 1;
+        host_request_proposed++;
     }
 #if EFS_FAULTS
     if (host_fault_resolve_held(group, cmd, clen))
@@ -8128,7 +8128,7 @@ static void host_inode_forward(struct efs_raft_host *h, uint8_t req_type,
     uint8_t cut = 0; /* K589: a peer's stop cut the change; only a verdict clears it */
 
     host_request_unhosted = 0; /* K590: it is being sent on: not a second time */
-    host_request_proposed = 1; /* K664: the member that serves it looks at its own stamp */
+    host_request_proposed++; /* K664: the member that serves it looks at its own stamp */
     memset(out, 0, sizeof(*out));
     out->status = EFS_INODE_RPC_NOT_PRIMARY;
     if (host_no_second_hop(h)) return;
@@ -8314,7 +8314,7 @@ static void host_fwd_hold(struct efs_raft_host *h, efs_ino_t ino, uint32_t flags
                           uint64_t owner, const struct efs_opid_req *q, struct efs_msg_inode_reply *out,
                           const uint8_t *groups, int ng)
 {
-    host_request_proposed = 1; /* K664: as host_inode_forward */
+    host_request_proposed++; /* K664: as host_inode_forward */
     uint8_t buf[sizeof(struct efs_msg_inode_hold) + EFS_OPID_WIRE_LEN];
     struct efs_msg_inode_hold *req = (struct efs_msg_inode_hold *)buf;
     uint32_t slen = sizeof(*req);
@@ -11531,7 +11531,7 @@ static int host_cfg(struct efs_raft_host *h, uint8_t group,
         if (hint)
             *hint = lid;
         if (efs_raft_role(r) == EFS_RAFT_LEADER) {
-            host_request_proposed = 1; /* K664: a change that goes around host_propose */
+            host_request_proposed++; /* K664: a change that goes around host_propose */
             rc = efs_raft_change(r, voters);
             __atomic_store_n(&s->voters, efs_raft_voters(r), __ATOMIC_RELEASE);
             pthread_mutex_unlock(&h->mu);
@@ -19016,7 +19016,10 @@ static int md_query_reads(uint8_t cmd)
     case EFS_MD_REQ_EXPIRY_POLICY:
     case EFS_MD_REQ_EXPIRY_POLICY_INFO:
     case EFS_MD_REQ_EXPIRY_RECORD:
+    case EFS_MD_REQ_EXPIRY_ID:
+    case EFS_MD_REQ_EXPIRY_SWITCH:
     case EFS_MD_REQ_FORMED:
+    case EFS_MD_REQ_SESSION_CLEANUP_PROBE:
     case EFS_MD_REQ_PUT_ORPHAN_PROOF:
     case EFS_MD_REQ_PUT_TICKET_STATUS:
     case EFS_MD_REQ_PUT_TICKET_STATUS_BATCH:
@@ -19030,14 +19033,15 @@ static int md_query_reads(uint8_t cmd)
     return 0;
 }
 
-struct host_moved_guard { uint64_t seen; uint8_t cmd; struct efs_msg_raft_mkfs_reply *out; };
+struct host_moved_guard { uint64_t seen; int proposed; uint8_t cmd; struct efs_msg_raft_mkfs_reply *out; };
 
 /* K664: on every way out of server_raft_host_submit(), for the daemon's own callers as for a connection's. A ticket's
- * admit and settle answer from the store too, and sent again they answer the same, so theirs is taken back as well. */
+ * admit and settle answer from the store too, so theirs is taken back as well: sent again, efs_put_ticket_admit()
+ * answers OK for a ticket still admitted and STALE for one since rejected, efs_put_ticket_settle() OK for a retired one. */
 static void host_submit_moved(const struct host_moved_guard *g)
 {
     if (server_raft_host_read_stable(g->seen) ||
-        (server_raft_host_request_proposed() && !md_query_reads(g->cmd) &&
+        (host_request_proposed != g->proposed && !md_query_reads(g->cmd) && /* this call proposed */
          g->cmd != EFS_MD_CMD_PUT_TICKET_ADMIT && g->cmd != EFS_MD_CMD_PUT_TICKET_SETTLE))
         return;
     memset(g->out, 0, sizeof(*g->out));
@@ -19050,7 +19054,8 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
 {
     __attribute__((cleanup(host_serving_forward_restore))) int serving_outer = host_serving_forward;
     __attribute__((cleanup(host_submit_moved))) const struct host_moved_guard moved = {
-        server_raft_host_read_stamp(), payload && plen > 1 ? payload[1] : 0, out};
+        server_raft_host_read_stamp(), host_request_proposed,
+        payload && plen > 1 ? payload[1] : 0, out};
     uint8_t group;
     struct efs_raft_host *h = g_host;
     const uint8_t *cmd;
