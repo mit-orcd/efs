@@ -130,6 +130,20 @@ int main(void)
     done(&f);
     host_request_read_groups = 1u << 0;
 
+    /* a forwarded read is not a change under way: the refusal judged after it may come from a half store */
+    member(&f);
+    {
+        struct efs_msg_inode_reply r;
+        uint8_t groups[2] = {0, 1};
+        server_raft_host_request_begin();
+        host_fwd_getattr(f.h, 2, &r, groups, 2);
+        CHECK(!server_raft_host_request_proposed(), "a forwarded GETATTR leaves a refusal replaceable");
+        host_inode_forward(f.h, EFS_MSG_INODE_CREATE, &r, 0, EFS_MSG_INODE_CREATE_REPLY, &r, groups, 2);
+        CHECK(server_raft_host_request_proposed(), "a forwarded mutation makes the refusal final");
+    }
+    done(&f);
+    host_request_read_groups = 1u << 0;
+
     /* the two other ways a group is counted: an applied wait, and a read's own mark */
     for (int by = 0; by < 2; by++) {
         member(&f);
