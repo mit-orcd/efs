@@ -1,7 +1,11 @@
 # Run a metadata-only cluster
 
 Use three members to try the namespace and Raft without a mount or fragment
-stores. Run from the build directory. This example uses TCP on one machine.
+stores. Pass `--metadata-only` to `efsd` when initializing the first member
+and on every start. Each member needs one control directory. Omit all
+fragment storage options.
+
+Run from the build directory. This example uses TCP on one machine.
 Set `A`, `B`, and `C` to distinct free loopback endpoints, such as
 `127.0.0.1:24650`, `127.0.0.1:24651` and `127.0.0.1:24652`. Set `R` to a
 private run directory on the data volume with three empty directories
@@ -37,10 +41,15 @@ before stopping any of them. Wait for this command to return `rc=0`.
 ./efs-mgmt mkfs "$A"
 ```
 
-The two leader indicators can appear before group 2 has its membership
-record. On a stopped member the preflight will refuse a missing membership
-record. Keep all three stores and the previous exit records if this
-happens. Do not initialize the member again.
+Check `./efs-mgmt raft-status` at each endpoint. Wait for
+`formation_complete=1` on all three members before stopping them. Both
+leaders can appear before group 2 stores its membership record.
+
+After an orderly stop during formation, a member can resume with group 2’s
+record missing if group 0’s record matches its local membership exactly.
+A missing group 0 record, an unreadable record or a conflicting membership
+blocks the restart. Keep all three stores and the previous exit records
+for diagnosis. Do not initialize the member again.
 
 **On restart**, check a name by looking up the same parent and name. Its
 inode number should match the one returned when it was created.
