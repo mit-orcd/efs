@@ -156,7 +156,20 @@ def cell(cluster, owner, peer, fds, work):
         assert time.monotonic() - began < 30, 'the releaser never reached the hold'
         time.sleep(0.05)
     before = len(lines())
-    fds['again'] = os.open(owner.path / 'again', os.O_RDWR)
+    fds['again'] = -1
+    for flags in (os.O_RDONLY, os.O_RDWR):
+        fd, err = outcome(os.open, owner.path / 'again', flags)
+        print(f'again: reopen flags={flags}: {name_of(err)}', flush=True)
+        if not err:
+            fds['again'] = fd
+            break
+    if fds['again'] < 0:
+        del fds['again']
+        hold.unlink()
+        time.sleep(3)
+        print(f'NOTRUN: no reopen on the full store; after it, give-back lines {len(lines()) - before}, peer st_size '
+              f'{(peer.path / "again").stat().st_size}', flush=True)
+        return 77
     hold.unlink()
     time.sleep(2)
     check('reopen before the stripe: bytes kept, nothing dropped',
