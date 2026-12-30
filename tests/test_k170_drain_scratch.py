@@ -183,6 +183,8 @@ efs_ino_t efs_dcache_pressure_ino(efs_ino_t after){
  pthread_mutex_unlock(&test_mu);
  return r;
 }
+efs_ino_t efs_dcache_pressure_scan(efs_ino_t after, int any)
+{ (void)any; return efs_dcache_pressure_ino(after); }
 /* Eviction of committed bodies, which the writer's own trim does before every reserve. */
 void efs_rdcache_trim(void){
  pthread_mutex_lock(&test_mu);

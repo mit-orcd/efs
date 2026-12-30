@@ -26,7 +26,7 @@ static void dcache_ensure(void) {}
 static int efs_writer_state_owned(void *w) {return w!=NULL;}
 static void efs_writer_state_free(void *w) {assert(!w);}
 static void efs_buf_metadata_free(void *p,size_t n) {assert(n==sizeof(struct dcache_ent));free(p);}
-'''+fn('dcache_index_set')+fn('dcache_metadata_idle')+fn('dcache_keep_on_drop')+fn('efs_dcache_trim_metadata')+fn('efs_dcache_pressure_ino')+r'''
+'''+fn('dcache_index_set')+fn('dcache_metadata_idle')+fn('dcache_keep_on_drop')+fn('efs_dcache_trim_metadata')+fn('efs_dcache_pressure_scan')+fn('efs_dcache_pressure_ino')+r'''
 static efs_ino_t oracle(efs_ino_t after) {
 efs_ino_t found=0;for(unsigned i=0;i<DCACHE_SLOTS;i++)for(struct dcache_ent *e=&g_dcache.e[i];e;e=e->next)
 if(e->ino>after&&(e->data||e->object_gen)&&dcache_keep_on_drop(e)&&(!found||e->ino<found))found=e->ino;

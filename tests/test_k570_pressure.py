@@ -19,7 +19,7 @@ assert scan.count(loop) == 1
 code = code[:walk] + 'static unsigned visits;\n' + scan.replace(loop, loop + ' visits++;')
 calls = []
 for path in ('write.c', 'append.c'):
-    calls += re.findall(r'efs_dcache_pressure_(?:ino|scan)\([^;()]*\)', (fuse / path).read_text())
+    calls += re.findall(r'efs_dcache_pressure_(?:ino|scan)\((?:after|0)(?:, 1)?\)', (fuse / path).read_text())
 assert len(calls) == 5, calls
 assert calls[1:] == ['efs_dcache_pressure_ino(after)', 'efs_dcache_pressure_ino(0)'] * 2
 code += r'''

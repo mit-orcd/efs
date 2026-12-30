@@ -8787,7 +8787,7 @@ again:
 
 /* Bounded caller-controlled pressure walk: identities, never entry pointers.
  * Also select clean PUT-complete bodies whose REPORT has not committed. */
-efs_ino_t efs_dcache_pressure_ino(efs_ino_t after)
+efs_ino_t efs_dcache_pressure_scan(efs_ino_t after, int any)
 {
     efs_ino_t found = 0;
     dcache_ensure();
@@ -8802,8 +8802,13 @@ efs_ino_t efs_dcache_pressure_ino(efs_ino_t after)
                 for (struct dcache_ent *e = &g_dcache.e[s]; e; e = e->next) {
                     if ((e->data || e->object_gen) && dcache_keep_on_drop(e)) {
                         retained = 1;
-                        if (e->ino > after && (!found || e->ino < found))
+                        if (e->ino > after && (!found || e->ino < found)) {
                             found = e->ino;
+                            if (any) {
+                                pthread_mutex_unlock(&g_dcache.shard[sh]);
+                                return found;
+                            }
+                        }
                     }
                 }
                 /* Never clear just because this inode is before the cursor. */
@@ -8815,6 +8820,11 @@ efs_ino_t efs_dcache_pressure_ino(efs_ino_t after)
         pthread_mutex_unlock(&g_dcache.shard[sh]);
     }
     return found;
+}
+
+efs_ino_t efs_dcache_pressure_ino(efs_ino_t after)
+{
+    return efs_dcache_pressure_scan(after, 0);
 }
 
 /* First 4k to a chunk: load the published base NOW (one GET), patch the 4k,

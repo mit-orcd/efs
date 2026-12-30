@@ -67,6 +67,8 @@ static void efs_dcache_trim_metadata(void){}
 /* Candidates first_ino..last_ino; those below lost_below end every drain EFS_ERR_IO. */
 static efs_ino_t first_ino=42,last_ino=42,lost_below;static unsigned sent[256];
 static efs_ino_t efs_dcache_pressure_ino(efs_ino_t after){efs_ino_t n=after<first_ino?first_ino:after+1;return no_dirty||n>last_ino?0:n;}
+efs_ino_t efs_dcache_pressure_scan(efs_ino_t after, int any)
+{ (void)any; return efs_dcache_pressure_ino(after); }
 static void efs_buf_drain_enter(void){}
 static void efs_buf_drain_leave(void){}
 static int __attribute__((unused)) efs_append_flush_report(const char*c,efs_ino_t ino){(void)c;assert(ino==42);whole_drains++;return EFS_ERR_BUSY;}
