@@ -6,7 +6,11 @@ The GUARDs of the rmdir PREPARE compare values (efs_txn_prepare_guard): the dseq
 A create applied after the emptiness check but before a witness was taken is part of the witness, so the rmdir committed over a live child.
 Required: in the handler, each witness is observed exactly once, before the first efs_meta_apply_readdir of the victim, and the fault hook
 EFS_FAULT_RMDIR_HOLD_EMPTY_FILE (which parks the handler after the check) sits after the readdir and inside an EFS_FAULTS block.
-Mutants (the old order and its variants) must each fail the check."""
+Mutants (the old order and its variants) must each fail the check.
+
+K681: rename() over a directory has the same order: the target's dseqs before its emptiness readdir. K681/K682: rename()'s
+and unlink()'s DEL of a row compares the row image the decision was taken on (host_rmdir_victim_prepare), not a version
+read afterwards. The live reds are scripts/evidence/rename-over-dir/."""
 import re
 from pathlib import Path
 
@@ -73,3 +77,20 @@ for why, (text, want) in mutants.items():
     got = check(text)
     assert any(want in g for g in got), 'mutant survives: %s (%s)' % (why, got)
 print('K164 rmdir order: witnesses are observed before the emptiness check; %d mutants killed PASS' % len(mutants))
+
+
+def body(name):
+    a = SRC.index(name)
+    return SRC[a:SRC.index('\n}\n', a)]
+
+
+rename = body('void server_raft_host_rename_at(')
+readdir = rename.index('efs_meta_apply_readdir(h->kv, nrow.ino')
+for witness in (r'efs_txn_dseq_observe\(\s*h->kv\s*,\s*xdseq\[nxd\]\.key', r'efs_txn_dseq_observe\(\s*h->kv\s*,\s*k_ndseq'):
+    at = [m.start() for m in re.finditer(witness, rename)]
+    assert len(at) == 1 and at[0] < readdir, 'K681: rename() takes %s after its emptiness readdir (%r)' % (witness, at)
+assert 'efs_txn_ver_get(h->kv, k_nino' not in rename, 'K682: rename() takes the victim row\'s version after the row'
+assert 'efs_txn_ver_get(h->kv, k_ino' not in body('static void host_unlink_txn('), 'K682: unlink() takes the row\'s version after the row'
+for name, key in (('static int host_rename_txn_prepare(', 'c->k_nino'), ('static int host_unlink_txn_prepare(', 'c->k_ino')):
+    assert re.search(r'host_rmdir_victim_prepare\([^;]*' + re.escape(key), body(name)), 'K682: %s DELs without the row image' % name
+print('K681/K682: rename() observes the target before its emptiness check; rename() and unlink() DEL the row they read PASS')
