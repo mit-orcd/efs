@@ -21,7 +21,7 @@ read = (root / 'src/client/read.c').read_text()
 
 
 def function(name):
-    match = re.search(r'^(?:static )?[^\n;]*\b' + name + r'\([^;]*?\)\n\{', read, re.M)
+    match = re.search(r'^(?:static )?[A-Za-z_][^\n;]*\b' + name + r'\([^;]*?\)\n\{', read, re.M)
     assert match, name
     return match.start(), read[match.start():read.index('\n}\n', match.end()) + 3]
 
