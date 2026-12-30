@@ -77,6 +77,28 @@ int main(void) {
  assert(comparisons==4096);
  kv_mtab_clear(&a);
 
+ /* A small exact replacement must search each key once. Exercise both
+  * sides of the cache bound and insertions sharing an old position. */
+ for(unsigned n=16;n<=33;n+=n==16?16:1) {
+  struct kv_mtab p={0};
+  for(unsigned i=0;i<n;i++) {
+   uint8_t k=(uint8_t)(4*i),v=(uint8_t)(i+1);
+   assert(!kv_mtab_set(&a,KV_OP_PUT,&k,1,NULL,0));
+   assert(!kv_mtab_set(&p,KV_OP_PUT,&k,1,&v,1));
+   assert(!kv_mtab_set(&b,KV_OP_PUT,&k,1,&v,1));
+  }
+  comparisons=0;assert(!kv_mtab_merge(&a,&p));
+  if(n<=32)assert(comparisons==n);
+  equal(&a,&b);
+  for(unsigned i=0;i<n;i++) {
+   uint8_t k=(uint8_t)i;
+   assert(!kv_mtab_set(&p,KV_OP_DEL,&k,1,NULL,0));
+   assert(!kv_mtab_set(&b,KV_OP_DEL,&k,1,NULL,0));
+  }
+  assert(!kv_mtab_merge(&a,&p));equal(&a,&b);
+  kv_mtab_clear(&a);kv_mtab_clear(&b);
+ }
+
  uint8_t keys[16][10],values[16][8];struct efs_kv_item items[16];
  for(unsigned round=0;round<2000;round++) {
   unsigned n=round%17;

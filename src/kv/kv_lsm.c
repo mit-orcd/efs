@@ -256,12 +256,24 @@ int kv_mtab_set(struct kv_mtab *m, uint8_t op, const uint8_t *key,
  * untouched; successful transfer consumes the source entries. */
 int kv_mtab_merge(struct kv_mtab *m, struct kv_mtab *pending)
 {
+    /* Remember positions in the original sorted table for small batches.
+     * Capacity growth preserves indices. During a backward merge each
+     * smaller key still addresses the untouched prefix, even if several
+     * insertions have the same lower bound. Large batches need no scratch
+     * allocation and retain the prefix search. */
+    enum { POSITIONS = 32 };
+    struct { uint32_t at; int found; } pos[POSITIONS];
+    int reuse = pending->n <= POSITIONS;
     uint32_t added = 0, total, i;
     int rc = EFS_OK;
     if(m==pending)return EFS_ERR_INVAL;
     for (i = 0; i < pending->n; i++) {
         int found;
-        (void)kv_mtab_pos(m, pending->e[i]->key, pending->e[i]->klen, &found);
+        uint32_t at = kv_mtab_pos(m, pending->e[i]->key, pending->e[i]->klen, &found);
+        if (reuse) {
+            pos[i].at = at;
+            pos[i].found = found;
+        }
         added += !found;
     }
     if (added > UINT32_MAX - m->n) {
@@ -295,7 +307,7 @@ int kv_mtab_merge(struct kv_mtab *m, struct kv_mtab *pending)
         for (i = 0; i < pending->n; i++) {
             int found;
             struct kv_ent *e = pending->e[i];
-            uint32_t at = kv_mtab_pos(m, e->key, e->klen, &found);
+            uint32_t at = reuse ? pos[i].at : kv_mtab_pos(m, e->key, e->klen, &found);
             m->bytes -= m->e[at]->vlen;
             m->bytes += e->vlen;
             ent_free(m->e[at]);
@@ -311,7 +323,13 @@ int kv_mtab_merge(struct kv_mtab *m, struct kv_mtab *pending)
             /* Only the untouched prefix remains searchable. Find the entire
              * intervening run without dereferencing each unrelated entry. */
             prefix.n = old;
-            uint32_t at = kv_mtab_pos(&prefix, e->key, e->klen, &found);
+            uint32_t at;
+            if (reuse) {
+                at = pos[next - 1].at;
+                found = pos[next - 1].found;
+            } else {
+                at = kv_mtab_pos(&prefix, e->key, e->klen, &found);
+            }
             uint32_t start = at + (uint32_t)found, run = old - start;
             dest -= run;
             if (run && dest != start) {
