@@ -97,6 +97,15 @@ three orders reached another mount's `pwrite()` landing in the range while the w
 
 Both mounts read the same in every row.
 
+**Final set after the review repairs** (`94a16c0069`, base results as above):
+
+| What | Result |
+|---|---|
+| mounted cell | 1 FAIL at `94a16c0069` (the `order` arm's hold caught `over`'s release, which was then not dropped before member 3 had room: its bytes were stored); with the cell waiting for `over`'s give-back line first (`c5de3dcfa7`, a test change only) 3 of 3 PASS, the line 0.1 s after `close()` |
+| `make -i -j8 test` | only `test_k590_resend_unhosted` fails, as on base (`test_cli_docs` PASS with `README.md` in the exported tree) |
+| 143 further test files | the same 5 fail as on base |
+| sanitizer entries whose program names a changed source | ASan 95 of 95, TSan 112 of 112 PASS |
+
 **Known limits:** a remainder of many chunks costs up to three calls per ticket under the file's stripe; a mount that ends
 before the pass leaves the plain CLOSE.
 
