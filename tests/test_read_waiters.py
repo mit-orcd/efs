@@ -24,8 +24,10 @@ struct group_views {pthread_mutex_t cv_mu;struct host_waiter wait_slot[HOST_WAIT
  struct group_view_slot slot[GROUP_VIEW_NGROUPS];struct host_view view,other_view;uint32_t waiter_hint;uint32_t cv_overflow;pthread_cond_t applied_cv;};
 ''' + section('static inline struct group_view_slot *group_view_slot(', 'static inline int host_view_covers(') + r'''
 static unsigned view_calls;
+static pthread_mutex_t publisher=PTHREAD_MUTEX_INITIALIZER;
+static int check_publisher;
 /* The mock replaces the header's host_view_get: it counts calls and returns the test's two views. */
-static void host_view_get(struct group_views *h,uint8_t group,struct host_view *v){view_calls++;*v=group? h->other_view:h->view;}
+static void host_view_get(struct group_views *h,uint8_t group,struct host_view *v){if(check_publisher)assert(pthread_mutex_trylock(&publisher)!=0);view_calls++;*v=group? h->other_view:h->view;}
 static unsigned signals,broadcasts;
 static struct group_views *registration;
 static int wait_mock(pthread_cond_t *cv,pthread_mutex_t *mu,const struct timespec *end){(void)end;assert(mu==&registration->cv_mu && cv==&registration->wait_slot[0].cv);struct host_waiter *w=&registration->wait_slot[0];assert(registration->waiter_active[0]==1);assert(w->active && !w->notified && w->any==3 && w->idx==50 && w->round==11 && w->term==9 && w->proof_only);return 0;}
@@ -33,12 +35,14 @@ static int wait_mock(pthread_cond_t *cv,pthread_mutex_t *mu,const struct timespe
 /* Signals go out after cv_mu is released (no wait morphing in glibc). */
 static struct group_views *waker;
 static pthread_cond_t *signalled[HOST_WAITERS+8];
-static void assert_unlocked(void){if(waker){assert(pthread_mutex_trylock(&waker->cv_mu)==0);pthread_mutex_unlock(&waker->cv_mu);}}
+static void assert_unlocked(void){
+ if(check_publisher){assert(!pthread_mutex_trylock(&publisher));pthread_mutex_unlock(&publisher);}
+ if(waker){assert(pthread_mutex_trylock(&waker->cv_mu)==0);pthread_mutex_unlock(&waker->cv_mu);}}
 static int signal_mock(pthread_cond_t *cv){assert_unlocked();if(signals<HOST_WAITERS+8)signalled[signals]=cv;signals++;return 0;}
 static int broadcast_mock(pthread_cond_t *cv){(void)cv;assert_unlocked();broadcasts++;return 0;}
 #define pthread_cond_signal signal_mock
 #define pthread_cond_broadcast broadcast_mock
-''' + section('static inline int host_view_covers(', 'static inline void host_view_get(') + csrc.group_view_func('host_waiter_sleep') + csrc.group_view_func('host_waiters_wake') + r'''
+''' + section('static inline int host_view_covers(', 'static inline void host_view_get(') + csrc.group_view_func('host_waiter_sleep') + csrc.group_view_func('host_waiters_wake_release') + csrc.group_view_func('host_waiters_wake') + r'''
 static void reset(struct group_views *h){
  h->waiter_active[0]=1;
  h->wait_slot[0]=(struct host_waiter){.active=1,.any=3,.idx=50,.round=11,.term=9};
@@ -49,6 +53,16 @@ int main(void){
  (void)host_view_wait_apply;
  static struct group_views h={.cv_mu=PTHREAD_MUTEX_INITIALIZER,.slot={{.v_has=1},{.group=2}}};
  waker=&h;reset(&h);
+ /* The publication lock covers proof capture, including a scan that
+  * selects nobody. Neither lock is held across signal or broadcast. */
+ check_publisher=1;
+ pthread_mutex_lock(&publisher);host_waiters_wake_release(&h,&publisher);
+ assert(!signals);assert_unlocked();
+ h.view.proven_done=1;h.view.proven_round=11;h.view.proven_index=50;
+ h.cv_overflow=1;
+ pthread_mutex_lock(&publisher);host_waiters_wake_release(&h,&publisher);
+ assert(signals==1 && broadcasts==1);assert_unlocked();
+ check_publisher=0;h.cv_overflow=broadcasts=0;reset(&h);
  for(unsigned i=0;i<1000;i++){h.view.commit++;h.slot[0].v_stamp++;host_waiters_wake(&h);}
  assert(signals==0); /* unrelated commits cannot complete a pending fresh proof */
  h.view.proven_done=1;h.view.proven_round=11;h.view.proven_index=50;

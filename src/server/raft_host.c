@@ -17338,7 +17338,10 @@ static int host_read_control(struct efs_raft_host *h,const uint8_t *p,uint32_t n
              * queued readers asked for while h->mu is already held. */
             (void)host_read_start_requested(h);
             host_publish_group(h,msg.group);
-            host_waiters_wake(&h->gv);
+            /* As on the queued path, handler drain keeps the view alive.
+             * Let another ACK in while this handler signals its readers. */
+            host_waiters_wake_release(&h->gv, &h->mu);
+            return handled==1;
         }
     }
     pthread_mutex_unlock(&h->mu);
