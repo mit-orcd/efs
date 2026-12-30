@@ -67,6 +67,36 @@ empty (`write.c` `unit_empty`, `unit_chunk_state`). A `pwrite()` that does **not
 (`efs_client_append_ahead`, `end <= granted`) is not published first, and where it overwrites unpublished appended bytes it
 is dropped with them (source; not run).
 
+## Review repairs (second read, lead's A to C)
+
+Each red ran on fcstor004 before its repair.
+
+| Item | Red | Repair |
+|---|---|---|
+| F1: the releaser held the publication slot and waited for the append stripe a flush held | `fa7a4181dd`: `open()` of another file on the same open-edge stripe did not return while a `truncate()` flush held the stripe | `append_lock_try`; refused goes again. Head: the `open()` returned in 1 ms |
+| A: the give-back loop never ends on a take-back that answers OK and leaves the row | `342b9cac44`: `rc=0 after 8 calls` | the same offset twice is `EBUSY` |
+| C: `t_give_back_held` outlived the release | none (by reading) | cleared in `efs_open_give_back_done` |
+| F2a: a stage past the offset completed the reservation as a hole | `87f03e516c`: `rc=0 open=0 size=208` | the give-back answers `EBUSY`; the fence and abandon paths unchanged |
+
+**B (a REPORT between the rejections and the drop):** the cell's `rejected` arm asserts `fsync()` with no error, the bytes on
+the other mount and `close()` with no error on the descriptor opened after the pass ended at the hook. PASS. No background
+REPORT is forced inside that window.
+
+**F3 (`over` arm: an unpublished overwrite below the stored end in the same chunk, last `close()`, room, reopen):** `open`,
+`pwrite()`, `O_APPEND` `write()`, `fsync()` and `close()` all succeeded and the other mount reads the new bytes at the old
+end. The overwrite of the refused `close()` is gone (that `close()` answered `ENOSPC`).
+
+**F2b (`scripts/evidence/k625/lane_close.py TREE MODE`, base `4cfe00f5aa` and `229b5ccf08`, two rounds each):** none of the
+three orders reached another mount's `pwrite()` landing in the range while the writer's bytes were unpublished.
+
+| MODE | base | repair |
+|---|---|---|
+| `running` | 135168, the other mount's 2048 bytes then the writer's | the same |
+| `stopped` | the other `open()` `EIO` after 60 s; 135168, the writer's bytes | the other `open()` `EIO`; 131072 (dropped) |
+| `opened` | the writer's `O_APPEND` `write()` itself `ENOSPC`; 133120, the other mount's bytes | the same |
+
+Both mounts read the same in every row.
+
 **Known limits:** a remainder of many chunks costs up to three calls per ticket under the file's stripe; a mount that ends
 before the pass leaves the plain CLOSE.
 
