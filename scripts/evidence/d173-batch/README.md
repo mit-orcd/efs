@@ -142,3 +142,101 @@ python3 -B "$P/analyze.py" --window "$WINDOW_CAPTURE"
 - `results.json` reports pooled and per-member distributions. In the second
   run, workers means workers **per client**. Quantiles use the median and
   nearest ranks for p95 and p99. No production files are patched or rebuilt.
+
+## Follower investigation
+
+[Results and proposals](../../../docs/status/2026-12/d173-follower-wait-20261230.md).
+Use the same three VMs, addresses, ports, clients and setup as above.
+Use the current scripts with the following variables **instead of** the
+earlier build settings. The source archive and the output directories
+are separate. Use a new directory for each repetition.
+
+```sh
+BASE=21d73e67bedd6e22a5b1278e59f71ba047da81b4
+P=scripts/evidence/d173-batch
+RUN=follower
+D=/data1/efs/src/7bda96a88c-astra/follower-20261230
+R=/data1/efs/runs/astra-meta-efs/$RUN-20261230
+ssh "$H" "mkdir '$D' '$R' && mkdir '$R/n$N'"
+git archive "$BASE" Makefile src include deps scripts |
+    ssh "$H" "cd '$D' && tar -xf -"
+ssh "$H" "cd '$D' && python3 - --follower && timeout 270 make -j2 EFS_GIT_ID=21d73e67bedd EFS_GIT_BRANCH=astra/meta-102 EFS_GIT_DESCRIBE=d173-follower-observation EFS_BUILD_TIME=2026-12-30T15:26:00Z efsd >'$R/build.log' 2>&1 && sha256sum efsd" < "$P/instrument.py"
+```
+
+Use the same start block and mkfs once. For the second cluster set
+RUN=grouped, update R, create only R and its member directory, and reuse
+the same D. Start only after stopping the first cluster. On both runs
+verify that all three members agree on formation, leadership and voters
+before the load. Use only these isolated test endpoints. Both fresh
+elections in our run placed groups 0 and 2 on members 1 and 3. To place
+both on 1 for the second test we ran `efs-mgmt raft-step-down "$C" 2 1`
+once before any files, then allowed three seconds and checked readiness.
+If placement differs, use the current leader for each required transfer.
+No transfer during a measurement.
+
+From member 1, save the agreed starting indices as ready.txt. Use the
+`fill` shell function above. Keep stdout and stderr of each call. Require
+zero exits and verify 10, 5 or 1 directories per client as appropriate.
+
+```sh
+export EFS_TRANSPORT=tcp EFS_OPID_STATS=1
+for h in "$A" "$B" "$C"; do
+    efs-mgmt raft-status "$h" |
+        awk '/^  group [02] /{print $1,$2,$4,$7,$8,$9}'
+done > "$R/ready.txt"
+fill 270 0 10000 32 && fill 270 0 10000 0
+fill 270 10000 5000 16 > "$R/pairA.log" 2>&1 &
+a=$!
+fill 270 15000 5000 16 > "$R/pairB.log" 2>&1 &
+b=$!
+wait "$a"
+wait "$b"
+fill 270 10000 10000 0
+fill 270 20000 1000 32 && fill 270 20000 1000 0
+fill 270 21000 1000 32 && fill 270 21000 1000 0
+sleep 30
+for g in 0 2; do
+    for h in "$A" "$B" "$C"; do
+        echo "$h"
+        efs-mgmt kvdigest "$h" "$g"
+    done
+done > "$R/digest.txt"
+```
+
+Check the full digest rows for each group. Follow the shutdown and retention
+instructions above. For each local capture directory include ready.txt
+(or formed.txt for unchanged initial placement), digest.txt and the three
+verified nN.bin files. From the evidence script directory run the following.
+
+```sh
+python3 -B -m unittest test_analyze test_follower
+python3 -B follower.py "$SEPARATE_CAPTURE"
+python3 -B follower.py "$GROUPED_CAPTURE"
+```
+
+The analyzer checks all recorded disk prefixes. For the timing join it
+keeps events through five seconds after the terminal digest indices were
+applied locally. This excludes a shutdown election in the split run.
+Frame analysis starts above the pre-load indices. This excludes attempts
+to reach a member before its first start. Only file-bearing frames contribute
+to the workload totals. Reject term changes during a workload, incomplete
+logs, unmatched ranges or votes, and transport counts that do not reconcile.
+
+- `frames.tsv` gives successful outbox sends and range classifications.
+  E, W, Y and O are sender enqueue, send start, send return and transport
+  completion. R, G and J are receipt, decode start and dispatch on the
+  receiving machine. Never subtract timestamps from different machines.
+  Compare data ranges in FIFO order. Replies are joined by group, endpoints,
+  match and read context. U and T record the prior window and the newly
+  queued range. Z captures the outstanding range on non-probe reply handling.
+- `followers.tsv` gives microseconds per entry and peer. Filter `chosen=1`
+  for the first peer. The `other_group` overlap intersects receipt to dispatch
+  with the pump's receive persistence intervals for the other group.
+  `leader_other` does this for reply receipt to match on the leader.
+  `prior_sync` and `prior_window` are overlap measures within existing waits.
+- `follower.json` gives distributions and repeat counts, including mean wait
+  before dispatch of frames subsequently retried. The arm labels in these
+  tables and the base analyzer's `workers` column denote one 32-thread
+  client (solo), two 16-thread clients (pair) and one 32-thread client
+  accessing one directory (oneA, oneB). One-arm-at-a-time verification
+  requires exactly 22,000 CREATEs and 44,000 peer rows per cluster.

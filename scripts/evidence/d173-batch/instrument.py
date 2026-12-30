@@ -121,11 +121,73 @@ edit("server/raft_host.c", """        if (rc == EFS_OK)
         /* Coverage comes only""")
 # Optional second experiment. Record the handoff to the member outbox
 # of each successfully queued data window, including retransmissions.
-if sys.argv[1:] == ["--send"]:
+if sys.argv[1:] == ["--follower"]:
+    # Observe only data and successful non-probe positive matches. No wire
+    # bytes change. The same key can recur, so the reader checks FIFO order.
+    host = "server/raft_host.c"
+    raft = "raft/raft.c"
+    marker = "static void host_sender_take(struct host_outbox *tx, int priority, int index,"
+    edit(host, marker, """
+static void d173_frame(unsigned stage, const uint8_t *p, uint32_t len)
+{
+    if (len < EFS_WIRE_RAFT_HDR_LEN) return;
+    uint64_t first = 0, last = 0;
+    if (p[0] == EFS_RAFT_MSG_AE_REQ && rd32be(p+76)) {
+        first = rd64be(p+44)+1;
+        last = first+rd32be(p+76)-1;
+    } else if (p[0] == EFS_RAFT_MSG_AE_REP && !p[2] && (p[3]&1)) {
+        last = rd64be(p+68);
+    }
+    if (last) d173_event(stage, p[1], rd32be(p+4), rd32be(p+8),
+                         first, last, rd64be(p+28));
+}
+
+""" + marker)
+    for tag, old, arg in [
+        ("E", "    if (outbox_is_ae_rep(heap, len) &&", "heap, len"),
+        ("W", "                if (efs_conn_send_msg(pc, EFS_MSG_RAFT, bufs[sent],",
+         "bufs[sent], lens[sent]"),
+        ("Y", "                BO_COUNT(BO_WIRE_SENT);", "bufs[sent], lens[sent]"),
+        ("O", "                if (pc->last_recv_chan == EFS_CONN_RDMA) {",
+         "bufs[acked], lens[acked]"),
+        ("R", "    if (host_read_control(h,payload,plen)) return EFS_OK;", "payload, plen"),
+        ("G", "            if (BO_ON() && local[i].queued_us)", "local[i].buf, local[i].len"),
+    ]:
+        indent = old[:len(old)-len(old.lstrip())]
+        edit(host, old, f"{indent}d173_frame('{tag}', {arg});\n" + old)
+    edit(raft, "        rc = efs_raft_recv(r, &msgs[i]);", """
+        if (msgs[i].type == EFS_RAFT_MSG_AE_REQ && msgs[i].nentries)
+            d173_event('J', r->group, msgs[i].from, r->id, msgs[i].prev_index+1,
+                       msgs[i].prev_index+msgs[i].nentries, msgs[i].last_log_index);
+        rc = efs_raft_recv(r, &msgs[i]);""")
+    edit(raft, "    r->recv_persisting = 1;", """    r->recv_persisting = 1;
+    uint64_t probe_persist = STAMP();""")
+    edit(raft, "    r->recv_persisting = 0;", """    d173_event('P', r->group, probe_persist, rc, 0, 0, 0);
+    r->recv_persisting = 0;""")
+    # Snapshot the old outstanding interval before the new one is installed.
+    edit(raft, "            BO_COUNT(why);", """            BO_COUNT(why);
+            d173_event('U', r->group, to, r->ae_inflight[to], r->ae_inflight_end[to],
+                       r->ticks-r->ae_inflight_tick[to], why==BO_AE_TIMEOUT);
+            d173_event('T', r->group, r->current_term, ni, ni+m.nentries-1, to, r->id);""")
+    edit(raft, "        if (in->success && r->ae_inflight[in->from])", """
+        d173_event('Z', r->group, in->from, r->ae_inflight[in->from],
+                   r->ae_inflight_end[in->from], in->match_index, in->success);
+        if (in->success && r->ae_inflight[in->from])""")
+    # The pump may be busy with either group's persistence while the other
+    # group's data or replies accumulate. Record slow non-receive sections.
+    for tag, begin, end in [
+        (1, "        host_beat_progress(h);\n        pthread_mutex_lock(&h->mu);\n        if (batch_obs)",
+         "        if (batch_obs) BO_HIST(BH_PUMP_LOCK_US,"),
+        (2, "        if(kv_worker.started) {", "        if(!dispatched)host_publish_cursor("),
+        (3, "        host_snap_import_pump(h);", "        host_obs_roles_report(h, roles, nroles);"),
+    ]:
+        edit(host, begin, f"        uint64_t probe_{tag}=STAMP();\n" + begin)
+        edit(host, end, f"        if (STAMP()-probe_{tag}>=100) d173_event('X', {tag}, probe_{tag}, 0,0,0,0);\n"+end)
+elif sys.argv[1:] == ["--send"]:
     edit("raft/raft.c", "            BO_COUNT(why);", """            BO_COUNT(why);
             d173_event('T', r->group, r->current_term, ni, ni+m.nentries-1, to, r->id);""")
 elif sys.argv[1:]:
-    sys.exit("usage: instrument.py [--send]")
+    sys.exit("usage: instrument.py [--send | --follower]")
 for path, source in changes.items():
     path.write_text((header if path.name != "batch_obs.c" else "") + source)
     print(path.relative_to(root))

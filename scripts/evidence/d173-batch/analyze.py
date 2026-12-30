@@ -11,6 +11,8 @@ from pathlib import Path
 
 ROW = struct.Struct("<8Q")
 WINDOW = [(0, 10000, 32), (10000, 20000, 16)]  # second run uses two 16-worker clients
+FOLLOWER = [(0, 10000, "solo"), (10000, 20000, "pair"),
+            (20000, 21000, "oneA"), (21000, 22000, "oneB")]
 CASES = [(0, 10000, 4), (10000, 20000, 16), (20000, 30000, 32), (30000, 31000, 1)]
 
 
@@ -28,12 +30,12 @@ def stats(values):
                 p99=v[math.ceil(.99 * len(v))-1], maximum=v[-1])
 
 
-def read_member(path):
+def read_member(path, extra=""):
     data = path.read_bytes()
     require(data and len(data) % ROW.size == 0, (path, "partial trace"))
     events = defaultdict(list)
     for pos, (kind, *row) in enumerate(ROW.iter_unpack(data)):
-        require(chr(kind) in "LSKADCFBIT", (path, pos, "failure/rotation/unknown", kind, row))
+        require(chr(kind) in "LSKADCFBIT" + extra, (path, pos, "failure/rotation/unknown", kind, row))
         events[chr(kind)].append(tuple(row))
     return events
 
@@ -199,8 +201,36 @@ def sends(events):
     return queued
 
 
+def through_digest(directory, events):
+    """Keep through five idle seconds after each member's last applied
+    digest index. A graceful shutdown may elect another leader afterwards.
+    Require every replica's full measured prefix, including the idle tail.
+    """
+    import re
+    heads = re.findall(r"kvdigest group=(\d+) applied=(\d+) commit=(\d+)",
+                       (directory/"digest.txt").read_text())
+    limits = {int(g): int(a) for g, a, c in heads if a == c}
+    require(set(limits) == {0, 2} and len(heads) == 6 and
+            all(heads.count((str(g), str(v), str(v))) == 3 for g, v in limits.items()),
+            "unmatched digest indices")
+    for ev in events:
+        ledger(ev)  # also verify barrier coverage for shutdown activity
+        marks = [t for t, g, _, idx, *_ in ev["I"] if idx == limits[g]]
+        require(len(marks) == 2, "missing digest index")
+        until = max(marks) + 5_000_000
+        require(all(t <= until for t, *_ in ev["F"]), "late create")
+        for k in ev:
+            ev[k] = [row for row in ev[k] if row[0] <= until]
+        for g, end in limits.items():
+            require([r[3] for r in ev["L"] if r[1] == g] == list(range(1, end+1)),
+                    ("incomplete digest prefix", g))
+
+
 def analyze(directory, cases):
-    events = [read_member(directory / f"n{i}.bin") for i in range(1, 4)]
+    extra = "EWYORGJPUZX" if cases == FOLLOWER else ""
+    events = [read_member(directory / f"n{i}.bin", extra) for i in range(1, 4)]
+    if cases == FOLLOWER:
+        through_digest(directory, events)
     ledgers = [ledger(e) for e in events]
     for cov, _ in ledgers:
         require(cov.keys() == ledgers[0][0].keys(), "replica log mismatch")
@@ -212,7 +242,7 @@ def analyze(directory, cases):
             ("missing or duplicate successful creates", len(files), len(expected)))
     queued = sends(events)
     prior_match = previous_matches(events)
-    require(bool(queued) == (cases == WINDOW), "wrong workload for trace")
+    require(bool(queued) == (cases in (WINDOW, FOLLOWER)), "wrong workload for trace")
     by_entry = {}
     for row in files:
         row["workers"] = expected[row["file"]]
@@ -255,7 +285,12 @@ def analyze(directory, cases):
                                     behind_prior=sum(r["previous_match_overlap"] > 0 and
                                                      0 <= r["queue_after_previous"] <= 250
                                                      for r in part))
-        timing["active"] = occupancy(part)
+        origins = {r["origin"] for r in part}
+        if len(origins) == 1:
+            timing["active"] = occupancy(part)
+        else:
+            timing["by_origin"] = {o: occupancy([r for r in part if r["origin"] == o])
+                                   for o in origins}
         timing["local_first"] = sum(r["local_vote_us"] < r["first_peer_us"] for r in part)
         timing["by_leader"] = {node: stats(r["append_quorum"] for r in part if r["leader"] == node)
                                for node in (1, 2, 3)}
@@ -265,8 +300,10 @@ def analyze(directory, cases):
         timing["commit_before_submit"] = sum(r["commit_us"] <= r["proposal_return_us"]
                                              for r in part if r["leader"] == r["origin"])
         timing["parents"] = len(set(r["parent"] for r in part))
-        result[w] = dict(clients=2 if cases == WINDOW and w == 16 else 1,
-                         workers_per_client=w, timing_us=timing, members={})
+        paired = (cases == WINDOW and w == 16) or w == "pair"
+        workers = w if cases != FOLLOWER else 16 if paired else 32
+        result[w] = dict(clients=2 if paired else 1,
+                         workers_per_client=workers, timing_us=timing, members={})
     for node, (ev, (cov, batches)) in enumerate(zip(events, ledgers), 1):
         windows = {}
         for _, _, w in cases:
@@ -308,8 +345,9 @@ def analyze(directory, cases):
     (directory/"results.json").write_text(json.dumps(result, indent=2)+"\n")
     for w, row in result.items():
         t = row["timing_us"]
-        print(row["clients"], "x", w, "append to quorum us", t["append_quorum"], "entries/sync",
+        print(row["clients"], "x", row["workers_per_client"], "append to quorum us", t["append_quorum"], "entries/sync",
               [v["entries"]["mean"] for v in row["members"].values()])
+    return events, ledgers, files
 
 
 if __name__ == "__main__":
