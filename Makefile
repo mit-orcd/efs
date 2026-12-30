@@ -751,6 +751,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k548_rebuild_named.py
 	python3 tests/test_d253_formation_complete.py
 	python3 tests/test_d253_inspect.py
+	python3 tests/test_d253_bench_lat.py
 	python3 tests/test_applied_checkpoint_processes.py
 	python3 tests/test_applied_checkpoint_oracle.py
 	python3 tests/test_k566_perror_export.py
