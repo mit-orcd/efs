@@ -13403,9 +13403,15 @@ static int host_gc_lane_swept(struct efs_raft_host *h, efs_ino_t ino, uint64_t g
     static uint8_t val[65536];
     uint8_t key[EFS_KV_KEY_MAX];
     uint32_t kl = 0, vl = sizeof(val);
-    if (efs_kv_key_lane(efs_kv_lane_shard(ino, lane), ino, gen, lane, key, &kl) != EFS_OK)
+    uint32_t shard = efs_kv_lane_shard(ino, lane);
+    struct host_group *g = group_slot(h, efs_raft_shard_group(shard));
+    if (!g || efs_kv_key_lane(shard, ino, gen, lane, key, &kl) != EFS_OK)
         return 0;
-    return efs_kv_get(h->kv, key, kl, val, &vl) == EFS_ERR_NOT_FOUND;
+    /* K664: a row an image has not written yet is missing too. The group's counter is even and unchanged around the
+     * get, or the lane waits for a later pass. */
+    uint64_t was = __atomic_load_n(&g->import_seq, __ATOMIC_SEQ_CST);
+    return !(was & 1) && efs_kv_get(h->kv, key, kl, val, &vl) == EFS_ERR_NOT_FOUND &&
+           __atomic_load_n(&g->import_seq, __ATOMIC_SEQ_CST) == was;
 }
 
 static struct reap_scan_ctx host_reap_ctx[HOST_NGROUPS];
