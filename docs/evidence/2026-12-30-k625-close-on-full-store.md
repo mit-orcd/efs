@@ -139,6 +139,15 @@ binaries and logs under `/data1/05/k625x-9c4956bf00a4`, comparisons under `k625y
 The paths that leave the CLOSE plain or keep the mark (`give-back-kept reason=held` and `reason=mark`) printed in no run: by
 source only.
 
+**An append across a chunk boundary** (`48f12d5520`, src as `9c4956bf00`, fcstor006, `/data1/05/k625z-48f12d5520e8`): the
+appends of `over`, `ovf` and `ovb` cross from the first chunk into the next, so each lists a unit of both. After the reopen an
+`fsync()` of a write confined to the first chunk answers ok and the other mount reads it, the overwrite and every stored byte;
+the whole cell PASS.
+
+**Outside this repair, by source only:** an `EIO` give-up of a `write()` across a chunk boundary discards its chunks whole,
+bytes below the lost byte included. For bytes not yet uploaded each file description open then gets `EIO` at its next
+`fsync()` or `close()`, one opened later gets nothing; a copy uploaded but not yet reported can be dropped with no new error.
+
 **Known limits:** a remainder of many chunks costs up to three calls per ticket under the file's stripe; a mount that ends
 before the pass leaves the plain CLOSE.
 
