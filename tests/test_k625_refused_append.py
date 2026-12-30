@@ -7,7 +7,7 @@ closed: the owner's close() said ENOSPC: the peer's st_size, then its pread() pa
 Then the held descriptor is closed too (the size moves at the last close), and room is given back.
 
 Exit 0 pass, 1 red, 77 not engaged (write() itself refused, or the flush not refused). By hand on a mount host:
-  make -j16 all efsd tests/faults/fullwait-client
+  make -j16 all efsd tests/faults/efsd tests/faults/fullwait-client
   EFS_STORE_ROOT=<run dir> TMPDIR=<run dir> python3 tests/test_k625_refused_append.py
 """
 import errno
@@ -55,7 +55,7 @@ def watch(path):
     return None
 
 
-def cell(cluster, owner, peer):
+def cell(cluster, owner, peer, fds):
     env = cluster.env
 
     def used():
@@ -70,10 +70,11 @@ def cell(cluster, owner, peer):
             f.write(stored)
             f.flush()
             os.fsync(f.fileno())
-    # Fill member 3: large files first, then small ones, each until one is refused.
+    # Fill member 3 from the peer, so the owner has no refusal to remember and its write() is not refused up front
+    # (K176). Large files first, then small ones, each until one is refused.
     for size in (1 << 20, CHUNK, PART):
         for i in range(64):
-            fd = os.open(owner.path / f'fill-{size}-{i}', os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            fd = os.open(peer.path / f'fill-{size}-{i}', os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             _, err = outcome(os.write, fd, k.payload(f'fill-{size}-{i}', size))
             if not err:
                 _, err = outcome(os.fsync, fd)
@@ -86,16 +87,16 @@ def cell(cluster, owner, peer):
     print(f'member 3 full: data_usage_bytes={used()} of {QUOTA}', flush=True)
 
     tails = {name: k.payload(f'k625-{name}', PART) for name in ('held', 'closed')}
-    fds = {}
-    for name in ('held', 'closed'):
+    for name in ('held', 'closed'):  # both written before either flush: a refused flush is remembered too
         fds[name] = os.open(owner.path / name, os.O_WRONLY | os.O_APPEND)
         wrote, err = outcome(os.write, fds[name], tails[name])
         print(f'{name}: write()={wrote} {name_of(err)}', flush=True)
         if err or wrote != PART:
             print('NOTRUN: write() itself was refused, the flush was not reached', flush=True)
             return 77
-        _, err = outcome(os.fsync if name == 'held' else os.close, fds[name])
-        print(f'{name}: {"fsync" if name == "held" else "close"}()={name_of(err)}', flush=True)
+    for name, call, flush in (('held', os.fsync, 'fsync'), ('closed', os.close, 'close')):
+        _, err = outcome(call, fds[name] if name == 'held' else fds.pop(name))
+        print(f'{name}: {flush}()={name_of(err)}', flush=True)
         if err != errno.ENOSPC:
             print('NOTRUN: the flush was not refused ENOSPC', flush=True)
             return 77
@@ -110,7 +111,7 @@ def cell(cluster, owner, peer):
         else:
             closed = (size, tail) in ((CHUNK, b''), (CHUNK + PART, tails[name]))
 
-    _, err = outcome(os.close, fds['held'])
+    _, err = outcome(os.close, fds.pop('held'))
     moved = watch(peer.path / 'held')
     size, tail = look(peer.path / 'held')
     print(f'held, after its last close()={name_of(err)}: peer st_size={size}, moved after '
@@ -135,8 +136,8 @@ def cell(cluster, owner, peer):
 
 
 def main():
-    if not k.fuse_ok() or not (k.root / 'tests/faults/fullwait-client').exists():
-        print('NOTRUN: needs /dev/fuse, fusermount3, efs-fuse and tests/faults/fullwait-client; not a pass')
+    if not k.fuse_ok() or not all((k.root / f'tests/faults/{f}').exists() for f in ('fullwait-client', 'efsd')):
+        print('NOTRUN: needs /dev/fuse, fusermount3, efs-fuse, tests/faults/fullwait-client and tests/faults/efsd; not a pass')
         return 77
     work = Path(tempfile.mkdtemp(prefix='k625-'))
     env = {key: val for key, val in os.environ.items() if not key.startswith('EFS_FAULT_')}
@@ -150,7 +151,12 @@ def main():
         mount_env = dict(cluster.env, EFS_FAULT_FULL_WAIT_MS='1000')
         owner = k.Mount(cluster, 1, 'owner', env=mount_env)
         peer = k.Mount(cluster, 2, 'peer', env=mount_env)
-        return cell(cluster, owner, peer)
+        fds = {}
+        try:
+            return cell(cluster, owner, peer, fds)
+        finally:
+            for fd in fds.values():  # a descriptor left open keeps the mount busy
+                outcome(os.close, fd)
     finally:
         cluster.stop_all()
         print(f'run directory {work} (kept)', flush=True)
