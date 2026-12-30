@@ -121,6 +121,8 @@ static void child(unsigned roots)
     assert(server_compute_roots_usage(&s, usage) == EFS_OK);
     s.nodes[0].used = 2 * EFS_FRAGMENT_SIZE;
     s.fresh_roots = 0;
+    s.nwriters = 2;
+    assert(!server_writer_pool_start(&s));
 
     struct efs_frag_id fresh = key(roots, 10);
     accesses = 0;
@@ -158,6 +160,7 @@ static void child(unsigned roots)
     struct efs_frag_id again = key(roots, 1);
     assert(put(&nv, &again, body, sum, 4, 0) == EFS_OK);
     assert(copies(&s, &ex, again.ino, 0, &root) == 1);
+    server_writer_pool_stop(&s);
     free(body);
     if (failures) {
         fprintf(stderr, "K391 %u roots: FAIL upload after restart walked the storage roots\n", roots);
