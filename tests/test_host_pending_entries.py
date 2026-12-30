@@ -82,6 +82,34 @@ int main(void){
  {
   struct efs_raft_host*h=calloc(1,sizeof(*h));assert(h);pthread_mutex_init(&h->outbox_mu,NULL);h->tx_running=1;
   for(int p=0;p<7;p++){h->tx[p].started=1;pthread_cond_init(&h->tx[p].cv,NULL);}
+  /* The core's empty, prefix-zero ReadIndex request already is the
+   * independent vote. It must occupy exactly one priority slot. */
+  struct host_outbox *read=&h->tx[5];
+  read->preserve_read=1;
+  struct efs_raft_msg vote=message(EFS_RAFT_MSG_AE_REQ,0,5);
+  vote.nentries=0;vote.wire_len=80;vote.prev_index=0;
+  vote.vote_granted=1;vote.last_log_index=42;
+  assert(!host_send(h,&vote) && !vote.wire);
+  assert(read->npri==1 && read->queued_bytes==80 && read->st_enq==1);
+  assert(read->read_probe_context[0]==42 && read->read_probe_term[0]==7 &&
+         read->read_probe_boot[0]==9 && outbox_pure_read_control(read->pri[0].buf,80));
+  /* Data for this exact vote can omit the context, never its prefix,
+   * entries or commit progress. */
+  struct efs_raft_msg payload=message(EFS_RAFT_MSG_AE_REQ,0,5);
+  payload.last_log_index=42;payload.leader_commit=11;
+  assert(!host_send(h,&payload) && !payload.wire);
+  assert(read->npri==1 && read->nent==1 && read->queued_bytes==173);
+  const uint8_t *p=read->ent[0].buf;
+  assert(!rd64be(p+28) && rd64be(p+44)==10 && rd64be(p+60)==11 &&
+         outbox_nentries(p,93)==1 && p[92]=='x');
+  /* A heartbeat with a commit obligation still needs its own escape vote. */
+  struct host_outbox *both=&h->tx[6];both->preserve_read=1;
+  struct efs_raft_msg commit=message(EFS_RAFT_MSG_AE_REQ,2,6);
+  commit.nentries=0;commit.wire_len=80;commit.prev_index=0;
+  commit.vote_granted=1;commit.last_log_index=43;commit.leader_commit=12;
+  assert(!host_send(h,&commit) && !commit.wire);
+  assert(both->npri==2 && both->queued_bytes==160 && rd64be(both->pri[0].buf+60)==12);
+  assert(outbox_pure_read_control(both->pri[1].buf,80) && both->read_probe_context[1]==43);
   struct host_outbox*tx=&h->tx[1];
   assert(send(h,EFS_RAFT_MSG_AE_REQ,0,1)==EFS_OK);
   uint8_t saved[93];memcpy(saved,tx->ent[0].buf,93);

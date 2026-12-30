@@ -1803,6 +1803,15 @@ static void host_read_probe(struct host_outbox *tx,uint8_t *p,uint32_t len)
            outbox_nentries(p,len)>0)memset(p+28,0,8);
         return;
     }
+    /* host_send already owns a bounded slot for p under outbox_mu.
+     * The core's prefix-zero read request is itself the escape vote.
+     * A frame carrying entries or progress still needs the separate vote. */
+    if (outbox_pure_read_control(p,len)) {
+        tx->read_probe_context[gi]=read;
+        tx->read_probe_term[gi]=term;
+        tx->read_probe_boot[gi]=boot;
+        return;
+    }
     if(tx->npri+tx->nent>=HOST_OUTBOX_MAX || tx->queued_bytes>HOST_OUTBOX_BYTES-EFS_WIRE_RAFT_HDR_LEN)return;
     uint8_t *probe=malloc(EFS_WIRE_RAFT_HDR_LEN);if(!probe)return;
     efs_raft_frame_probe(probe,p);
