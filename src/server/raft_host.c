@@ -27842,6 +27842,7 @@ struct host_unlink_prep {
     const struct efs_opid_req *q;
     const struct efs_meta_row *prow, *row;
     const char *name;
+    const uint8_t *image; /* the row DELeted by its bytes; NULL: by iver (a regular file) */
     uint64_t now, iver, rver;
     uint32_t dsh, psh, ish, ash, expiry_anchor, expiry_policy_shard;
     int expiry, stamp_lane, touch_parent, put_ino, last, held;
@@ -27925,8 +27926,10 @@ static int host_unlink_txn_prepare(const struct host_unlink_prep *c)
                 rc = host_prep_ino_delta(h, c->ish, t, parts, c->k_ino, c->ki,
                                          c->id, &prefs[np], c->hint);
             else
-                rc = host_prep_async(h, c->ish, EFS_TXN_EXCL, t, parts, c->k_ino, c->ki,
-                                     c->iver, EFS_TXN_DEL, NULL, 0, &prefs[np], c->hint);
+                rc = c->image ? host_rmdir_victim_prepare(h, c->ish, t, parts, c->k_ino, c->ki, c->image,
+                                                          &prefs[np], c->hint)
+                              : host_prep_async(h, c->ish, EFS_TXN_EXCL, t, parts, c->k_ino, c->ki,
+                                                c->iver, EFS_TXN_DEL, NULL, 0, &prefs[np], c->hint);
             if (rc == EFS_OK)
                 np++;
         }
@@ -27964,6 +27967,7 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
 {
     struct efs_raft_host *h = g_host;
     struct efs_meta_row prow, row;
+    uint8_t image[EFS_META_INO_BYTES];
     struct efs_meta_dentry dent;
     struct efs_meta_stat st;
     uint64_t expired_size=UINT64_MAX;
@@ -28029,7 +28033,7 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
     } else
         dsh = 0;
     if (rc == EFS_OK)
-        rc = efs_meta_apply_resolve_tx(h->kv, parent, name, host_txn_coord, h, &dent, &row);
+        rc = efs_meta_apply_resolve_tx_image(h->kv, parent, name, host_txn_coord, h, &dent, &row, image);
     if (rc == EFS_OK && S_ISDIR(row.mode))
         rc = expiry ? EFS_ERR_INVAL : EFS_ERR_ISDIR;
     if (rc == EFS_OK && expiry) {
@@ -28149,7 +28153,7 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
         if (rc == EFS_OK)
             efs_meta_pack_reap(v_reap, row.generation, row.active_lanes);
     }
-    if (rc == EFS_OK && !put_ino)
+    if (rc == EFS_OK && !put_ino && S_ISREG(row.mode)) /* anything else: the DEL compares the row's bytes (K682) */
         rc = efs_txn_ver_get(h->kv, k_ino, ki, &iver);
     if(rc==EFS_OK && expiry) {
         /* Best-effort telemetry only: do not fail a safe expiry because a
@@ -28213,6 +28217,7 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
                 .k_ino = k_ino, .ki = ki, .k_reap = k_reap, .krl = krl,
                 .v_reap = v_reap, .pd = &pd, .id = &id,
                 .iver = iver, .rver = rver,
+                .image = S_ISREG(row.mode) ? NULL : image,
                 .expiry_change = &expiry_change,
                 .expiry_before = expiry_before,
                 .expiry_policy_key = expiry_policy_key,
@@ -30268,6 +30273,7 @@ struct host_rename_prep {
     const struct efs_txn_parts *parts;
     const struct efs_meta_dentry_drop *drop;
     const struct efs_opid_req *q;
+    const uint8_t *nimage; /* the victim row DELeted by its bytes; NULL: by nver or pinned (a regular file) */
     const struct efs_meta_row *prow, *dprow;
     const char *old_name, *new_name;
     efs_ino_t new_parent, ino;
@@ -30419,6 +30425,9 @@ static int host_rename_txn_prepare(const struct host_rename_prep *c)
             rc = host_rename_room(c, &w, 2);
             if (rc == EFS_OK && c->xput)
                 rc = host_prep_ino_delta(h, c->nsh, t, parts, c->k_nino, c->kn, c->nd, &w.refs[w.np++], c->hint);
+            else if (rc == EFS_OK && c->nimage)
+                rc = host_rmdir_victim_prepare(h, c->nsh, t, parts, c->k_nino, c->kn, c->nimage, &w.refs[w.np++],
+                                               c->hint);
             else if (rc == EFS_OK)
                 rc = host_prep_async(h, c->nsh, EFS_TXN_EXCL, t, parts, c->k_nino, c->kn, c->nver, EFS_TXN_DEL,
                                      NULL, 0, &w.refs[w.np++], c->hint);
@@ -30481,6 +30490,7 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
 {
     struct efs_raft_host *h = g_host;
     struct efs_meta_row prow, dprow, row, nrow;
+    uint8_t nimage[EFS_META_INO_BYTES];
     struct efs_meta_dentry dent, ndent;
     struct efs_meta_stat st;
     struct efs_expiry_change expiry_move;
@@ -30800,7 +30810,7 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
     if (rc == EFS_OK && xist)
         rcov |= (uint8_t)(1u << efs_raft_shard_group(nsh));
     if (rc == EFS_OK && xist) {
-        rc = efs_meta_apply_get_inode(h->kv, ndent.ino, &nrow);
+        rc = efs_meta_apply_get_inode_image(h->kv, ndent.ino, &nrow, nimage);
 #if EFS_FAULTS
         if (rc == EFS_OK)
             host_fault_hold_file("EFS_FAULT_RENAME_HOLD_VICTIM_FILE"); /* K149: after the row read */
@@ -30887,20 +30897,8 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
                 rc = host_read_inode_lanes_reuse(h, nrow.ino, &hint, &lcov);
             }
         }
-        if (rc == EFS_OK) {
-            memset(&cur, 0, sizeof(cur));
-            memset(&one, 0, sizeof(one));
-            rc = efs_meta_apply_readdir(h->kv, nrow.ino, &cur, &one, 1, &nent);
-            if (rc == EFS_OK && nent > 0)
-                rc = EFS_ERR_NOT_EMPTY;
-        }
-        if (rc == EFS_OK) {
-            held = efs_lease_any(h->kv, nrow.ino, nrow.generation);
-            if (held < 0)
-                rc = held;
-            else if (held)
-                rc = EFS_ERR_BUSY;
-        }
+        /* K681: the witnesses the PREPARE validates are observed BEFORE the emptiness check, as in rmdir() (K164): a
+         * name made after this point changes one. nrow (and its used_shards) was read before both: the DEL compares it. */
         if (rc == EFS_OK && hashed_xdir) {
             uint8_t lane;
 
@@ -30927,6 +30925,30 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
                 if (rc == EFS_OK)
                     nxd++;
             }
+        }
+        if (rc == EFS_OK && !hashed_xdir) {
+            rc = efs_kv_key_dseq(nsh, nrow.ino, 0, k_ndseq, &knd);
+            if (rc == EFS_OK)
+                rc = efs_txn_dseq_observe(h->kv, k_ndseq, knd, &gver2);
+        }
+        if (rc == EFS_OK) {
+            memset(&cur, 0, sizeof(cur));
+            memset(&one, 0, sizeof(one));
+            rc = efs_meta_apply_readdir(h->kv, nrow.ino, &cur, &one, 1, &nent);
+            if (rc == EFS_OK && nent > 0)
+                rc = EFS_ERR_NOT_EMPTY;
+        }
+#if EFS_FAULTS
+        /* Test hook: parks a rename over a directory right after its emptiness check. */
+        if (rc == EFS_OK)
+            host_fault_hold_file("EFS_FAULT_RENAME_HOLD_EMPTY_FILE");
+#endif
+        if (rc == EFS_OK) {
+            held = efs_lease_any(h->kv, nrow.ino, nrow.generation);
+            if (held < 0)
+                rc = held;
+            else if (held)
+                rc = EFS_ERR_BUSY;
         }
         if (rc == EFS_OK && (same ? prow.nlink : dprow.nlink) < 3)
             rc = EFS_ERR_PROTO;
@@ -31100,8 +31122,6 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
         rc = efs_kv_key_dseq(dsh, new_parent, d_lane, k_ddseq, &kdsq);
     if (rc == EFS_OK && xist)
         rc = efs_kv_key_inode(nsh, nrow.ino, k_nino, &kn);
-    if (rc == EFS_OK && xist && xdir && !hashed_xdir)
-        rc = efs_kv_key_dseq(nsh, nrow.ino, 0, k_ndseq, &knd);
     if (rc == EFS_OK && is_dir) {
         rc = efs_kv_key_pver(ish, row.ino, k_pver, &kpv);
         if (rc == EFS_OK)
@@ -31109,10 +31129,9 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
         if (rc == EFS_OK)
             wr64be(v_pver, row.parent_version);
     }
-    if (rc == EFS_OK && xist && !xput && !ug.on) /* the pin carries the row's image, not its version */
+    /* A regular victim is DELeted by version (or pinned); anything else by the row's bytes (K681, K682). */
+    if (rc == EFS_OK && xist && !xput && !ug.on && S_ISREG(nrow.mode))
         rc = efs_txn_ver_get(h->kv, k_nino, kn, &nver);
-    if (rc == EFS_OK && xist && xdir && !hashed_xdir)
-        rc = efs_txn_dseq_observe(h->kv, k_ndseq, knd, &gver2);
     if (rc == EFS_OK && xist && !xdir && !xput)
         rc = efs_txn_ver_get(h->kv, k_reap, krl, &rver);
 #if EFS_FAULTS
@@ -31181,7 +31200,7 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
                 .kdsq = kdsq, .k_par = k_par, .kp = kp, .k_dpar = k_dpar, .kdp = kdp, .k_ino = k_ino, .ki = ki,
                 .k_pver = k_pver, .kpv = kpv, .v_pver = v_pver, .k_nino = k_nino, .kn = kn, .k_ndseq = k_ndseq,
                 .knd = knd, .k_reap = k_reap, .krl = krl, .v_reap = v_reap, .pd = &pd, .dd = &dd, .id = &id,
-                .nd = &nd, .gv = gv, .ngv = ngv, .xdseq = xdseq, .nxd = nxd, .hint = &hint,
+                .nd = &nd, .nimage = xist && !S_ISREG(nrow.mode) ? nimage : NULL, .gv = gv, .ngv = ngv, .xdseq = xdseq, .nxd = nxd, .hint = &hint,
             };
 
             rc = host_rename_txn_prepare(&rp);

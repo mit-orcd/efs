@@ -6,8 +6,8 @@
 
 __thread efs_ino_t efs_meta_apply_rows_ino;
 
-int efs_meta_apply_get_inode(struct efs_kv *kv, efs_ino_t ino,
-                             struct efs_meta_row *out)
+int efs_meta_apply_get_inode_image(struct efs_kv *kv, efs_ino_t ino, struct efs_meta_row *out,
+                                   uint8_t *image)
 {
     uint8_t key[EFS_KV_KEY_MAX], val[INO_VAL];
     uint32_t klen = 0, vlen;
@@ -22,7 +22,15 @@ int efs_meta_apply_get_inode(struct efs_kv *kv, efs_ino_t ino,
     rc = kv_get_copy(kv, key, klen, val, sizeof(val), &vlen);
     if (rc != EFS_OK)
         return rc;
+    if (image)
+        memcpy(image, val, sizeof(val));
     return efs_kv_decode_result(kv, key, klen, unpack_inode(val, vlen, out));
+}
+
+int efs_meta_apply_get_inode(struct efs_kv *kv, efs_ino_t ino,
+                             struct efs_meta_row *out)
+{
+    return efs_meta_apply_get_inode_image(kv, ino, out, NULL);
 }
 
 /* K161: the row of a directory an apply is about to use as a parent. A directory made by a cross-group MKDIR is an
@@ -46,22 +54,32 @@ int efs_meta_apply_get_parent_row(struct efs_kv *kv, efs_ino_t ino, struct efs_m
 
 /* Handler reads must observe committed replacements even when an old row
  * exists. Apply readers use the plain getter and never contact a coordinator. */
-int inode_read_tx(struct efs_kv *kv, efs_ino_t ino,
+static int inode_read_tx_image(struct efs_kv *kv, efs_ino_t ino,
                           efs_txn_coord_fn coord, void *ctx,
                           struct efs_txn_pending *pend,
-                          struct efs_meta_row *out)
+                          struct efs_meta_row *out, uint8_t *image)
 {
     uint8_t key[EFS_KV_KEY_MAX], val[INO_VAL];
     uint32_t klen = 0, vlen = sizeof(val);
     int rc;
     if (!coord)
-        return efs_meta_apply_get_inode(kv, ino, out);
+        return efs_meta_apply_get_inode_image(kv, ino, out, image);
     rc = efs_kv_key_inode(efs_kv_inode_shard(ino), ino, key, &klen);
     if (rc == EFS_OK)
         rc = efs_txn_read_ex(kv, key, klen, coord, ctx, val, &vlen, pend);
     if (rc != EFS_OK)
         return rc;
+    if (image)
+        memcpy(image, val, sizeof(val));
     return efs_kv_decode_result(kv, key, klen, unpack_inode(val, vlen, out));
+}
+
+int inode_read_tx(struct efs_kv *kv, efs_ino_t ino,
+                          efs_txn_coord_fn coord, void *ctx,
+                          struct efs_txn_pending *pend,
+                          struct efs_meta_row *out)
+{
+    return inode_read_tx_image(kv, ino, coord, ctx, pend, out, NULL);
 }
 
 int efs_meta_apply_get_inode_tx(struct efs_kv *kv, efs_ino_t ino,
@@ -313,10 +331,9 @@ int efs_meta_apply_resolve(struct efs_kv *kv, efs_ino_t parent, const char *name
  * efs_meta_apply_resolve: it cannot ask a coordinator. Sep 23 freeze:
  * rmdir of d-fcstor011-1-22 returned ENOENT while the name existed,
  * because the creating txn's RESOLVE had not landed. */
-int efs_meta_apply_resolve_tx(struct efs_kv *kv, efs_ino_t parent,
-                              const char *name, efs_txn_coord_fn coord,
-                              void *ctx, struct efs_meta_dentry *dent,
-                              struct efs_meta_row *row)
+int efs_meta_apply_resolve_tx_image(struct efs_kv *kv, efs_ino_t parent, const char *name,
+                                    efs_txn_coord_fn coord, void *ctx, struct efs_meta_dentry *dent,
+                                    struct efs_meta_row *row, uint8_t *image)
 {
     struct efs_meta_dentry d;
     struct efs_meta_row r;
@@ -325,7 +342,7 @@ int efs_meta_apply_resolve_tx(struct efs_kv *kv, efs_ino_t parent,
     rc = efs_meta_apply_lookup_tx(kv, parent, name, coord, ctx, &d);
     if (rc != EFS_OK)
         return rc;
-    rc = efs_meta_apply_get_inode_tx(kv, d.ino, coord, ctx, &r);
+    rc = inode_read_tx_image(kv, d.ino, coord, ctx, NULL, &r, image);
     if (rc == EFS_ERR_NOT_FOUND)
         return efs_meta_apply_rows_ino = d.ino, EFS_ERR_IO; /* I9: dentry without a row is not absence */
     if (rc != EFS_OK)
@@ -335,6 +352,14 @@ int efs_meta_apply_resolve_tx(struct efs_kv *kv, efs_ino_t parent,
     if (row)
         *row = r;
     return EFS_OK;
+}
+
+int efs_meta_apply_resolve_tx(struct efs_kv *kv, efs_ino_t parent,
+                              const char *name, efs_txn_coord_fn coord,
+                              void *ctx, struct efs_meta_dentry *dent,
+                              struct efs_meta_row *row)
+{
+    return efs_meta_apply_resolve_tx_image(kv, parent, name, coord, ctx, dent, row, NULL);
 }
 
 static void hop_from_row(struct efs_meta_path_hop *h, const struct efs_meta_row *r)

@@ -395,7 +395,7 @@ def census(src):
             fn = m.group(1)
         if fn == 'host_get_dir_row':
             continue
-        plain[fn] = plain.get(fn, 0) + len(re.findall(r'efs_meta_apply_get_inode\(', line))
+        plain[fn] = plain.get(fn, 0) + len(re.findall(r'efs_meta_apply_get_inode(?:_image)?\(', line))  # K681: with the row's bytes
         helper[fn] = helper.get(fn, 0) + len(re.findall(r'host_get_dir_row\(', line))
     return ({k: v for k, v in plain.items() if v}, {k: v for k, v in helper.items() if v})
 
