@@ -1278,17 +1278,32 @@ static int merge_scan(struct kv_lsm *l, int private_read,
     }
     for (;;) {
         uint32_t win = nsrc;
+        const struct msrc *second = NULL;
+        int tied;
 
+        /* Keep the two lowest heads. Strict comparison preserves the
+         * newest source on ties, including a winning tombstone. */
         for (i = 0; i < nsrc; i++) {
             if (src[i].done)
                 continue;
+            if (second && kv_key_cmp(src[i].key, src[i].klen, second->key,
+                                      second->klen) >= 0)
+                continue;
             if (win == nsrc ||
                 kv_key_cmp(src[i].key, src[i].klen, src[win].key,
-                           src[win].klen) < 0)
+                           src[win].klen) < 0) {
+                if (win != nsrc)
+                    second = &src[win];
                 win = i;
+            } else {
+                second = &src[i];
+            }
         }
         if (win == nsrc)
             break;
+        tied = second && kv_key_cmp(src[win].key, src[win].klen, second->key,
+                                    second->klen) == 0;
+consume:
         if (!kv_has_prefix(src[win].key, src[win].klen, prefix, plen))
             break; /* ordered, so nothing further can match */
         if (bound && bound->consumed == bound->max_keys) {
@@ -1314,7 +1329,7 @@ static int merge_scan(struct kv_lsm *l, int private_read,
             memcpy(bound->last,src[win].key,src[win].klen);
             bound->last_len=src[win].klen;bound->consumed++;
         }
-        for (i = 0; i < nsrc; i++) {
+        for (i = 0; tied && i < nsrc; i++) {
             if (src[i].done || i == win)
                 continue;
             if (kv_key_cmp(src[i].key, src[i].klen, src[win].key,
@@ -1327,6 +1342,12 @@ static int merge_scan(struct kv_lsm *l, int private_read,
         rc = kv_msrc_advance(l, &src[win], seek, seek_len);
         if (rc != EFS_OK)
             goto out;
+        /* With no ties, no other iterator moved. Reuse this winner only
+         * while strictly ahead. Equality needs a fresh precedence check. */
+        if (!tied && !src[win].done &&
+            (!second || kv_key_cmp(src[win].key, src[win].klen, second->key,
+                                   second->klen) < 0))
+            goto consume;
     }
 
 out:
