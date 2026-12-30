@@ -90,8 +90,12 @@ int efs_client_rpc_flock(efs_export_id_t ex, efs_ino_t ino, uint32_t op, uint64_
 static int open_wait_barrier(struct efs_open_ref*r,uint64_t o,uint32_t p,uint64_t a,uint64_t b,int all){(void)o;(void)p;(void)a;(void)b;(void)all;assert(!r->waits&&!r->wait_count&&!g_open_wait_nodes);return EFS_OK;}
 void efs_client_append_closed(efs_ino_t i){assert(i==42);}
 /* K625: no append of this mount is unstored in these cells, so the last release does not try the give-back. */
-static int give_back_due(efs_ino_t i){(void)i;return 0;}
+static __thread efs_ino_t t_give_back_held __attribute__((unused));
+static int give_back_due(efs_ino_t i,int*slot){(void)i;(void)slot;return 0;}
 static void append_unlock(efs_ino_t i){(void)i;abort();}
+void efs_client_give_back_unclaim(int slot){(void)slot;abort();}
+void efs_open_give_back_try(efs_ino_t i){(void)i;}
+void efs_open_give_back_done(void){}
 int efs_client_give_back_drop(efs_ino_t i){(void)i;abort();}
 static int efs_open_flock_release_locked(efs_ino_t i,uint64_t o){assert(!g_open_wait_nodes);return efs_client_rpc_flock(g_client.export_id,i,EFS_FLOCK_UN,o);}
 static void efs_fuse_plock_release_desc(fuse_ino_t i,struct fuse_file_info *f){(void)i;(void)f;}

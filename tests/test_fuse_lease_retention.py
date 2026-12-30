@@ -113,8 +113,12 @@ static void *fixture_calloc(size_t n,size_t size) {
 static unsigned append_closed;
 void efs_client_append_closed(efs_ino_t ino){assert(ino==42);append_closed++;}
 /* K625: no append of this mount is unstored in these cells, so the last release does not try the give-back. */
-static int give_back_due(efs_ino_t i){(void)i;return 0;}
+static __thread efs_ino_t t_give_back_held __attribute__((unused));
+static int give_back_due(efs_ino_t i,int*slot){(void)i;(void)slot;return 0;}
 static void append_unlock(efs_ino_t i){(void)i;abort();}
+void efs_client_give_back_unclaim(int slot){(void)slot;abort();}
+void efs_open_give_back_try(efs_ino_t i){(void)i;}
+void efs_open_give_back_done(void){}
 int efs_client_give_back_drop(efs_ino_t i){(void)i;abort();}
 '''
 for name in ('wb_lock_budget','efs_open_note','efs_open_set_leased','efs_open_retry_order','efs_close_note','efs_open_release_pending_run','efs_open_release_pending','efs_open_close_unadmitted','open_retry_better','efs_open_drain_pending','efs_open_lease_resume_wait','efs_open_acquire_fileid_run','efs_open_acquire_fileid_mode','efs_open_acquire_fileid','efs_open_acquire','efs_open_adopt','efs_open_acquire_created'):

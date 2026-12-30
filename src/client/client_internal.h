@@ -317,6 +317,9 @@ void efs_client_append_reserved(efs_ino_t ino, uint64_t content_epoch);
 void efs_client_append_closed(efs_ino_t ino);
 /* K625/D256 (write.c): the give-back at the last release on a full store. */
 uint64_t efs_client_append_granted(efs_ino_t ino);
+void efs_client_append_stored(efs_ino_t ino, uint64_t size);
+int efs_client_give_back_claim(efs_ino_t ino);
+void efs_client_give_back_unclaim(int slot);
 int efs_client_give_back_drop(efs_ino_t ino);
 void efs_client_give_back_kept(efs_ino_t ino, const char *reason, int rc);
 /* K273: note a staged append's end; whether a write ending at `end` must publish the file first. */

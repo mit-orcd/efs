@@ -285,6 +285,8 @@ int efs_client_give_back_drop(efs_ino_t ino) { (void)ino; abort(); }
 void efs_client_give_back_kept(efs_ino_t ino, const char *reason, int rc) { (void)ino; (void)reason; (void)rc; abort(); }
 int efs_append_flush_report(const char *caller, efs_ino_t ino) { (void)caller; (void)ino; abort(); }
 int append_lock_flush(efs_ino_t ino) { (void)ino; abort(); }
+int efs_client_give_back_claim(efs_ino_t ino) { (void)ino; abort(); }
+void efs_client_give_back_unclaim(int slot) { (void)slot; abort(); }
 void append_unlock(efs_ino_t ino) { (void)ino; abort(); }
 void efs_client_stage_unpin(efs_ino_t ino) { (void)ino; stage_unpins++; }
 int efs_client_stat_refresh(efs_ino_t ino, struct efs_inode *out)

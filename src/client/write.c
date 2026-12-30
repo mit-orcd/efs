@@ -4324,7 +4324,10 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         }
         report_units_published(usent, nusent);
         for (uint32_t k = 0; k < in; k++)
+        {
             efs_client_published_raise(irecs[k].ino, irecs[k].size);
+            efs_client_append_stored(irecs[k].ino, irecs[k].size);
+        }
         /* Held-back units stay dirty for the next REPORT; a sync caller
          * waits for them (efs_client_report_dirty_ino). */
         nuheld = report_units_remark(uheld, nuheld);
@@ -12167,6 +12170,18 @@ void efs_client_append_staged(efs_ino_t ino, uint64_t end)
     pthread_mutex_unlock(&g_size_owed_mu);
 }
 
+/* A REPORT of this mount applied a size: an append that ends at or below it is stored (K625 reads `granted`). */
+void efs_client_append_stored(efs_ino_t ino, uint64_t size)
+{
+    if (!__atomic_load_n(&g_size_owed_n, __ATOMIC_RELAXED))
+        return;
+    pthread_mutex_lock(&g_size_owed_mu);
+    struct size_owed *o = *report_owed_find(ino);
+    if (o && size >= o->granted)
+        o->granted = 0;
+    pthread_mutex_unlock(&g_size_owed_mu);
+}
+
 /* End of the last append staged here and not yet seen published; 0 none. */
 uint64_t efs_client_append_granted(efs_ino_t ino)
 {
@@ -12950,15 +12965,19 @@ void efs_client_give_back_kept(efs_ino_t ino, const char *reason, int rc)
     fprintf(stderr, "give-back-kept ino=%llu reason=%s rc=%d\n", (unsigned long long)ino, reason, rc);
 }
 
-/* 1: a REPORT of ino is in flight or unresolved; arriving after the take-back it would be an ordinary publication. */
-static int pub_unresolved(efs_ino_t ino)
+/* The file's publication slot, without waiting; < 0: a REPORT or a write() of it holds one. Held over the drop, so
+ * that no REPORT of the file starts or runs beside it. */
+int efs_client_give_back_claim(efs_ino_t ino)
 {
-    int held = 0;
     pthread_mutex_lock(&g_client.dirty_mu);
-    for (int i = 0; i < PUB_SLOTS && !held; i++)
-        held = pub_slot_holds(i, ino);
+    int slot = pub_try_report_locked(ino);
     pthread_mutex_unlock(&g_client.dirty_mu);
-    return held;
+    return slot < 0 ? -1 : slot;
+}
+
+void efs_client_give_back_unclaim(int slot)
+{
+    pub_release(slot);
 }
 
 /* The chunk that holds `from` keeps its bytes below it. A whole image needs a record of this mount's own bytes to be
@@ -12986,7 +13005,8 @@ static int give_back_prepare(efs_ino_t ino, uint64_t from)
 
 /* D256: the last release of ino on this mount, its flush just refused for room. Drops what is not stored from the
  * first unfinished append on (the published size: no append of this mount that is not stored starts below it).
- * 1: dropped, the caller's CLOSE gives the reservations back. Caller holds the open-edge and append stripes. */
+ * 1: dropped, the caller's CLOSE gives the reservations back. Caller holds the open-edge and append stripes and the
+ * file's publication slot. */
 int efs_client_give_back_drop(efs_ino_t ino)
 {
     struct efs_inode row;
@@ -12998,10 +13018,6 @@ int efs_client_give_back_drop(efs_ino_t ino)
     uint64_t lost = UINT64_MAX, from = efs_client_published(ino, &lost), end = efs_client_append_granted(ino);
     if (end <= from)
         return 0; /* every append is stored */
-    if (pub_unresolved(ino)) {
-        efs_client_give_back_kept(ino, "report-unresolved", EFS_ERR_BUSY);
-        return 0;
-    }
     if (!give_back_prepare(ino, from)) {
         efs_client_give_back_kept(ino, "record", EFS_ERR_NOMEM);
         return 0;

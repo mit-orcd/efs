@@ -19371,8 +19371,9 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
             memcpy(back+17,q.id.client_uuid,EFS_OPID_UUID_LEN);
             wr32be(back+33,q.id.session_epoch);wr64be(back+37,q.id.seq);
             rc=host_give_back_append(h,back);
-            /* Unfinished: BUSY, nothing proposed; the retained CLOSE comes again. */
-            if(rc!=EFS_OK){out->rc=EFS_ERR_BUSY;out->leader_hint=hint;return;}
+            /* Unfinished: nothing proposed. What can end by itself is BUSY and the retained CLOSE comes again; a
+             * superseded session is FENCED, an unreadable row or a store error is its own error. */
+            if(rc!=EFS_OK){out->rc=rc==EFS_ERR_STALE?EFS_ERR_BUSY:rc;out->leader_hint=hint;return;}
         }
         cmd=plain;
     }

@@ -152,6 +152,9 @@ int efs_open_intr_fired(struct efs_open_intr *in);
 
 pthread_mutex_t *open_edge_mu(efs_ino_t ino);
 int efs_close_note(efs_ino_t ino, int *leased);
+/* K625: a releaser tries to store before it takes the edge stripe, and says when it is done. */
+void efs_open_give_back_try(efs_ino_t ino);
+void efs_open_give_back_done(void);
 int efs_open_release_pending(efs_ino_t ino);
 int efs_open_close_unadmitted(efs_ino_t ino);
 unsigned efs_open_retained(void);
