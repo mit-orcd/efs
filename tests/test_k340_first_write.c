@@ -127,12 +127,26 @@ static void run(unsigned roots)
     assert(accesses >= 1);
     assert(copies(&s, &ex, id.ino, 0, &root) == 1 && root == first_root);
     assert(s.nodes[0].used == 4 * EFS_FRAGMENT_SIZE && server_compute_local_usage(&s) == 4 * EFS_FRAGMENT_SIZE); /* id, id2, idlow, idrb; the duplicate adds none */
-    /* An unclaimed key on non-fresh roots walks every root. */
+    /* K391: after the inventory, an unclaimed key on non-fresh roots consults
+     * its index; without the index it still walks every root. */
     struct efs_frag_id id3 = id;
     id3.chunk_index = 2;
     accesses = 0;
     assert(put(&nv, &id3, body, sum, 7, 1) == EFS_OK);
+    assert(accesses == 0);
+    assert(copies(&s, &ex, id3.ino, id3.chunk_index, &root) == 1);
+#ifndef K340_BASELINE
+    up_fail();
+    struct efs_frag_id id4 = id;
+    id4.chunk_index = 3;
+    accesses = 0;
+    assert(put(&nv, &id4, body, sum, 8, 0) == EFS_OK);
     assert(accesses == roots);
+    assert(copies(&s, &ex, id4.ino, id4.chunk_index, &root) == 1);
+    efs_tls_chunk_gen = 7;
+    assert(server_find_fragment_root(&s, &ex, id.ino, id.chunk_index, 0) == first_root);
+    efs_tls_chunk_gen = 0;
+#endif
     free(body);
 }
 
