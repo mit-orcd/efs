@@ -1780,7 +1780,7 @@ int efs_client_report_admit(uint64_t records)
                 (unsigned long long)report_timeouts);
         /* A drain that ends before the line is joined is seen on joining. */
         pthread_mutex_unlock(&g_client.dirty_mu);
-        meta_flush_enqueue_in(0, 0);
+        meta_flush_enqueue(0);
         pthread_mutex_lock(&g_client.dirty_mu);
         /* With no wait scope: report_admit_ms, as the thread deadline allows. */
         rc = efs_line_wait(&report_room, &g_client.dirty_mu, report_fits, &need,
