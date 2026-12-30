@@ -203,19 +203,24 @@ int main(void)
  /* D92: a cache right is used only on a mount not known fenced whose session was shown ACTIVE under 30 s ago. */
  identity.session_epoch=1;
  reset();existing=1;query_salt=ACTIVE1;session_proof_ms=0;
- assert(efs_client_session_usable()==EFS_OK && calls==1);
- assert(efs_client_session_usable()==EFS_OK && calls==1);           /* a fresh proof: no request */
+ assert(efs_client_session_usable(EFS_IO_TIMEOUT_MS)==EFS_OK && calls==1);
+ assert(efs_client_session_usable(EFS_IO_TIMEOUT_MS)==EFS_OK && calls==1);           /* a fresh proof: no request */
  session_proof_ms-=EFS_IO_TIMEOUT_MS;                               /* as old as the bound: ask again */
- assert(efs_client_session_usable()==EFS_OK && calls==2);
+ assert(efs_client_session_usable(EFS_IO_TIMEOUT_MS)==EFS_OK && calls==2);
+ /* K668: read() from a kept view asks once the proof is as old as its own bound. */
+ assert(efs_client_session_usable(EFS_READ_KEPT_ATTR_MS)==EFS_OK && calls==2);
+ session_proof_ms-=EFS_READ_KEPT_ATTR_MS;
+ assert(efs_client_session_usable(EFS_IO_TIMEOUT_MS)==EFS_OK && calls==2);
+ assert(efs_client_session_usable(EFS_READ_KEPT_ATTR_MS)==EFS_OK && calls==3);
  reset();existing=1;query_salt=ACTIVE1;fail_receive=99;session_proof_ms=0;
- assert(efs_client_session_usable()==EFS_ERR_NO_QUORUM && !g_client.session_fenced && !session_proof_ms);
+ assert(efs_client_session_usable(EFS_IO_TIMEOUT_MS)==EFS_ERR_NO_QUORUM && !g_client.session_fenced && !session_proof_ms);
  reset();existing=1;query_salt=2|((uint64_t)EFS_SESSION_ACTIVE<<32);session_proof_ms=0;
- assert(efs_client_session_usable()==EFS_ERR_FENCED && g_client.session_fenced);
- calls=0;assert(efs_client_session_usable()==EFS_ERR_FENCED && !calls);
+ assert(efs_client_session_usable(EFS_IO_TIMEOUT_MS)==EFS_ERR_FENCED && g_client.session_fenced);
+ calls=0;assert(efs_client_session_usable(EFS_IO_TIMEOUT_MS)==EFS_ERR_FENCED && !calls);
  reset();existing=1;query_salt=1|((uint64_t)EFS_SESSION_FENCING<<32);session_proof_ms=0;
- assert(efs_client_session_usable()==EFS_ERR_FENCED && g_client.session_fenced);
+ assert(efs_client_session_usable(EFS_IO_TIMEOUT_MS)==EFS_ERR_FENCED && g_client.session_fenced);
  reset();session_proof_ms=0;                                        /* the owner row is gone */
- assert(efs_client_session_usable()==EFS_ERR_FENCED && g_client.session_fenced);
+ assert(efs_client_session_usable(EFS_IO_TIMEOUT_MS)==EFS_ERR_FENCED && g_client.session_fenced);
  puts("mount session start/check and shard admission: one CREATE at mount, no create on admission, fence latch, redirects, bounded retries, ambiguity and deadline PASS");
 }
 '''

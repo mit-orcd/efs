@@ -2760,12 +2760,13 @@ static int read_round_check(efs_ino_t ino, uint64_t size_epoch, uint32_t ci0,
  * range inside it holds file bytes while the epoch stands, whichever of GETATTR and GETCHUNKS the servers answer
  * first. A range reaching past it does not: a size newer than the mappings would read a peer's append as zeros.
  * An open (the map fence) forgets the entry. */
-#define READ_KNOWN_SLOTS 64u
+#define READ_KNOWN_SLOTS 1024u
 static struct read_known {
     efs_ino_t ino;
     uint64_t opened, generation, epoch, size, revision;
     uint32_t ahead; /* 1 + the chunk group last asked ahead under this view */
     int moved;      /* the last view found a new revision: send both again, or a writer makes every read serial */
+    uint64_t sent_ms; /* K668: efs_client_boot_ms() taken before the GETATTR that said this view was sent */
 } read_known[READ_KNOWN_SLOTS];
 /* K263 (c): a pull's mappings share one snapshot id. They stay current while GETATTR returns the (generation, epoch,
  * revision) this client had received before it sent that pull: every publication moves revision (K121, the lane
@@ -2781,13 +2782,28 @@ static struct read_known *read_known_slot(efs_ino_t ino)
     return &read_known[(((uint64_t)ino * 0x9E3779B97F4A7C15ull) >> 32) % READ_KNOWN_SLOTS];
 }
 
-static void read_known_note(efs_ino_t ino, uint64_t opened, const struct efs_inode *row)
+/* K668: whether a read() of [off, off + size) may take the kept view k without asking for the file's attributes; the
+ * caller also needs a session proof younger than EFS_READ_KEPT_ATTR_MS. right: the read was admitted under this
+ * mount's exclusive right (a second line: a shared read goes to efs_client_read() by efs_client_strict_ino and never gets
+ * here). opened: the file's open fence, which every hand-back of the right moves. newest: the newest
+ * truncate epoch any reply showed. held: the view's mappings cover the range. An end of file is never answered.
+ * now: efs_client_boot_ms(). A view asked for EFS_READ_KEPT_ATTR_MS ago or longer is asked for again, so a wrong answer
+ * (K664: a member importing an image) does not stay; using a view does not renew its time. */
+static int read_view_kept(const struct read_known *k, efs_ino_t ino, uint64_t off, size_t size, int right,
+                          uint64_t opened, int unsaved, uint64_t newest, int held, uint64_t now)
+{
+    return size && right && k->ino == ino && off + size <= k->size && k->opened == opened && !unsaved &&
+           newest <= k->epoch && held &&
+           k->sent_ms && now - k->sent_ms < EFS_READ_KEPT_ATTR_MS;
+}
+
+static void read_known_note(efs_ino_t ino, uint64_t opened, const struct efs_inode *row, uint64_t sent_ms)
 {
     pthread_mutex_lock(&read_known_mu);
     struct read_known *k = read_known_slot(ino);
     uint32_t ahead = k->ino == ino && k->opened == opened && k->generation == row->generation &&
                      k->epoch == row->content_epoch && k->revision == row->revision ? k->ahead : 0;
-    *k = (struct read_known){ino, opened, row->generation, row->content_epoch, row->size, row->revision, ahead, 0};
+    *k = (struct read_known){ino, opened, row->generation, row->content_epoch, row->size, row->revision, ahead, 0, sent_ms};
     pthread_mutex_unlock(&read_known_mu);
 }
 
@@ -2822,8 +2838,8 @@ static int read_held(efs_ino_t ino, uint32_t ci0, uint32_t ci1, uint64_t end, co
     pthread_mutex_lock(&g_client.idx_mu);
     for (uint32_t ci = ci0; ok && ci < ci1; ci++) {
         struct efs_chunk_entry ce;
-        ok = efs_export_get_chunk(&g_client.export, ino, ci, &ce) == 0 && ce.map_snap &&
-             (!snap || ce.map_snap == snap);
+        ok = efs_export_get_chunk(&g_client.export, ino, ci, &ce) == 0 && ce.map_snap && !ce.pull_first &&
+             (!snap || ce.map_snap == snap); /* pull_first: this mount committed it and the mapping is the older one */
         if (ok)
             snap = ce.map_snap;
     }
@@ -2869,6 +2885,26 @@ static int read_view_paired(efs_ino_t ino, uint64_t off, size_t size, struct efs
     pthread_mutex_lock(&read_known_mu);
     struct read_known k = *read_known_slot(ino);
     pthread_mutex_unlock(&read_known_mu);
+    /* K668: under this mount's exclusive right no other mount has changed the file since the view was noted. */
+    uint64_t newest;
+    if (size && efs_client_read_right && efs_client_epoch_seen(ino, &newest) == EFS_OK) {
+        uint32_t first = (uint32_t)(off / cs), last = (uint32_t)((off + size - 1) / cs) + 1;
+        if (read_view_kept(&k, ino, off, size, efs_client_read_right, efs_client_map_open_stamp(ino),
+                           efs_client_ino_has_unpublished_data(ino), newest,
+                           read_held(ino, first, last, off + size, &k), efs_client_boot_ms()) &&
+            efs_client_session_usable(EFS_READ_KEPT_ATTR_MS) == EFS_OK) {
+            efs_client_map_held(ino, first, last, efs_client_map_clock());
+            /* The read takes its size and epoch from the row; nothing else of it. */
+            *row = (struct efs_inode){.ino = ino, .generation = k.generation, .content_epoch = k.epoch,
+                                      .size = k.size, .revision = k.revision};
+            /* This round is answered from the kept view. It notes nothing: a view that renewed its own time would never be
+             * asked for again, and a wrong answer noted once (K664) would stay. */
+            efs_client_read_right = 2;
+            if (efs_dcache_trace_on())
+                fprintf(stderr, "read kept ino=%llu off=%llu\n", (unsigned long long)ino, (unsigned long long)off);
+            return 1;
+        }
+    }
     if (!size || k.ino != ino || off + size > k.size || k.opened != efs_client_map_open_stamp(ino) ||
         ino == efs_client_strict_ino || efs_client_ino_has_unpublished_data(ino))
         return 0;
@@ -2877,9 +2913,11 @@ static int read_view_paired(efs_ino_t ino, uint64_t off, size_t size, struct efs
         return 0;
     /* Each pair holds one pooled connection while it takes a second: bound them so the pool cannot wait on itself. */
     int ok = 0, same = 0;
+    uint64_t sent = 0; /* when this round's GETATTR left */
     if (__atomic_add_fetch(&read_pairs, 1, __ATOMIC_ACQ_REL) <= g_client.conn_pool_size / 4) {
         int held = !k.moved && read_held(ino, ci0, ci1, off + size, &k);
         uint64_t asked = efs_client_map_clock();
+        sent = efs_client_boot_ms();
         efs_node_id_t nid;
         struct efs_conn *conn = efs_client_rpc_getattr_send(ino, &nid);
         if (conn) {
@@ -2892,7 +2930,7 @@ static int read_view_paired(efs_ino_t ino, uint64_t off, size_t size, struct efs
                 if (same && read_held(ino, ci0, ci1, off + size, &k)) {
                     efs_client_map_held(ino, ci0, ci1, asked);
                 } else { /* changed: GETATTR then GETCHUNKS, tagged with what it just said */
-                    read_known_note(ino, k.opened, row);
+                    read_known_note(ino, k.opened, row, sent);
                     map_rc = efs_client_pull_chunks_range(ino, ci0, ci1);
                 }
             }
@@ -2903,7 +2941,7 @@ static int read_view_paired(efs_ino_t ino, uint64_t off, size_t size, struct efs
     }
     __atomic_sub_fetch(&read_pairs, 1, __ATOMIC_ACQ_REL);
     if (ok) {
-        read_known_note(ino, k.opened, row);
+        read_known_note(ino, k.opened, row, sent);
         if (same) {
             read_ahead_map(ino, ci0, &k, cs);
         } else {
@@ -2928,6 +2966,7 @@ static int read_open_view(efs_ino_t ino, uint64_t off, size_t size,
         return EFS_OK;
     uint64_t opened = efs_client_map_open_stamp(ino);
     int unpublished = efs_client_ino_has_unpublished_data(ino);
+    uint64_t sent = efs_client_boot_ms();
     int rc = efs_client_data_view(ino, row);
     if (rc == EFS_ERR_NOT_FOUND && efs_client_stage_is_open(ino) &&
         efs_client_stat_local(ino, row) == EFS_OK && row->nlink == 0) {
@@ -2937,7 +2976,7 @@ static int read_open_view(efs_ino_t ino, uint64_t off, size_t size,
     if (rc != EFS_OK)
         return rc;
     if (!unpublished && !efs_client_ino_has_unpublished_data(ino))
-        read_known_note(ino, opened, row);
+        read_known_note(ino, opened, row, sent);
     if (!size || off >= row->size)
         return EFS_OK;
     uint64_t end = row->size < off + size ? row->size : off + size;
@@ -3705,15 +3744,27 @@ int efs_client_read_open(efs_ino_t ino, uint64_t offset, size_t size,
             return EFS_ERR_IO;
         struct efs_inode inode;
         int leased, moved = 0;
+        if (efs_client_read_right)
+            efs_client_read_right = 1;
         int rc = read_open_view(ino, offset, size, &inode, &leased);
         if (rc != EFS_OK)
             return EFS_ERR_IO;
         rc = client_read_run(ino, offset, size, buf, out_len, &moved,
                              leased ? NULL : &inode);
+        /* K668: a kept mapping may name fragments the servers have moved since: ask once, and only then fail. Both
+         * rounds run under ll_read()'s one deadline, and client_read_run() starts no round after it. */
+        if ((rc == EFS_ERR_NOT_FOUND || rc == EFS_ERR_DECODE || rc == EFS_ERR_CHECKSUM || rc == EFS_ERR_IO) &&
+            efs_client_read_right == 2) {
+            efs_client_read_right = 0;
+            efs_client_map_opened(ino); /* the held mapping is asked for again, whatever the revision says */
+            *out_len = 0;
+            continue;
+        }
         if (rc != EFS_OK)
             return rc == EFS_ERR_BUSY || rc == EFS_ERR_NET ? EFS_ERR_IO : rc;
         if (!moved)
             return EFS_OK;
+        efs_client_read_right = 0; /* K668: a retry asks; a repeat from the same kept view could not move on */
         *out_len = 0;
         round += moved != READ_CHANGED;
     }

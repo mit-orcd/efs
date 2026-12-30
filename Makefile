@@ -321,6 +321,7 @@ test-report-pressure:
 	python3 tests/test_k398_foreign_majority.py
 	python3 tests/test_k398_fsync_fence.py
 	python3 tests/test_k398_ten_store.py
+	python3 tests/test_k398_reader_pass.py
 	python3 tests/test_node_reprobe.py
 	python3 tests/test_node_probe_exchange.py
 	python3 tests/test_node_probe_exchange.py short_read
@@ -1126,6 +1127,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_put_window_chunk.py
 	python3 tests/test_k185_read.py
 	python3 tests/test_k401_prefetch.py
+	python3 tests/test_k668_view_kept.py
+	python3 tests/test_k668_read_recall.py
 	python3 tests/test_k401_stale_image.py
 	python3 tests/test_query_capacity_mount.py
 	python3 tests/test_rollup_allocation_failure.py
@@ -1505,6 +1508,8 @@ test-client-memory: tests/test_reply_buffers tests/test_bufpool tests/test_buf_m
 	python3 tests/test_read_refs_window.py
 	python3 tests/test_k185_read.py
 	python3 tests/test_k401_prefetch.py
+	python3 tests/test_k668_view_kept.py
+	python3 tests/test_k668_read_recall.py
 	python3 tests/test_k401_stale_image.py
 	python3 tests/test_client_memory.py
 	python3 tests/test_client_allocator.py
@@ -2388,6 +2393,7 @@ test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k543_overlap_lin
 	python3 tests/test_k548_mounted.py
 	python3 tests/test_k548_mounted.py down
 	python3 tests/test_k548_mounted.py resync
+	python3 tests/test_k668_stale_read.py
 # K416: the fault-build units and harnesses. Its own fault libefs.a in FAULT_UNITS_DIR, never the plain $(LIB), so
 # a case behind EFS_FAULTS cannot be skipped silently. FAULT_UNITS_DIR and FAULT_UNITS_EXTRA (e.g. -fsanitize=thread,
 # with its own LDFLAGS and a separate dir) give the tsan run. The target needs EFS_STORE_ROOT (the run's store

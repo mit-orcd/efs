@@ -38,6 +38,8 @@ code = r'''
 #include <string.h>
 struct efs_client g_client;
 __thread efs_ino_t efs_client_strict_ino;
+__thread int efs_client_read_right;
+void efs_client_map_opened(efs_ino_t i){(void)i;abort();}
 #define client_read_run(i,o,n,b,l,m,v) ((void)(i),(void)(o),(void)(n),(void)(b),(void)(l),(void)(m),(void)(v),abort(),EFS_ERR_IO)
 static int read_open_view(efs_ino_t i,uint64_t o,size_t n,struct efs_inode *r,int *l)
 {(void)i;(void)o;(void)n;(void)r;*l=0;abort();return EFS_ERR_IO;}
