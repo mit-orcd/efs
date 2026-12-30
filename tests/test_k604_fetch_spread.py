@@ -61,8 +61,8 @@ int main(void){
     unsigned d = distinct();
     printf("K604: 8 batches of 8 chunk fetches ran on %u distinct workers of %u data workers\n", d, data);
     efs_client_read_pools_stop();
-    /* spread: every fetch of the 64 could have its own worker; the base gives 15 */
-    if (d < 64) { printf("K604 FAIL: batches overlap on the same workers\n"); return 1; }
+    /* spread: the 64 fetches use every data worker (62; two workers take mapping jobs only); the base gives 15 */
+    if (d < data) { printf("K604 FAIL: batches overlap on the same workers and leave others idle\n"); return 1; }
     printf("K604 PASS\n");
     return 0;
 }
