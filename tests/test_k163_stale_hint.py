@@ -33,7 +33,7 @@ class Node(ctypes.Structure):  # struct efs_node (include/efs/common.h)
 
 
 class NodeList(ctypes.Structure):  # struct efs_msg_list_nodes_reply, EFS_MAX_NODES 16
-    _fields_ = [('node_count', ctypes.c_uint32), ('nodes', Node * 16)]
+    _fields_ = [('node_count', ctypes.c_uint32), ('nodes', Node * 16), ('mode', ctypes.c_uint32)]
 
 
 def exact(sock, n):

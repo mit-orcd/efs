@@ -46,6 +46,9 @@ int efs_kv_group_import(struct efs_kv *kv, uint8_t group, const uint8_t *data,
  * is two read windows and one batch, independent of the image sizes. The files
  * may be unlinked after open. A half-applied import is not resumed: a new open
  * diffs the incoming image against the then-current local image. */
+/* Reads the whole image and writes nothing: 1 and *kind if a row's kind, or the kind of the key a version, intent, guard or reduce key wraps, matches; 0 if
+ * none does; a negative error for an image that cannot be read. */
+int efs_kv_image_find_kind(const char *path, uint8_t group, int (*match)(uint8_t kind), uint8_t *kind);
 struct efs_kv_import;
 int efs_kv_import_open(struct efs_kv *kv, uint8_t group, const char *incoming,
                        const char *local, struct efs_kv_import **out);

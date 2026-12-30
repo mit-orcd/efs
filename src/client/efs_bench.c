@@ -101,6 +101,25 @@ static int bench_node_index(efs_node_id_t nid)
     return -1;
 }
 
+static int bench_put_refused;
+
+static int bench_receive_put(struct efs_conn *conn, uint8_t *kind, uint8_t *status)
+{
+    void *payload = NULL;
+    uint32_t len = 0;
+    int rc = efs_conn_recv_msg(conn, kind, &payload, &len);
+    if (rc == EFS_OK)
+        rc = efs_mode_refusal_decode(*kind, payload, len, EFS_MSG_BENCH_PUT);
+    if (rc == EFS_OK) {
+        if (len != 1 || !payload)
+            rc = EFS_ERR_PROTO;
+        else
+            *status = *(const uint8_t *)payload;
+    }
+    free(payload);
+    return rc;
+}
+
 /* sticky_conns[membership_index] holds a checked-out pool conn for the
  * worker lifetime. Pass NULL to use short-lived borrows.
  * Success = ≥2 acks (same 2+1 quorum as the FUSE client PUT path). */
@@ -222,7 +241,8 @@ static int put_chunk_fanout(efs_ino_t ino, uint32_t chunk_index,
     int64_t deadline_ms = (int64_t)ts0.tv_sec * 1000 +
                           (int64_t)ts0.tv_nsec / 1000000 + EFS_IO_TIMEOUT_MS;
 
-    while (acks < 2) {
+    int refused = 0;
+    while (acks < 2 && !refused) {
         struct pollfd pfds[EFS_NUM_FRAGMENTS];
         int map[EFS_NUM_FRAGMENTS];
         int npoll = 0;
@@ -247,8 +267,12 @@ static int put_chunk_fanout(efs_ino_t ino, uint32_t chunk_index,
             efs_node_id_t nid = nodes[i];
             int idx = idxs[i];
             uint8_t reply_type = 0, status = 0;
-            if (efs_conn_recv_u8_reply(conns[i], &reply_type, &status) != 0 ||
-                reply_type != reply_type_want || status != ok_status) {
+            int rc = bench_receive_put(conns[i], &reply_type, &status);
+            if (rc == EFS_ERR_METADATA_ONLY) {
+                refused = 1;
+                break;
+            }
+            if (rc != EFS_OK || reply_type != reply_type_want || status != ok_status) {
                 efs_client_conn_drop(nid, conns[i]);
                 efs_client_node_note_fail(nid);
                 if (sticky_conns && idx >= 0)
@@ -267,7 +291,7 @@ static int put_chunk_fanout(efs_ino_t ino, uint32_t chunk_index,
             conns[i] = NULL;
             pending[i] = 0;
         }
-        if (acks >= 2)
+        if (acks >= 2 || refused)
             break;
         if (npoll == 0)
             break;
@@ -292,8 +316,12 @@ static int put_chunk_fanout(efs_ino_t ino, uint32_t chunk_index,
             efs_node_id_t nid = nodes[i];
             int idx = idxs[i];
             uint8_t reply_type = 0, status = 0;
-            if (efs_conn_recv_u8_reply(conns[i], &reply_type, &status) != 0 ||
-                reply_type != reply_type_want || status != ok_status) {
+            int rc = bench_receive_put(conns[i], &reply_type, &status);
+            if (rc == EFS_ERR_METADATA_ONLY) {
+                refused = 1;
+                break;
+            }
+            if (rc != EFS_OK || reply_type != reply_type_want || status != ok_status) {
                 efs_client_conn_drop(nid, conns[i]);
                 efs_client_node_note_fail(nid);
                 if (sticky_conns && idx >= 0)
@@ -321,11 +349,13 @@ static int put_chunk_fanout(efs_ino_t ino, uint32_t chunk_index,
             continue;
         efs_node_id_t nid = nodes[i];
         int idx = idxs[i];
-        if (acks >= 2) {
+        if (!refused && acks >= 2) {
             if (efs_conn_reply_watch(conns[i]) == EFS_CONN_REPLY_READY) {
                 uint8_t reply_type = 0, status = 0;
-                if (efs_conn_recv_u8_reply(conns[i], &reply_type, &status) == 0 &&
-                    reply_type == reply_type_want) {
+                int rc = bench_receive_put(conns[i], &reply_type, &status);
+                if (rc == EFS_ERR_METADATA_ONLY)
+                    refused = 1;
+                if (rc == EFS_OK && reply_type == reply_type_want) {
                     if (status == ok_status && idx >= 0 &&
                         (uint32_t)idx < EFS_MAX_NODES)
                         per_node_bytes[idx] += bench_frag_len;
@@ -341,7 +371,8 @@ static int put_chunk_fanout(efs_ino_t ino, uint32_t chunk_index,
                 sticky_conns[idx] = NULL;
         } else {
             efs_client_conn_drop(nid, conns[i]);
-            efs_client_node_note_fail(nid);
+            if (!refused)
+                efs_client_node_note_fail(nid);
             if (sticky_conns && idx >= 0)
                 sticky_conns[idx] = NULL;
         }
@@ -349,6 +380,11 @@ static int put_chunk_fanout(efs_ino_t ino, uint32_t chunk_index,
         pending[i] = 0;
     }
 
+    if (refused) {
+        if (!__atomic_exchange_n(&bench_put_refused, 1, __ATOMIC_RELAXED))
+            fprintf(stderr, "metadata-only cluster: BENCH_PUT is not available\n");
+        return EFS_ERR_METADATA_ONLY;
+    }
     return (acks >= 2) ? EFS_OK : EFS_ERR_NO_QUORUM;
 }
 
@@ -381,7 +417,7 @@ static void *worker_main(void *arg)
     for (int i = 0; i < EFS_MAX_NODES; i++)
         sticky[i] = NULL;
 
-    while (now_sec() < a->deadline) {
+    while (!__atomic_load_n(&bench_put_refused, __ATOMIC_RELAXED) && now_sec() < a->deadline) {
         uint64_t seq = next_chunk();
         uint32_t chunk_index = (uint32_t)(seq & 0xffffffffu);
         efs_ino_t net_ino = ino + (seq >> 20);
@@ -409,7 +445,7 @@ static void *worker_main(void *arg)
 
 /* Normal client lifecycle: committed membership, a session for identified
  * mutations/tickets, and the same dcache/REPORT batch machinery as FUSE. */
-static int discover_client(const char *seed, const char *export_name)
+static int discover_client(const char *seed, const char *export_name, int data)
 {
     char host[64]; uint16_t port;
     if (parse_host_port(seed, host, sizeof(host), &port)) return EFS_ERR_INVAL;
@@ -424,14 +460,20 @@ static int discover_client(const char *seed, const char *export_name)
     g_client.export.root.shard_count = 1u << EFS_KV_SHARD_BITS;
     g_client.export.chunk_size = EFS_DEFAULT_CHUNK_SIZE;
     efs_client_setup_mount_token();
-    int rc = efs_client_discover_nodes(&g_client, host, port);
+    /* only a run that moves file bytes needs members with fragment storage (D173) */
+    int rc = data ? efs_client_discover_mount_nodes(&g_client, host, port)
+                  : efs_client_discover_nodes(&g_client, host, port);
+    if (rc == EFS_ERR_METADATA_ONLY) {
+        fprintf(stderr, "metadata-only cluster: efs-bench needs fragment storage\n");
+        return rc;
+    }
     if (rc == EFS_OK) rc = efs_client_view_mount();
     return rc;
 }
 
-static int published_client_start(const char *seed, const char *export_name)
+static int published_client_start(const char *seed, const char *export_name, int data)
 {
-    int rc = discover_client(seed, export_name);
+    int rc = discover_client(seed, export_name, data);
     if (rc == EFS_OK) rc = efs_client_session_start();
     if (rc != EFS_OK) {
         fprintf(stderr, "bench client initialization: %s (%d)\n", efs_strerror(rc), rc);
@@ -665,7 +707,7 @@ static int run_data_bench(const char *seed, const char *export_name, int reading
                           uint64_t id, double seconds, int want_perf)
 {
     double started = now_sec();
-    int rc = published_client_start(seed, export_name);
+    int rc = published_client_start(seed, export_name, 1);
     if (rc != EFS_OK) return 1;
     char name[80];
     snprintf(name, sizeof(name), "bench-data-%llu-w*/payload", (unsigned long long)id);
@@ -759,6 +801,10 @@ struct meta_file {
     char name[META_NAME_LEN];
     char path[META_PATH_LEN];
 };
+
+/* The interruption driver needs a record of every positive reply even
+ * if a later operation fails. stdout is line buffered by main. */
+static int meta_confirm;
 
 struct meta_state {
     char root_name[64];
@@ -878,6 +924,26 @@ static void meta_end(struct meta_warg *a, uint64_t since)
     a->lat[a->nlat++] = mono_ns() - since;
 }
 
+/* An empty-file CREATE commits the inode. These two namespace benchmarks
+ * never write that file. The data writer's staging path would reserve a
+ * REPORT_CHUNKS slot for it, which a metadata-only member cannot drain. */
+static int bench_create_empty(efs_ino_t parent, const char *name, efs_ino_t *ino)
+{
+    struct efs_inode row = {0};
+    uint64_t prior = efs_client_rpc_deadline_ms();
+    if (!prior)
+        efs_client_rpc_set_deadline_ms((uint64_t)(now_sec() * 1000) + EFS_IO_TIMEOUT_MS);
+    int rc = efs_client_rpc_create(g_client.export_id, parent, name, S_IFREG | 0644,
+                                   0, 0, 0, NULL, &row);
+    efs_client_rpc_set_deadline_ms(prior);
+    if (rc != EFS_OK) return rc;
+    if (!row.ino || row.parent != parent || !S_ISREG(row.mode) ||
+        row.size || strncmp(row.name, name, sizeof(row.name)))
+        return EFS_ERR_PROTO;
+    *ino = row.ino;
+    return EFS_OK;
+}
+
 static void *meta_worker(void *arg)
 {
     struct meta_warg *a = arg;
@@ -896,6 +962,9 @@ static void *meta_worker(void *arg)
                 continue;
             }
             st->dirs[i].ino = ino;
+            if (meta_confirm && printf("confirmed %llu %s %llu\n",
+                    (unsigned long long)EFS_ROOT_INO, st->dirs[i].name, (unsigned long long)ino) < 0)
+                a->fail++;
             a->ops++;
         }
         break;
@@ -906,15 +975,18 @@ static void *meta_worker(void *arg)
             int write = st->write_size && st->write_buf;
             efs_ino_t ino = 0;
             uint64_t t = meta_begin(a);
-            if (!write)
-                ino = efs_client_create(st->dirs[di].ino, st->files[i].name, S_IFREG | 0644, 0, 0);
-            else if (bench_create_held(st->dirs[di].ino, st->files[i].name, 0, 0, &ino, &held) != EFS_OK)
-                ino = 0;
-            if (ino == 0) {
+            int rc = write ? bench_create_held(st->dirs[di].ino, st->files[i].name,
+                                                0, 0, &ino, &held)
+                           : bench_create_empty(st->dirs[di].ino, st->files[i].name, &ino);
+            if (rc != EFS_OK || !ino) {
+                if (!a->first_rc) a->first_rc = rc ? rc : EFS_ERR_PROTO;
                 meta_end(a, t);
                 a->fail++;
                 continue;
             }
+            if (meta_confirm && printf("confirmed %llu %s %llu\n",
+                    (unsigned long long)st->dirs[di].ino, st->files[i].name, (unsigned long long)ino) < 0)
+                a->fail++;
             __atomic_store_n(&st->files[i].ino, ino, __ATOMIC_RELEASE);
             st->files[i].dir_idx = di;
             if (write) {
@@ -1180,7 +1252,7 @@ static int read_saved_paths(const char *seed, const char *export_name, const cha
 {
     FILE *f = fopen(list, "r");
     if (!f) { perror(list); return 1; }
-    int rc = discover_client(seed, export_name);
+    int rc = discover_client(seed, export_name, 0);
     if (rc != EFS_OK) {
         fprintf(stderr, "read-only discovery failed: %d\n", rc);
         fclose(f);
@@ -1242,7 +1314,7 @@ static int run_meta_bench(const char *seed, const char *export_name,
         return 1;
     }
 
-    if (published_client_start(seed, export_name) != EFS_OK) return 1;
+    if (published_client_start(seed, export_name, write_size != 0) != EFS_OK) return 1;
 
     if (nworkers < 1)
         nworkers = g_client.conn_pool_size;
@@ -1450,6 +1522,358 @@ static void bench_fatal_install(void)
     sigaction(SIGBUS, &sa, NULL);
 }
 
+/* A batch covers [start, end). Visit one slot in each parent in turn so
+ * independent directories can progress together. Keep only the parent IDs. */
+struct fill_batch {
+    unsigned cap, start, end, first, dirs, next, count, failed;
+    efs_ino_t parents[64];
+    double until;
+};
+
+static unsigned fill_number(const struct fill_batch *b, unsigned slot)
+{
+    return (b->first + slot % b->dirs) * b->cap + slot / b->dirs;
+}
+
+static int fill_capacity_ok(unsigned cap)
+{
+    return cap == 1000 || cap == 50000 || cap == 200000;
+}
+
+/* Limit the exclusive end independently of the per-job file count.
+ * Leave room to round the final parent up to its full capacity. */
+enum { FILL_ID_LIMIT = 1u << 28 };
+
+static int fill_range_ok(unsigned start, unsigned count)
+{
+    return start <= FILL_ID_LIMIT && count <= FILL_ID_LIMIT - start;
+}
+
+static int fill_check(void)
+{
+    struct fill_batch last = {.cap=50000, .first=267600000/50000, .dirs=2};
+    if (!fill_range_ok(267600000, 100000) ||
+        fill_number(&last, 99999) != 267699999 ||
+        !fill_range_ok(FILL_ID_LIMIT - 1, 1) ||
+        fill_range_ok(FILL_ID_LIMIT - 1, 2) ||
+        fill_range_ok(FILL_ID_LIMIT + 1, 0)) return 1;
+    if (!fill_capacity_ok(1000) || !fill_capacity_ok(50000) || !fill_capacity_ok(200000) ||
+        fill_capacity_ok(0) || fill_capacity_ok(999)) return 1;
+    for (unsigned start = 0; start < 35; ++start) {
+        for (unsigned end = start + 1; end <= 70; ++end) {
+            struct fill_batch b = {.cap=7, .first=start/7, .dirs=(end-1)/7-start/7+1};
+            unsigned seen[70] = {0};
+            for (unsigned k = 0; k < b.dirs * b.cap; ++k) {
+                unsigned id = fill_number(&b, k);
+                if (id >= start && id < end) ++seen[id];
+            }
+            for (unsigned id = 0; id < 70; ++id)
+                if (seen[id] != (id >= start && id < end)) return 1;
+        }
+    }
+    puts("PASS exact counts across full and partial directories");
+    return 0;
+}
+
+static int fill_compare(const void *a, const void *b)
+{
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+/* While a directory splits, one name may arrive from both the old and
+ * the new lane. Check the sorted distinct names against the entire plan. */
+static int fill_count(efs_ino_t parent, unsigned first, unsigned expected)
+{
+    uint32_t source = 0, done = 0;
+    char cursor[EFS_MAX_NAME] = "";
+    char **names = NULL;
+    size_t total = 0, space = 0, distinct = 0;
+    int rc = EFS_OK, match = 1;
+    while (!done) {
+        struct efs_inode rows[EFS_READDIR_MAX];
+        uint32_t n = EFS_READDIR_MAX;
+        rc = efs_client_rpc_readdir_cur(g_client.export_id, parent, rows, &n, &source, cursor, &done);
+        if (rc != EFS_OK) goto out;
+        for (uint32_t i = 0; i < n; ++i) {
+            if (total == space) {
+                if (space > SIZE_MAX / sizeof(*names) / 2) { rc = EFS_ERR_NOMEM; goto out; }
+                space = space ? 2 * space : expected;
+                char **tmp = realloc(names, space * sizeof(*names));
+                if (!tmp) { rc = EFS_ERR_NOMEM; goto out; }
+                names = tmp;
+            }
+            names[total] = strndup(rows[i].name, sizeof(rows[i].name));
+            if (!names[total]) { rc = EFS_ERR_NOMEM; goto out; }
+            ++total;
+        }
+    }
+    if (total) qsort(names, total, sizeof(*names), fill_compare);
+    for (size_t i = 0; i < total; ++i) {
+        if (i && !strcmp(names[i-1], names[i])) continue;
+        char want[32];
+        snprintf(want, sizeof(want), "f%012zu", first + distinct);
+        if (strcmp(want, names[i])) match = 0;
+        ++distinct;
+    }
+    if (distinct != expected || !match) rc = EFS_ERR_INVAL;
+    printf("parent %llu first %u listed %zu distinct %zu expected %u plan %s\n",
+           (unsigned long long)parent, first, total, distinct, expected, rc ? "different" : "ok");
+out:
+    for (size_t i = 0; i < total; ++i) free(names[i]);
+    free(names);
+    return rc;
+}
+
+static void *fill_worker(void *arg)
+{
+    struct fill_batch *b = arg;
+    while (!__atomic_load_n(&b->failed, __ATOMIC_RELAXED)) {
+        unsigned k = __atomic_fetch_add(&b->next, 1, __ATOMIC_RELAXED);
+        if (k >= b->cap * b->dirs || (b->until && now_sec() >= b->until)) break;
+        unsigned id = fill_number(b, k);
+        if (id < b->start || id >= b->end) continue;
+        char name[32];
+        snprintf(name, sizeof(name), "f%012u", id);
+        efs_ino_t parent = b->parents[k % b->dirs];
+        efs_ino_t ino = 0;
+        int rc = bench_create_empty(parent, name, &ino);
+        if (rc != EFS_OK) {
+            fprintf(stderr, "create %s rc=%d parent=%llu\n", name, rc, (unsigned long long)parent);
+            __atomic_store_n(&b->failed, 1, __ATOMIC_RELAXED);
+            break;
+        }
+        __atomic_fetch_add(&b->count, 1, __ATOMIC_RELAXED);
+    }
+    return NULL;
+}
+
+static int run_fill(int argc, char **argv)
+{
+    if (argc == 3 && !strcmp(argv[2], "check")) return fill_check();
+    if (argc != 7) return 1;
+    unsigned values[4];
+    for (int i = 0; i < 4; ++i) {
+        const char *arg = argv[i + 3];
+        char *end;
+        errno = 0;
+        unsigned long v = strtoul(arg, &end, 10);
+        if (errno || !*arg || *end || *arg == '-' || v > FILL_ID_LIMIT) return 1;
+        values[i] = (unsigned)v;
+    }
+    unsigned cap = values[0], start = values[1], count = values[2], workers = values[3];
+    if (!fill_capacity_ok(cap)) {
+        fprintf(stderr, "--meta-fill: capacity must be 1000, 50000 or 200000\n");
+        return 1;
+    }
+    if (workers > 64 ||
+        count > (1u << 20) || (!count && (start || !workers)) ||
+        !fill_range_ok(start, count) || (!workers && start % cap)) return 1;
+    struct fill_batch b = {.cap=cap, .start=start, .first=start/cap,
+                           .end=count ? start+count : cap*32};
+    b.dirs = (b.end - 1) / cap - b.first + 1;
+    if (b.dirs > 64 || published_client_start(argv[2], "default", 0) != EFS_OK) return 1;
+    int failed = 1;
+    for (unsigned i = 0; i < b.dirs; ++i) {
+        char path[64];
+        if (count) snprintf(path, sizeof(path), "/fill-%u-%u", cap, b.first + i);
+        else snprintf(path, sizeof(path), "/profile-%u-%u", workers, i);
+        /* Zero workers verifies a saved batch without creating anything. */
+        if (!workers || (!i && start % cap)) {
+            struct efs_inode row;
+            if (efs_client_lookup(path, &row) || !S_ISDIR(row.mode) ||
+                (workers && fill_count(row.ino, b.first * cap, start % cap))) goto finish;
+            b.parents[i] = row.ino;
+        } else {
+            b.parents[i] = efs_client_create(EFS_ROOT_INO, path + 1, S_IFDIR | 0755, 0, 0);
+            if (!b.parents[i]) goto finish;
+        }
+    }
+    pthread_t threads[64];
+    unsigned launched = 0;
+    if (!workers) goto verify;
+    double start_time = now_sec();
+    if (!count) b.until = start_time + 60;
+    printf("start %.6f\n", start_time);
+    for (; launched < workers; ++launched) {
+        if (pthread_create(&threads[launched], NULL, fill_worker, &b)) {
+            __atomic_store_n(&b.failed, 1, __ATOMIC_RELAXED);
+            break;
+        }
+    }
+    while (b.until && now_sec() < b.until && !__atomic_load_n(&b.failed, __ATOMIC_RELAXED)) {
+        printf("sample %.6f %u\n", now_sec(), __atomic_load_n(&b.count, __ATOMIC_RELAXED));
+        usleep(100000);
+    }
+    for (unsigned i = 0; i < launched; ++i) pthread_join(threads[i], NULL);
+    double elapsed = now_sec() - start_time;
+    printf("created %u seconds %.6f rate %.3f\n", b.count, elapsed, b.count / elapsed);
+    if (b.failed || (count ? b.count != count : !b.count || b.count == b.end)) goto finish;
+verify:
+    for (unsigned i = 0; count && i < b.dirs; ++i) {
+        unsigned n = b.end - (b.first + i) * cap;
+        if (fill_count(b.parents[i], (b.first + i) * cap, n < cap ? n : cap)) goto finish;
+    }
+    failed = 0;
+finish:
+    if (efs_client_shutdown() != EFS_OK) failed = 1;
+    return failed;
+}
+
+/* Read a retained fill without creating a fixture. Resolve a stratified
+ * sample of inode numbers before timing getattr. A newline starts the
+ * clock once the observer is ready. */
+#define FILL_SAMPLES 65536u
+struct read_plan {
+    unsigned cap, files, workers, samples;
+    int attributes, missing;
+    efs_ino_t *parents, *inodes;
+    uint64_t end;
+    unsigned next, failed;
+};
+
+struct read_result {
+    struct read_plan *plan;
+    uint64_t *ns;
+    size_t count, capacity;
+    uint64_t member[2][4]; /* group 0 or 2, then ambiguous or member 1..3 */
+};
+
+static unsigned read_id(const struct read_plan *p, unsigned slot)
+{
+    return (unsigned)((uint64_t)slot * p->files / p->samples);
+}
+
+static void *read_filled(void *arg)
+{
+    struct read_result *r = arg;
+    struct read_plan *p = r->plan;
+    while (mono_ns() < p->end && !__atomic_load_n(&p->failed, __ATOMIC_RELAXED)) {
+        if (r->count == r->capacity) {
+            size_t cap = r->capacity ? r->capacity * 2 : 16384;
+            uint64_t *ns = realloc(r->ns, cap * sizeof(*ns));
+            if (!ns) goto fail;
+            r->capacity = cap;
+            r->ns = ns;
+        }
+        /* Keep the original stride for 2^16 samples. For smaller fixtures
+         * the prime 65537 is coprime to every possible sample count. */
+        unsigned k = __atomic_fetch_add(&p->next, 1, __ATOMIC_RELAXED);
+        unsigned stride = p->samples == FILL_SAMPLES ? 40503u : 65537u;
+        unsigned slot = (uint64_t)k * stride % p->samples;
+        unsigned id = read_id(p, slot);
+        char name[32];
+        snprintf(name, sizeof(name), "%c%012u", p->missing ? 'x' : 'f', id);
+        efs_ino_t key = p->attributes ? p->inodes[slot] : p->parents[id / p->cap];
+        struct efs_inode row;
+        uint64_t start = mono_ns();
+        int rc = p->attributes ? efs_client_rpc_getattr(g_client.export_id, key, &row)
+                               : efs_client_rpc_lookup(g_client.export_id, key, name, &row);
+        uint64_t elapsed = mono_ns() - start;
+        if (rc != (p->missing ? EFS_ERR_NOT_FOUND : EFS_OK) ||
+            (!p->missing && (!S_ISREG(row.mode) || !row.ino ||
+                             (p->attributes && row.ino != key)))) {
+            fprintf(stderr, "read failed slot=%u rc=%d\n", slot, rc);
+            goto fail;
+        }
+        uint64_t mask = efs_client_rpc_last_sent();
+        unsigned member = mask == 1 ? 1 : mask == 2 ? 2 : mask == 4 ? 3 : 0;
+        ++r->member[(efs_kv_inode_shard(key) & 1) ? 0 : 1][member];
+        r->ns[r->count++] = elapsed;
+    }
+    return NULL;
+fail:
+    __atomic_store_n(&p->failed, 1, __ATOMIC_RELAXED);
+    return NULL;
+}
+
+/* --meta-fill-read SEED CAP FILES WORKERS lookup|getattr|missing */
+static int run_fill_read(int argc, char **argv)
+{
+    if (argc != 7) return 1;
+    struct read_plan p = {0};
+    unsigned *fields[] = {&p.cap, &p.files, &p.workers};
+    for (unsigned i = 0; i < 3; ++i) {
+        const char *s = argv[3+i];
+        char *end;
+        unsigned long x = strtoul(s, &end, 10);
+        if (!*s || *end || *s == '-' || x > FILL_ID_LIMIT) return 1;
+        *fields[i] = (unsigned)x;
+    }
+    p.attributes = !strcmp(argv[6], "getattr");
+    p.missing = !strcmp(argv[6], "missing");
+    if ((!p.attributes && !p.missing && strcmp(argv[6], "lookup")) ||
+        !fill_capacity_ok(p.cap) || !p.files ||
+        (p.workers != 1 && p.workers != 32)) return 1;
+    if (published_client_start(argv[2], "default", 0) != EFS_OK) return 1;
+    int failed = 1;
+    struct read_result results[32] = {0};
+    pthread_t threads[32];
+    unsigned dirs = (p.files + p.cap - 1) / p.cap;
+    p.parents = calloc(dirs, sizeof(*p.parents));
+    p.samples = p.files < FILL_SAMPLES ? p.files : FILL_SAMPLES;
+    p.inodes = calloc(p.samples, sizeof(*p.inodes));
+    uint64_t *latency = NULL;
+    if (!p.parents || !p.inodes) goto out;
+    struct efs_inode row;
+    for (unsigned i = 0; i < dirs; ++i) {
+        char path[64];
+        snprintf(path, sizeof(path), "/fill-%u-%u", p.cap, i);
+        if (efs_client_lookup(path, &row) || !S_ISDIR(row.mode)) goto out;
+        p.parents[i] = row.ino;
+    }
+    for (unsigned k = 0; p.attributes && k < p.samples; ++k) {
+        unsigned id = read_id(&p, k);
+        char name[32];
+        snprintf(name, sizeof(name), "f%012u", id);
+        if (efs_client_rpc_lookup(g_client.export_id, p.parents[id/p.cap], name, &row) ||
+            !S_ISREG(row.mode) || !row.ino) goto out;
+        p.inodes[k] = row.ino;
+    }
+    puts("ready");
+    if (getchar() != '\n') goto out;
+    unsigned launched = 0;
+    uint64_t start = mono_ns();
+    p.end = start + 60000000000ull;
+    for (; launched < p.workers; ++launched) {
+        results[launched].plan = &p;
+        if (pthread_create(&threads[launched], NULL, read_filled, &results[launched])) {
+            __atomic_store_n(&p.failed, 1, __ATOMIC_RELAXED);
+            break;
+        }
+    }
+    for (unsigned i = 0; i < launched; ++i) pthread_join(threads[i], NULL);
+    double seconds = (mono_ns() - start) * 1e-9;
+    printf("done %u\n", p.next);
+    if (p.failed || !p.next) goto out;
+    latency = malloc((size_t)p.next * sizeof(*latency));
+    if (!latency) goto out;
+    size_t n = 0;
+    uint64_t member[2][4] = {{0}};
+    for (unsigned i = 0; i < launched; ++i) {
+        struct read_result *r = &results[i];
+        if (r->count) memcpy(latency + n, r->ns, r->count * sizeof(*latency));
+        n += r->count;
+        for (int g = 0; g < 2; ++g)
+            for (int m = 0; m < 4; ++m) member[g][m] += r->member[g][m];
+    }
+    if (n != p.next) goto out;
+    bench_lat_sort(latency, n);
+    printf("read %s %u calls %zu seconds %.6f rate %.3f median_ms %.6f p99_ms %.6f\n",
+           argv[6], p.workers, n, seconds, n / seconds,
+           bench_pct(latency, n, 500) * 1e-6, bench_pct(latency, n, 990) * 1e-6);
+    for (int g = 0; g < 2; ++g)
+        printf("group %d ambiguous %llu n1 %llu n2 %llu n3 %llu\n", g * 2,
+               (unsigned long long)member[g][0], (unsigned long long)member[g][1],
+               (unsigned long long)member[g][2], (unsigned long long)member[g][3]);
+    failed = 0;
+out:
+    for (unsigned i = 0; i < 32; ++i) free(results[i].ns);
+    free(latency);
+    free(p.parents);
+    free(p.inodes);
+    return efs_client_shutdown() == EFS_OK ? failed : 1;
+}
+
 int main(int argc, char **argv)
 {
     efs_version_check_argv("efs-bench", argc, argv);
@@ -1457,6 +1881,8 @@ int main(int argc, char **argv)
     setlinebuf(stdout);
     setlinebuf(stderr);
     bench_fatal_install();
+    if (argc > 1 && !strcmp(argv[1], "--meta-fill")) return run_fill(argc, argv);
+    if (argc > 1 && !strcmp(argv[1], "--meta-fill-read")) return run_fill_read(argc, argv);
 
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--bench")) {
@@ -1552,6 +1978,8 @@ int main(int argc, char **argv)
                                 "readdir,setattr,rename,unlink,all)\n");
                 return 1;
             }
+        } else if (strcmp(argv[i], "--confirm") == 0) {
+            meta_confirm = 1;
         } else if (strcmp(argv[i], "--read-only") == 0 && i + 1 < argc && !paths) {
             paths = argv[++i];
         } else if (strcmp(argv[i], "--rate") == 0 && i + 1 < argc) {
@@ -1595,6 +2023,11 @@ int main(int argc, char **argv)
         usage(argv[0]);
         return 1;
     }
+    if (meta_confirm && (mode != BENCH_MODE_META || !meta_keep ||
+            meta_phases != META_PHASE_CREATE || paths || size_bytes)) {
+        fprintf(stderr, "--confirm needs --meta --keep --phases create and no data writes\n");
+        return 1;
+    }
     if (paths) {
         if (mode != BENCH_MODE_META || size_bytes || meta_rate || want_perf ||
             fixture_options || meta_keep || nworkers_arg || have_time || have_id) {
@@ -1634,7 +2067,12 @@ int main(int argc, char **argv)
     memset(&g_client, 0, sizeof(g_client));
     pthread_mutex_init(&g_client.lock, NULL);
 
-    if (efs_client_discover_nodes(&g_client, host, port) != 0) {
+    int found = efs_client_discover_mount_nodes(&g_client, host, port);
+    if (found == EFS_ERR_METADATA_ONLY) {
+        fprintf(stderr, "metadata-only cluster: efs-bench needs fragment storage\n");
+        return 1;
+    }
+    if (found != 0) {
         fprintf(stderr, "Failed to discover cluster from %s:%u\n", host, port);
         return 1;
     }
@@ -1703,6 +2141,14 @@ int main(int argc, char **argv)
     for (int i = 0; i < nworkers; i++) {
         if (tids[i])
             pthread_join(tids[i], NULL);
+    }
+    if (__atomic_load_n(&bench_put_refused, __ATOMIC_RELAXED)) {
+        stop_perf_recorder();
+        free(zero_frag);
+        free(args);
+        free(tids);
+        efs_client_shutdown();
+        return 1;
     }
     double wall = now_sec() - t0;
     if (wall < 1e-6)

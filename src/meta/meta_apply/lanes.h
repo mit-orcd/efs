@@ -19,7 +19,7 @@
  *                      an absent lane is not an error (*len 0). */
 
 int resize_parts_add(struct efs_txn_parts *parts, uint32_t shard);
-int resize_lane_read(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
+int resize_lane_read(struct efs_kv *kv, int directory, efs_ino_t ino, uint64_t gen,
                       uint8_t lane, efs_txn_coord_fn coord, void *ctx,
                       struct efs_txn_pending *pend,
                       uint8_t val[LANE_VAL], uint32_t *len,

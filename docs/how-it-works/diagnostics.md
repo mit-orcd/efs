@@ -49,6 +49,7 @@ Found: 170 diagnostic keys in 434 (key, function) rows, 38 error codes; 521 `fpr
 | -36 | `EFS_ERR_DELEGATION` | file publication was admitted under a surrendered cache grant |
 | -37 | `EFS_ERR_FOREIGN` | K398: the member answered as another cluster than the mounted one |
 | -38 | `EFS_ERR_STORE` | this member's KV store holds a block it cannot read; never a command's verdict |
+| -39 | `EFS_ERR_METADATA_ONLY` | terminal refusal of a storage operation |
 
 ## Diagnostic keys
 
@@ -111,6 +112,7 @@ Found: 170 diagnostic keys in 434 (key, function) rows, 38 error codes; 521 `fpr
 | `efs-mgmt` | `src/mgmt/efs_mgmt.c` | `main` | `mgmt/efs_mgmt` |
 | `efs-mgmt` | `src/mgmt/efs_mgmt.c` | `mgmt_identify` | `mgmt/efs_mgmt` |
 | `efs-mgmt` | `src/mgmt/efs_mgmt.c` | `reply_size_ok` | `mgmt/efs_mgmt` |
+| `efsd-meta` | `src/server/storage_none.c` | `unexpected_storage` | `server/storage_none` |
 | `epoch-sweep` | `src/client/ops.c` | `efs_client_epoch_sweep` | `client/ops` |
 | `fault-give-up` | `src/client/write.c` | `report_fault_give_up` | `client/write` |
 | `flush-lock` | `src/client/efs_fuse/plock_init.c` | `plock_flush_send` | `client/efs_fuse.plock_init` |
@@ -193,6 +195,12 @@ Found: 170 diagnostic keys in 434 (key, function) rows, 38 error codes; 521 `fpr
 | `member-pool` | `src/server/efsd.c` | `main` | `server/efsd` |
 | `member-pool` | `src/server/efsd.c` | `wait_ready` | `server/efsd` |
 | `member-pool` | `src/server/handler.c` | `member_type_unlisted_log` | `server/handler` |
+| `metadata-only` | `src/client/efs_bench.c` | `discover_client` | `client/efs_bench` |
+| `metadata-only` | `src/client/efs_bench.c` | `main` | `client/efs_bench` |
+| `metadata-only` | `src/client/efs_bench.c` | `put_chunk_fanout` | `client/efs_bench` |
+| `metadata-only` | `src/mgmt/efs_mgmt.c` | `send_recv` | `mgmt/efs_mgmt` |
+| `metadata-only` | `src/server/efsd.c` | `main` | `server/efsd` |
+| `metadata-only` | `src/server/raft_host.c` | `host_gc_reap_pass` | `server/raft_host` |
 | `mtime-pin` | `src/client/write.c` | `efs_client_mtime_pin` | `client/write` |
 | `namespace-prof` | `src/server/raft_host.c` | `server_raft_host_mkdir` | `server/raft_host` |
 | `node-dial-silent` | `src/client/node_cache.c` | `efs_client_conn_get` | `client/node_cache` |
@@ -332,6 +340,7 @@ Found: 170 diagnostic keys in 434 (key, function) rows, 38 error codes; 521 `fpr
 | `raft-host` | `src/server/raft_host.c` | `host_member_thread` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_membership_reconcile` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_mkfs_committed` | `server/raft_host` |
+| `raft-host` | `src/server/raft_host.c` | `host_mode_refuse` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_namespace_capacity` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_note_verdict` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_opid_reply_ino` | `server/raft_host` |

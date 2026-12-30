@@ -845,7 +845,7 @@ static int meta_open_fail(const char *store, const char *path, int err)
     return 1;
 }
 
-static int run_meta_bench(struct efsd_server *s, double time_sec, int ceiling)
+static int run_meta_bench(struct efsd_server *s, double time_sec, int ceiling, int keep)
 {
     char root[EFS_MAX_PATH];
     if (s->meta_storage[0])
@@ -1068,14 +1068,17 @@ static int run_meta_bench(struct efsd_server *s, double time_sec, int ceiling)
     if (rd)
         efs_raft_disk_close(rd);
 
-    rm_tree(kvdir);
-    rm_tree(raftdir);
+    if (!keep) {
+        rm_tree(kvdir);
+        rm_tree(raftdir);
+    }
     return total_errors ? 1 : 0;
 }
 
 static int run_local_bench(struct efsd_server *s, const char *kind,
                            double time_sec, uint32_t phase_ops, int qd, int ceiling,
-                           uint32_t window, const char *rw, int full_paths, int writer_stats)
+                           uint32_t window, const char *rw, int full_paths, int writer_stats,
+                           int keep)
 {
     if (!s || !kind || time_sec <= 0.0) {
         fprintf(stderr, "bench: invalid args (kind data|meta, --time > 0)\n");
@@ -1104,7 +1107,7 @@ static int run_local_bench(struct efsd_server *s, const char *kind,
     if (strcmp(kind, "data") == 0)
         rc = run_data_bench(s, time_sec, phase_ops, qd, ceiling, window, rw, full_paths, writer_stats);
     else if (strcmp(kind, "meta") == 0)
-        rc = run_meta_bench(s, time_sec, ceiling);
+        rc = run_meta_bench(s, time_sec, ceiling, keep);
     else {
         fprintf(stderr, "bench: unknown kind '%s' (data|meta)\n", kind);
         rc = 1;
@@ -1165,7 +1168,7 @@ int efs_bench_local_main(int argc, char **argv)
     s.listen_fd = -1;
     const char *kind = NULL;
     double duration = 10.0;
-    bool have_time = false;
+    bool have_time = false, keep = false;
     uint32_t phase_ops = 0;
     int qd = 0, ceiling = 1, full_paths = 0, writer_stats = 0;
     const char *rw = "both", *write_mode = NULL;
@@ -1177,6 +1180,7 @@ int efs_bench_local_main(int argc, char **argv)
         if (!strcmp(opt, "--writer-stats")) { writer_stats = 1; continue; }
         if (!strcmp(opt, "--full-paths")) { full_paths = 1; continue; }
         if (!strcmp(opt, "--skip-ceiling")) { ceiling = 0; continue; }
+        if (!strcmp(opt, "--keep")) { keep = true; continue; }
         if (!strcmp(opt, "--perf")) { s.perf = 1; continue; }
         if (!strcmp(opt, "--direct-io") || !strcmp(opt, "--no-direct-io")) {
             fprintf(stderr, "%s was removed (D42): the store is O_DIRECT only\n", opt);
@@ -1228,6 +1232,7 @@ int efs_bench_local_main(int argc, char **argv)
             s.nwriters = (int)n;
         } else goto invalid;
     }
+    if (keep && (!kind || strcmp(kind, "meta"))) goto invalid;
     if (phase_ops && (!kind || strcmp(kind, "data") || have_time ||
                       !data_ops_fit(phase_ops, qd, window, rw))) goto invalid;
     if ((write_mode && ((strcmp(kind ? kind : "", "data") != 0) ||
@@ -1239,7 +1244,8 @@ int efs_bench_local_main(int argc, char **argv)
         (!strcmp(kind, "data") || !s.meta_storage[0]))) goto invalid;
     pthread_mutex_init(&s.lock, NULL);
     pthread_cond_init(&s.export_idle_cv, NULL);
-    int rc = run_local_bench(&s, kind, duration, phase_ops, qd, ceiling, window, rw, full_paths, writer_stats);
+    int rc = run_local_bench(&s, kind, duration, phase_ops, qd, ceiling, window, rw,
+                             full_paths, writer_stats, keep);
     pthread_cond_destroy(&s.export_idle_cv);
     pthread_mutex_destroy(&s.lock);
     return rc;

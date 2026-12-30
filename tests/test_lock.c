@@ -252,9 +252,9 @@ static void test_wait_window_cap(void)
  CHECK(efs_meta_apply_init(kv,1)==EFS_OK && efs_meta_apply_create_file(kv,&g_at,1,S_IFREG|0600,"wait-cap",&ino)==EFS_OK && efs_meta_apply_get_inode(kv,ino,&row)==EFS_OK && establish(kv,ino,43)==EFS_OK,"wait cap file");
  fill_req(&w,ino,row.generation,EFS_LOCK_FLOCK,EFS_LOCK_EX,0,~(uint64_t)0,EFS_LOCK_OFD,7,43);
  memcpy(w.request.id.client_uuid,w.owner.uuid,EFS_OPID_UUID_LEN);w.request.id.session_epoch=1;w.request.ack=0;
- for(uint64_t i=1;i<=EFS_OPID_REPLY_CACHE;i++){w.request.id.seq=i;CHECK(efs_lock_wait_cancel(kv,&w)==EFS_ERR_AGAIN,"WAIT window takes 16 unacknowledged seqs");}
+ for(uint64_t i=1;i<=EFS_OPID_REPLY_CACHE;i++){w.request.id.seq=i;CHECK(efs_lock_wait_cancel(kv,&w)==EFS_ERR_AGAIN,"WAIT window takes every unacknowledged sequence");}
  w.request.id.seq=EFS_OPID_REPLY_CACHE+1;
- CHECK(efs_lock_wait_cancel(kv,&w)==EFS_ERR_BUSY,"the 17th is BUSY");
+ CHECK(efs_lock_wait_cancel(kv,&w)==EFS_ERR_BUSY,"the first excess request is BUSY");
  struct efs_lock_req o=w;o.request.id.seq=1;
  CHECK(efs_lock_grant(kv,&o)==EFS_OK,"the ordinary window of the session is separate and empty");
  w.request.ack=EFS_OPID_REPLY_CACHE;

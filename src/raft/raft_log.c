@@ -295,6 +295,11 @@ static int log_write_locked(struct efs_raft_disk *d, uint8_t type,
  * does not fsync under the host lock; defer_end fsyncs the batch once. */
 static __thread int log_defer_depth;
 
+int raft_log_defer_active(void)
+{
+    return log_defer_depth != 0;
+}
+
 int raft_log_append(struct efs_raft_disk *d, uint8_t type,
                     struct raft_disk_group *g, uint64_t a, uint64_t b,
                     const uint8_t *cmd, uint32_t clen, uint32_t *record_crc,uint64_t *record_end)

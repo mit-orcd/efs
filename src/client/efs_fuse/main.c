@@ -883,6 +883,9 @@ ready:
 /* Only the serving process may open transport devices or make bootstrap
  * connections. In particular, rxe rejects a verbs descriptor opened before
  * fork/setsid even when no completion poller has started yet (K197). */
+/* Mount-only discovery rejects a positively identified metadata-only member. */
+int efs_client_discover_mount_nodes(struct efs_client *c, const char *host, uint16_t port);
+
 static int efs_fuse_bootstrap_body(const char **nodes, uint32_t node_count);
 
 /* K414: discovery, the protocol check and the metadata loop all end at g_boot_deadline_ms. Discovery's LIST_NODES
@@ -915,7 +918,15 @@ static int efs_fuse_bootstrap_body(const char **nodes, uint32_t node_count)
                 break;   /* the boot bound has passed: no further address */
             if (parse_addr(nodes[i], host, sizeof(host), &port) != 0)
                 continue;
-            int found = efs_client_discover_nodes(&g_client, host, port);
+            int found = efs_client_discover_mount_nodes(&g_client, host, port);
+            if (found == EFS_ERR_METADATA_ONLY) {
+                fprintf(stderr, "efs-fuse: metadata-only cluster cannot be mounted\n");
+                return 1;
+            }
+            if (found == EFS_ERR_PROTO) {
+                fprintf(stderr, "efs-fuse: cluster reported an unknown member mode\n");
+                return 1;
+            }
             if (found == -2)
                 full = nodes[i];
             if (found == 0) {

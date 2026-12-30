@@ -55,7 +55,7 @@ node = (root/'src/client/node_cache.c').read_text()
 get = node[node.index('struct efs_conn *efs_client_conn_get('):]
 get = get[:get.index('\n}\n')]
 assert get.index('efs_conn_declare(nc)') < get.index('efs_rdma_client_upgrade(nc)'), 'client declares before the RDMA upgrade'
-disc = node[node.index('int efs_client_discover_nodes('):]
+disc = node[node.index('static int discover_nodes('):]
 disc = disc[:disc.index('\n}\n')]
 assert disc.index('efs_fd_declare(fd)') < disc.index('EFS_MSG_LIST_NODES'), 'discovery declares before LIST_NODES'
 peer = (root/'src/server/peer_pool.c').read_text()
@@ -70,8 +70,9 @@ assert boot.index('efs_fd_declare(fd)') < boot.index('EFS_MSG_RAFT_STATUS'), 'bo
 hello = "struct.pack('>IB',25,165)+b'EFSP'+struct.pack('=IQQ',32,2,0)"
 for f in ['tests/live/expiry_lifecycle.py', 'tests/live/fragment_integrity.py', 'tests/live/fragment_tail_smoke.py',
           'tests/live/io_stats_smoke.py', 'tests/live/gc_reclamation.py', 'tests/live/query_rpc.py',
-          'tests/live/raft_read_freshness.py', 'scripts/evidence/w127/w127_incompatible_entry.sh']:
-    assert hello in (root/f).read_text(), (f, 'declares with CLIENT_HELLO v23')
+          'tests/live/raft_read_freshness.py', 'tests/measure/expiry_create_cost.py',
+          'scripts/evidence/w127/w127_incompatible_entry.sh']:
+    assert hello in (root/f).read_text(), (f, 'declare with CLIENT_HELLO v32')
 assert 'PASS 2 old client' in (root/'scripts/evidence/w125/w125_p3_compat.sh').read_text() or \
        'check "2 daemons logged the refusal"' in (root/'scripts/evidence/w125/w125_p3_compat.sh').read_text(), 'compat script expects refusal'
 print('declaration gate: handler gates every frame before dispatch; every opener declares; protocol 32 exact PASS')

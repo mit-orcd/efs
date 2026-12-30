@@ -33,12 +33,40 @@ static int parse_host_port(const char *str, char *host, size_t host_len, uint16_
     return efs_parse_host_port(str, host, host_len, port);
 }
 
+static const char *storage_request_name(uint8_t type)
+{
+    switch (type) {
+    case EFS_MSG_SYNC_STATS: return "SYNC_STATS";
+    case EFS_MSG_SHRINK_QUOTA: return "SHRINK_QUOTA";
+    case EFS_MSG_GC_STATUS: return "GC_STATUS";
+    case EFS_MSG_PACK_COMPACT: return "PACK_COMPACT";
+    case EFS_MSG_INODE_APPEND: return "INODE_APPEND";
+    case EFS_MSG_REPORT_CHUNKS: return "REPORT_CHUNKS";
+    case EFS_MSG_DATA_COMMIT: return "DATA_COMMIT";
+    case EFS_MSG_INODE_GETCHUNKS: return "INODE_GETCHUNKS";
+    default: return "request";
+    }
+}
+
 static int send_recv(int fd, uint8_t type, const void *send_payload, uint32_t send_len,
                      uint8_t *reply_type, void **reply_payload, uint32_t *reply_len)
 {
     if (efs_send_msg(fd, type, send_payload, send_len) != 0)
         return -1;
-    return efs_recv_msg(fd, reply_type, reply_payload, reply_len);
+    int rc = efs_recv_msg(fd, reply_type, reply_payload, reply_len);
+    if (rc != EFS_OK)
+        return rc;
+    rc = efs_mode_refusal_decode(*reply_type, *reply_payload, *reply_len, type);
+    if (rc != EFS_OK) {
+        free(*reply_payload);
+        *reply_payload = NULL;
+        *reply_len = 0;
+    }
+    if (rc == EFS_ERR_METADATA_ONLY) {
+        fprintf(stderr, "metadata-only cluster: %s is not available\n", storage_request_name(type));
+        exit(EXIT_FAILURE);
+    }
+    return rc;
 }
 
 static void format_bytes(uint64_t bytes, char *buf, size_t len)
@@ -132,6 +160,7 @@ static int raft_status_fetch(const char *host, uint16_t port,
 struct status_health {
     uint32_t ngroups;
     uint8_t group[EFS_RAFT_HOST_MAX_GROUPS], judged[EFS_RAFT_HOST_MAX_GROUPS];
+    uint8_t ready[EFS_RAFT_HOST_MAX_GROUPS];
     uint32_t silent[EFS_RAFT_HOST_MAX_GROUPS];    /* no answer to the leader */
     uint32_t stuck[EFS_RAFT_HOST_MAX_GROUPS];     /* answers, lacks entries, no progress */
     uint32_t behind[EFS_RAFT_HOST_MAX_GROUPS];    /* only an image can bring it on */
@@ -155,6 +184,7 @@ static void status_voter_states(const struct efs_msg_raft_status_reply *r, uint3
         const struct efs_raft_group_status *lead = NULL;
         uint64_t top = 0;
         uint32_t lead_node = 0, claims = 0;
+        int has_root = 0;
         for (uint32_t i = 0; i < n; i++) {
             if (r[i].rc != EFS_OK || g >= r[i].ngroups)
                 continue;
@@ -169,6 +199,7 @@ static void status_voter_states(const struct efs_msg_raft_status_reply *r, uint3
             if (gs->role == EFS_RAFT_LEADER) {
                 lead = gs;
                 lead_node = r[i].node_id;
+                has_root = r[i].kv_has_root;
                 claims++;
             }
         }
@@ -200,6 +231,10 @@ static void status_voter_states(const struct efs_msg_raft_status_reply *r, uint3
             else if (ps->match_age != UINT64_MAX && ps->match_age >= EFS_RAFT_SILENT_TICKS)
                 h->stuck[g] |= bit;
         }
+        /* Only the unique highest-term leader can report a ready group. */
+        h->ready[g] = has_root && !lead->joint && __builtin_popcount(lead->voters) == 3 &&
+                      !(lead->voters & down) && !(h->pending[g] | h->silent[g] | h->stuck[g] |
+                      h->receiving[g] | h->importing[g] | h->behind[g] | h->stalled[g] | h->import_stalled[g]);
     }
 }
 
@@ -469,6 +504,7 @@ static int cmd_status(int argc, char **argv)
         }
     }
 
+    int metadata_only = efs_list_nodes_mode_check(list) == EFS_ERR_METADATA_ONLY;
     int full_nodes = 0;
     int up_nodes = 0;
     int down_nodes = 0;
@@ -536,6 +572,12 @@ static int cmd_status(int argc, char **argv)
             down_nodes++;
         if (i < EFS_MAX_NODES)
             node_up[i] = (uint8_t)up;
+
+        if (metadata_only) { /* no drives: nothing to size or recover */
+            printf("  node %u: %s:%u  %s  metadata only\n", list->nodes[i].id,
+                   list->nodes[i].addr, list->nodes[i].port, up ? "up" : "DOWN");
+            continue;
+        }
 
         char used_str[32], quota_str[32];
         format_bytes(list->nodes[i].used, used_str, sizeof(used_str));
@@ -614,13 +656,23 @@ static int cmd_status(int argc, char **argv)
     for (uint32_t g = 0; g < health.ngroups; g++)
         unjudged |= !health.judged[g] || health.pending[g];
 
+    int metadata_ready[2] = {0, 0};
+    if (metadata_only) {
+        for (uint32_t g = 0; g < health.ngroups; ++g)
+            if (health.group[g] == 0 || health.group[g] == 2)
+                metadata_ready[health.group[g] / 2] = health.ready[g];
+        unjudged |= !metadata_ready[0] || !metadata_ready[1];
+    }
+
     /* 2+1 cluster EC: a chunk's three fragments sit on three distinct
      * nodes, so usable capacity is the 3-of-N bound in
      * efs_capacity_logical (2 × min quota on three nodes, Σ × 2/3 on N
      * equal ones) — the same model FUSE df uses, over the nodes that are
      * up. Fewer than three up: nothing can be written; the state line
      * says why. */
-    if (all_have_capacity && ncap >= EFS_NUM_FRAGMENTS) {
+    if (metadata_only) {
+        puts("Usable (2+1 logical): metadata only");
+    } else if (all_have_capacity && ncap >= EFS_NUM_FRAGMENTS) {
         uint64_t usable_cap = efs_capacity_logical(cap_quota, ncap);
         uint64_t usable_free = efs_capacity_logical(cap_room, ncap);
         if (usable_free > usable_cap)
@@ -676,6 +728,31 @@ static int cmd_status(int argc, char **argv)
         if (!health.judged[g])
             printf("Group %u: its voters cannot be judged, no single member leads its highest term\n",
                    health.group[g]);
+    }
+    if (metadata_only) {
+        puts("Fragments: metadata only");
+        unsigned leaders = 0;
+        for (uint32_t g = 0; g < health.ngroups; ++g)
+            if (health.judged[g] && (health.group[g] == 0 || health.group[g] == 2))
+                leaders |= 1u << (health.group[g] / 2);
+        printf("Raft health: group 0 %s, group 2 %s\n",
+               metadata_ready[0] ? "ready" : "not ready", metadata_ready[1] ? "ready" : "not ready");
+        if (leaders == 3)
+            puts("Leaders elected for groups 0 and 2.");
+        uint32_t stored = 0;
+        int complete = nrs == list->node_count && nrs >= EFS_FORMATION_MIN;
+        for (uint32_t i = 0; i < nrs; ++i) {
+            uint32_t id = rs[i].node_id;
+            if (rs[i].rc != EFS_OK || rs[i].formation_complete != 1 ||
+                id != list->nodes[i].id || !id || id > 32 || (stored & (1u << (id - 1)))) {
+                complete = 0;
+                break;
+            }
+            stored |= 1u << (id - 1);
+        }
+        puts(complete ? "Formation complete, all membership records stored."
+                      : "Formation unverified. Waiting for both records on every member.");
+        goto build_identity;
     }
     /* Stripes acknowledged with two of three fragments, awaiting rebuild
      * when the missing node is reachable (W154). Unknown until both
@@ -741,6 +818,7 @@ static int cmd_status(int argc, char **argv)
                (unsigned long long)orphan_collected, (unsigned long long)orphan_deleted,
                (unsigned long long)orphan_failed);
 
+build_identity:;
     uint32_t ncopy = list->node_count;
     if (ncopy > EFS_MAX_NODES)
         ncopy = EFS_MAX_NODES;
@@ -1253,8 +1331,14 @@ static int cmd_kvdigest(int argc, char **argv)
         fprintf(stderr, "Cannot connect to %s:%u\n", host, port);
         return 1;
     }
-    efs_set_recv_timeout(fd, EFS_IO_TIMEOUT_MS);
-    efs_set_send_timeout(fd, EFS_IO_TIMEOUT_MS);
+    /* A whole-store scan can take minutes. The position probe reads
+     * just two counters and keeps the ordinary short status budget. */
+    int wait_ms = req.kind == EFS_KV_DIGEST_POSITION_ONLY ? EFS_STATUS_PROBE_MS : 300000;
+    if (efs_set_recv_timeout(fd, wait_ms) || efs_set_send_timeout(fd, EFS_IO_TIMEOUT_MS)) {
+        fprintf(stderr, "kvdigest: cannot set socket timeouts\n");
+        close(fd);
+        return 1;
+    }
     if (send_recv(fd, EFS_MSG_KV_DIGEST, &req, sizeof(req), &reply_type, &reply, &reply_len) != 0 ||
         reply_type != EFS_MSG_KV_DIGEST_REPLY || reply_len != sizeof(*r)) {
         fprintf(stderr, "Failed to get kvdigest\n");
@@ -1266,7 +1350,8 @@ static int cmd_kvdigest(int argc, char **argv)
     r = reply;
     if (r->rc != EFS_OK) {
         fprintf(stderr, "kvdigest rc=%d%s\n", (int)r->rc,
-                (int)r->rc == EFS_ERR_NOT_FOUND ? " (group not hosted here)" : "");
+                (int)r->rc == EFS_ERR_NOT_FOUND ? " (group not hosted here)" :
+                (int)r->rc == EFS_ERR_BUSY ? " (snapshot unavailable, retry later)" : "");
         free(reply);
         return 1;
     }
@@ -1378,6 +1463,9 @@ static int cmd_raft_status(int argc, char **argv)
                (unsigned long long)g->log_floor);
         if (g->halted)
             printf("    halted: %s\n", halted_text(g));
+        if (g->refused_tag || g->refused_kind)
+            printf("    REFUSED tag=%u sub=%u kind=%u: replica halted, group not served\n", g->refused_tag,
+                   g->refused_sub, g->refused_kind);
         /* W145: replication progress per peer, as this node sees it. */
         for (uint32_t p = 0; g->hosted && g->role == EFS_RAFT_LEADER &&
                              p < g->npeers && p < EFS_RAFT_STATUS_PEERS; p++) {
@@ -2695,11 +2783,12 @@ static int cmd_raft_getattr(int argc, char **argv)
     close(fd);
     r = reply;
     printf("raft-getattr status=%u primary=%u ino=%llu mode=0%o nlink=%u "
-           "size=%llu mtime=%llu\n",
+           "size=%llu mtime=%llu mtime_ns=%u ctime=%llu ctime_ns=%u\n",
            r->status, r->primary_id,
            (unsigned long long)r->inode.ino, r->inode.mode, r->inode.nlink,
            (unsigned long long)r->inode.size,
-           (unsigned long long)r->inode.mtime);
+           (unsigned long long)r->inode.mtime, r->inode.mtime_nsec,
+           (unsigned long long)r->inode.ctime, r->inode.ctime_nsec);
     free(reply);
     return 0;
 }

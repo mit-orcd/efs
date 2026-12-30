@@ -8,12 +8,13 @@ import os, shutil, socket, struct, subprocess, sys, tempfile, time
 from pathlib import Path
 import k33_daemons as k
 
-CLUSTER, VERSION = 0x1c1f232398438619, 32
+CLUSTER = 0x1c1f232398438619
+VERSION = 32  # EFS_PROTOCOL_VERSION
 
 
 def declare(cluster):
     with socket.create_connection(('127.0.0.1', 18111), timeout=30) as s:
-        s.sendall(struct.pack('>IB', 25, 165) + b'EFSP' + struct.pack('=IQQ', 32, 0, 0)[:12] + struct.pack('=Q', cluster))
+        s.sendall(struct.pack('>IB', 25, 165) + b'EFSP' + struct.pack('=IQQ', VERSION, 0, 0)[:12] + struct.pack('=Q', cluster))
         reply = b''
         while len(reply) < 21 and (more := s.recv(21 - len(reply))):
             reply += more

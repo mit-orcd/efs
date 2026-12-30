@@ -47,6 +47,7 @@ static void drain(struct efs_raft_host *h)
 static unsigned offered(int image, unsigned *bad)
 {
     static struct efs_raft_host h; /* large */
+    static struct efsd_server server = {.member_mode = EFS_MEMBER_MODE_FULL};
     static uint32_t cmd[ROWS];
     uint64_t applied = 0;
     unsigned missing = 0;
@@ -56,6 +57,7 @@ static unsigned offered(int image, unsigned *bad)
     snprintf(kept, sizeof(kept), "%s/kept%d", base, image);
     MUST(mkdir(live, 0700) == 0 && mkdir(kept, 0700) == 0);
     struct efs_raft_disk *d = start(&h, live);
+    h.s = &server; /* drain_inbox checks this member's mode after decoding. */
     MUST(pthread_mutex_init(&h.mu, NULL) == 0 && pthread_mutex_init(&h.inbox_mu, NULL) == 0);
     MUST(nftw(live, walk_base, 16, FTW_PHYS) == 0);
 
@@ -124,6 +126,7 @@ static unsigned offered(int image, unsigned *bad)
     kept[0] = 0;
 
     d = start(&h, lost);
+    h.s = &server; /* start clears the whole host on restart. */
     MUST(pthread_mutex_init(&h.mu, NULL) == 0 && pthread_mutex_init(&h.inbox_mu, NULL) == 0);
     uint64_t snap_idx = efs_raft_snap_index(h.g[0].r);
     MUST(load_applied(&h, 0, &applied) == EFS_OK);

@@ -7,6 +7,8 @@
 #define ROW_VERSION 3u
 #define EVENT_LEN 39u
 
+int efs_delegation_never;
+
 static int same_mount(const struct efs_opid *a, const struct efs_opid *b)
 {
     return a->session_epoch && a->session_epoch == b->session_epoch &&
@@ -355,6 +357,8 @@ static int append_event(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, struct e
 int efs_delegation_offer(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, const struct efs_opid *holder,
                          struct efs_delegation_event_items *storage, struct efs_kv_item *items, uint32_t *n)
 {
+    if (efs_delegation_never)
+        return EFS_OK;
     struct efs_delegation state;
     int rc = efs_delegation_get(kv, ino, gen, &state);
     if (rc != EFS_OK || state.phase != EFS_DELEG_SHARED)
@@ -372,6 +376,8 @@ int efs_delegation_offer(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, const s
 int efs_delegation_created(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, const struct efs_opid *holder,
                            struct efs_delegation_event_items *storage, struct efs_kv_item *items, uint32_t *n)
 {
+    if (efs_delegation_never)
+        return EFS_OK;
     struct efs_delegation state;
     uint32_t len;
     int rc = efs_delegation_get(kv, ino, gen, &state);

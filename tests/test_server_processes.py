@@ -7,6 +7,7 @@ import os
 import pty
 import socket
 import subprocess
+from fixture_work import fixture_work
 import tempfile
 import time
 root=Path(__file__).resolve().parents[1]
@@ -18,7 +19,7 @@ module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
 # orderly exit with every durability barrier done is orderly.
 def rec(**fields):
     base=dict(pid='4242',outcome='orderly',rc='0',phase='done',worker='none',elapsed_ms='12',
-              deadline_ms='50000',put_sync='done',reclaim_journal='done',usage_flush='done',stores='closed')
+              deadline_ms='50000',put_sync='done',reclaim_journal='done',usage_flush='done',metadata_persist='done',stores='closed')
     base.update(fields);return base
 assert module.classify(4242,rec())[0]=='orderly'
 assert 'stopped, orderly (rc 0' in module.classify(4242,rec())[1]
@@ -27,6 +28,14 @@ forced=module.classify(4242,rec(outcome='forced',rc='3',phase='packer',worker='p
                                 stores='preserved',elapsed_ms='50003'))
 assert forced[0]=='forced' and 'stopped, forced, stores preserved' in forced[1]
 assert 'phase packer, worker packer thread' in forced[1] and 'put_sync not_reached' in forced[1]
+# D173: a metadata-only member has no fragment barriers, and says so.
+meta=rec(put_sync='not_applicable',reclaim_journal='not_applicable',usage_flush='not_applicable')
+assert module.classify(4242,meta)[0]!='orderly'
+assert module.classify(4242,rec(usage_flush='not_applicable'))[0]!='orderly'
+assert module.classify(4242,meta,metadata_only=True)[0]=='orderly'
+assert module.classify(4242,dict(meta,put_sync='done'),metadata_only=True)[0]!='orderly'
+assert module.classify(4242,rec(metadata_persist='failed'))[0]!='orderly'
+assert module.classify(4242,dict(meta,metadata_persist='not_applicable'),metadata_only=True)[0]!='orderly'
 assert module.classify(4242,rec(outcome='barrier-failed',rc='4',put_sync='failed'))[0]=='barrier-failed'
 for bad in (rec(usage_flush='failed'),rec(rc='3'),rec(outcome='forced'),rec(pid='4243'),rec(outcome='other'),None):
     outcome,message=module.classify(4242,bad)
@@ -34,12 +43,14 @@ for bad in (rec(usage_flush='failed'),rec(rc='3'),rec(outcome='forced'),rec(pid=
 assert module.classify(4242,None)[0]=='unknown'
 assert module.OUTCOME_RC=={'orderly':0,'forced':3,'barrier-failed':4,'unknown':4}
 assert module.exit_record_path({'args':['efsd','127.0.0.1:1','/a,/b']})==Path('/a/log/efsd.exit')
+# D173: a metadata-only member keeps its record in its member store.
+assert module.exit_record_path({'args':['efsd','--metadata-only','127.0.0.1:1','/a']})==Path('/a/mdraft/log/efsd.exit')
 # K33 CLI: the storage is the last positional; the port is ADDR:PORT's or --listen's.
 assert module.efsd_args(['efsd','--quota','1G','10.0.0.1:17432','/a,/b','--writers','2'])==('17432','/a')
 assert module.efsd_args(['efsd','--join','10.0.0.1:17432','--listen','10.0.0.2:17500','/c'])==('17500','/c')
 assert module.efsd_args(['efsd','--join','/d','--meta-storage','/m'])==(None,'/d')
 assert module.efsd_args(['efsd','--join','10.0.0.1:17432','/e'])==(None,'/e')
-with tempfile.TemporaryDirectory(prefix='efs-exit-record-') as work:
+with fixture_work(prefix='efs-exit-record-') as work:
     path=Path(work)/'efsd.exit'
     assert module.read_exit_record(path) is None
     path.write_text('garbage\npid=1\n');assert module.read_exit_record(path) is None
@@ -67,13 +78,13 @@ int main(int argc,char **argv){
  int forced=!strcmp(mode,"forced");char path[4096];snprintf(path,sizeof path,"%s/log/efsd.exit",storage);
  FILE *f=fopen(path,"w");if(!f)return 9;
  fprintf(f,"efsd-exit 1\npid=%ld\noutcome=%s\nrc=%d\nphase=%s\nworker=%s\nelapsed_ms=50001\ndeadline_ms=50000\n"
-   "put_sync=%s\nreclaim_journal=%s\nusage_flush=%s\nstores=%s\n",(long)getpid(),forced?"forced":"orderly",forced?3:0,
+   "put_sync=%s\nreclaim_journal=%s\nusage_flush=%s\nmetadata_persist=done\nstores=%s\n",(long)getpid(),forced?"forced":"orderly",forced?3:0,
    forced?"reclaim":"done",forced?"reclaim journal, deleter and recovery threads":"none",
    "done",forced?"stuck":"done",forced?"not_reached":"done",forced?"preserved":"closed");
  fclose(f);return forced?3:0;
 }
 '''
-with tempfile.TemporaryDirectory(prefix='efs-owner-') as work:
+with fixture_work(prefix='efs-owner-') as work:
     directory=Path(work);storage=directory/'store';storage.mkdir();(storage/'log').mkdir()
     (storage/'mdraft').mkdir();(storage/'mdraft/identity.bin').touch()  # server.sh runs an unnamed store in the foreground (K498)
     # nohup can give this Python runner an ignored SIGINT disposition. The
@@ -111,7 +122,7 @@ with tempfile.TemporaryDirectory(prefix='efs-owner-') as work:
         # gone, but the stop is not orderly (rc 4), and a stale record left
         # by an earlier incarnation cannot speak for it.
         (storage/'log/efsd.exit').write_text(f'efsd-exit 1\npid={daemon.pid}\noutcome=orderly\nrc=0\n'
-                                             'put_sync=done\nreclaim_journal=done\nusage_flush=done\n')
+                                             'put_sync=done\nreclaim_journal=done\nusage_flush=done\nmetadata_persist=done\n')
         pidfile.write_text(str(daemon.pid))
         subprocess.run(['python3',str(helper),'record',str(pidfile),str(storage)],check=True)
         out=subprocess.run(['bash',str(root/'scripts/server.sh'),'stop',str(storage)],capture_output=True,text=True,timeout=10)

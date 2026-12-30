@@ -1687,6 +1687,47 @@ static int k48_racing_get(void *ctx,const uint8_t *key,uint32_t kl,uint8_t *valu
     }
     return rc;
 }
+/* Count reads of this parent only. The serialized apply has already
+ * checked its directory row before checking for an existing name. */
+static struct {
+    const struct efs_kv_ops *ops;
+    uint8_t key[EFS_KV_KEY_MAX];
+    uint32_t len, reads;
+} create_parent;
+
+static int count_parent_get(void *ctx, const uint8_t *key, uint32_t len,
+                            uint8_t *val, uint32_t *vlen)
+{
+    if (len == create_parent.len && !memcmp(key, create_parent.key, len))
+        ++create_parent.reads;
+    return create_parent.ops->get(ctx, key, len, val, vlen);
+}
+
+static void test_create_parent_once(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    CHECK(kv, "create parent store");
+    if (!kv) return;
+    CHECK(efs_meta_apply_init(kv, T0) == EFS_OK, "create parent init");
+    CHECK(efs_kv_key_inode(efs_kv_inode_shard(EFS_ROOT_INO), EFS_ROOT_INO,
+                           create_parent.key, &create_parent.len) == EFS_OK,
+          "create parent key");
+    create_parent.ops = kv->ops;
+    struct efs_kv_ops wrapped = *kv->ops;
+    wrapped.get = count_parent_get;
+    kv->ops = &wrapped;
+    for (int exists = 0; exists <= 1; ++exists) {
+        efs_ino_t ino = 0;
+        create_parent.reads = 0;
+        int rc = efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO,
+                                            S_IFREG | 0644, "one", &ino);
+        CHECK(rc == (exists ? EFS_ERR_EXIST : EFS_OK), "create name verdict");
+        CHECK(create_parent.reads == 1, "one parent read per create apply");
+    }
+    kv->ops = create_parent.ops;
+    efs_kv_mem_free(kv);
+}
+
 static void test_readdir_intra_page_split(void)
 {
     for(unsigned local=0;local<2;local++)for(unsigned page=1;page<=128;page*=2){
@@ -2066,7 +2107,9 @@ static void commit_reduce(struct efs_kv *kv, uint8_t idb, efs_ino_t ino,
 
     memset(&t, 0, sizeof(t));
     t.bytes[0] = idb;
-    CHECK(efs_kv_key_lane(shard, ino, gen, lane, key, &klen) == EFS_OK, "lane key");
+    struct efs_meta_row of;
+    int dir = efs_meta_apply_get_inode(kv, ino, &of) == EFS_OK && S_ISDIR(of.mode); /* its own row kind (D173) */
+    CHECK((dir ? efs_kv_key_dir_lane : efs_kv_key_lane)(shard, ino, gen, lane, key, &klen) == EFS_OK, "lane key");
     CHECK(efs_txn_prepare_reduce(kv, &t, &p, key, klen, red) == EFS_OK, "prepare");
     if (decide)
         CHECK(efs_txn_decide(kv, efs_txn_coordinator(&t, &p), &t,
@@ -2796,9 +2839,8 @@ static void test_readdir_migration_participant_cuts(void)
 
 /* The intent stream fills before the base stream. An invisible intent is
  * progress, not permission to jump the cursor to a later base name. */
-static void test_readdir_intent_frontier(void)
+static void check_readdir_intent_frontier(struct efs_kv *kv, int lsm)
 {
-    struct efs_kv *kv = efs_kv_mem_create();
     struct coord_ctx cc = {.kv = kv};
     struct efs_meta_dir_cursor cur = {0};
     struct efs_meta_dir_ent out[1];
@@ -2811,6 +2853,13 @@ static void test_readdir_intent_frontier(void)
     CHECK(efs_meta_apply_get_inode(kv, EFS_ROOT_INO, &root) == EFS_OK, "root");
     sh = efs_kv_inode_shard(EFS_ROOT_INO);
     struct efs_txn_parts parts = one_part(sh);
+    if (lsm) {
+        CHECK(efs_kv_lsm_apply_begin(kv) == EFS_OK, "begin staged view");
+        CHECK(efs_kv_lsm_dir_revision(kv, sh) == UINT64_MAX, "staged view never reused");
+        CHECK(efs_kv_lsm_apply_end(kv, NULL) == EFS_OK, "end staged view");
+    }
+    uint64_t rev = efs_kv_lsm_dir_revision(kv, sh);
+    CHECK((rev != UINT64_MAX) == lsm, "only LSM proves a stable page");
     const char *names[] = {"a", "b", "z"};
     for (unsigned i = 0; i < 3; ++i) {
         CHECK(efs_meta_apply_mkdir(kv, &g_at, EFS_ROOT_INO, S_IFDIR | 0755,
@@ -2820,9 +2869,19 @@ static void test_readdir_intent_frontier(void)
         vl = sizeof(img);
         CHECK(efs_kv_get(kv, key, kl, img, &vl) == EFS_OK, "image");
         CHECK(efs_kv_del(kv, key, kl) == EFS_OK, "remove base");
+        if (lsm) {
+            uint64_t next = efs_kv_lsm_dir_revision(kv, sh);
+            CHECK(next > rev && next != UINT64_MAX, "base write advances page revision");
+            rev = next;
+        }
         tx[i].bytes[0] = 0x70 + i;
         CHECK(efs_txn_prepare_excl(kv, &tx[i], &parts, key, kl, 0, EFS_TXN_PUT,
                                   img, vl) == EFS_OK, "prepare frontier");
+        if (lsm) {
+            uint64_t next = efs_kv_lsm_dir_revision(kv, sh);
+            CHECK(next > rev && next != UINT64_MAX, "intent advances page revision");
+            rev = next;
+        }
         if (i == 1)
             CHECK(efs_txn_decide(kv, efs_txn_coordinator(&tx[i], &parts), &tx[i],
                                 EFS_TXN_COMMIT) == EFS_OK, "commit b");
@@ -2838,8 +2897,24 @@ static void test_readdir_intent_frontier(void)
     budget = 6;
     CHECK(efs_meta_apply_readdir_tx_bounded(kv, EFS_ROOT_INO, &cur, out, 1, &n,
               &budget, coord_fn, &cc) == EFS_OK && n == 1 &&
-              !strcmp(out[0].name, "z") && cur.done, "base stream not skipped");
+              !strcmp(out[0].name, "z") && out[0].d.ino == ino && cur.done,
+          "base stream not skipped");
+}
+
+static void test_readdir_intent_frontier(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    check_readdir_intent_frontier(kv, 0);
     efs_kv_mem_free(kv);
+    char dir[EFS_TEST_PATH];
+    efs_test_path(dir, sizeof(dir), "efs-readdir-cut-XXXXXX");
+    CHECK(efs_test_mkdtemp(dir) != NULL, "readdir store dir");
+    struct efs_kv_lsm_cfg cfg = {EFS_KV_LSM_NOSYNC, 0, 4, 0};
+    kv = efs_kv_lsm_open(dir, &cfg);
+    CHECK(kv != NULL, "readdir store");
+    if (!kv) return;
+    check_readdir_intent_frontier(kv, 1);
+    efs_kv_lsm_close(kv);
 }
 
 /* The owner is notified only for an existing stored value rejected by a
@@ -11798,7 +11873,7 @@ static void test_k136_create_captured_parent(void)
             "captured receipt replay");
         CHECK(efs_kv_mem_batches(replicas[i])==writes,"replay writes nothing");
         uint8_t key[EFS_KV_KEY_MAX], val[EFS_META_LANE_BYTES];uint32_t kn=0,vn=sizeof(val);
-        CHECK(efs_kv_key_lane(sh,EFS_ROOT_INO,1,efs_kv_dir_lane(name),key,&kn)==EFS_OK &&
+        CHECK(efs_kv_key_dir_lane(sh,EFS_ROOT_INO,1,efs_kv_dir_lane(name),key,&kn)==EFS_OK &&
               efs_kv_get(replicas[i],key,kn,val,&vn)==EFS_OK &&
               efs_load_be32(val+44)==7,"captured lane generation");
     }
@@ -12336,6 +12411,7 @@ int main(int argc, char **argv)
     RUN(test_xattr_replay);
     RUN(test_mkdir);
     RUN(test_mkdir_group_affinity);
+    RUN(test_create_parent_once);
     RUN(test_create_remote_parent);
     RUN(test_create_log_at_matches);
     RUN(test_alloc_skips_live);

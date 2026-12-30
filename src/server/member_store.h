@@ -42,6 +42,13 @@
 #define EFS_MEMBER_SEED     2u
 #define EFS_MEMBER_PROMISED 3u
 
+#define EFS_MEMBER_MODE_FULL     0u
+#define EFS_MEMBER_MODE_METADATA 1u
+static inline const char *member_mode_name(uint32_t mode)
+{
+    return mode == EFS_MEMBER_MODE_FULL ? "full" : mode == EFS_MEMBER_MODE_METADATA ? "metadata-only" : "unknown";
+}
+
 #define EFS_BOOT_FILE_LEN 32u
 #define EFS_IDENTITY_REC_AT 112u
 #define EFS_IDENTITY_FILE_LEN (EFS_IDENTITY_REC_AT + EFS_MEMBERSHIP_MAX_LEN + 32u)
@@ -54,6 +61,7 @@ struct member_store {
     uint32_t member_id; /* 0 while joining */
     uint64_t token;
     uint32_t state;
+    uint32_t mode; /* fixed once a membership is promised */
     uint64_t cluster;   /* 0 while joining */
     char addr[EFS_MEMBER_ADDR_MAX + 1]; /* this store's endpoint; empty while joining */
     uint16_t port;
@@ -69,6 +77,23 @@ struct member_store {
 int member_store_lost_identity(const char *dir, char *err, size_t errlen);
 int member_store_open(struct member_store *ms, const char *dir, int seed, const char *addr,
                       uint16_t port, char *err, size_t errlen);
+int member_store_metadata_root_check(const char *root);
+/* Read-only: refuses an existing identity of another version or mode; EFS_OK when there is none. A store still
+ * joining may change its mode on a --join start (joining): *change then says the mode differs. */
+int member_store_identity_check(const char *dir, uint32_t mode, int joining, int *change, char *err,
+                                size_t errlen);
+/* A change of mode must be an explicit retry of an uncommitted join.
+ * Read the state again under owner.lock before committing a new mode. */
+int member_store_open_mode(struct member_store *ms, const char *dir, uint32_t mode,
+                           int seed, int retry_join, const char *addr, uint16_t port,
+                           char *err, size_t errlen);
+/* Explicit --join in another mode. Recheck a JOINING identity under owner.lock,
+ * then clear only a verified empty full root (root is NULL when becoming full).
+ * On success keep the lock until finish persists the new mode or close aborts. */
+int member_store_prepare_mode_change(struct member_store *ms, const char *dir, uint32_t mode,
+                                     const char *root, char *removed, size_t removedlen,
+                                     char *err, size_t errlen);
+int member_store_finish_mode_change(struct member_store *ms, uint32_t mode, char *err, size_t errlen);
 /* K494: the state the identity in dir records, -1 if there is none that reads (member_store_open judges that).
  * Reads only: nothing is created or locked. */
 int member_store_recorded_state(const char *dir);

@@ -15,18 +15,19 @@ static void opid_seed_locked(void){if(!g_client.opid_next){g_client.opid_next=1;
 '''+fixture.fn(source,'static int opid_take_locked(')
 fixture.code=prefix+r'''
 static void admission_capacity(void){
- struct efs_opid_req q[17];int low=opid_take_locked(&q[0],NULL);assert(low>=0&&q[0].id.seq==1);
+ enum { slots=EFS_OPID_REPLY_CACHE };
+ struct efs_opid_req q[slots+1];int low=opid_take_locked(&q[0],NULL);assert(low>=0&&q[0].id.seq==1);
  struct efs_kv*kv=efs_kv_mem_create();assert(kv);seed(kv,42);
  /* Retire known higher replies locally while retaining the low WAIT slot.
   * They remain cached remotely because contiguous ACK cannot pass WAIT. */
- for(int i=1;i<16;i++){int slot=opid_take_locked(&q[i],NULL);assert(slot>=0&&q[i].id.seq==(uint64_t)i+1&&q[i].ack==0);struct efs_lock_req r=request(q[i].id.seq,q[i].ack,700);assert(efs_lock_wait_cancel(kv,&r)==EFS_ERR_AGAIN);g_client.opid_inflight[slot]=0;}
- uint64_t next=g_client.opid_next;assert(opid_take_locked(&q[16],NULL)<0&&g_client.opid_next==next);
+ for(int i=1;i<slots;i++){int slot=opid_take_locked(&q[i],NULL);assert(slot>=0&&q[i].id.seq==(uint64_t)i+1&&q[i].ack==0);struct efs_lock_req r=request(q[i].id.seq,q[i].ack,700);assert(efs_lock_wait_cancel(kv,&r)==EFS_ERR_AGAIN);g_client.opid_inflight[slot]=0;}
+ uint64_t next=g_client.opid_next;assert(opid_take_locked(&q[slots],NULL)<0&&g_client.opid_next==next);
  struct efs_lock_req r=request(1,0,500);assert(efs_lock_wait_cancel(kv,&r)==EFS_ERR_AGAIN);
  /* a WAIT receipt leaves the ordinary window of the same session untouched */
  struct efs_opid_reply reply;assert(efs_meta_apply_opid_probe_wait(kv,efs_kv_inode_shard(42),&q[0].id,&reply)==1&&reply.rc==EFS_ERR_AGAIN);
- {struct efs_lock_req w1=wrequest(40,16,500);struct efs_opid_reply rp;assert(!efs_meta_apply_opid_probe_wait(kv,efs_kv_inode_shard(42),&w1.request.id,&rp));assert(efs_lock_wait_cancel(kv,&w1)==EFS_ERR_AGAIN);assert(!efs_meta_apply_opid_probe(kv,efs_kv_inode_shard(42),&w1.request.id,&rp));assert(efs_meta_apply_opid_probe_wait(kv,efs_kv_inode_shard(42),&w1.request.id,&rp)==1);}
+ {struct efs_lock_req w1=wrequest(slots+8,slots,500);struct efs_opid_reply rp;assert(!efs_meta_apply_opid_probe_wait(kv,efs_kv_inode_shard(42),&w1.request.id,&rp));assert(efs_lock_wait_cancel(kv,&w1)==EFS_ERR_AGAIN);assert(!efs_meta_apply_opid_probe(kv,efs_kv_inode_shard(42),&w1.request.id,&rp));assert(efs_meta_apply_opid_probe_wait(kv,efs_kv_inode_shard(42),&w1.request.id,&rp)==1);}
  /* Only a proved terminal result permits release and advancing ACK. */
- g_client.opid_inflight[low]=0;int slot=opid_take_locked(&q[16],NULL);assert(slot>=0&&q[16].id.seq==17&&q[16].ack==16);
+ g_client.opid_inflight[low]=0;int slot=opid_take_locked(&q[slots],NULL);assert(slot>=0&&q[slots].id.seq==slots+1&&q[slots].ack==slots);
  efs_kv_mem_free(kv);
 }
 

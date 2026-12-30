@@ -178,6 +178,9 @@ struct efs_raft_store {
     /* Optional. Highest index this store has synced. Nothing above it is applied: applied rows must never outlive
      * their log entry across a power cut (K567). Absent means every appended entry is durable. */
     uint64_t (*durable_index)(void *ctx);
+    /* Optional. A single outer batch on ctx also persists other's writes
+     * on this thread. Both stores must advertise the same implementation. */
+    int (*can_share_batch)(void *ctx, void *other);
 };
 
 /* Snapshot once the log has grown by this many command bytes, and keep
@@ -248,8 +251,8 @@ struct efs_raft_cfg {
     efs_raft_recv_persist_fn recv_persist;
     /* K367, optional: leadership ended or the group's peers changed; every efs_raft_beat() frame is void. */
     void (*retract)(void *net, uint8_t group);
-    /* A successful ACK below the outstanding window's first index cannot
-     * retire that newer window. The server host enables it; 0 keeps the
+    /* A late success retains any unconfirmed suffix of the outstanding
+     * entry batch at its original retry age. The server enables it; 0 keeps the
      * original retirement for the core tests. */
     int preserve_ack_window;
     /* Log every election event (vote, pre-vote, leader, step-down) instead
@@ -291,6 +294,11 @@ int efs_raft_recv(struct efs_raft *r, const struct efs_raft_msg *msg);
 #define EFS_RAFT_RECV_MAX 16u
 int efs_raft_recv_batch(struct efs_raft *r, const struct efs_raft_msg *msgs,
                         uint32_t n);
+/* Two adjacent follower appends under the same external serialization.
+ * Zero leaves both untouched for normal dispatch. One consumes both,
+ * including a storage failure, which fences both before returning. */
+int efs_raft_try_recv_pair(struct efs_raft *a, const struct efs_raft_msg *ma,
+                           struct efs_raft *b, const struct efs_raft_msg *mb);
 
 int efs_raft_propose(struct efs_raft *r, const uint8_t *cmd, uint32_t clen,
                      uint64_t *index_out);

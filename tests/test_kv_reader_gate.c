@@ -63,7 +63,7 @@ int main(void)
     char padded[128];snprintf(padded,sizeof(padded),"KVLSM2 %llu 08\n",seq);
     char unnumbered[128];snprintf(unnumbered,sizeof(unnumbered),"KVLSM1 %llu\n",seq);
     const char *bad[]={required,padded,unnumbered,"KVLSM3 1 8\n","KVLSM2 1 0\n","KVLSM2 1 2\n",
-        "KVLSM2 1 4294967304\n","KVLSM2 1 10 extra\n","KVLSM2 1 -1\n","KVLSM2 1 24\n","KVLSM2 1 15\n"};
+        "KVLSM2 1 4294967304\n","KVLSM2 1 10 extra\n","KVLSM2 1 -1\n","KVLSM2 1 40\n","KVLSM2 1 15\n"};
     for(unsigned i=0;i<sizeof(bad)/sizeof(bad[0]);i++) {
         replace_header(dir,bad[i]);assert(!efs_kv_lsm_open(dir,NULL));
     }
@@ -93,12 +93,14 @@ int main(void)
     efs_kv_lsm_close(kv);
     header(dir,line);assert(sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2);
     kv=efs_kv_lsm_open(dir,NULL);assert(kv);
-    assert(efs_kv_lsm_require_reader(kv,16)==EFS_ERR_INVAL);
+    assert(efs_kv_lsm_require_reader(kv,32)==EFS_ERR_INVAL);
     assert(!efs_kv_lsm_require_reader(kv,EFS_KV_READER_SYMLINK));
     header(dir,line);assert(sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && req==14);
     efs_kv_lsm_close(kv);kv=efs_kv_lsm_open(dir,NULL);assert(kv);
+    assert(!efs_kv_lsm_require_reader(kv,EFS_KV_READER_OPID32));
+    efs_kv_lsm_close(kv);kv=efs_kv_lsm_open(dir,NULL);assert(kv);
     assert(!efs_kv_lsm_require_reader(kv,EFS_KV_READER_PACK_V2));
-    header(dir,line);assert(sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && req==14);
+    header(dir,line);assert(sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && req==EFS_KV_READER_SUPPORTED);
     bytes=sizeof(got);assert(!efs_kv_get(kv,key,sizeof(key),got,&bytes) && got[0]==41);
     efs_kv_lsm_close(kv);
     assert(!nftw(dir,cleanup,32,FTW_DEPTH|FTW_PHYS));

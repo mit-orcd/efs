@@ -131,9 +131,12 @@ static void two_copies(struct efs_kv *kv,efs_ino_t ino,uint64_t seq)
         assert(efs_txn_opid_busy(kv,key,kn,seq)==EFS_OK && efs_meta_apply_opid_probe(kv,sh,&q.id,&r)==1 && r.rc==EFS_OK);
     }
 }
+/* A full window follows ack 10. NEXT_SEQ first needs an acknowledgement. */
+enum { SLOTS=EFS_OPID_REPLY_CACHE, BASE_ACK=10, FIRST_SEQ=BASE_ACK+1,
+       LAST_SEQ=BASE_ACK+SLOTS, NEXT_SEQ=LAST_SEQ+1 };
 static void identified(void)
 {
-    enum { N=17 };
+    enum { N=SLOTS+1 };
     struct efs_kv *kv=efs_kv_mem_create();assert(kv);struct efs_meta_attrs a={1000,1000,100};
     efs_ino_t f[N];uint8_t uuid[EFS_OPID_UUID_LEN]={1};
     assert(efs_meta_apply_init(kv,1)==EFS_OK);
@@ -167,22 +170,24 @@ static void identified(void)
     struct efs_kv view={0};view.ops=&ops_view;view.ctx=&race;
     assert(utimens_as(&h,&view,f[0],3,0,RUN)==EFS_OK && race.fired && !h.prepared);
 
-    /* Sixteen ids pending (seq 11..26, ack 10): the seventeenth is refused with nothing prepared, and resolving
-     * in reverse order records all sixteen. */
-    static struct held many[16];
-    for(unsigned i=0;i<16;i++) {many[i].kv=kv;assert(utimens_as(&many[i],kv,f[i],11+i,10,HOLD_UNDECIDED)==EFS_ERR_IO);}
-    assert(utimens_as(&h,kv,f[16],27,10,RUN)==EFS_ERR_BUSY && !h.prepared);
-    for(unsigned i=16;i--;)finish(&many[i],&many[i].t,&many[i].parts);
+    /* Refuse the first excess call before PREPARE. Resolve the full window in reverse order. */
+    static struct held many[SLOTS];
+    for(unsigned i=0;i<SLOTS;i++) {
+        many[i].kv=kv;
+        assert(utimens_as(&many[i],kv,f[i],FIRST_SEQ+i,BASE_ACK,HOLD_UNDECIDED)==EFS_ERR_IO);
+    }
+    assert(utimens_as(&h,kv,f[SLOTS],NEXT_SEQ,BASE_ACK,RUN)==EFS_ERR_BUSY && !h.prepared);
+    for(unsigned i=SLOTS;i--;)finish(&many[i],&many[i].t,&many[i].parts);
     uint8_t win[EFS_OPID_VAL_MAX];uint32_t wn=sizeof(win);struct efs_opid_window w;
-    assert(efs_kv_get(kv,key,kn,win,&wn)==EFS_OK && efs_opid_window_unpack(&w,win,wn)==EFS_OK && w.ncache==16);
-    for(uint64_t seq=11;seq<=26;seq++)assert(recorded(kv,seq));
-    assert(utimens_as(&h,kv,f[16],27,26,RUN)==EFS_OK && recorded(kv,27));
+    assert(efs_kv_get(kv,key,kn,win,&wn)==EFS_OK && efs_opid_window_unpack(&w,win,wn)==EFS_OK && w.ncache==SLOTS);
+    for(uint64_t seq=FIRST_SEQ;seq<=LAST_SEQ;seq++)assert(recorded(kv,seq));
+    assert(utimens_as(&h,kv,f[SLOTS],NEXT_SEQ,LAST_SEQ,RUN)==EFS_OK && recorded(kv,NEXT_SEQ));
     efs_ino_t dir=0;assert(efs_meta_apply_mkdir(kv,&a,EFS_ROOT_INO,S_IFDIR|0755,"d",&dir)==EFS_OK);
-    two_copies(kv,f[0],28);two_copies(kv,dir,31);
+    two_copies(kv,f[0],NEXT_SEQ+1);two_copies(kv,dir,NEXT_SEQ+4);
     efs_kv_mem_free(kv);
 }
 /* K218: a result that RESOLVE folds late never takes the slot of a call the mount has no answer to. Every stored id is
- * above the highest acknowledgement the window has folded (`acked`) and at most 16 past it. */
+ * above the highest acknowledgement the window has folded (`acked`) and at most one window past it. */
 static void window_invariant(const uint8_t *win,uint32_t n,uint64_t acked)
 {
     struct efs_opid_window w;assert(efs_opid_window_unpack(&w,win,n)==EFS_OK);
@@ -197,47 +202,51 @@ static void finish_acked(struct held *h,uint64_t ack,uint64_t *acked)
 }
 static uint64_t mtime_of(struct efs_kv *kv,efs_ino_t ino)
 { struct efs_meta_stat st;assert(efs_meta_apply_getattr(kv,ino,decision,kv,&st)==EFS_OK);return st.mtime; }
-/* Seq 11..26 are pending (ack 10). Seq 11 commits, so the mount has its answer and what it sends next acknowledges
- * 11; its RESOLVE is late. ONE_BY_ONE: a 17th call is sent. BOTH_CHECK: calls 26 and 27 both run their checks before
- * either PREPARE. LOG_WRITER: a receipt written by the log path (a create refusal) takes the 17th place. */
+/* The first call commits but its RESOLVE is late. Acknowledging it admits one more call.
+ * BOTH_CHECK runs the last and extra calls' checks before either PREPARE.
+ * LOG_WRITER fills the extra slot with a create refusal from the log path. */
 enum { ONE_BY_ONE, BOTH_CHECK, LOG_WRITER };
 static void late_fold(int shape)
 {
     struct efs_kv *kv=efs_kv_mem_create();assert(kv);struct efs_meta_attrs a={1000,1000,100};
-    efs_ino_t f[17];uint8_t uuid[EFS_OPID_UUID_LEN]={1};
+    efs_ino_t f[SLOTS+1];uint8_t uuid[EFS_OPID_UUID_LEN]={1};
     assert(efs_meta_apply_init(kv,1)==EFS_OK);
-    for(unsigned i=0;i<17;i++) {
+    for(unsigned i=0;i<=SLOTS;i++) {
         char name[8];snprintf(name,sizeof(name),"r%u",i);
         assert(efs_meta_apply_create_file(kv,&a,EFS_ROOT_INO,S_IFREG|0644,name,&f[i])==EFS_OK);
         assert(efs_kv_inode_shard(f[i])==1);
     }
     assert(efs_session_establish(kv,1,uuid,1)==EFS_OK);
-    struct held h[17];memset(h,0,sizeof(h));for(unsigned i=0;i<17;i++)h[i].kv=kv;
-    for(unsigned i=0;i<(shape==BOTH_CHECK?15:16);i++)assert(utimens_as(&h[i],kv,f[i],11+i,10,HOLD_UNDECIDED)==EFS_ERR_IO);
+    struct held h[SLOTS+1]={0};for(unsigned i=0;i<=SLOTS;i++)h[i].kv=kv;
+    unsigned pending=shape==BOTH_CHECK?SLOTS-1:SLOTS;
+    for(unsigned i=0;i<pending;i++)
+        assert(utimens_as(&h[i],kv,f[i],FIRST_SEQ+i,BASE_ACK,HOLD_UNDECIDED)==EFS_ERR_IO);
     assert(decide(kv,&h[0].t,&h[0].parts,EFS_TXN_COMMIT)==EFS_OK);
-    if(shape==ONE_BY_ONE)assert(utimens_as(&h[16],kv,f[16],27,11,HOLD_UNDECIDED)==EFS_ERR_IO); /* fits */
+    if(shape==ONE_BY_ONE)assert(utimens_as(&h[SLOTS],kv,f[SLOTS],NEXT_SEQ,FIRST_SEQ,HOLD_UNDECIDED)==EFS_ERR_IO);
     if(shape==BOTH_CHECK) {
-        struct copy c={.a={.kv=kv},.ino=f[15],.seq=26,.ack=10,.hold=HOLD_UNDECIDED};
-        h[16].inside=other_copy;h[16].peer=&c;
-        assert(utimens_as(&h[16],kv,f[16],27,11,HOLD_UNDECIDED)==EFS_ERR_IO && c.rc==EFS_ERR_IO);h[15]=c.a;
+        struct copy c={.a={.kv=kv},.ino=f[SLOTS-1],.seq=LAST_SEQ,.ack=BASE_ACK,.hold=HOLD_UNDECIDED};
+        h[SLOTS].inside=other_copy;h[SLOTS].peer=&c;
+        assert(utimens_as(&h[SLOTS],kv,f[SLOTS],NEXT_SEQ,FIRST_SEQ,HOLD_UNDECIDED)==EFS_ERR_IO && c.rc==EFS_ERR_IO);
+        h[SLOTS-1]=c.a;
     }
-    struct efs_opid_req logged=identity(27,11);uint64_t acked=0;
+    struct efs_opid_req logged=identity(NEXT_SEQ,FIRST_SEQ);uint64_t acked=0;
     if(shape==LOG_WRITER) {
-        assert(efs_meta_apply_create_refusal(kv,1,&logged,EFS_ERR_EXIST)==EFS_ERR_EXIST);acked=11;
-    } else finish_acked(&h[16],11,&acked);
-    finish_acked(&h[0],10,&acked); /* the late one */
-    for(unsigned i=1;i<16;i++)finish_acked(&h[i],10,&acked);
-    for(uint64_t seq=12;seq<=26;seq++)assert(recorded(kv,seq));
+        assert(efs_meta_apply_create_refusal(kv,1,&logged,EFS_ERR_EXIST)==EFS_ERR_EXIST);acked=FIRST_SEQ;
+    } else finish_acked(&h[SLOTS],FIRST_SEQ,&acked);
+    finish_acked(&h[0],BASE_ACK,&acked); /* the late one */
+    for(unsigned i=1;i<SLOTS;i++)finish_acked(&h[i],BASE_ACK,&acked);
+    for(uint64_t seq=FIRST_SEQ+1;seq<=LAST_SEQ;seq++)assert(recorded(kv,seq));
     struct efs_opid_reply r={0};
     if(shape==LOG_WRITER)assert(efs_meta_apply_opid_probe(kv,1,&logged.id,&r)==1 && r.rc==EFS_ERR_EXIST);
-    else assert(recorded(kv,27));
-    /* The reply to 26 is lost, a newer call sets other times, the mount sends 26 again: the newer times stand. */
+    else assert(recorded(kv,NEXT_SEQ));
+    /* Lose the last reply, set a newer mtime, then retry. The newer time stands. */
     struct held next={.kv=kv},again={.kv=kv};
-    assert(utimens_as(&next,kv,f[15],28,25,RUN)==EFS_OK && mtime_of(kv,f[15])==1028);
-    assert(utimens_as(&again,kv,f[15],26,10,RUN)==EFS_OK && !again.prepared && mtime_of(kv,f[15])==1028);
-    /* A late copy of the acknowledged 11, whose result was not stored: acknowledged, nothing runs. */
-    assert(utimens_as(&next,kv,f[0],29,28,RUN)==EFS_OK);
-    assert(utimens_as(&again,kv,f[0],11,10,RUN)==EFS_OK && !again.prepared && mtime_of(kv,f[0])==1029);
+    efs_ino_t last=f[SLOTS-1];
+    assert(utimens_as(&next,kv,last,NEXT_SEQ+1,LAST_SEQ-1,RUN)==EFS_OK && mtime_of(kv,last)==1000+NEXT_SEQ+1);
+    assert(utimens_as(&again,kv,last,LAST_SEQ,BASE_ACK,RUN)==EFS_OK && !again.prepared && mtime_of(kv,last)==1000+NEXT_SEQ+1);
+    /* A late copy of the acknowledged first call has no stored result. It must not run. */
+    assert(utimens_as(&next,kv,f[0],NEXT_SEQ+2,NEXT_SEQ+1,RUN)==EFS_OK);
+    assert(utimens_as(&again,kv,f[0],FIRST_SEQ,BASE_ACK,RUN)==EFS_OK && !again.prepared && mtime_of(kv,f[0])==1000+NEXT_SEQ+2);
     efs_kv_mem_free(kv);
 }
 /* The log path: a create whose id a later request acknowledged is answered as acknowledged and does not run (it would
@@ -253,7 +262,7 @@ static void acknowledged_create(void)
     assert(efs_meta_apply_create_file_log_op(kv,&a,EFS_ROOT_INO,S_IFREG|0644,"a",0,EFS_META_LAYOUT_LOCAL,&first,&again)==EFS_OK && !again);
     efs_kv_mem_free(kv);
 }
-/* Random histories of one mount, the same on every run: it sends an id at most 15 past its oldest unanswered one,
+/* Random histories of one mount, the same on every run: sent ids stay within a window of the oldest unanswered one,
  * with everything below that one acknowledged; replies and folds come in any order. No fold finds the window full and
  * no unanswered call is without its stored result. */
 static uint32_t rnd(uint64_t *s,uint32_t n)

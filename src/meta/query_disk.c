@@ -31,8 +31,8 @@
 
 #define SHARDS 4096
 /* Manifest format; any other version is refused, never migrated. */
-#define QUERY_DISK_FORMAT 7u
-#define KINDS 6
+#define QUERY_DISK_FORMAT 8u
+#define KINDS 7
 #define FD_CACHE 32
 #define READ_WINDOW 8192
 #define READ_WAYS 4
@@ -47,7 +47,8 @@ _Static_assert(2*RAW_WRITE_WINDOW<=SORT_ROWS*sizeof(struct efs_name_entry),
 #define VALUE_MAX 16384
 #define RAW_RECORD_MAX (EFS_KV_KEY_MAX+VALUE_MAX)
 static const uint8_t kinds[KINDS]={EFS_KV_KIND_INODE,EFS_KV_KIND_DENTRY,
-    EFS_KV_KIND_LANE,EFS_KV_KIND_DSEQ,EFS_KV_KIND_APPEND_CUR,EFS_KV_KIND_PVER};
+    EFS_KV_KIND_LANE,EFS_KV_KIND_DSEQ,EFS_KV_KIND_APPEND_CUR,EFS_KV_KIND_PVER,
+    EFS_KV_KIND_DIR_LANE}; /* ascending */
 struct slot { uint64_t offset;uint32_t key_len,value_len; };
 struct disk_part { uint64_t revision,count,inodes,names,dependencies,begin[KINDS],end[KINDS];uint8_t digest[5][32]; };
 /* Sort carries complete names only in bounded temporary runs. Persistent

@@ -72,6 +72,7 @@ void server_peer_conn_drop(const char *host, uint16_t port, struct efs_conn *c);
 #define EFS_WRITERS_PER_PATH_DEFAULT EFS_DEFAULT_WRITERS
 
 struct efsd_server {
+    uint32_t member_mode; /* initialized from the store before accepting calls */
     uint64_t put_boot_epoch; /* durability verifier, stable across proven clean restarts */
     uint64_t put_lost_finds; /* atomic, K490: reads under this verifier that found no fragment */
     int put_record_old;      /* a root carried a 1.0.1 record at this start */
@@ -556,6 +557,7 @@ void server_heartbeat_apply_locked(struct efsd_server *s);
  * safe if never started. */
 int server_raft_host_start(struct efsd_server *s);
 void server_raft_host_stop(void);
+int server_raft_host_stop_checked(void);
 void server_raft_host_fence_wake(void);   /* stop: shut down the storage-fence workers waiting on a member */
 /* K205: the heartbeat's verdict after a cycle, bit = node id - 1 (group_view.h host_peers_heard). Called
  * with no lock held. */

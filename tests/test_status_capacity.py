@@ -58,7 +58,7 @@ static void show(unsigned n, unsigned positive, int last, int down, uint64_t quo
 '''
     code += section(mgmt, '        if (up && current.capacity_valid', '        if (up)\n            print_member_recovery')
     code += '    }\n'
-    code += section(mgmt, '    if (all_have_capacity &&', '    const char *cluster_state')
+    code += section(mgmt, 'if (all_have_capacity &&', '    const char *cluster_state')
     code += r'''
 }
 int main(void) {

@@ -8,9 +8,8 @@ root=Path(__file__).resolve().parents[1]
 source=(root/'src/raft/raft.c').read_text()
 host=csrc.module('raft_host')
 assert 'cfg.preserve_ack_window = 1;' in host, 'the server host must keep the tested ACK-window protection'
-guard="""if (!r->preserve_ack_window || !in->success ||
-            in->match_index >= r->ae_inflight[in->from])"""
-assert guard in source
+guard='if (!r->preserve_ack_window || !in->success || !first)'
+assert source.count(guard)==1
 with tempfile.TemporaryDirectory(prefix='efs-raft-ack-window-') as directory:
  p=Path(directory);binary=p/'positive'
  # make leak-check sets EFS_LEAK_WRAP (memcheck); ASan and memcheck cannot share a process.
@@ -26,5 +25,6 @@ with tempfile.TemporaryDirectory(prefix='efs-raft-ack-window-') as directory:
  subprocess.run([*command,'-O1','-g',*dependencies,str(old),'-o',str(binary)],check=True)
  result=subprocess.run([str(binary)],capture_output=True,text=True)
  assert result.returncode!=0 and 'duplicate preserves newer window when enabled' in result.stderr,'old-retirement negative did not expose the intended defect'
+ assert 'late A retains outstanding BCD' in result.stderr,'lost partial-reply coverage'
  print('raft ACK window: real dual-policy invariants PASS; original-retirement negative refused')
  if sanitized: print('raft ACK window: sanitizer execution PASS')

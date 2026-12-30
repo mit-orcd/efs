@@ -19,7 +19,7 @@ int main(int argc,char **argv)
 {
     efs_declare_admin();
     assert(argc==5);unsigned port=atoi(argv[1]);efs_ino_t parent=strtoull(argv[2],0,10);
-    int discard=atoi(argv[4]);assert(discard==0||discard==1);
+    int discard=atoi(argv[4]);assert(discard>=0&&discard<=2); /* 2: abandon a routed identity that was never submitted */
     g_client.export_id=1;g_client.node_count=4;
     for(unsigned i=0;i<4;i++){g_client.nodes[i].id=i+1;strcpy(g_client.nodes[i].addr,"127.0.0.1");g_client.nodes[i].port=port+i;}
     efs_client_conn_init();
@@ -28,6 +28,14 @@ int main(int argc,char **argv)
     struct efs_opid id=r.wire.q.id;
     assert(efs_client_create_resume(&r,1)==EFS_ERR_BUSY&&r.wire.routed&&!r.attempted);
     assert(efs_client_rpc_lookup(1,parent,argv[3],NULL)==EFS_ERR_NOT_FOUND);
+    if(discard==2) {
+        assert(!efs_client_rpc_publication_session(r.wire.shard,&r.wire.q.id));
+        assert(efs_client_create_abandon(&r,efs_wait_now_ms()+10000)==EFS_ERR_IO&&r.complete&&r.revoked); /* sealed */
+        assert(efs_client_rpc_lookup(1,parent,argv[3],NULL)==EFS_ERR_NOT_FOUND);
+        printf("retained CREATE abandon shard=%u: sealed, the name never appears PASS\n",r.wire.shard);
+        assert(!efs_client_create_reset(&r));
+        return 0;
+    }
     if(discard) {
         assert(!efs_client_rpc_publication_session(r.wire.shard,&r.wire.q.id));
         r.admitted=1;r.attempted=1;

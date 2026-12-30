@@ -586,6 +586,15 @@ static void disk_destroy(void *ctx)
 /* One fsync for a multi-entry AppendEntries. Not the shared sync_hold:
  * the pump calls this while it owns the host lock, and waiting out other
  * threads' holds would deadlock on that lock. */
+static int disk_can_share_batch(void *ctx, void *other)
+{
+    struct raft_disk_group *a = group_of(ctx), *b = group_of(other);
+    /* An inner defer_end alone cannot prove durability. A separate global
+     * sync hold is fine: the outermost defer_end still covers our prefix. */
+    return a && b && a != b && a->d == b->d && a->d &&
+           a->d->sync_mode == EFS_RAFT_DISK_SYNC && !raft_log_defer_active();
+}
+
 static int disk_batch_begin(void *ctx)
 {
     if (!group_of(ctx))
@@ -655,6 +664,7 @@ static const struct efs_raft_store disk_ops = {
     .batch_begin = disk_batch_begin,
     .batch_end = disk_batch_end,
     .durable_index = disk_durable_index,
+    .can_share_batch = disk_can_share_batch,
     .log_floor = disk_log_floor,
     .log_new_bytes = disk_log_new_bytes,
 };

@@ -17,6 +17,7 @@
 #include "server_internal.h"
 #include "storage_port.h"
 #include "not_running_reply.h"
+#include "metadata_only.h"
 #include "dest_fault.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -434,28 +435,38 @@ void server_handle_conn(struct efs_conn *conn)
             len = ntohl(len);
             if (len == 0 || len > EFS_MSG_MAX_LEN)
                 break;
-            if (efs_recv_all(fd, &type, 1) != 0)
-                break;
             payload_len = len - 1;
-            if (payload_len > 0) {
-                if (payload_len <= EFS_HANDLER_TLS_MAX) {
-                    if (tls_payload_cap < payload_len) {
-                        uint8_t *nb = realloc(tls_payload, payload_len);
+            /* Reuse an aligned payload with the type in the byte before it.
+             * Keep the allocation base for realloc and cleanup. On growth
+             * still wait for the type before allocating from a length alone. */
+            const size_t pad = __BIGGEST_ALIGNMENT__;
+            if (payload_len && payload_len <= tls_payload_cap) {
+                uint8_t *body = tls_payload + pad;
+                if (efs_recv_all(fd, body - 1, len) != 0)
+                    break;
+                type = body[-1];
+                payload = body;
+            } else {
+                if (efs_recv_all(fd, &type, 1) != 0)
+                    break;
+                if (payload_len) {
+                    if (payload_len <= EFS_HANDLER_TLS_MAX) {
+                        uint8_t *nb = realloc(tls_payload, pad + payload_len);
                         if (!nb)
                             break;
                         tls_payload = nb;
                         tls_payload_cap = payload_len;
+                        payload = nb + pad;
+                    } else {
+                        payload = malloc(payload_len);
+                        if (!payload)
+                            break;
+                        to_free = payload;
                     }
-                    payload = tls_payload;
-                } else {
-                    payload = malloc(payload_len);
-                    if (!payload)
+                    if (efs_recv_all(fd, payload, payload_len) != 0) {
+                        free(to_free);
                         break;
-                    to_free = payload;
-                }
-                if (efs_recv_all(fd, payload, payload_len) != 0) {
-                    free(to_free);
-                    break;
+                    }
                 }
             }
         }
@@ -548,7 +559,15 @@ void server_handle_conn(struct efs_conn *conn)
 #endif
         /* A member whose host is not running answers every host-backed request
          * NOT_PRIMARY without a hint, here and nowhere else. */
-        int not_running = server_answer_not_running(conn, type, payload, payload_len);
+        int not_running;
+        if (g_server->member_mode == EFS_MEMBER_MODE_METADATA &&
+            metadata_only_rpc_refused(type, payload, payload_len)) {
+            const uint8_t reply[EFS_MODE_REFUSED_LEN] = { EFS_MODE_REFUSED_CODE, type };
+            not_running = efs_conn_send_msg(conn, EFS_MSG_MODE_REFUSED, reply, sizeof(reply))
+                          == 0 ? 1 : -1;
+        } else {
+            not_running = server_answer_not_running(conn, type, payload, payload_len);
+        }
         if (not_running < 0)
             close_conn = 1;
         if (!not_running) {
@@ -583,6 +602,7 @@ void server_handle_conn(struct efs_conn *conn)
                     rej->epoch = g_server->epoch;
                     pthread_mutex_unlock(&g_server->lock);
                     rej->assigned_id = 0;
+                    rej->mode = g_server->member_mode;
                     rej->reject_reason = EFS_HELLO_REJECT_VERSION;
                     strncpy(rej->build_id, EFS_BUILD_ID, sizeof(rej->build_id) - 1);
                     efs_telemetry_log(0,
@@ -603,6 +623,19 @@ void server_handle_conn(struct efs_conn *conn)
                     free(rej);
                     break;
                 }
+                if (!efs_hello_mode_matches(g_server->member_mode, h->mode)) {
+                    efs_telemetry_log(0, "member mode mismatch: refused %s:%u (%s member; this cluster is %s)\n",
+                            h->addr, h->port, member_mode_name(h->mode), member_mode_name(g_server->member_mode));
+                    struct efs_msg_hello_ack *rej = calloc(1, sizeof(*rej));
+                    if (!rej)
+                        break;
+                    rej->mode = g_server->member_mode;
+                    rej->reject_reason = EFS_HELLO_REJECT_MODE;
+                    strncpy(rej->build_id, EFS_BUILD_ID, sizeof(rej->build_id) - 1);
+                    efs_conn_send_msg(conn, EFS_MSG_HELLO_ACK, rej, sizeof(*rej));
+                    free(rej);
+                    break;
+                }
                 /* K33 (M4', M5): a joining store (no node id) never enters
                  * the node table: it is told to wait, to promise the seed's
                  * formation proposal, or given the committed revision that
@@ -616,6 +649,7 @@ void server_handle_conn(struct efs_conn *conn)
                         break;
                     strncpy(ja->build_id, EFS_BUILD_ID, sizeof(ja->build_id) - 1);
                     server_member_hello_join(haddr, h->port, h->token, ja);
+                    ja->mode = g_server->member_mode;
                     efs_conn_send_msg(conn, EFS_MSG_HELLO_ACK, ja, sizeof(*ja));
                     free(ja);
                     break;
@@ -635,6 +669,7 @@ void server_handle_conn(struct efs_conn *conn)
                         struct efs_msg_hello_ack *rej = calloc(1, sizeof(*rej));
                         if (!rej)
                             break;
+                        rej->mode = g_server->member_mode;
                         rej->reject_reason = why;
                         rej->node_count = committed;
                         strncpy(rej->build_id, EFS_BUILD_ID, sizeof(rej->build_id) - 1);
@@ -714,6 +749,7 @@ void server_handle_conn(struct efs_conn *conn)
                     pthread_mutex_unlock(&g_server->lock);
                     break;
                 }
+                ack->mode = g_server->member_mode;
                 ack->epoch = g_server->epoch;
                 /* assigned_id == 0 means reject (e.g. cluster at capacity). */
                 ack->assigned_id = accepted ? h->node_id : 0;
@@ -1160,6 +1196,7 @@ void server_handle_conn(struct efs_conn *conn)
             pthread_mutex_unlock(&g_server->lock);
             /* W153: clients place data over the committed members only. */
             reply->node_count = server_member_filter(reply->nodes, node_count);
+            reply->mode = g_server->member_mode;
             efs_conn_send_msg(conn, EFS_MSG_LIST_NODES_REPLY, reply, sizeof(*reply));
             free(reply);
             break;
@@ -1198,7 +1235,7 @@ void server_handle_conn(struct efs_conn *conn)
             /* No drain/leave state machine; always ACTIVE. */
             reply.state = 0;
             pthread_mutex_unlock(&g_server->lock);
-            reply.capacity_valid = efs_storage_capacity(
+            reply.capacity_valid = g_server->member_mode != EFS_MEMBER_MODE_METADATA && efs_storage_capacity(
                 g_server->storage_paths, g_server->storage_path_count,
                 reply.quota, reply.used, &reply.capacity_bytes,
                 &reply.available_bytes) == 0;
@@ -1208,7 +1245,7 @@ void server_handle_conn(struct efs_conn *conn)
                 __atomic_load_n(&g_server->rebuild_failures, __ATOMIC_RELAXED);
             reply.rebuild_retired =
                 __atomic_load_n(&g_server->rebuild_retired, __ATOMIC_RELAXED);
-            for (int g = 0; g < 2; g++) {
+            for (int g = 0; g_server->member_mode != EFS_MEMBER_MODE_METADATA && g < 2; g++) {
                 int64_t live = server_raft_host_ledger_count((unsigned)g, 1);
                 reply.put_orphan_pending[g] = live >= 0 ? (uint64_t)live :
                     __atomic_load_n(&g_server->put_orphan_pending[g], __ATOMIC_RELAXED);
@@ -1230,7 +1267,7 @@ void server_handle_conn(struct efs_conn *conn)
              * healthy cluster (DJ, test_put_quota_reclaim.py under load).
              * The chunk count is the apply-kept one (W154; it may
              * overshoot, never undershoot); segments are counted now. */
-            for (int g = 0; g < 2; g++) {
+            for (int g = 0; g_server->member_mode != EFS_MEMBER_MODE_METADATA && g < 2; g++) {
                 uint8_t group = g ? EFS_RAFT_GROUP_SHARD2 : EFS_RAFT_GROUP_SHARD;
                 uint64_t chunks = 0, total = 0, lost = 0;
                 if (server_raft_host_degraded_now(group, &chunks) != EFS_OK)
@@ -1323,7 +1360,8 @@ void server_handle_conn(struct efs_conn *conn)
                 rep->rows = (uint32_t)rows;
                 rep->truncated = (uint32_t)cut;
                 /* The durability window is a recorded policy of this node. */
-                struct efs_msg_sync_stats_reply *ss = calloc(1, sizeof(*ss));
+                struct efs_msg_sync_stats_reply *ss = g_server->member_mode == EFS_MEMBER_MODE_METADATA
+                    ? NULL : calloc(1, sizeof(*ss));
                 if (ss) {
                     server_put_sync_stats(g_server, ss);
                     int n = snprintf(rep->text + rep->len, sizeof(rep->text) - rep->len,

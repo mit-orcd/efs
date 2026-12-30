@@ -29,7 +29,8 @@ void efs_telemetry_log(int critical, const char *format, ...) {
 #define efs_kv_inode_shard fake_inode_shard
 #define efs_kv_key_lane fake_key_lane
 #define efs_raft_shard_group fake_shard_group
-struct server {uint64_t gc_scan_errors,gc_reap_seen[2],gc_reap_capped[2],gc_first_reap[2],gc_first_seen_us[2];};
+#define EFS_MEMBER_MODE_METADATA 1
+struct server {uint32_t member_mode;uint64_t gc_scan_errors,gc_reap_seen[2],gc_reap_capped[2],gc_first_reap[2],gc_first_seen_us[2];};
 struct host_group{uint64_t import_seq;};
 static struct host_group reap_group;
 struct efs_raft_host {struct efs_kv *kv;struct server *s;int gc_running,running;uint8_t reap_cursor[2][REAP_KEY_LEN];uint32_t reap_cursor_len[2];};

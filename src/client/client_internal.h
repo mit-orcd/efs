@@ -1065,6 +1065,7 @@ void efs_client_init_nodes(struct efs_client *c, const char *node_list[EFS_MAX_N
 
 /* Discover the full cluster membership by asking one server. Returns 0 on success. */
 int efs_client_discover_nodes(struct efs_client *c, const char *host, uint16_t port);
+int efs_client_discover_mount_nodes(struct efs_client *c, const char *host, uint16_t port);
 /* K33 live client view (efs/member_view.h). view_mount reads the committed
  * record from a member before the mount serves, checks the node table
  * against it and adds members the table lacks (fail: refuse the mount);

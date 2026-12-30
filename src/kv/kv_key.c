@@ -161,6 +161,15 @@ int efs_kv_key_lane(uint32_t shard, efs_ino_t ino, uint64_t gen, uint8_t lane,
     return EFS_OK;
 }
 
+int efs_kv_key_dir_lane(uint32_t shard, efs_ino_t ino, uint64_t gen, uint8_t lane,
+                        uint8_t *out, uint32_t *len)
+{
+    int rc = efs_kv_key_lane(shard, ino, gen, lane, out, len);
+    if (rc == EFS_OK)
+        out[2] = EFS_KV_KIND_DIR_LANE;
+    return rc;
+}
+
 int efs_kv_key_opid(uint32_t shard, const uint8_t uuid[EFS_OPID_UUID_LEN],
                     uint32_t epoch, uint8_t *out, uint32_t *len)
 {

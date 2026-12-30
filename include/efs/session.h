@@ -170,7 +170,8 @@ int efs_lease_pending_close(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
 
 /* Staged sequenced edges: callers must serialize local ownership and resolve
  * unknown CREATE outcomes before abandoning a known pending token. There are
- * at most 16 unacknowledged edge verdicts/closed records per session/shard.
+ * at most EFS_OPID_REPLY_CACHE unacknowledged edge verdicts or closed
+ * records per session and shard.
  * Every effect, replay verdict and acknowledged tombstone retirement shares
  * one KV batch. Server wire commands expose effects and authoritative probes;
  * production FUSE ownership remains staged pending runtime session integration.

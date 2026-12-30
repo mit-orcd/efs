@@ -7,7 +7,7 @@ root=Path(__file__).resolve().parents[1]
 efsd=(root/'src/server/efsd.c').read_text()
 sd=efsd[efsd.index('static int sd_raft('):efsd.index('static int sd_peers(')]
 assert 'server_peer_pool_stop();' in sd and sd.index('server_peer_pool_stop();') < sd.index('server_stop_heartbeat(s)') \
-    < sd.index('server_raft_host_stop()'), 'the stop ends peer waits before it joins the threads that wait'
+    < sd.index('server_raft_host_stop_checked()'), 'the stop ends peer waits before it joins the threads that wait'
 code=r'''
 #include "efs/network.h"
 #include "efs/rdma.h"

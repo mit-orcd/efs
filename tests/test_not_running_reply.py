@@ -10,7 +10,7 @@ from pathlib import Path
 root = Path(__file__).resolve().parents[1]
 proto = (root / 'include/efs/protocol.h').read_text()
 enum = {m[0]: int(m[1]) for m in re.findall(r'^\s+(EFS_MSG_[A-Z0-9_]+)\s*=\s*(\d+)', proto, re.M)}
-requests = sorted(n for n in enum if not n.endswith('_REPLY') and not n.endswith('_ACK'))
+requests = sorted(n for n in enum if not n.endswith('_REPLY') and not n.endswith('_ACK') and n != 'EFS_MSG_MODE_REFUSED')  # a reply
 R, I = 'struct efs_msg_inode_reply', 'struct efs_msg_inode_reply'
 HOSTED = {  # request: (reply struct, status field)
     'XATTR': ('struct efs_msg_xattr_reply', 'status'),
@@ -195,7 +195,7 @@ def run_hook(text, faults, held):
 assert run_hook(hook, True, True) == 0, 'hook: file present must make the member not running'
 assert run_hook(hook, False, False) == 0, 'hook must have no effect without EFS_FAULTS'
 assert run_hook(hook.replace('        return 0;\n#endif', '        (void)0;\n#endif'), True, True) != 0, 'mutant survived: hook ignored'
-stop = host[host.index('void server_raft_host_stop(void)'):]
+stop = host[host.index('int server_raft_host_stop_checked(void)'):]
 assert stop.index('->stopping, 1,') < stop.index('host_fence_drain();') < stop.index('h->running, 0'), 'stopping must be set first'
 print(f'not-running reply: {len(HOSTED)} host-backed types answered NOT_PRIMARY without a hint in the expected reply type and size, '
       f'{len(EXEMPT)} exempt, every enum type classified; {len(MUTANTS)} mutants refused PASS')

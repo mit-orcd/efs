@@ -49,7 +49,7 @@ int efs_meta_capture_lane_pins_own(struct efs_kv *kv, efs_ino_t ino,
 
         if (!(row.active_lanes & (1ull << lane)))
             continue;
-        rc = resize_lane_read(kv, ino, row.generation, lane, coord, ctx, &pending,
+        rc = resize_lane_read(kv, 0, ino, row.generation, lane, coord, ctx, &pending,
                               im->expected, &len, &stamp);
         if (rc != EFS_OK)
             return rc;

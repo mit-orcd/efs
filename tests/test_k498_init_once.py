@@ -119,6 +119,13 @@ try:
             assert '--join' not in got[1] and '--init-cluster ADDR' not in got[1], got[1]
         (shut / 'mdraft').chmod(0o755)
 
+    # The root must stay unchanged even on a join, which can prepare an empty store.
+    linked, target = fresh('linked'), fresh('target')
+    (linked / 'mdraft').symlink_to(target, target_is_directory=True)
+    refused('linked control directory', run('--join', c.ep(1), linked, '--listen', c.ep(2)),
+            'invalid control directory', keep=linked, before=['mdraft'])
+    assert os.readlink(linked / 'mdraft') == str(target) and not tree(target)
+
     # 1.0.1, and 1.0.2 (D219): a store a 1.0 seed wrote (tests/fixtures/k498-10-seed, v1.0.0-alpha at 127.0.0.1:18111) is a member's:
     # the plain start reads it and refuses only the changed endpoint, never "no member identity"
     ten = fresh('ten')

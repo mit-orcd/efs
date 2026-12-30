@@ -108,7 +108,7 @@ State: `h->tx[]` (`struct host_outbox`: `pri[]`, `ent[]`, counters, `read_probe_
 
 Entry points: none public.
 
-Functions: `host_sender_depth` `host_sender_take` `host_sender_pick` `host_sender` `outbox_nentries` `outbox_entry_lane` `outbox_is_heartbeat` `outbox_is_ae_rep` `outbox_pure_read_control` `outbox_pri_replace` `host_fill_ae_hdr` `host_wire_taken` `host_send_ready` `host_read_probe` `host_send` `host_beat_publish` `host_beat_retract` `host_beat_progress` `host_beat_take` `host_stop_senders`
+Functions: `host_sender_depth` `host_sender_take` `host_sender_pick` `host_sender_connect` `host_sender_reply` `host_sender` `outbox_nentries` `outbox_entry_lane` `outbox_is_heartbeat` `outbox_is_ae_rep` `outbox_pure_read_control` `outbox_pri_replace` `host_fill_ae_hdr` `host_wire_taken` `host_send_ready` `host_read_probe` `host_send` `host_beat_publish` `host_beat_retract` `host_beat_progress` `host_beat_take` `host_stop_senders`
 
 Logs: no keyed lines in [diagnostics](diagnostics.md).
 
@@ -208,7 +208,7 @@ State: apply-result ring and `kv_incomplete`, `incompatible`, `incompat_*` field
 
 Entry points: none public. In file: `host_apply`, `host_apply_dispatch` (registered with each raft core).
 
-Functions: `host_fault_leader_apply_hold` `host_apply_dispatch` `host_mark_incompatible` `host_clear_incomplete` `host_kv_cursor` `host_fault_group_held` `host_apply` `host_note_verdict` `host_group_incompatible`
+Functions: `host_fault_leader_apply_hold` `host_apply_dispatch` `host_mark_incompatible` `host_mode_refuse` `host_mode_inbox` `host_clear_incomplete` `host_kv_cursor` `host_fault_group_held` `host_apply` `host_note_verdict` `host_group_incompatible`
 
 Logs: `txn-fault` (host_apply); `raft-host` lines from `host_mark_incompatible`, `host_clear_incomplete`, `host_apply`
 
@@ -544,7 +544,7 @@ Does: `server_raft_host_status` and `server_raft_host_expiry_status` build the s
 
 State: `host_periodic`, `host_tx_obs` and `host_role_ev` mailbox structs (the profile histograms `g_wprof[]` are in the first concern); `h->mu` for the status snapshot, `h->outbox_mu` for the outbox counters copied by the capture.
 
-Entry points: `server_raft_host_expiry_status` `server_raft_host_status` `server_raft_host_kv_digest` (the replica-identity digest of K136, read under `h->mu` so it is a cut between applies)
+Entry points: `server_raft_host_expiry_status` `server_raft_host_status` `server_raft_host_kv_digest` (K136 pins the local KV with the group positions between applies, then scans outside the host and KV locks)
 
 Functions: `wprof_now` `wprof_add` `wprof_tick` `wprof_verdict` `host_obs_roles` `host_obs_roles_report` `host_obs_render` `host_periodic_capture` `host_kv_obs_dump` `host_periodic_render` `host_formation_complete` `server_raft_host_expiry_status` `server_raft_host_status` `kvd_fnv` `kvd_mix` `kvd_key_cmp` `kvd_cb` `server_raft_host_kv_digest`
 
@@ -558,9 +558,9 @@ Does: Starts and stops the host (threads, replicas, senders, workers, GC, query)
 
 State: `g_host` (the singleton: release-stored at start, set to NULL on a failed start and at stop); the thread ids `tid`, `query_tid`, `gc_tid`, `fin_tid`, `mb_tid`; the stop path takes `h->fin_mu`, `h->inbox_mu`, `h->mb_mu`, `h->mu`, `h->query_lock` and `h->wait_mu` in turn (not nested).
 
-Entry points: `server_raft_host_start` `server_raft_host_stop` `server_raft_host_submit` `server_raft_host_step_down` `server_raft_host_gc_running` `server_raft_host_kv`
+Entry points: `server_raft_host_start` `server_raft_host_stop` `server_raft_host_stop_checked` `server_raft_host_submit` `server_raft_host_step_down` `server_raft_host_gc_running` `server_raft_host_kv`
 
-Functions: `server_raft_host_start` `server_raft_host_stop` `host_put_ticket_batch_submit` `host_trunc_ask` `host_trunc_stamps_unready` `host_trunc_stamps_serve` `server_raft_host_submit` `host_ticket_status_admit` `server_raft_host_step_down` `server_raft_host_gc_running` `server_raft_host_kv`
+Functions: `server_raft_host_start` `server_raft_host_stop` `server_raft_host_stop_checked` `host_put_ticket_batch_submit` `host_trunc_ask` `host_trunc_stamps_unready` `host_trunc_stamps_serve` `server_raft_host_submit` `host_ticket_status_admit` `server_raft_host_step_down` `server_raft_host_gc_running` `server_raft_host_kv`
 
 Logs: `raft-host` lines from `server_raft_host_start`, `server_raft_host_submit`, `server_raft_host_step_down`
 
@@ -574,7 +574,7 @@ Orders below were read from the code: an order is listed only when one function 
 - `h->mu` then `h->inbox_mu`: `host_read_control` (a trylock on `h->mu` first, then the inbox).
 - `h->mu` then `view_mu` (group view): `host_publish_view` (`h->mu` held by the caller; `view_mu` guards only the atomic stores).
 - `leader_mu` then `view_mu` (group view): `host_leader_wait_arm` reads the view with `leader_mu` held. `host_publish_view` releases `view_mu` before `leader_waits_cut` takes `leader_mu`, with `h->mu` held where its caller holds it. The heartbeat thread releases `h->s->lock` before `host_peers_heard` takes `leader_mu`.
-- `h->mu` then `cv_mu` then `view_mu` (group view): `host_pump` calls `host_waiters_wake` with `h->mu` held; the wake holds `cv_mu` while it scans and `host_view_get` may take `view_mu` after 64 odd loads (K107). The three wait brackets (`host_read_index_admitted`, `host_wait_applied_mode`, `host_publication_committed`) take `cv_mu` through `group_view_wait_lock` without `h->mu`, never nested with it; `host_view_get` inside the bracket can take `view_mu`.
+- `h->mu` then `cv_mu` then `view_mu` (group view): `host_pump` calls `host_waiters_wake` with `h->mu` held; the wake holds `cv_mu` while it scans and `host_view_get` may take `view_mu` after 64 odd loads (K107). On an inline read reply, `host_waiters_wake_release` records the proof under both locks and drops both before signalling readers. The three wait brackets (`host_read_index_admitted`, `host_wait_applied_mode`, `host_publication_committed`) take `cv_mu` through `group_view_wait_lock` without `h->mu`, never nested with it; `host_view_get` inside the bracket can take `view_mu`.
 - `h->mu` then `h->outbox_mu`: `host_send` (queues under the pump's `h->mu`, per the field comment); the sender threads take `h->outbox_mu` alone.
 - `h->mu` then `h->rec_mu`: `host_rec_mark` is set from the apply path under `h->mu` (field comment); `host_txn_recover_pass` takes `h->rec_mu` alone on the GC thread.
 - `h->mu` then `h->wait_mu`: `apply_session_cmd` and `host_lease_close_effects` (apply handlers run under `h->mu`); `host_lock_wait` and `host_lock_wait_drop_session` take `h->wait_mu` alone.

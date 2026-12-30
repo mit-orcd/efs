@@ -282,7 +282,7 @@ void host_waiter_sleep(struct group_views *gv, uint8_t group, int any,
  * re-checks the view itself. A slot freed and reused before the late
  * signal gets one spurious wakeup; every sleeper re-checks its predicate
  * in a loop, and slot condvars live until host teardown. */
-void host_waiters_wake(struct group_views *gv)
+void host_waiters_wake_release(struct group_views *gv, pthread_mutex_t *held)
 {
     struct host_view view[GROUP_VIEW_NGROUPS];
     uint16_t sig[HOST_WAITERS];
@@ -327,8 +327,17 @@ void host_waiters_wake(struct group_views *gv)
     }
     overflow = gv->cv_overflow;
     pthread_mutex_unlock(&gv->cv_mu);
+    /* Inline replies publish and capture the first eligible proof while
+     * still serialized. Scheduling the readers needs neither mutex. */
+    if (held)
+        pthread_mutex_unlock(held);
     for (uint32_t i = 0; i < nsig; i++)
         pthread_cond_signal(&gv->wait_slot[sig[i]].cv);
     if (overflow)
         pthread_cond_broadcast(&gv->applied_cv);
+}
+
+void host_waiters_wake(struct group_views *gv)
+{
+    host_waiters_wake_release(gv, NULL);
 }

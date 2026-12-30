@@ -1763,7 +1763,7 @@ void efs_client_init_nodes(struct efs_client *c, const char *node_list[EFS_MAX_N
     efs_client_conn_init();
 }
 
-int efs_client_discover_nodes(struct efs_client *c, const char *host, uint16_t port)
+static int discover_nodes(struct efs_client *c, const char *host, uint16_t port, int mounting)
 {
     int fd = efs_connect_tcp(host, port);
     if (fd < 0)
@@ -1796,6 +1796,12 @@ int efs_client_discover_nodes(struct efs_client *c, const char *host, uint16_t p
     }
 
     struct efs_msg_list_nodes_reply *reply = payload;
+    int mode = efs_list_nodes_mode_check(reply);
+    if (mode == EFS_ERR_PROTO || (mounting && mode == EFS_ERR_METADATA_ONLY)) {
+        free(payload);
+        close(fd);
+        return mode;
+    }
     uint32_t count = reply->node_count;
     if (count == 0 || count > EFS_MAX_NODES) {
         free(payload);
@@ -1818,6 +1824,17 @@ int efs_client_discover_nodes(struct efs_client *c, const char *host, uint16_t p
     return 0;
 }
 
+
+
+int efs_client_discover_nodes(struct efs_client *c, const char *host, uint16_t port)
+{
+    return discover_nodes(c, host, port, 0);
+}
+
+int efs_client_discover_mount_nodes(struct efs_client *c, const char *host, uint16_t port)
+{
+    return discover_nodes(c, host, port, 1);
+}
 /* K387: members the start left without a conn. */
 static int node_want_kept[EFS_MAX_NODES];
 

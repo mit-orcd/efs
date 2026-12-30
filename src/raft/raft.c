@@ -678,25 +678,28 @@ static int apply_committed(struct efs_raft *r)
     while (r->last_applied < to) {
         uint64_t idx = r->last_applied + 1;
         uint64_t term = 0;
-        uint32_t clen = 0;
-        uint8_t *cmd = NULL;
+        uint8_t small[128], *cmd = small, *heap = NULL;
+        uint32_t clen = sizeof(small);
         int rc;
 
         if (idx <= r->snap_idx) {
             r->last_applied = r->snap_idx;
             continue;
         }
-        rc = r->store->get(r->store_ctx, idx, &term, NULL, &clen);
-        if (rc == EFS_ERR_INVAL) {
-            cmd = clen ? malloc(clen) : NULL;
-            if (clen && !cmd) {
+        /* Keep short commands local through the callback. A short buffer
+         * is the only get error that reports a larger required size. */
+        rc = r->store->get(r->store_ctx, idx, &term, cmd, &clen);
+        if (rc == EFS_ERR_INVAL && clen > sizeof(small)) {
+            heap = malloc(clen);
+            if (!heap) {
                 apply_note(r, EFS_ERR_NOMEM, idx);
                 return EFS_ERR_NOMEM;
             }
+            cmd = heap;
             rc = r->store->get(r->store_ctx, idx, &term, cmd, &clen);
         }
         if (rc != EFS_OK) {
-            free(cmd);
+            if (heap) free(heap);
             return rc;
         }
         if (is_cfg_cmd(cmd, clen)) {
@@ -710,14 +713,14 @@ static int apply_committed(struct efs_raft *r)
             beat_retract(r); /* K367: the peer set may have lost a member */
             rc = save_cfg(r);
             if (rc != EFS_OK) {
-                free(cmd);
+                if (heap) free(heap);
                 return rc;
             }
             maybe_leave(r);
         } else if (r->apply && clen > 0) {
             /* K545/K507: a failed apply is retried once per election timeout; heartbeats call here far more often. */
             if (r->apply_try_io && r->ticks - r->apply_try_tick < (uint64_t)r->election_ticks) {
-                free(cmd);
+                if (heap) free(heap);
                 return EFS_ERR_IO;
             }
             r->apply_try_tick = r->ticks;
@@ -725,7 +728,7 @@ static int apply_committed(struct efs_raft *r)
             r->apply_try_io = rc == EFS_ERR_IO || (rc == EFS_ERR_NOMEM && r->apply_try_io); /* no memory after EIO stays throttled */
             apply_note(r, rc, idx);
             if (rc != EFS_OK) {
-                free(cmd);
+                if (heap) free(heap);
                 /* K545: a failed read on a leader does not wait out low_capacity's dwell: the same read blocking may
                  * reach K507's halt first. The dwell stays for the other causes. */
                 if (rc == EFS_ERR_IO && r->role == EFS_RAFT_LEADER && !solo(r)) {
@@ -736,7 +739,7 @@ static int apply_committed(struct efs_raft *r)
                 return rc;
             }
         }
-        free(cmd);
+        if (heap) free(heap);
         r->last_applied = idx;
     }
     if (r->read_in_flight &&
@@ -1181,9 +1184,9 @@ static int send_ae(struct efs_raft *r, int to, int data_only)
          * follower gets a bare heartbeat (nentries=0) and no arena. */
         uint32_t off = 0;
 
-        /* One outstanding batch per behind peer. A reply (on_ae_rep) clears
-         * ae_inflight and sends the next window; an unanswered batch is
-         * resent once it is a heartbeat interval old. A commit that landed
+        /* One outstanding batch per behind peer. A partial success can
+         * leave a suffix outstanding until the original batch is a
+         * heartbeat interval old. A commit that landed
          * after the batch was built is pushed as an empty probe so the
          * follower can apply without waiting out the heartbeat. */
         if (ae_inflight_fresh(r, to, ni)) {
@@ -2131,18 +2134,23 @@ static int on_ae_rep(struct efs_raft *r, const struct efs_raft_msg *in)
     /* A commit probe echoes vote_granted. Clearing inflight here would
      * forget an entry batch that is still unanswered. */
     if (!in->vote_granted) {
+        int peer = in->from;
+        uint64_t first = r->ae_inflight[peer], end = r->ae_inflight_end[peer];
         if (in->success && r->ae_inflight[in->from])
             BO_COUNT(in->match_index < r->ae_inflight_end[in->from] ? BO_REPLY_PARTIAL : BO_REPLY_COVERED);
-        /* A delayed/duplicated successful reply for a prefix below this
-         * window accepted none of its entries. Preserve its retransmit age
-         * and outstanding bytes; ordinary progress and refusals still clear.
-         * Peer liveness, read context, match/next and commit/apply below are
-         * unchanged. This is not a replication or read-authority shortcut. */
-        if (!r->preserve_ack_window || !in->success ||
-            in->match_index >= r->ae_inflight[in->from])
-            r->ae_inflight[in->from] = 0;
-        else
+        /* A late success may cover none or only part of a newer batch.
+         * Keep its unconfirmed suffix, original send tick and commit
+         * context. Snapshot chunks and behind-floor probes are not data
+         * batches. Only the usual reply processing below advances match. */
+        if (!r->preserve_ack_window || !in->success || !first)
+            r->ae_inflight[peer] = 0;
+        else if (in->match_index < first)
             BO_COUNT(BO_ACK_OLDER_WINDOW);
+        else if (in->match_index < end && end != UINT64_MAX &&
+                 !r->snap_pending[peer] && first >= efs_raft_log_floor(r))
+            r->ae_inflight[peer] = in->match_index + 1;
+        else
+            r->ae_inflight[peer] = 0;
     }
     if (in->success) {
         uint64_t prev_commit = r->commit_index;
@@ -2925,10 +2933,12 @@ static int recv_can_batch(struct efs_raft *r, const struct efs_raft_msg *m,
                           uint64_t *bytes, enum efs_batch_counter *reject)
 {
     uint64_t index, term;
-    *reject = BO_ELIGIBLE;
+    /* An adjacent-group lookahead may still fall back to regular dispatch.
+     * Count the result only in the path that consumes the frame. */
+    if (reject) *reject = BO_ELIGIBLE;
     *bytes = 0;
     /* Preserve the original short-circuit order and admission callbacks. */
-#define REJECT_IF(test, reason) do { if (test) { *reject = reason; BO_COUNT(reason); return 0; } } while (0)
+#define REJECT_IF(test, reason) do { if (test) { if (reject) { *reject = reason; BO_COUNT(reason); } return 0; } } while (0)
     REJECT_IF(!r->store->batch_begin || !r->store->batch_end, BO_NO_STORE);
     REJECT_IF(r->role != EFS_RAFT_FOLLOWER, BO_ROLE);
     REJECT_IF(m->type != EFS_RAFT_MSG_AE_REQ, BO_TYPE);
@@ -2938,6 +2948,7 @@ static int recv_can_batch(struct efs_raft *r, const struct efs_raft_msg *m,
     REJECT_IF(m->nentries > EFS_RAFT_AE_MAX, BO_ENTRY_LIMIT);
     REJECT_IF(last_log(r, &index, &term) != EFS_OK, BO_LOG_READ);
     if (m->prev_index != index || m->prev_term != term) {
+        if (!reject) return 0;
         BO_COUNT(BO_TAIL);
         *reject = m->prev_index < index ? BO_TAIL_BEHIND :
                   m->prev_index > index ? BO_TAIL_AHEAD : BO_TAIL_TERM;
@@ -2950,7 +2961,7 @@ static int recv_can_batch(struct efs_raft *r, const struct efs_raft_msg *m,
     }
     REJECT_IF(*bytes > EFS_RAFT_AE_BYTES, BO_BYTES);
 #undef REJECT_IF
-    BO_COUNT(BO_ELIGIBLE);
+    if (reject) BO_COUNT(BO_ELIGIBLE);
     return 1;
 }
 
@@ -3052,7 +3063,22 @@ static int recv_overlap_batch(struct efs_raft *r,const struct efs_raft_msg *m,
     return 1;
 }
 
-static int recv_batch_finish(struct efs_raft *r, int prior)
+static void recv_batch_attach(struct efs_raft *r, struct recv_replies *q)
+{
+    q->term = r->current_term;
+    q->boot = r->boot_id;
+    q->commit_before = r->commit_index;
+    if (BO_ON()) q->obs_started = efs_batch_obs_now_us();
+    r->recv_replies = q;
+}
+
+static int recv_batch_owned(struct efs_raft *r, const struct recv_replies *q)
+{
+    return r->recv_replies == q && r->current_term == q->term &&
+           r->boot_id == q->boot;
+}
+
+static void recv_batch_prepare(struct efs_raft *r, int prior)
 {
     struct recv_replies *q = r->recv_replies;
     if (BO_ON()) {
@@ -3064,17 +3090,19 @@ static int recv_batch_finish(struct efs_raft *r, int prior)
      * barrier hook may release external serialization, but no protocol entry point may
      * mutate this group or grant local read authority until completion below.
      * A prefix-zero leadership vote alone may use its stable prior context. */
-    r->recv_vote_safe = prior==EFS_OK && q->term==r->current_term && q->boot==r->boot_id;
-    int rc = receive_persist(r,r->store->batch_end,r->store_ctx,q->commit_before);
+    r->recv_vote_safe = prior == EFS_OK && !r->storage_failed && recv_batch_owned(r, q);
+}
+
+static int recv_batch_publish(struct efs_raft *r, struct recv_replies *q, int rc)
+{
     r->recv_vote_safe = 0;
-    int owned = r->recv_replies == q;
+    int valid = !r->storage_failed && recv_batch_owned(r, q);
     if (BO_ON()) BO_HIST(BH_FOLLOW_TOTAL_US, efs_batch_obs_now_us()-q->obs_started);
     r->recv_replies = NULL;
-    if (!owned || rc != EFS_OK || prior != EFS_OK || r->current_term != q->term ||
-        r->boot_id != q->boot || r->storage_failed) {
+    if (!valid || rc != EFS_OK) {
         /* Never allow a later heartbeat to apply an unproven tail. */
         fence_storage(r);
-        return rc != EFS_OK ? rc : prior != EFS_OK ? prior : EFS_ERR_IO;
+        return rc != EFS_OK ? rc : EFS_ERR_IO;
     }
     /* AppendEntries ACK proves log durability, not completion of local
      * state-machine apply. Holding every ACK behind the whole cohort's KV
@@ -3104,6 +3132,80 @@ static int recv_batch_finish(struct efs_raft *r, int prior)
     if (r->storage_failed) return EFS_ERR_IO;
     int applied = apply_committed(r);
     return applied != EFS_OK ? applied : rc;
+}
+
+static int recv_batch_finish(struct efs_raft *r, int prior)
+{
+    struct recv_replies *q = r->recv_replies;
+    recv_batch_prepare(r, prior);
+    int rc = receive_persist(r, r->store->batch_end, r->store_ctx, q->commit_before);
+    return recv_batch_publish(r, q, rc != EFS_OK ? rc : prior);
+}
+
+/* Only ordinary new entries from an established leader. Do not join
+ * elections, reads, a new incarnation, membership transitions, catch-up
+ * from an earlier term or an append that could hit the apply bound. */
+static int recv_pair_ready(struct efs_raft *r, const struct efs_raft_msg *m,
+                           uint64_t *bytes)
+{
+    if (r->storage_failed || r->recv_persisting || r->recv_replies ||
+        r->imp_incl || r->rx_off || m->from == r->id ||
+        r->resync_requested || r->log_new || r->app_new || r->log_old != r->app_old ||
+        m->type != EFS_RAFT_MSG_AE_REQ || !m->nentries || m->last_log_index ||
+        m->vote_granted || !is_voter(r, m->from) || !is_voter(r, r->id) ||
+        (m->boot_id ? m->boot_id : 1) != r->peer_boot[m->from] ||
+        m->prev_index < r->snap_idx || m->prev_index > UINT64_MAX - m->nentries ||
+        (r->max_unapplied && unapplied_at(r, m->prev_index + m->nentries) > r->max_unapplied) ||
+        !recv_can_batch(r, m, bytes, NULL))
+        return 0;
+    for (uint32_t i = 0; i < m->nentries; ++i)
+        if (m->entries[i].term != r->current_term) return 0;
+    return 1;
+}
+
+int efs_raft_try_recv_pair(struct efs_raft *a, const struct efs_raft_msg *ma,
+                           struct efs_raft *b, const struct efs_raft_msg *mb)
+{
+    uint64_t na, nb;
+    if (!a || !b || !ma || !mb || a == b || a->group == b->group ||
+        a->id != b->id || a->net != b->net || a->recv_persist != b->recv_persist ||
+        !a->store->can_share_batch || a->store->can_share_batch != b->store->can_share_batch ||
+        !a->store->can_share_batch(a->store_ctx, b->store_ctx) ||
+        !recv_pair_ready(a, ma, &na) || !recv_pair_ready(b, mb, &nb) ||
+        na + nb > EFS_RAFT_AE_BYTES)
+        return 0;
+    if (a->store->batch_begin(a->store_ctx) != EFS_OK) return 0;
+    BO_COUNT(BO_ELIGIBLE);
+    BO_COUNT(BO_ELIGIBLE);
+
+    /* Both groups own a separate reply queue. One outer defer scope spans
+     * their normal append paths, including any nested per-frame scopes. */
+    struct recv_replies qa = {0}, qb = {0};
+    recv_batch_attach(a, &qa);
+    recv_batch_attach(b, &qb);
+    int ar = efs_raft_recv(a, ma);
+    int br = efs_raft_recv(b, mb);
+    qa.obs_entries = ma->nentries;
+    qb.obs_entries = mb->nentries;
+    recv_batch_prepare(a, ar);
+    recv_batch_prepare(b, br);
+    /* The host can release its mutex inside receive_persist. Pin the
+     * second group too, including its pre-batch visible commit frontier. */
+    b->recv_stable_commit = qb.commit_before;
+    b->recv_persisting = 1;
+    int ended = receive_persist(a, a->store->batch_end, a->store_ctx, qa.commit_before);
+    if (ended != EFS_OK || !recv_batch_owned(a, &qa) || !recv_batch_owned(b, &qb))
+        ar = br = EFS_ERR_IO;
+    /* A failed shared barrier fences both. A private allocation or send
+     * error does not invalidate the other group's durable prefix. */
+    (void)recv_batch_publish(a, &qa, ar);
+    b->recv_persisting = 0;
+    if (b->resync_deferred) {
+        b->resync_deferred = 0;
+        (void)efs_raft_request_resync(b);
+    }
+    (void)recv_batch_publish(b, &qb, br);
+    return 1;
 }
 
 int efs_raft_recv_batch(struct efs_raft *r, const struct efs_raft_msg *msgs,
@@ -3150,11 +3252,7 @@ int efs_raft_recv_batch(struct efs_raft *r, const struct efs_raft_msg *msgs,
         if (eligible && !r->recv_replies) {
             rc = r->store->batch_begin(r->store_ctx);
             if (rc != EFS_OK) return rc;
-            replies.term = r->current_term;
-            replies.boot = r->boot_id;
-            replies.commit_before = r->commit_index;
-            if (BO_ON()) replies.obs_started = efs_batch_obs_now_us();
-            r->recv_replies = &replies;
+            recv_batch_attach(r, &replies);
         }
         if (overlap) BO_COUNT(BO_BATCH_OVERLAP);
         rc = efs_raft_recv(r, &msgs[i]);

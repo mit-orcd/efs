@@ -22,7 +22,7 @@ int main(void) {
     struct efs_meta_row dir = {.ino=1,.generation=1,.mtime_gen=6};
     uint8_t key[EFS_KV_KEY_MAX], val[LANE_VAL]; uint32_t kl=0;
     struct lane_rec before={.mtime_gen=4,.max_mtime=900,.max_ctime=950,.seq=7}, after;
-    assert(!efs_kv_key_lane(efs_kv_lane_shard(1,efs_kv_dir_lane("n")),1,1,efs_kv_dir_lane("n"),key,&kl));
+    assert(!efs_kv_key_dir_lane(efs_kv_lane_shard(1,efs_kv_dir_lane("n")),1,1,efs_kv_dir_lane("n"),key,&kl));
     pack_lane(val,&before); assert(!efs_kv_put(kv,key,kl,val,sizeof(val)));
     assert(!dir_lane_stamp(kv,&dir,"n",100,key,&kl,val));
     assert(!unpack_lane(val,sizeof(val),&after));

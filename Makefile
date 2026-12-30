@@ -170,6 +170,20 @@ TEST_SRCS += tests/test_shared_primitives.c
 TEST_BINS += tests/test_shared_primitives
 TEST_SRCS += tests/test_membership.c
 TEST_BINS += tests/test_membership
+TEST_SRCS += tests/test_d173_identity.c
+TEST_BINS += tests/test_d173_identity
+TEST_SRCS += tests/test_d173_data_gate.c
+TEST_BINS += tests/test_d173_data_gate
+TEST_SRCS += tests/test_d173_delegation.c
+TEST_BINS += tests/test_d173_delegation
+TEST_SRCS += tests/test_d173_discovery_mode.c
+TEST_BINS += tests/test_d173_discovery_mode
+TEST_SRCS += tests/test_d173_tool_refusal.c
+TEST_BINS += tests/test_d173_tool_refusal
+TEST_SRCS += tests/test_d173_hello.c
+TEST_BINS += tests/test_d173_hello
+TEST_SRCS += tests/test_d173_wire.c
+TEST_BINS += tests/test_d173_wire
 TEST_SRCS += tests/test_member_view.c
 TEST_BINS += tests/test_member_view
 TEST_SRCS += tests/test_directory_sync_group.c
@@ -770,6 +784,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 scripts/gen_settings.py --check
 	python3 scripts/check_k_register.py
 	python3 scripts/check_include_boundary.py --selftest
+	python3 scripts/meta-ls.py --selftest
 	python3 tests/test_k_register.py
 	python3 tests/faults/harness.py --self-test
 	python3 tests/test_k136_digest_verdict.py
@@ -784,6 +799,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k136_parent_lifetime.py
 	python3 tests/test_k136_create_stamp.py
 	python3 tests/test_k136_digest_kinds.py
+	python3 tests/test_k136_digest_live.py
 	python3 tests/test_k136_stage_hint_fill.py
 	python3 tests/test_k381_stage_hint_unhosted.py
 	python3 tests/test_graph_community_labels.py
@@ -1206,6 +1222,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_recv_overlap.py
 	python3 tests/test_store_mkdir.py
 	python3 tests/test_kv_mtab_batch.py
+	python3 tests/test_kv_lookup_miss.py
 	python3 tests/test_kv_key_prefix.py
 	./tests/faults/test_kv_compact_crash
 	./tests/test_query_policy
@@ -1303,6 +1320,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_feature_discovery_status.py
 	python3 tests/test_close_inspector_scope.py
 	python3 tests/test_close_retire_fastpath.py
+	python3 tests/test_orphan_discovery_slices.py
 	python3 tests/test_close_retire_batch.py
 	python3 tests/test_store_tls.py
 	python3 tests/test_report_session_admission.py
@@ -1398,6 +1416,16 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_placement
 	./tests/test_b_geometry
 	./tests/test_membership
+	./tests/test_d173_identity
+	./tests/test_d173_wire
+	./tests/test_d173_data_gate
+	./tests/test_d173_delegation
+	python3 tests/test_d173_lifecycle.py
+	python3 tests/test_d173_refusal_table.py
+	python3 tests/test_d173_full_member_only.py
+	./tests/test_d173_discovery_mode
+	./tests/test_d173_tool_refusal
+	./tests/test_d173_hello
 	./tests/test_member_view
 	./tests/test_lock
 	./tests/test_stage_evict
@@ -1451,6 +1479,22 @@ $(META_LIB): $(META_MEMBER_OBJS) $(META_CORE_OBJS)
 FULL_SERVER_OBJS = $(filter-out $(META_MEMBER_OBJS),$(SERVER_OBJS))
 efsd: $(FULL_SERVER_OBJS) $(META_LIB) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(FULL_SERVER_OBJS) $(META_LIB) $(LIB) $(LDFLAGS)
+
+# D173 metadata-only daemon. No target in the normal build depends on this.
+META_EXCLUDED = src/server/store.o \
+                src/server/store_nvme.o \
+                src/server/put_fence.o \
+                src/server/put_upload.o \
+                src/server/put_orphan.o \
+                src/server/packer.o \
+                src/server/reclaim.o \
+                src/server/segment_store.o \
+                src/server/segment_rebuild.o \
+                src/server/recovery.o \
+                src/server/writer.o
+META_SERVER_OBJS = $(filter-out $(META_EXCLUDED) $(META_MEMBER_OBJS),$(SERVER_OBJS)) src/server/storage_none.o
+efsd-meta: $(META_SERVER_OBJS) $(META_LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(META_SERVER_OBJS) $(META_LIB) $(LDFLAGS)
 
 efs-fuse: $(CLIENT_OBJS) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -o $@ $(CLIENT_OBJS) $(LIB) $(LDFLAGS) $(FUSE_LIBS)
@@ -1633,6 +1677,24 @@ tests/test_k88_chunk_hints: tests/test_k88_chunk_hints.c $(LIB)
 tests/test_telemetry: tests/test_telemetry.c $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
 
+tests/test_d173_identity: tests/test_d173_identity.c src/server/member_store.c src/server/member_store.h $(META_LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/server/member_store.c $(META_LIB) $(LDFLAGS)
+
+tests/test_d173_wire tests/test_d173_delegation: %: %.c src/server/metadata_only.h $(META_LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< $(META_LIB) $(LDFLAGS)
+
+tests/test_d173_hello: tests/test_d173_hello.c include/efs/protocol.h include/efs/common.h
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LDFLAGS)
+
+tests/test_d173_tool_refusal: tests/test_d173_tool_refusal.c include/efs/protocol.h include/efs/common.h
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LDFLAGS)
+
+tests/test_d173_discovery_mode: tests/test_d173_discovery_mode.c include/efs/protocol.h include/efs/common.h
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LDFLAGS)
+
+tests/test_d173_data_gate: tests/test_d173_data_gate.c include/efs/protocol.h include/efs/common.h src/server/metadata_only.h include/efs/txn.h include/efs/meta_cmd.h
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LDFLAGS)
+
 tests/test_membership: tests/test_membership.c src/server/member_store.c src/server/member_store.h src/server/discovery.c src/server/discovery.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_membership.c src/server/member_store.c src/server/discovery.c $(LIB) $(LDFLAGS)
 
@@ -1700,7 +1762,7 @@ blake3-bench: $(BLAKE3_OBJS) src/bench/blake3_bench.o FORCE
 clean:
 	rm -f $(COMMON_OBJS) $(SERVER_OBJS) $(CLIENT_OBJS) $(BENCH_CLIENT_OBJ) $(BENCH_STORE_OBJS) $(MGMT_OBJ)
 	rm -f src/sim/sim.o src/sim/sim_raft.o src/sim/sim_ctrl.o src/sim/sim_txn.o src/sim/sim_ns.o src/sim/sim_sess.o src/sim/sim_dir.o src/sim/sim_lock.o src/sim/sim_disk.o src/sim/opid.o
-	rm -f $(LIB) $(META_LIB) efsd efs-fuse efs-bench efs-kv-bench efs-meta-inspect efs-mgmt blake3-bench
+	rm -f $(LIB) $(META_LIB) efsd efsd-meta efs-fuse efs-bench efs-kv-bench efs-meta-inspect efs-mgmt blake3-bench
 	rm -f tests/live/k201_committed_read tests/test_k88_chunk_hints tests/perf/tcp_rdma/xprt_bench tests/faults/fault_sim tests/faults/symlink-replay-client tests/faults/flock-client tests/faults/mapttl-client tests/faults/mapttl_ops.o tests/faults/fullwait-client tests/faults/fullwait_write.o tests/faults/fullwait_delegation.o tests/faults/fullwait_fuse_write.o tests/faults/fullwait_append.o tests/faults/test_follower_bound tests/faults/test_reduce_scan_unlocked tests/faults/test_kv_compact_crash tests/faults/efsd tests/faults/efsd-cap128 tests/nodirect_fs tests/k598_dispatch.inc tests/test_store_overwrite_rmsg.o
 	rm -rf tests/faults/server tests/faults/kv
 	rm -f $(TEST_BINS) tests/test_put_storage_fence tests/test_put_seq_floor tests/test_put_stream_sweep tests/test_put_upload_server tests/test_put_orphan_server
@@ -1941,6 +2003,33 @@ tests/faults/test_follower_bound: tests/test_follower_bound.c $(FAULT_KV_OBJS) $
 # K175: the coordinator must be asked outside a KV view; the accessor is a fault hook.
 tests/faults/test_reduce_scan_unlocked: tests/test_reduce_scan_unlocked.c tests/test_tmpdir.h $(FAULT_KV_OBJS) $(LIB) .build_id.stamp
 	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(INCLUDES) -o $@ $< $(FAULT_KV_OBJS) $(LIB) $(LDFLAGS)
+
+FAULT_META_SERVER_OBJS = $(filter-out $(patsubst src/server/%.o,tests/faults/server/%.o,$(META_EXCLUDED)),$(FAULT_SERVER_OBJS)) tests/faults/server/storage_none.o
+tests/faults/efsd-meta: $(FAULT_META_SERVER_OBJS) $(FAULT_KV_OBJS) $(FAULT_RAFT_OBJS) $(FAULT_META_OBJS) $(FAULT_COMMON_OBJS) $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(FAULT_META_SERVER_OBJS) $(FAULT_KV_OBJS) $(FAULT_RAFT_OBJS) $(FAULT_META_OBJS) $(FAULT_COMMON_OBJS) $(LIB) $(LDFLAGS)
+
+META_UNIT_BINS = tests/test_d173_identity tests/test_d173_wire tests/test_d173_data_gate \
+                 tests/test_d173_delegation tests/test_d173_discovery_mode \
+                 tests/test_d173_tool_refusal tests/test_d173_hello
+.PHONY: test-meta-only
+# Run only these offline units. No client, daemon, socket listener or mount.
+# Do not expand the live list, a wrapper or another suite from this target.
+# Stop on the first failure. A missing test must fail the target.
+test-meta-only: $(META_LIB) $(META_UNIT_BINS)
+	@set -e; for unit in $(META_UNIT_BINS); do echo "Running $$unit"; ./$$unit; done
+	python3 -B tests/test_d173_refusal_table.py
+	python3 -B tests/live/d173_salt_retry.py
+	python3 -B tests/live/d173_boundary.py --library $(META_LIB)
+	EFS_TEST_LIBEFS=$(META_LIB) python3 -B tests/live/d173_inspect.py --check-reader
+	@echo 'PASS 11 offline metadata units'
+
+# The cluster matrix also exercises the ordinary client. Keep it separate.
+.PHONY: test-meta-live
+# Select only the named mount-free cases in tests/live/d173_meta_list.py.
+# Never expand another suite or take a go-ahead from wrapper text.
+# Run sequentially on the booked host and require proof of each state.
+test-meta-live: efsd efsd-meta tests/faults/efsd tests/faults/efsd-meta efs-mgmt efs-bench efs-meta-inspect
+	python3 tests/live/d173_meta_list.py $(META_ARGS)
 
 
 src/kv/kv_lsm.o src/kv/kv_wal.o src/kv/kv_compact.o src/kv/kv_seg.o: src/kv/kv_lsm_internal.h
@@ -2447,6 +2536,18 @@ test-fault-units: export K416_CPPFLAGS := $(K416_CPPFLAGS)
 test-fault-units: $(FAULT_UNITS_DIR)/test_raft tests/faults/efsd efs-mgmt efs-fuse $(FAULT_UNITS_LIB)
 	python3 tests/test_fault_units.py
 	python3 tests/test_startup_signal.py
+	python3 tests/test_d173_start_order.py
+	python3 tests/test_d173_shutdown_barrier.py
+	python3 tests/test_d173_refusals.py
+	python3 tests/test_d173_cycle.py
+	python3 tests/test_d173_spread_dir.py
+	python3 tests/test_d173_spread_dir.py --full
+	python3 tests/test_d173_direct.py bench
+	python3 tests/test_d173_direct.py mgmt
+	python3 tests/test_d173_direct.py close
+	python3 tests/test_d173_interrupt.py kill --base 24610
+	python3 tests/test_d173_interrupt.py transfer --base 24620
+	python3 tests/test_d173_interrupt.py image --base 24630
 	python3 tests/test_fault_linked.py $(FAULT_UNITS_LIB)
 
 # Everything the fault-build tests (G part 2) need, in one command and in a tree of their own.
@@ -2499,7 +2600,7 @@ tests/test_kv_seg_stdio: override LDFLAGS += -Wl,--wrap=malloc -Wl,--wrap=setvbu
 tests/test_kv_snap_import: override LDFLAGS += -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=free
 # Compiles the real raft_host.c in this TU, like tests/decoders/apply; --wrap lets the
 # test cancel an import from inside its open and see that the pass takes h->mu before its export.
-tests/test_snap_import_pump tests/test_k664_import_stamp: override LDFLAGS += -Wl,--wrap=fdatasync -Wl,--wrap=calloc -Wl,--wrap=efs_kv_import_step -Wl,--wrap=efs_kv_import_open -Wl,--wrap=efs_kv_lsm_flush -Wl,--wrap=pthread_mutex_lock -Wl,--wrap=efs_raft_snap_imported -Wl,--wrap=efs_raft_apply_failed -Wl,--wrap=efs_raft_request_resync -Wl,--wrap=efs_raft_resync_pending -Wl,--wrap=efs_raft_applied -Wl,--wrap=efs_raft_snap_index -Wl,--wrap=efs_raft_voters -Wl,--wrap=efs_raft_role -Wl,--wrap=efs_raft_snap_import_drop -Wl,--wrap=efs_kv_lsm_sync_now -Wl,--wrap=pthread_cond_wait -Wl,--wrap=efs_raft_term -Wl,--wrap=efs_raft_commit -Wl,--wrap=efs_raft_leader -Wl,--wrap=efs_raft_read_round -Wl,--wrap=efs_raft_read_pending -Wl,--wrap=efs_raft_read_index -Wl,--wrap=efs_raft_read_context -Wl,--wrap=efs_raft_read_quorum -Wl,--wrap=efs_raft_read_proven -Wl,--wrap=fsync
+tests/test_snap_import_pump tests/test_k664_import_stamp: override LDFLAGS += -Wl,--wrap=fdatasync -Wl,--wrap=calloc -Wl,--wrap=efs_kv_import_step -Wl,--wrap=efs_kv_import_open -Wl,--wrap=efs_kv_lsm_flush -Wl,--wrap=pthread_mutex_lock -Wl,--wrap=efs_raft_snap_imported -Wl,--wrap=efs_raft_apply_failed -Wl,--wrap=efs_raft_request_resync -Wl,--wrap=efs_raft_resync_pending -Wl,--wrap=efs_raft_applied -Wl,--wrap=efs_raft_snap_index -Wl,--wrap=efs_raft_voters -Wl,--wrap=efs_raft_role -Wl,--wrap=efs_raft_snap_import_drop -Wl,--wrap=efs_kv_lsm_sync_now -Wl,--wrap=pthread_cond_wait -Wl,--wrap=efs_raft_term -Wl,--wrap=efs_raft_commit -Wl,--wrap=efs_raft_leader -Wl,--wrap=efs_raft_read_round -Wl,--wrap=efs_raft_read_pending -Wl,--wrap=efs_raft_read_index -Wl,--wrap=efs_raft_read_context -Wl,--wrap=efs_raft_read_quorum -Wl,--wrap=efs_raft_read_proven -Wl,--wrap=fsync -Wl,--wrap=efs_raft_recv_batch -Wl,--wrap=efs_raft_allow_campaign -Wl,--wrap=efs_raft_step_down
 tests/test_snap_import_pump: tests/test_snap_import_pump.c tests/test_snap_import_host.c src/server/raft_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_snap_import_pump.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB) $(LDFLAGS)
 tests/test_k664_import_stamp: tests/test_k664_import_stamp.c tests/test_snap_import_pump.c tests/test_snap_import_host.c src/server/raft_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB)

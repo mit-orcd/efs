@@ -109,7 +109,7 @@ static void new_dir(void)
     assert(!mkdir(g_dir, 0700));
 }
 
-static struct efs_kv *open_store(void)
+static struct efs_kv *open_fixture_store(void)
 {
     struct efs_kv_lsm_cfg cfg;
 
@@ -127,7 +127,7 @@ static void build_store(void)
     uint32_t l0 = 0, l1 = 0;
 
     new_dir();
-    kv = open_store();
+    kv = open_fixture_store();
     assert(kv);
     for (int pass = 0; pass < 2; pass++) {
         for (int i = 0; i < 50; i++) {
@@ -203,7 +203,7 @@ static void check_refused(struct efs_kv *kv)
         efs_kv_lsm_close(kv);
     CHECK(segs_intact(), "every segment file still there, same size");
     CHECK(manifest_exists(), "MANIFEST kept");
-    again = open_store();
+    again = open_fixture_store();
     CHECK(again != NULL, "store opens once the fault is gone");
     if (again) {
         CHECK(efs_kv_get(again, (const uint8_t *)"k1_010", 6, buf, &len) == EFS_OK &&
@@ -223,7 +223,7 @@ static void refused(const char *name, int open_errno, int read_at)
     f_read_at = read_at;
     f_read_calls = 0;
     f_read_err = 0;
-    kv = open_store();
+    kv = open_fixture_store();
     f_open_errno = 0;
     f_read_at = 0;
     f_read_err = 0;
@@ -249,7 +249,7 @@ static void seg_open_refused(const char *name, int e, const char *text)
     saved = dup(2);
     dup2(lf, 2);
     f_seg_errno = e;
-    kv = open_store();
+    kv = open_fixture_store();
     f_seg_errno = 0;
     fflush(stderr);
     dup2(saved, 2);
@@ -279,7 +279,7 @@ static void eacces_real(void)
     snapshot_segs();
     snprintf(m, sizeof(m), "%s/MANIFEST", g_dir);
     CHECK(chmod(m, 0) == 0, "chmod MANIFEST 000");
-    kv = open_store();
+    kv = open_fixture_store();
     CHECK(chmod(m, 0600) == 0, "chmod MANIFEST back to 0600");
     check_refused(kv);
 }
@@ -293,7 +293,7 @@ static void control_reopen(void)
     g_case = "control: normal reopen";
     build_store();
     snapshot_segs();
-    kv = open_store();
+    kv = open_fixture_store();
     CHECK(kv != NULL, "open");
     if (kv) {
         CHECK(efs_kv_get(kv, (const uint8_t *)"k0_000", 6, buf, &len) == EFS_OK && len == 6,
@@ -310,7 +310,7 @@ static void control_fresh(void)
 
     g_case = "control: new empty directory (ENOENT) starts";
     new_dir();
-    kv = open_store();
+    kv = open_fixture_store();
     CHECK(kv != NULL, "empty directory opens");
     if (kv) {
         CHECK(efs_kv_lsm_seg_count(kv, &l0, &l1) == EFS_OK && l0 == 0 && l1 == 0, "no segments");
@@ -330,7 +330,7 @@ static void segments_without_manifest_are_refused(void)
     snapshot_segs();
     snprintf(p, sizeof(p), "%s/MANIFEST", g_dir);
     assert(!unlink(p));
-    kv = open_store();
+    kv = open_fixture_store();
     CHECK(kv == NULL, "open refused");
     if (kv)
         efs_kv_lsm_close(kv);
@@ -425,7 +425,7 @@ static void manifest_damaged(const char *name, enum manifest_damage how)
     f = fopen(p, "wb");
     assert(f && fwrite(out, 1, m, f) == m);
     assert(!fclose(f));
-    kv = open_store();
+    kv = open_fixture_store();
     CHECK(kv == NULL, "open refused");
     if (kv)
         efs_kv_lsm_close(kv);
@@ -440,7 +440,7 @@ static void manifest_intact_opens(void)
     g_case = "control: intact MANIFEST with its end line opens";
     build_store();
     snapshot_segs();
-    kv = open_store();
+    kv = open_fixture_store();
     CHECK(kv != NULL, "intact MANIFEST opens");
     if (kv)
         efs_kv_lsm_close(kv);
@@ -474,7 +474,7 @@ static void control_only_temp_manifest_opens(void)
     assert(f);
     assert(fputs("KVLSM2 0 0\n", f) >= 0);
     assert(!fclose(f));
-    kv = open_store();
+    kv = open_fixture_store();
     CHECK(kv != NULL, "MANIFEST.tmp alone opens");
     if (kv)
         efs_kv_lsm_close(kv);
@@ -501,7 +501,7 @@ static void control_orphan_beside_manifest_is_collected(void)
         assert(fwrite(buf, 1, n, out) == n);
     fclose(in);
     assert(!fclose(out));
-    kv = open_store();
+    kv = open_fixture_store();
     CHECK(kv != NULL, "open with a valid MANIFEST");
     if (kv) {
         uint8_t v[64];
@@ -525,7 +525,7 @@ static void control_log_without_manifest_replays(void)
 
     g_case = "control: log without a segment, MANIFEST lost: every record replays";
     new_dir();
-    kv = open_store();
+    kv = open_fixture_store();
     assert(kv);
     for (int i = 0; i < 20; i++) {
         snprintf(k, sizeof(k), "k%03d", i);
@@ -537,7 +537,7 @@ static void control_log_without_manifest_replays(void)
     efs_kv_lsm_close(kv);
     snprintf(p, sizeof(p), "%s/MANIFEST", g_dir);
     CHECK(!unlink(p), "MANIFEST removed");
-    kv = open_store();
+    kv = open_fixture_store();
     CHECK(kv != NULL, "open succeeds with a log and no MANIFEST");
     if (kv) {
         for (int i = 0; i < 20; i++) {
@@ -578,7 +578,7 @@ static void manifest_is_dir_refused(void)
     snprintf(m, sizeof(m), "%s/MANIFEST", g_dir);
     assert(unlink(m) == 0);
     assert(mkdir(m, 0700) == 0);
-    kv = open_store();
+    kv = open_fixture_store();
     CHECK(kv == NULL, "open refused when MANIFEST is a directory");
     if (kv)
         efs_kv_lsm_close(kv);
@@ -595,7 +595,7 @@ static void manifest_empty_and_header_no_nl_refused(void)
     build_store();
     snapshot_segs();
     write_manifest_bytes("", 0);
-    kv = open_store();
+    kv = open_fixture_store();
     CHECK(kv == NULL, "open refused on 0-byte MANIFEST");
     if (kv)
         efs_kv_lsm_close(kv);
@@ -605,7 +605,7 @@ static void manifest_empty_and_header_no_nl_refused(void)
     build_store();
     snapshot_segs();
     write_manifest_bytes("KVLSM2 5 14", 11);
-    kv = open_store();
+    kv = open_fixture_store();
     CHECK(kv == NULL, "open refused on header without newline");
     if (kv)
         efs_kv_lsm_close(kv);
@@ -621,7 +621,7 @@ static void manifest_wrong_version_and_cap_refused(void)
     build_store();
     snapshot_segs();
     write_manifest_bytes("KVLSM1 5 14\n", 12);
-    kv = open_store();
+    kv = open_fixture_store();
     CHECK(kv == NULL, "open refused on KVLSM1");
     if (kv)
         efs_kv_lsm_close(kv);
@@ -631,7 +631,7 @@ static void manifest_wrong_version_and_cap_refused(void)
     build_store();
     snapshot_segs();
     write_manifest_bytes("KVLSM2 5 64\n", 12);
-    kv = open_store();
+    kv = open_fixture_store();
     CHECK(kv == NULL, "open refused on unknown capability bit");
     if (kv)
         efs_kv_lsm_close(kv);
@@ -655,7 +655,7 @@ static void manifest_mid_row_cut_refused(void)
     fclose(f);
     snprintf(buf, sizeof(buf), "%s0 ", hdr);
     write_manifest_bytes(buf, strlen(buf));
-    kv = open_store();
+    kv = open_fixture_store();
     CHECK(kv == NULL, "open refused on mid-row cut");
     if (kv)
         efs_kv_lsm_close(kv);

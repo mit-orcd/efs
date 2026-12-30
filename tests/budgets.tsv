@@ -278,6 +278,7 @@ python3 scripts/check_k_register.py	30	1	fast suite, 30 s ceiling	test	docs	Chec
 python3 tests/test_k_register.py	30	1	fast suite, 30 s ceiling	test	docs	Negative controls for K-register structure and canonical states
 python3 tests/test_k136_digest_verdict.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	K136: the replica-digest verdict on synthetic digests; three mutants (a kind ignored, indexes one apart compared, the keys total ignored) are killed; a member that hosts the group and does not answer fails the check
 python3 tests/test_k136_digest_kinds.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	K136: the server digest names a one-kind difference for every defined key kind and counts keys; the other group and the apply cursor are not counted, a 65th kind and an over-long row are refused; five mutants are killed
+python3 tests/test_k136_digest_live.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	K136: stable live digest while the member writes and compacts, import and shutdown refusal and CLI timeouts
 python3 tests/test_k136_stage_hint_fill.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	K136: the group leader fills the abort hint of every stage PREPARE (and of each TXN_BATCH item); a follower, a refused tag, an incompatible group and other entries are proposed unchanged
 python3 tests/test_k381_stage_hint_unhosted.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	K381: count unhosted stage hint lookups without assuming an abort or consulting unowned state
 python3 tests/test_k33_janitor.py	30	1	fast suite, 30 s ceiling	test	harness	k33_daemons janitor closes the pidfds of exited processes: 1,100 guarded pids under a 1,024-fd limit
@@ -904,6 +905,7 @@ python3 tests/test_query_callback_affinity.py	30	1	fast suite, 30 s ceiling	test
 python3 tests/test_feature_poll_deadline.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.support	Execute the actual advisory feature-poll wrapper's shared deadline scope
 python3 tests/test_feature_discovery_status.py	30	1	fast suite, 30 s ceiling	test	server/handler,server/raft_host	Actual feature reply distinguishes unavailable authority from disabled policy
 python3 tests/test_close_inspector_scope.py	30	1	fast suite, 30 s ceiling	test	harness	Execute the real offline inspector callback with owned and unrelated keys
+python3 tests/test_orphan_discovery_slices.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.gc	Release the KV view between bounded scans, resume across tombstones and preserve the cursor on failure
 python3 tests/test_close_retire_fastpath.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.gc	Actual GC close pass: atomic empty retirement, bounded busy cleanup and errors
 python3 tests/test_close_retire_batch.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.gc	Actual close-retirement coordinator preserves each independent verdict
 python3 tests/test_store_tls.py	30	1	fast suite, 30 s ceiling	test	server/store	Actual aligned-page owner: reuse within a thread, free on retirement
@@ -1441,3 +1443,25 @@ python3 tests/test_k510_handler_receipt.py	15	1	1.25 x the slowest of three runs
 python3 tests/test_readdir_large.py	5	1	1.25 x the Mac run (0.9 s compile and run), rounded up to 5 s; not measured on a gate host	test-slow	client/efs_fuse.getattr,client/efs_fuse.ll_run	Listing 100,000 names: list steps grow with the entries, the first entry needs one metadata request, seekdir, failed pages and churn
 python3 tests/test_k631_replay_zeros.py	30	1	fast suite, 30 s ceiling	test-slow	client/write	K631: zeros assumed from a no-row answer never take a remembered base
 python3 tests/test_k583_held_follower_create.py	5	1	two small compiles and runs; 1 s on the Mac, Linux timing owed; 5 s provisional	test	server/raft_host	K583: a hosting member does not forward a refused read (retained create, stat, lookup)
+./tests/test_d173_identity	30	1	fast suite, 30 s ceiling	test	server/member_store	D173: persist both modes, allow an explicit joining retry and refuse an old identity without writes
+python3 tests/test_d173_start_order.py	30	1	Provisional. Adds refused joins, root checks and interrupted retries. Repeat on Linux.	test-long	server/efsd,server/member_store	Existing identity checked before any write; a new one only after storage init
+python3 tests/test_d173_shutdown_barrier.py	10	1	Provisional. Two modes, twice the prior 5 s budget. Repeat on Linux.	test-long	server/efsd,server/raft_host	A member that cannot persist its metadata at shutdown exits 4 with barrier-failed
+./tests/test_d173_hello	5	1	fast suite, standard placeholder	test	server/cluster,server/handler	HELLO accepts matching known modes and refuses mismatch and unknown modes
+./tests/test_d173_tool_refusal	5	1	fast suite, standard placeholder	test	common/protocol,client/efs_bench	Terminal mode refusal validates its code, length and echoed request
+./tests/test_d173_discovery_mode	5	1	fast suite, standard placeholder	test	client/node_cache,client/efs_fuse	LIST_NODES mode decides mount refusal without changing membership
+python3 tests/test_d173_refusal_table.py	5	1	fast suite, standard placeholder	test	server/handler,server/raft_host	Every command tag, row kind and message type is refused by the metadata-only table or listed as allowed
+python3 tests/test_d173_full_member_only.py	5	1	fast suite, standard placeholder	test	server/efsd	Read-repair start and the K494 unmarked-roots refusal stay behind !metadata_only
+python3 tests/test_d173_lifecycle.py	5	1	fast suite, standard placeholder	test	server/efsd,server/raft_host	Storage workers and fragment reclaim stay out of metadata-only lifecycle
+./tests/test_d173_data_gate	5	1	fast suite, standard placeholder	test	server/handler,server/raft_host	RPC and command guards separate ordinary namespace work from fragment mutations
+./tests/test_d173_delegation	5	1	fast suite, standard placeholder	test	meta/session,server/metadata_only	A metadata-only member writes no delegation row; a full member still does
+python3 tests/test_d173_refusals.py	30	1	Provisional. Prior standalone run took 22 s with client build. Repeat on Linux.	test-long	server/handler,server/cluster,client/efs_fuse	Three refusals: the mount, a raw data request, a full member joining a metadata-only cluster
+./tests/test_d173_wire	5	1	fast suite, standard placeholder	test	common/protocol	D173: refuse versions 27 through 31 and accept the 32-slot protocol
+python3 tests/test_d173_cycle.py	180	1	Provisional. Cold formation twice and one rejoin.	test-long	server/efsd,server/raft_host	D173: preserve inodes, two group digests and all three durable exit records across restart
+python3 tests/test_d173_spread_dir.py	120	1	Provisional. Three private servers and a four-entry spread threshold.	test-long	server/raft_host,meta/meta_apply	D173: exercise directory lanes on metadata-only members
+python3 tests/test_d173_spread_dir.py --full	120	1	Provisional. Same check with fragment stores.	test-long	server/raft_host,meta/meta_apply	D173: exercise directory lanes on full members
+python3 tests/test_d173_direct.py bench	180	1	Provisional. Three members without a mount.	test-long	client/efs_bench	D173: standalone bench on a fresh metadata cluster
+python3 tests/test_d173_direct.py mgmt	360	1	Provisional. Three members without a mount.	test-long	mgmt/efs_mgmt	D173: standalone mgmt on a fresh metadata cluster
+python3 tests/test_d173_direct.py close	180	1	Provisional. Three members without a mount.	test-long	client/inode_rpc	D173: standalone close on a fresh metadata cluster
+python3 tests/test_d173_interrupt.py kill --base 24610	480	1	Provisional. Includes bounded client and catchup waits.	test-long	client/efs_bench,server/raft_host	D173: confirm durable namespace after kill
+python3 tests/test_d173_interrupt.py transfer --base 24620	480	1	Provisional. Includes bounded client and catchup waits.	test-long	client/efs_bench,server/raft_host	D173: confirm durable namespace after transfer
+python3 tests/test_d173_interrupt.py image --base 24630	480	1	Provisional. Includes bounded client and catchup waits.	test-long	client/efs_bench,server/raft_host	D173: confirm durable namespace after image
