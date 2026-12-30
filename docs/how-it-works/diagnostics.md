@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 163 diagnostic keys in 422 (key, function) rows, 38 error codes; 510 `fprintf(stderr` calls carry no key and are not listed.
+Found: 164 diagnostic keys in 423 (key, function) rows, 38 error codes; 519 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -164,7 +164,7 @@ Found: 163 diagnostic keys in 422 (key, function) rows, 38 error codes; 510 `fpr
 | `kv-export` | `src/kv/kv_lsm.c` | `vx_open` | `kv/kv_lsm` |
 | `kv-export` | `src/kv/kv_lsm.c` | `vx_pull` | `kv/kv_lsm` |
 | `kv-fault` | `src/kv/kv_compact.c` | `compactor_main` | `kv/kv_compact` |
-| `kv-fault` | `src/kv/kv_lsm.c` | `efs_kv_lsm_open` | `kv/kv_lsm` |
+| `kv-fault` | `src/kv/kv_lsm.c` | `lsm_open_store` | `kv/kv_lsm` |
 | `kv-flush` | `src/kv/kv_compact.c` | `flush_one` | `kv/kv_compact` |
 | `kv-flush` | `src/kv/kv_compact.c` | `kv_flush_finish_jobs` | `kv/kv_compact` |
 | `kv-flush-prof` | `src/kv/kv_compact.c` | `flush_one` | `kv/kv_compact` |
@@ -410,6 +410,7 @@ Found: 163 diagnostic keys in 422 (key, function) rows, 38 error codes; 510 `fpr
 | `rdma-trace` | `src/common/rdma.c` | `harvest_recv_wcs` | `common/rdma` |
 | `rdma-trace` | `src/server/handler.c` | `server_handle_conn` | `server/handler` |
 | `read-fragments` | `src/client/read.c` | `efs_client_decode_placed_chunk_attempts` | `client/read` |
+| `read-only` | `src/client/efs_bench.c` | `read_saved_paths` | `client/efs_bench` |
 | `read-prof` | `src/server/raft_host.c` | `read_prof_tick` | `server/raft_host` |
 | `read-proof` | `src/server/read_proof.c` | `read_proof_fault_hold` | `server/read_proof` |
 | `readdir-trace` | `src/common/protocol.c` | `efs_readdir_trace` | `common/protocol` |
