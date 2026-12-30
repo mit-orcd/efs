@@ -1449,3 +1449,4 @@ python3 tests/test_k510_handler_receipt.py	15	1	1.25 x the slowest of three runs
 python3 tests/test_readdir_large.py	5	1	1.25 x the Mac run (0.9 s compile and run), rounded up to 5 s; not measured on a gate host	test-slow	client/efs_fuse.getattr,client/efs_fuse.ll_run	Listing 100,000 names: list steps grow with the entries, the first entry needs one metadata request, seekdir, failed pages and churn
 python3 tests/test_k631_replay_zeros.py	30	1	fast suite, 30 s ceiling	test-slow	client/write	K631: zeros assumed from a no-row answer never take a remembered base
 python3 tests/test_k583_held_follower_create.py	5	1	two small compiles and runs; 1 s on the Mac, Linux timing owed; 5 s provisional	test	server/raft_host	K583: a hosting member does not forward a refused read (retained create, stat, lookup)
+./tests/test_k592_fragment_longer	5	1	fast suite, 5 s ceiling	test	server/store	K592: fragment longer than written logs once and still serves the right data

@@ -161,6 +161,8 @@ TEST_BINS += tests/test_iostats_snapshot
 TEST_BINS += tests/test_k393_clock_writer tests/test_k393_clock_peer
 TEST_SRCS += tests/test_k462_drive_spread.c
 TEST_BINS += tests/test_k462_drive_spread
+TEST_SRCS += tests/test_k592_fragment_longer.c
+TEST_BINS += tests/test_k592_fragment_longer
 TEST_SRCS += tests/test_tcp_counts.c
 TEST_BINS += tests/test_tcp_counts
 TEST_SRCS += tests/test_tcp_recv_timeout.c
@@ -1240,6 +1242,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_put_orphan
 	./tests/test_store_gc
 	./tests/test_store_gc unlimited
+	./tests/test_k592_fragment_longer
 	./tests/test_k340_first_write
 	./tests/test_k393_why
 	./tests/test_k462_drive_spread
@@ -1571,6 +1574,9 @@ tests/test_store_overwrite: tests/test_store_overwrite.c tests/k598_dispatch.inc
 	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< $@_rmsg.o src/bench/writer.o src/bench/storage_roots.o $(LIB) $(LDFLAGS)
 
 tests/test_store_gc: tests/test_store_gc.c src/server/store.c src/server/cluster_nodes.c src/server/meta_nodes.c src/server/server_health.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB) $(LDFLAGS)
+
+tests/test_k592_fragment_longer: tests/test_k592_fragment_longer.c src/server/store.c src/server/cluster_nodes.c src/server/meta_nodes.c src/server/server_health.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB) $(LDFLAGS)
 
 tests/test_reclaim: tests/test_reclaim.c src/server/store.c src/server/cluster_nodes.c src/server/meta_nodes.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/bench/writer.o src/bench/storage_roots.o $(LIB)
