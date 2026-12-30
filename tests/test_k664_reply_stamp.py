@@ -18,11 +18,13 @@ requests = {m[0][8:] for m in re.findall(r'^\s+(EFS_MSG_[A-Z0-9_]+)\s*=\s*(\d+)'
 STAMPED = ['XATTR', 'INODE_READLINK', 'INODE_APPEND_HOLDERS', 'INODE_LOOKUP', 'INODE_GETATTR', 'INODE_LOOKUP_PATH',
            'INODE_READDIR', 'PUBLICATION_STATUS', 'LANE_WRITER_VIEW', 'INODE_WRITER_VIEW', 'INODE_GETCHUNKS']
 OWN = ['INODE_ROWS_READ', 'MEMBERSHIP_READ', 'QUERY_SNAPSHOT']
+# a mutation: a refusal is replaced when the request proposed nothing; a success only where its reply carries what was
+# read from the store AND a resend of the same identity is answered from its receipt (RESENT)
+RESENT = ['INODE_CREATE', 'INODE_UNLINK', 'INODE_RENAME_AT', 'INODE_SETATTR', 'INODE_LINK', 'CREATE_RETAINED',
+          'LANE_BOOTSTRAP']
+KEPT = ['INODE_APPEND', 'INODE_HOLD', 'INODE_FLOCK', 'RETAINED_ABANDON', 'PUBLICATION', 'PUBLICATION_RETIRE']
 PENDING = {
-    **{n: 'mutation: replaced only when it proposed nothing' for n in (
-        'INODE_CREATE', 'INODE_UNLINK', 'INODE_RENAME_AT', 'INODE_SETATTR', 'INODE_APPEND', 'INODE_LINK',
-        'INODE_HOLD', 'INODE_FLOCK', 'CREATE_RETAINED', 'RETAINED_ABANDON', 'REPORT_CHUNKS', 'PUBLICATION',
-        'PUBLICATION_RETIRE', 'LANE_BOOTSTRAP')},
+    'REPORT_CHUNKS': 'three spots of it not read yet',
     'RAFT_MKFS': 'the queries answered in raft_host.c', 'PACK_OBJECT_READ': 'served to a peer',
     'RECOVERY_SCAN': 'served to a peer'}
 NONE = {
@@ -35,7 +37,7 @@ NONE = {
     'STORAGE_SESSION_FENCE': 'session epochs only grow',
     **{n: 'the raft protocol and its administration' for n in (
         'RAFT', 'RAFT_STATUS', 'RAFT_RESYNC', 'RAFT_STEP_DOWN', 'KV_DIGEST')}}
-listed = STAMPED + OWN + list(PENDING) + list(NONE)
+listed = STAMPED + OWN + RESENT + KEPT + list(PENDING) + list(NONE)
 assert len(listed) == len(set(listed)), 'a type is listed twice'
 assert requests == set(listed), 'unclassified: %s; gone: %s' % (requests - set(listed), set(listed) - requests)
 
@@ -48,11 +50,21 @@ def block(name):
 
 
 for n in STAMPED:
-    if n in ('INODE_GETATTR', 'PUBLICATION_STATUS'):   # a send shared with types that are not replaced here
+    if n == 'INODE_GETATTR':                            # the shared tail of the inode requests
+        assert re.search(r'type == EFS_MSG_INODE_GETATTR \|\| getlk \|\|\s+import_replaces\(', handler), n
+    elif n == 'PUBLICATION_STATUS':
         assert 'type == EFS_MSG_%s ? stamped_send(' % n in handler, n + ' answers without the stamp'
     else:
         assert 'stamped_send(' in block(n), n + ' answers without the stamp'
 assert 'op->op == EFS_XATTR_GET || op->op == EFS_XATTR_LIST' in block('XATTR'), 'SET and REMOVE are not replaced'
+tail = handler[handler.index('const int resendable ='):]
+for n in ('INODE_CREATE', 'INODE_UNLINK', 'INODE_RENAME_AT', 'INODE_SETATTR', 'INODE_LINK'):
+    assert 'EFS_MSG_' + n in tail[:tail.index(';')], n + ' is not answered again after a success'
+for n in ('CREATE_RETAINED', 'LANE_BOOTSTRAP'):
+    assert re.search(r'import_replaces\([^;]*, 1\)', block(n)) and 'stamped_send(' in block(n), n
+for n in ('XATTR', 'RETAINED_ABANDON'):
+    assert re.search(r'import_replaces\([^;]*, 0\)', block(n)), n + ': a refusal is not replaced'
+assert re.search(r'PUBLICATION_STATUS \? stamped_send\(.*?import_replaces\([^;]*, 0\)', handler, re.S), 'PUBLICATION'
 for n in OWN:
     assert 'server_raft_host_read_stable(stamp)' in block(n), n + ' answers without the stamp'
 assert handler.index('uint64_t stamp = server_raft_host_read_stamp();') < handler.index(
@@ -60,13 +72,16 @@ assert handler.index('uint64_t stamp = server_raft_host_read_stamp();') < handle
 
 a = handler.index('static int stamped_send(')
 send = handler[a:handler.index('\n}\n', a) + 3]
+a = handler.index('static int import_replaces(')
+send += handler[a:handler.index('\n}\n', a) + 3]
 code = r'''
 #include <assert.h>
 #include <stdio.h>
 #include "efs/common.h"
-static int stable, sent; static uint8_t got_type, got[1 << 20]; static uint32_t got_len;
+static int proposed, stable, sent; static uint8_t got_type, got[1 << 20]; static uint32_t got_len;
 int server_raft_host_read_stable(uint64_t stamp){ assert(stamp == 4); return stable; }
 int server_raft_host_active(void){ return 1; }
+int server_raft_host_request_proposed(void){ return proposed; }
 #include "not_running_reply.h"
 int efs_conn_send_msg(struct efs_conn *c, uint8_t type, const void *p, uint32_t len)
 { (void)c; sent++; got_type = type; got_len = len; memcpy(got, p, len); return 0; }
@@ -88,6 +103,19 @@ int main(void){
     }
     sent = 0;                                   /* a type the table lacks keeps fail-closed: nothing is sent */
     assert(stamped_send(0, EFS_MSG_HEARTBEAT, 0, 0, 4, EFS_MSG_HEARTBEAT_ACK, mine, 1) == -1 && !sent);
+    /* which answers are looked at: (success, resendable, proposed) */
+    for (proposed = 0; proposed < 2; proposed++) {
+        assert(import_replaces(1, 1) == 1);            /* committed, the resend finds the receipt */
+        assert(import_replaces(1, 0) == 0);            /* committed, no receipt: keep the success */
+        assert(import_replaces(0, 1) == !proposed && import_replaces(0, 0) == !proposed);
+    }
+    static struct efs_msg_inode_reply done; done.status = EFS_INODE_RPC_OK;
+    sent = 0;                                          /* a replaced success says the change may have been made */
+    assert(!stamped_send(0, EFS_MSG_INODE_RENAME_AT, 0, 0, 4, EFS_MSG_INODE_RENAME_AT_REPLY, &done, sizeof(done)));
+    assert(got[offsetof(struct efs_msg_inode_reply, uncached)] == 1);
+    done.status = EFS_INODE_RPC_NOT_FOUND;
+    assert(!stamped_send(0, EFS_MSG_INODE_RENAME_AT, 0, 0, 4, EFS_MSG_INODE_RENAME_AT_REPLY, &done, sizeof(done)));
+    assert(got[offsetof(struct efs_msg_inode_reply, uncached)] == 0);
     puts("PASS"); return 0;
 }
 '''
