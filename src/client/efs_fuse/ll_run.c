@@ -627,7 +627,7 @@ void ll_fallocate_run(fuse_req_t req, fuse_ino_t ino, int mode, off_t offset,
         rc = -EOPNOTSUPP;
     /* K676: use the same extent and truncate-record limits as SETATTR,
      * before killing privileges or extending the file. */
-#ifdef EFS_WRITE_EXTENT_H
+#ifdef FUSE_USE_VERSION
     else if (efs_write_extent_valid(0, end, fuse_chunk_size()) != EFS_OK ||
              end / EFS_MIN_CHUNK_SIZE > UINT32_MAX)
 #else

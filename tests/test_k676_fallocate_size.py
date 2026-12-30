@@ -9,6 +9,7 @@ source = (root / "src/client/efs_fuse/ll_run.c").read_text()
 start = source.index("void ll_fallocate_run(")
 callback = source[start:source.index("\n}", start) + 2]
 code = r"""
+#define FUSE_USE_VERSION 312
 #include <efs/write_extent.h>
 #include <efs/metadata.h>
 #include "delegation_fixture.h"
