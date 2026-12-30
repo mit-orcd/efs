@@ -42,3 +42,7 @@ Base b1e8ac72db002c8d025c6a0a4e583329edfc920e. Nothing pushed, nothing merged. N
 ## Summary
 
 1.0.6 as it stands on grok/106 would contain no speed change. It contains tests only: the accepted K637 unit test that a directory's rollup totals stay right after an entry leaves, the K608 mounted test that both parents show the change after rename(), and the K608 edit of test_committed_directory_stage.py with its stub. K608's change, which cut rename() from 10 to 8 and from 11 to 9 requests and reached 1.105 in its best cell, is left out and reverted because three guard cells fell below 0.97 (0.958 to 0.965), within a spread between runs of one side that was larger than the shortfall. K359 is left out because a shorter per-member bound is Mike's decision and parallel requests gain under 1 ms once per 5 s; its open part is the 5 s EFS_NODE_ADMISSION_MS wait in efs_client_conn_get. K654 is left out because the choice belongs to K639. Not tested: the POSIX suites on this branch (cited from 1.0.3, which lacks the K608 change), the K608 rates over RDMA or across several hosts, the cause of the guard shortfalls, a parent changed by another mount during rename() and a server failing right after it, TSan for k206_namespace_size and stage_evict_lru (no such entries), the six make test entries node9900 cannot run, make test after the revert, and the measured STATUS count of K359.
+
+## Not committed
+
+Not committed: nothing.
