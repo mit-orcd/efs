@@ -177,6 +177,26 @@ static void given_back(void)
  assert(efs_meta_apply_check(kv)==EFS_OK);
  efs_kv_mem_free(kv);
 }
+/* K625: a take-back that answers OK and leaves the row OPEN ends the caller's loop with BUSY. */
+static int no_prepare(void *ctx,const struct efs_txid *t,const struct efs_txn_parts *p,
+                      const struct efs_meta_append_image *q){(void)ctx;(void)t;(void)p;(void)q;return EFS_OK;}
+static int no_end(void *ctx,const struct efs_txid *t,const struct efs_txn_parts *p,int d)
+{(void)ctx;(void)t;(void)p;(void)d;return EFS_OK;}
+static void given_back_no_progress(void)
+{
+ efs_ino_t ino;uint64_t gen;struct efs_kv *kv=fixture(&ino,&gen);
+ struct efs_opid_req a=identity(42,1,0),close_a=identity(42,5,0);
+ const struct efs_meta_append_ops nothing={no_prepare,no_end,no_end};
+ assert(grant(kv,ino,&a)==200);
+ int rc=EFS_OK,calls=0;
+ while(rc==EFS_OK && calls<8) { /* the server's loop, bounded here */
+  struct efs_txid t=next_tx();calls++;
+  rc=efs_meta_give_back_append(kv,ino,gen,&close_a.id,&t,&nothing,kv,&append_wait);
+ }
+ if(rc!=EFS_ERR_BUSY){fprintf(stderr,"give_back_no_progress: rc=%d after %d calls\n",rc,calls);abort();}
+ assert(calls==2 && row_there(kv,ino,gen,200));
+ efs_kv_mem_free(kv);
+}
 /* K625 h: a copy of a REPORT of the appended bytes, answered BUSY by the append bar, arrives after the give-back.
  * The mount rejects the ticket first (reject 1), or finds it already retired (2): STALE, nothing stored. Without
  * that it is stored (the red). */
@@ -953,7 +973,7 @@ static void holders_list(void)
 int main(void)
 {
  holders_list();
- given_back(); late_copy(0); late_copy(1); late_copy(2); fenced_lost_reply();
+ given_back(); given_back_no_progress(); late_copy(0); late_copy(1); late_copy(2); fenced_lost_reply();
  abandoned_lost_reply();
  fenced_rows_highest_first();
  fenced_lane_bar_race();
