@@ -3100,8 +3100,8 @@ static uint32_t vx_pop(uint32_t *h, uint32_t *n, const struct vx_src *src)
     return top;
 }
 
-int efs_kv_lsm_view_export_from(struct efs_kv_lsm_view *v, uint8_t group,
-                                const char *path, uint64_t start)
+static int view_export(struct efs_kv_lsm_view *v, uint8_t group, const char *path,
+                       uint64_t start, int (*stop)(void *), void *ctx)
 {
     struct vx_src *src = NULL;
     uint32_t *heap = NULL;
@@ -3110,6 +3110,8 @@ int efs_kv_lsm_view_export_from(struct efs_kv_lsm_view *v, uint8_t group,
     uint8_t *wkbuf;
     uint32_t nsrc = 0, i, hn = 0, cap;
     uint64_t nitems = start;
+    uint32_t scanned = 0;
+    int tmp_owned = 0;
     int fd = -1, rc = EFS_OK;
 
     memset(&outb, 0, sizeof(outb));
@@ -3122,8 +3124,9 @@ int efs_kv_lsm_view_export_from(struct efs_kv_lsm_view *v, uint8_t group,
         free(wkbuf);
         return EFS_ERR_INVAL;
     }
-    /* Raft compacts its log on the strength of this file: the rows must be durable here first. This runs
-     * off the pump, so waiting for the flush costs no heartbeat. */
+    /* Wait for the pinned generation before reading its segments. Raft
+     * separately requires the durable KV cursor before cutting the log.
+     * The sender can rebuild a missing image from applied state. */
     if (v->gen) { /* by then the flush has swapped the memtable out of the view */
         struct kv_lsm *l = v->l;
         lsm_lock(l);
@@ -3170,6 +3173,7 @@ int efs_kv_lsm_view_export_from(struct efs_kv_lsm_view *v, uint8_t group,
         rc = EFS_ERR_IO;
         goto out;
     }
+    tmp_owned = 1;
     outb.fd = fd;
     outb.p = malloc(VX_BUF);
     if (!outb.p) {
@@ -3190,6 +3194,12 @@ int efs_kv_lsm_view_export_from(struct efs_kv_lsm_view *v, uint8_t group,
         uint32_t win, wl;
         uint8_t hdr[9];
 
+        /* Count input keys, even tombstones and keys of the other group.
+         * The output count can stay at zero for most of a large scan. */
+        if (stop && !(scanned++ & 1023u) && stop(ctx)) {
+            rc = EFS_ERR_BUSY;
+            goto out;
+        }
         rc = vx_open(&src[heap[0]]);
         if (rc != EFS_OK)
             goto out;
@@ -3257,6 +3267,11 @@ int efs_kv_lsm_view_export_from(struct efs_kv_lsm_view *v, uint8_t group,
         if (rc != EFS_OK)
             goto out;
     }
+    /* Once publication starts, finish the normal durability sequence. */
+    if (stop && stop(ctx)) {
+        rc = EFS_ERR_BUSY;
+        goto out;
+    }
     if (fsync(fd) != 0) {
         rc = EFS_ERR_IO;
         goto out;
@@ -3271,6 +3286,7 @@ int efs_kv_lsm_view_export_from(struct efs_kv_lsm_view *v, uint8_t group,
         rc = EFS_ERR_IO;
         goto out;
     }
+    tmp_owned = 0;
     {
         char dir[4096];
         char *slash;
@@ -3289,7 +3305,7 @@ out:
     free(wkbuf);
     if (fd >= 0)
         close(fd);
-    if (rc != EFS_OK)
+    if (tmp_owned)
         unlink(tmp);
     for (i = 0; i < nsrc; i++) {
         if (src[i].mt)
@@ -3300,6 +3316,18 @@ out:
     free(src);
     free(heap);
     return rc;
+}
+
+int efs_kv_lsm_view_export_from(struct efs_kv_lsm_view *v, uint8_t group,
+                                const char *path, uint64_t start)
+{
+    return view_export(v, group, path, start, NULL, NULL);
+}
+
+int efs_kv_lsm_view_export_until_stop(struct efs_kv_lsm_view *v, uint8_t group,
+                                     const char *path, int (*stop)(void *), void *ctx)
+{
+    return view_export(v, group, path, 0, stop, ctx);
 }
 
 int efs_kv_lsm_view_export(struct efs_kv_lsm_view *v, uint8_t group,

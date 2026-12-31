@@ -414,6 +414,52 @@ static void queued_then_barrier_fails(unsigned *bad)
     stop(&h, d);
 }
 
+/* Stop after the durable cut but before the queued image can be published.
+ * Reopen on the same disk and serve a new image from the applied state. */
+static void stop_queued_export(void)
+{
+    static struct efs_raft_host h;
+    uint64_t idx = 0, applied = 0, bytes = 0;
+    void *handle = NULL;
+    snprintf(live, sizeof(live), "%s/stop-export", base);
+    MUST(mkdir(live, 0700) == 0);
+    kept[0] = 0;
+    struct efs_raft_disk *d = start(&h, live);
+    lead(h.g[0].r);
+    for (uint32_t i = 1; i <= ROWS; i++)
+        MUST(efs_raft_propose(h.g[0].r, (const uint8_t *)&i, 4, &idx) == EFS_OK);
+    MUST(efs_raft_tick(h.g[0].r) == EFS_OK);
+    MUST(efs_raft_applied(h.g[0].r) == idx);
+    int rc = EFS_ERR_AGAIN;
+    for (time_t end = time(NULL) + 30; rc == EFS_ERR_AGAIN && time(NULL) < end; sched_yield())
+        rc = efs_raft_snapshot(h.g[0].r);
+    MUST(rc == EFS_OK && efs_raft_snap_index(h.g[0].r) == idx && h.g[0].snap_exporting);
+    h.gc_running = 1;
+    h.stopping = 1;
+    host_snap_export_pass(&h);
+    MUST(!h.g[0].snap_view && !h.g[0].snap_ready && !h.g[0].snap_exporting);
+    MUST(access(h.g[0].snap_path, F_OK) == -1 && errno == ENOENT);
+    stop(&h, d);
+
+    d = start(&h, live);
+    MUST(efs_raft_snap_index(h.g[0].r) == idx);
+    MUST(load_applied(&h, 0, &applied) == EFS_OK && applied == idx);
+    MUST(efs_raft_restore_applied(h.g[0].r, applied) == EFS_OK);
+    for (uint32_t i = 1; i <= ROWS; i++) {
+        uint32_t v = 0, n = sizeof(v);
+        MUST(efs_kv_get(h.kv, (const uint8_t *)&i, 4, (uint8_t *)&v, &n) == EFS_OK && n == 4 && v == i);
+    }
+    MUST(host_snap_open(&h.g[0], idx, &handle, &bytes) == EFS_ERR_BUSY);
+    h.gc_running = 1;
+    host_snap_export_pass(&h);
+    MUST(host_snap_open(&h.g[0], idx, &handle, &bytes) == EFS_OK && bytes > 0);
+    host_snap_close(handle);
+    close(h.g[0].snap_fd);
+    h.g[0].snap_fd = -1;
+    stop(&h, d);
+    printf("stopped export: recovered %u rows at cut %llu, rebuilt image\n", ROWS, (unsigned long long)idx);
+}
+
 int main(void)
 {
     main_thread = pthread_self();
@@ -425,6 +471,7 @@ int main(void)
     unsigned inside = scenario(1, &bad), busy = scenario(4, &bad), failed = scenario(3, &bad), both = scenario(5, &bad);
     refused_then_queued(&bad);
     queued_then_barrier_fails(&bad);
+    stop_queued_export();
     if (inside || busy || failed || both || bad) {
         printf("FAIL: applied rows gone with nothing reporting it: pump order %u, freeze refused %u, sync failing %u,"
                " both %u; %u broken expectations (files under %s)\n", inside, busy, failed, both, bad, base);

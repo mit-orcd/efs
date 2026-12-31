@@ -14108,6 +14108,13 @@ static void host_snap_drop_parts(struct efs_raft_host *h)
     closedir(d);
 }
 
+static int host_snap_export_stopping(void *ctx)
+{
+    struct efs_raft_host *h = ctx;
+    return __atomic_load_n(&h->stopping, __ATOMIC_ACQUIRE) ||
+           !__atomic_load_n(&h->gc_running, __ATOMIC_ACQUIRE);
+}
+
 /* GC thread. The view was pinned on the pump at the snap index. */
 static void host_snap_export_pass(struct efs_raft_host *h)
 {
@@ -14134,15 +14141,19 @@ static void host_snap_export_pass(struct efs_raft_host *h)
         t0 = now_us_();
         efs_telemetry_log(0, "raft-snap: start group=%u incl=%llu\n", group,
                 (unsigned long long)incl);
-        rc = efs_kv_lsm_view_export(view, group, path);
+        rc = efs_kv_lsm_view_export_until_stop(view, group, path, host_snap_export_stopping, h);
         efs_kv_lsm_view_unpin(view);
         pthread_mutex_lock(&h->snap_mu);
         if (h->g[gi].snap_incl != incl) {
-            unlink(path);
+            if (rc == EFS_OK)
+                unlink(path);
             h->g[gi].snap_exporting = 0;
         } else if (rc != EFS_OK) {
-            efs_telemetry_log(0, "raft-snap: export failed group=%u rc=%d\n",
-                    group, rc);
+            if (rc == EFS_ERR_BUSY && host_snap_export_stopping(h))
+                efs_telemetry_log(0, "raft-snap: stopped group=%u before publication\n", group);
+            else
+                efs_telemetry_log(0, "raft-snap: export failed group=%u rc=%d\n",
+                        group, rc);
             h->g[gi].snap_exporting = 0;
             h->g[gi].snap_ready = 0;
         } else {

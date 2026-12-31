@@ -202,6 +202,11 @@ void efs_kv_lsm_view_unpin(struct efs_kv_lsm_view *v);
  * have been pinned after a memtable flush. Does not take the LSM lock. */
 int efs_kv_lsm_view_export(struct efs_kv_lsm_view *v, uint8_t group,
                            const char *path);
+/* For the background sender only. After the generation barrier, stop(ctx)
+ * can abandon an unfinished export with EFS_ERR_BUSY. A published image is
+ * never cancelled. The caller retains the pin until return. */
+int efs_kv_lsm_view_export_until_stop(struct efs_kv_lsm_view *v, uint8_t group,
+                                     const char *path, int (*stop)(void *), void *ctx);
 /* Full applied-state snapshot for background metadata/index work. Unlike a
  * segment view, this includes a private copy of the live memtable (including
  * tombstones), captured atomically with the pinned segment set. No flush or
