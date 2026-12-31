@@ -99,6 +99,7 @@ static inline int metadata_only_command_refused(const uint8_t *cmd, uint32_t len
     case EFS_MD_CMD_APPEND_CATCHUP:
     case EFS_MD_REQ_SESSION_APPEND_NEXT:
     case EFS_MD_REQ_CLOSE_APPEND_NEXT:
+    case EFS_MD_REQ_GIVE_BACK_APPEND: /* gives appended file data back */
     case EFS_MD_CMD_PUBLISH:
     case EFS_MD_CMD_REPORT_PUBLISH:
     case EFS_MD_CMD_REPORT_APPEND:
