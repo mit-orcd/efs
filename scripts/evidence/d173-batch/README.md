@@ -398,3 +398,12 @@ relative to phase start, summed operation time and longest operation, all
 times in ns. Each run leaves 21,120 directories. Only files created and
 verified by this trial are unlinked. Keep the ordinary five-round baseline
 separate from profiles and these paired diagnostics.
+
+For cleanup timing, run `python3 -B scripts/evidence/d173-batch/instrument.py --reap`
+only in an unpacked archive before building the three observation servers.
+Set `EFS_BATCH_OBS=1` and a fresh per-member `D173_EVENTS` file name.
+This mode retains only Y records. Decode each as eight native 64-bit words
+(kind, end µs, start µs, group, index, item count, apply result, term).
+The interval runs from just before KV apply admission through the end of
+the atomic apply scope. It excludes leader selection and replication.
+Check all voter indexes and counts against one another after orderly stop.
