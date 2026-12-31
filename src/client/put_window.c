@@ -21,6 +21,9 @@ struct put_win {
     uint64_t order;         /* of its opening */
     uint64_t seq;           /* K249: the snapshot its PUT carries */
     int marked;             /* K249: its PUT returned OK, so a record it made is marked for the REPORT */
+    int quota;              /* K481: this snapshot could not be placed */
+    unsigned waiters;       /* keep its verdict across a concurrent close */
+    int closed;
     int owned;              /* K171 rule B: opened by a flush of close()/fsync() */
     struct efs_watch watch; /* of the opener's record; unset without a scope */
 };
@@ -104,7 +107,9 @@ void put_win_close(efs_ino_t ino, uint32_t ci)
             put_wins_end = at;
         efs_watch_drop(&w->watch); /* before the closer can leave its scope */
         __atomic_fetch_sub(&put_win_total, 1, __ATOMIC_RELEASE);
-        free(w);
+        w->closed = 1;
+        if (!w->waiters)
+            free(w);
         break;
     }
     efs_cv_broadcast(&put_win_cv);
@@ -274,6 +279,23 @@ void put_win_marked(efs_ino_t ino, uint32_t ci, uint64_t seq)
     pthread_mutex_unlock(&put_win_mu);
 }
 
+/* K481: only the PUT carrying this snapshot can answer its waiters.
+ * An unplaced upload can still recover on a later attempt. Its owner
+ * keeps the ticket and its retry budget, as before. */
+void put_win_quota(efs_ino_t ino, uint32_t ci, uint64_t seq)
+{
+    if (!seq) return;
+    pthread_mutex_lock(&put_win_mu);
+    for (struct put_win *w = put_wins; w; w = w->next) {
+        if (w->ino != ino || w->ci != ci || w->seq != seq || w->marked || w->quota)
+            continue;
+        w->quota = 1;
+        if (w->waiters)
+            efs_cv_broadcast(&put_win_cv);
+    }
+    pthread_mutex_unlock(&put_win_mu);
+}
+
 /* K249: the stored chunk's mark. Waits only for the window of the PUT that carries snapshot seq (the one whose record
  * wrote object_seq) until that PUT has returned: from its record to its mark it makes no RPC (put_window.h). A later
  * taker's window neither holds it nor renews it. No bound of its own: in a wait scope the scope's rule, else the
@@ -289,20 +311,34 @@ int put_win_wait_marked(efs_ino_t ino, uint32_t ci, uint64_t seq)
     efs_wait_begin(&wait);
     efs_progress_set(&holders, &put_win_cv);
     for (;;) {
-        const struct put_win *w = put_wins;
+        struct put_win *w = put_wins;
         while (w && !(w->ino == ino && w->ci == ci && w->seq == seq && !w->marked))
             w = w->next;
         if (!w)
             break;
+        if (w->quota) {
+            rc = EFS_ERR_QUOTA;
+            break;
+        }
         rc = 1;
         efs_progress_set(&holders, &put_win_cv);
         if (w->watch.rec)
             efs_progress_merge(&holders, w->watch.rec, &put_win_cv);
         else /* no record, so no event: a stall before this wait says nothing of it ("Waits in series") */
             wait.from_ms = wait.since_ms;
+        w->waiters++;
         __atomic_add_fetch(&put_win_mark_waiters, 1, __ATOMIC_RELAXED);
         int slept = efs_wait_cond(&wait, &put_win_cv, &put_win_mu, &holders, 0);
         __atomic_sub_fetch(&put_win_mark_waiters, 1, __ATOMIC_RELAXED);
+        /* The owner may have closed and unlinked the window before we
+         * regained the mutex. A recorded success wins over an earlier refusal. */
+        int quota = w->quota && !w->marked;
+        if (!--w->waiters && w->closed)
+            free(w);
+        if (quota && (slept == EFS_OK || slept == EFS_ERR_BUSY)) {
+            rc = EFS_ERR_QUOTA;
+            break;
+        }
         if (slept != EFS_OK) {
             rc = slept;
             break;

@@ -80,6 +80,8 @@ static void degraded_ack_log(efs_ino_t i, uint32_t c, uint64_t g, const efs_node
 static void degraded_why(int f, char *b, size_t cap) { snprintf(b, cap, "why=%d", f); }
 void efs_degraded_count(int f) { (void)f; }
 static int put_full_member(efs_node_id_t id) { (void)id; return 0; }
+/* No open flush windows in this placement/transport fixture. */
+static void put_win_quota(efs_ino_t ino, uint32_t ci, uint64_t seq) { (void)ino; (void)ci; (void)seq; }
 static int put_full_slots_final(const efs_node_id_t *n, uint32_t m) { (void)n; (void)m; return 0; }
 static int put_full_cluster(int refusals) { (void)refusals; return 0; }
 static void put_full_stored(void) {}

@@ -1,25 +1,25 @@
 #!/usr/bin/env python3
 """K481: a flush that waits behind a full member ends in ENOSPC only for the right reason.
 
-Sliced unit, no mount and no clock. The real bodies of dcache_flush_owned_pass
-and put_full_no_stripe are cut out of src/client/write.c and compiled with the
-real src/client/put_full.h; everything else they call is scripted (the window
-wait, the chunk state, the PUT). Four cases over three members (the whole
+Sliced flush with the real put_window.c and progress.c. A scripted owner
+can refuse the matching snapshot, close while its waiter wakes, or refuse
+only an unrelated upload. The chunk state and the flush's own PUT are stubs.
+Four cases over three members (the whole
 placement of a chunk, EFS_NUM_FRAGMENTS = 3):
 
-  A   the owner's PUT was refused as full and still asks; the waiter's own
-      deadline ends the window wait. Expect -11 (ENOSPC). Today -13.
+  A   the owner's PUT was refused as full and still asks at the waiter's
+      deadline. Expect -11 (ENOSPC).
   B1  the window hangs and no member refused. Expect -13 (EIO). Green today.
   B2  the window hangs for another reason (member 1 silent) while member 3
       refused as full within this wait. Expect -13. Green today; a check that
       only counts members, as put_full_no_stripe() does, turns it into -11.
   C   the owner's PUT was refused as full, the window closes with its -11 and
       the waiter sees the chunk still dirty. Expect one PUT (the owner's) and
-      the end. Today the flush sends its own PUT too (two). Red.
+      the end. A retry by the flush would send a second PUT.
 
-The wide mutant nput the put_full_no_stripe() check at the window-wait site;
-it must fail B2, which shows the check needs the placement's silent members.
-Nothing here changes product code; the fix is written after the go.
+The wide mutant adds put_full_no_stripe() at the window wait. It
+must fail B2, which shows the check needs the placement's silent members.
+Only the matching snapshot can supply a quota verdict.
 """
 from pathlib import Path
 import os
@@ -66,6 +66,8 @@ CODE = r'''
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <pthread.h>
+#include <sched.h>
 #define EFS_WAIT_B_MS EFS_IO_TIMEOUT_MS
 struct put_win_flush { int unused; };
 struct flush_pipe { int rc; };
@@ -74,7 +76,7 @@ struct flush_pipe { int rc; };
 static uint64_t now_ms = 1000000;
 static int nput;                  /* PUTs sent for this flush: the owner's and the flush's own */
 static int window_pending;        /* a window is open for the chunk when the waiter first looks */
-static int wait_result;           /* what the window wait returns: 1 closed (owner done), -13 deadline */
+static int closes_while_waiting;
 static int owner_refuses;         /* the owner's PUT is refused as full before the wait returns */
 static int add_result;            /* the flush's own PUT outcome */
 static int looked;
@@ -129,16 +131,55 @@ static int dcache_own_look(efs_ino_t ino, uint32_t ci, uint64_t seq0, uint64_t w
     }
     return 1;                      /* after the wait the chunk is still dirty */
 }
-static int put_win_wait_marked(efs_ino_t ino, uint32_t ci, uint64_t w)
+/* Separate translation unit so the flush's mocks stay private here. */
+extern unsigned put_win_mark_waiters;
+int put_win_open(efs_ino_t, uint32_t, uint64_t);
+void put_win_close(efs_ino_t, uint32_t);
+void put_win_quota(efs_ino_t, uint32_t, uint64_t);
+void put_win_marked(efs_ino_t, uint32_t, uint64_t);
+int put_win_wait_marked(efs_ino_t, uint32_t, uint64_t);
+void efs_buf_pressure_progress(void) {}
+uint64_t efs_net_deadline_ms(void) { return closes_while_waiting ? 0 : 1; }
+
+static void *close_owner(void *unused)
 {
-    (void)ino; (void)ci; (void)w;
-    if (owner_refuses) {           /* the owner's PUT is refused as full while it still asks */
+    while (!__atomic_load_n(&put_win_mark_waiters, __ATOMIC_ACQUIRE))
+        sched_yield();
+    put_win_quota(1, 0, 1);
+    put_win_close(1, 0);
+    return NULL;
+}
+
+static int wait_for_owner(efs_ino_t ino, uint32_t ci, uint64_t seq)
+{
+    pthread_t owner;
+    assert(ino == 1 && ci == 0 && seq == 1);
+    assert(put_win_open(ino, ci, seq) == EFS_OK);
+    if (owner_refuses) {
         nput++;
         refuse(1);
         refuse(2);
+        if (closes_while_waiting)
+            assert(!pthread_create(&owner, NULL, close_owner, NULL));
+        else
+            put_win_quota(ino, ci, seq);
+    } else if (silent_member) {
+        put_win_quota(ino + 1, ci, seq);
+        put_win_quota(ino, ci + 1, seq);
+        put_win_quota(ino, ci, seq + 1);
     }
-    return wait_result;
+    int rc = put_win_wait_marked(ino, ci, seq);
+    if (closes_while_waiting)
+        assert(!pthread_join(owner, NULL));
+    else {
+        /* Recovery on the same ticket cancels an earlier refusal. */
+        put_win_marked(ino, ci, seq);
+        assert(put_win_wait_marked(ino, ci, seq) == 0);
+        put_win_close(ino, ci);
+    }
+    return rc;
 }
+#define put_win_wait_marked wait_for_owner
 static int dcache_steal_dirty(efs_ino_t ino, uint32_t ci, uint8_t **copy, uint32_t *len, uint64_t *bg,
                               uint64_t *seq, uint32_t *end, uint32_t *doff, uint32_t *dlen, void *obs, int *have)
 {
@@ -168,7 +209,7 @@ static void setup(int member_1_silent, int member_3_refuses, int owner_refuse, i
     g_client.node_count = 3;
     for (uint32_t i = 0; i < 3; i++) g_client.nodes[i].id = i + 1;
     nput = 0; looked = 0; add_result = add; window_pending = window;
-    wait_result = closes ? 1 : -13;
+    closes_while_waiting = closes;
     owner_refuses = owner_refuse;
     silent_member = member_1_silent ? 1 : 0;
     if (member_3_refuses) refuse(3);
@@ -219,7 +260,9 @@ def run_one(src, d, name):
     subprocess.run(cc + cflags() + ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
                                     '-Wno-unused-variable', '-Wno-unused-parameter',
                                     '-I', str(root / 'include'), '-I', str(root / 'src'),
-                                    '-I', str(root / 'src/client'), str(c), '-o', str(exe)], check=True)
+                                    '-I', str(root / 'src/client'), '-pthread', '-D_GNU_SOURCE',
+                                    str(root / 'src/client/put_window.c'), str(root / 'src/client/progress.c'),
+                                    str(c), '-o', str(exe)], check=True)
     out = {}
     for case in ['A', 'B1', 'B2', 'C']:
         r = subprocess.run(wrap() + [str(exe), case], capture_output=True, text=True, timeout=timeout(60))

@@ -6225,7 +6225,7 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
     *quota_mask = 0;
     for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
         seq[i] = epoch[i] = pos[i] = 0;
-    int reprobed = 0, quota_waited = 0;
+    int reprobed = 0, quota_waited = 0, quota_notified = 0;
     /* In a wait scope a BUSY member does not use up the 128 attempts, nor does a
      * full one: those resends end when own_wait_expired does (a full member's
      * earlier, on the members' verdict). Everything else counts as before. */
@@ -6339,6 +6339,13 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
                                    failed[mi]);
         }
         if (rc == EFS_ERR_QUOTA && *quota_mask && !put_quota_has_spares(nodes, *quota_mask)) {
+            /* K481: two fresh refusals on this placement preclude even a
+             * data quorum. Let its flush waiters report ENOSPC now. A
+             * single full member may still be packing (K423). */
+            if (!quota_notified && __builtin_popcount(*quota_mask) >= 2) {
+                put_win_quota(ino, chunk_index, ticket->order);
+                quota_notified = 1;
+            }
             if (put_full_slots_final(nodes, *quota_mask) || efs_client_rpc_past_deadline() ||
                 (scoped && own_wait_expired(own)) ||
                 EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(PUT_FULL_ASK_MS * 1000)) != EFS_OK)
@@ -7730,6 +7737,8 @@ static int dcache_put_now(efs_ino_t ino, uint32_t ci, const uint8_t *chunk,
     efs_buf_drain_leave();
     if (rc == EFS_OK) /* K249: its record, if it made one, is marked (7031): a stored chunk's wait ends here */
         put_win_marked(ino, ci, snap_seq);
+    else if (rc == EFS_ERR_QUOTA)
+        put_win_quota(ino, ci, snap_seq);
     return rc;
 }
 
