@@ -68,7 +68,7 @@ int main(void)
 
     char logpath[EFS_TEST_PATH];
     efs_test_path(logpath, sizeof(logpath), "efs-k592-log-XXXXXX");
-    int lfd = mkstemp(logpath);
+    int lfd = efs_test_mkstemp(logpath);
     assert(lfd >= 0);
     fflush(stderr);
     int saved_err = dup(STDERR_FILENO);
@@ -95,7 +95,6 @@ int main(void)
     assert(ln >= 0);
     logbuf[ln] = '\0';
     close(lfd);
-    unlink(logpath);
 
     const char *hit = strstr(logbuf, "fragment longer than written");
     if (!hit) {

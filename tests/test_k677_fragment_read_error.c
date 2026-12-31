@@ -78,7 +78,7 @@ int main(void)
 
     char logpath[EFS_TEST_PATH];
     efs_test_path(logpath, sizeof(logpath), "efs-k677-log-XXXXXX");
-    int lfd = mkstemp(logpath);
+    int lfd = efs_test_mkstemp(logpath);
     assert(lfd >= 0);
     fflush(stderr);
     int saved_err = dup(STDERR_FILENO);
@@ -100,7 +100,6 @@ int main(void)
     assert(ln >= 0);
     logbuf[ln] = '\0';
     close(lfd);
-    unlink(logpath);
 
     if (rc != EFS_ERR_IO) {
         fprintf(stderr, "K677 FAIL: expected EFS_ERR_IO, got %d\n", rc);
