@@ -17,11 +17,19 @@ work = Path(tempfile.mkdtemp(prefix='efs-k398-ten-', dir=k.store_root())).resolv
 shutil.copytree(Path(__file__).resolve().parent / 'fixtures' / 'k498-10-seed', work / 'n1' / 'mdraft')
 before = tree(work / 'n1')
 env = {key: val for key, val in os.environ.items() if not key.startswith('EFS_FAULT_')}
-p = subprocess.run([str(k.EFSD), '127.0.0.1:18111', str(work / 'n1'), '--writers', '2', '--discovery-port', '0'],
-                   env=env, capture_output=True, text=True, timeout=30)
-out = p.stdout + p.stderr
-assert p.returncode == 1 and 'identity.bin is of another version (16, this build reads 19)' in out, (p.returncode, out[-2000:])
-assert 'format a new cluster' in out, out[-2000:]
-assert tree(work / 'n1') == before, sorted(set(tree(work / 'n1')) ^ set(before))
+store = str(work / 'n1')
+arms = (('plain start', ['127.0.0.1:18111', store]),
+        ('--init-cluster', ['--init-cluster', '127.0.0.1:18111', store]),
+        ('--join', ['--join', '127.0.0.1:18112', store, '--listen', '127.0.0.1:18111']),
+        ('--metadata-only', ['--metadata-only', '127.0.0.1:18111', store]),
+        ('--rebuild-kv', ['--rebuild-kv', store]))
+for name, args in arms:
+    p = subprocess.run([str(k.EFSD), *args, '--writers', '2', '--discovery-port', '0'],
+                       env=env, capture_output=True, text=True, timeout=30)
+    out = p.stdout + p.stderr
+    assert p.returncode == 1 and 'identity.bin is of another version (16, this build reads 19)' in out, (name, p.returncode, out[-2000:])
+    assert 'format a new cluster' in out, (name, out[-2000:])
+    assert tree(work / 'n1') == before, (name, sorted(set(tree(work / 'n1')) ^ set(before)))
+    print(f'D265: {name}: declined, unchanged')
 shutil.rmtree(work)
 print('D265: a version 16 store is declined and left unchanged PASS')
