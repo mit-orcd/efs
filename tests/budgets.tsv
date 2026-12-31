@@ -284,6 +284,7 @@ python3 tests/test_k381_stage_hint_unhosted.py	30	1	fast suite, 30 s ceiling	tes
 python3 tests/test_k33_janitor.py	30	1	fast suite, 30 s ceiling	test	harness	k33_daemons janitor closes the pidfds of exited processes: 1,100 guarded pids under a 1,024-fd limit
 python3 tests/test_fault_gate_list.py	30	1	fast suite, 30 s ceiling	test	harness	G part 2: every file that needs an EFS_FAULTS=1 build is on the derived list or excluded with a reason
 python3 scripts/check_include_boundary.py --selftest	30	1	fast suite, 30 s ceiling	test	docs	W171 3: include boundary checker fails on a new cross-directory include
+python3 scripts/meta-ls.py --selftest	30	1	fast suite, 30 s ceiling	test	harness	meta-ls: paging and counting of metadata names across directory pages, no cluster
 python3 tests/faults/harness.py --self-test	30	1	fast suite, 30 s ceiling	test	harness	Fault harness refuses live-cluster and soak ports, /data1 and a used fixture root; kills only its own processes
 python3 tests/test_graph_community_labels.py	30	1	fast suite, 30 s ceiling	test	harness	Code-graph community labels
 python3 tests/test_leader_placement.py	30	1	fast suite, 30 s ceiling	test	mgmt/efs_mgmt	A9: scripts/leader_placement.py parses fixed raft-status output and sums time
@@ -576,6 +577,7 @@ python3 tests/test_b6_room_claimant.py	35	1	fast suite; FE: three solo runs on a
 python3 tests/test_fixture_interrupt.py	30	1	fast suite, 30 s ceiling	test	harness	Actual private fixture signal setup permits cleanup after background exec
 python3 tests/test_bench_lookup_walk.py	30	1	fast suite, 30 s ceiling	test	client/ops	Exercise the actual benchmark walker with deterministic owner-RPC stubs
 python3 tests/test_kv_bench_smoke.py	30	1	fast suite, 30 s ceiling	test	bench	efs-kv-bench: add, read, edit, delete, export and the efsd model on a small store
+python3 tests/test_kv_lookup_miss.py	30	1	fast suite, 30 s ceiling	test	kv	A confirmed memtable miss is not looked up a second time
 python3 tests/test_fold_observation.py	30	1	fast suite, 30 s ceiling	test	client/write	Compile production replay/PUT code with deterministic fragment/RPC stubs
 python3 tests/test_load_merge_race.py	30	1	fast suite, 30 s ceiling	test	client/write	A completed PUT still owns its body until REPORT
 python3 tests/test_partial_uncond.py	30	1	fast suite, 30 s ceiling	test	client/write	A partial load never inherits a slot's UNCOND base
