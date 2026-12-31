@@ -2884,7 +2884,6 @@ int efs_export_unlink_name_ex(struct efs_export *ex, efs_ino_t parent,
             }
         }
         remove_inode_slot(dtab, pos);
-        if (ptab != dtab) ;
 
         /* Parent dentry only when the canonical row lives elsewhere.
          * Child nlink / last-link drop is the caller's nlink_dec_ex. */
