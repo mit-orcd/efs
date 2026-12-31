@@ -1,3 +1,4 @@
+#include "efs/condclock.h"
 #include "client_internal.h"
 #include "progress.h"
 #include "efs/put_ticket.h"
@@ -500,7 +501,7 @@ static struct {
     struct efs_cv answered;                /* what a scoped queued thread sleeps on */
     struct efs_watch sender[ADMIT_GROUPS]; /* of the sender's record */
     uint64_t batches[ADMIT_GROUPS];        /* answered so far: all ahead of the queue */
-} g_admit = {.mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER,
+} g_admit = {.mu = PTHREAD_MUTEX_INITIALIZER,
              .answered = EFS_CV_INIT};
 static __thread struct efs_put_admit_cohort *tl_cohort;
 static __thread int tl_cohort_queued;
@@ -534,10 +535,7 @@ void efs_client_put_cohort_leave(void)
 
 static void admit_deadline(struct timespec *ts, long us)
 {
-    clock_gettime(CLOCK_REALTIME, ts);
-    ts->tv_nsec += us * 1000L;
-    ts->tv_sec += ts->tv_nsec / 1000000000L;
-    ts->tv_nsec %= 1000000000L;
+    efs_cond_deadline_us(ts, us);
 }
 
 /* Caller holds g_admit.mu; me is in the queue. */
@@ -1141,7 +1139,14 @@ static struct {
     pthread_cond_t cv;
     pthread_t tid;
     int started, stop, kicked;
-} g_settle = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, 0, 0, 0, 0};
+} g_settle = {.mu = PTHREAD_MUTEX_INITIALIZER};
+
+/* K408: initialize before the first signal as well as the first wait. */
+__attribute__((constructor)) static void ticket_clocks(void)
+{
+    if (efs_cond_init(&g_admit.cv) || efs_cond_init(&g_settle.cv))
+        abort();
+}
 
 static void *settle_main(void *arg)
 {
@@ -1150,10 +1155,7 @@ static void *settle_main(void *arg)
     while (!g_settle.stop) {
         if (!g_settle.kicked) {
             struct timespec ts;
-            clock_gettime(CLOCK_REALTIME, &ts);
-            ts.tv_sec += SETTLE_PERIOD_MS / 1000u;
-            ts.tv_nsec += (long)(SETTLE_PERIOD_MS % 1000u) * 1000000L;
-            if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
+            efs_cond_deadline_us(&ts, SETTLE_PERIOD_MS * 1000ull);
             pthread_cond_timedwait(&g_settle.cv, &g_settle.mu, &ts);
         }
         if (g_settle.stop) break;

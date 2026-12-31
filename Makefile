@@ -432,6 +432,7 @@ test-report-pressure:
 	python3 tests/test_k423_band.py
 	python3 tests/test_wb_worker_budget.py
 	python3 tests/test_wb_drain_budget.py
+	python3 tests/test_k408_wb.py
 	python3 tests/test_append_flush_budget.py
 	python3 tests/test_append_lock_attribution.py
 	python3 tests/test_append_lock_per_inode.py
@@ -716,6 +717,11 @@ docs-check:
 
 # Developer navigation validation needs the pinned graphify environment and a
 # real Git index, unlike archived Linux code-gate trees. Keep it explicit.
+# Manual red cases. Keep out of test and test-all until the repair lands.
+.PHONY: red-k467
+red-k467:
+	python3 tests/k467_setattr.py
+
 .PHONY: code-graph-check
 code-graph-check:
 	sh scripts/rebuild-code-graph.sh
@@ -1023,6 +1029,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_own_run_lanes.py
 	python3 tests/test_k05_mount_gate.py
 	python3 tests/test_put_ticket_owner.py
+	python3 tests/test_k408_ticket.py
 	python3 tests/test_k171_ticket_wait.py
 	python3 tests/test_k397_file_grant.py
 	python3 tests/test_k587_create_attach.py
@@ -1169,6 +1176,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_declaration_gate_handler.py
 	python3 tests/test_rdma_fork_poller.py
 	python3 tests/test_k484_session_retry.py
+	python3 tests/test_k408_evict.py
 	python3 tests/test_kv_kind_unique.py
 	python3 tests/test_live_protocol_version.py
 	python3 tests/test_live_ticketed_put.py
@@ -1260,6 +1268,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_k393_clock_peer
 	./tests/test_iostats_snapshot
 	python3 tests/test_metrics.py
+	python3 tests/test_k408_metrics.py
 	python3 tests/test_metrics_e2e_report.py
 	./tests/test_writer_routing
 	./tests/test_kv_snapshot_tail
@@ -1455,6 +1464,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k018_trunc_sweep_busy.py
 	python3 tests/test_k015_append_verdict.py
 	python3 tests/test_k386_writer_verdict.py
+	python3 tests/test_k213_whole.py
 	python3 tests/test_seven_clients.py
 	python3 tests/test_k392_verdict.py
 	python3 tests/test_k393_pool_submission.py
@@ -1883,6 +1893,13 @@ tests/test_k490_member_mark: tests/test_k490_member_mark.c tests/test_put_upload
 # D31 member side: real put_orphan.c and storage floor; mock authority and disk.
 tests/test_put_orphan_server: tests/test_put_orphan_server.c src/server/put_orphan.c src/server/put_fence.c include/efs/put_ticket.h src/server/server_internal.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< $(LIB) $(LDFLAGS)
+
+# Manual red C cases, outside the test, test-long and test-slow gates.
+MANUAL_RED_C += tests/k479_damaged.c
+.PHONY: red-k479
+red-k479: tests/k479_damaged.c
+	@out=$$(mktemp -d "$${TMPDIR:-/tmp}/k479.XXXXXXXX") && \
+	$(CC) $(CFLAGS) $(INCLUDES) -I. -o "$$out/unit" $< src/client/progress.c -lpthread && "$$out/unit"
 
 tests/test_data_commit tests/test_data_commit_index tests/test_k490_lost_copy: %: %.c tests/test_data_commit.c src/client/data_commit.c src/client/progress.c src/client/progress.h src/client/client_internal.h include/efs/protocol.h
 	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< src/client/progress.c -lpthread

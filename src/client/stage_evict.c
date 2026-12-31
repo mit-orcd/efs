@@ -33,6 +33,7 @@
  * is real work, not cache) and the evictor logs once.
  */
 
+#include "efs/condclock.h"
 #include "efs/common.h"
 #include "efs/metadata.h"
 #include "client_internal.h"
@@ -283,7 +284,14 @@ static void lru_requeue(efs_ino_t ino, uint64_t tick)
 static pthread_t g_evict_tid;
 static int g_evict_started;
 static pthread_mutex_t g_evict_mu = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t g_evict_cv = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t g_evict_cv;
+
+/* K408: initialize before the first signal as well as the first wait. */
+__attribute__((constructor)) static void evict_clock(void)
+{
+    if (efs_cond_init(&g_evict_cv))
+        abort();
+}
 static int g_evict_stop;
 static int g_evict_kick;
 /* While now < this, a kick does not wake a scan that just found nothing
@@ -679,8 +687,7 @@ static void *stage_evict_main(void *arg)
     for (;;) {
         while (!g_evict_stop && !g_evict_kick) {
             struct timespec ts;
-            clock_gettime(CLOCK_REALTIME, &ts);
-            ts.tv_sec += 1;
+            efs_cond_deadline_us(&ts, 1000000);
             if (pthread_cond_timedwait(&g_evict_cv, &g_evict_mu, &ts) != 0)
                 break; /* 1 s elapsed: run a pass */
         }
