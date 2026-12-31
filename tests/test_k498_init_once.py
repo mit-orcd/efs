@@ -160,7 +160,7 @@ try:
         p.terminate()
         p.wait(60)
     assert '(3 committed members)' in said and 'no member identity' not in said, said[-1500:]
-    print('K498: a formed formed member with --meta-storage starts PASS')
+    print('K498: a formed member with --meta-storage starts PASS')
 
     def one(name, data, ident, word, other):
         for d, there in ((root, data), (meta, ident)):
