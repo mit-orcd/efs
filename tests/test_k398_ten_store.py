@@ -24,7 +24,7 @@ arms = (('plain start', ['127.0.0.1:18111', store]),
         ('--metadata-only', ['--metadata-only', '127.0.0.1:18111', store]),
         ('--rebuild-kv', ['--rebuild-kv', store]))
 for name, args in arms:
-    p = subprocess.run([str(k.EFSD), *args, '--writers', '2', '--discovery-port', '0'],
+    p = subprocess.run([str(k.EFSD), *args, *(() if name in ('--metadata-only', '--rebuild-kv') else ('--writers', '2', '--discovery-port', '0'))],
                        env=env, capture_output=True, text=True, timeout=30)
     out = p.stdout + p.stderr
     assert p.returncode == 1 and 'identity.bin is of another version (16, this build reads 19)' in out, (name, p.returncode, out[-2000:])
