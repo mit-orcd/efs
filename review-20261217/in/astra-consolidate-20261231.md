@@ -1,4 +1,4 @@
-From Mike and fable, Dec 31, 2026: one large package for one Astra worker. Expect two days or more.
+From Mike and fable, Dec 31, 2026: one large package for one Astra worker. Expect three days or more.
 Over the last days the work packages 1.0.5 to 1.0.19 each changed a few notes (K rows) on a branch of their
 own, cut from an older release. None of that is in devel yet. Devel has meanwhile taken in the new metadata
 database. This package brings all of that work together on ONE branch cut from devel, checks that each
@@ -124,10 +124,55 @@ src/server.
   D8  From part B: every test still listed as "joined only".
  | Note | Shown on the joined head | Cause, one line with file and function | Changed / written up / gone | Commit | Tests of the touched files |
 
+PART E. THE RELEASE RUN OF THE TEST PROCESS, ONCE, ON THE FINAL HEAD
+Mike wants the branch taken through the whole test process as for a release (level 3 of
+docs/testing/test-plan.md: the alpha set, TCP and RDMA at the same time, no speed comparison). Start part E
+only when part D is written. Call the branch head at that moment H. Make no commit after H until part E is
+written; if you must repair something, the plan's rule "After a late repair" applies: only the test that did
+not pass and the tests of the touched files run again, the other results stand with H named beside them.
+What part B and part C already ran on H itself is not run again; cite it. What they ran on an earlier head
+runs here once, on H.
+Read for this part: docs/testing/test-plan.md (the table of the three levels and the four paragraphs after
+it) and docs/testing/release-gate-run-book.md sections 2, 3 and 4 (which groups are in the alpha set, how a
+tree is laid out and built on a host, where run, store, TMPDIR and mount directories go, the order of the
+run). That page was written for an earlier head: wherever it names a commit, read H; wherever it names a
+host, the tracker decides (below).
+Hosts, only through the tracker, activity `cluster`, at most 8 jobs on a host, each hold given back when its
+lane ends: for the TCP lanes any of fcstor003, fcstor005, fcstor006, fstor007, node9900; for the RDMA lanes
+any of fcstor003, fstor007, node9900, node9901 with their RDMA device; one host without AVX-512 (fcstor012)
+for the second unit run. Not fcstor004, fcstor009, fcstor011, fcstor010. If a host is held, take another of
+the same kind; never wait more than one hour for a lane, then NOTRUN. Never ports 17000 to 17999, 1981,
+29641, 27432, 27433; where a group lets you choose a port base, 26400 to 26499. On node9900 and node9901
+touch nothing under /data1/efs except your own /data1/efs/src/<H>-astra, /data1/efs/runs/astra-cons-* and
+/data1/efs/mounts/astra-cons-*; on node9900 leave /tmp/efs alone. Remove nothing; name what you leave.
+E1. The unit lists as the run book's step 1: on the plain build of H with the private libfuse 3.18.3,
+  EFS_TEST_JOBS=8 EFS_TEST_TARGET=test-all bash scripts/make_test_summary.sh
+once on the host of the TCP lanes and once on fcstor012. tests/test_k211_turn_content.py and
+tests/test_d173_start_order.py are known not to pass on devel; name them, do not count them as passed.
+ | Host | Passed | Not passed (names) | NOTRUN (names, reason) |
+E2. The groups of the alpha set with scripts/candidate_run.py, as the run book's step 4 writes the command:
+`--list` shows the groups; the TCP groups and the RDMA groups run at the same time on different hosts, one
+`--dir` per attempt outside Git, each lane with its `--skip` list. Out of the set, as section 2 says: SK, SR,
+DC, MT, Hh and the placeholder groups. The script takes two trees, `--src` and a second one that section 3
+builds alone with its own make target; build both as written there. If your tooling declines the second
+tree, run every group that needs only `--src`, and list the others as NOTRUN "needs the second tree: for the
+gate sessions"; do not build it another way.
+E3. The sanitizer lists on H, unless part B ran them on H: make tsan-check, make asan-check.
+E4. Not yours: the run book's step 8 (the standing clusters belong to other owners) and its section 5.
+Write NOTRUN "tech lead" for them.
+E5. `python3 scripts/candidate_run.py --combine <every dir>` and the combined table as it prints.
+For every group or test that did not pass: its name, its lane and host, the first line of its log that says
+what was expected and what came, and whether the same test passes on a plain devel build 7a1711b8fcea on the
+same host (that one test alone, once: placing a result is the one allowed reason for a second run). Two
+attempts of one group on H must agree; a pass and a non-pass of the same group is a finding, written as such.
+ | Group or test | Lane, host | Result on H | Result on devel | First line saying what differed |
+One line at the end: H, the number of groups passed / not passed / NOTRUN, and the run directories kept.
+This run counts for a release only if H itself becomes the head that is released; say H in every table.
+
 REPORT
 Directory review-20261217/out/astra-consolidate-20261231/ in your worktree, committed on your branch:
 STATUS.md (one line per part, written when that part ends, with the branch head at that moment),
-a-joins.md, b-lists.md, c-mounted.md, d-notes.md and paths.md: the finding first in bold, the table, then the
-commands as run. Every cell is a result you saw or NOTRUN with its reason. When part D is written, stop your
+a-joins.md, b-lists.md, c-mounted.md, d-notes.md, e-release-run.md and paths.md: the finding first in bold, the table, then the
+commands as run. Every cell is a result you saw or NOTRUN with its reason. When part E is written, stop your
 clusters, give all holds back, and report "consolidation is complete" with the lines of STATUS.md and the
 final head of astra/consolidate-105.
