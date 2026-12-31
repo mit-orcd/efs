@@ -119,6 +119,7 @@ p.add_argument('--transport', choices=('tcp', 'rdma'), default='tcp',
 p.add_argument('--root', action='append', default=[])
 p.add_argument('--mount', type=Path, help='existing empty, unmounted path allowed by host FUSE policy')
 p.add_argument('--peer-mount', type=Path, help='existing empty, unmounted second policy-allowed mount')
+p.add_argument('--k568-overwrite-stopped-only',action='store_true',help='K568: overwrite and fsync a file while one fragment holder is stopped; the old fragment and its record must go after that member returns')
 p.add_argument('--ordinary-overwrite-only',action='store_true',help='ordinary span-to-full overwrite, immediate primary/peer bytes, cold restart and physical cleanup')
 p.add_argument('--disable-efs-commands', action='store_true', help='disable client/server .efs query work; use core POSIX qualification')
 p.add_argument('--posix', action='store_true')
@@ -918,6 +919,57 @@ try:
             assert not bad,bad
             print('expiry-only: expiry phases complete PASS',flush=True)
             raise SystemExit(0)
+    if a.k568_overwrite_stopped_only:
+        # K568: a program overwrites a file while one of the servers is stopped, and fsync() returns 0.
+        # The space of the old data on the stopped server must come back after that server returns.
+        # Structure copied from the removed file with one member stopped (the offline-member case below).
+        def k568_entries(ino):
+            seg=[];n=ino
+            for _ in range(5):seg.append(f'{n%10000:04d}');n//=10000
+            found=[]
+            for root in data_roots:
+                folder=root/'data/exports/1'
+                for part in reversed(seg):folder/=part
+                for sub in export_entries(folder):
+                    if sub.is_dir():found += [x for x in export_entries(sub) if x.is_file()]
+            return sorted(found)
+        path,fd,ino=create('k568-overwrite')
+        old_fragments=sorted(files(ino));old_entries=k568_entries(ino)
+        print('K568 ino',ino,'fragments before overwrite:',[str(x) for x in old_fragments],flush=True)
+        print('K568 ino',ino,'directory entries before overwrite:',len(old_entries),'of them records (.sum):',len([x for x in old_entries if '.sum' in x.name]),flush=True)
+        holders=[i for i,root in enumerate(roots) if any(x.is_relative_to(root) for x in old_fragments)]
+        assert holders,('no fragment holder',ino)
+        node=holders[-1]
+        servers[node].kill();servers[node].wait()
+        print('K568 stopped node',node+1,'pid',servers[node].pid,flush=True)
+        body=b''.join(hashlib.sha256(b'k568-new-%d'%i).digest()*(4096//32) for i in range(9*256))  # same length as create(): 9 x 1 MiB
+        os.lseek(fd,0,os.SEEK_SET)
+        written=0
+        while written<len(body):written+=os.write(fd,body[written:])
+        os.fsync(fd)
+        print('K568 overwrite and fsync returned with node',node+1,'stopped',flush=True)
+        assert path.read_bytes()==body,'the overwritten file does not read back the new body'
+        held_old=[x for x in old_fragments if x.is_relative_to(roots[node])]
+        held_entries=[x for x in old_entries if x.is_relative_to(roots[node])]
+        still=[x for x in held_old if x.exists()]
+        print('K568 old fragments on stopped node',node+1,':',len(held_old),'still there:',len(still),[str(x) for x in still],flush=True)
+        print('K568 entries on stopped node',node+1,':',[str(x.name) for x in held_entries],'still there:',[str(x.name) for x in held_entries if x.exists()],flush=True)
+        assert held_old and len(still)==len(held_old),('old fragment file on the stopped server is gone while it is stopped',held_old)
+        log=open(work/f'n{node+1}.log','ab');handles.append(log)
+        servers[node]=subprocess.Popen(servers[node].args,env=env,stdout=log,stderr=log)
+        wait(lambda:serving(node),f'node {node+1} serving again',60)
+        print('K568 node',node+1,'started again',flush=True)
+        t0=time.monotonic()
+        wait(lambda:not any(x.exists() for x in held_old),f'K568 old fragment files on node {node+1} gone after it returned',120)
+        gone_fragments=time.monotonic()-t0
+        old_sums=[x for x in held_entries if x not in held_old]
+        wait(lambda:not any(x.exists() for x in old_sums),f'K568 records of the old fragments on node {node+1} gone after it returned',120)
+        print(f'K568 old fragments gone after {gone_fragments:.1f} s, their records after {time.monotonic()-t0:.1f} s',flush=True)
+        print('K568 entries left on node',node+1,':',[str(x.name) for x in k568_entries(ino) if x.is_relative_to(roots[node])],flush=True)
+        assert path.read_bytes()==body,'the overwritten file changed after the member returned'
+        os.close(fd)
+        print('K568 overwrite with one fragment holder stopped: old fragment and record reclaimed after its return PASS',flush=True)
+        raise SystemExit(0)
     if a.ordinary_overwrite_only:
         peer_log=open(work/'peer-fuse.log','ab');handles.append(peer_log)
         peer=subprocess.Popen([str(source/'efs-fuse'),f'127.0.0.1:{a.port}',str(peer_mount),'-f'],env=env,stdout=peer_log,stderr=peer_log)

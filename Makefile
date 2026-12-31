@@ -2226,6 +2226,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memo
 	python3 tests/test_k201_twoends.py
 	python3 tests/test_k207_otrunc_writer.py
 	python3 tests/test_bench_published.py
+	python3 tests/test_k670_bench_ok.py
 	./tests/faults/test_follower_bound --stalled-compactor
 	python3 tests/test_decoder_refusal.py
 	python3 tests/test_shutdown_blocked_io.py
