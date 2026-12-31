@@ -1165,6 +1165,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_kv_mem_batch_work.py
 	./tests/test_rdma_xprt
 	./tests/test_rdma_segmented normal
+	./tests/test_rdma_segmented chain
 	./tests/test_rdma_segmented interrupt
 	./tests/test_rdma_segmented tcp-violation
 	./tests/test_rdma_segmented deadline

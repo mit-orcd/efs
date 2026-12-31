@@ -213,8 +213,7 @@ int efs_rmsg_rx_feed(struct efs_rmsg_rx *r, const void *frame, size_t len)
         if (reserve(r,held)) return fail(r);
         unsigned tail=(r->head+r->count)%r->capacity;
         uint8_t t=p[4];
-        int borrowed=t==EFS_MSG_RAFT || t==EFS_MSG_RAFT_REPLY ||
-            t==EFS_MSG_INODE_LOOKUP || t==EFS_MSG_INODE_GETATTR ||
+        int borrowed=t==EFS_MSG_INODE_LOOKUP || t==EFS_MSG_INODE_GETATTR ||
             t==EFS_MSG_INODE_CREATE || t==EFS_MSG_INODE_READDIR ||
             t==EFS_MSG_INODE_LOOKUP_REPLY || t==EFS_MSG_INODE_GETATTR_REPLY ||
             t==EFS_MSG_INODE_CREATE_REPLY;

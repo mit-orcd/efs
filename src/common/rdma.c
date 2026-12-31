@@ -733,7 +733,7 @@ struct efs_rdma_conn {
     /* NULL means this slot still uses the short area in mr. */
     struct ibv_mr *send_mrs[EFS_RDMA_NSEND];
     uint32_t large_slots;
-    uint64_t short_frames, inline_frames;
+    uint64_t short_frames, inline_frames, post_calls, multi_posts, multi_wr;
     int send_busy[EFS_RDMA_NSEND];
     int64_t send_posted_us[EFS_RDMA_NSEND]; /* when send_busy was set */
     uint64_t n_posted; /* sends posted / send CQEs reaped on this conn; a */
@@ -1147,13 +1147,13 @@ static struct efs_rdma_conn *conn_create(struct efs_rdma_dev *dev)
     memset(&ia, 0, sizeof(ia));
     ia.send_cq = rc->send_cq;
     ia.recv_cq = dev->recv_cq;
-    ia.cap.max_send_wr = 32;
+    ia.cap.max_send_wr = EFS_RDMA_NSEND;
     ia.cap.max_recv_wr = rc->nrecv + 4;
     ia.cap.max_send_sge = 2; /* W39: header + region payload */
     ia.cap.max_recv_sge = 1;
     ia.cap.max_inline_data = EFS_RDMA_INLINE_MAX;
     ia.qp_type = IBV_QPT_RC;
-    ia.sq_sig_all = 1;
+    ia.sq_sig_all = 0; /* Single sends and the last WR in every chain signal. */
     rc->qp = ibv_create_qp(dev->pd, &ia);
     if (!rc->qp)
         goto fail;
@@ -1363,10 +1363,11 @@ void efs_rdma_conn_destroy(struct efs_rdma_conn *rc)
     }
     if (rc->messages.global) efs_rmsg_rx_destroy(&rc->messages);
     if (rc->counted) {
-        efs_telemetry_log(0,"efs: RDMA pool qpn=%u bytes=%zu large=%u short=%llu inline=%llu posted=%llu\n",
+        efs_telemetry_log(0,"efs: RDMA pool qpn=%u bytes=%zu large=%u short=%llu inline=%llu posted=%llu calls=%llu batches=%llu multi=%llu\n",
             dying_qpn,rc->arena_bytes+(size_t)rc->large_slots*rc->bufsz,rc->large_slots,
             (unsigned long long)rc->short_frames,(unsigned long long)rc->inline_frames,
-            (unsigned long long)rc->n_posted);
+            (unsigned long long)rc->n_posted,(unsigned long long)rc->post_calls,
+            (unsigned long long)rc->multi_posts,(unsigned long long)rc->multi_wr);
         uint64_t tx=0,rx=0;unsigned state=0,fin=0;
         int measured=rc->tcp_counted&&!efs_tcp_payload_counts(rc->tcp_fd,&tx,&rx,&state,&fin);
         uint64_t extra_tx=measured&&tx>rc->bootstrap_tx?tx-rc->bootstrap_tx:0;
@@ -1424,11 +1425,24 @@ static int reap_sends(struct efs_rdma_conn *rc)
                 rc->broken = 1;
                 return EFS_ERR_NET;
             }
-            rc->n_reaped++;
-            if ((wc[i].wr_id & 0xF000u) == SEND_WRID_POOL) {
-                int si = (int)(wc[i].wr_id & 0xFF);
-                if (si >= 0 && si < EFS_RDMA_NSEND)
-                    rc->send_busy[si] = 0;
+            /* A private send CQ, one ordered RC SQ. A successful tail
+             * retires precisely the slots in its chain, even across wrap.
+             * Count WRs, not CQEs: held_wr is a WR sequence number. */
+            _Static_assert(EFS_RDMA_NSEND<=64,"send retirement mask");
+            uint64_t mask=wc[i].wr_id;
+            if (!mask || (uint64_t)__builtin_popcountll(mask)>rc->n_posted-rc->n_reaped) {
+                rc->broken=1;
+                return EFS_ERR_NET;
+            }
+            while (mask) {
+                unsigned slot=(unsigned)__builtin_ctzll(mask);
+                if (slot>=EFS_RDMA_NSEND || !rc->send_busy[slot] || !rc->send_posted_us[slot]) {
+                    rc->broken=1;
+                    return EFS_ERR_NET;
+                }
+                rc->send_busy[slot]=0;
+                rc->n_reaped++;
+                mask&=mask-1;
             }
         }
         if (n < 8)
@@ -1623,7 +1637,7 @@ static int post_send(struct efs_rdma_conn *rc, uint64_t wr_id,
         rdma_memcheck_send((const void *)(uintptr_t)extra->addr, extra->length);
     }
     struct ibv_send_wr wr = {
-        .wr_id = wr_id,
+        .wr_id = UINT64_C(1)<<idx,
         .opcode = IBV_WR_SEND,
         .send_flags = IBV_SEND_SIGNALED,
         .num_sge = extra ? 2 : 1,
@@ -1636,7 +1650,7 @@ static int post_send(struct efs_rdma_conn *rc, uint64_t wr_id,
         rc->broken = 1;
         return EFS_ERR_NET;
     }
-    rc->n_posted++;
+    rc->n_posted++; rc->post_calls++;
     rc->short_frames+=len<=EFS_RDMA_SMALL_SEND && !extra;
     rc->inline_frames+=inline_ok!=0;
     return EFS_OK;
@@ -1700,6 +1714,60 @@ static int send_slot_wait(struct efs_rdma_conn *rc, int64_t end, uint32_t len)
         if (message_pause(rc,end)<0) return -1;
     }
 }
+/* At most four ready segments per doorbell. Never wait for the next item
+ * with a chain unposted. A failed post may have handed an unsignaled prefix
+ * to the NIC: only QP destruction may release its buffers. */
+struct send_chain {
+    struct ibv_send_wr wr[4];
+    struct ibv_sge sge[4];
+    uint64_t mask;
+    unsigned count;
+};
+
+static int chain_add(struct efs_rdma_conn *rc, struct send_chain *c, int idx, uint32_t bytes)
+{
+    unsigned i=c->count;
+    if (i>=4 || rc->send_busy[idx] || bytes>(rc->send_mrs[idx]?rc->bufsz:EFS_RDMA_SMALL_SEND) ||
+        efs_rmsg_credit_take(&rc->credits)!=1) return -1;
+    rdma_memcheck_send(rc->send_bufs[idx],bytes);
+    c->sge[i]=(struct ibv_sge){.addr=(uintptr_t)rc->send_bufs[idx],.length=bytes,
+        .lkey=(rc->send_mrs[idx]?rc->send_mrs[idx]:rc->mr)->lkey};
+    c->wr[i]=(struct ibv_send_wr){.opcode=IBV_WR_SEND,
+        .send_flags=bytes<=rc->max_inline?IBV_SEND_INLINE:0,.sg_list=&c->sge[i],.num_sge=1};
+    if (i) c->wr[i-1].next=&c->wr[i];
+    c->mask|=UINT64_C(1)<<idx;
+    c->count++;
+    rc->send_busy[idx]=1; rc->send_posted_us[idx]=0;
+    return 0;
+}
+
+static int chain_post(struct efs_rdma_conn *rc, struct send_chain *c, int64_t end)
+{
+    struct ibv_send_wr *bad=NULL;
+    int64_t posted=now_us();
+    if (!c->count || posted>=end) return -1;
+    struct ibv_send_wr *tail=&c->wr[c->count-1];
+    tail->send_flags|=IBV_SEND_SIGNALED;
+    tail->wr_id=c->mask;
+    if (ibv_post_send(rc->qp,c->wr,&bad)) {
+        rc->broken=1;
+        return -1;
+    }
+    uint64_t bytes=0;
+    for (unsigned i=0;i<c->count;i++) {
+        bytes+=c->sge[i].length;
+        rc->short_frames+=c->sge[i].length<=EFS_RDMA_SMALL_SEND;
+        rc->inline_frames+=!!(c->wr[i].send_flags&IBV_SEND_INLINE);
+    }
+    for (uint64_t m=c->mask;m;m&=m-1)
+        rc->send_posted_us[__builtin_ctzll(m)]=posted;
+    rc->n_posted+=c->count; rc->post_calls++;
+    if (c->count>1) {rc->multi_posts++;rc->multi_wr+=c->count;}
+    rc->advertised_data=rc->reposted_data;
+    OWNER_ADD(rc->data_frames,c->count); OWNER_ADD(rc->data_bytes,bytes);
+    return 0;
+}
+
 /* Copy only the current segment into a registered pool slot. Source p1/p2
  * may be reused on return, even if the last SEND CQE has not arrived. */
 int efs_rdma_send_frame(struct efs_rdma_conn *rc, uint8_t type,
@@ -1713,12 +1781,21 @@ int efs_rdma_send_frame(struct efs_rdma_conn *rc, uint8_t type,
     if (!ms) return EFS_ERR_NET; /* spent budget, nothing posted: the QP stays healthy (K94) */
     int64_t end=now_us()+(int64_t)ms*1000;
     uint64_t id=++rc->tx_id;
+    struct send_chain c;
+    c.count=0; c.mask=0;
     for (uint32_t off=0;off<total;) {
         uint32_t n=total-off;if (n>rc->max_frame-EFS_RMSG_ENVELOPE) n=rc->max_frame-EFS_RMSG_ENVELOPE;
-        int idx=send_slot_wait(rc,end,n+EFS_RMSG_ENVELOPE);
+        int idx=c.count?send_buf_pick(rc,n+EFS_RMSG_ENVELOPE):
+                        send_slot_wait(rc,end,n+EFS_RMSG_ENVELOPE);
+        if (idx==-2 && c.count) {
+            if (chain_post(rc,&c,end)) goto fail;
+            c.count=0; c.mask=0;
+            continue;
+        }
         if (idx<0) goto fail;
         struct efs_rmsg_header h={EFS_RMSG_DATA,off+n==total?EFS_RMSG_FINAL:0,id,total,off,n,0};
-        uint8_t *b=rc->send_bufs[idx];if (encode_data(rc,b,&h)) goto fail;
+        uint8_t *b=rc->send_bufs[idx];
+        if (c.count?efs_rmsg_encode(b,&h):encode_data(rc,b,&h)) goto fail;
         const void *parts[3]={header,p1,p2};uint32_t lens[3]={5,l1,l2};
         uint32_t pos=off,left=n,dst=EFS_RMSG_ENVELOPE;
         for (unsigned i=0;i<3 && left;i++) {
@@ -1727,11 +1804,22 @@ int efs_rdma_send_frame(struct efs_rdma_conn *rc, uint8_t type,
             memcpy(b+dst,(const uint8_t *)parts[i]+pos,take);
             dst+=take;left-=take;pos=0;
         }
-        if (left || efs_rmsg_credit_take(&rc->credits)!=1 ||
-            post_send(rc,SEND_WRID_POOL|idx,b,n+EFS_RMSG_ENVELOPE,n+EFS_RMSG_ENVELOPE<=rc->max_inline,NULL)) goto fail;
-        rc->advertised_data=rc->reposted_data;
-        rc->send_busy[idx]=1;rc->send_posted_us[idx]=now_us();
-        OWNER_ADD(rc->data_frames, 1);OWNER_ADD(rc->data_bytes, n+EFS_RMSG_ENVELOPE);off+=n;
+        if (left) goto fail;
+        uint32_t bytes=n+EFS_RMSG_ENVELOPE;
+        off+=n;
+        if (!c.count && off==total) {
+            if (efs_rmsg_credit_take(&rc->credits)!=1 ||
+                post_send(rc,SEND_WRID_POOL|idx,b,bytes,bytes<=rc->max_inline,NULL)) goto fail;
+            rc->advertised_data=rc->reposted_data;
+            rc->send_busy[idx]=1;rc->send_posted_us[idx]=now_us();
+            OWNER_ADD(rc->data_frames,1); OWNER_ADD(rc->data_bytes,bytes);
+        } else {
+            if (chain_add(rc,&c,idx,bytes)) goto fail;
+            if (c.count==4 || off==total || rc->credits.sent-rc->credits.returned==rc->credits.capacity) {
+                if (chain_post(rc,&c,end)) goto fail;
+                c.count=0; c.mask=0;
+            }
+        }
     }
     rc->app_tx++;rc->logical_tx+=total;return EFS_OK;
 fail:
@@ -1980,7 +2068,7 @@ void efs_rdma_message_stats(struct efs_rdma_conn *rc,struct efs_rdma_message_sta
     *o=(struct efs_rdma_message_stats){rc->data_frames,rc->data_bytes,rc->rx_frames,rc->rx_bytes,
         rc->app_tx,rc->app_rx,rc->logical_tx,rc->logical_rx,rc->ctrl_tx,rc->ctrl_rx,
         rc->credit_stalls,rc->tcp_app_rx,rc->messages.used,
-        __atomic_load_n(&g_assembly_budget.used,__ATOMIC_RELAXED)};
+        __atomic_load_n(&g_assembly_budget.used,__ATOMIC_RELAXED),rc->post_calls,rc->multi_posts,rc->multi_wr};
 }
 int efs_rdma_message_poll_ms(struct efs_rdma_conn *rc)
 {

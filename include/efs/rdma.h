@@ -104,6 +104,7 @@ struct efs_rdma_message_stats {
     uint64_t app_tx, app_rx, logical_bytes_tx, logical_bytes_rx;
     uint64_t controls_tx, controls_rx, credit_stalls, tcp_app_rx;
     uint64_t assembly_bytes, global_assembly_bytes;
+    uint64_t post_calls, multi_posts, multi_wr;
 };
 void efs_rdma_message_stats(struct efs_rdma_conn *rc,struct efs_rdma_message_stats *out);
 uint64_t efs_rdma_assembly_bytes(void);

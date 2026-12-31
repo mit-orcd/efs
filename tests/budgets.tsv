@@ -783,6 +783,9 @@ python3 tests/test_live_ticketed_put.py	30	1	fast suite, 30 s ceiling	test	harne
 ./tests/test_kv	30	1	fast suite, 30 s ceiling	test	kv	Ordered-KV unit tests, no sockets
 ./tests/test_rdma_xprt	30	1	fast suite, 30 s ceiling	test	common/rdma	RDMA transport smoke test: QP loopback over the local IB device
 ./tests/test_rdma_segmented normal	30	1	fast suite, 30 s ceiling	test	common/rdma	Two processes, unequal physical receive pools [normal]
+./tests/test_rdma_segmented chain	30	1	fast suite, 30 s ceiling	test	common/rdma	Chained RDMA sends and segmented duplex transfers
+./tests/test_rdma_segmented return-pair	30	1	fast suite, 30 s ceiling	test	common/rdma	Return a receive credit in the next message
+./tests/test_rdma_segmented return-four	30	1	fast suite, 30 s ceiling	test	common/rdma	Four messages through two credits
 ./tests/test_rdma_segmented interrupt	30	1	fast suite, 30 s ceiling	test	common/rdma	Two processes, unequal physical receive pools [interrupt]
 ./tests/test_rdma_segmented tcp-violation	30	1	fast suite, 30 s ceiling	test	common/rdma	Two processes, unequal physical receive pools [tcp-violation]
 ./tests/test_rdma_segmented deadline	30	1	fast suite, 30 s ceiling	test	common/rdma	Two processes, unequal physical receive pools [deadline]

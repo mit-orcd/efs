@@ -86,7 +86,8 @@ int main(int argc,char **argv)
     /* burst-asym: the sender has the small pool, so the peer's CREDIT
      * frames for our DATA land in two receives. */
     int paired=!strcmp(mode,"return-pair"), four=!strcmp(mode,"return-four");
-    if (paired || four) efs_rdma_test_nrecv=server?7:4;
+    if (!strcmp(mode,"chain")) efs_rdma_test_nrecv=server?7:6;
+    else if (paired || four) efs_rdma_test_nrecv=server?7:4;
     else if (!strcmp(mode,"burst-asym")) efs_rdma_test_nrecv=server?7:2;
     else if (strcmp(mode,"burst")) efs_rdma_test_nrecv=server?2:7;
     if (!efs_rdma_available()) {
@@ -218,9 +219,15 @@ int main(int argc,char **argv)
     struct efs_rdma_message_stats stats;efs_rdma_message_stats(c->rc,&stats);
     OK(stats.data_frames_tx>stats.app_tx && stats.data_frames_rx>stats.app_rx);
     OK(stats.tcp_app_rx==0 && stats.assembly_bytes==0 && stats.global_assembly_bytes==0);
+    if (!strcmp(mode,"chain")) {
+        OK(stats.multi_posts>0 && stats.multi_wr>=2*stats.multi_posts);
+        OK(stats.post_calls+stats.multi_wr-stats.multi_posts==stats.data_frames_tx+stats.controls_tx);
+        printf("chained posts=%llu WRs=%llu\n",(unsigned long long)stats.multi_posts,
+               (unsigned long long)stats.multi_wr);
+    }
     check_tcp_empty(c->fd);efs_conn_destroy(c);OK(efs_rdma_live_conns()==0);
     int st;OK(waitpid(pid,&st,0)==pid && WIFEXITED(st) && WEXITSTATUS(st)==0);
-    printf("PASS: segmented Soft-RoCE duplex8MiB pools2/7, small-request/64MiB-reply, canaries/status errors, source reuse; txframes=%llu rxframes=%llu app=%llu/%llu no-app-TCP\n",
+    printf("PASS: segmented RDMA duplex8MiB, small-request/64MiB-reply, canaries/status errors, source reuse; txframes=%llu rxframes=%llu app=%llu/%llu no-app-TCP\n",
         (unsigned long long)stats.data_frames_tx,(unsigned long long)stats.data_frames_rx,
         (unsigned long long)stats.app_tx,(unsigned long long)stats.app_rx);
     return 0;
