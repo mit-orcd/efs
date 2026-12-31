@@ -28,6 +28,7 @@ code = r'''
 #include <pthread.h>
 #define SNAP_IMP_IDLE 0
 #define HOST_QUERY_MEMTABLE (64ull<<20)
+#define host_read_mark_all() ((void)0)
 struct efs_raft { uint64_t applied, commit; int pending; };
 struct host_group {
     uint8_t group;

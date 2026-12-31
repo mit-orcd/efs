@@ -203,6 +203,8 @@ struct efs_raft_host {
     int formed, kv;
     struct efs_membership members;
     struct host_group g[2];
+    int formation_proved;
+    struct efs_membership formation_members;
 };
 static int failed, pending, absent, changed, unreadable;
 static uint64_t captured[] = {3, 5};
@@ -228,6 +230,9 @@ int main(void) {
     struct efs_raft_host h = {.formed=1, .kv=1, .members={.cluster=7},
         .g={{.r=1, .hosted=1, .cursor_durable=3}, {.r=2, .hosted=1, .cursor_durable=5}}};
     assert(host_formation_complete(&h));
+    /* once proved for a membership the records are not read again */
+    absent = 1; assert(host_formation_complete(&h)); absent = 0;
+#define host_formation_complete(h) ((h)->formation_proved = 0, host_formation_complete(h))
     for (int i = 0; i < 2; ++i) {
         absent = i+1; assert(!host_formation_complete(&h)); absent = 0;
         changed = i+1; assert(!host_formation_complete(&h)); changed = 0;

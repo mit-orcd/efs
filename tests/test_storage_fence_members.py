@@ -204,7 +204,7 @@ int main(void) {
 # The worker registry the host stop uses: real sockets, stubbed connection setup.
 ra=s.index('struct host_fence_conn{');rb=s.index('/* A metadata quorum is not a storage-member')
 # The end of the real host stop, after its joins: what a host started again in this process inherits.
-fa=s.index('    __atomic_store_n(&g_host, NULL, __ATOMIC_RELEASE);',s.index('int server_raft_host_stop_checked(void)'))
+fa=s.index('    g_host = NULL;',s.index('int server_raft_host_stop_checked(void)'))
 stop_tail=s[fa:s.index('\n}',fa)+2]
 reg=r'''
 #include "src/server/server_internal.h"

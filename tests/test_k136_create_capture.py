@@ -63,6 +63,9 @@ int efs_lease_pending_value(uint64_t token,uint8_t out[EFS_LEASE_PENDING_VALUE_L
 code+='\n'.join(fn(x) for x in ('void pack_lane(', 'int unpack_lane(', 'void pack_inode(',
     'void pack_dentry(', 'int unpack_dentry(', 'int dir_lane_stamp(', 'int dseq_bump(',
     'int efs_meta_capture_dir_retire_lane('))
+# CREATE resolves the name from the parent row it already holds.
+code+='\nint dent_get_tx(struct efs_kv *kv,uint32_t sh,efs_ino_t p,const char *name,efs_txn_coord_fn coord,void *ctx,struct efs_meta_dentry *out){(void)coord;(void)ctx;return dent_get(kv,sh,p,name,out);}\n'
+code+=fn('int efs_meta_apply_lookup_row_tx(')+'\n'
 code+=r'''
 int dent_get(struct efs_kv *kv,uint32_t sh,efs_ino_t p,const char *name,struct efs_meta_dentry *out) {
  uint8_t key[EFS_KV_KEY_MAX],val[DENT_VAL];uint32_t kn=0,vn=sizeof(val);
