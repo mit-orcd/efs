@@ -7527,9 +7527,6 @@ static int park_finish(struct parked_put *p, const uint8_t **frags,
     if (p->start) body.start = admit.start = p->start;
 #endif
     efs_client_op_silent_clear();
-    if (p->queued)
-        rc = efs_client_put_async_finish(&p->admission, p->batch);
-    p->queued = 0;
     efs_put_phase_end(admit, rc);
     if (rc == EFS_OK) {
         *ticket = p->admission.ticket;
@@ -7561,13 +7558,25 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
     /* CAS expected stays on e->base_gen; this is the object write only. */
     frag_len = stripe / 2;
     int alloc_rc;
+    /* An earlier refusal wins even under memory pressure. Single-ticket
+     * retries use the original deadline, without holding parity scratch. */
+    const int resumed = park && park->queued;
+    if (resumed) {
+        int verdict = efs_client_put_async_finish(&park->admission, park->batch);
+        park->queued = 0;
+        if (verdict != EFS_OK) {
+            efs_wait_end(&park->wait, NULL);
+            efs_client_op_silent_clear();
+            return verdict;
+        }
+    }
     parity = efs_buf_alloc_result(frag_len, &alloc_rc);
     if (!parity) {
-        if (park && park->queued) {
+        if (resumed) {
             /* No fragment can follow an admission, even a successful one. */
             efs_client_put_release(park->admission.ticket.id.seq, 0);
             efs_wait_end(&park->wait, NULL);
-            park->queued = 0;
+            efs_client_op_silent_clear();
         }
         return alloc_rc;
     }
@@ -7581,7 +7590,7 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
     const uint8_t *cfrags[EFS_NUM_FRAGMENTS] = {frags[0], frags[1], frags[2]};
     uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE] = {0};
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS] = {0};
-    if (!park || !park->queued) {
+    if (!resumed) {
         int from_zero = efs_bytes_are_zero(chunk, chunk_size);
         hash_write_fragments(cfrags, frag_len, stripe, from_zero, 0, 0,
                              stripe, checksums);
@@ -7590,14 +7599,14 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
     struct efs_put_ticket ticket;
 #if EFS_FAULTS
     /* K250: a slot PUT held before any fragment is stored (U1 phase "slot-put-pre"); released with L it is refused, storing nothing. */
-    if ((!park || !park->queued) && t_slot_put && u1_fault_hold("slot-put-pre", ino, ci) == EFS_ERR_IO) {
+    if (!resumed && t_slot_put && u1_fault_hold("slot-put-pre", ino, ci) == EFS_ERR_IO) {
         efs_buf_free(parity, frag_len);
         return EFS_ERR_IO;
     }
 #endif
     int rc = EFS_OK;
     if (park) {
-        if (!park->queued && park_admit(park, frag_len, span ? delta_off : 0,
+        if (!resumed && park_admit(park, frag_len, span ? delta_off : 0,
                                         span ? delta_len : 0, nodes, checksums, &rc)) {
             efs_buf_free(parity, frag_len);
             return EFS_OK; /* pending, the pool still owns this snapshot */

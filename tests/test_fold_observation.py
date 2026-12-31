@@ -185,7 +185,14 @@ static void put_win_failed(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;} /* K2
 #define replay_unheard(...) (assert(!"no image here awaits a verdict"), EFS_OK) /* K225: test_k38_stale_span_replay.py */
 #define park_admit(...) (abort(), 0)
 #define park_finish(...) (abort(), EFS_ERR_IO)
-#define efs_wait_end(...) abort()
+static unsigned finishes, ended;
+void efs_client_op_silent_clear(void) {}
+#define efs_wait_end(...) (++ended)
+int efs_client_put_async_finish(struct efs_put_async *a, int batch) {
+    ++finishes;
+    if (batch) efs_client_put_release(a->ticket.id.seq, 0);
+    return batch;
+}
 /* K38 body-less span replay: covered by test_k38_stale_span_replay.py. */
 static int replay_span_without_body(efs_ino_t ino,uint32_t ci,int absent) { (void)ino;(void)ci;(void)absent;return EFS_OK; }
 ''' + structure('chunk_put_job') + structure('parked_put') + ("#define OWN_WHOLE() (slot.whole_seq=1)\n" if "whole_seq" in write else "#define OWN_WHOLE() ((void)0)\n") + "\n".join(function(name) for name in (["dcache_index_set"] if "static void dcache_index_set(" in write else []) + ["chunk_obs_has_live_spans", "chunk_obs_masked",
@@ -230,6 +237,16 @@ static void put_tests(void) {
     for(int i=0;i<2;i++){
         reset();alloc_error=i?EFS_ERR_DRAIN_BUDGET:EFS_ERR_NOMEM;
         assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,1,CS,0,0,NULL,NULL)==alloc_error);
+        /* A queued admission can finish while parity scratch is exhausted.
+         * Preserve a refusal and abandon an admitted but unsendable ticket. */
+        for(int fail=0; fail<2; fail++){
+            struct parked_put pending = {.queued=1, .batch=fail ? EFS_ERR_BUSY : EFS_OK};
+            pending.admission.ticket.id.seq=++puts_sent;
+            finishes=ended=0;
+            assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,1,CS,0,0,NULL,&pending)
+                   == (fail ? EFS_ERR_BUSY : alloc_error));
+            assert(!pending.queued && finishes==1 && ended==1 && released_given_up==puts_sent);
+        }
         alloc_error=0;free(slot.data);
     }
     struct efs_chunk_entry before;
