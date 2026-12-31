@@ -119,8 +119,8 @@ src/server.
       there 120 s later. Find which step should have taken it away and why it did not. Files: src/server/reclaim.c,
       src/server/store.c. Report first; change only if the cause is one condition in one function.
   D7  K581 (grok/118): umount of a mount did not end within 12 minutes while two of three members were
-      stopped. Find where the mount waits, by reading and by one run with `gdb -p` or `pstack` on the mount
-      process (thread list only). Files: src/client/. Report first; change only if one wait has no time limit.
+      stopped. Find where the mount waits, by reading and by one run with the mount's own log
+      at its most detailed setting. Files: src/client/. Report first; change only if one wait has no time limit.
   D8  From part B: every test still listed as "joined only".
  | Note | Shown on the joined head | Cause, one line with file and function | Changed / written up / gone | Commit | Tests of the touched files |
 
@@ -144,6 +144,8 @@ the same kind; never wait more than one hour for a lane, then NOTRUN. Never port
 29641, 27432, 27433; where a group lets you choose a port base, 26400 to 26499. On node9900 and node9901
 touch nothing under /data1/efs except your own /data1/efs/src/<H>-astra, /data1/efs/runs/astra-cons-* and
 /data1/efs/mounts/astra-cons-*; on node9900 leave /tmp/efs alone. Remove nothing; name what you leave.
+Change no setting of any host. If a group needs a host setting the host does not have, or a tool that is not
+installed, that group is NOTRUN with that one line; install nothing.
 E1. The unit lists (`make -i -j8 test`, `make -i test-long`, as in part B): if part B ran them on H, cite
 that result and run nothing; otherwise once on H on the host of the TCP lanes. No second host. Known not to
 pass on devel, to be named and not counted as passed: tests/test_k211_turn_content.py,
