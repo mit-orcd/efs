@@ -102,6 +102,8 @@ static void test_policy(void)
     CHECK(efs_client_hello_check(&h, sizeof(h)) == EFS_ERR_PROTO, "protocol 27 refused");
     h.version = 31;
     CHECK(efs_client_hello_check(&h, sizeof(h)) == EFS_ERR_PROTO, "16-slot peer refused");
+    h.version = 32; /* 1.0.4: the lease-edge bit with a 16-entry reply window */
+    CHECK(efs_client_hello_check(&h, sizeof(h)) == EFS_ERR_PROTO, "protocol 32 refused");
     h.version = 0;
     CHECK(efs_client_hello_check(&h, sizeof(h)) == EFS_ERR_PROTO, "version 0 refused");
     h.version = EFS_PROTOCOL_VERSION;

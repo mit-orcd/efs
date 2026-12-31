@@ -9,7 +9,7 @@ from pathlib import Path
 import k33_daemons as k
 
 CLUSTER = 0x1c1f232398438619
-VERSION = 32  # EFS_PROTOCOL_VERSION
+VERSION = 33  # EFS_PROTOCOL_VERSION
 
 
 def declare(cluster):

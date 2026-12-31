@@ -45,10 +45,10 @@ import socket,struct,sys
 body=bytes([0,200,1,2,3,4])
 s=socket.create_connection(('127.0.0.1',int(sys.argv[1])),60)
 # W133: declare the protocol (CLIENT_HELLO 165, version 4) before the proposal.
-s.sendall(struct.pack('>IB',25,165)+b'EFSP'+struct.pack('=IQQ',32,2,0))
+s.sendall(struct.pack('>IB',25,165)+b'EFSP'+struct.pack('=IQQ',33,2,0))
 hello=b''
 while len(hello)<21:hello+=s.recv(21-len(hello))
-assert hello[4]==166 and struct.unpack('=iI',hello[5:13])==(0,32),hello.hex()
+assert hello[4]==166 and struct.unpack('=iI',hello[5:13])==(0,33),hello.hex()
 s.sendall(struct.pack('>IB',len(body)+1,95)+body)
 n=struct.unpack('>I',s.recv(4))[0];data=b''
 while len(data)<n:data+=s.recv(n-len(data))
