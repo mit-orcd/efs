@@ -2,6 +2,7 @@
 """Actual outer PUT retry loop: no sleeps, reprobes or retries past ownership budget.
 K171: in a wait scope a BUSY member does not use up the 128 attempts; the PUT ends
 EFS_WAIT_B_MS after its own last acknowledgement (stepped clock, real progress.c).
+T1: resume an already admitted PUT with its original placement, ticket and wait.
 K387, scenarios red until write.c waits for a member that is only halted or full (argument: two_stopped,
 two_stopped_flapping, flapping_forever, one_killed, writer_killed). The wait is a STUB of efs_client_nodes_wait_answer's contract
 (1: a member answered; 0: none left to wait for, or the budget ran out; EFS_ERR_BUSY: the writer was killed), so
@@ -471,6 +472,39 @@ int main(int argc,char **argv){
  /* K387, green today and must stay: two members refused: NO_QUORUM after one forced reprobe, no wait. */
  {uint64_t took;unsigned r0=reprobes;int rc=k387(1,0,12,0,0,0,0,&took);
   assert(rc==EFS_ERR_NO_QUORUM&&calls==2&&reprobes==r0+1&&took==10);}
+
+ /* T1: the dispatcher already admitted the first placement before the
+  * worker resumes. Start the wait before that admission, as park_admit does. */
+ enum { READY, REPLACE, EXPIRED, AGED };
+ for(int mode=READY;mode<=AGED;mode++){
+  struct efs_wait_scope scope;
+  struct efs_wait wait;
+  uint64_t from=stepped;
+  g_client.node_count=4;nodes[2]=3;spare_left=1;fulls=aways=calls=0;
+  terminal=EFS_OK;full_slot=-1;
+  deadline=mode==AGED?0:from+500;
+  efs_wait_scope_enter(&scope,0);
+  efs_wait_begin(&wait);
+  assert(efs_client_put_admit(1,0,nodes,checksums,1,0,0,&t)==EFS_OK);
+  unsigned admitted=admits,released=releases,recorded=stripes;
+  if(mode==READY)fulls=1; /* a new mark must not silently change this ticket's nodes */
+  if(mode==REPLACE)full_slot=2; /* only an actual refusal may replace the object */
+  if(mode==EXPIRED)stepped=deadline;
+  if(mode==AGED){stepped+=EFS_WAIT_B_MS-100;terminal=EFS_ERR_BUSY;}
+  int rc=put_fragments_parallel_body(1,0,nodes,fragments,1,checksums,0,0,&t,&wait);
+  if(mode==READY){
+   assert(rc==EFS_OK&&calls==1&&admits==admitted&&releases==released);
+   assert(t.id.seq==admitted&&t.nodes[2]==3&&nodes[2]==3&&spare_left==1&&stripes==recorded+1);
+  }else if(mode==REPLACE){
+   assert(rc==EFS_OK&&calls==2&&admits==admitted+1&&releases==released+1);
+   assert(t.id.seq==admitted+1&&t.nodes[2]==4&&nodes[2]==4&&!spare_left&&stripes==recorded+1);
+  }else{
+   assert(rc==EFS_ERR_BUSY&&admits==admitted&&releases==released+1&&stripes==recorded);
+   if(mode==EXPIRED)assert(!calls&&deadline==stepped);
+   else assert(calls&&ENDS_B_AFTER(from)&&!deadline); /* no new B on resume */
+  }
+  efs_wait_scope_leave(&scope);
+ }
  return 0;
 }
 '''

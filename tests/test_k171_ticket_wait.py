@@ -132,6 +132,7 @@ int efs_client_rpc_put_ticket_batch(const struct efs_put_ticket *t,uint32_t n,in
 {(void)t;
 #if BATCH_CASES
  if(!settle && partial_first){
+  assert(!efs_client_rpc_past_deadline());
   assert(n==2 && t[0].id.seq==partial_first && t[1].id.seq==partial_first+2);
   *mask=2;return EFS_OK;
  }
@@ -376,6 +377,36 @@ static int complete_parked(struct parked *p){
  UNTIL(__atomic_load_n(&p->called,__ATOMIC_ACQUIRE));
  return efs_client_put_async_finish(&p->op,p->batch);
 }
+/* A queued job has no sleeping pool thread to enforce B. A silent
+ * sender cannot give it a new budget. A sender event renews that wait. */
+static void parked_wait(int pulse){
+ empty();
+ batch_held=batch_release=batch_pulse=0;
+ struct parked first={0},second={0},late={0};
+ struct efs_wait_scope scope;
+ efs_wait_scope_enter(&scope,0);
+ struct efs_put_admit_cohort hold={.running=1};
+ park(&first,&hold);
+ park(&second,&hold);
+ pthread_mutex_lock(&g_admit.mu);
+ assert(hold.running==1);hold.running=0;pthread_cond_broadcast(&g_admit.cv);
+ pthread_mutex_unlock(&g_admit.mu);
+ UNTIL(__atomic_load_n(&batch_held,__ATOMIC_ACQUIRE));
+ park(&late,NULL);
+ assert(queued()==1 && !late.op.deadline && !late.op.absolute_ms);
+ answered(EFS_WAIT_B_MS-1,0);
+ if(pulse){
+  __atomic_store_n(&batch_pulse,1,__ATOMIC_RELEASE);
+  UNTIL(!__atomic_load_n(&batch_pulse,__ATOMIC_ACQUIRE));
+ }
+ answered(2,0);
+ __atomic_store_n(&batch_release,1,__ATOMIC_RELEASE);
+ assert(complete_parked(&first)==EFS_OK && complete_parked(&second)==EFS_OK);
+ assert(complete_parked(&late)==(pulse ? EFS_OK : EFS_ERR_BUSY));
+ assert(late.batch==(pulse ? 0 : EFS_ERR_BUSY));
+ if(!pulse)assert(!ledger_find(late.op.ticket.id.seq));
+ efs_wait_scope_leave(&scope);
+}
 static void parked_replies(void){
  empty();
  overlap_first=next_seq;
@@ -414,11 +445,14 @@ static void parked_replies(void){
  assert(!queued() && overlap_calls==2);
  overlap_first=0;
  empty();
- /* Cancel the middle ticket before dispatch and accept only the last.
-  * Its reply bit changes from position 2 to 1 in the shorter batch. */
- struct parked partial[3]={0};
- partial_first=next_seq;
+ /* The expired head must not lend its deadline to the live batch.
+  * Filter a second expired ticket and remap the last one's reply bit. */
+ struct parked partial[3]={0},stale={0};
  hold.running=1;
+ deadline=efs_wait_now_ms()+1;
+ park(&stale,&hold);
+ deadline=0;
+ partial_first=next_seq;
  park(&partial[0],&hold);
  deadline=efs_wait_now_ms()+1;
  park(&partial[1],&hold);
@@ -428,6 +462,7 @@ static void parked_replies(void){
  pthread_mutex_lock(&g_admit.mu);
  assert(hold.running==1);hold.running=0;pthread_cond_broadcast(&g_admit.cv);
  pthread_mutex_unlock(&g_admit.mu);
+ assert(complete_parked(&stale)==EFS_ERR_BUSY && !ledger_find(stale.op.ticket.id.seq));
  reject_single=partial_first;
  assert(complete_parked(&partial[0])==EFS_ERR_IO && !reject_single);
  assert(complete_parked(&partial[1])==EFS_ERR_BUSY && !ledger_find(partial_first+1));
@@ -442,6 +477,15 @@ static void parked_replies(void){
  assert(complete_parked(&single)==EFS_ERR_IO && !reject_single && single.batch==0);
  struct ledger_entry *e=ledger_find(single.op.ticket.id.seq);
  assert(e && e->sent && !e->putting && e->done);
+ /* The final foreground places are kept for synchronous flushes. */
+ empty();
+ struct efs_put_ticket t;
+ for(unsigned i=0;i<PUT_STREAM_MARK-2;i++)assert(!admit(0,&t));
+ struct parked crowded={0};int admission;
+ crowded.op.done=resume;
+ assert(!efs_client_put_async_start(&crowded.op,4097,0,nodes,(const uint8_t (*)[EFS_SUM_SIZE])cks,32,0,0,&admission));
+ assert(!crowded.called && admission==EFS_OK);
+ empty();
  efs_client_put_async_stop();
  struct parked after={0};int rc;
  after.op.done=resume;
@@ -545,8 +589,10 @@ int main(void){
 #elif BATCH_CASES
  a_queued_ticket_follows_its_sender();
  two_batches_finish_in_reverse();
+ parked_wait(0);
+ parked_wait(1);
  parked_replies();
- puts("parked admissions: reverse replies, deadline, cancellation, refusal, drain and sync fallback PASS");
+ puts("parked admissions: progress budget, reverse replies, expired head, cancellation, refusal, stream reserve and sync fallback PASS");
  puts("K171 ticket batch: two concurrent sends, reverse replies, only an unsent ticket can time out PASS");
  puts("K171 ticket batch: a queued ticket follows its sender's progress and the batches ahead, leaves after B unsent, and stays while a sender holds it PASS");
 #else

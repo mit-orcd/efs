@@ -513,6 +513,8 @@ struct admit_slot {
     struct admit_slot *next;
     struct efs_put_ticket *ticket;
     struct efs_put_async *async; /* NULL for a waiting caller's stack slot */
+    uint64_t queue_from; /* scoped parked caller's K171 budget */
+    int stalled;
 #if EFS_PUT_PHASE_DIAGNOSTICS
     uint64_t queued_ns, answered_ns;
 #endif
@@ -619,6 +621,37 @@ static int async_expired(const struct efs_put_async *a)
            (a->absolute_ms && now >= a->absolute_ms);
 }
 
+/* A parked caller has no thread sleeping in efs_wait_cond. Check its
+ * no-progress budget at dispatch and before counting an earlier answer as
+ * movement. As for the waiting caller, either active sender can make progress
+ * for the queue. Their watches keep these records live under g_admit.mu.
+ * A parked ticket already taken by a sender must await the verdict. */
+static void admit_queue_progress(uint32_t g, int answered)
+{
+    if (!g_admit.head[g]) return;
+    uint64_t now = efs_wait_now_ms();
+    for (struct admit_slot *s = g_admit.head[g]; s; s = s->next) {
+        if (!s->async || !s->async->rec || s->stalled) continue;
+        if (now >= s->queue_from + EFS_WAIT_B_MS) {
+            uint64_t step = 0;
+            for (unsigned i = 0; i < 2; i++) {
+                const struct efs_progress *r = g_admit.sender[g][i].rec;
+                if (!r) continue;
+                uint64_t end = __atomic_load_n(&r->step_end_ms, __ATOMIC_ACQUIRE);
+                uint64_t event = __atomic_load_n(&r->event_ms, __ATOMIC_ACQUIRE);
+                if (end > step) step = end;
+                if (event > s->queue_from) s->queue_from = event;
+            }
+            uint64_t until = s->queue_from + EFS_WAIT_B_MS;
+            if (now >= until && (step < until || now >= step + EFS_WAIT_B_MS)) {
+                s->stalled = 1;
+                continue;
+            }
+        }
+        if (answered) s->queue_from = now;
+    }
+}
+
 /* Enter and return holding g_admit.mu. A dispatcher borrows the first
  * parked job's scope. A synchronous sender retains its own scope. */
 static void admit_send(uint32_t g, int lane, struct efs_put_admit_cohort *mine,
@@ -650,12 +683,19 @@ static void admit_send(uint32_t g, int lane, struct efs_put_admit_cohort *mine,
     struct admit_slot *take[EFS_PUT_TICKET_BATCH_MAX];
     struct efs_put_ticket batch[EFS_PUT_TICKET_BATCH_MAX];
     uint32_t n = 0, mask = 0;
+    admit_queue_progress(g, 0);
+    /* A dispatcher borrowed its FIFO head's scope before the linger. If
+     * that ticket expired, retire only it. The next live ticket then lends
+     * its own deadline, rather than inheriting a stale one for the whole RPC. */
+    struct admit_slot *head = g_admit.head[g];
+    int expired_head = joined && (head->stalled || async_expired(head->async));
     while (g_admit.head[g] && n < EFS_PUT_TICKET_BATCH_MAX) {
         take[n] = g_admit.head[g];
         g_admit.head[g] = take[n]->next;
         batch[n] = *take[n]->ticket;
         take[n]->taken = lane + 1;
         n++;
+        if (expired_head) break;
     }
     if (!g_admit.head[g]) g_admit.tail[g] = &g_admit.head[g];
     g_admit.queued[g] -= n;
@@ -672,7 +712,7 @@ static void admit_send(uint32_t g, int lane, struct efs_put_admit_cohort *mine,
     int position[EFS_PUT_TICKET_BATCH_MAX];
     for (uint32_t i = 0; i < n; i++) {
         struct efs_put_async *a = take[i]->async;
-        if (a && async_expired(a)) {
+        if (a && (take[i]->stalled || async_expired(a))) {
             position[i] = -1;
         } else {
             position[i] = (int)used;
@@ -724,6 +764,7 @@ static void admit_send(uint32_t g, int lane, struct efs_put_admit_cohort *mine,
             slot->done = 1;
         }
     }
+    admit_queue_progress(g, 1);
     g_admit.sending[g] &= ~(1u << lane);
     g_admit.batches[g]++;
     efs_watch_drop(&g_admit.sender[g][lane]); /* before the sender can leave */
@@ -981,12 +1022,26 @@ int efs_client_put_async_start(struct efs_put_async *a, efs_ino_t ino, uint32_t 
 {
     *rc = admit_prepare(ino, ci, nodes, checksums, frag_len, delta_off, delta_len, &a->ticket);
     if (*rc != EFS_OK) return 0;
-    uint32_t g = efs_raft_shard_group(ticket_shard(&a->ticket));
+    /* At K531's mark only the ordinary pool's foreground flush places
+     * remain. Stop parking before those places, or the last ledger slots,
+     * can be consumed by jobs whose worker is admitting another ticket. */
+    uint32_t shard = ticket_shard(&a->ticket);
+    pthread_mutex_lock(&g_ledger.mu);
+    int crowded = g_ledger.n + EFS_WRITE_PIPELINE >= LEDGER_MAX ||
+                  stream_at(shard, PUT_STREAM_MARK - 1);
+    pthread_mutex_unlock(&g_ledger.mu);
+    if (crowded) {
+        *rc = admit_sync(&a->ticket);
+        return 0;
+    }
+    uint32_t g = efs_raft_shard_group(shard);
     a->rec = efs_wait_record();
     a->cohort = tl_cohort;
     a->deadline = efs_client_rpc_deadline_ms();
     a->absolute_ms = efs_wait_scope_end_ms();
     pthread_once(&dispatch_once, dispatch_start);
+    struct efs_wait wait;
+    efs_wait_begin(&wait);
 #if EFS_PUT_PHASE_DIAGNOSTICS
     uint64_t queued = admit_now();
 #endif
@@ -998,7 +1053,8 @@ int efs_client_put_async_start(struct efs_put_async *a, efs_ino_t ino, uint32_t 
         return 0;
     }
     g_admit.available = slot->next;
-    *slot = (struct admit_slot){.ticket = &a->ticket, .async = a};
+    *slot = (struct admit_slot){.ticket = &a->ticket, .async = a,
+                                .queue_from = wait.from_ms};
 #if EFS_PUT_PHASE_DIAGNOSTICS
     slot->queued_ns = queued;
 #endif
