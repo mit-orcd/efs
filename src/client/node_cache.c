@@ -749,7 +749,7 @@ void efs_client_node_mark_mute(efs_node_id_t node_id)
     fprintf(stderr, "node-dial-silent: node=%u marked down at mount\n", node_id);
 }
 
-enum { NODE_EX_FAILED = 0, NODE_EX_ANSWERED = 1, NODE_EX_SILENT = 2 };
+enum { NODE_EX_FAILED = 0, NODE_EX_ANSWERED = 1, NODE_EX_SILENT = 2, NODE_EX_REFUSED = 3 };
 
 /* K106: a reply already readable at the bound means the member answered and this client was late to read it (a
  * client stalled past its own bound), not that the member is silent. */
@@ -800,7 +800,8 @@ int efs_client_node_full_unheld(efs_node_id_t node_id)
  * NODE_EX_ANSWERED; NODE_EX_SILENT when TCP was accepted and the declaration
  * stayed unanswered for the whole local bound (the only verdict that marks the
  * peer mute: the caller's own deadline, a reset, a refusal or a local failure
- * say nothing about the peer's silence); NODE_EX_FAILED otherwise.
+ * say nothing about the peer's silence). NODE_EX_REFUSED identifies this
+ * probe's ECONNREFUSED. Other failures return NODE_EX_FAILED.
  * A member already marked mute stays silent also when the connect runs out its
  * own bound: a stopped process's listen backlog fills and its kernel drops the
  * SYN. */
@@ -888,7 +889,8 @@ static int node_exchange(const char *host, uint16_t port, int idx, int bg)
     else if (refused)
         node_refused[idx] = 1;
     pthread_mutex_unlock(&g_client.conn_lock[idx]);
-    return ok ? NODE_EX_ANSWERED : silent ? NODE_EX_SILENT : NODE_EX_FAILED;
+    return ok ? NODE_EX_ANSWERED : silent ? NODE_EX_SILENT :
+           refused ? NODE_EX_REFUSED : NODE_EX_FAILED;
 }
 
 /* A marked peer is probed here, by the caller, only when it was not last
@@ -1513,6 +1515,17 @@ static void conn_await(efs_node_id_t node_id, struct efs_conn *conn, int cut_noc
                 if (cut || dials)
                     fprintf(stderr, "node-waiter-cut: node=%u conns=%d dials=%d silent for the whole exchange bound\n",
                             (unsigned)node_id, cut, dials);
+                /* K683: a fresh refusal during an idempotent COMMIT lets
+                 * this waiter retry. Leave other slots and peer health alone.
+                 * Check RDMA completions before the locked TCP queue check. */
+                if (!cut_noconn && verdict == NODE_EX_REFUSED) {
+                    if (!conn->rc || efs_conn_reply_watch(conn) >= 0) {
+                        pthread_mutex_lock(&g_client.conn_lock[idx]);
+                        node_cut_slot_locked(idx, slot, conn->fd);
+                        pthread_mutex_unlock(&g_client.conn_lock[idx]);
+                    }
+                    break;
+                }
                 last = now;
             }
             remaining = efs_net_remaining_ms(INT_MAX);
@@ -1558,6 +1571,12 @@ void efs_client_conn_await_reply(efs_node_id_t node_id, struct efs_conn *conn)
 
 void efs_client_conn_await_commit(efs_node_id_t node_id, struct efs_conn *conn)
 {
+    /* K683: only the COMMIT reply proves progress. Bound the receive
+     * and any retry together. commit_one restores the calling deadline. */
+    uint64_t parent = efs_client_rpc_deadline_ms();
+    uint64_t end = (uint64_t)monotonic_ms() + EFS_WAIT_B_MS;
+    if (!parent || end < parent)
+        efs_client_rpc_set_deadline_ms(end);
     conn_await(node_id, conn, 0);
 }
 

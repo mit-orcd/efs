@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""K683 manual red test. One COMMIT has been sent. An independent probe
+"""K683 COMMIT wait regression. One COMMIT has been sent. An independent probe
 is refused, never connects, or races a queued reply. No daemon or sockets.
 Only the transport and clock are simulated. No claim of an fsync result.
 """
@@ -41,7 +41,7 @@ static uint64_t deadline;
 static int timeout, queued, cuts, probes, checkouts, replies;
 static int node_refused[EFS_MAX_NODES];
 static __thread int noconn_cut_mark;
-enum { NODE_EX_FAILED = 0, NODE_EX_ANSWERED = 1, NODE_EX_SILENT = 2 };
+''' + re.search(r'enum \{ NODE_EX_FAILED[^;]+;', cache).group() + r'''
 #define EFS_NODE_PROBE_MS 1000
 #define EFS_NODE_ADMISSION_MS 5000
 #define member_declared(i,r) abort()
@@ -50,7 +50,7 @@ enum { NODE_EX_FAILED = 0, NODE_EX_ANSWERED = 1, NODE_EX_SILENT = 2 };
 #define node_other_unmarked(i) 1
 #define node_mark_silent_locked(i,n,d,w) abort()
 #define efs_rdma_message_poll_ms(r) (-1)
-#define efs_conn_reply_watch(c) (-1)
+#define efs_conn_reply_watch(c) (queued == 2 && probes ? EFS_CONN_REPLY_READY : 9)
 static int64_t monotonic_ms(void) { return now; }
 uint64_t efs_net_deadline_ms(void) { return deadline; }
 uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
@@ -60,7 +60,7 @@ int efs_net_remaining_ms(int cap) {
     return n < 1 ? 0 : n < cap ? (int)n : cap;
 }
 static int step(struct pollfd *p, int n, int ms) {
-    if ((queued && probes) || cuts) {
+    if ((queued == 1 && probes) || cuts) {
         p[0].revents = cuts ? POLLHUP : POLLIN;
         return 1;
     }
@@ -114,6 +114,7 @@ static int run(int silent, int reply, int budget)
     g_client.node_noconn[0] = 0;
     g_client.conn_wait[0][0] = 0;
     held.fd = 7;
+    held.rc = reply == 2 ? (void *)&held : NULL; /* completion queued on RDMA only */
     g_client.conn[0][0] = &held;
     struct commit_group g = {.mu=PTHREAD_MUTEX_INITIALIZER, .cv=EFS_CV_INIT};
     struct commit_job j = {.node=1, .deadline=now+budget, .group=&g};
@@ -129,8 +130,8 @@ static int run(int silent, int reply, int budget)
     if (reply)
         return 0;
     if (silent)
-        return ms != (budget < EFS_WAIT_B_MS ? budget : EFS_WAIT_B_MS);
-    return ms >= EFS_WAIT_B_MS;
+        return cuts || ms != (budget < EFS_WAIT_B_MS ? budget : EFS_WAIT_B_MS);
+    return cuts != 1 || probes != 1 || ms != EFS_NODE_PROBE_MS;
 }
 int main(void)
 {
@@ -139,6 +140,7 @@ int main(void)
     bad |= run(1, 0, 60000);
     bad |= run(1, 0, 9500);
     bad |= run(0, 1, 60000);
+    bad |= run(0, 2, 60000);
     puts(bad ? "FAIL wait outlived its no-progress budget" : "PASS");
     return bad;
 }
