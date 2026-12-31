@@ -224,6 +224,25 @@ static void *submit_killed(void *p) {
  efs_wait_scope_leave(&s);return NULL;
 }
 static void scenario(unsigned which) {
+ if(which==16){
+  /* Simulate the other shards using all but one slot. Do not pin this
+   * worker in a fallback behind its outstanding callback. */
+  static struct sub u;u.n=2;u.jobs[0].ci=101;u.jobs[1].ci=102;
+  park_waiting=PUT_PARK_LIMIT-1;
+  assert(!put_pool_ensure());int actual=g_put_pool.nworkers;g_put_pool.nworkers=1;
+  assert(!pthread_create(&u.t,NULL,submit,&u));
+  UNTIL(({pthread_mutex_lock(&g_put_sh[0].mu);
+   int there=g_put_sh[0].pending==1&&g_put_sh[0].count==1;
+   pthread_mutex_unlock(&g_put_sh[0].mu);there;}));
+  struct parked_put *a=__atomic_load_n(&held_admit,__ATOMIC_ACQUIRE);
+  assert(a);
+  a->admission.done(&a->admission,EFS_OK);
+  assert(!pthread_join(u.t,NULL));
+  assert(u.jobs[0].rc==EFS_OK && u.jobs[1].rc==EFS_OK && resumed==2);
+  assert(park_waiting==PUT_PARK_LIMIT-1);
+  g_put_pool.nworkers=actual;
+  goto shutdown;
+ }
  if(which==15){
   struct parked_put *slots[PUT_PARK_LIMIT];
   for(unsigned i=0;i<PUT_PARK_LIMIT;i++){slots[i]=park_reserve(NULL,0);assert(slots[i]);}
@@ -370,7 +389,7 @@ shutdown:
  for(int i=0;i<g_put_pool.nworkers;i++)assert(!pthread_join(g_put_pool.tids[i],NULL));
 }
 int main(void) {
- for(unsigned i=0;i<16;i++) {pid_t p=fork();assert(p>=0);if(!p){alarm(CHILD_S);scenario(i);_exit(0);}int status;assert(waitpid(p,&status,0)==p&&WIFEXITED(status)&&!WEXITSTATUS(status));}
+ for(unsigned i=0;i<17;i++) {pid_t p=fork();assert(p>=0);if(!p){alarm(CHILD_S);scenario(i);_exit(0);}int status;assert(waitpid(p,&status,0)==p&&WIFEXITED(status)&&!WEXITSTATUS(status));}
  return 0;
 }
 '''

@@ -13726,7 +13726,12 @@ static void *put_pool_thread(void *arg)
         struct chunk_put_job *job;
         __typeof__(g_put_sh[0]) *sh = &g_put_sh[si];
         pthread_mutex_lock(&sh->mu);
-        while (!sh->ready && !sh->count) {
+        /* At the global limit, an additional synchronous admission could
+         * pin this worker behind its own replies for another entire RPC.
+         * Drain one of its outstanding admissions first. A shard without
+         * an outstanding callback can still take the synchronous fallback. */
+        while (!sh->ready && (!sh->count ||
+               (sh->pending && __atomic_load_n(&park_waiting, __ATOMIC_RELAXED) >= PUT_PARK_LIMIT))) {
             if (!sh->pending && __atomic_load_n(&g_put_pool.shutdown, __ATOMIC_ACQUIRE)) {
                 pthread_mutex_unlock(&sh->mu);
                 return NULL;
@@ -13772,7 +13777,7 @@ static void *put_pool_thread(void *arg)
         efs_line_idle(&g_put_sh[si].room, 0);
         int waiting = job->park && job->park->queued;
         if (waiting) sh->pending++;
-        __atomic_store_n(&sh->idle, !sh->count && !sh->ready, __ATOMIC_RELAXED);
+        __atomic_store_n(&sh->idle, !sh->count && !sh->ready && !sh->pending, __ATOMIC_RELAXED);
         pthread_mutex_unlock(&sh->mu);
 
         if (waiting) {
