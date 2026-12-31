@@ -11,6 +11,7 @@ findmnt -T /data1/13 -n -o TARGET,FSTYPE
 cd "$HOME/orcd/scratch/efs/astra-cons-20261231"
 grep -h 'efs-test: kept' */unit-* | sort -u
 ```
+
 ## B
 
 **No build hold remains.** All screens ended. The tracker returned HTTP 200 on release.
@@ -27,6 +28,7 @@ findmnt -rn -o TARGET | grep astra-cons
 screen -ls | grep ascons
 curl -sS -H 'Content-Type: application/json' -d '{"session_id":"astra-consolidate-20261231","host":"fcstor003"}' http://127.0.0.1:8765/api/release
 ```
+
 ## C · Both tracker holds returned
 
 | Host | Retained paths | State |
@@ -45,4 +47,34 @@ findmnt -rn -o TARGET | grep astra-cons
 screen -ls | grep ascons
 curl -sS --max-time 10 -w '\nHTTP %{http_code}\n' -H 'Content-Type: application/json' -d '{"session_id":"astra-consolidate-20261231","host":"fcstor003"}' http://127.0.0.1:8765/api/release
 curl -sS --max-time 10 -w '\nHTTP %{http_code}\n' -H 'Content-Type: application/json' -d '{"session_id":"astra-consolidate-20261231","host":"fcstor012"}' http://127.0.0.1:8765/api/release
+```
+
+## D · Final hold returned
+
+**The last check on fcstor003 found zero matching mounts, screens and client or member processes. The tracker returned HTTP 200.** The directories below were retained.
+
+| ID | Under `$HOME/orcd/scratch/efs/astra-cons-20261231/<ID>` | Under `/data1/13/astra-cons-20261231/<ID>` |
+|---|---|---|
+| bab72fe12972 | src, units1 script and logs | units1 |
+| 6a2f0a28f825 | src, units2 and dirmeta scripts and logs | units2, dirmeta including current.c and current |
+| bddc01119b80 | src, write4 and edge4, tsan4, units4.log and per-command logs | write4, edge4, burst, c-*, d173-boundary, inspect, k110 and race fixtures |
+| 404c0a326145 | src, quota5, tsan5a and units5a.log, including separate live481.log | quota5, full-5iw6e385, c-upr_raqw and other c-*, burst, d173-boundary, inspect, k110 and race fixtures |
+| 191ce4eab304 | src, commit5, tsan5b and units5b.log, span6 and length8 | commit5 including sanitizer scratch, span6/span.c and span, length8/len*, c-*, burst, d173-boundary, inspect, k110 and race fixtures |
+| 581d3499c3b3 | Additional fault8src extract, fault8 and hook8 logs and scripts | fault8, hook8, refuse-*, full-wdv7vylw, cluster-_lliorxg and cluster-j7sd52da |
+| Mount host | `/tmp/efs/mounts/astra-cons` | Detached mount directories |
+
+The job names above identify .sh, .summary and .exit files. Individual program logs sit alongside them. The two K249 outcome directories are hook8/k249-out-_3mfdfcl and hook8/k249-out-vrlhzy2q. K252 used hook8/efs-k252-k3_4vriq. C's tcp3 logs also provided the K568 and K581 diagnoses.
+
+```sh
+cd "$HOME/orcd/scratch/efs/astra-cons-20261231"
+date -u
+for d in bab72fe12972 6a2f0a28f825 bddc01119b80 404c0a326145 191ce4eab304; do
+  echo "$d";ls "$d"/*.sh;ls "/data1/13/astra-cons-20261231/$d"|xargs
+done
+grep -h -E 'fixture |^kept store|^work tree:' 581d3499c3b3/{armed252,armed249}.log |cut -c1-230
+findmnt -rn -o TARGET | grep astra-cons || echo no-astra-mounts
+screen -ls |grep ascons || echo no-ascons-screens
+ps -u "$(id -un)" -o pid=,comm=,args= |awk '$2 ~ /^(efs-fuse|efsd|efs-mgmt|fullwait-client)$/ && /astra-cons/ {print $1,$2;n++}END{print "named client or server processes:",n+0}'
+# Local tracker
+curl -sS --max-time 10 -w '\nHTTP %{http_code}\n' -H 'Content-Type: application/json' -d '{"session_id":"astra-consolidate-20261231","host":"fcstor003"}' http://127.0.0.1:8765/api/release
 ```
