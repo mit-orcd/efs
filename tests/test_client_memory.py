@@ -140,7 +140,7 @@ static int dcache_store_owned(efs_ino_t ino, uint32_t ci, uint8_t *p, uint32_t l
 }
 static unsigned rd_images; /* bodies handed to the read cache */
 static void dcache_img_to_rdcache(efs_ino_t ino,uint32_t ci,uint8_t *img,uint32_t len) { (void)ino;(void)ci;rd_images+=img!=NULL;efs_buf_free(img,len); }
-'''+function(w,'dcache_note_committed')+'\n'+function(w,'dcache_cycle_sent')+'\n'+function(w,'efs_dcache_pressure_ino')
+'''+function(w,'dcache_note_committed')+'\n'+function(w,'dcache_cycle_sent')+'\n'+function(w,'efs_dcache_pressure_scan')+'\n'+function(w,'efs_dcache_pressure_ino')
 source += r'''
 static uint64_t deadline;
 uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}

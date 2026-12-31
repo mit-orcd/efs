@@ -111,7 +111,9 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
     if (admission == EFS_ERR_BUSY && efs_client_put_full_ask(1))
         return efs_client_session_fenced() ? -EIO : -ENOSPC;
     if (admission == 0) {
-        if (!efs_buf_should_drain() || fuse_pressure_kick() || !efs_dcache_pressure_ino(0))
+        /* K570: only this existence check may stop at the first hit. */
+        extern efs_ino_t efs_dcache_pressure_scan(efs_ino_t after, int any);
+        if (!efs_buf_should_drain() || fuse_pressure_kick() || !efs_dcache_pressure_scan(0, 1))
             return 0;
         efs_buf_unreserve();
         admission = EFS_ERR_BUSY;

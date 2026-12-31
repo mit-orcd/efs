@@ -56,6 +56,8 @@ static int fuse_pressure_kick(void){return 1;}
 void efs_rdcache_trim(void){}
 void efs_dcache_trim_metadata(void){}
 efs_ino_t efs_dcache_pressure_ino(efs_ino_t after){selected++;return !inflight && after<42?42:0;}
+efs_ino_t efs_dcache_pressure_scan(efs_ino_t after, int any)
+{ (void)any; return efs_dcache_pressure_ino(after); }
 static void release_body(void){
  assert(owned && owned[0]==0xa5 && owned[HELD_BYTES-1]==0x5a);
  efs_buf_free(owned,HELD_BYTES);owned=NULL;

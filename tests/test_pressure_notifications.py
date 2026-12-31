@@ -101,6 +101,8 @@ static int fuse_pressure_kick(void){return 1;}
 void efs_rdcache_trim(void){}
 void efs_dcache_trim_metadata(void){}
 efs_ino_t efs_dcache_pressure_ino(efs_ino_t after){return after<42?42:0;}
+efs_ino_t efs_dcache_pressure_scan(efs_ino_t after, int any)
+{ (void)any; return efs_dcache_pressure_ino(after); }
 static int pressure_flush_locked(efs_ino_t ino){
  assert(ino==42&&body);efs_buf_free(body,32u<<20);body=NULL;return EFS_OK;
 }

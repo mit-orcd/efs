@@ -168,8 +168,8 @@ def build(text,name):
 try:
     subprocess.run([build(code,'test'),args.case],check=True,timeout=10)
     if args.case in ('setid','all'):
-        mutants=[('adopt drops the bit','local.mode |= setid;\n        if (grow','(void)0;\n        if (grow'),
-            ('adopt skips the write-back','newer_epoch || setid)','newer_epoch)'),
+        mutants=[('adopt drops the bit','local.mode |= setid;\n        int newer_rev','(void)0;\n        int newer_rev'),
+            ('adopt skips the write-back','newer_rev || setid)','newer_rev)'),
             ('fstat drops the bit','cur.mode |= setid;','(void)0;'),
             ('fstat skips the write-back','rpc.nlink != local.nlink || setid','rpc.nlink != local.nlink'),
             ('setattr reply removes','out.mode |= cur.mode & (S_ISUID | S_ISGID);','(void)0;'),
