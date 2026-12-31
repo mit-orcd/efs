@@ -1,6 +1,6 @@
 # P3-J admission audit — 2026-11-22
 
-Scope: [alpha 1.0 section P](../alpha-1.0-2plus1-checklist.md#p-stage-3-performance), P3-J.
+Scope: [alpha 1.0 section P](../archive/alpha-1.0-checklist-history.md#p-stage-3-performance), P3-J.
 Verdict: audit complete; optimization and Stage 3 acceptance NOTRUN. Keep/revert:
 retain unchanged product pending measured same-session opportunity. No product
 commit, merge, push, remote operation, soak operation or runtime configuration change.

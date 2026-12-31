@@ -3,7 +3,7 @@
 **Status (Nov 9): theories only, no code changed, nothing measured for this
 page.** Source: devel `9bb50fe79` (wave 67). Verdict: five in-scope
 candidates, P3-G to P3-K, entered in section P of the
-[alpha checklist](../alpha-1.0-2plus1-checklist.md#p-stage-3-performance);
+[alpha checklist](../archive/alpha-1.0-checklist-history.md#p-stage-3-performance);
 each names the measurement that would refute it. Remaining failures: none
 (no run). Active run: none. Next action: P1 baseline after Stage 2, then
 the refuting measurement of P3-G first. Merge state: committed on devel.

@@ -1,6 +1,6 @@
 # P3-A/P3-B: startup serialization, local investigation (2026-11-22)
 
-Purpose: [alpha 1.0 section P](../docs/status/alpha-1.0-2plus1-checklist.md#p-stage-3-performance), P3-A writes and P3-B reads. **PASS for the bounded control-flow observations and eight selected local test programs; NOTRUN for live phase profiling, optimization A/B and Stage 3 acceptance.** These remain historical optimization candidates, not reproduced correctness defects. This is preparation evidence, not performance acceptance.
+Purpose: [alpha 1.0 section P](../docs/status/archive/alpha-1.0-checklist-history.md#p-stage-3-performance), P3-A writes and P3-B reads. **PASS for the bounded control-flow observations and eight selected local test programs; NOTRUN for live phase profiling, optimization A/B and Stage 3 acceptance.** These remain historical optimization candidates, not reproduced correctness defects. This is preparation evidence, not performance acceptance.
 
 ## Identity and environment
 

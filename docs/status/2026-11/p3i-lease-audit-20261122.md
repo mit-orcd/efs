@@ -1,6 +1,6 @@
 # P3-I lease audit — 2026-11-22
 
-Verdict: audit PASS for the local interface check; lease-share attribution and Stage 3 acceptance NOTRUN. Scope: [alpha 1.0 section P](../alpha-1.0-2plus1-checklist.md#p-stage-3-performance), P3-I. Base: devel 620c46c37f0cb21aaaa39c6f842ff569ec81ca70. No product change; disposition DEFER pending attribution. No remote activity.
+Verdict: audit PASS for the local interface check; lease-share attribution and Stage 3 acceptance NOTRUN. Scope: [alpha 1.0 section P](../archive/alpha-1.0-checklist-history.md#p-stage-3-performance), P3-I. Base: devel 620c46c37f0cb21aaaa39c6f842ff569ec81ca70. No product change; disposition DEFER pending attribution. No remote activity.
 
 Graph-led navigation: query first open last release lease was broad/noisy; explain efs_fuse_open_ino_run -> efs_open_acquire -> efs_open_acquire_fileid; qualified release.c::efs_fuse_release_ino resolved ambiguity. Graph calls include inferred edges; source inspection verified the paths. Canonical graph was read, not rebuilt.
 

@@ -2,7 +2,7 @@
 
 **Purpose.** Find and fix Task A's candidate D
 ([Task A report](task-a-20261025.md), "Product findings for the coordinator")
-for checklist item [E2](../alpha-1.0-2plus1-checklist.md#e-full-verification-and-orderly-lifecycle)
+for checklist item [E2](../archive/alpha-1.0-checklist-history.md#e-full-verification-and-orderly-lifecycle)
 (client stop): on a five-member loopback cluster with all servers live, after
 POSIX core and the 68/68 two-client suite had passed, the *peer* client's clean
 stop failed `revoke rc=-13 phase=cleanup shard=1677 touched=89` and exited 1,

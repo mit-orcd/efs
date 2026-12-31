@@ -1674,7 +1674,7 @@ User-directed ([D91](#d91--k260-and-k261-block-alpha-10-user-dec-7), replaced by
 [K261 PUT ticket admission](../status/k/K261.md). The 10 GiB sequential RDMA profile
 separates the two costs. Qualification requires measured improvement and the
 affected Stage 2 gates on the resulting candidate. See the
-[Stage 3 checklist](../status/alpha-1.0-2plus1-checklist.md#p-stage-3-performance).
+[Stage 3 checklist](../status/archive/alpha-1.0-checklist-history.md#p-stage-3-performance).
 
 #### December 7: Alpha 1.0 read performance
 

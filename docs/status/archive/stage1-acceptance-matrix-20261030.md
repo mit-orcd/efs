@@ -29,7 +29,7 @@
 
 ## Additional required release acceptance
 
-- [C7, Alpha 1.0 low-cache POSIX](../alpha-1.0-2plus1-checklist.md#c-finish-the-enabled-foreground-paths)
+- [C7, Alpha 1.0 low-cache POSIX](alpha-1.0-checklist-history.md#c-finish-the-enabled-foreground-paths)
   is an own run on an authorized Linux host with root-orchestrated identity
   checks and private loopback TCP. Run the four profiles on the frozen
   release candidate and verify full inventory, live cache pressure and

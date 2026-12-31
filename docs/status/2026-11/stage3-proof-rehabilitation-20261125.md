@@ -5,7 +5,7 @@ The independently mergeable subset changes tests, their Makefile/catalogue wirin
 and a negative-control runner. It changes no product source. The GETCHUNKS pair
 candidate remains private; P3-F CREATE remains deferred. This follows the
 [parked experiment review](stage3-experiment-review-20261123.md) and
-[Stage 3 P1/P3/P4 requirements](../alpha-1.0-2plus1-checklist.md#p-stage-3-performance).
+[Stage 3 P1/P3/P4 requirements](../archive/alpha-1.0-checklist-history.md#p-stage-3-performance).
 
 ## Identity and changes
 

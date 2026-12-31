@@ -11,7 +11,7 @@ Packed segment reads, W154 rebuild reads and the packer already re-hashed
 and are unchanged. Gate and cost results: [Gate](#gate), [CPU cost](#cpu-cost).
 
 - **Purpose:** the D42 read-path selector `EFS_READ_VERIFY`, A7 in the
-  [alpha checklist](../alpha-1.0-2plus1-checklist.md#a6a12-one-supported-behavior-audit-and-remove-ab-modes),
+  [alpha checklist](../archive/alpha-1.0-checklist-history.md#a6a12-one-supported-behavior-audit-and-remove-ab-modes),
   [A6 inventory](a6-settings-inventory-20261024.md#decision-table-for-the-parent-a7).
   D42 left it open until a code audit shows whether every GET path checks
   the requested identity and the payload before bytes reach the reader.
