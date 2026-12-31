@@ -166,6 +166,7 @@ stale = sorted(s for s in NOT_WIRED if s in tokens or not (root / s).exists())
 RED_C = {
     'tests/test_k547_grant.c': 'red until K547 larger part, 1.0.3: a session without an open can still write, chmod and setxattr',
     'tests/test_k548_resync.c': 'red: shows that a resync import leaves a damaged store wrong; efsd --rebuild-kv avoids the import',
+    'tests/test_k493_lost_mount.c': 'K493 red unit: red until repaired; by hand: gcc -O2 -g -std=c99 -Wall -Wextra -D_GNU_SOURCE -Iinclude -Isrc/common -Ideps/blake3 -ffunction-sections -fdata-sections -Wl,--gc-sections -o tests/test_k493_lost_mount tests/test_k493_lost_mount.c src/bench/writer.o libefs.a -lpthread -lm -ldl -libverbs && ./tests/test_k493_lost_mount',
 }
 assert not [s for s in RED_C if not (root / s).exists() or s[:-2] in (root / 'Makefile').read_text()], 'RED_C entry wired or gone'
 assert not stale, 'NOT_WIRED entries that are wired or gone: %s' % stale

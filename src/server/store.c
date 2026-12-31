@@ -1123,6 +1123,11 @@ uint64_t server_fragment_refusals(void)
 {
     return __atomic_load_n(&fragment_refusals, __ATOMIC_RELAXED);
 }
+static uint64_t fragment_read_errors;
+uint64_t server_fragment_read_errors(void)
+{
+    return __atomic_load_n(&fragment_read_errors, __ATOMIC_RELAXED);
+}
 static void fragment_refused(const char *op, const char *path, int rc,
                              const char *field, const struct efs_frag_ident *id)
 {
@@ -1872,8 +1877,15 @@ static int read_file_bytes(const char *path,
                            uint8_t *rec, int *rec_ok)
 {
     int fd = server_frag_open(path, O_RDONLY, 0);
-    if (fd < 0)
-        return errno == ENOENT ? EFS_ERR_NOT_FOUND : EFS_ERR_IO;
+    if (fd < 0) {
+        int err = errno;
+        if (err == ENOENT)
+            return EFS_ERR_NOT_FOUND;
+        __atomic_add_fetch(&fragment_read_errors, 1, __ATOMIC_RELAXED);
+        efs_telemetry_log(0, "store: fragment read error path=%s errno=%d (%s)\n",
+                          path, err, strerror(err));
+        return EFS_ERR_IO;
+    }
     /* One aligned read carries the payload and, when asked, the tail page.
      * Only a whole tail page is this build's layout; anything shorter (a
      * torn write, a bare 128-byte record) has no record. */
@@ -1887,17 +1899,47 @@ static int read_file_bytes(const char *path,
         return EFS_ERR_NOMEM;
     }
     ssize_t n = server_frag_pread(fd, aligned, alloc, 0);
+    int read_err = n < 0 ? errno : 0;
     *got = n > 0 ? (uint32_t)((size_t)n < want_len ? (size_t)n : want_len) : 0;
     memcpy(buf, aligned, *got);
     if (rec && rec_ok && n > 0) {
         *rec_ok = n == (ssize_t)span + 4096;
-        if (*rec_ok)
+        if (*rec_ok) {
             memcpy(rec, aligned + span, EFS_FRAG_RECORD_BYTES);
+            struct stat st;
+            if (fstat(fd, &st) == 0 && (uint64_t)st.st_size > (uint64_t)span + 4096u) {
+                static pthread_mutex_t longer_mu = PTHREAD_MUTEX_INITIALIZER;
+                static struct { dev_t dev; ino_t ino; int used; } seen[256];
+                static unsigned seen_next;
+                int already = 0;
+                pthread_mutex_lock(&longer_mu);
+                for (unsigned i = 0; i < 256; i++) {
+                    if (seen[i].used && seen[i].dev == st.st_dev && seen[i].ino == st.st_ino) {
+                        already = 1;
+                        break;
+                    }
+                }
+                if (!already) {
+                    unsigned slot = seen_next++ & 255u;
+                    seen[slot].dev = st.st_dev;
+                    seen[slot].ino = st.st_ino;
+                    seen[slot].used = 1;
+                }
+                pthread_mutex_unlock(&longer_mu);
+                if (!already)
+                    efs_telemetry_log(0, "store: fragment longer than written path=%s size=%lld expected=%zu\n",
+                                      path, (long long)st.st_size, (size_t)span + 4096u);
+            }
+        }
     }
     free(aligned);
     close(fd);
-    if (n < 0)
+    if (n < 0) {
+        __atomic_add_fetch(&fragment_read_errors, 1, __ATOMIC_RELAXED);
+        efs_telemetry_log(0, "store: fragment read error path=%s errno=%d (%s)\n",
+                          path, read_err, strerror(read_err));
         return EFS_ERR_IO;
+    }
     return EFS_OK;
 }
 
@@ -3683,8 +3725,9 @@ static int read_fragment_verified(struct efsd_server *s, struct efs_export *ex,
             (failed == EFS_ERR_NOT_FOUND && rc != EFS_ERR_NOT_FOUND))
             failed = rc;
     }
-    /* K490: every miss counts, whatever was asked for: a member cannot tell a lost fragment from one it never had. */
-    __atomic_add_fetch(&s->put_lost_finds, 1, __ATOMIC_ACQ_REL);
+    /* K490/K677: count plain misses separately from drive I/O read errors. */
+    if (failed != EFS_ERR_IO)
+        __atomic_add_fetch(&s->put_lost_finds, 1, __ATOMIC_ACQ_REL);
     return failed;
 }
 
