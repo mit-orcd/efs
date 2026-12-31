@@ -9,12 +9,14 @@ your tooling declines a step, write NOTRUN with the reason in one line, do not t
 with the next step. Never more than three things running at once.
 
 THE CODE
-Commit 7a1711b8fcea of /Users/mike/git/efs (local devel, not pushed): release 1.0.4 plus the new metadata
-engine, protocol 33, store version 19. Do not switch branches or commit in /Users/mike/git/efs, and do not
-work in /Users/mike/git/efs-wt-astra-meta-105 (another agent's). Bring the commit to the hosts and build it
-the way you brought and built the tag for package F, into new directories whose names start with astra2-f3-.
-If the build or the first start of the members does not succeed, write what it printed, mark the rest
-NOTRUN, and stop.
+Astra's local branch astra/meta-105 at commit d64164fe8b78 (in the repository /Users/mike/git/efs; worktree
+/Users/mike/git/efs-wt-astra-meta-105, which belongs to the first Astra agent: read the commit from the
+repository, change nothing in that directory). It is devel 7a1711b8fcea (release 1.0.4 plus the new metadata
+engine, protocol 33, store version 19) plus five commits of the first agent. Use exactly that commit even if
+the branch has moved on; name it in every table heading. Do not switch branches or commit in
+/Users/mike/git/efs. Bring the commit to the hosts and build it the way you brought and built the tag for
+package F, into new directories whose names start with astra2-f3-. If the build or the first start of the
+members does not succeed, write what it printed, mark the rest NOTRUN, and stop.
 
 WHAT TO READ FIRST (only these, at that commit)
 - docs/using/benchmarks.md: the efs-bench commands and their limit (keep --size well below 256M).
