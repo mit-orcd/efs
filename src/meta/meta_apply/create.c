@@ -197,8 +197,11 @@ static int create_file_batch(struct efs_kv *kv, const struct efs_meta_attrs *at,
     if (rc != EFS_OK)
         return rc;
 
+    /* Serialized apply still owns the row validated above. The session,
+     * replay and name-intent probes do not change the parent's layout. */
     rc = capture ? dent_get(kv, shard, parent, name, &dent)
-                 : efs_meta_apply_lookup(kv, parent, name, &dent);
+                 : efs_meta_apply_lookup_row_tx(kv, &parent_row, name,
+                                                NULL, NULL, &dent);
     /* Migration tombstones can remain after FINISH. Match HASHED lookup
      * semantics without falling back to the foreign local key. */
     if (capture && rc == EFS_OK && dent.type == EFS_META_DENT_TOMBSTONE)

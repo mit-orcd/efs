@@ -87,7 +87,8 @@ int efs_kv_lsm_scan_yield(struct efs_kv *, const uint8_t *, uint32_t, uint32_t,
 #define EFS_KV_READER_PACK_V2 2u
 #define EFS_KV_READER_SYMLINK 4u /* targets and EXCL values through 4095 bytes */
 #define EFS_KV_READER_WAL_NUMBERED 8u /* the log is wal.<n>; every store this build writes */
-#define EFS_KV_READER_SUPPORTED (EFS_KV_READER_PACK_V2 | EFS_KV_READER_SYMLINK | EFS_KV_READER_WAL_NUMBERED)
+#define EFS_KV_READER_OPID32 16u /* can retain and replay 32 unacknowledged replies */
+#define EFS_KV_READER_SUPPORTED (EFS_KV_READER_PACK_V2 | EFS_KV_READER_SYMLINK | EFS_KV_READER_WAL_NUMBERED | EFS_KV_READER_OPID32)
 int efs_kv_lsm_require_reader(struct efs_kv *, uint32_t required);
 
 /* Test/maintenance hooks. flush returns once every applied record is in a
@@ -207,6 +208,11 @@ int efs_kv_lsm_view_export(struct efs_kv_lsm_view *v, uint8_t group,
 struct efs_kv_lsm_snapshot;
 int efs_kv_lsm_snapshot_pin(struct efs_kv *kv, uint64_t mt_limit,
                             struct efs_kv_lsm_snapshot **out);
+/* Capture while the caller holds the Raft apply mutex. Never wait for
+ * the KV writer and never change the live memtables. AGAIN means drop
+ * that mutex and retry the whole capture. Same budget and lifetime. */
+int efs_kv_lsm_snapshot_try_pin(struct efs_kv *kv, uint64_t mt_limit,
+                                struct efs_kv_lsm_snapshot **out);
 /* Private source scans admit at most 256 relevant segments and 128 KiB per
  * block (under 33 MiB iterator/merge scratch). Wider/oversized inputs return
  * BUSY; authoritative live reads/writes retain their existing limits. */
@@ -247,6 +253,9 @@ int efs_kv_lsm_transaction_revision(struct efs_kv *kv,uint64_t *out);
  * `ino` reduces to (hash collisions only add changes). Never repeats within a
  * process, a reopen included. 0 = do not reuse anything. */
 uint64_t efs_kv_lsm_ino_revision(struct efs_kv *kv, efs_ino_t ino);
+/* Same open store only. Dentries and their intents share this counter.
+ * UINT64_MAX means no proof, including while reading staged writes. */
+uint64_t efs_kv_lsm_dir_revision(struct efs_kv *kv, uint32_t shard);
 int efs_kv_lsm_snapshot_transaction_revision(struct efs_kv_lsm_snapshot *s,uint64_t *out);
 /* Diagnostic hints only, under the same lock/cut as transaction revision.
  * Eight saturating counters: INTENT/GUARD/REDUCE/DECISION, PUT then DEL.
@@ -264,8 +273,8 @@ int efs_kv_lsm_snapshot_revisions(struct efs_kv_lsm_snapshot *s,
                                   uint64_t *out, uint32_t n);
 
 
-/* Block until background compaction has caught up (n_l0 below the
- * trigger and no compaction in progress). */
+/* Wait for background compaction to drain below the file trigger or
+ * exhaust mergeable ranges, with no compaction still in progress. */
 int efs_kv_lsm_quiesce(struct efs_kv *kv);
 
 /* W44 step a: what the CALLING THREAD's prefix scans (merge_scan) did

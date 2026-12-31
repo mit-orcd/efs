@@ -17,7 +17,10 @@
 
 #define EFS_OPID_UUID_LEN    16
 #define EFS_OPID_BITMAP_BITS 64
-#define EFS_OPID_REPLY_CACHE 16
+/* One reply for every identity a client can keep outstanding. The
+ * sequence span must fit even when the oldest request is still missing. */
+#define EFS_OPID_REPLY_CACHE 32
+_Static_assert(EFS_OPID_REPLY_CACHE <= EFS_OPID_BITMAP_BITS, "operation replay window exceeds the completion bitmap");
 
 struct efs_opid {
     uint8_t client_uuid[EFS_OPID_UUID_LEN];
@@ -79,7 +82,8 @@ int efs_opid_complete(struct efs_opid_window *w, const struct efs_opid *id,
  * driven by a timer. */
 int efs_opid_ack(struct efs_opid_window *w, uint64_t contiguous_ack);
 
-#define EFS_OPID_VAL_MAX 512
+/* Header followed by one big-endian seq, rc, ino and extra per reply. */
+#define EFS_OPID_VAL_MAX (41u + 28u * EFS_OPID_REPLY_CACHE)
 int efs_opid_window_pack(const struct efs_opid_window *w, uint8_t *out, uint32_t *len);
 int efs_opid_window_unpack(struct efs_opid_window *w, const uint8_t *in, uint32_t len);
 

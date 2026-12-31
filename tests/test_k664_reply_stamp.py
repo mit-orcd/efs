@@ -35,6 +35,7 @@ NONE = {
         'GET_CHUNK', 'PUT_CHUNK', 'REBUILD_PUT', 'PUT_ORPHAN_DELETE', 'PUT_SEGMENT', 'GET_SEGMENT', 'SEGMENT_AUDIT',
         'GC_SEGMENT_BATCH', 'GC_FRAG_BATCH', 'GC_INODE_BATCH', 'DATA_COMMIT', 'DATA_PROVE', 'PACK_COMPACT')},
     'STORAGE_SESSION_FENCE': 'session epochs only grow',
+    'MODE_REFUSED': 'the refusal a metadata-only member answers a storage request with; nothing read from the store',
     **{n: 'the raft protocol and its administration' for n in (
         'RAFT', 'RAFT_STATUS', 'RAFT_RESYNC', 'RAFT_STEP_DOWN', 'KV_DIGEST')}}
 listed = STAMPED + OWN + RESENT + KEPT + INSIDE + list(PENDING) + list(NONE)

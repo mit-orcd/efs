@@ -118,7 +118,8 @@ void __wrap_efs_raft_snap_import_drop(struct efs_raft *r, uint64_t incl, uint64_
 uint64_t __wrap_efs_raft_term(const struct efs_raft *r) { (void)r; return 0; }
 int __wrap_efs_raft_apply_failed(const struct efs_raft *r) { (void)r; return 0; } /* K545: r is a stand-in here */
 uint64_t __wrap_efs_raft_commit(const struct efs_raft *r) { (void)r; return 0; }
-int __wrap_efs_raft_leader(const struct efs_raft *r) { (void)r; return -1; }
+static int leader_peer = -1;
+int __wrap_efs_raft_leader(const struct efs_raft *r) { (void)r; return leader_peer; }
 uint64_t __wrap_efs_raft_read_round(const struct efs_raft *r) { (void)r; return 0; }
 int __wrap_efs_raft_read_pending(const struct efs_raft *r) { (void)r; return 0; }
 uint64_t __wrap_efs_raft_read_index(const struct efs_raft *r) { (void)r; return 0; }
@@ -150,7 +151,7 @@ static void run_captured(struct efs_raft_host *h, void (*fn)(struct efs_raft_hos
     close(saved);
     n = pread(fd, line, cap - 1, 0);
     close(fd);
-    unlink(path);
+    if (!getenv("EFS_TEST_KEEP_WORK")) unlink(path);
     line[n < 0 ? 0 : n] = 0;
 }
 
@@ -328,7 +329,7 @@ static void test_hard_error_requests_resync(void)
     close(saved);
     n = pread(fd, line, sizeof(line) - 1, 0);
     close(fd);
-    unlink(path);
+    if (!getenv("EFS_TEST_KEEP_WORK")) unlink(path);
     if (n < 0) n = 0;
     line[n] = 0;
     CHECK(strstr(line, "raft-snap: import failed group=0 incl=") != NULL &&
@@ -1338,7 +1339,7 @@ static int k199_apply(struct host_group *g, uint64_t index, const uint8_t *cmd, 
     close(saved);
     n = pread(fd, line, cap - 1, 0);
     close(fd);
-    unlink(path);
+    if (!getenv("EFS_TEST_KEEP_WORK")) unlink(path);
     line[n < 0 ? 0 : n] = 0;
     return rc;
 }
@@ -1354,6 +1355,8 @@ static void k199_make(struct fixture *f)
     CHECK(efs_test_mkdtemp(f->dir) != NULL, "tmpdir");
     f->h = calloc(1, sizeof(*f->h));
     CHECK(f->h != NULL, "host");
+    f->h->s = calloc(1, sizeof(*f->h->s)); /* zeroed: a normal member */
+    CHECK(f->h->s != NULL, "server");
     snprintf(sub, sizeof(sub), "%s/host", f->dir);
     f->h->kv = efs_kv_lsm_open(sub, &nosync);
     CHECK(f->h->kv != NULL && pthread_mutex_init(&f->h->mu, NULL) == 0, "open host kv");
@@ -1529,6 +1532,203 @@ static void test_imported_intent_is_swept(void)
     fixture_free(&f);
 }
 
+/* D173: a metadata-only member refuses, with one line, a row or command its mode never writes: an image is not
+ * applied, a log entry is not stepped, and either way the replica takes no more raft messages. */
+static int stepped, stood_down;
+int __wrap_efs_raft_recv_batch(struct efs_raft *r, const struct efs_raft_msg *msgs, uint32_t n)
+{
+    (void)r; (void)msgs;
+    stepped += (int)n;
+    return EFS_OK;
+}
+void __wrap_efs_raft_allow_campaign(struct efs_raft *r, int allow) { (void)r; (void)allow; }
+void __wrap_efs_raft_step_down(struct efs_raft *r) { (void)r; stood_down++; }
+
+static int lines(const char *log, const char *word)
+{
+    int n = 0;
+    for (const char *p = log; (p = strstr(p, word)) != NULL; p += strlen(word))
+        n++;
+    return n;
+}
+
+static void metadata_member(struct fixture *f)
+{
+    struct host_group *g = &f->h->g[0];
+    f->h->s->member_mode = EFS_MEMBER_MODE_METADATA;
+    g->r = calloc(1, 1u << 20); /* never dereferenced beyond zeros: every raft call here is wrapped or a getter */
+    g->hosted = 1;
+    f->h->pump_efd = eventfd(0, EFD_NONBLOCK);
+    CHECK(g->r && f->h->pump_efd >= 0, "metadata member");
+    CHECK(pthread_mutex_init(&f->h->inbox_mu, NULL) == 0, "inbox mutex");
+}
+
+static void feed(struct efs_raft_host *h, uint8_t type, uint8_t tag, uint8_t sub);
+
+static void test_metadata_member_image(uint8_t kind)
+{
+    struct fixture f;
+    struct host_group *g;
+    char line[4096], line2[4096];
+
+    extra_kind = kind;
+    fixture_make(&f);
+    extra_kind = 0;
+    metadata_member(&f);
+    g = &f.h->g[0];
+    leader_peer = 2;
+    imported_calls = resync_calls = 0;
+    CHECK(send_chunk(&f) == EFS_ERR_BUSY, "queued");
+    pass_captured(f.h, line, sizeof(line));
+    pump_captured(f.h, line2, sizeof(line2));
+    for (int i = 0; i < 64; i++)
+        host_snap_import_pump(f.h);
+    if (!kind) {
+        CHECK(imported_calls == 1 && converged(&f) && !g->incompatible, "a metadata image is installed");
+    } else {
+        CHECK(!imported_calls, "not installed");
+        for (uint32_t i = 1; i <= N_HOST_HI; i++) {
+            uint8_t k[64], v[VLEN + 8], want[VLEN];
+            uint32_t kl, vl = sizeof(v);
+            int rc;
+            CHECK(efs_kv_key_inode(1, i, k, &kl) == EFS_OK, "key");
+            rc = efs_kv_get(f.h->kv, k, kl, v, &vl);
+            memset(want, (int)(i + 1), sizeof(want));
+            CHECK(i < N_HOST_LO ? rc == EFS_ERR_NOT_FOUND : rc == EFS_OK && vl == VLEN && !memcmp(v, want, VLEN),
+                  "the store holds what it held before");
+        }
+        CHECK(lines(line, "REFUSED") + lines(line2, "REFUSED") == 1, "one line");
+        CHECK(strstr(line2, "REFUSED group=0 from peer=2 index=10 term=1 ") && strstr(line2, "kind="),
+              "it names the group, the sender, the index, the term and the kind");
+        CHECK(g->mode_kind == kind && !g->mode_tag, "status shows the kind");
+        CHECK(g->incompatible && g->import_state == SNAP_IMP_IDLE && !g->import_dirty && !g->import_block &&
+              !snap_import_pending(f.h, g) && access(g->import_path, F_OK) && !resync_calls,
+              "halted; the image is gone, nothing is pending and no new one is asked for");
+        /* the leader goes on sending: none of it reaches the core */
+        stepped = 0;
+        feed(f.h, EFS_RAFT_MSG_SNAP_REQ, 1, 0);
+        run_captured(f.h, drain_inbox, line, sizeof(line));
+        feed(f.h, EFS_RAFT_MSG_AE_REQ, EFS_MD_CMD_CREATE, 0);
+        run_captured(f.h, drain_inbox, line2, sizeof(line2));
+        CHECK(!stepped && g->import_state == SNAP_IMP_IDLE && g->part_fd < 0 && !lines(line, "REFUSED") &&
+              !lines(line2, "REFUSED"), "a resent image or entry is dropped without a line");
+    }
+    leader_peer = -1;
+    close(f.h->pump_efd);
+    free(g->r);
+    fixture_free(&f);
+}
+
+static void feed(struct efs_raft_host *h, uint8_t type, uint8_t tag, uint8_t sub)
+{
+    static struct efs_raft_msg m;
+    static uint8_t cmd[8];
+    uint8_t wire[512], *buf;
+    uint32_t len = 0;
+
+    memset(&m, 0, sizeof(m));
+    cmd[0] = tag;
+    cmd[1] = sub;
+    m.type = type;
+    m.from = 2;
+    m.term = 3;
+    m.prev_index = 40;
+    m.prev_term = 3;
+    m.nentries = 1;
+    m.entries[0].term = 3;
+    m.entries[0].cmd = cmd;
+    m.entries[0].clen = sizeof(cmd);
+    CHECK(efs_wire_raft_encode(&m, wire, sizeof(wire), &len) == EFS_OK, "encode");
+    buf = malloc(len);
+    CHECK(buf != NULL, "frame");
+    memcpy(buf, wire, len);
+    h->inbox[0] = (struct host_inbox_item){.buf = buf, .len = len};
+    h->inbox_n = 1;
+    h->inbox_bytes = len;
+}
+
+static void test_metadata_member_entry(void)
+{
+    struct fixture f;
+    char line[4096], again[4096];
+
+    fixture_make(&f);
+    metadata_member(&f);
+    stepped = stood_down = 0;
+    feed(f.h, EFS_RAFT_MSG_AE_REQ, EFS_MD_CMD_CREATE, 0);
+    run_captured(f.h, drain_inbox, line, sizeof(line));
+    CHECK(stepped == 1 && !lines(line, "REFUSED"), "an ordinary entry is stepped");
+    feed(f.h, EFS_RAFT_MSG_AE_REQ, EFS_MD_CMD_SESSION, EFS_MD_SESS_DELEGATE);
+    run_captured(f.h, drain_inbox, line, sizeof(line));
+    CHECK(stepped == 1 && lines(line, "REFUSED") == 1 && stood_down == 1, "refused once, halted");
+    CHECK(f.h->g[0].mode_tag == EFS_MD_CMD_SESSION && f.h->g[0].mode_sub == EFS_MD_SESS_DELEGATE, "status shows it");
+    CHECK(strstr(line, "REFUSED group=0 from peer=2 index=41 term=3 ") && strstr(line, "sub=23"),
+          "it names the sender, the group, the index and the sub");
+    feed(f.h, EFS_RAFT_MSG_AE_REQ, EFS_MD_CMD_SESSION, EFS_MD_SESS_DELEGATE);
+    run_captured(f.h, drain_inbox, line, sizeof(line));
+    feed(f.h, EFS_RAFT_MSG_AE_REQ, EFS_MD_CMD_CREATE, 0);
+    run_captured(f.h, drain_inbox, again, sizeof(again));
+    CHECK(stepped == 1 && !lines(line, "REFUSED") && !lines(again, "REFUSED"),
+          "nothing more is stepped or printed for the group");
+    close(f.h->pump_efd);
+    free(f.h->g[0].r);
+    fixture_free(&f);
+}
+
+/* D173: a PREPARE that cannot be decoded halts too, and the line says that, not that the mode never writes it. */
+static void test_metadata_member_undecodable_entry(void)
+{
+    struct fixture f;
+    char line[4096];
+
+    fixture_make(&f);
+    metadata_member(&f);
+    stepped = 0;
+    feed(f.h, EFS_RAFT_MSG_AE_REQ, EFS_MD_CMD_PREPARE, 0);
+    run_captured(f.h, drain_inbox, line, sizeof(line));
+    CHECK(!stepped && lines(line, "REFUSED") == 1 && strstr(line, "the command could not be decoded") &&
+          !strstr(line, "never holds it"), "halted, and it says the command is damaged");
+    close(f.h->pump_efd);
+    free(f.h->g[0].r);
+    fixture_free(&f);
+}
+
+/* D173: an image that cannot be read is a failed import as on any member, asked for again and never a refusal. */
+static void test_metadata_member_unreadable_image(uint8_t kind)
+{
+    struct fixture f;
+    struct host_group *g;
+    char line[4096];
+
+    extra_kind = kind;
+    fixture_make(&f);
+    extra_kind = 0;
+    metadata_member(&f);
+    g = &f.h->g[0];
+    imported_calls = 0;
+    /* damage: the tail cut off, or, with a refused row in the image, bytes after its last row (that row sorts last) */
+    uint8_t *bad = calloc(1, f.img_len + 5);
+    CHECK(bad != NULL, "image copy");
+    memcpy(bad, f.img, f.img_len);
+    CHECK(host_snap_chunk(g, INCL, 1, 0, bad, (uint32_t)(kind ? f.img_len + 5 : f.img_len - 5), 1) == EFS_ERR_BUSY,
+          "queued");
+    free(bad);
+    pass_captured(f.h, line, sizeof(line));
+    pump_captured(f.h, line, sizeof(line));
+    CHECK(strstr(line, "raft-snap: import failed group=0 incl=10 ") && !lines(line, "REFUSED") &&
+          !g->incompatible && !g->mode_refused && g->import_state == SNAP_IMP_IDLE && !g->import_block,
+          "a failed import, not a refusal");
+    CHECK(send_chunk(&f) == EFS_ERR_BUSY, "the image is taken again");
+    host_snap_import_pass(f.h);
+    for (int i = 0; i < 64 && !imported_calls; i++)
+        host_snap_import_pump(f.h);
+    if (!kind)
+        CHECK(imported_calls == 1 && converged(&f), "and installed");
+    close(f.h->pump_efd);
+    free(g->r);
+    fixture_free(&f);
+}
+
 #ifndef SNAP_PUMP_NO_MAIN /* tests/test_k631_resync_view.c includes this fixture */
 int main(void)
 {
@@ -1555,6 +1755,21 @@ int main(void)
     test_settle_rewinds_applied_file(1);
     test_settle_rewinds_applied_file(0);
     test_settle_quiesces_workers();
+    test_metadata_member_entry();
+    test_metadata_member_undecodable_entry();
+    test_metadata_member_image(0);
+    test_metadata_member_image(EFS_KV_KIND_DELEGATION);
+    /* no wrapper carries a refused kind past the check */
+    int (*wraps[])(const uint8_t *, uint32_t, uint8_t *, uint32_t *) = {
+        efs_kv_key_ver, efs_kv_key_intent, efs_kv_key_guard_prefix, efs_kv_key_reduce_prefix,
+    };
+    for (size_t i = 0; i < sizeof(wraps) / sizeof(wraps[0]); i++) {
+        extra_wrap = wraps[i];
+        test_metadata_member_image(EFS_KV_KIND_DELEGATION);
+    }
+    extra_wrap = NULL;
+    test_metadata_member_unreadable_image(0);
+    test_metadata_member_unreadable_image(EFS_KV_KIND_DELEGATION); /* damage wins over a refused row before it */
     test_stale_settle_cannot_clear_mixed_store();
     test_unreadable_mark_is_written();
     test_dirty_without_mark_marks_before_first_batch();

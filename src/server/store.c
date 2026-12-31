@@ -1,5 +1,6 @@
 #include "efs/settings.h"
 #include "server_internal.h"
+#include "storage_port.h"
 #include "storage_roots.h"
 #ifndef EFS_BENCH_BUILD
 #include "directory_sync_group.h"

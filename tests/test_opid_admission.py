@@ -37,10 +37,23 @@ static void vic_note(const struct efs_inode *n) __attribute__((unused));static v
 #include <time.h>
 #include <stdatomic.h>
 struct efs_client g_client;
+static void rpc_learn_create_leader(efs_ino_t p,const struct efs_msg_inode_reply*r){(void)p;(void)r;}
 static void collect_idle_edge(void){}
 static pthread_mutex_t opid_mu=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t opid_cv=PTHREAD_COND_INITIALIZER;
 static pthread_cond_t opid_turn_cv=PTHREAD_COND_INITIALIZER;
+static unsigned changes, turns, turn_sleeps;
+static int record_wake(pthread_cond_t *cv) {
+    if(cv==&opid_cv) changes++;
+    if(cv==&opid_turn_cv) turns++;
+    return pthread_cond_broadcast(cv);
+}
+static int record_wait(pthread_cond_t *cv,pthread_mutex_t *mu,const struct timespec *until) {
+    if(cv==&opid_turn_cv) turn_sleeps++;
+    return pthread_cond_timedwait(cv,mu,until);
+}
+#define pthread_cond_broadcast record_wake
+#define pthread_cond_timedwait record_wait
 static uint64_t test_deadline;
 static atomic_int cancelled;
 static uint64_t mono_ms(void) {struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
@@ -83,6 +96,7 @@ int efs_client_session_check(void) {
 static int rpc_writer_retry_pause(unsigned attempt) {(void)attempt;usleep(10000);return efs_client_rpc_past_deadline()?EFS_ERR_BUSY:EFS_OK;}
 
 static uint64_t last_ack,last_seq;
+static efs_ino_t owner_parent;
 static int rpc_status_to_efs(uint8_t status) { return status?EFS_ERR_IO:EFS_OK; }
 static int send_msg(uint8_t type,const void *buf,uint32_t length,void *out,uint32_t outlen) {
     assert(!dir_locks);assert(!pthread_mutex_trylock(&g_client.idx_mu));pthread_mutex_unlock(&g_client.idx_mu);
@@ -92,15 +106,18 @@ static int send_msg(uint8_t type,const void *buf,uint32_t length,void *out,uint3
     assert(efs_opid_req_valid(&q));last_ack=q.ack;last_seq=q.id.seq;
     assert(outlen==sizeof(struct efs_msg_inode_reply));memset(out,0,outlen);
     struct efs_msg_inode_reply *reply=out;reply->inode.parent=1;reply->inode.ino=42;
+    if(type==EFS_MSG_INODE_CREATE){
+        struct efs_msg_inode_create req;memcpy(&req,buf,sizeof(req));reply->inode.parent=req.parent;
+    }
     strcpy(reply->inode.name,"test");return EFS_OK;
 }
 static int rpc_send_recv_owner(efs_ino_t ino,uint8_t type,const void *buf,uint32_t length,
                               uint8_t reply,void *out,uint32_t outlen) {
-    (void)ino;(void)reply;return send_msg(type,buf,length,out,outlen);
+    owner_parent=ino;(void)reply;return send_msg(type,buf,length,out,outlen);
 }
 static int rpc_send_recv_dual(uint8_t type,const void *buf,uint32_t length,uint8_t reply,
                               void *out,uint32_t outlen,int unused) {
-    (void)reply;(void)unused;return send_msg(type,buf,length,out,outlen);
+    owner_parent=0;(void)reply;(void)unused;return send_msg(type,buf,length,out,outlen);
 }
 '''+'\n'.join(function(name) for name in ('opid_seed_locked','opid_take_locked','opid_begin','opid_end','opid_suffix',
                                         'rpc_create_target','efs_client_rpc_create','efs_client_rpc_symlink','efs_client_rpc_unlink',
@@ -148,11 +165,15 @@ int main(void) {
     uint64_t begin=mono_ms();test_deadline=begin+20;
     assert(opid_begin(&q)<0 && !q.id.seq && g_client.opid_next==next);
     assert(mono_ms()-begin<200);test_deadline=0;
+    assert(turn_sleeps>0);
+    changes=turns=0;
     opid_end(7);
+    assert(changes==1 && turns==0);
     /* A free object slot is insufficient: higher known sequences are still
      * unacknowledgeable while the oldest remains unresolved. */
     assert(efs_client_rpc_unlink(1,1,"test",0,NULL)==EFS_ERR_BUSY && !calls);
     opid_end(0);
+    assert(changes==2 && turns==1);
     assert(efs_client_rpc_unlink(1,1,"test",0,NULL)==EFS_OK);
     assert(calls==1 && last_seq==next && last_ack==held[1].id.seq-1);
     assert(g_client.opid_inflight[1]==held[1].id.seq);
@@ -176,7 +197,7 @@ int main(void) {
     for(unsigned i=0;i<EFS_OPID_REPLY_CACHE;i++)assert(!pthread_join(workers[i],NULL));
     pthread_attr_destroy(&attr);
     assert(efs_client_rpc_unlink(1,1,"test",0,NULL)==EFS_OK && calls==before+1);
-    puts("16 simultaneous production identity owners: unique slots/sequences, saturation refuses four mutations, released admission recovers PASS");
+    printf("%u simultaneous production identity owners: unique slots/sequences, saturation refuses four mutations, released admission recovers PASS\n", (unsigned)EFS_OPID_REPLY_CACHE);
     /* A later completed burst cannot reuse the oldest live receipt slot.
      * CREATE waits before allocation, then emits exactly one new identity. */
     for(int i=0;i<EFS_OPID_REPLY_CACHE;i++)assert(opid_begin(&held[i])>=0);
@@ -282,6 +303,18 @@ int main(void) {
     fake_scope=1;fake_stall=3;begin=mono_ms();assert(opid_begin(&q)<0 && mono_ms()-begin<500);
     fake_scope=fake_stall=0;
     for(int i=0;i<EFS_OPID_REPLY_CACHE;i++)opid_end(i);
+    /* Nested directory requests prefer the parent group only when every
+     * voter hosts both groups. Root, unknown and larger sets stay dual. */
+    for(unsigned nodes=0;nodes<=4;nodes++){
+        g_client.node_count=nodes;
+        for(efs_ino_t parent=EFS_ROOT_INO;parent<=3;parent++){
+            owner_parent=99;before=calls;next=g_client.opid_next;
+            assert(efs_client_rpc_create(1,parent,"test",S_IFDIR|0700,0,0,0,NULL,NULL)==EFS_OK);
+            assert(calls==before+1 && last_seq==next && g_client.opid_next==next+1);
+            assert(owner_parent==((parent!=EFS_ROOT_INO && nodes>=1 && nodes<=3)?parent:0));
+        }
+    }
+    puts("MKDIR owner routing and one identity per request PASS");
     before=calls;
     g_client.opid_next=UINT64_MAX;
     begin=mono_ms();test_deadline=begin+3000;

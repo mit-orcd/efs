@@ -137,6 +137,7 @@ static int dir_scan_one(struct efs_kv *kv, uint32_t shard, efs_ino_t dir,
 struct dir_names {
     struct efs_kv *kv;
     char names[DIR_TX_SCAN_MAX][EFS_MAX_NAME];
+    struct efs_meta_dentry *decoded;
     uint32_t prefix, count, limit;
     uint32_t *remaining;
     int full, rc, intent;
@@ -159,8 +160,7 @@ static int dir_names_cb(void *user, const uint8_t *key, uint32_t kl,
     }
     if (a->count == a->limit) { a->full = 1; return 1; }
     if (!a->intent) {
-        struct efs_meta_dentry d;
-        int rc = unpack_dentry(val, vl, &d);
+        int rc = unpack_dentry(val, vl, &a->decoded[a->count]);
         if (rc != EFS_OK) {
             a->rc = efs_kv_decode_result(a->kv, key, kl, rc);
             return a->rc;
@@ -207,8 +207,14 @@ static int dir_scan_one_tx(struct efs_kv *kv, uint32_t shard, efs_ino_t dir,
                             efs_txn_coord_fn coord, void *ctx,
                             const struct efs_meta_row *split_local)
 {
-    struct dir_names *a = calloc(2, sizeof(*a));
-    if (!a) return EFS_ERR_NOMEM;
+    struct dir_page {
+        struct dir_names stream[2];
+        struct efs_meta_dentry base[DIR_TX_SCAN_MAX];
+    };
+    struct dir_page *page = calloc(1, sizeof(*page));
+    if (!page) return EFS_ERR_NOMEM;
+    struct dir_names *a = page->stream;
+    a[1].decoded = page->base;
     uint32_t limit = s->max - s->n;
     if (limit > DIR_TX_SCAN_MAX) limit = DIR_TX_SCAN_MAX;
     /* Each stream reserves its candidate limit plus a lookahead and the
@@ -220,9 +226,15 @@ static int dir_scan_one_tx(struct efs_kv *kv, uint32_t shard, efs_ino_t dir,
         a[i].limit = limit;
         a[i].remaining = s->remaining;
     }
+    uint64_t rev = split_local ? UINT64_MAX : efs_kv_lsm_dir_revision(kv, shard);
     int rc = dir_names_scan(kv, shard, dir, after, &a[0]);
     if (rc == EFS_OK) rc = dir_names_scan(kv, shard, dir, after, &a[1]);
-    if (rc != EFS_OK) { free(a); return rc; }
+    if (rc != EFS_OK) { free(page); return rc; }
+    /* A complete empty intent range and unchanged shard across both scans
+     * give us the transactional values at this cut. No lock spans the two
+     * scans or a coordinator call. Any doubt takes the point-read path. */
+    int reuse = rev != UINT64_MAX && !a[0].count && !a[0].full &&
+                rev == efs_kv_lsm_dir_revision(kv, shard);
     const char *frontier = NULL;
     for (unsigned k = 0; k < 2; ++k)
         if (a[k].full && a[k].count &&
@@ -249,7 +261,10 @@ static int dir_scan_one_tx(struct efs_kv *kv, uint32_t shard, efs_ino_t dir,
             uint32_t hashed = efs_kv_lane_shard(dir, lane);
             rc = dent_get_tx(kv, hashed, dir, name, coord, ctx, &d);
         }
-        if (rc == EFS_ERR_NOT_FOUND)
+        if (reuse) {
+            d = page->base[j];
+            rc = EFS_OK;
+        } else if (rc == EFS_ERR_NOT_FOUND)
             rc = dent_get_tx(kv, shard, dir, name, coord, ctx, &d);
         else if (rc == EFS_OK)
             defer = (split_local->used_shards & (1ULL << lane)) != 0;
@@ -265,7 +280,7 @@ static int dir_scan_one_tx(struct efs_kv *kv, uint32_t shard, efs_ino_t dir,
         if (cmp >= 0) ++j;
     }
     s->full = a[0].full || a[1].full || i < a[0].count || j < a[1].count;
-    free(a);
+    free(page);
     return rc;
 }
 

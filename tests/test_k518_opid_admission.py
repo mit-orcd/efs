@@ -6,8 +6,8 @@ end), compiled into one unit. Stepped clock: clock_gettime and pthread_cond_time
 only the test moves; a waiter re-reads it at each 1 ms real wake-up. Stubbed: the RPC deadline (a thread-local here).
 The caller runs in the request shape LL_REQUEST makes: a request end (30 s) and a follow-only scope; every FUSE call does.
 Cases (fake time):
-  A. Sixteen numbers in use. The oldest ends at 7 s; the seventeenth caller, with no RPC deadline, gets a number then.
-  B. Sixteen in use, nothing ends: BUSY at the request's 30 s without progress, not at 1 s.
+  A. All numbers in use. The oldest ends at 7 s; the next caller, with no RPC deadline, gets a number then.
+  B. All numbers in use, nothing ends: BUSY at the request's 30 s without progress, not at 1 s.
   C. A killed caller (interrupted at 300 ms) ends within 10 ms of the kill.
 Red on 545f57fe9: A and B return BUSY at 1 s, C returns at 1 s.
 Usage: test_k518_opid_admission.py
@@ -49,7 +49,13 @@ static int fake_cond_timedwait(pthread_cond_t *cv, pthread_mutex_t *mu, const st
 {
     (void)abs;
     struct timespec real;
+    /* Match opid_turn_cv_init: a wall-clock timestamp on a monotonic
+     * condition would sleep for decades without a broadcast. */
+#ifdef __APPLE__
     clock_gettime(CLOCK_REALTIME, &real);
+#else
+    clock_gettime(CLOCK_MONOTONIC, &real);
+#endif
     real.tv_nsec += 1000000L;
     if (real.tv_nsec >= 1000000000L) { real.tv_sec++; real.tv_nsec -= 1000000000L; }
     return pthread_cond_timedwait(cv, mu, &real);
@@ -67,7 +73,7 @@ int efs_client_rpc_past_deadline(void) { return dl && efs_wait_now_ms() >= dl; }
 '''
 
 TAIL = r'''
-static uint64_t filled[EFS_OPID_REPLY_CACHE]; /* the sixteen numbers in use, oldest first */
+static uint64_t filled[EFS_OPID_REPLY_CACHE]; /* the numbers in use, oldest first */
 static uint64_t filled_seq; /* the oldest number in use */
 static void fill_window(void)
 {
@@ -126,6 +132,7 @@ static void step_to(uint64_t to)
         __atomic_add_fetch(&fake_ms, 10, __ATOMIC_ACQ_REL);
         pthread_mutex_lock(&opid_mu);
         pthread_cond_broadcast(&opid_cv);
+        pthread_cond_broadcast(&opid_turn_cv);
         pthread_mutex_unlock(&opid_mu);
         usleep(500);
     }
@@ -159,7 +166,7 @@ int main(void)
     pthread_t t;
     int a_ok, b_ok, c_ok, d_ok, e_ok, f_ok;
     uint64_t base;
-    /* A: the oldest number ends at 7 s; the 17th caller, in a request, gets a number then */
+    /* A: the oldest number ends at 7 s; the next caller, in a request, gets a number then */
     reset();
     base = fake_ms;
     t = start(&c, 1, 0, 0);

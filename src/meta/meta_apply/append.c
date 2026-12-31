@@ -826,7 +826,7 @@ int efs_meta_capture_append(struct efs_kv *kv, efs_ino_t ino, uint64_t len,
         uint32_t n;
         if (!(row.active_lanes & (1ull << lane))) continue;
         image = &out->images[out->count++];
-        rc = resize_lane_read(kv, ino, row.generation, lane, coord, ctx,
+        rc = resize_lane_read(kv, 0, ino, row.generation, lane, coord, ctx,
                               &pending, image->expected, &n, &stamp);
         if (rc != EFS_OK) return rc;
         rc = efs_kv_key_lane(efs_kv_lane_shard(ino, lane), ino, row.generation,

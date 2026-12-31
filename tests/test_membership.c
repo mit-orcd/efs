@@ -338,6 +338,8 @@ static void store(void)
     CHECK(member_store_learn(&ms, &m4f, err, sizeof(err)) == EFS_ERR_FENCED &&
           ms.state == EFS_MEMBER_PROMISED, "a formation other than the promised one");
     member_store_close(&ms);
+    CHECK(member_store_open_mode(&ms, dir, EFS_MEMBER_MODE_METADATA, 0, 1, NULL, 0, err, sizeof(err))
+          == EFS_ERR_UNSUPPORTED && strstr(err, "mode mismatch"), "retry cannot change a promise");
     CHECK(member_store_open(&ms, dir, 0, NULL, 0, err, sizeof(err)) == EFS_OK &&
           ms.state == EFS_MEMBER_PROMISED && ms.member_id == 2 &&
           efs_membership_equal(&ms.members, &m3), "the promise survives a restart");
@@ -360,6 +362,8 @@ static void store(void)
     CHECK(member_store_learn(&ms, &m3, err, sizeof(err)) == EFS_OK && ms.members.count == 4,
           "an earlier revision keeps the newer");
     member_store_close(&ms);
+    CHECK(member_store_open_mode(&ms, dir, EFS_MEMBER_MODE_METADATA, 0, 1, NULL, 0, err, sizeof(err))
+          == EFS_ERR_UNSUPPORTED && strstr(err, "mode mismatch"), "retry cannot change a formed member");
     /* Restart derives the count (and so the voters) from the newest revision. */
     CHECK(member_store_open(&ms, dir, 0, NULL, 0, err, sizeof(err)) == EFS_OK &&
           ms.state == EFS_MEMBER_FORMED && ms.members.count == 4 && ms.member_id == 2 &&
@@ -447,26 +451,47 @@ static void store(void)
         write_file(dir, "identity.bin", c, sizeof(c));
         CHECK(member_store_open(&ms2, dir, 0, NULL, 0, err, sizeof(err)) == EFS_ERR_UNSUPPORTED &&
               strstr(err, "another version"), err);
+        char reads[32]; /* IDENT_VERSION is private to member_store.c: ident[11] is what this build wrote */
+        snprintf(reads, sizeof(reads), "this build reads %u)", ident[11]);
         memcpy(c, ident, sizeof(c));
         c[11] = 3; /* K218: the version before the pending receipt rows; its own line */
         efs_hash(c, EFS_IDENTITY_FILE_LEN - 32, c + EFS_IDENTITY_FILE_LEN - 32);
         write_file(dir, "identity.bin", c, sizeof(c));
         CHECK(member_store_open(&ms2, dir, 0, NULL, 0, err, sizeof(err)) == EFS_ERR_UNSUPPORTED &&
-              strstr(err, dir) && strstr(err, "another version (3, this build reads 16)") &&
+              strstr(err, dir) && strstr(err, "another version (3, ") && strstr(err, reads) &&
               strstr(err, "format a new cluster"), err);
         memcpy(c, ident, sizeof(c));
         c[11] = 4; /* K226: the version before lock records carried a request number; its own line */
         efs_hash(c, EFS_IDENTITY_FILE_LEN - 32, c + EFS_IDENTITY_FILE_LEN - 32);
         write_file(dir, "identity.bin", c, sizeof(c));
         CHECK(member_store_open(&ms2, dir, 0, NULL, 0, err, sizeof(err)) == EFS_ERR_UNSUPPORTED &&
-              strstr(err, dir) && strstr(err, "another version (4, this build reads 16)") &&
+              strstr(err, dir) && strstr(err, "another version (4, ") && strstr(err, reads) &&
               strstr(err, "format a new cluster"), err);
+        memcpy(c, ident, sizeof(c));
+        c[11] = 18; /* a metadata-only version on a full identity */
+        efs_hash(c, EFS_IDENTITY_FILE_LEN - 32, c + EFS_IDENTITY_FILE_LEN - 32);
+        write_file(dir, "identity.bin", c, sizeof(c));
+        CHECK(member_store_open(&ms2, dir, 0, NULL, 0, err, sizeof(err)) == EFS_ERR_UNSUPPORTED &&
+              strstr(err, dir) && strstr(err, "another version (18, this build reads 19)") &&
+              strstr(err, "format a new cluster"), err);
+        memcpy(c, ident, sizeof(c));
+        c[11] = 16; /* D265: what 1.0.0 to 1.0.4 wrote; no take-over */
+        efs_hash(c, EFS_IDENTITY_FILE_LEN - 32, c + EFS_IDENTITY_FILE_LEN - 32);
+        write_file(dir, "identity.bin", c, sizeof(c));
+        CHECK(member_store_open(&ms2, dir, 0, NULL, 0, err, sizeof(err)) == EFS_ERR_UNSUPPORTED &&
+              strstr(err, dir) && strstr(err, "another version (16, this build reads 19)") &&
+              strstr(err, "format a new cluster"), err);
+        {
+            uint8_t after[EFS_IDENTITY_FILE_LEN];
+            CHECK(read_file(dir, "identity.bin", after, sizeof(after)) == EFS_IDENTITY_FILE_LEN &&
+                  !memcmp(after, c, sizeof(c)), "a declined store is not changed");
+        }
         memcpy(c, ident, sizeof(c));
         c[11] = 15; /* K363: the version with 32-byte fragment checksums */
         efs_hash(c, EFS_IDENTITY_FILE_LEN - 32, c + EFS_IDENTITY_FILE_LEN - 32);
         write_file(dir, "identity.bin", c, sizeof(c));
         CHECK(member_store_open(&ms2, dir, 0, NULL, 0, err, sizeof(err)) == EFS_ERR_UNSUPPORTED &&
-              strstr(err, dir) && strstr(err, "another version (15, this build reads 16)") &&
+              strstr(err, dir) && strstr(err, "another version (15, ") && strstr(err, reads) &&
               strstr(err, "format a new cluster"), err);
         memcpy(c, ident, sizeof(c));
         c[EFS_IDENTITY_REC_AT + 2] = 2; /* record's formation count 2, checksum recomputed */

@@ -321,11 +321,27 @@ enum efs_msg_type {
      * Replicas of a group that applied the same index hold equal digests. */
     EFS_MSG_KV_DIGEST = 249,
     EFS_MSG_KV_DIGEST_REPLY = 250,
+    EFS_MSG_MODE_REFUSED = 251,
     /* K546: does this voter's store hold the inode row, after its own
      * ReadIndex? Request efs_msg_inode_row_read, reply ..._reply. */
     EFS_MSG_INODE_ROWS_READ = 252,       /* 251 is D173's */
     EFS_MSG_INODE_ROWS_READ_REPLY = 253,
 };
+/* MODE_REFUSED payload is exactly [code:u8][request kind:u8]. */
+#define EFS_MODE_REFUSED_CODE 1u
+#define EFS_MODE_REFUSED_LEN 2u
+static inline int efs_mode_refusal_decode(uint8_t kind, const void *payload,
+                                          uint32_t len, uint8_t request)
+{
+    if (kind != EFS_MSG_MODE_REFUSED)
+        return EFS_OK;
+    const uint8_t *data = payload;
+    if (!data || len != EFS_MODE_REFUSED_LEN ||
+        data[0] != EFS_MODE_REFUSED_CODE || data[1] != request)
+        return EFS_ERR_PROTO;
+    return EFS_ERR_METADATA_ONLY;
+}
+
 #define EFS_KV_DIGEST_KINDS 64u
 #define EFS_KV_DIGEST_KEYS 48u
 #define EFS_KV_DIGEST_KEY_MAX 320u
@@ -497,7 +513,9 @@ struct efs_msg_pack_compact_reply {
  * 26 = fragment checksums are 8 bytes (K363); retained abandon, 185/186 (K372); shared with times-fix and K398;
  * 27 = the raft status carries young, log_floor, match_age and image (K475); the declaration and its reply carry the
  * cluster's identity (K398). */
-#define EFS_PROTOCOL_VERSION 32u /* 1.0.4: K625's lease-edge bit; 29 to 31 are other branches'. 28 was 1.0.2 */
+/* 28 was 1.0.2. 31 added member mode, the larger node list and message 251 (D173). 32 was 1.0.4: K625's lease-edge
+ * bit, with a 16-entry reply window. 33 joins them: every peer must also remember all 32 client replies. */
+#define EFS_PROTOCOL_VERSION 33u
 /* features bit: the declaring end is a daemon (peer_pool.c); a client declares 0. */
 #define EFS_HELLO_F_SERVER 1ull
 /* K398: an operator's tool (efs-mgmt, the harnesses): served with cluster 0. Not authentication. */
@@ -840,6 +858,8 @@ struct efs_raft_group_status {
     uint8_t young;   /* K475: the leader began under 2 s ago: an unanswered voter is not yet known */
     uint8_t halted;  /* K507: 1 halted, damaged KV store; 2 halted, any other cause; 3 the member's store failed (K545); 4 its writes stopped, the store not marked bad: a restart ends it */
     uint8_t pad2[1];
+    /* D173: what a metadata-only member's replica refused and halted on; all 0: nothing. tag 0 with a kind: an image */
+    uint8_t refused_tag, refused_sub, refused_kind;
     uint64_t term;
     uint64_t commit_index;
     uint64_t applied_index;
@@ -909,6 +929,7 @@ struct efs_msg_hello {
     uint64_t token;   /* K33: the sender's member-store token (never 0) */
     uint64_t cluster; /* K33: its cluster identity (seed, promised or formed); 0 while joining */
     uint32_t flags;   /* EFS_HELLO_F_* */
+    uint32_t mode;    /* format-time member mode */
 };
 
 /* K33: the sender's store holds a committed membership record (formed);
@@ -932,10 +953,17 @@ struct efs_msg_hello_ack {
      * the committed revision naming it (accepted: assigned_id is its id). */
     uint64_t cluster;
     uint32_t formed; /* 1: the cluster is formed (an addition is queued when pending) */
+    uint32_t mode;
     uint32_t record_len;
     uint8_t record[EFS_MEMBERSHIP_MAX_LEN];
 };
 
+static inline int efs_hello_mode_matches(uint32_t local, uint32_t remote)
+{
+    return local <= 1 && local == remote;
+}
+
+#define EFS_HELLO_REJECT_MODE    6
 #define EFS_HELLO_REJECT_NONE    0
 /* F14: a formed cluster of EFS_MAX_NODES members refuses a joining store;
  * the joiner exits. */
@@ -1008,7 +1036,19 @@ struct efs_msg_bench_put {
 struct efs_msg_list_nodes_reply {
     uint32_t node_count;
     struct efs_node nodes[EFS_MAX_NODES];
+    uint32_t mode;
 };
+
+#define EFS_LIST_NODES_MODE_FULL 0u
+#define EFS_LIST_NODES_MODE_METADATA 1u
+static inline int efs_list_nodes_mode_check(const struct efs_msg_list_nodes_reply *reply)
+{
+    switch (reply->mode) {
+    case EFS_LIST_NODES_MODE_FULL: return EFS_OK;
+    case EFS_LIST_NODES_MODE_METADATA: return EFS_ERR_METADATA_ONLY;
+    default: return EFS_ERR_PROTO;
+    }
+}
 
 struct efs_msg_status_reply {
     uint64_t quota;

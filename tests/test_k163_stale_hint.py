@@ -22,7 +22,7 @@ from pathlib import Path
 root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parents[1]
 CLIENT_HELLO, CLIENT_HELLO_REPLY, LIST_NODES, LIST_NODES_REPLY, MKFS, MKFS_REPLY = 165, 166, 12, 13, 95, 96
 NOT_PRIMARY = -15
-VERSION = 32  # EFS_PROTOCOL_VERSION
+VERSION = 33  # EFS_PROTOCOL_VERSION
 
 
 class Node(ctypes.Structure):  # struct efs_node (include/efs/common.h)
@@ -33,7 +33,7 @@ class Node(ctypes.Structure):  # struct efs_node (include/efs/common.h)
 
 
 class NodeList(ctypes.Structure):  # struct efs_msg_list_nodes_reply, EFS_MAX_NODES 16
-    _fields_ = [('node_count', ctypes.c_uint32), ('nodes', Node * 16)]
+    _fields_ = [('node_count', ctypes.c_uint32), ('nodes', Node * 16), ('mode', ctypes.c_uint32)]
 
 
 def exact(sock, n):

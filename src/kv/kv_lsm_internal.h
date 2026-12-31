@@ -306,6 +306,8 @@ struct kv_lsm {
     int compact_stop;
     int compact_busy;
     int compact_req;
+    unsigned compact_drains; /* quiesce requests a full file-count drain */
+    int compact_idle;       /* no mergeable range in this segment view */
     int bp_logged;
     /* The flush thread writes imm to segments; the apply thread only freezes (memory and the log's header). */
     pthread_t flush_thr;
@@ -350,6 +352,7 @@ struct kv_lsm {
 static inline void kv_candidates_changed(struct kv_lsm *l)
 {
     __atomic_store_n(&l->candidate_valid, 0, __ATOMIC_RELEASE);
+    l->compact_idle = 0;
     l->segment_revision++;
 }
 

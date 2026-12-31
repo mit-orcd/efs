@@ -206,6 +206,7 @@ int efs_kv_key_dseq(uint32_t shard,efs_ino_t dir,uint8_t lane,uint8_t *out,uint3
 int efs_kv_key_reap(uint32_t shard,efs_ino_t ino,uint8_t *out,uint32_t *len){(void)shard;(void)ino;out[0]=3;*len=4;return EFS_OK;}
 int efs_kv_key_lane(uint32_t shard,efs_ino_t ino,uint64_t gen,uint8_t lane,uint8_t *out,uint32_t *len){
  (void)shard;(void)ino;(void)gen;(void)lane;out[0]=4;*len=4;return EFS_OK;}
+int efs_kv_key_dir_lane(uint32_t shard,efs_ino_t ino,uint64_t gen,uint8_t lane,uint8_t *out,uint32_t *len){return efs_kv_key_lane(shard,ino,gen,lane,out,len);}
 int efs_kv_key_opid(uint32_t shard,const uint8_t uuid[EFS_OPID_UUID_LEN],uint32_t epoch,uint8_t *out,uint32_t *len){
  (void)shard;(void)uuid;(void)epoch;out[0]=5;*len=4;return EFS_OK;}
 int efs_txn_ver_get(struct efs_kv *kv,const uint8_t *key,uint32_t klen,uint64_t *ver){(void)kv;(void)key;(void)klen;*ver=0;return EFS_OK;}

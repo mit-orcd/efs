@@ -119,17 +119,6 @@ void server_sync_local_membership(struct efsd_server *s)
     pthread_mutex_unlock(&s->lock);
 }
 
-#define EFS_NODES_MAGIC "EFSN"
-#define EFS_NODES_VERSION 2 /* K33: struct efs_node carries the store token */
-
-#ifndef EFS_BENCH_BUILD
-static void nodes_path_at(struct efsd_server *s, uint32_t root_idx,
-                          char *path, size_t path_len)
-{
-    snprintf(path, path_len, "%s/meta/cluster_nodes.bin", s->storage_paths[root_idx]);
-}
-#endif
-
 void server_nodes_mark_dirty(struct efsd_server *s)
 {
     s->nodes_dirty = 1;
@@ -144,6 +133,20 @@ void server_nodes_flush_dirty(struct efsd_server *s)
     if (dirty)
         server_save_nodes(s);
 }
+
+#define EFS_NODES_MAGIC "EFSN"
+#define EFS_NODES_VERSION 2 /* K33: struct efs_node carries the store token */
+
+#ifndef EFS_BENCH_BUILD
+static void nodes_path_at(struct efsd_server *s, uint32_t root_idx,
+                          char *path, size_t path_len)
+{
+    if (s->member_mode == EFS_MEMBER_MODE_METADATA)
+        snprintf(path, path_len, "%s/mdraft/cluster_nodes.bin", s->meta_storage);
+    else
+        snprintf(path, path_len, "%s/meta/cluster_nodes.bin", s->storage_paths[root_idx]);
+}
+#endif
 
 void server_save_nodes(struct efsd_server *s)
 {
@@ -254,8 +257,8 @@ void server_load_nodes(struct efsd_server *s)
     server_heartbeat_apply_locked(s);
     pthread_mutex_unlock(&s->lock);
 
-    printf("Loaded %u persisted cluster node(s) from %s/meta/cluster_nodes.bin\n",
-           unique_count, s->storage_path);
+    printf("Loaded %u persisted cluster node(s) from %s\n",
+           unique_count, path);
     for (uint32_t i = 0; i < unique_count; i++) {
         printf("  persisted node %u: %s:%u\n",
                unique[i].id, unique[i].addr, unique[i].port);

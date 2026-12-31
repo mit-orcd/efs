@@ -290,6 +290,50 @@ static void test_faults(void)
     efs_sim_free(p);
 }
 
+static void test_opid_capacity(void)
+{
+    /* Simulate a single lost reply. Complete from newest to oldest,
+     * decoding the persisted value again between each pair of calls. */
+    struct efs_opid_req q = { .id = { .client_uuid = {7}, .session_epoch = 3 } };
+    uint8_t row[EFS_OPID_VAL_MAX], next[EFS_OPID_VAL_MAX];
+    uint32_t len = 0, n;
+    struct efs_opid_reply r, got;
+    for (unsigned seq = 32; seq; seq--) {
+        q.id.seq = seq;
+        r = (struct efs_opid_reply){.rc = seq % 2 ? EFS_ERR_EXIST : EFS_OK,
+                                     .ino = 100 + seq, .extra = 200 + seq};
+        n = sizeof(next);
+        int rc = efs_opid_fold(row, len, q.id.client_uuid, 3, &q, &r, next, &n);
+        CHECK(rc == EFS_OK, "32 unanswered identities fit on one shard");
+        if (rc != EFS_OK)
+            return;
+        memcpy(row, next, n);
+        len = n;
+    }
+    CHECK(len == 41 + 32 * 28, "exact byte length of the full reply window");
+    for (unsigned seq = 1; seq <= 32; seq++) {
+        q.id.seq = seq;
+        CHECK(efs_opid_probe(row, len, &q.id, &got) == 1 && got.seq == seq &&
+              got.rc == (seq % 2 ? EFS_ERR_EXIST : EFS_OK) &&
+              got.ino == 100 + seq && got.extra == 200 + seq, "exact retry result");
+    }
+    q.id.seq = 33;
+    n = sizeof(next);
+    CHECK(efs_opid_fold(row, len, q.id.client_uuid, 3, &q, &r, next, &n) == EFS_ERR_NOMEM,
+          "the next operation cannot evict an unanswered reply");
+    q.ack = 1;
+    n = len - 1;
+    CHECK(efs_opid_fold(row, len, q.id.client_uuid, 3, &q, &r, next, &n) == EFS_ERR_INVAL,
+          "one byte short cannot store the full window");
+    n = sizeof(next);
+    CHECK(efs_opid_fold(row, len, q.id.client_uuid, 3, &q, &r, next, &n) == EFS_OK &&
+          n == len && efs_opid_probe(next, n, &q.id, &got) == 1 && got.ino == r.ino,
+          "one contiguous acknowledgement makes room for one reply");
+    q.id.seq = 2;
+    CHECK(efs_opid_probe(next, n, &q.id, &got) == 1 && got.ino == 102,
+          "advancing the window retained the oldest unacknowledged reply");
+}
+
 static void test_opid_window(void)
 {
     struct efs_opid_window w;
@@ -1819,6 +1863,7 @@ int main(int argc, char **argv)
     RUN(test_i25);
     RUN(test_faults);
     RUN(test_opid_window);
+    RUN(test_opid_capacity);
     RUN(test_i16);
     RUN(test_i1_one_leader);
     RUN(test_i3_term_fence);

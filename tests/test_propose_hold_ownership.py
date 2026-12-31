@@ -29,7 +29,11 @@ static int host_request_proposed __attribute__((unused)); static inline int host
 #define BO_COUNT(a) ((void)0)
 struct efs_raft {int role;uint32_t voters;};
 struct efs_raft_disk {int depth,hold_rc;};
-struct efs_raft_host {pthread_mutex_t mu;struct efs_raft_disk *disk;struct efs_raft *r;int raft_id;};
+/* D173: the stub member is zeroed, a normal member: the mode guards are compiled and never ask the predicate. */
+#define EFS_MEMBER_MODE_METADATA 1
+struct stub_member {uint32_t member_mode;};
+static int metadata_only_command_refused(const uint8_t *c,uint32_t n){(void)c;(void)n;assert(!"a normal member asked the mode predicate");return 1;}
+struct efs_raft_host {pthread_mutex_t mu;struct efs_raft_disk *disk;struct efs_raft *r;int raft_id;struct stub_member s[1];};
 static __thread int host_serving_forward;
 static struct efs_raft_host *test_host;
 static int first_depth,appends,locked_sync,held_sync,retired,remote_progress,remote_calls,sync_error;

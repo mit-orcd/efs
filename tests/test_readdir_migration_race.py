@@ -44,12 +44,22 @@ static int dent_get(struct efs_kv *kv,uint32_t sh,efs_ino_t ino,const char *nm,s
  if(!hashed_exists)return EFS_ERR_NOT_FOUND;
  *out=hashed;return EFS_OK;
 }
+static int cut_case, probes, revisions;
+static uint64_t efs_kv_lsm_dir_revision(struct efs_kv *kv,uint32_t sh) {
+ (void)kv; (void)sh;
+ if(!cut_case || cut_case==3) return UINT64_MAX;
+ return cut_case==2 ? ++revisions : 0;
+}
 static int dent_get_tx(struct efs_kv *kv,uint32_t sh,efs_ino_t ino,const char *nm,efs_txn_coord_fn coord,void *ctx,struct efs_meta_dentry *out) {
- (void)coord;(void)ctx;return dent_get(kv,sh,ino,nm,out);
+ (void)coord;(void)ctx;
+ if(cut_case){++probes;*out=local;out->ino=77;return EFS_OK;}
+ return dent_get(kv,sh,ino,nm,out);
 }
 static int scan_from(void *kv,const uint8_t *prefix,uint32_t plen,
  const uint8_t *start,uint32_t slen,int (*cb)(void *,const uint8_t *,uint32_t,const uint8_t *,uint32_t),void *arg) {
- (void)kv;assert(plen==11);
+ (void)kv;
+ if(cut_case && plen==12) return 0; /* no intent before the base scan */
+ assert(plen==11);
  unsigned sh=((unsigned)prefix[0]<<8)|prefix[1];
  int islocal=sh==efs_kv_inode_shard(800);
  if(islocal&&schedule==1&&!fired)migrate();
@@ -80,6 +90,16 @@ static unsigned collect(unsigned max,efs_ino_t *ino) {
 }
 int main(void) {
  efs_ino_t ino=0;
+ /* Reuse the decoded row only at an unchanged, valid cut. A write
+  * between scans or an unavailable revision requires a new point read. */
+ for(cut_case=1;cut_case<=3;cut_case++){
+  reset(EFS_META_LAYOUT_LOCAL,0);probes=revisions=0;
+  struct efs_kv kv={.ops=&ops};struct efs_meta_dir_ent answer[1];
+  struct dir_scan s={.out=answer,.max=1};
+  assert(!dir_scan_one_tx(&kv,efs_kv_inode_shard(800),800,NULL,&s,NULL,NULL,NULL));
+  assert(s.n==1 && probes==(cut_case!=1) && answer[0].d.ino==(cut_case==1?42:77));
+ }
+ cut_case=0;
  /* Cross-group migration publishes the destination before the parent-group
   * bitmap/DEL. The inode layout can stay unchanged for the entire listing.
   * An end-of-page bitmap recheck alone therefore cannot close this window. */

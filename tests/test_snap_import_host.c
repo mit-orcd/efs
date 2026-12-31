@@ -77,6 +77,11 @@ static void put_ino(struct efs_kv *kv, uint32_t i, uint8_t variant)
     CHECK(efs_kv_put(kv, k, kl, v, VLEN) == EFS_OK, "put");
 }
 
+/* D173: a row of this kind added to the next fixture's image (0: none). */
+static uint8_t extra_kind;
+/* ...inside this wrapper (an intent, guard or reduce key), when set. */
+static int (*extra_wrap)(const uint8_t *, uint32_t, uint8_t *, uint32_t *);
+
 struct fixture {
     char dir[EFS_TEST_PATH], img_path[EFS_TEST_PATH + 16];
     struct efs_raft_host *h;
@@ -106,6 +111,18 @@ static void fixture_make(struct fixture *f)
         put_ino(src, i, 0);
     if (fixture_extra)
         fixture_extra(src);
+    if (extra_kind) {
+        uint8_t k[64];
+        uint32_t kl;
+        CHECK(efs_kv_key_inode(1, 7, k, &kl) == EFS_OK, "extra key");
+        k[2] = extra_kind;
+        if (extra_wrap) {
+            uint8_t w[64];
+            CHECK(extra_wrap(k, kl, w, &kl) == EFS_OK, "wrap");
+            memcpy(k, w, kl);
+        }
+        CHECK(efs_kv_put(src, k, kl, (const uint8_t *)"x", 1) == EFS_OK, "extra row");
+    }
     CHECK(efs_kv_lsm_flush(src) == EFS_OK, "flush src");
     CHECK(efs_kv_lsm_view_pin(src, &view) == EFS_OK, "pin");
     snprintf(f->img_path, sizeof(f->img_path), "%s/img.kvx", f->dir);
@@ -123,6 +140,8 @@ static void fixture_make(struct fixture *f)
     /* the rejoining member */
     f->h = calloc(1, sizeof(*f->h));
     CHECK(f->h != NULL, "host");
+    f->h->s = calloc(1, sizeof(*f->h->s)); /* zeroed: a normal member */
+    CHECK(f->h->s != NULL, "server");
     snprintf(sub, sizeof(sub), "%s/host", f->dir);
     f->h->kv = efs_kv_lsm_open(sub, NULL);
     CHECK(f->h->kv != NULL, "open host kv");
@@ -148,6 +167,7 @@ static void fixture_free(struct fixture *f)
             close(f->h->g[i].part_fd);
     free(f->img);
     efs_kv_lsm_close(f->h->kv);
+    free(f->h->s);
     free(f->h);
 }
 

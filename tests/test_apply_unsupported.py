@@ -8,6 +8,7 @@ Decoder slices (DIR, TXN) and the dispatch fall-through are checked too.
 Not covered here: the Raft core retry loop and service refusal on a running
 host (proposal/read gates are checked by source shape only).
 """
+from fixture_work import fixture_work
 from sanitize_env import libefs  # K416: the libefs.a this harness links
 from sanitize_env import cflags  # a sanitized libefs.a needs the flags here too
 from pathlib import Path
@@ -205,6 +206,75 @@ int main(int argc,char **argv){
     return 0;
 }
 '''
+# D173: the same production host_apply behind the real metadata-only guard and batch frame check, replaying a log.
+guard = dispatch[dispatch.index('if (h->s->member_mode == EFS_MEMBER_MODE_METADATA'):dispatch.index('if (!cmd || !clen)')]
+propose = function('static int host_propose_impl(')
+assert -1 < propose.find('metadata_only_command_refused(cmd, clen)') < propose.find('host_tag_refused(group, cmd, clen)')
+halt = code[:code.index('int main(int argc')]
+for old, new in (
+        ('struct efs_raft_host {struct efs_kv *kv;',
+         '#include "../src/server/metadata_only.h"\n#include "../src/server/member_store.h"\nstruct member {uint32_t member_mode;};\n'
+         'struct efs_raft_host {struct member *s;struct efs_kv *kv;'),
+        ('static int verdict,dispatched;\n',
+         ''.join(re.search(x, (root / 'include/efs/raft.h').read_text(), re.M | re.S).group(0) + '\n' for x in (
+             r'^#define EFS_RAFT_GROUP_SHARD +[^\n]*', r'^#define EFS_RAFT_GROUP_SHARD2 +[^\n]*',
+             r'^static inline uint8_t efs_raft_shard_group\(.*?^}')) +
+         'static uint32_t rd32be(const uint8_t *p){uint32_t v=0;for(int i=0;i<4;i++)v=v<<8|p[i];return v;}\n'
+         '#define HOST_RETIRE_LEN %s\n' % re.search(r'^#define HOST_RETIRE_LEN +(.*)$', s, re.M).group(1)
+         + function('static uint32_t txn_batch_shard(') + '\n' + function('static int txn_batch_frame_check(const uint8_t *cmd, uint32_t clen, uint8_t group,') + '\n'
+         'static int verdict,dispatched;\n'),
+        ('(void)term;(void)group;(void)cmd;(void)clen;dispatched++;',
+         '(void)term;dispatched++;\n' + guard +
+         'int foreign;if(cmd[0]==EFS_MD_CMD_TXN_BATCH && txn_batch_frame_check(cmd,clen,group,&foreign))return EFS_ERR_UNSUPPORTED;')):
+    assert halt.count(old) == 1, old
+    halt = halt.replace(old, new)
+halt += r'''
+int main(int argc,char **argv){
+    (void)argc;
+    struct efs_kv_lsm_cfg cfg={EFS_KV_LSM_NOSYNC,0,4,0};
+    struct member meta={EFS_MEMBER_MODE_METADATA};
+    uint8_t create[64]={EFS_MD_CMD_CREATE};
+    uint8_t report[8]={EFS_MD_CMD_REPORT_PUBLISH};
+    /* A PREPARE batch of one chunk-row PREPARE, and a DECIDE batch that carries the refused command. */
+    uint8_t prepare[4+2*31]={EFS_MD_CMD_TXN_BATCH,EFS_MD_CMD_PREPARE,0,2};
+    for(int i=0;i<2;i++){uint8_t *e=prepare+4+31*i;e[1]=31;e+=2;
+        e[0]=EFS_MD_CMD_PREPARE;e[1]=EFS_TXN_EXCL;e[18]=1;e[24]=3;e[27]=EFS_KV_KIND_CHUNK;}
+    uint8_t mixed[4+2*10]={EFS_MD_CMD_TXN_BATCH,EFS_MD_CMD_DECIDE,0,2, 0,8,EFS_MD_CMD_REPORT_PUBLISH};
+    mixed[15]=8;mixed[16]=EFS_MD_CMD_REPORT_PUBLISH;
+    int foreign;
+    /* Propose: the predicate refuses the first; the frame check behind it refuses the second. */
+    assert(metadata_only_command_refused(prepare,sizeof(prepare)));
+    assert(!metadata_only_command_refused(mixed,sizeof(mixed)) && txn_batch_frame_check(mixed,sizeof(mixed),0,&foreign));
+    const uint8_t *bad[]={report,prepare,mixed};uint32_t len[]={sizeof(report),sizeof(prepare),sizeof(mixed)};
+    for(int c=0;c<3;c++){
+        char dir[4096];snprintf(dir,sizeof(dir),"%s%d",argv[1],c);
+        struct efs_kv *kv=efs_kv_lsm_open(dir,&cfg);assert(kv);
+        struct efs_raft r={EFS_RAFT_LEADER,1,0};
+        struct efs_raft_host h={.s=&meta,.kv=kv};struct host_group g={.group=0,.r=&r,.host=&h};
+        verdict=EFS_OK;
+        assert(host_apply(&g,1,1,create,40)==EFS_OK);
+        assert(host_apply(&g,2,1,bad[c],len[c])==EFS_ERR_UNSUPPORTED);
+        assert(host_apply(&g,3,1,create,40)==EFS_ERR_UNSUPPORTED);
+        assert(g.incompatible && g.incompat_index==2 && row(kv,1) && !row(kv,2) && !row(kv,3) && cursor_at(kv,0,1));
+        /* Restart: the replay from the cursor meets the same entry and halts again. */
+        efs_kv_lsm_close(kv);kv=efs_kv_lsm_open(dir,&cfg);assert(kv);h.kv=kv;g.incompatible=0;
+        assert(host_apply(&g,2,1,bad[c],len[c])==EFS_ERR_UNSUPPORTED && cursor_at(kv,0,1));
+        efs_kv_lsm_close(kv);
+    }
+    puts("apply D173: a metadata-only member halts on a refused command, alone or batched, and again on replay PASS");
+    return 0;
+}
+'''
+with fixture_work(prefix='efs-apply-d173-') as d:
+    d = Path(d)
+    (d/'halt.c').write_text(halt)
+    subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-D_GNU_SOURCE', '-I'+str(root/'include'), '-I'+str(root/'src/common'),
+                   str(d/'halt.c'), libefs(), '-pthread', '-lm', '-ldl', '-o', str(d/'halt')], check=True)
+    run = subprocess.run([str(d/'halt'), str(d/'kv')], check=True, timeout=60, stderr=subprocess.PIPE, text=True)
+    lines = [l for l in run.stderr.splitlines() if 'INCOMPATIBLE' in l]
+    assert len(lines) == 6 and 'index=2' in lines[0], run.stderr
+    print(lines[0])
+
 # K136 site 3 residue (behaviour): the UNLINK/RMDIR apply meets a directory that left LOCAL after the leader's gate.
 # The real apply functions and the real meta apply on a memory KV: a name whose hashed key is in the OTHER group answers BUSY
 # and its dentry bytes are untouched, also under an EXCL intent on that key (the reviewer's demo), right after
@@ -354,7 +424,7 @@ int main(void){
     return 0;
 }
 '''
-with tempfile.TemporaryDirectory(prefix='efs-apply-unsupported-') as d:
+with fixture_work(prefix='efs-apply-unsupported-') as d:
     d = Path(d); cc = shlex.split(os.environ.get('CC', 'cc')) + cflags()
     if '-fsanitize=thread' in cc:
         cc.append('-Wno-error=tsan')  # gcc cannot instrument apply_ring.h's fence (as test_apply_ring.py)

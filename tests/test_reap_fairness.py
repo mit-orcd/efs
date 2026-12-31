@@ -34,7 +34,8 @@ void efs_telemetry_log(int critical, const char *format, ...) {
 #define efs_kv_key_lane fake_key_lane
 #define efs_kv_lane_shard fake_lane_shard
 #define efs_kv_inode_shard fake_inode_shard
-struct fake_server {pthread_mutex_t lock;uint64_t quota,gc_scan_errors,gc_reap_seen[2],gc_reap_capped[2],gc_first_reap[2],gc_first_seen_us[2];};
+#define EFS_MEMBER_MODE_METADATA 1
+struct fake_server {uint32_t member_mode;pthread_mutex_t lock;uint64_t quota,gc_scan_errors,gc_reap_seen[2],gc_reap_capped[2],gc_first_reap[2],gc_first_seen_us[2];};
 /* The owner is stubbed: this test runs host_gc_metadata_waiting's text over a settable answer. */
 struct group_views {int busy;};
 static int group_view_waiting(struct group_views *gv){return gv->busy;}
@@ -51,7 +52,8 @@ uint64_t efs_iostats_now_us(void){return clock_us;}
 static uint64_t rd64be(const uint8_t *p){uint64_t v=0;for(unsigned i=0;i<8;i++)v=v*256+p[i];return v;}
 static void wr64be(uint8_t *p,uint64_t v){for(unsigned i=0;i<8;i++)p[i]=(uint8_t)(v>>(56-i*8));}
 static void wr32be(uint8_t *p,uint32_t v){for(unsigned i=0;i<4;i++)p[i]=(uint8_t)(v>>(24-i*8));}
-int efs_meta_unpack_reap(const uint8_t *value,uint32_t len,uint64_t *gen,uint64_t *bits){(void)value;if(len!=16)return EFS_ERR_PROTO;*gen=3;*bits=1;return EFS_OK;}
+static uint64_t key_lanes[4]={1,1,1,1};static unsigned seen_markers;
+int efs_meta_unpack_reap(const uint8_t *value,uint32_t len,uint64_t *gen,uint64_t *bits){(void)value;if(len!=16)return EFS_ERR_PROTO;*gen=3;*bits=key_lanes[seen_markers++%4];return EFS_OK;}
 int efs_kv_key_reap_prefix(uint32_t anchor,uint8_t *key,uint32_t *len){key[0]=anchor>>8;key[1]=anchor;key[2]=22;*len=3;return EFS_OK;}
 uint32_t efs_kv_lane_shard(efs_ino_t ino,uint8_t lane){(void)ino;(void)lane;return 1;}
 uint32_t efs_kv_inode_shard(efs_ino_t ino){(void)ino;return 1;}
@@ -154,6 +156,11 @@ int main(void){struct fake_server server={0};struct efs_raft_host h={.s=&server}
   reset(&h,1);scan_error=EFS_ERR_IO;uint64_t before=server.gc_scan_errors;host_gc_reap_pass(&h,group,1,&times);
   assert(!total(rounds_of)&&!h.reap_cursor_len[gi]&&server.gc_scan_errors==before+1);
  }
+ /* D173: a metadata-only member sweeps nothing and hands nothing to storage. A dead file without chunk lanes is
+  * completed; one with lanes keeps its marker. */
+ server.member_mode=EFS_MEMBER_MODE_METADATA;reset(&h,1);key_lanes[0]=0;key_lanes[1]=1;seen_markers=0;
+ {struct reap_times times={0};host_gc_reap_pass(&h,0,1,&times);}
+ assert(reaped[0]&&!reaped[1]&&!total(handed)&&!total(rounds_of));
  pthread_mutex_destroy(&h.wait_mu);pthread_mutex_destroy(&server.lock);
  puts("actual batched REAP fairness: capped round-robin cursor, per-inode refusal/busy isolation, metadata budget between rounds, quota speed, bounded tombstone pages with a resumable cursor, shutdown and scan errors PASS");
 }

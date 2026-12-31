@@ -2043,7 +2043,8 @@ static void drop_chunks_scan(struct efs_export *ex, efs_ino_t ino,
      * before layout_epoch++: a table with nothing to drop did not change, and
      * a spurious bump makes the flush treat the table as raced and stay dirty.
      * Holds for first_chunk > 0 too -- no chunks means none in any range. */
-    if (ex->icnt_keys && ex->icnt_mask != 0 && icnt_get(ex, ino) == 0)
+    if (ex->icnt_keys && ex->icnt_mask != 0 &&
+        (ex->chunk_count == 0 || icnt_get(ex, ino) == 0))
         return;
     ex->layout_epoch++;
     /* Fast path: probe by chunk_index via chunk_idx, bounded by the per-ino
@@ -2155,6 +2156,23 @@ int efs_export_ino_has_chunks(const struct efs_export *ex, efs_ino_t ino)
     return 0;
 }
 
+/* Probe ahead while walking loaded shards under the client table lock.
+ * Each miss otherwise waits for the table header and then a random key.
+ * This is a hint only: the real probe still follows collisions and every
+ * loaded table is visited, including old aliases of a nameless ghost. */
+static inline void prefetch_ino_tab(struct efs_export *ex, uint32_t s, efs_ino_t ino)
+{
+#if defined(__GNUC__) || defined(__clang__)
+    if (ex->shard_tab_cap - s > 16) {
+        const struct efs_export *tab = ex->shard_tabs[s + 16];
+        if (tab && tab->ino_keys)
+            __builtin_prefetch(tab->ino_keys + idx_slot(ino, tab->ino_mask), 0, 1);
+    }
+#else
+    (void)ex; (void)s; (void)ino;
+#endif
+}
+
 void efs_export_forget_ino(struct efs_export *ex, efs_ino_t ino)
 {
     if (!ex || !ino)
@@ -2165,6 +2183,7 @@ void efs_export_forget_ino(struct efs_export *ex, efs_ino_t ino)
     forget_ino_on_tab(ex, ino);
     if (export_is_sharded_root(ex) && ex->shard_tabs) {
         for (uint32_t s = 1; s < ex->shard_tab_cap; s++) {
+            prefetch_ino_tab(ex, s, ino);
             if (ex->shard_tabs[s])
                 forget_ino_on_tab(ex->shard_tabs[s], ino);
         }
@@ -2769,6 +2788,7 @@ static void for_each_loaded_tab(struct efs_export *ex, uint32_t skip_shard,
     if (!ex->shard_tabs)
         return;
     for (uint32_t i = 1; i < ex->shard_tab_cap; i++) {
+        prefetch_ino_tab(ex, i, ino);
         if (ex->shard_tabs[i] && i != skip_shard)
             fn(ex->shard_tabs[i], ino, nlink);
     }

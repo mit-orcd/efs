@@ -6,6 +6,7 @@ usage() {
 Usage:
   $0 [--perf] <addr:port> <path[,path...][:quota]> [join-addr:port|join] [extra-efsd-args...]
   $0 init <addr:port> <path[,path...][:quota]> [extra-efsd-args...]
+  $0 <addr:port> <control-dir> [join-addr:port|join] --metadata-only
   $0 stop <path[:quota]|path[,path...]|addr:port>
 
   init:   once per cluster, on the first node's empty storage (efsd --init-cluster).
@@ -169,12 +170,31 @@ if [ "$1" = "stop" ]; then
     exit "$stop_rc"
 fi
 
+# Refuse incompatible arguments before creating control paths or stopping a member.
+metadata_args() {
+    local path=$1 arg
+    shift
+    [ "$PERF" = 0 ] || { echo "--metadata-only refuses --perf" >&2; return 1; }
+    case "$path" in
+        *,*) echo "--metadata-only takes one directory, no comma list" >&2; return 1 ;;
+        *:*) echo "--metadata-only refuses :quota" >&2; return 1 ;;
+        "") echo "--metadata-only needs a control directory" >&2; return 1 ;;
+    esac
+    for arg in "$@"; do
+        case "$arg" in
+            --perf|--strace|--writers|--quota|--meta-storage)
+                echo "--metadata-only refuses $arg" >&2; return 1 ;;
+        esac
+    done
+}
+
 if [ "$1" = "init" ]; then
     shift
     [ $# -ge 2 ] || usage
     ADDR_PORT=$1
     STORAGE=$2
     shift 2
+    if [[ " $* " == *" --metadata-only "* ]]; then metadata_args "$STORAGE" "$@"; fi
     [[ "$STORAGE" =~ ^(.*):([0-9]+([TtGgMmKk][Ii]?[Bb]?)?)$ ]] && STORAGE=${BASH_REMATCH[1]}
     exec ./efsd --init-cluster "$ADDR_PORT" "$STORAGE" "$@"
 fi
@@ -202,6 +222,12 @@ for a in "$@"; do
         EXTRA_ARGS+=("$a")
     fi
 done
+
+METADATA=0
+if [[ " ${EXTRA_ARGS[*]} " == *" --metadata-only "* ]]; then
+    METADATA=1
+    metadata_args "$PATH_QUOTA" "${EXTRA_ARGS[@]}"
+fi
 
 ADDR=${ADDR_PORT%:*}
 PORT=${ADDR_PORT##*:}
@@ -236,7 +262,7 @@ PID_FILE="$FIRST_STORAGE/log/efsd.pid"
 prev_rc=0
 kill_from_pidfile "$PID_FILE" "$FIRST_STORAGE" || prev_rc=$?
 [ "$prev_rc" -ne 0 ] || { kill_from_pidfile "$FIRST_STORAGE/efsd.pid" "$FIRST_STORAGE" || prev_rc=$?; }
-[ "$prev_rc" -ne 0 ] || { kill_port_holder "$PORT" || prev_rc=$?; }
+[ "$prev_rc" -ne 0 ] || [ "$METADATA" = 1 ] || { kill_port_holder "$PORT" || prev_rc=$?; }
 if [ "$prev_rc" -ne 0 ]; then
     echo "ERROR: the previous efsd for $FIRST_STORAGE did not stop orderly (rc $prev_rc); stores preserved, nothing started; rerun to start on them" >&2
     exit "$prev_rc"
@@ -259,7 +285,8 @@ fi
 
 LOG_FILE="$FIRST_STORAGE/log/efsd.log"
 # Mark where this start's log begins so we can surface join/bind errors.
-LOG_MARK=$(wc -l < "$LOG_FILE" 2>/dev/null || echo 0)
+LOG_MARK=0
+if [ -f "$LOG_FILE" ]; then LOG_MARK=$(wc -l < "$LOG_FILE"); fi
 
 # K630: ignore SIGHUP, or the daemon dies with a terminal whose first program this script was (screen -dm, ssh -t).
 # nohup execs efsd, so $! stays its PID.

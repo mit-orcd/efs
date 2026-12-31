@@ -2339,11 +2339,16 @@ static int fold_reduce(struct res_acc *a, const uint8_t *key, uint32_t klen,
     if (rc == EFS_ERR_NOT_FOUND)
         cn = 0;
     switch (key[2]) {
-    case EFS_KV_KIND_LANE: {
+    case EFS_KV_KIND_LANE:
+    case EFS_KV_KIND_DIR_LANE: {
         /* MAX times + seq++ + mtime_gen MAX in place; max_end and the
          * owner's tail (fenced_epoch, append_bar, ...) are preserved. */
         uint8_t out[VAL_MAX];
-        uint32_t on = cn > 48 ? cn : 48;
+        /* K553: utimens compares the complete directory lane image.
+         * A REDUCE creating the first stamp must leave the very same
+         * zero-filled tail as pack_lane. Keep the file lane rule intact. */
+        uint32_t minimum = key[2] == EFS_KV_KIND_DIR_LANE ? EFS_META_LANE_BYTES : 48;
+        uint32_t on = cn > minimum ? cn : minimum;
         uint64_t e = 0, mt = 0, ct = 0, seq = 0, gen = 0;
 
         if (plen != EFS_TXN_REDUCE_WIRE) {

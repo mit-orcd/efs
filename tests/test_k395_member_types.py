@@ -29,6 +29,9 @@ for name, s in src.items():
         args = args.split('{')[0]
         types = [t for t in re.findall(r'\bEFS_MSG_\w+', args) if not t.endswith(('_REPLY', '_ACK', '_MAX_LEN'))]
         for t in types:
+            # A terminal reply, despite the missing _REPLY suffix. Keep checking requests of that name elsewhere.
+            if t == 'EFS_MSG_MODE_REFUSED' and name == 'handler.c' and m[0].startswith('efs_conn_send_msg('):
+                continue
             sent.setdefault(t, f'{name}:{s.count(chr(10), 0, m.start()) + 1}')
         second = re.match(r'[^,()]*(?:\([^()]*\))?[^,()]*,\s*([a-z]\w*)\s*,', args)
         if 'efs_conn_send_msg' in m[0] and second and not re.search(r'\bEFS_MSG_', args):

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """W78 real wrapper startup must retain unrelated processes behind stale records."""
-import hashlib,json,os,shutil,socket,subprocess,sys,tempfile,time
+import os,hashlib,json,os,shutil,socket,subprocess,sys,tempfile,time
 from pathlib import Path
 source=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(source/'tests'))
 from store_root import store_root
+from k33_daemons import free_port
 # The stores, under EFS_STORE_ROOT: removed on success, kept and printed on failure (K25).
 work=Path(tempfile.mkdtemp(prefix='efs-wrapper-start-',dir=store_root()));passed=False
 unrelated=subprocess.Popen(['sleep','180']);dead=subprocess.Popen(['true']);dead.wait(5)
@@ -12,8 +13,7 @@ rows=[]
 try:
     for label,value in [('invalid','not-a-pid'),('unrelated',str(unrelated.pid)),('dead',str(dead.pid))]:
         root=work/label;root.mkdir()
-        with socket.socket() as probe:
-            probe.bind(('127.0.0.1',0));port=probe.getsockname()[1]
+        port=free_port('127.0.0.1')
         subprocess.run(['bash',str(source/'scripts/server.sh'),'init',f'127.0.0.1:{port}',str(root)],cwd=source,check=True,timeout=30)
         (root/'log').mkdir();pidfile=root/'log/efsd.pid';pidfile.write_text(value)
         start=['bash',str(source/'scripts/server.sh'),f'127.0.0.1:{port}',str(root),'--discovery-port','0']
@@ -46,5 +46,5 @@ try:
     passed=True
 finally:
     if unrelated.poll() is None:unrelated.terminate();unrelated.wait(5)
-    if passed:shutil.rmtree(work,ignore_errors=True)
+    if passed and not os.environ.get("EFS_TEST_KEEP_WORK"):shutil.rmtree(work,ignore_errors=True)
     else:print('Evidence kept:',work,flush=True)

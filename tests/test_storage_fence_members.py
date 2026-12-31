@@ -203,6 +203,9 @@ int main(void) {
 '''
 # The worker registry the host stop uses: real sockets, stubbed connection setup.
 ra=s.index('struct host_fence_conn{');rb=s.index('/* A metadata quorum is not a storage-member')
+# The end of the real host stop, after its joins: what a host started again in this process inherits.
+fa=s.index('    g_host = NULL;',s.index('int server_raft_host_stop_checked(void)'))
+stop_tail=s[fa:s.index('\n}',fa)+2]
 reg=r'''
 #include "src/server/server_internal.h"
 #include <assert.h>
@@ -257,6 +260,10 @@ static void start(struct call *k,int how,int want_waiting) {
  pthread_mutex_lock(&mu);while(waiting<want_waiting)pthread_cond_wait(&cv,&mu);pthread_mutex_unlock(&mu);
 }
 static void reset_log(void) {pthread_mutex_lock(&mu);logged=waiting=0;last[0]=0;pthread_mutex_unlock(&mu);}
+struct efs_raft_host {int shutdown_persist_failed;};
+static struct efs_raft_host *g_host;
+static int stop_end(struct efs_raft_host *h) {
+'''+stop_tail+r'''
 int main(void) {
  struct call k[2];
  /* An exchange that completes is listed and unlisted again; nothing is left. */
@@ -287,10 +294,18 @@ int main(void) {
  assert(host_fence_rpc("127.0.0.1",9001,&(struct efs_msg_storage_session_fence){0},sizeof(struct efs_msg_storage_session_fence),&(struct efs_msg_storage_session_fence_reply){0},sizeof(struct efs_msg_storage_session_fence_reply))==-1);
  host_fence_resume();
  assert(!g_fence_conns&&!g_fence_active&&!g_fence_woken);
+ /* Start, stop, start in one process: the next host's fence connection registers, after a clean or a failed stop. */
+ for(int failed=0;failed<2;failed++){
+  struct efs_raft_host *h=calloc(1,sizeof(*h));h->shutdown_persist_failed=failed;g_host=h;
+  host_fence_drain();
+  assert(stop_end(h)==(failed?EFS_ERR_IO:EFS_OK)&&!g_host);
+  reset_log();start(&k[0],ANSWER,0);pthread_join(k[0].t,NULL);assert(k[0].rc==0);
+ }
  return 0;
 }
 '''
-with tempfile.TemporaryDirectory(prefix='efs-storage-members-') as directory:
+from fixture_work import fixture_work
+with fixture_work(prefix='efs-storage-members-') as directory:
  for name,src in (('t',code),('r',reg)):
   p=Path(directory)/(name+'.c');p.write_text(src)
   subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-pthread']+cflags()+['-I'+str(root),'-I'+str(root/'include'),str(p),'-o',str(p.with_suffix(''))],check=True)

@@ -349,13 +349,13 @@ int main(void)
     if(len>0) {
         base[len]=0;snprintf(generation,sizeof(generation),"%s/%s",root,base);
         /* Cache ABI changes must reject old checkpoints, never reinterpret
-         * their larger inode rows. This cache is rebuilt from authoritative KV. */
+         * the six-kind layout as seven kinds. This cache is rebuilt from authoritative KV. */
         char manifest[1024];snprintf(manifest,sizeof(manifest),"%s/manifest",generation);
-        int manifest_fd=open(manifest,O_RDWR);uint64_t version=0,legacy=5;
+        int manifest_fd=open(manifest,O_RDWR);uint64_t version=0,legacy=7;
         CHECK(manifest_fd>=0);
         if(manifest_fd>=0){
             CHECK(pread(manifest_fd,&version,sizeof(version),8)==sizeof(version));
-            CHECK(version==7);
+            CHECK(version==8);
             uint64_t row_bytes=0;
             CHECK(pread(manifest_fd,&row_bytes,sizeof(row_bytes),24)==sizeof(row_bytes));
             CHECK(row_bytes==312); /* Previously 584: no max-name per regular file. */

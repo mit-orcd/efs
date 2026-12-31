@@ -255,6 +255,12 @@ put_sync_commit_roots|tests/test_put_sync_commit_roots.py
 k171_buffer_admission|tests/test_k171_buffer_admission.py
 replay_fan_budget|tests/test_replay_fan_budget.py
 heartbeat_shutdown|tests/test_heartbeat_shutdown.py
+d173_boundary|tests/live/d173_boundary.py
+d173_store_gc|tests/test_store_gc
+d173_salt|tests/live/d173_salt_retry.py
+d173_status|tests/test_d173_lifecycle.py
+d173_data_gate|tests/test_d173_data_gate
+d173_inspect|tests/live/d173_inspect.py --check-reader
 startup_signal|tests/test_startup_signal.py
 # K423: the heartbeat thread's usage HELLO under a real quota crossing (mounted burst, three members).
 k423_burst_space|tests/test_k423_burst_space.py
@@ -377,6 +383,12 @@ readindex_pair|tests/test_readindex_pair.py
 raft_ack_window|tests/test_raft_ack_window.py
 host_outbox|tests/test_host_outbox.py
 heartbeat_shutdown|tests/test_heartbeat_shutdown.py
+d173_boundary|tests/live/d173_boundary.py
+d173_store_gc|tests/test_store_gc
+d173_salt|tests/live/d173_salt_retry.py
+d173_status|tests/test_d173_lifecycle.py
+d173_data_gate|tests/test_d173_data_gate
+d173_inspect|tests/live/d173_inspect.py --check-reader
 startup_signal|tests/test_startup_signal.py
 reclaim_inode_proof|tests/test_reclaim --inode-proof-lock
 reclaim_segment_proof|tests/test_reclaim --segment-proof-lock

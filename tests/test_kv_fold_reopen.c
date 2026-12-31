@@ -104,9 +104,135 @@ static int scan(void *arg,const uint8_t *k,uint32_t kn,const uint8_t *v,uint32_t
     else {assert(kn==sizeof(fillerkey)&&!memcmp(k,fillerkey,kn)&&vn==(1<<20));}
     (*count)++;return 0;
 }
+/* A large older run must survive a background fold of three small
+ * updates. The newest delete hides PUTs in both the retained L0 and L1. */
+static void test_size_tier(void)
+{
+    char dir[EFS_TEST_PATH];
+    efs_test_path(dir,sizeof(dir),"efs-fold-tier-XXXXXX");assert(efs_test_mkdtemp(dir));
+    struct efs_kv *kv=efs_kv_lsm_open(dir,&cfg);assert(kv);
+    struct kv_lsm *l=kv->ctx;
+    kv_compactor_stop(l);
+    uint8_t value=9, *fill=calloc(1,1u<<20);assert(fill);
+    for (unsigned i=3;i<5;i++) {
+        uint8_t k[]={0,(uint8_t)i,EFS_KV_KIND_INODE,1};
+        assert(!efs_kv_put(kv,k,sizeof(k),fill,4096));
+        assert(!efs_kv_lsm_flush(kv));assert(!efs_kv_lsm_compact(kv));
+    }
+    for (unsigned i=0;i<176;i++) {
+        uint8_t k[]={0,2,EFS_KV_KIND_INODE,200,(uint8_t)i};
+        assert(!efs_kv_put(kv,k,sizeof(k),fill,65536));
+    }
+    assert(!efs_kv_put(kv,deadkey,sizeof(deadkey),&value,1));
+    assert(!efs_kv_lsm_flush(kv));assert(!efs_kv_lsm_compact(kv));
+    assert(!efs_kv_put(kv,fillerkey,sizeof(fillerkey),fill,1u<<20));free(fill);
+    assert(!efs_kv_put(kv,deadkey,sizeof(deadkey),&value,1));
+    assert(!efs_kv_lsm_flush(kv));
+    uint64_t base=l->l0[0].seq;
+    put_tip(kv,109);assert(!efs_kv_lsm_flush(kv));
+    assert(!efs_kv_del(kv,deadkey,sizeof(deadkey)));
+    put_tip(kv,110);assert(!efs_kv_lsm_flush(kv));
+    assert(!efs_kv_put(kv,livekey,sizeof(livekey),&value,1));
+    put_tip(kv,111);assert(!efs_kv_lsm_flush(kv));
+    lsm_lock(l);
+    assert(l->n_l0==4 && l->n_l1>0);
+    l->cfg.l0_max=0;
+    assert(!kv_compact_locked(l,1));
+    assert(l->n_l0==2 && l->l0[1].seq==base);
+    lsm_unlock(l);
+    expect(kv);
+    efs_kv_lsm_close(kv);
+    kv=efs_kv_lsm_open(dir,&cfg);assert(kv);expect(kv);
+    /* Bring the global count up to four without adding to the pair.
+     * The normal async pass defers it. An explicit drain must merge it. */
+    for (unsigned i=3;i<5;i++) {
+        uint8_t k[]={0,(uint8_t)i,EFS_KV_KIND_INODE,2};
+        assert(!efs_kv_put(kv,k,sizeof(k),&value,1));
+    }
+    assert(!efs_kv_lsm_flush(kv));
+    l=kv->ctx;lsm_lock(l);l->cfg.l0_max=0;
+    assert(l->n_l0==4 && kv_compact_locked(l,1)==EFS_ERR_BUSY);
+    assert(l->n_l0==4 && !l->compact_idle);
+    lsm_unlock(l);
+    assert(!efs_kv_lsm_quiesce(kv));
+    lsm_lock(l);assert(l->n_l0==3);lsm_unlock(l);
+    expect(kv);efs_kv_lsm_close(kv);
+    kv=efs_kv_lsm_open(dir,&cfg);assert(kv);expect(kv);
+    /* Force the byte trigger. The full merge must include the old run
+     * and L1 before dropping a marker. */
+    l=kv->ctx;kv_compactor_stop(l);
+    lsm_lock(l);l->l0_cap_bytes=1;
+    assert(!kv_compact_locked(l,1));assert(l->n_l0==2);
+    lsm_unlock(l);
+    expect(kv);efs_kv_lsm_close(kv);
+    kv=efs_kv_lsm_open(dir,&cfg);assert(kv);expect(kv);efs_kv_lsm_close(kv);
+}
+
+/* Four singletons hit the global count but cannot legally fold with
+ * one another. A subsequent flush must invalidate that idle decision. */
+static void test_drain(void)
+{
+    char dir[EFS_TEST_PATH];
+    efs_test_path(dir,sizeof(dir),"efs-fold-drain-XXXXXX");assert(efs_test_mkdtemp(dir));
+    struct efs_kv *kv=efs_kv_lsm_open(dir,&cfg);assert(kv);
+    uint8_t fill[4096]={0}, value=1;
+    for (unsigned i=1;i<=4;i++) {
+        uint8_t k[]={0,(uint8_t)i,EFS_KV_KIND_INODE};
+        assert(!efs_kv_put(kv,k,sizeof(k),fill,sizeof(fill)));
+        assert(!efs_kv_lsm_flush(kv));assert(!efs_kv_lsm_compact(kv));
+    }
+    struct kv_lsm *l=kv->ctx;
+    lsm_lock(l);l->cfg.l0_max=0;lsm_unlock(l);
+    for (unsigned i=1;i<=4;i++) {
+        uint8_t k[]={0,(uint8_t)i,EFS_KV_KIND_INODE,1};
+        assert(!efs_kv_put(kv,k,sizeof(k),&value,1));
+    }
+    assert(!efs_kv_lsm_flush(kv));assert(!efs_kv_lsm_quiesce(kv));
+    lsm_lock(l);assert(l->n_l0==4);lsm_unlock(l);
+    put_tip(kv,123);
+    assert(!efs_kv_lsm_flush(kv));assert(!efs_kv_lsm_quiesce(kv));
+    lsm_lock(l);assert(l->n_l0==4);lsm_unlock(l);
+    efs_kv_lsm_close(kv);
+}
+
+/* A streak ends at ties coming from either side of the heap. Check
+ * every key after two newer runs replace and delete older rows. */
+static void test_streaks(void)
+{
+    char dir[EFS_TEST_PATH];
+    efs_test_path(dir,sizeof(dir),"efs-fold-streak-XXXXXX");assert(efs_test_mkdtemp(dir));
+    struct efs_kv *kv=efs_kv_lsm_open(dir,&cfg);assert(kv);
+    uint8_t key[]={0,2,EFS_KV_KIND_INODE,0,0};
+    for (unsigned pass=0;pass<3;pass++) {
+        for (unsigned i=0;i<4096;i++) {
+            key[3]=(uint8_t)(i>>8);key[4]=(uint8_t)i;
+            if (pass==1 && i%61!=0 && (i<1500 || i>=2600)) continue;
+            if (pass==2 && i%103!=0) continue;
+            uint8_t value=(uint8_t)(1+pass);
+            if (pass==2) assert(!efs_kv_del(kv,key,sizeof(key)));
+            else assert(!efs_kv_put(kv,key,sizeof(key),&value,1));
+        }
+        assert(!efs_kv_lsm_flush(kv));
+    }
+    assert(!efs_kv_lsm_compact(kv));
+    efs_kv_lsm_close(kv);
+    kv=efs_kv_lsm_open(dir,&cfg);assert(kv);
+    for (unsigned i=0;i<4096;i++) {
+        key[3]=(uint8_t)(i>>8);key[4]=(uint8_t)i;
+        uint8_t v=0;uint32_t n=1;
+        int rc=efs_kv_get(kv,key,sizeof(key),&v,&n);
+        if (i%103==0) assert(rc==EFS_ERR_NOT_FOUND);
+        else assert(!rc && n==1 && v==((i%61==0 || (i>=1500 && i<2600))?2:1));
+    }
+    efs_kv_lsm_close(kv);
+}
+
 int main(void)
 {
     alarm(60);
+    test_streaks();
+    test_size_tier();
+    test_drain();
     char dir[EFS_TEST_PATH];
     efs_test_path(dir,sizeof(dir),"efs-fold-reopen-XXXXXX");assert(efs_test_mkdtemp(dir));
     int p[2];assert(!pipe(p));pid_t pid=fork();assert(pid>=0);

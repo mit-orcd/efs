@@ -40,23 +40,24 @@ int main(void){struct efs_kv*kv=efs_kv_mem_create();assert(kv);seed(kv,42);
  struct efs_meta_row row;assert(!efs_meta_apply_get_inode(kv,42,&row));row.generation=2;
  uint8_t k[EFS_KV_KEY_MAX];uint32_t kn=0;assert(!efs_kv_key_inode(efs_kv_inode_shard(42),42,k,&kn));assert(!efs_kv_put(kv,k,kn,(uint8_t*)&row,sizeof(row)));
  kv=restart(kv);assert(hold(kv,5,0,1,2)==EFS_ERR_STALE);ownership(kv,2,0);
- for(uint64_t seq=6;seq<=16;seq++){assert(!hold(kv,seq,0,1,2));}ownership(kv,2,1);
- assert(hold(kv,17,0,0,2)==EFS_ERR_BUSY);ownership(kv,2,1);close_marker(kv,4);
- assert(!hold(kv,17,16,0,2));assert(!hold(kv,6,0,1,2));ownership(kv,2,0);close_marker(kv,17);
- assert(!efs_kv_mem_fail_next_batch(kv));assert(hold(kv,18,16,1,2)==EFS_ERR_IO);ownership(kv,2,0);
- struct efs_meta_setattr a=attrs(18,16,0);struct efs_opid_reply rep;assert(!efs_meta_apply_opid_probe(kv,efs_kv_inode_shard(42),&a.request.id,&rep));assert(!hold(kv,18,16,1,2));
+ enum { limit = EFS_OPID_REPLY_CACHE };
+ for(uint64_t seq=6;seq<=limit;seq++){assert(!hold(kv,seq,0,1,2));}ownership(kv,2,1);
+ assert(hold(kv,limit+1,0,0,2)==EFS_ERR_BUSY);ownership(kv,2,1);close_marker(kv,4);
+ assert(!hold(kv,limit+1,limit,0,2));assert(!hold(kv,6,0,1,2));ownership(kv,2,0);close_marker(kv,limit+1);
+ assert(!efs_kv_mem_fail_next_batch(kv));assert(hold(kv,limit+2,limit,1,2)==EFS_ERR_IO);ownership(kv,2,0);
+ struct efs_meta_setattr a=attrs(limit+2,limit,0);struct efs_opid_reply rep;assert(!efs_meta_apply_opid_probe(kv,efs_kv_inode_shard(42),&a.request.id,&rep));assert(!hold(kv,limit+2,limit,1,2));
  /* An identified legacy HOLD still cannot replace a guarded lease/tombstone.
   * It may observe an existing normal owner; closing it remains STALE. */
  uint8_t uuid[16]={1},guarded[18]={3,LEASE_NORMAL};efs_store_be64(guarded+2,100);
  assert(!efs_kv_key_lease(efs_kv_inode_shard(42),42,2,uuid,1,k,&kn));assert(!efs_kv_put(kv,k,kn,guarded,sizeof(guarded)));
- assert(!hold(kv,19,16,1,2));assert(hold(kv,20,16,0,2)==EFS_ERR_STALE);ownership(kv,2,1);
+ assert(!hold(kv,limit+3,limit,1,2));assert(hold(kv,limit+4,limit,0,2)==EFS_ERR_STALE);ownership(kv,2,1);
  guarded[1]=0;efs_store_be64(guarded+2,101);assert(!efs_kv_put(kv,k,kn,guarded,sizeof(guarded)));
- assert(hold(kv,21,16,1,2)==EFS_ERR_STALE);assert(!hold(kv,19,16,1,2));ownership(kv,2,0);
- admission=EFS_ERR_FENCED;assert(hold(kv,19,16,1,2)==EFS_ERR_FENCED);admission=0;
- blocked=1;assert(hold(kv,22,16,1,1)==EFS_ERR_BUSY);blocked=0;
+ assert(hold(kv,limit+5,limit,1,2)==EFS_ERR_STALE);assert(!hold(kv,limit+3,limit,1,2));ownership(kv,2,0);
+ admission=EFS_ERR_FENCED;assert(hold(kv,limit+3,limit,1,2)==EFS_ERR_FENCED);admission=0;
+ blocked=1;assert(hold(kv,limit+6,limit,1,1)==EFS_ERR_BUSY);blocked=0;
  assert(!efs_meta_apply_get_inode(kv,42,&row));row.mode=0040755;assert(!efs_kv_key_inode(efs_kv_inode_shard(42),42,k,&kn));assert(!efs_kv_put(kv,k,kn,(uint8_t*)&row,sizeof(row)));
- assert(hold(kv,23,16,0,2)==EFS_ERR_INVAL);row.mode=0100644;assert(!efs_kv_put(kv,k,kn,(uint8_t*)&row,sizeof(row)));
- assert(hold(kv,23,16,0,2)==EFS_ERR_INVAL);close_marker(kv,17);
+ assert(hold(kv,limit+7,limit,0,2)==EFS_ERR_INVAL);row.mode=0100644;assert(!efs_kv_put(kv,k,kn,(uint8_t*)&row,sizeof(row)));
+ assert(hold(kv,limit+7,limit,0,2)==EFS_ERR_INVAL);close_marker(kv,limit+1);
  efs_kv_mem_free(kv);puts("HOLD: two copies in flight, delayed OPEN/CLOSE, byte-restart, atomic failure/close obligation, full window, fencing and guarded adoption boundary PASS");}
 '''
 host_path=Path(os.environ.get('EFS_U4_HOLD_HOST_SOURCE',root/'src/server/raft_host.c'))

@@ -174,7 +174,7 @@ static int partition_build(struct efs_kv_lsm_snapshot *source, uint32_t shard,
     p->refs=1;p->revision=revision;p->bytes=sizeof(*p);p->limit=limit;
     /* Ascending kinds preserve total key order, without sorting/copying. */
     const uint8_t kinds[]={EFS_KV_KIND_INODE,EFS_KV_KIND_DENTRY,EFS_KV_KIND_LANE,
-        EFS_KV_KIND_DSEQ,EFS_KV_KIND_APPEND_CUR,EFS_KV_KIND_PVER};
+        EFS_KV_KIND_DSEQ,EFS_KV_KIND_APPEND_CUR,EFS_KV_KIND_PVER,EFS_KV_KIND_DIR_LANE};
     uint8_t prefix[3]={(uint8_t)(shard>>8),(uint8_t)shard,0};
     int rc=EFS_OK;
     for (uint32_t i=0;i<sizeof(kinds) && !rc;i++) {

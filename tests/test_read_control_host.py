@@ -31,7 +31,9 @@ int efs_wire_raft_decode(const uint8_t *p,uint32_t n,struct efs_raft_msg *m,uint
 static struct efs_raft *group_raft(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;return NULL;}
 int efs_raft_read_control(struct efs_raft *r,const struct efs_raft_msg *m){(void)r;(void)m;calls++;return result;}
 static void host_publish_group(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;published++;}
-static void host_waiters_wake(struct group_views *gv){(void)gv;woken++;}
+static void host_waiters_wake_release(struct group_views *gv,pthread_mutex_t *mu){
+ (void)gv;assert(mu && pthread_mutex_trylock(mu)!=0);assert(!pthread_mutex_unlock(mu));woken++;
+}
 /* A handled ACK may free the next requested read round; it is started
  * before the publish, under the h->mu this path already holds. */
 static int starts;

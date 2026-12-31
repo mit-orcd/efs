@@ -176,7 +176,7 @@ int efs_meta_apply_getattr_rev(struct efs_kv *kv, efs_ino_t ino,
             struct lane_rec ln;
             int value_rc;
 
-            rc = efs_kv_key_lane(efs_kv_lane_shard(ino, lanes[i]), ino,
+            rc = (is_dir ? efs_kv_key_dir_lane : efs_kv_key_lane)(efs_kv_lane_shard(ino, lanes[i]), ino,
                                  row.generation, lanes[i], key, &kl);
             if (rc != EFS_OK)
                 return rc;
@@ -242,7 +242,7 @@ int efs_meta_apply_getattr_rev(struct efs_kv *kv, efs_ino_t ino,
             uint8_t key[EFS_KV_KEY_MAX], val[LANE_VAL];
             uint32_t kl = 0, vn = sizeof(val);
             struct lane_rec ln;
-            rc = efs_kv_key_lane(efs_kv_lane_shard(ino, lanes[i]), ino,
+            rc = (is_dir ? efs_kv_key_dir_lane : efs_kv_key_lane)(efs_kv_lane_shard(ino, lanes[i]), ino,
                                    row.generation, lanes[i], key, &kl);
             if (rc == EFS_OK)
                 rc = efs_txn_read_ex(kv, key, kl, coord, ctx, val, &vn, &pend);
@@ -407,6 +407,11 @@ int fence_lane_bits(struct efs_kv *kv, efs_ino_t ino, uint64_t generation,
             return rc;
         vn = sizeof(old_ln);
         rc = efs_kv_get(kv, k_ln[i], kl, old_ln, &vn);
+        if (rc == EFS_ERR_NOT_FOUND) { /* a directory's lanes: the cross-group utimens has no row to ask */
+            k_ln[i][2] = EFS_KV_KIND_DIR_LANE;
+            vn = sizeof(old_ln);
+            rc = efs_kv_get(kv, k_ln[i], kl, old_ln, &vn);
+        }
         if (rc == EFS_ERR_NOT_FOUND)
             continue;
         if (rc != EFS_OK)

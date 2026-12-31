@@ -63,6 +63,9 @@ int efs_lease_pending_value(uint64_t token,uint8_t out[EFS_LEASE_PENDING_VALUE_L
 code+='\n'.join(fn(x) for x in ('void pack_lane(', 'int unpack_lane(', 'void pack_inode(',
     'void pack_dentry(', 'int unpack_dentry(', 'int dir_lane_stamp(', 'int dseq_bump(',
     'int efs_meta_capture_dir_retire_lane('))
+# CREATE resolves the name from the parent row it already holds.
+code+='\nint dent_get_tx(struct efs_kv *kv,uint32_t sh,efs_ino_t p,const char *name,efs_txn_coord_fn coord,void *ctx,struct efs_meta_dentry *out){(void)coord;(void)ctx;return dent_get(kv,sh,p,name,out);}\n'
+code+=fn('int efs_meta_apply_lookup_row_tx(')+'\n'
 code+=r'''
 int dent_get(struct efs_kv *kv,uint32_t sh,efs_ino_t p,const char *name,struct efs_meta_dentry *out) {
  uint8_t key[EFS_KV_KEY_MAX],val[DENT_VAL];uint32_t kn=0,vn=sizeof(val);
@@ -82,7 +85,7 @@ int main(void) {
  struct efs_meta_attrs at={.now=100};efs_ino_t want=sh+(1u<<EFS_KV_SHARD_BITS),ino=0;
  assert(!efs_meta_apply_create_file_captured(kv,&at,1,S_IFREG|0644,name,want,&capture,NULL,NULL,0,0,&ino)&&ino==want);
  uint8_t key[EFS_KV_KEY_MAX],val[LANE_VAL];uint32_t kn=0,vn=sizeof(val);struct lane_rec ln;
- assert(!efs_kv_key_lane(sh,1,1,efs_kv_dir_lane(name),key,&kn));assert(!efs_kv_get(kv,key,kn,val,&vn));assert(!unpack_lane(val,vn,&ln));
+ assert(!efs_kv_key_dir_lane(sh,1,1,efs_kv_dir_lane(name),key,&kn));assert(!efs_kv_get(kv,key,kn,val,&vn));assert(!unpack_lane(val,vn,&ln));
  assert(ln.mtime_gen==7&&ln.max_mtime==100&&ln.seq==1);
  uint64_t writes=efs_kv_mem_batches(kv);assert(efs_meta_apply_create_file_captured(kv,&at,1,S_IFREG|0644,name,want,&capture,NULL,NULL,0,0,&ino)==EFS_ERR_EXIST);assert(efs_kv_mem_batches(kv)==writes);
  /* Controlled receipt hit: production batch must return before namespace

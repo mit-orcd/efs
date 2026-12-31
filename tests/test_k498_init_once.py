@@ -13,7 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k
 
-PROTOCOL = 32  # EFS_PROTOCOL_VERSION
+PROTOCOL = 33  # EFS_PROTOCOL_VERSION
 
 env = {key: val for key, val in os.environ.items() if not key.startswith('EFS_FAULT_')}
 work = Path(tempfile.mkdtemp(prefix='efs-k498-init-', dir=os.environ.get('TMPDIR'))).resolve()
@@ -119,19 +119,26 @@ try:
             assert '--join' not in got[1] and '--init-cluster ADDR' not in got[1], got[1]
         (shut / 'mdraft').chmod(0o755)
 
-    # 1.0.1, and 1.0.2 (D219): a store a 1.0 seed wrote (tests/fixtures/k498-10-seed, v1.0.0-alpha at 127.0.0.1:18111) is a member's:
+    # The root must stay unchanged even on a join, which can prepare an empty store.
+    linked, target = fresh('linked'), fresh('target')
+    (linked / 'mdraft').symlink_to(target, target_is_directory=True)
+    refused('linked control directory', run('--join', c.ep(1), linked, '--listen', c.ep(2)),
+            'invalid control directory', keep=linked, before=['mdraft'])
+    assert os.readlink(linked / 'mdraft') == str(target) and not tree(target)
+
+    # a store a seed wrote (tests/fixtures/k498-19-seed, identity 19, at 127.0.0.1:18111) is a member's:
     # the plain start reads it and refuses only the changed endpoint, never "no member identity"
     ten = fresh('ten')
-    shutil.copytree(Path(__file__).resolve().parent / 'fixtures' / 'k498-10-seed', ten / 'mdraft')
-    refused('a store of a 1.0 seed, plain start at another port', run(c.ep(1), ten), 'is node 1 at 127.0.0.1:18111',
-            'cluster 1c1f232398438619', 'a member keeps its endpoint')
-    refused('a store of a 1.0 seed, --init-cluster', init(ten), 'already has a member identity')
+    shutil.copytree(Path(__file__).resolve().parent / 'fixtures' / 'k498-19-seed', ten / 'mdraft')
+    refused('a store of a seed, plain start at another port', run(c.ep(1), ten), 'is node 1 at 127.0.0.1:18111',
+            'cluster 1895d1c0d16e3e51', 'a member keeps its endpoint')
+    refused('a store of a seed, --init-cluster', init(ten), 'already has a member identity')
 
-    # 1.0.1 with metadata apart: a formed 1.0 member (tests/fixtures/k498-10-member, v1.0.0-alpha, member 1 of three
+    # metadata apart: a formed member (tests/fixtures/k498-19-member, identity 19, member 1 of three
     # at 127.0.0.1:18112) starts; with a drive missing exactly one refusal speaks, K498's when the identity is the
     # missing part, K494's when only the storage is
     meta, root = fresh('member-meta'), fresh('member-root')
-    fixture = Path(__file__).resolve().parent / 'fixtures' / 'k498-10-member'
+    fixture = Path(__file__).resolve().parent / 'fixtures' / 'k498-19-member'
     (meta / 'mdraft').mkdir()
     for n in ('identity.bin', 'boot.bin'):
         shutil.copy(fixture / n, meta / 'mdraft' / n)
@@ -147,13 +154,13 @@ try:
     try:
         due = time.monotonic() + 60
         while 'listening on ' not in (said := (work / 'member.log').read_text()):
-            assert p.poll() is None and time.monotonic() < due, f'1.0 member did not start: {said[-1500:]}'
+            assert p.poll() is None and time.monotonic() < due, f'formed member did not start: {said[-1500:]}'
             time.sleep(0.2)
     finally:
         p.terminate()
         p.wait(60)
     assert '(3 committed members)' in said and 'no member identity' not in said, said[-1500:]
-    print('K498: a formed 1.0 member with --meta-storage starts PASS')
+    print('K498: a formed member with --meta-storage starts PASS')
 
     def one(name, data, ident, word, other):
         for d, there in ((root, data), (meta, ident)):

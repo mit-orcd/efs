@@ -1358,7 +1358,7 @@ separate follow-up.
 **No earlier format is read.** The storage root marker (`.efs-engine`) now
 records root format 1. The fragment record is format 3; a format 2 record is
 refused as `EFS_ERR_FRAG_FORMAT`, and a member store written by that build is
-refused at start by its identity version (16 now). At startup a root
+refused at start by its identity version (19 now). At startup a root
 whose marker names format 0, the payload-only 32-byte digest tail, is
 refused, and so is an unmarked root whose `data/` directory is not empty. The error
 names the format, for example `storage: <root> has root format 0 (fragment

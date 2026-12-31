@@ -145,13 +145,13 @@ static unsigned attempt_now(void) { return __atomic_load_n(&last_attempt, __ATOM
 int main(void) {
     /* A hold: the file is that writer's, and nothing is owed (a lease CLOSE and a
      * controlled stop do not wait for it). Another file is free. */
-    struct append_owed *h = hold(1, 50);
+    struct append_owed *h = hold(1, 62);
     assert(append_file_taken(1) && !append_file_taken(2) && !append_abandon_owed(1) && !append_abandon_owed(0));
-    append_owed_settle(hold(2, 52), 1);
-    assert(ends(52) == 1 && append_file_taken(1) && !append_file_taken(2));
+    append_owed_settle(hold(2, 63), 1);
+    assert(ends(63) == 1 && append_file_taken(1) && !append_file_taken(2));
     /* A waiter gives up at its deadline while the file is held; the release ends
      * the identity and wakes the next one. */
-    assert(wait_ms(1, 100) == EFS_ERR_BUSY && !ends(50));
+    assert(wait_ms(1, 100) == EFS_ERR_BUSY && !ends(62));
     pthread_t t;
     void *ok;
     uint64_t t0 = stats_now_ms();
@@ -160,7 +160,7 @@ int main(void) {
     assert(!__atomic_load_n(&woke, __ATOMIC_ACQUIRE));
     append_owed_settle(h, 1);
     assert(!pthread_join(t, &ok) && ok && stats_now_ms() - t0 < 4000);
-    assert(!append_file_taken(1) && ends(50) == 1 && !g_owed.started && !calls(1));
+    assert(!append_file_taken(1) && ends(62) == 1 && !g_owed.started && !calls(1));
 
     /* Owed from the registration; answered by the caller's own send: ended once, no worker. */
     struct append_owed *o = owe(1, 1);
@@ -319,18 +319,18 @@ int main(void) {
     /* Destroy: the worker is joined out of its pause (else this test runs into
      * its bound); what is owed is not ended (never ACKed) and none starts again. */
     m = pauses_now();
-    answer(40, EFS_ERR_BUSY);
-    append_owed_settle(owe(40, 40), 0);
-    reaches(40, 1);
+    answer(60, EFS_ERR_BUSY);
+    append_owed_settle(owe(60, 60), 0);
+    reaches(60, 1);
     paused(m + 1);
     usleep(50000);
     append_abandon_stop();
-    int before40 = calls(40);
+    int before60 = calls(60);
     usleep(150000);
-    assert(calls(40) == before40 && !ends(40) && append_abandon_owed(40) && !g_owed.started);
-    answer(41, EFS_OK);
-    append_owed_settle(owe(41, 41), 0);
-    assert(!g_owed.started && append_abandon_owed(41) && !ends(41));
+    assert(calls(60) == before60 && !ends(60) && append_abandon_owed(60) && !g_owed.started);
+    answer(61, EFS_OK);
+    append_owed_settle(owe(61, 61), 0);
+    assert(!g_owed.started && append_abandon_owed(61) && !ends(61));
     puts("owed abandon: file hold, identity held to a verdict, resent otherwise, no starvation, waiters, fence, full window, pace and its wakes, stop PASS");
     return 0;
 }

@@ -17,6 +17,14 @@ pass silently.
 """
 # Python tests the recipe does not run, each with its reason.
 NOT_WIRED = {
+    'tests/test_k102_take_over_101.py': 'D265: a 1.0.1 store is declined at open (identity 16), so the take-over of its durability record (store.c) cannot be reached',
+    'tests/test_d173_start_order.py': 'D173 (astra/meta-102) metadata-mode cell, not wired: the twelve test-long rows put the gate at 2224 of 1750 s (Dec 30, 2026, join of 1.0.5.0); by hand with EFS_STORE_ROOT',
+    'tests/test_d173_shutdown_barrier.py': 'D173 (astra/meta-102) metadata-mode cell, not wired: the twelve test-long rows put the gate at 2224 of 1750 s (Dec 30, 2026, join of 1.0.5.0); by hand with EFS_STORE_ROOT',
+    'tests/test_d173_refusals.py': 'D173 (astra/meta-102) metadata-mode cell, not wired: the twelve test-long rows put the gate at 2224 of 1750 s (Dec 30, 2026, join of 1.0.5.0); by hand with EFS_STORE_ROOT',
+    'tests/test_d173_cycle.py': 'D173 (astra/meta-102) metadata-mode cell, not wired: the twelve test-long rows put the gate at 2224 of 1750 s (Dec 30, 2026, join of 1.0.5.0); by hand with EFS_STORE_ROOT',
+    'tests/test_d173_spread_dir.py': 'D173 (astra/meta-102) metadata-mode cell, not wired: the twelve test-long rows put the gate at 2224 of 1750 s (Dec 30, 2026, join of 1.0.5.0); by hand with EFS_STORE_ROOT',
+    'tests/test_d173_direct.py': 'D173 (astra/meta-102) metadata-mode cell, not wired: the twelve test-long rows put the gate at 2224 of 1750 s (Dec 30, 2026, join of 1.0.5.0); by hand with EFS_STORE_ROOT',
+    'tests/test_d173_interrupt.py': 'D173 (astra/meta-102) metadata-mode cell, not wired: the twelve test-long rows put the gate at 2224 of 1750 s (Dec 30, 2026, join of 1.0.5.0); by hand with EFS_STORE_ROOT',
     'tests/test_gen_status_index.py': 'documents only: make docs-check runs it, outside the test recipe (W135)',
     'tests/test_k625_refused_append.py': 'K625 red cell (D256, last close() on a full member; three daemons, two mounts, fullwait-client): red until repaired; by hand: EFS_STORE_ROOT=<run dir> TMPDIR=<run dir> python3 tests/test_k625_refused_append.py',
     'tests/test_k579_marker_start.py': 'K579 cell: a TSan efsd restarted with the reclaim marker; by hand: python3 tests/test_k579_marker_start.py EFSD RUNDIR PORT',

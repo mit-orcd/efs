@@ -31,6 +31,9 @@ static int import_barrier_item(const uint8_t *key, uint32_t klen,
     if (klen < 3)
         return EFS_OK;
     kind = key[2];
+    if (kind == EFS_KV_KIND_OPID || kind == EFS_KV_KIND_WAIT_WINDOW ||
+        kind == EFS_KV_KIND_LEASE_EDGE)
+        *required |= EFS_KV_READER_OPID32;
     if (kind == EFS_KV_KIND_INTENT) {
         /* EXCL envelopes contain the original data-key kind at key[3]. */
         if (klen < 4 || vlen < 17 || !val[16] || val[16] > EFS_TXN_MAX_PART)
@@ -682,6 +685,30 @@ void efs_kv_import_close(struct efs_kv_import *im)
     free(im->items);
     free(im->arena);
     free(im);
+}
+
+int efs_kv_image_find_kind(const char *path, uint8_t group, int (*match)(uint8_t kind), uint8_t *kind)
+{
+    struct imp_rd r = {.fd = -1};
+    int hit = 0, rc = rd_open(&r, path);
+
+    /* read to the end: an image that cannot be read is that, whatever rows it showed before the damage */
+    while (rc == EFS_OK && (rc = rd_next(&r, group)) == EFS_OK && r.live) {
+        if (hit || r.klen < 3)
+            continue;
+        /* a version, intent, guard or reduce key holds the kind of the key it wraps one byte on */
+        uint32_t at = 2;
+        uint8_t k = r.key[at];
+        while ((k == EFS_KV_KIND_VER || k == EFS_KV_KIND_INTENT || k == EFS_KV_KIND_GUARD ||
+                k == EFS_KV_KIND_REDUCE) && at + 1 < r.klen && !match(k))
+            k = r.key[++at];
+        if (match(k)) {
+            *kind = k;
+            hit = 1;
+        }
+    }
+    rd_close(&r);
+    return rc == EFS_OK ? hit : rc;
 }
 
 int efs_kv_import_open(struct efs_kv *kv, uint8_t group, const char *incoming,

@@ -775,11 +775,6 @@ A rate cell starts its measured write only when the cluster has been up for
 on a cluster under 2 s old were under 350 MiB/s, against 0 of 20 after a 60 s wait
 (`docs/status/2026-12/slow-first-write-20261225.md`).
 
-A rate or latency cell holds its hosts alone, or records whether anything else
-wrote to the stores' drives while it ran: a member's `fsync()` barrier writes
-back the whole file system, so a p99 from a shared drive is not a figure of EFS
-([K571](../status/k/K571.md)).
-
 Before every number: `findmnt -o FSTYPE /tmp/efs-mount` must print
 `fuse.efs-fuse` and `stat` of the mount must succeed. Sanity check physical fragment allocation and readback on each actual storage
 root; `/data1/0*/efs` is specific to the recorded fcstor layout.

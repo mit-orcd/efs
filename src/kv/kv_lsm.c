@@ -256,12 +256,24 @@ int kv_mtab_set(struct kv_mtab *m, uint8_t op, const uint8_t *key,
  * untouched; successful transfer consumes the source entries. */
 int kv_mtab_merge(struct kv_mtab *m, struct kv_mtab *pending)
 {
+    /* Remember positions in the original sorted table for small batches.
+     * Capacity growth preserves indices. During a backward merge each
+     * smaller key still addresses the untouched prefix, even if several
+     * insertions have the same lower bound. Large batches need no scratch
+     * allocation and retain the prefix search. */
+    enum { POSITIONS = 32 };
+    struct { uint32_t at; int found; } pos[POSITIONS];
+    int reuse = pending->n <= POSITIONS;
     uint32_t added = 0, total, i;
     int rc = EFS_OK;
     if(m==pending)return EFS_ERR_INVAL;
     for (i = 0; i < pending->n; i++) {
         int found;
-        (void)kv_mtab_pos(m, pending->e[i]->key, pending->e[i]->klen, &found);
+        uint32_t at = kv_mtab_pos(m, pending->e[i]->key, pending->e[i]->klen, &found);
+        if (reuse) {
+            pos[i].at = at;
+            pos[i].found = found;
+        }
         added += !found;
     }
     if (added > UINT32_MAX - m->n) {
@@ -295,7 +307,7 @@ int kv_mtab_merge(struct kv_mtab *m, struct kv_mtab *pending)
         for (i = 0; i < pending->n; i++) {
             int found;
             struct kv_ent *e = pending->e[i];
-            uint32_t at = kv_mtab_pos(m, e->key, e->klen, &found);
+            uint32_t at = reuse ? pos[i].at : kv_mtab_pos(m, e->key, e->klen, &found);
             m->bytes -= m->e[at]->vlen;
             m->bytes += e->vlen;
             ent_free(m->e[at]);
@@ -311,7 +323,13 @@ int kv_mtab_merge(struct kv_mtab *m, struct kv_mtab *pending)
             /* Only the untouched prefix remains searchable. Find the entire
              * intervening run without dereferencing each unrelated entry. */
             prefix.n = old;
-            uint32_t at = kv_mtab_pos(&prefix, e->key, e->klen, &found);
+            uint32_t at;
+            if (reuse) {
+                at = pos[next - 1].at;
+                found = pos[next - 1].found;
+            } else {
+                at = kv_mtab_pos(&prefix, e->key, e->klen, &found);
+            }
             uint32_t start = at + (uint32_t)found, run = old - start;
             dest -= run;
             if (run && dest != start) {
@@ -909,10 +927,9 @@ static int manifest_load(struct kv_lsm *l)
 #include "kv_candidates.h"
 
 /* EFS_OK with *op, or NOT_FOUND when no level speaks about the key.
- * Caller holds l->mu. A segment miss drops the lock around the pread
- * so concurrent gets overlap; the segment is pinned so compaction can
- * unlink it without closing the fd. The memtable is newer than every
- * segment and is rechecked after each pread. */
+ * The outermost shared reader drops view_rw only around a pinned
+ * segment pread. Writers and nested readers keep their locks. The
+ * memtables are newer than every segment and rechecked after each pread. */
 static int lookup_mt(struct kv_lsm *l, const uint8_t *key, uint32_t klen,
                      struct kv_buf *out, uint8_t *op)
 {
@@ -1064,9 +1081,8 @@ static int lookup(struct kv_lsm *l, const uint8_t *key, uint32_t klen,
             if (rc != EFS_ERR_NOT_FOUND)
                 return rc;
         }
-        rc = lookup_mt(l, key, klen, out, op);
-        if (rc != EFS_ERR_NOT_FOUND)
-            return rc;
+        /* The view stays locked since the initial search or the last
+         * post-pread recheck. No newer memtable entry can appear here. */
         {
             struct lsm_view now;
 
@@ -1337,7 +1353,8 @@ void efs_kv_lsm_cleanup_scope(int enter)
 static int cleanup_kind(const uint8_t *key, uint32_t len, uint8_t op)
 {
     return len>=3 && op==EFS_KV_DEL && (key[2]==EFS_KV_KIND_INODE ||
-           key[2]==EFS_KV_KIND_LANE || key[2]==EFS_KV_KIND_APPEND_CUR);
+           key[2]==EFS_KV_KIND_LANE || key[2]==EFS_KV_KIND_DIR_LANE ||
+           key[2]==EFS_KV_KIND_APPEND_CUR);
 }
 
 static unsigned ino_slot(uint64_t ino)
@@ -1351,7 +1368,7 @@ static void ino_dirty(struct kv_lsm *l, const uint8_t *key, uint32_t len)
 {
     uint32_t at;
     switch (key[2]) {
-    case EFS_KV_KIND_INODE: case EFS_KV_KIND_LANE: case EFS_KV_KIND_APPEND_CUR:
+    case EFS_KV_KIND_INODE: case EFS_KV_KIND_LANE: case EFS_KV_KIND_DIR_LANE: case EFS_KV_KIND_APPEND_CUR:
         at=3; break;
     case EFS_KV_KIND_INTENT: case EFS_KV_KIND_REDUCE:
         at=4; break;
@@ -1379,7 +1396,7 @@ static void metadata_dirty(struct kv_lsm *l, const uint8_t *key, uint32_t len,ui
         if(l->transaction_activity[slot]!=UINT64_MAX)l->transaction_activity[slot]++;
     }
     switch (key[2]) {
-    case EFS_KV_KIND_INODE: case EFS_KV_KIND_DENTRY: case EFS_KV_KIND_LANE:
+    case EFS_KV_KIND_INODE: case EFS_KV_KIND_DENTRY: case EFS_KV_KIND_LANE: case EFS_KV_KIND_DIR_LANE:
     case EFS_KV_KIND_INTENT: case EFS_KV_KIND_GUARD: case EFS_KV_KIND_REDUCE:
     case EFS_KV_KIND_DECISION: case EFS_KV_KIND_PVER: case EFS_KV_KIND_DSEQ:
     case EFS_KV_KIND_EXPORT: case EFS_KV_KIND_APPEND_CUR:
@@ -2541,8 +2558,8 @@ void efs_kv_lsm_snapshot_release(struct efs_kv_lsm_snapshot *s)
     free(s);
 }
 
-int efs_kv_lsm_snapshot_pin(struct efs_kv *kv, uint64_t mt_limit,
-                            struct efs_kv_lsm_snapshot **out)
+static int snapshot_pin(struct efs_kv *kv, uint64_t mt_limit,
+                        struct efs_kv_lsm_snapshot **out, int nowait)
 {
     struct kv_lsm *l;
     struct efs_kv_lsm_snapshot *s;
@@ -2555,7 +2572,16 @@ int efs_kv_lsm_snapshot_pin(struct efs_kv *kv, uint64_t mt_limit,
     if(mt_limit<sizeof(*s))return EFS_ERR_BUSY;
     s=calloc(1,sizeof(*s));
     if (!s) return EFS_ERR_NOMEM;
-    lsm_lock(l);
+    /* The nonblocking variant only reads the shared view. It never
+     * calls back into the live KV or joins another reader or writer. */
+    if (nowait) {
+        if (pthread_rwlock_tryrdlock(&l->view_rw)) {
+            free(s);
+            return EFS_ERR_AGAIN;
+        }
+    } else {
+        lsm_lock(l);
+    }
     if (l->io_failed) { rc=EFS_ERR_IO; goto unlock; }
     /* The copied source includes segment metadata, not just live values.
      * Refuse before allocating/pinning if its complete retained footprint
@@ -2564,21 +2590,25 @@ int efs_kv_lsm_snapshot_pin(struct efs_kv *kv, uint64_t mt_limit,
     uint64_t arrays=(slots?slots:1)*(sizeof(*s->pinned)+sizeof(*s->input.l0));
     if(slots>UINT32_MAX || sizeof(*s)>mt_limit || arrays>mt_limit-sizeof(*s) ||
        kv_unflushed_bytes(l)>mt_limit-sizeof(*s)-arrays){rc=EFS_ERR_BUSY;goto unlock;}
-    rc=kv_mtab_merge(&l->mt,&l->pending_mt);
-    if(rc!=EFS_OK)goto unlock;
+    if (!nowait) {
+        rc=kv_mtab_merge(&l->mt,&l->pending_mt);
+        if(rc!=EFS_OK)goto unlock;
+    }
     count=l->n_l0+l->n_l1;
     s->pinned=calloc(count ? count : 1,sizeof(*s->pinned));
     s->input.l0=calloc(count ? count : 1,sizeof(*s->input.l0));
     if (!s->pinned || !s->input.l0) { rc=EFS_ERR_NOMEM; goto unlock; }
     for (uint32_t i=0;i<count;i++) {
-        s->pinned[i]=i<l->n_l0 ? l->l0[i].seg : l->l1[i-l->n_l0].seg;
+        const struct seg_slot *slot = i<l->n_l0 ? &l->l0[i] : &l->l1[i-l->n_l0];
+        s->pinned[i]=slot->seg;
         kv_seg_pin(s->pinned[i]);
         s->npinned++;
-        seg_slot_set(&s->input.l0[s->input.n_l0],s->pinned[i]);
+        if (nowait) s->input.l0[s->input.n_l0] = *slot;
+        else seg_slot_set(&s->input.l0[s->input.n_l0], slot->seg);
         s->input.n_l0++;
     }
     const struct kv_mtab *older = l->imm ? &l->imm->mt : NULL;
-    const uint32_t rows = l->mt.n + (older ? older->n : 0);
+    const uint32_t rows = l->pending_mt.n + l->mt.n + (older ? older->n : 0);
     if (rows) {
         s->input.mt.e=calloc(rows,sizeof(*s->input.mt.e));
         s->input.mt.pfx=malloc(rows*sizeof(*s->input.mt.pfx));
@@ -2593,21 +2623,46 @@ int efs_kv_lsm_snapshot_pin(struct efs_kv *kv, uint64_t mt_limit,
     memcpy(s->input.transaction_activity,l->transaction_activity,sizeof(l->transaction_activity));
     memcpy(s->input.metadata_revision,l->metadata_revision,
            sizeof(l->metadata_revision));
-    /* Entries are already sorted, so each insertion of the first pass is an append. */
-    for (uint32_t i=0;older && i<older->n && rc==EFS_OK;i++) {
-        const struct kv_ent *e=older->e[i];
-        rc=kv_mtab_set(&s->input.mt,e->op,e->key,e->klen,e->val,e->vlen);
-    }
-    for (uint32_t i=0;i<l->mt.n && rc==EFS_OK;i++) {
-        const struct kv_ent *e=l->mt.e[i];
-        rc=kv_mtab_set(&s->input.mt,e->op,e->key,e->klen,e->val,e->vlen);
+    /* Merge in key order, newest source first on ties. Inserting a
+     * whole active table into an already copied immutable table can move
+     * a quadratic number of pointers while an overlapping flush runs. */
+    const struct kv_mtab *src[] = {&l->pending_mt, &l->mt, older};
+    uint32_t at[3] = {0};
+    for (;;) {
+        const struct kv_ent *best = NULL;
+        for (int j=0; j<3; j++) {
+            if (!src[j] || at[j] == src[j]->n) continue;
+            const struct kv_ent *e = src[j]->e[at[j]];
+            if (!best || kv_key_cmp(e->key,e->klen,best->key,best->klen) < 0)
+                best=e;
+        }
+        if (!best) break;
+        rc=kv_mtab_set(&s->input.mt,best->op,best->key,best->klen,best->val,best->vlen);
         if (rc!=EFS_OK) break;
+        for (int j=0; j<3; j++) {
+            if (!src[j] || at[j] == src[j]->n) continue;
+            const struct kv_ent *e = src[j]->e[at[j]];
+            if (!kv_key_cmp(e->key,e->klen,best->key,best->klen)) at[j]++;
+        }
     }
 unlock:
-    lsm_unlock(l);
+    if (nowait) pthread_rwlock_unlock(&l->view_rw);
+    else lsm_unlock(l);
     if (rc!=EFS_OK) { efs_kv_lsm_snapshot_release(s); return rc; }
     *out=s;
     return EFS_OK;
+}
+
+int efs_kv_lsm_snapshot_pin(struct efs_kv *kv, uint64_t mt_limit,
+                            struct efs_kv_lsm_snapshot **out)
+{
+    return snapshot_pin(kv,mt_limit,out,0);
+}
+
+int efs_kv_lsm_snapshot_try_pin(struct efs_kv *kv, uint64_t mt_limit,
+                                struct efs_kv_lsm_snapshot **out)
+{
+    return snapshot_pin(kv,mt_limit,out,1);
 }
 
 void efs_kv_lsm_query_tracking(struct efs_kv *kv,int enabled)
@@ -2692,6 +2747,21 @@ uint64_t efs_kv_lsm_ino_revision(struct efs_kv *kv, efs_ino_t ino)
     uint64_t v=l->io_failed ? 0 : l->ino_revision[ino_slot(ino)];
     lsm_peek_unlock(l);
     return v;
+}
+
+uint64_t efs_kv_lsm_dir_revision(struct efs_kv *kv, uint32_t shard)
+{
+    if (!kv || kv->ops != &lsm_ops || !kv->ctx || shard > EFS_KV_SHARD_MASK)
+        return UINT64_MAX;
+    struct kv_lsm *l = kv->ctx;
+    if (apply_staging(l))
+        return UINT64_MAX;
+    /* metadata_dirty advances query_revision for both keys even when
+     * transaction tracking is off. Saturation disables reuse. */
+    lsm_peek_lock(l);
+    uint64_t rev = l->io_failed ? UINT64_MAX : l->query_revision[shard];
+    lsm_peek_unlock(l);
+    return rev;
 }
 
 int efs_kv_lsm_transaction_revision(struct efs_kv *kv,uint64_t *out)
@@ -3195,7 +3265,11 @@ int efs_kv_lsm_quiesce(struct efs_kv *kv)
     l = kv->ctx;
     lsm_lock(l);
     l0max = l->cfg.l0_max ? l->cfg.l0_max : KV_LSM_L0_DEFAULT;
-    while (!l->io_failed && (l->imm || l->compact_busy || l->n_l0 >= l0max)) {
+    l->compact_drains++;
+    /* A single file per range can already exceed the global trigger.
+     * Wait for legal merges, never for an impossible cross-range fold. */
+    while (!l->io_failed && (l->imm || l->compact_busy ||
+                              (!l->compact_idle && l->n_l0 >= l0max))) {
         if (l->imm) {
             lsm_cond_wait(l, &l->cv);
             continue;
@@ -3203,6 +3277,9 @@ int efs_kv_lsm_quiesce(struct efs_kv *kv)
         if (!l->compact_started) {
             int rc = kv_compact_locked(l, 0);
 
+            if (rc == EFS_ERR_BUSY && l->compact_idle)
+                rc = EFS_OK;
+            l->compact_drains--;
             lsm_unlock(l);
             return rc;
         }
@@ -3210,6 +3287,7 @@ int efs_kv_lsm_quiesce(struct efs_kv *kv)
         pthread_cond_signal(&l->compact_cv);
         lsm_cond_wait(l, &l->cv);
     }
+    l->compact_drains--;
     lsm_unlock(l);
     return l->io_failed ? EFS_ERR_IO : EFS_OK;
 }

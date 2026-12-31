@@ -52,6 +52,8 @@ int efs_delegation_apply_attrs(struct efs_kv *, efs_ino_t, uint64_t, const struc
 struct efs_delegation_event_items {
     uint8_t file[EFS_KV_KEY_MAX], event[39], value[106];
 };
+/* D173: set once at start on a metadata-only member: nothing caches there, so no delegation is offered or made. */
+extern int efs_delegation_never;
 int efs_delegation_offer(struct efs_kv *, efs_ino_t, uint64_t, const struct efs_opid *,
                          struct efs_delegation_event_items *, struct efs_kv_item *, uint32_t *);
 int efs_delegation_created(struct efs_kv *, efs_ino_t, uint64_t, const struct efs_opid *,

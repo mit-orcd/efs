@@ -22,13 +22,14 @@ static void hello_build(struct efsd_server *s, struct efs_msg_hello *hp)
     struct efs_msg_hello h;
     memset(&h, 0, sizeof(h));
     h.version = EFS_VERSION_PACK;
+    h.mode = s->member_mode;
     strncpy(h.build_id, EFS_BUILD_ID, sizeof(h.build_id) - 1);
     h.node_id = s->id;
     strncpy(h.addr, s->addr, sizeof(h.addr) - 1);
     h.port = s->port;
     server_format_storage_paths(s, h.storage_path, sizeof(h.storage_path));
     h.quota = s->quota;
-    {
+    if (s->member_mode != EFS_MEMBER_MODE_METADATA) {
         /* s->lock: the K36 recovery scan debits ->used under it. */
         pthread_mutex_lock(&s->lock);
         struct efs_node *local = server_local_node(s);
@@ -87,6 +88,14 @@ int server_join_cluster(struct efsd_server *s, const char *peer_host, uint16_t p
     }
 
     struct efs_msg_hello_ack *ack = payload;
+    if (ack->reject_reason == EFS_HELLO_REJECT_MODE ||
+        !efs_hello_mode_matches(s->member_mode, ack->mode)) {
+        efs_telemetry_log(0, "HELLO refused by %s:%u: member mode mismatch (this member: %s, cluster: %s)\n",
+                peer_host, peer_port, member_mode_name(s->member_mode), member_mode_name(ack->mode));
+        free(payload);
+        server_peer_conn_drop(peer_host, peer_port, pc);
+        return EFS_JOIN_REFUSED_FORMED;
+    }
     if (ack->assigned_id == 0 || ack->assigned_id != s->id) {
         if (ack->reject_reason == EFS_HELLO_REJECT_PENDING) {
             static uint64_t last_note;
@@ -214,6 +223,7 @@ int server_join_as_new(struct efsd_server *s, const char *peer_host, uint16_t pe
     struct efs_msg_hello h;
     memset(&h, 0, sizeof(h));
     h.version = EFS_VERSION_PACK;
+    h.mode = s->member_mode;
     strncpy(h.build_id, EFS_BUILD_ID, sizeof(h.build_id) - 1);
     h.node_id = 0;
     strncpy(h.addr, s->addr, sizeof(h.addr) - 1);
@@ -233,6 +243,13 @@ int server_join_as_new(struct efsd_server *s, const char *peer_host, uint16_t pe
     }
     efs_conn_destroy(pc);
     struct efs_msg_hello_ack *ack = payload;
+    if (ack->reject_reason == EFS_HELLO_REJECT_MODE ||
+        !efs_hello_mode_matches(s->member_mode, ack->mode)) {
+        efs_telemetry_log(0, "Join refused by %s:%u: member mode mismatch (this member: %s, cluster: %s)\n",
+                peer_host, peer_port, member_mode_name(s->member_mode), member_mode_name(ack->mode));
+        free(payload);
+        return EFS_JOIN_REFUSED_FORMED;
+    }
     note->cluster = ack->cluster;
     note->count = ack->node_count;
     note->formed = ack->formed;
@@ -316,7 +333,8 @@ int server_join_as_new(struct efsd_server *s, const char *peer_host, uint16_t pe
  * before-learn, after-learn, learner-added, joint-started, after-g2-copy
  * (raft_host.c and the joiner path above), before-identity (store
  * initialization, boot.bin written and identity.bin not: member_store.c)
- * and before-hello (a joining identity persisted, no HELLO sent: efsd.c;
+ * after-mode-clear (a joining store takes another mode: leavings removed, identity not yet
+ * rewritten: efsd.c) and before-hello (a joining identity persisted, no HELLO sent: efsd.c;
  * both tests/test_k33_join_retry.py), data-commit (a DATA_COMMIT received,
  * before its barrier: K35, tests/test_k35_fsync_degraded.py). */
 void server_test_member_exit(const char *point)
@@ -400,7 +418,6 @@ void server_nodes_keep_members(struct efsd_server *s, const struct efs_membershi
 static void gossip_hello_to(struct efsd_server *s, const struct efs_msg_hello *h,
                             const char *host, uint16_t port)
 {
-    (void)s;
     struct in_addr a;
     if (!host || inet_pton(AF_INET, host, &a) != 1)
         return;
@@ -412,8 +429,13 @@ static void gossip_hello_to(struct efsd_server *s, const struct efs_msg_hello *h
         void *payload = NULL;
         uint32_t payload_len = 0;
         int rc = efs_conn_recv_msg(pc, &type, &payload, &payload_len);
+        const struct efs_msg_hello_ack *ack = payload;
+        int accepted = rc == EFS_OK && type == EFS_MSG_HELLO_ACK &&
+                       payload_len == sizeof(*ack) &&
+                       ack->reject_reason == EFS_HELLO_REJECT_NONE &&
+                       efs_hello_mode_matches(s->member_mode, ack->mode);
         free(payload);
-        if (rc == 0) {
+        if (accepted) {
             server_peer_conn_release(host, port, pc);
             return;
         }

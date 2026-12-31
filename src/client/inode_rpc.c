@@ -380,7 +380,8 @@ int efs_client_put_id(struct efs_opid *out)
 static struct efs_append_turn *opid_turns; /* opid_mu, as the next two */
 static uint64_t opid_turn_order;
 static uint64_t opid_turn_used; /* opid_changes when the last one left: one leaves per change */
-/* Those sleepers' own condition, woken with opid_cv. Both run on CLOCK_MONOTONIC, so a stepped wall clock
+/* Append turns and fixed-budget admission sleep here until room can open.
+ * Both conditions run on CLOCK_MONOTONIC, so a stepped wall clock
  * stretches no identity sleep. Not pthread_cond_clockwait: a ThreadSanitizer that does not intercept it takes
  * opid_mu for held through the sleep (gcc 11's libtsan reported so). */
 static pthread_cond_t opid_turn_cv;
@@ -583,7 +584,9 @@ static int opid_begin(struct efs_opid_req *q)
         until.tv_nsec += (long)wait_ms * 1000000;
         until.tv_sec += until.tv_nsec / 1000000000;
         until.tv_nsec %= 1000000000;
-        pthread_cond_timedwait(&opid_cv, &opid_mu, &until);
+        /* Only these two callers renew their budget on every completion. */
+        pthread_cond_timedwait(scoped || in_request ? &opid_cv : &opid_turn_cv,
+                               &opid_mu, &until);
         pthread_mutex_unlock(&opid_mu);
     }
     uint64_t oldest=0,next;unsigned live=0;
@@ -620,7 +623,18 @@ static void opid_end(int slot)
     *cell = 0;
     g_client.opid_changes++;
     pthread_cond_broadcast(&opid_cv);
-    pthread_cond_broadcast(&opid_turn_cv);
+    /* A later completion frees a slot but cannot admit anyone while the
+     * receipt window is pinned. Several sequences can open together when
+     * the oldest ends. Wake every contender then, including the FIFO head. */
+    int pinned = 0;
+    for (unsigned i = 0; i < EFS_OPID_INFLIGHT; i++) {
+        uint64_t live = g_client.opid_inflight[i];
+        if (live && g_client.opid_next - live >= EFS_OPID_REPLY_CACHE) {
+            pinned = 1;
+            break;
+        }
+    }
+    if (!pinned) pthread_cond_broadcast(&opid_turn_cv);
     /* The space this identity belonged to is what the collector may sweep: a blocking lock wait that
      * holds a wait slot must not keep the op space's windows from being collected. */
     const uint64_t *space = slot >= EFS_OPID_INFLIGHT ? g_client.wait_inflight : g_client.opid_inflight;
@@ -883,6 +897,24 @@ static void rpc_learn_leader(const struct efs_msg_inode_reply *r)
         return;
     rpc_note_leader(efs_raft_shard_group(efs_kv_inode_shard(r->inode.ino)),
                     r->primary_id);
+}
+
+/* A follower may have forwarded this CREATE. A hint only changes which
+ * voter we try first. Both the parent and the returned file must name
+ * the same group. A moved leader still goes through the normal retry. */
+static void rpc_learn_create_leader(efs_ino_t parent, const struct efs_msg_inode_reply *r)
+{
+    efs_node_id_t id = r->primary_id;
+    uint8_t group = efs_raft_shard_group(efs_kv_inode_shard(parent));
+    if (!id || id > EFS_RAFT_MAX_PEERS || r->status != EFS_INODE_RPC_OK ||
+        !r->inode.ino || !S_ISREG(r->inode.mode) || r->inode.parent != parent ||
+        efs_raft_shard_group(efs_kv_inode_shard(r->inode.ino)) != group ||
+        rpc_leader_of(group) == id)
+        return;
+    int n = (int)__atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE);
+    if (n > 0 && id <= (efs_node_id_t)n && (raft_group_voters(group, n) & (1u << (id - 1))) &&
+        !efs_client_node_is_down(id))
+        rpc_note_leader(group, id);
 }
 
 /* First live voter of the shard's group, not `skip`; the host bounces to
@@ -2130,11 +2162,17 @@ static int rpc_create_target(efs_export_id_t export_id, efs_ino_t parent,
             (unsigned long long)parent,name?name:"");
     slen = opid_suffix(buf, sizeof(*req), &q);
     struct efs_msg_inode_reply r;
-    /* Files co-locate with the parent (one group). MKDIR scatters the
-     * child inode, so a parent-group-only voter has to bounce the whole
-     * RPC to a dual-host — an extra RTT on ~half of mkdirs. Send dirs
-     * to a dual-host so both groups are local. */
-    int rc = S_ISDIR(mode)
+    /* Nested mkdir keeps its parent's group (efs_kv_mkdir_shard).
+     * With one to three members both voter sets are identical, so the
+     * parent leader also hosts any other group needed for a hashed name.
+     * Keep dual routing for root scatter and unknown or distinct sets. */
+    int dual = S_ISDIR(mode);
+    if (dual && parent != EFS_ROOT_INO) {
+        uint32_t nodes = __atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE);
+        if (nodes >= 1 && nodes <= 3)
+            dual = 0;
+    }
+    int rc = dual
                  ? rpc_send_recv_dual(EFS_MSG_INODE_CREATE, buf, slen,
                                       EFS_MSG_INODE_CREATE_REPLY, &r,
                                       sizeof(r), 0)
@@ -2159,6 +2197,8 @@ static int rpc_create_target(efs_export_id_t export_id, efs_ino_t parent,
                 (unsigned long long)r.inode.ino,
                 (unsigned long long)r.inode.parent, r.inode.name,
                 r.inode.mode);
+    else if (!flags && S_ISREG(mode))
+        rpc_learn_create_leader(parent, &r);
     vic_note(&r.inode);
     if (out_ino)
         *out_ino = r.inode.ino;

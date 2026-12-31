@@ -396,7 +396,7 @@ int resize_parts_add(struct efs_txn_parts *parts, uint32_t shard)
     return EFS_OK;
 }
 
-int resize_lane_read(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
+int resize_lane_read(struct efs_kv *kv, int directory, efs_ino_t ino, uint64_t gen,
                              uint8_t lane, efs_txn_coord_fn coord, void *ctx,
                              struct efs_txn_pending *pend,
                              uint8_t val[LANE_VAL], uint32_t *len,
@@ -404,7 +404,7 @@ int resize_lane_read(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
 {
     uint8_t key[EFS_KV_KEY_MAX];
     uint32_t kl = 0;
-    int rc = efs_kv_key_lane(efs_kv_lane_shard(ino, lane), ino, gen, lane, key, &kl);
+    int rc = (directory ? efs_kv_key_dir_lane : efs_kv_key_lane)(efs_kv_lane_shard(ino, lane), ino, gen, lane, key, &kl);
     *len = LANE_VAL;
     if (rc == EFS_OK)
         rc = efs_txn_read_ex(kv, key, kl, coord, ctx, val, len, pend);
@@ -504,7 +504,7 @@ int efs_meta_capture_lane_bootstrap(struct efs_kv *kv, efs_ino_t ino,
     if (rc == EFS_OK)
         rc = inode_read_tx(kv, ino, coord, ctx, &pending, &row);
     if (rc == EFS_OK)
-        rc = resize_lane_read(kv, ino, gen, q.lane, coord, ctx, &pending, value, &len, &stamp);
+        rc = resize_lane_read(kv, 0, ino, gen, q.lane, coord, ctx, &pending, value, &len, &stamp);
     if (rc == EFS_OK)
         rc = efs_meta_get_writer_view_tx(kv, ino, gen, coord, ctx, &again);
     if (rc == EFS_OK)
@@ -677,11 +677,11 @@ int efs_meta_get_writer_chunk_view_tx(struct efs_kv *kv, efs_ino_t ino,
         int moved = 0;
         int rc = efs_meta_get_writer_view_tx(kv, ino, gen, coord, ctx, &view);
         if (rc == EFS_OK)
-            rc = resize_lane_read(kv, ino, gen, lane, coord, ctx, &pend, b, &bl, &before);
+            rc = resize_lane_read(kv, 0, ino, gen, lane, coord, ctx, &pend, b, &bl, &before);
         if (rc == EFS_OK)
             rc = inode_read_tx(kv, ino, coord, ctx, &pend, &row);
         if (rc == EFS_OK)
-            rc = resize_lane_read(kv, ino, gen, lane, coord, ctx, &pend, a, &al, &after);
+            rc = resize_lane_read(kv, 0, ino, gen, lane, coord, ctx, &pend, a, &al, &after);
         if (rc == EFS_OK)
             rc = efs_meta_get_writer_view_tx(kv, ino, gen, coord, ctx, &again);
         if (rc == EFS_OK)
@@ -708,7 +708,7 @@ int efs_meta_lane_value_raises(const uint8_t *key, uint32_t klen, const uint8_t 
                                const uint8_t *value, uint32_t vn)
 {
     struct lane_rec old = {0}, now;
-    if (!key || klen != 20 || key[2] != EFS_KV_KIND_LANE || vn != LANE_VAL || unpack_lane(value, vn, &now) != EFS_OK ||
+    if (!key || klen != 20 || (key[2] != EFS_KV_KIND_LANE && key[2] != EFS_KV_KIND_DIR_LANE) || vn != LANE_VAL || unpack_lane(value, vn, &now) != EFS_OK ||
         (en != EFS_TXN_ABSENT && unpack_lane(expected, en, &old) != EFS_OK))
         return 0;
     /* Neither number may fall: either one risen keeps the captured row from ever coming back. */

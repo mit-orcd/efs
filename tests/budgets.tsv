@@ -278,11 +278,13 @@ python3 scripts/check_k_register.py	30	1	fast suite, 30 s ceiling	test	docs	Chec
 python3 tests/test_k_register.py	30	1	fast suite, 30 s ceiling	test	docs	Negative controls for K-register structure and canonical states
 python3 tests/test_k136_digest_verdict.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	K136: the replica-digest verdict on synthetic digests; three mutants (a kind ignored, indexes one apart compared, the keys total ignored) are killed; a member that hosts the group and does not answer fails the check
 python3 tests/test_k136_digest_kinds.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	K136: the server digest names a one-kind difference for every defined key kind and counts keys; the other group and the apply cursor are not counted, a 65th kind and an over-long row are refused; five mutants are killed
+python3 tests/test_k136_digest_live.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	K136: stable live digest while the member writes and compacts, import and shutdown refusal and CLI timeouts
 python3 tests/test_k136_stage_hint_fill.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	K136: the group leader fills the abort hint of every stage PREPARE (and of each TXN_BATCH item); a follower, a refused tag, an incompatible group and other entries are proposed unchanged
 python3 tests/test_k381_stage_hint_unhosted.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	K381: count unhosted stage hint lookups without assuming an abort or consulting unowned state
 python3 tests/test_k33_janitor.py	30	1	fast suite, 30 s ceiling	test	harness	k33_daemons janitor closes the pidfds of exited processes: 1,100 guarded pids under a 1,024-fd limit
 python3 tests/test_fault_gate_list.py	30	1	fast suite, 30 s ceiling	test	harness	G part 2: every file that needs an EFS_FAULTS=1 build is on the derived list or excluded with a reason
 python3 scripts/check_include_boundary.py --selftest	30	1	fast suite, 30 s ceiling	test	docs	W171 3: include boundary checker fails on a new cross-directory include
+python3 scripts/meta-ls.py --selftest	30	1	fast suite, 30 s ceiling	test	harness	meta-ls: paging and counting of metadata names across directory pages, no cluster
 python3 tests/faults/harness.py --self-test	30	1	fast suite, 30 s ceiling	test	harness	Fault harness refuses live-cluster and soak ports, /data1 and a used fixture root; kills only its own processes
 python3 tests/test_graph_community_labels.py	30	1	fast suite, 30 s ceiling	test	harness	Code-graph community labels
 python3 tests/test_leader_placement.py	30	1	fast suite, 30 s ceiling	test	mgmt/efs_mgmt	A9: scripts/leader_placement.py parses fixed raft-status output and sums time
@@ -575,6 +577,7 @@ python3 tests/test_b6_room_claimant.py	35	1	fast suite; FE: three solo runs on a
 python3 tests/test_fixture_interrupt.py	30	1	fast suite, 30 s ceiling	test	harness	Actual private fixture signal setup permits cleanup after background exec
 python3 tests/test_bench_lookup_walk.py	30	1	fast suite, 30 s ceiling	test	client/ops	Exercise the actual benchmark walker with deterministic owner-RPC stubs
 python3 tests/test_kv_bench_smoke.py	30	1	fast suite, 30 s ceiling	test	bench	efs-kv-bench: add, read, edit, delete, export and the efsd model on a small store
+python3 tests/test_kv_lookup_miss.py	30	1	fast suite, 30 s ceiling	test	kv	A confirmed memtable miss is not looked up a second time
 python3 tests/test_fold_observation.py	30	1	fast suite, 30 s ceiling	test	client/write	Compile production replay/PUT code with deterministic fragment/RPC stubs
 python3 tests/test_load_merge_race.py	30	1	fast suite, 30 s ceiling	test	client/write	A completed PUT still owns its body until REPORT
 python3 tests/test_partial_uncond.py	30	1	fast suite, 30 s ceiling	test	client/write	A partial load never inherits a slot's UNCOND base
@@ -623,7 +626,7 @@ python3 tests/test_k387_checkout_order.py	0.91	1	K387 ordered checkout (Dec 14):
 python3 tests/test_node_reprobe.py	30	1	fast suite, 30 s ceiling	test	client/node_cache	A peer in client cooldown is reprobed in the background, never by the caller
 python3 tests/test_k398_foreign_majority.py	30	1	fast suite, 30 s ceiling	test	client/node_cache	K398: a mount is fenced when the members answering as its own cluster cannot make a majority (six to three)
 python3 tests/test_k398_fsync_fence.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse	K398: an fsync() or close() already running when the mount is fenced returns EIO
-python3 tests/test_k398_ten_store.py	30	1	fast suite, 30 s ceiling	test	server/member_store	K398: a 1.0 store names its cluster in the declaration at the first start of 1.0.1 and refuses another	store-scratch
+python3 tests/test_k398_ten_store.py	30	1	fast suite, 30 s ceiling	test	server/member_store	D265: efsd declines a version 16 store (written by v1.0.0) at start and leaves it unchanged	store-scratch
 python3 tests/test_k398_reader_pass.py	30	1	fast suite, 30 s ceiling	test	harness	K398: the re-format reader makes all three of its calls once more after the stop, whichever was waiting when it came
 python3 tests/test_node_probe_exchange.py	30	1	fast suite, 30 s ceiling	test	client/node_cache	A down mark ends only when the peer answers the protocol declaration; shutdown waits for the probe
 python3 tests/test_node_probe_exchange.py short_read	5	1	fstor007 Dec 22: eight copies at once, slowest 0.17 s	test	client/node_cache	K449: a short read waits for the silent holder's next probe verdict
@@ -904,6 +907,7 @@ python3 tests/test_query_callback_affinity.py	30	1	fast suite, 30 s ceiling	test
 python3 tests/test_feature_poll_deadline.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.support	Execute the actual advisory feature-poll wrapper's shared deadline scope
 python3 tests/test_feature_discovery_status.py	30	1	fast suite, 30 s ceiling	test	server/handler,server/raft_host	Actual feature reply distinguishes unavailable authority from disabled policy
 python3 tests/test_close_inspector_scope.py	30	1	fast suite, 30 s ceiling	test	harness	Execute the real offline inspector callback with owned and unrelated keys
+python3 tests/test_orphan_discovery_slices.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.gc	Release the KV view between bounded scans, resume across tombstones and preserve the cursor on failure
 python3 tests/test_close_retire_fastpath.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.gc	Actual GC close pass: atomic empty retirement, bounded busy cleanup and errors
 python3 tests/test_close_retire_batch.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.gc	Actual close-retirement coordinator preserves each independent verdict
 python3 tests/test_store_tls.py	30	1	fast suite, 30 s ceiling	test	server/store	Actual aligned-page owner: reuse within a thread, free on retirement
@@ -1321,7 +1325,6 @@ python3 tests/test_p4_attach_after_recall.py	60	2	fstor007 (Dec 28, RDMA), alone
 python3 tests/test_k240_report_no_id.py	7	1	intel2 (Dec 3): eight copies at once, three rounds, slowest copy 5.4 s (24 of 24 PASS); x1.25 rounded up	test-long	server/raft_host	K240: a REPORT without a publication id does not crash a member: one record is published, a two-record extension is refused whole, three members alive (three members, two mounts)	store-scratch
 python3 tests/test_report_append_join.py	30	1	fast suite, 30 s ceiling	test	server/raft_host,meta/append_plan	Exact publication/append atomic join, rejection, replay and cold recovery
 python3 tests/test_put_sync_commit_roots.py	5	1	fast suite, 5 s ceiling (0.2 s in the wave 259 gate on node9900 and fstor007)	test	server/store	DATA_COMMIT barrier: every active root is asked before the first wait (N roots cost the slowest sync); EIO rule and roots count unchanged (stub syncers)
-python3 tests/test_k102_take_over_101.py	10	1	fast suite, 10 s ceiling; 0.92, 0.93 and 0.98 s on fcstor012 (Dec 26, load average 7.8)	test	server/store	1.0.2 takes over a 1.0.1 durability record: new verifier, restore after a refused start, a kill at every write; older records stay refused
 python3 tests/test_slot_flush_node_move.py	0.33	1	clientflush piece 5a (Dec 4): fast suite (node9900, gcc 11, eight copies at once, three rounds: slowest copy 0.261 s)	test	client/write,client/put_window,client/progress	K250: after a failed upload the slot flush marks a chunk unsent again where its cache node moved, and brings nothing back where the entry was dropped
 python3 tests/test_slot_flush_node_move.py moved_third	0.31	1	clientflush piece (d) (Dec 4): fast suite (node9900, gcc 11, eight copies at once, three rounds: slowest copy 0.248 s)	test	client/write,client/put_window,client/progress	K250: a failed PUT of the slot flush after a node move marks its chunk unsent again and the walk goes on: the chunk behind it is sent
 python3 tests/test_put_window_callers.py exits	0.68	1	clientflush piece 5b (Dec 4): fast suite (node9900, gcc 11, eight copies at once, three rounds: slowest copy 0.538 s)	test	client/write,client/put_window,client/progress	K249: every failure exit of an upload tells the flush of fsync()/close() before its window closes; the real capture; the upload marks its window after its record
@@ -1441,3 +1444,13 @@ python3 tests/test_k510_handler_receipt.py	15	1	1.25 x the slowest of three runs
 python3 tests/test_readdir_large.py	5	1	1.25 x the Mac run (0.9 s compile and run), rounded up to 5 s; not measured on a gate host	test-slow	client/efs_fuse.getattr,client/efs_fuse.ll_run	Listing 100,000 names: list steps grow with the entries, the first entry needs one metadata request, seekdir, failed pages and churn
 python3 tests/test_k631_replay_zeros.py	30	1	fast suite, 30 s ceiling	test-slow	client/write	K631: zeros assumed from a no-row answer never take a remembered base
 python3 tests/test_k583_held_follower_create.py	5	1	two small compiles and runs; 1 s on the Mac, Linux timing owed; 5 s provisional	test	server/raft_host	K583: a hosting member does not forward a refused read (retained create, stat, lookup)
+./tests/test_d173_identity	30	1	fast suite, 30 s ceiling	test	server/member_store	D173: persist both modes, allow an explicit joining retry and refuse an old identity without writes
+./tests/test_d173_hello	5	1	fast suite, standard placeholder	test	server/cluster,server/handler	HELLO accepts matching known modes and refuses mismatch and unknown modes
+./tests/test_d173_tool_refusal	5	1	fast suite, standard placeholder	test	common/protocol,client/efs_bench	Terminal mode refusal validates its code, length and echoed request
+./tests/test_d173_discovery_mode	5	1	fast suite, standard placeholder	test	client/node_cache,client/efs_fuse	LIST_NODES mode decides mount refusal without changing membership
+python3 tests/test_d173_refusal_table.py	5	1	fast suite, standard placeholder	test	server/handler,server/raft_host	Every command tag, row kind and message type is refused by the metadata-only table or listed as allowed
+python3 tests/test_d173_full_member_only.py	5	1	fast suite, standard placeholder	test	server/efsd	Read-repair start and the K494 unmarked-roots refusal stay behind !metadata_only
+python3 tests/test_d173_lifecycle.py	5	1	fast suite, standard placeholder	test	server/efsd,server/raft_host	Storage workers and fragment reclaim stay out of metadata-only lifecycle
+./tests/test_d173_data_gate	5	1	fast suite, standard placeholder	test	server/handler,server/raft_host	RPC and command guards separate ordinary namespace work from fragment mutations
+./tests/test_d173_delegation	5	1	fast suite, standard placeholder	test	meta/session,server/metadata_only	A metadata-only member writes no delegation row; a full member still does
+./tests/test_d173_wire	5	1	fast suite, standard placeholder	test	common/protocol	D173: refuse versions 27 through 32 and accept the joined protocol

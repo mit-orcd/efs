@@ -21,6 +21,7 @@ static int meta_write_check_as(struct efs_kv *kv, const uint8_t *key, uint32_t k
     switch (key[2]) {
     case EFS_KV_KIND_INODE:
     case EFS_KV_KIND_LANE:
+    case EFS_KV_KIND_DIR_LANE:
     case EFS_KV_KIND_CONTENT_FENCE:
     case EFS_KV_KIND_LANE_AUTHORITY:
     case EFS_KV_KIND_PACK_SEGMENT:
@@ -207,7 +208,7 @@ int dir_lane_stamp(struct efs_kv *kv, const struct efs_meta_row *dir,
     int rc;
 
     *kl = 0;
-    rc = efs_kv_key_lane(efs_kv_lane_shard(dir->ino, lane), dir->ino,
+    rc = efs_kv_key_dir_lane(efs_kv_lane_shard(dir->ino, lane), dir->ino,
                          dir->generation, lane, k_ln, kl);
     if (rc != EFS_OK)
         return rc;
@@ -263,7 +264,7 @@ int efs_meta_capture_dir_retire_lane(struct efs_kv *kv,
         dir->layout != EFS_META_LAYOUT_HASHED || lane >= EFS_META_LANES ||
         !(dir->used_shards & (1ull << lane)))
         return EFS_ERR_INVAL;
-    int rc=efs_kv_key_lane(efs_kv_lane_shard(dir->ino,lane),dir->ino,
+    int rc=efs_kv_key_dir_lane(efs_kv_lane_shard(dir->ino,lane),dir->ino,
                            dir->generation,lane,key,kl);
     if(rc!=EFS_OK)return rc;
     *bn=EFS_META_LANE_BYTES;

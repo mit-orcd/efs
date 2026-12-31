@@ -192,6 +192,9 @@ void host_waiter_sleep(struct group_views *gv, uint8_t group, int any,
                        const struct timespec *end, uint64_t round, uint64_t term,
                        int proof_only, struct host_read_floor *floor);
 void host_waiters_wake(struct group_views *gv);
+/* Like host_waiters_wake, but consume the caller's host mutex if non-NULL.
+ * Release it after selecting waiters, before signals, even on an empty scan. */
+void host_waiters_wake_release(struct group_views *gv, pthread_mutex_t *held);
 
 /* static inline, defined in group_view_impl.h. */
 static inline void host_view_get(struct group_views *gv, uint8_t group,
