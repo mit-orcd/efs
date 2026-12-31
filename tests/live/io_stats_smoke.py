@@ -38,10 +38,10 @@ def exact(sock, length):
         result += part
     return result
 
-HELLO=struct.pack('>IB',25,165)+b'EFSP'+struct.pack('=IQQ',33,2,0)  # CLIENT_HELLO, EFS_PROTOCOL_VERSION 33
+HELLO=struct.pack('>IB',25,165)+b'EFSP'+struct.pack('=IQQ',35,2,0)  # CLIENT_HELLO, EFS_PROTOCOL_VERSION 35
 def declare(sock):
     sock.sendall(HELLO);n=struct.unpack('>I',exact(sock,4))[0];reply=exact(sock,n)
-    assert n==17 and reply[0]==166 and struct.unpack('=iI',reply[1:9])==(0,33),('declaration refused',reply)
+    assert n==17 and reply[0]==166 and struct.unpack('=iI',reply[1:9])==(0,35),('declaration refused',reply)
 
 with tempfile.TemporaryDirectory(prefix='efs-io-stats-') as work:
     cluster = ticket_put.Cluster(root, work, extra=['--quota', '16M'], env=os.environ)

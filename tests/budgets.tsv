@@ -1457,4 +1457,5 @@ python3 tests/test_d173_full_member_only.py	5	1	fast suite, standard placeholder
 python3 tests/test_d173_lifecycle.py	5	1	fast suite, standard placeholder	test	server/efsd,server/raft_host	Storage workers and fragment reclaim stay out of metadata-only lifecycle
 ./tests/test_d173_data_gate	5	1	fast suite, standard placeholder	test	server/handler,server/raft_host	RPC and command guards separate ordinary namespace work from fragment mutations
 ./tests/test_d173_delegation	5	1	fast suite, standard placeholder	test	meta/session,server/metadata_only	A metadata-only member writes no delegation row; a full member still does
-./tests/test_d173_wire	5	1	fast suite, standard placeholder	test	common/protocol	D173: refuse versions 27 through 32 and accept the joined protocol
+./tests/test_d173_wire	5	1	fast suite, standard placeholder	test	common/protocol	D173: refuse versions 27 through 34 and accept protocol 35
+./tests/test_compact_inode	5	1	fast suite, standard placeholder	test	common/protocol	Counted metadata frames and malformed lengths

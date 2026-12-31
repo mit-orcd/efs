@@ -20,7 +20,7 @@ def build(work, name):
 
 
 VERSION = int(re.search(r'define EFS_PROTOCOL_VERSION +(\d+)u', (ROOT / 'include/efs/protocol.h').read_text()).group(1))
-HELLO = struct.pack('>IB', 25, 165) + b'EFSP' + struct.pack('=IQQ', 33, 2, 0)   # as tests/test_expiry_policy_live.py
+HELLO = struct.pack('>IB', 25, 165) + b'EFSP' + struct.pack('=IQQ', 35, 2, 0)   # as tests/test_expiry_policy_live.py
 PUT, PUT_REPLY, GCSEG, GCSEG_REPLY, GEOMETRY = 157, 158, 161, 162, 8192
 
 

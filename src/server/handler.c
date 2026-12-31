@@ -2,6 +2,7 @@
 #include "efs/settings.h"
 #include "efs/common.h"
 #include "efs/protocol.h"
+#include "efs/compact_inode.h"
 #include "efs/network.h"
 #include "efs/rdma.h"
 #include "efs/rdma_message.h"
@@ -40,6 +41,7 @@
  * Frames larger than EFS_HANDLER_TLS_MAX (rare meta blobs) still malloc. */
 #define EFS_HANDLER_TLS_MAX (1024 * 1024)
 
+static __thread uint8_t *tls_inode;
 static __thread uint8_t *tls_payload;
 static __thread uint32_t tls_payload_cap;
 static __thread uint8_t *tls_reply;
@@ -62,6 +64,8 @@ static const struct efs_opid_req *dirop_opid(const void *payload, uint32_t plen,
 
 void server_handler_tls_cleanup(void)
 {
+    free(tls_inode);
+    tls_inode = NULL;
     free(tls_payload);
     tls_payload = NULL;
     tls_payload_cap = 0;
@@ -507,6 +511,25 @@ void server_handle_conn(struct efs_conn *conn)
                 efs_rdma_message_release(conn->rc);
             free(to_free);
             continue;
+        }
+        /* Expand only after the declaration gate. Keep the original buffer
+         * charged to its transport until the synchronous dispatch completes. */
+        int missing_identity = 0;
+        if (type == EFS_MSG_INODE_LOOKUP || type == EFS_MSG_INODE_CREATE) {
+            if (!tls_inode)
+                tls_inode = malloc(EFS_INODE_WIRE_MAX);
+            if (!tls_inode) {
+                if (rdma_frame)
+                    efs_rdma_message_release(conn->rc);
+                free(to_free);
+                break;
+            }
+            int rc = efs_inode_unpack(type, payload, payload_len, tls_inode, &payload_len);
+            if (rc != EFS_OK) {
+                missing_identity = rc == EFS_ERR_UNREGISTERED;
+                payload_len = 0;
+            }
+            payload = tls_inode;
         }
         if (efs_tls_conn_member && !member_first && type != EFS_MSG_RDMA_SETUP) {
             member_first = 1;
@@ -1461,7 +1484,7 @@ void server_handle_conn(struct efs_conn *conn)
             memset(&r,0,sizeof(r));r.rpc.status=EFS_INODE_RPC_INVAL;
             if(payload_len==sizeof(struct efs_msg_inode_lookup)) {
                 const struct efs_msg_inode_lookup *req=payload;
-                if(req->parent && req->name[0] && memchr(req->name,0,sizeof(req->name)))
+                if(req->parent && efs_inode_component(req->name))
                     server_raft_host_lookup(req->parent,req->name,&r);
             }
             if (stamped_send(conn, EFS_MSG_INODE_LOOKUP, payload, payload_len, stamp, EFS_MSG_INODE_LOOKUP_REPLY,
@@ -1495,8 +1518,8 @@ void server_handle_conn(struct efs_conn *conn)
                               type == EFS_MSG_INODE_RENAME_AT ? sizeof(struct efs_msg_inode_rename_at) :
                               type == EFS_MSG_INODE_SETATTR ? sizeof(struct efs_msg_inode_setattr) : 0;
                 struct efs_opid_req required;
-                if (base && payload_len >= base &&
-                    !dirop_opid(payload, payload_len, (uint32_t)base, &required)) {
+                if (missing_identity || (base && payload_len >= base &&
+                    !dirop_opid(payload, payload_len, (uint32_t)base, &required))) {
                     r.status = EFS_INODE_RPC_UNREGISTERED;
                     rtype = type == EFS_MSG_INODE_CREATE ? EFS_MSG_INODE_CREATE_REPLY :
                             type == EFS_MSG_INODE_UNLINK ? EFS_MSG_INODE_UNLINK_REPLY :
@@ -1516,7 +1539,10 @@ void server_handle_conn(struct efs_conn *conn)
                     struct efs_msg_inode_create *req = payload;
                     struct efs_opid_req q;
 
-                    server_raft_host_create(req->parent, req->name, req->mode,
+                    if (!efs_inode_component(req->name))
+                        r.status = EFS_INODE_RPC_INVAL;
+                    else
+                        server_raft_host_create(req->parent, req->name, req->mode,
                                             req->uid, req->gid, req->flags,
                                             req->owner,
                                             dirop_opid(payload, payload_len,

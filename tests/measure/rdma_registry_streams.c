@@ -51,13 +51,13 @@ static void exchange(struct efs_conn *c,int server,int id,int count) {
         if (server) {
             CHECK(!efs_conn_recv_msg(c,&type,&p,&n));
             CHECK(type==42 && n==sizeof(data));
-            CHECK(!efs_conn_send_msg(c,43,p,n)); free(p);
+            CHECK(!efs_conn_send_msg(c,EFS_MSG_BENCH_PUT,p,n)); free(p);
         } else {
             memset(data,(unsigned char)(id+r),sizeof(data));
             memcpy(data,&r,sizeof(r)); memcpy(data+sizeof(r),&id,sizeof(id));
             CHECK(!efs_conn_send_msg(c,42,data,sizeof(data)));
             CHECK(!efs_conn_recv_msg(c,&type,&p,&n));
-            CHECK(type==43 && n==sizeof(data) && !memcmp(p,data,n)); free(p);
+            CHECK(type==EFS_MSG_BENCH_PUT && n==sizeof(data) && !memcmp(p,data,n)); free(p);
         }
     }
 }

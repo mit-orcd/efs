@@ -125,7 +125,7 @@ int main(int argc,char **argv)
                 c->recv_chan=chan;
                 uint8_t t;void *p=NULL;uint32_t n=0;
                 if (efs_conn_recv_msg(c,&t,&p,&n)) break;
-                free(p);uint8_t status=0;OK(!efs_conn_send_msg(c,44,&status,1));
+                free(p);uint8_t status=0;OK(!efs_conn_send_msg(c,EFS_MSG_BENCH_PUT_REPLY,&status,1));
             }
             efs_conn_destroy(c);return 0;
         }
@@ -135,7 +135,7 @@ int main(int argc,char **argv)
             for (unsigned i=0;i<DEPTH;i++) OK(!efs_conn_send_msg(c,42,req,sizeof(req)));
             for (unsigned i=0;i<DEPTH;i++) {
                 uint8_t t;void *p=NULL;uint32_t n=0;
-                OK(!efs_conn_recv_msg(c,&t,&p,&n) && t==44);free(p);
+                OK(!efs_conn_recv_msg(c,&t,&p,&n) && t==EFS_MSG_BENCH_PUT_REPLY);free(p);
             }
         }
         clock_gettime(CLOCK_MONOTONIC,&b);
@@ -189,12 +189,12 @@ int main(int argc,char **argv)
             uint8_t t;void *p=NULL;uint32_t n=0;
             if (efs_conn_recv_msg(c,&t,&p,&n)) break;
             OK(n==4);uint32_t requested;memcpy(&requested,p,4);free(p);
-            if (t==43) {
-                uint8_t status=7;OK(!efs_conn_send_msg(c,44,&status,1));continue;
+            if (t==EFS_MSG_BENCH_PUT) {
+                uint8_t status=7;OK(!efs_conn_send_msg(c,EFS_MSG_BENCH_PUT_REPLY,&status,1));continue;
             }
             unsigned char *reply=malloc(requested+4);OK(reply);
             reply[0]=0;reply[1]=1;reply[2]=2;reply[3]=3;pattern(reply+4,requested,41);
-            OK(!efs_conn_send_msg_parts(c,44,reply,4,reply+4,requested));
+            OK(!efs_conn_send_msg_parts(c,EFS_MSG_BENCH_PUT_REPLY,reply,4,reply+4,requested));
             memset(reply,0,requested+4);free(reply);
         }
         struct efs_rdma_message_stats stats;efs_rdma_message_stats(c->rc,&stats);
@@ -208,11 +208,11 @@ int main(int argc,char **argv)
         uint8_t hdr[3]={0},status=0xff,t;
         OK(!efs_conn_send_msg(c,42,&n,4));
         OK(!efs_conn_recv_msg_into(c,&t,&status,hdr,3,buf+1,n));
-        OK(t==44 && status==0 && hdr[0]==1 && hdr[1]==2 && hdr[2]==3);
+        OK(t==EFS_MSG_BENCH_PUT_REPLY && status==0 && hdr[0]==1 && hdr[1]==2 && hdr[2]==3);
         OK(buf[0]==0xaa && buf[n+1]==0xaa);verify(buf+1,n,41);free(buf);
     }
     unsigned n=8;uint8_t body[8],hdr[3],status,t;memset(body,0xab,8);memset(hdr,0xcd,3);
-    OK(!efs_conn_send_msg(c,43,&n,4));
+    OK(!efs_conn_send_msg(c,EFS_MSG_BENCH_PUT,&n,4));
     OK(!efs_conn_recv_msg_into(c,&t,&status,hdr,3,body,8));OK(status==7);
     for(unsigned i=0;i<8;i++) OK(body[i]==0xab);
     for(unsigned i=0;i<3;i++) OK(hdr[i]==0xcd);
