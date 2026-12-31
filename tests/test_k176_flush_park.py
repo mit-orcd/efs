@@ -3,6 +3,9 @@
 src/client/write.c (one flush thread and its kick) against a cache whose one
 chunk stays dirty; every park and sweep is an event, no clock.
 
+K429=1: manual red case. A permanent PUT I/O failure above the cap must
+eventually park, keep the bytes dirty, then drain after a new kick.
+
 K527: the hook the client's own dcache_reclaim_start() hangs on efs_client_put_retired is what a retired put ticket
 calls. A refused PUT's own ticket must not wake a sweep parked for a full store; it must wake one parked because every
 upload was refused at its stream's mark, also when it comes between that sweep's walk and its park."""
@@ -30,6 +33,7 @@ struct dcache_ent { efs_ino_t ino; uint32_t ci, len; uint8_t *data; int dirty, h
 static struct { uint64_t dirty_bytes; pthread_mutex_t shard[DCACHE_SHARDS]; struct dcache_ent *dirty_head[DCACHE_SHARDS], e[1]; } g_dcache;
 static pthread_mutex_t slot_mu = PTHREAD_MUTEX_INITIALIZER, ev_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t ev = PTHREAD_COND_INITIALIZER;
+static int timed_waits;
 static int parks, sweeps, answer, room_after, full_chunk, crowd, retire_in_walk, steal_zero;
 void (*efs_client_put_retired)(void);
 static void retire(void) { if (efs_client_put_retired) efs_client_put_retired(); }
@@ -67,13 +71,19 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t n) {
     pthread_mutex_lock(&ev_mu);
     sweeps++;
     if (answer == EFS_OK && !--room_after) { g_dcache.e[0].dirty = 0; g_dcache.dirty_bytes = 0; }
-    if (sweeps >= 1000) { fprintf(stderr, "1000 sweeps: refused chunks are sent again without a kick\n"); exit(1); }
+    if (sweeps >= 1000) {
+        fprintf(stderr, "1000 sweeps: refused chunks are sent again without a kick, rc=%d timed_waits=%d dirty=%d\n",
+                answer, timed_waits, g_dcache.e[0].dirty);
+        exit(1);
+    }
     pthread_mutex_unlock(&ev_mu);
     return 0;
 }
 #define pthread_cond_wait(c, m) parked_wait(c, m)
+#define pthread_cond_timedwait(c, m, ts) (++timed_waits, pthread_cond_timedwait(c, m, ts))
 ''' + body + r'''
 #undef pthread_cond_wait
+#undef pthread_cond_timedwait
 static void until_parked(int n) {
     pthread_mutex_lock(&ev_mu);
     while (parks < n) pthread_cond_wait(&ev, &ev_mu);
@@ -84,6 +94,27 @@ int main(void) {
     for (int i = 0; i < DCACHE_SHARDS; i++) pthread_mutex_init(&g_dcache.shard[i], NULL);
     pthread_once(&g_reclaim_once, dcache_reclaim_start);
     until_parked(1);
+    if (getenv("K429")) {
+        pthread_mutex_lock(&g_reclaim.mu);
+        g_dcache.e[0] = (struct dcache_ent){ .ino = 429, .data = (uint8_t *)"", .dirty = 1, .have_base = 1 };
+        g_dcache.dirty_head[0] = &g_dcache.e[0];
+        g_dcache.dirty_bytes = g_reclaim.lim * 2;
+        answer = EFS_ERR_IO;
+        pthread_mutex_unlock(&g_reclaim.mu);
+        reclaim_kick();
+        until_parked(2);
+        pthread_mutex_lock(&g_reclaim.mu);
+        assert(sweeps > 0 && g_dcache.e[0].dirty && g_dcache.dirty_bytes);
+        int before = sweeps;
+        answer = EFS_OK;
+        room_after = 1;
+        pthread_mutex_unlock(&g_reclaim.mu);
+        reclaim_kick();
+        until_parked(3);
+        assert(sweeps == before + 1 && !g_dcache.dirty_bytes);
+        printf("K429: parked after %d refusals, drained on a new kick\n", before);
+        return 0;
+    }
     for (full_chunk = 0; full_chunk < 2; full_chunk++) {
         /* over the cap, with whole-chunk kicks left over: refused once, then parked */
         int p = parks, n = sweeps;
