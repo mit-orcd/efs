@@ -1222,6 +1222,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_store_mkdir.py
 	python3 tests/test_kv_mtab_batch.py
 	python3 tests/test_kv_lookup_miss.py
+	python3 tests/test_kv_l1_ranges.py
 	python3 tests/test_kv_key_prefix.py
 	./tests/faults/test_kv_compact_crash
 	./tests/test_query_policy

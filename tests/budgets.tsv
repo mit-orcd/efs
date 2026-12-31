@@ -578,6 +578,7 @@ python3 tests/test_fixture_interrupt.py	30	1	fast suite, 30 s ceiling	test	harne
 python3 tests/test_bench_lookup_walk.py	30	1	fast suite, 30 s ceiling	test	client/ops	Exercise the actual benchmark walker with deterministic owner-RPC stubs
 python3 tests/test_kv_bench_smoke.py	30	1	fast suite, 30 s ceiling	test	bench	efs-kv-bench: add, read, edit, delete, export and the efsd model on a small store
 python3 tests/test_kv_lookup_miss.py	30	1	fast suite, 30 s ceiling	test	kv	A confirmed memtable miss is not looked up a second time
+python3 tests/test_kv_l1_ranges.py	30	1	fast suite, 30 s ceiling	test	kv	The L1 predecessor search matches a linear reference across key ranges
 python3 tests/test_fold_observation.py	30	1	fast suite, 30 s ceiling	test	client/write	Compile production replay/PUT code with deterministic fragment/RPC stubs
 python3 tests/test_load_merge_race.py	30	1	fast suite, 30 s ceiling	test	client/write	A completed PUT still owns its body until REPORT
 python3 tests/test_partial_uncond.py	30	1	fast suite, 30 s ceiling	test	client/write	A partial load never inherits a slot's UNCOND base
