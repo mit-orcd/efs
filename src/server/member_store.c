@@ -27,7 +27,8 @@ static const uint8_t ident_magic[8] = {'E', 'F', 'S', 'I', 'D', 'N', 'T', 0};
  * one-byte lock values. */
 /* 15: the fence history carries complete_from (format 3) and a publication pin the staged reach (K208). */
 /* 16: fragment checksums are 8 bytes in rows, raft log, tickets and fragment records (K363). */
-#define IDENT_VERSION 16u /* 1.0 and 1.0.1 wrote 16 too: 1.0.2 takes their stores over (the record, store.c) */
+/* 19: directory stamps are under key kind 70 (D265). 16, what 1.0.0 to 1.0.4 wrote, is refused: no take-over. */
+#define IDENT_VERSION 19u
 #define IDENT_METADATA_VERSION 18u /* D173, mode stored in the reserved word */
 #define IDENT_MODE_AT 108u
 #define IDENT_SUM_AT (EFS_IDENTITY_FILE_LEN - 32u)

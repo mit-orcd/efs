@@ -324,7 +324,6 @@ test-report-pressure:
 	python3 tests/test_k191_one_file.py
 	python3 tests/test_k171_commit_wait.py
 	python3 tests/test_put_sync_commit_roots.py
-	python3 tests/test_k102_take_over_101.py
 	python3 tests/test_k171_progress.py
 	python3 tests/test_report_partial_verdict.py
 	python3 tests/test_report_snapshot_locks.py

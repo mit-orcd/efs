@@ -472,8 +472,20 @@ static void store(void)
         efs_hash(c, EFS_IDENTITY_FILE_LEN - 32, c + EFS_IDENTITY_FILE_LEN - 32);
         write_file(dir, "identity.bin", c, sizeof(c));
         CHECK(member_store_open(&ms2, dir, 0, NULL, 0, err, sizeof(err)) == EFS_ERR_UNSUPPORTED &&
-              strstr(err, dir) && strstr(err, "another version (18, this build reads 16)") &&
+              strstr(err, dir) && strstr(err, "another version (18, this build reads 19)") &&
               strstr(err, "format a new cluster"), err);
+        memcpy(c, ident, sizeof(c));
+        c[11] = 16; /* D265: what 1.0.0 to 1.0.4 wrote; no take-over */
+        efs_hash(c, EFS_IDENTITY_FILE_LEN - 32, c + EFS_IDENTITY_FILE_LEN - 32);
+        write_file(dir, "identity.bin", c, sizeof(c));
+        CHECK(member_store_open(&ms2, dir, 0, NULL, 0, err, sizeof(err)) == EFS_ERR_UNSUPPORTED &&
+              strstr(err, dir) && strstr(err, "another version (16, this build reads 19)") &&
+              strstr(err, "format a new cluster"), err);
+        {
+            uint8_t after[EFS_IDENTITY_FILE_LEN];
+            CHECK(read_file(dir, "identity.bin", after, sizeof(after)) == EFS_IDENTITY_FILE_LEN &&
+                  !memcmp(after, c, sizeof(c)), "a declined store is not changed");
+        }
         memcpy(c, ident, sizeof(c));
         c[11] = 15; /* K363: the version with 32-byte fragment checksums */
         efs_hash(c, EFS_IDENTITY_FILE_LEN - 32, c + EFS_IDENTITY_FILE_LEN - 32);

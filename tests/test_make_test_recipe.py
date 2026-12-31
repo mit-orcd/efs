@@ -17,6 +17,7 @@ pass silently.
 """
 # Python tests the recipe does not run, each with its reason.
 NOT_WIRED = {
+    'tests/test_k102_take_over_101.py': 'D265: a 1.0.1 store is declined at open (identity 16), so the take-over of its durability record (store.c) cannot be reached',
     'tests/test_d173_start_order.py': 'D173 (astra/meta-102) metadata-mode cell, not wired: the twelve test-long rows put the gate at 2224 of 1750 s (Dec 30, 2026, join of 1.0.5.0); by hand with EFS_STORE_ROOT',
     'tests/test_d173_shutdown_barrier.py': 'D173 (astra/meta-102) metadata-mode cell, not wired: the twelve test-long rows put the gate at 2224 of 1750 s (Dec 30, 2026, join of 1.0.5.0); by hand with EFS_STORE_ROOT',
     'tests/test_d173_refusals.py': 'D173 (astra/meta-102) metadata-mode cell, not wired: the twelve test-long rows put the gate at 2224 of 1750 s (Dec 30, 2026, join of 1.0.5.0); by hand with EFS_STORE_ROOT',
