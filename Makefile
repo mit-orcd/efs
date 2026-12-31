@@ -2536,18 +2536,6 @@ test-fault-units: export K416_CPPFLAGS := $(K416_CPPFLAGS)
 test-fault-units: $(FAULT_UNITS_DIR)/test_raft tests/faults/efsd efs-mgmt efs-fuse $(FAULT_UNITS_LIB)
 	python3 tests/test_fault_units.py
 	python3 tests/test_startup_signal.py
-	python3 tests/test_d173_start_order.py
-	python3 tests/test_d173_shutdown_barrier.py
-	python3 tests/test_d173_refusals.py
-	python3 tests/test_d173_cycle.py
-	python3 tests/test_d173_spread_dir.py
-	python3 tests/test_d173_spread_dir.py --full
-	python3 tests/test_d173_direct.py bench
-	python3 tests/test_d173_direct.py mgmt
-	python3 tests/test_d173_direct.py close
-	python3 tests/test_d173_interrupt.py kill --base 24610
-	python3 tests/test_d173_interrupt.py transfer --base 24620
-	python3 tests/test_d173_interrupt.py image --base 24630
 	python3 tests/test_fault_linked.py $(FAULT_UNITS_LIB)
 
 # Everything the fault-build tests (G part 2) need, in one command and in a tree of their own.

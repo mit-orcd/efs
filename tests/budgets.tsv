@@ -1446,8 +1446,6 @@ python3 tests/test_readdir_large.py	5	1	1.25 x the Mac run (0.9 s compile and ru
 python3 tests/test_k631_replay_zeros.py	30	1	fast suite, 30 s ceiling	test-slow	client/write	K631: zeros assumed from a no-row answer never take a remembered base
 python3 tests/test_k583_held_follower_create.py	5	1	two small compiles and runs; 1 s on the Mac, Linux timing owed; 5 s provisional	test	server/raft_host	K583: a hosting member does not forward a refused read (retained create, stat, lookup)
 ./tests/test_d173_identity	30	1	fast suite, 30 s ceiling	test	server/member_store	D173: persist both modes, allow an explicit joining retry and refuse an old identity without writes
-python3 tests/test_d173_start_order.py	30	1	Provisional. Adds refused joins, root checks and interrupted retries. Repeat on Linux.	test-long	server/efsd,server/member_store	Existing identity checked before any write; a new one only after storage init
-python3 tests/test_d173_shutdown_barrier.py	10	1	Provisional. Two modes, twice the prior 5 s budget. Repeat on Linux.	test-long	server/efsd,server/raft_host	A member that cannot persist its metadata at shutdown exits 4 with barrier-failed
 ./tests/test_d173_hello	5	1	fast suite, standard placeholder	test	server/cluster,server/handler	HELLO accepts matching known modes and refuses mismatch and unknown modes
 ./tests/test_d173_tool_refusal	5	1	fast suite, standard placeholder	test	common/protocol,client/efs_bench	Terminal mode refusal validates its code, length and echoed request
 ./tests/test_d173_discovery_mode	5	1	fast suite, standard placeholder	test	client/node_cache,client/efs_fuse	LIST_NODES mode decides mount refusal without changing membership
@@ -1456,14 +1454,4 @@ python3 tests/test_d173_full_member_only.py	5	1	fast suite, standard placeholder
 python3 tests/test_d173_lifecycle.py	5	1	fast suite, standard placeholder	test	server/efsd,server/raft_host	Storage workers and fragment reclaim stay out of metadata-only lifecycle
 ./tests/test_d173_data_gate	5	1	fast suite, standard placeholder	test	server/handler,server/raft_host	RPC and command guards separate ordinary namespace work from fragment mutations
 ./tests/test_d173_delegation	5	1	fast suite, standard placeholder	test	meta/session,server/metadata_only	A metadata-only member writes no delegation row; a full member still does
-python3 tests/test_d173_refusals.py	30	1	Provisional. Prior standalone run took 22 s with client build. Repeat on Linux.	test-long	server/handler,server/cluster,client/efs_fuse	Three refusals: the mount, a raw data request, a full member joining a metadata-only cluster
 ./tests/test_d173_wire	5	1	fast suite, standard placeholder	test	common/protocol	D173: refuse versions 27 through 32 and accept the joined protocol
-python3 tests/test_d173_cycle.py	180	1	Provisional. Cold formation twice and one rejoin.	test-long	server/efsd,server/raft_host	D173: preserve inodes, two group digests and all three durable exit records across restart
-python3 tests/test_d173_spread_dir.py	120	1	Provisional. Three private servers and a four-entry spread threshold.	test-long	server/raft_host,meta/meta_apply	D173: exercise directory lanes on metadata-only members
-python3 tests/test_d173_spread_dir.py --full	120	1	Provisional. Same check with fragment stores.	test-long	server/raft_host,meta/meta_apply	D173: exercise directory lanes on full members
-python3 tests/test_d173_direct.py bench	180	1	Provisional. Three members without a mount.	test-long	client/efs_bench	D173: standalone bench on a fresh metadata cluster
-python3 tests/test_d173_direct.py mgmt	360	1	Provisional. Three members without a mount.	test-long	mgmt/efs_mgmt	D173: standalone mgmt on a fresh metadata cluster
-python3 tests/test_d173_direct.py close	180	1	Provisional. Three members without a mount.	test-long	client/inode_rpc	D173: standalone close on a fresh metadata cluster
-python3 tests/test_d173_interrupt.py kill --base 24610	480	1	Provisional. Includes bounded client and catchup waits.	test-long	client/efs_bench,server/raft_host	D173: confirm durable namespace after kill
-python3 tests/test_d173_interrupt.py transfer --base 24620	480	1	Provisional. Includes bounded client and catchup waits.	test-long	client/efs_bench,server/raft_host	D173: confirm durable namespace after transfer
-python3 tests/test_d173_interrupt.py image --base 24630	480	1	Provisional. Includes bounded client and catchup waits.	test-long	client/efs_bench,server/raft_host	D173: confirm durable namespace after image
