@@ -118,13 +118,16 @@ slot_code=r'''
 #include <assert.h>
 #include <stdint.h>
 #include <sched.h>
+#include <stddef.h>
+#include <sys/mman.h>
+#define EFS_RDMA_SMALL_SEND 512u
 #define EFS_RDMA_NSEND @NSEND@
 #define EFS_RDMA_SEND_WAIT_US 5000000
 #define IBV_ACCESS_LOCAL_WRITE 1
 struct ibv_mr {unsigned lkey;};
 struct efs_rdma_dev {void *pd;};
 struct efs_rdma_conn {
- struct efs_rdma_dev *dev;unsigned bufsz;uint8_t **send_bufs;
+ struct efs_rdma_dev *dev;unsigned bufsz,large_slots;uint8_t **send_bufs;
  struct ibv_mr *send_mrs[EFS_RDMA_NSEND];int send_busy[EFS_RDMA_NSEND],send_rr,reserved,broken;
 };
 static struct ibv_mr regions[EFS_RDMA_NSEND];
@@ -144,20 +147,28 @@ int main(void) {
  struct efs_rdma_dev dev={.pd=&dev};uint8_t *buffers[EFS_RDMA_NSEND];uint8_t bytes[EFS_RDMA_NSEND];
  for(int i=0;i<EFS_RDMA_NSEND;i++)buffers[i]=&bytes[i];
  struct efs_rdma_conn rc={.dev=&dev,.bufsz=86016,.send_bufs=buffers,.reserved=-1};
- for(int i=0;i<1000;i++)assert(send_buf_pick(&rc)==0);
+ for(int i=0;i<1000;i++)assert(send_buf_pick(&rc,512)>=0);
+ assert(!registrations && !rc.large_slots);
+ assert(send_buf_pick(&rc,86017)==-1);
+ rc.send_rr=0;
+ assert(send_buf_pick(&rc,513)==0 && rc.large_slots==1);
+ for(int i=0;i<1000;i++)assert(send_buf_pick(&rc,86016)==0);
  assert(registrations==1);
 
  for(int i=0;i<EFS_RDMA_NSEND-1;i++) {
-  int idx=send_buf_pick(&rc);assert(idx>=0 && !rc.send_busy[idx]);rc.send_busy[idx]=1;
+  int idx=send_buf_pick(&rc,86016);assert(idx>=0 && !rc.send_busy[idx]);rc.send_busy[idx]=1;
  }
  assert(registrations==EFS_RDMA_NSEND-1);
- assert(send_buf_pick(&rc)==-2 && !rc.broken);
+ assert(send_buf_pick(&rc,86016)==-2 && !rc.broken);
  rc.broken=0;rc.send_rr=0;complete_on_reap=1;
- assert(send_buf_pick(&rc)==0 && registrations==EFS_RDMA_NSEND-1);
- reap_error=1;assert(send_buf_pick(&rc)==-1);
+ assert(send_buf_pick(&rc,86016)==0 && registrations==EFS_RDMA_NSEND-1);
+ reap_error=1;assert(send_buf_pick(&rc,86016)==-1);
  reap_error=complete_on_reap=0;
  struct efs_rdma_conn cold={.dev=&dev,.bufsz=86016,.send_bufs=buffers,.reserved=-1};
- fail_registration=1;assert(send_buf_pick(&cold)==-1 && !cold.send_mrs[0] && !cold.send_busy[0]);
+ uint8_t *saved=buffers[0];
+ fail_registration=1;assert(send_buf_pick(&cold,86016)==-1 && !cold.send_mrs[0] && !cold.send_busy[0]);
+ assert(buffers[0]==saved && !cold.large_slots);
+ for(int i=0;i<EFS_RDMA_NSEND-1;i++) assert(!munmap(buffers[i],rc.bufsz));
  assert(registrations==EFS_RDMA_NSEND-1);
  return 0;
 }

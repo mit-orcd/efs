@@ -126,6 +126,8 @@ static int qp_fail;
 static int ibv_destroy_qp(struct ibv_qp *q)
 { (void)q; if (qp_fail) return EBUSY; __atomic_store_n(&qp_dead, 1, __ATOMIC_RELEASE); return 0; }
 
+#include <sys/mman.h>
+#define EFS_RDMA_SMALL_SEND 512u
 #define EFS_RDMA_NSEND EFS_WRITE_PIPELINE
 ''' + define('EFS_RDMA_SEND_WAIT_US') + '\n' + define('SEND_WRID_POOL') + '\n#define EFS_RDMA_PEND_RING 128\n' + \
     function(rdma, 'struct efs_rdma_conn {') + ';\n' + r'''
@@ -165,6 +167,7 @@ static void setup(void)
     memset(&rc, 0, sizeof rc);
     g_devs[0].pd = &pd; rc.dev = &g_devs[0]; rc.qp = &qp; rc.send_cq = &cq;
     for (int i = 0; i < EFS_RDMA_NSEND; i++) slot_ptr[i] = slots[i];
+    static struct ibv_mr small = {.lkey=1}; rc.mr=&small;
     rc.send_bufs = slot_ptr; rc.bufsz = rc.max_frame = sizeof slots[0]; rc.nrecv = 6;
     rc.max_inline = 256; rc.messages.logical_cap = 1u << 20; rc.reserved = -1; rc.zc_ok = 1;
     assert(!efs_rmsg_credit_init(&rc.credits, 6, 6));

@@ -63,6 +63,7 @@ static inline void cpu_relax(void)
  * EFS_WRITE_PIPELINE chunks; with 2 buffers the third send spun in
  * send_buf_pick (W14 step 5 / W15 step 4). */
 #define EFS_RDMA_NSEND         EFS_WRITE_PIPELINE
+#define EFS_RDMA_SMALL_SEND 512u
 #define EFS_RDMA_SEND_WAIT_US  (5 * 1000 * 1000) /* a stuck send = dead QP */
 #define EFS_RDMA_CREDIT_SPIN_US 200 /* reap a busy control slot before deferring */
 
@@ -729,7 +730,10 @@ struct efs_rdma_conn {
     uint32_t psn;
     uint8_t **recv_bufs;
     uint8_t **send_bufs;
+    /* NULL means this slot still uses the short area in mr. */
     struct ibv_mr *send_mrs[EFS_RDMA_NSEND];
+    uint32_t large_slots;
+    uint64_t short_frames, inline_frames;
     int send_busy[EFS_RDMA_NSEND];
     int64_t send_posted_us[EFS_RDMA_NSEND]; /* when send_busy was set */
     uint64_t n_posted; /* sends posted / send CQEs reaped on this conn; a */
@@ -1123,10 +1127,10 @@ static struct efs_rdma_conn *conn_create(struct efs_rdma_dev *dev)
 
     size_t recv_stride = rc->bufsz + EFS_RDMA_RECV_STRIDE;
     size_t recv_total = (size_t)rc->nrecv * recv_stride;
-    size_t total = recv_total + (size_t)EFS_RDMA_NSEND * rc->bufsz;
+    size_t total = recv_total + (size_t)EFS_RDMA_NSEND * EFS_RDMA_SMALL_SEND;
     if (conn_arena_create(rc, total) != 0)
         goto fail;
-    rc->mr = ibv_reg_mr(dev->pd, rc->arena, recv_total, IBV_ACCESS_LOCAL_WRITE);
+    rc->mr = ibv_reg_mr(dev->pd, rc->arena, total, IBV_ACCESS_LOCAL_WRITE);
     if (!rc->mr)
         goto fail;
 
@@ -1137,8 +1141,7 @@ static struct efs_rdma_conn *conn_create(struct efs_rdma_dev *dev)
     for (int i = 0; i < rc->nrecv; i++)
         rc->recv_bufs[i] = rc->arena + (size_t)i * recv_stride;
     for (int i = 0; i < EFS_RDMA_NSEND; i++)
-        rc->send_bufs[i] = rc->arena + (size_t)rc->nrecv * recv_stride +
-                           (size_t)i * rc->bufsz;
+        rc->send_bufs[i] = rc->arena + recv_total + (size_t)i * EFS_RDMA_SMALL_SEND;
 
     struct ibv_qp_init_attr ia;
     memset(&ia, 0, sizeof(ia));
@@ -1348,8 +1351,8 @@ void efs_rdma_conn_destroy(struct efs_rdma_conn *rc)
     if (rc->efd >= 0)
         close(rc->efd);
     for (int i = 0; i < EFS_RDMA_NSEND; i++) {
-        if (rc->send_mrs[i])
-            ibv_dereg_mr(rc->send_mrs[i]);
+        if (rc->send_mrs[i] && !ibv_dereg_mr(rc->send_mrs[i]))
+            munmap(rc->send_bufs[i],rc->bufsz);
     }
     if (rc->mr)
         ibv_dereg_mr(rc->mr);
@@ -1360,6 +1363,10 @@ void efs_rdma_conn_destroy(struct efs_rdma_conn *rc)
     }
     if (rc->messages.global) efs_rmsg_rx_destroy(&rc->messages);
     if (rc->counted) {
+        efs_telemetry_log(0,"efs: RDMA pool qpn=%u bytes=%zu large=%u short=%llu inline=%llu posted=%llu\n",
+            dying_qpn,rc->arena_bytes+(size_t)rc->large_slots*rc->bufsz,rc->large_slots,
+            (unsigned long long)rc->short_frames,(unsigned long long)rc->inline_frames,
+            (unsigned long long)rc->n_posted);
         uint64_t tx=0,rx=0;unsigned state=0,fin=0;
         int measured=rc->tcp_counted&&!efs_tcp_payload_counts(rc->tcp_fd,&tx,&rx,&state,&fin);
         uint64_t extra_tx=measured&&tx>rc->bootstrap_tx?tx-rc->bootstrap_tx:0;
@@ -1458,36 +1465,40 @@ static int reap_or_dead(struct efs_rdma_conn *rc)
     return 0;
 }
 
-/* Round-robin a pool send buffer, waiting (spin) if its previous send is
- * still in flight. A send that outlives EFS_RDMA_SEND_WAIT_US means the QP
- * is dead. */
-/* Register only slots actually needed by this connection. Registering all
- * 32 send slots at handshake pinned ~3 MiB even for idle metadata RPCs.
- * Keep the full pipeline capacity, but reuse idle registered slots first. */
-static int send_buf_prepare(struct efs_rdma_conn *rc, int idx)
+/* The receive registration also covers a short slot for each send.
+ * Upgrade only an idle slot, at most once in the connection lifetime.
+ * Large frames prefer a slot that is already mapped. */
+static int send_buf_prepare(struct efs_rdma_conn *rc, int idx, uint32_t len)
 {
-    if (!rc->send_mrs[idx]) {
-        rc->send_mrs[idx] = ibv_reg_mr(rc->dev->pd, rc->send_bufs[idx],
-                                      rc->bufsz, IBV_ACCESS_LOCAL_WRITE);
-        if (!rc->send_mrs[idx])
+    if (len>rc->bufsz) return -1;
+    if (len>EFS_RDMA_SMALL_SEND && !rc->send_mrs[idx]) {
+        void *p=mmap(NULL,rc->bufsz,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
+        if (p==MAP_FAILED) return -1;
+        struct ibv_mr *mr=ibv_reg_mr(rc->dev->pd,p,rc->bufsz,IBV_ACCESS_LOCAL_WRITE);
+        if (!mr) {
+            munmap(p,rc->bufsz);
             return -1;
+        }
+        rc->send_bufs[idx]=p;
+        rc->send_mrs[idx]=mr;
+        rc->large_slots++;
     }
     return idx;
 }
 
-static int send_buf_pick(struct efs_rdma_conn *rc)
+static int send_buf_pick(struct efs_rdma_conn *rc, uint32_t len)
 {
-    if (reap_sends(rc)) return -1;
+    if (len>rc->bufsz || reap_sends(rc)) return -1;
     for (int i=0;i<EFS_RDMA_NSEND-1;i++) {
         int idx=(rc->send_rr+i)%(EFS_RDMA_NSEND-1);
-        if (!rc->send_busy[idx] && rc->send_mrs[idx]) {
+        if (!rc->send_busy[idx] && (len<=EFS_RDMA_SMALL_SEND || rc->send_mrs[idx])) {
             rc->send_rr=(idx+1)%(EFS_RDMA_NSEND-1); return idx;
         }
     }
     for (int i=0;i<EFS_RDMA_NSEND-1;i++) {
         int idx=(rc->send_rr+i)%(EFS_RDMA_NSEND-1);
         if (!rc->send_busy[idx]) {
-            if (send_buf_prepare(rc,idx)<0) return -1;
+            if (send_buf_prepare(rc,idx,len)<0) return -1;
             rc->send_rr=(idx+1)%(EFS_RDMA_NSEND-1); return idx;
         }
     }
@@ -1598,11 +1609,14 @@ static int post_send(struct efs_rdma_conn *rc, uint64_t wr_id,
                      const void *buf, uint32_t len, int inline_ok,
                      const struct ibv_sge *extra)
 {
+    int idx=wr_id & 0xffu;
+    if (idx>=EFS_RDMA_NSEND || len>(rc->send_mrs[idx]?rc->bufsz:EFS_RDMA_SMALL_SEND))
+        return EFS_ERR_NET;
     rdma_memcheck_send(buf, len);
     struct ibv_sge sge[2] = {{
         .addr = (uintptr_t)buf,
         .length = len,
-        .lkey = rc->send_mrs[wr_id & 0xffu]->lkey,
+        .lkey = (rc->send_mrs[idx]?rc->send_mrs[idx]:rc->mr)->lkey,
     }};
     if (extra) {
         sge[1] = *extra;
@@ -1623,6 +1637,8 @@ static int post_send(struct efs_rdma_conn *rc, uint64_t wr_id,
         return EFS_ERR_NET;
     }
     rc->n_posted++;
+    rc->short_frames+=len<=EFS_RDMA_SMALL_SEND && !extra;
+    rc->inline_frames+=inline_ok!=0;
     return EFS_OK;
 }
 
@@ -1645,7 +1661,7 @@ static int send_credit(struct efs_rdma_conn *rc)
         }
         if (rc->send_busy[idx]) return 0; /* the timed retry remains */
     }
-    if (send_buf_prepare(rc,idx)<0) return -1;
+    if (send_buf_prepare(rc,idx,EFS_RMSG_ENVELOPE)<0) return -1;
     struct efs_rmsg_header h={EFS_RMSG_CREDIT,0,rc->reposted_data,0,0,0,0};
     if (efs_rmsg_encode(rc->send_bufs[idx],&h) ||
         post_send(rc,SEND_WRID_POOL|idx,rc->send_bufs[idx],EFS_RMSG_ENVELOPE,EFS_RMSG_ENVELOPE<=rc->max_inline,NULL)) return -1;
@@ -1673,11 +1689,11 @@ static int encode_data(struct efs_rdma_conn *rc, uint8_t *dst, struct efs_rmsg_h
     return efs_rmsg_encode(dst,h);
 }
 /* A free pool slot and a data credit, waiting for both until `end`. -1: no progress, the send fails. */
-static int send_slot_wait(struct efs_rdma_conn *rc, int64_t end)
+static int send_slot_wait(struct efs_rdma_conn *rc, int64_t end, uint32_t len)
 {
     for (;;) {
         if (message_progress(rc,rc->nrecv)<0 || now_us()>=end) return -1;
-        int idx=send_buf_pick(rc);
+        int idx=send_buf_pick(rc,len);
         if (idx==-1) return -1;
         if (idx>=0 && rc->credits.sent-rc->credits.returned<rc->credits.capacity) return idx;
         OWNER_ADD(rc->credit_stalls, 1);
@@ -1698,9 +1714,9 @@ int efs_rdma_send_frame(struct efs_rdma_conn *rc, uint8_t type,
     int64_t end=now_us()+(int64_t)ms*1000;
     uint64_t id=++rc->tx_id;
     for (uint32_t off=0;off<total;) {
-        int idx=send_slot_wait(rc,end);
-        if (idx<0) goto fail;
         uint32_t n=total-off;if (n>rc->max_frame-EFS_RMSG_ENVELOPE) n=rc->max_frame-EFS_RMSG_ENVELOPE;
+        int idx=send_slot_wait(rc,end,n+EFS_RMSG_ENVELOPE);
+        if (idx<0) goto fail;
         struct efs_rmsg_header h={EFS_RMSG_DATA,off+n==total?EFS_RMSG_FINAL:0,id,total,off,n,0};
         uint8_t *b=rc->send_bufs[idx];if (encode_data(rc,b,&h)) goto fail;
         const void *parts[3]={header,p1,p2};uint32_t lens[3]={5,l1,l2};
@@ -1749,7 +1765,7 @@ int efs_rdma_send_held(struct efs_rdma_conn *rc, uint8_t type,
     }
     int ms=efs_net_remaining_ms(EFS_RDMA_SEND_WAIT_US/1000);
     if (!ms) return EFS_ERR_NET; /* as send_frame: nothing posted, the QP stays healthy */
-    int idx=send_slot_wait(rc,now_us()+(int64_t)ms*1000);
+    int idx=send_slot_wait(rc,now_us()+(int64_t)ms*1000,EFS_RMSG_ENVELOPE+5+l1);
     if (idx<0) goto fail;
     uint8_t *b=rc->send_bufs[idx];
     struct efs_rmsg_header h={EFS_RMSG_DATA,EFS_RMSG_FINAL,++rc->tx_id,(uint32_t)total,0,(uint32_t)total,0};
@@ -1780,7 +1796,7 @@ void *efs_rdma_send_buf(struct efs_rdma_conn *rc,uint32_t n)
         n>rc->max_frame-EFS_RMSG_ENVELOPE-5 || n>rc->messages.logical_cap-5) return NULL;
     int ms=efs_net_remaining_ms(EFS_RDMA_SEND_WAIT_US/1000);
     if (!ms) return NULL;
-    int idx=send_slot_wait(rc,now_us()+(int64_t)ms*1000);
+    int idx=send_slot_wait(rc,now_us()+(int64_t)ms*1000,EFS_RMSG_ENVELOPE+5+n);
     if (idx<0) { rc->broken=1;send_fail_dump(rc,0,"no send slot");return NULL; }
     rc->send_busy[idx]=1;rc->send_posted_us[idx]=0; /* held, not posted: never overdue */
     rc->reserved=idx;
@@ -1793,7 +1809,8 @@ int efs_rdma_send_commit(struct efs_rdma_conn *rc,void *buf,uint8_t type,uint32_
     rc->reserved=-1;rc->send_busy[idx]=0;
     uint8_t *b=rc->send_bufs[idx];uint32_t total=5+n,wire=EFS_RMSG_ENVELOPE+total;
     struct efs_rmsg_header h={EFS_RMSG_DATA,EFS_RMSG_FINAL,++rc->tx_id,total,0,total,0};
-    if (rc->broken || buf!=b+EFS_RMSG_ENVELOPE+5 || wire>rc->max_frame ||
+    if (rc->broken || buf!=b+EFS_RMSG_ENVELOPE+5 || n>rc->max_frame-EFS_RMSG_ENVELOPE-5 ||
+        (!rc->send_mrs[idx] && wire>EFS_RDMA_SMALL_SEND) ||
         efs_wire_frame_header(type,n,b+EFS_RMSG_ENVELOPE) || encode_data(rc,b,&h) ||
         efs_rmsg_credit_take(&rc->credits)!=1 ||
         post_send(rc,SEND_WRID_POOL|idx,b,wire,wire<=rc->max_inline,NULL)) goto fail;
