@@ -4598,7 +4598,15 @@ def _worker_main(name, tdir, result_path):
         if name not in fns:
             _write_status(result_path, "FAIL", "unknown test %s" % name)
             os._exit(1)
+        # Opt-in worker times exclude Python startup and the parent's reap loop.
+        # A timed-out worker can have a parent receipt without a worker receipt.
+        timed = os.getenv("EFS_POSIX_CASE_TIMING") == "1"
+        if timed:
+            begin = time.monotonic_ns()
         st, det = invoke(fns[name], tdir)
+        if timed:
+            end = time.monotonic_ns()
+            print("case-worker\t%s\t%d\t%d\t%s" % (name, begin, end, st), flush=True)
         _write_status(result_path, st, det)
     except Exception as e:  # noqa: BLE001
         try:
@@ -5370,7 +5378,16 @@ def main(argv=None):
         print("ERROR: no tests matched %s" % what)
         return 2
     me = "posix-%s-" % host if not tag else "posix-%s-%s-" % (host, tag)
+    case_timing = os.getenv("EFS_POSIX_CASE_TIMING") == "1"
+    if case_timing:
+        root_entries = len(os.listdir(mnt))
+        case_starts = {}
     base = tempfile.mkdtemp(prefix=me, dir=mnt)
+    if case_timing:
+        # Ordinary cases are siblings in this fresh base. @root works in mnt.
+        base_entries = len(os.listdir(base))
+        print("case-parents\t%s\t%d\t%s\t%d" %
+              (mnt, root_entries, base, base_entries), flush=True)
     npass = nfail = nskip = nnotrun = 0
     t0 = time.time()
     selected = []
@@ -5499,9 +5516,11 @@ def main(argv=None):
                    "-e", "trace=openat,write,pwrite64,close,newfstatat,statx,fstat,fsync,fdatasync,exit_group",
                    "-o", trace, "--", *cmd]
         timed = name == "mtime_monotonic_many_writes" and os.getenv("EFS_POSIX_MTIME_RECEIPT")
-        started = time.monotonic_ns() if timed else 0
+        started = time.monotonic_ns() if timed or case_timing else 0
         proc = subprocess.Popen(cmd, start_new_session=True, env=child_env)
         live.append(proc)
+        if case_timing:
+            case_starts[name] = (started, "root" if tdir == mnt else "base")
         if timed:
             mtime_spawn = (proc.pid, started)
         if name in ("dir_deep_nesting", "names_crazy_dirs", "mtime_monotonic_many_writes", "dir_readdir_listing", "names_crazy_roundtrip"):
@@ -5521,6 +5540,11 @@ def main(argv=None):
         return proc, result
 
     def on_done(name, status, detail):
+        if case_timing:
+            finished = time.monotonic_ns()
+            started, parent = case_starts.pop(name)
+            print("case-parent\t%s\t%d\t%d\t%s\t%s" %
+                  (name, started, finished, parent, status), flush=True)
         record(name, status, detail)
         if stop and status == "FAIL":
             print("stopped on first fail (--stop)")
