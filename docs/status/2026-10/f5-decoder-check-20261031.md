@@ -1,6 +1,6 @@
 # F5 decoder check on devel 8e53122cd (Task CC)
 
-**Purpose:** acceptance lane F5 of the [Stage 1 matrix](../stage1-acceptance-matrix-20261030.md) for **K2** (proposal RPC accepts tags this build cannot apply, W140; [definition](acceptance-definitions-20261031.md#k2)). **Verdict: PASS, 26 of 26 targets** (rc 0 each; no crash, sanitizer report, refusal-path failure or timeout). K2 stays VERIFY: VERIFIED is reserved for the frozen candidate, and F1 and the cells' `c5-protocol-live` are separate runs.
+**Purpose:** acceptance lane F5 of the [Stage 1 matrix](../archive/stage1-acceptance-matrix-20261030.md) for **K2** (proposal RPC accepts tags this build cannot apply, W140; [definition](acceptance-definitions-20261031.md#k2)). **Verdict: PASS, 26 of 26 targets** (rc 0 each; no crash, sanitizer report, refusal-path failure or timeout). K2 stays VERIFY: VERIFIED is reserved for the frozen candidate, and F1 and the cells' `c5-protocol-live` are separate runs.
 
 **Target count.** The definition says "25 of 25" (24 record targets plus apply, the [Task C](task-c-20261025.md) count on `eb936c71f`). `tests/test_decoder_inputs.py` `TARGETS` now holds 25 record targets (24 plus `declaration`), so the script runs 26 with `apply`. The 7,200 s declaration target is counted in the matrix F5 text but not in the "25" of the definition; the pass condition is rc 0 for every target the script runs.
 

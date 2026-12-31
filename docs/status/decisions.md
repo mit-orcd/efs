@@ -6,7 +6,7 @@
 acceptance is complete. Preserve accepted choices and check their current work
 items before implementation. ASK rows remain unresolved design choices.**
 
-[Work queue + status](README.md) · [In flight](in-flight.md) ·
+[Work queue + status](README.md) · [In flight](archive/in-flight.md) ·
 [Architecture](../how-it-works/architecture.md)
 
 ---
@@ -117,22 +117,22 @@ listed in Grok's documentation package.
 - Two of the 27 do not move: [posix-expiry-suite](posix-expiry-suite.md) is a set of instructions, and the old text of
   README.md is already [under index/](index/entry-page-until-20261230.md).
 - The pages:
-[work-queue](work-queue.md), [in-flight](in-flight.md), [catalog](catalog.md),
-[spec-implementation](spec-implementation.md),
-[stage1-acceptance-matrix-20261030](stage1-acceptance-matrix-20261030.md), [v020-amd-release](v020-amd-release.md),
-[v030-pre-alpha-release](v030-pre-alpha-release.md),
-[mac-common-candidate-c2bfb9e9](mac-common-candidate-c2bfb9e9.md),
-[mac-create-fault-duplicate-review](mac-create-fault-duplicate-review.md),
-[roce-rdma-integration](roce-rdma-integration.md), [amd-link-symlink](amd-link-symlink.md),
-[d25-admission-routing](d25-admission-routing.md), [fuse-memory](fuse-memory.md),
-[gc-reclamation-review](gc-reclamation-review.md), [metadata-scaling](metadata-scaling.md),
-[scratch-expiry-interface](scratch-expiry-interface.md), [virtual-find-stats](virtual-find-stats.md),
-[w123-current](w123-current.md), [current-design-performance](current-design-performance.md),
-[astra-docs-slice](astra-docs-slice.md), [astra-src-table](astra-src-table.md),
-[astra-tests-slice](astra-tests-slice.md),
-[mtime-raft-durability-wsl2-20261206](mtime-raft-durability-wsl2-20261206.md),
-[mtime-write-persistence-rerun-wsl2-20261206](mtime-write-persistence-rerun-wsl2-20261206.md),
-[mtime-write-persistence-trace-wsl2-20261206](mtime-write-persistence-trace-wsl2-20261206.md)
+[work-queue](work-queue.md), [in-flight](archive/in-flight.md), [catalog](archive/catalog.md),
+[spec-implementation](archive/spec-implementation.md),
+[stage1-acceptance-matrix-20261030](archive/stage1-acceptance-matrix-20261030.md), [v020-amd-release](archive/v020-amd-release.md),
+[v030-pre-alpha-release](archive/v030-pre-alpha-release.md),
+[mac-common-candidate-c2bfb9e9](archive/mac-common-candidate-c2bfb9e9.md),
+[mac-create-fault-duplicate-review](archive/mac-create-fault-duplicate-review.md),
+[roce-rdma-integration](archive/roce-rdma-integration.md), [amd-link-symlink](archive/amd-link-symlink.md),
+[d25-admission-routing](archive/d25-admission-routing.md), [fuse-memory](archive/fuse-memory.md),
+[gc-reclamation-review](archive/gc-reclamation-review.md), [metadata-scaling](archive/metadata-scaling.md),
+[scratch-expiry-interface](archive/scratch-expiry-interface.md), [virtual-find-stats](archive/virtual-find-stats.md),
+[w123-current](archive/w123-current.md), [current-design-performance](archive/current-design-performance.md),
+[astra-docs-slice](archive/astra-docs-slice.md), [astra-src-table](archive/astra-src-table.md),
+[astra-tests-slice](archive/astra-tests-slice.md),
+[mtime-raft-durability-wsl2-20261206](archive/mtime-raft-durability-wsl2-20261206.md),
+[mtime-write-persistence-rerun-wsl2-20261206](archive/mtime-write-persistence-rerun-wsl2-20261206.md),
+[mtime-write-persistence-trace-wsl2-20261206](archive/mtime-write-persistence-trace-wsl2-20261206.md)
 
 ## D258 (Dec 30, 2026): the repair of K684 goes into alpha 1.0.4
 
@@ -1177,7 +1177,7 @@ Extended again the same day (relayed by fable): "Yes, all hosts", on "Should the
 fcstor004's inventory (fable, read-only): 90 paths, all with the two prefixes, five /data1/NN/efs-w123-fleet directories (01, 04, 05, 06, 07) and 85 /data1/01/efs/evidence/w123-* entries, 2,251 GiB in total, no open files, no efsd. Above 1 TB, so the user was asked: "Yes, delete it" (Dec 14). Removed once codex-3 releases fcstor004 (it holds it for K358 rebuild runs, which use /data1/04).
 Progress (Dec 14): efs1's /data1/efs/w123 removed by codex-1 (available 6.67 to 13.53 GB); fcstor003 inventoried by fable, 321 paths, all prefix-matched, 128 GiB, removal running.
 Progress: fcstor003 (321 paths, 131,454 MiB) and fcstor005 (9 paths, 62,856 MiB) removed by fable. Inventory from codex-4 while it held the hosts (bytes allocated): fcstor006 about 55.8 GB, fcstor011 about 56.5 GB, fcstor012 about 54.8 GB, fcstor013 about 1,322 GB (/data1/04/efs-w123-fleet alone 1,276 GB); fcstor013 is above 1 TB, so the user is told its size before removal.
-The user, Dec 15 (relayed by fable): "yes, delete: fcstor013: whether I delete its roughly 1,322 GB of W123 data as well." On Dec 16 the user assigned the fcstor013 cleanup to codex-8 through Astra after codex-4 released the host. EFS tracker thread 30 records the assignment. See the [W123 status](w123-current.md) for the evidence and remaining hosts.
+The user, Dec 15 (relayed by fable): "yes, delete: fcstor013: whether I delete its roughly 1,322 GB of W123 data as well." On Dec 16 the user assigned the fcstor013 cleanup to codex-8 through Astra after codex-4 released the host. EFS tracker thread 30 records the assignment. See the [W123 status](archive/w123-current.md) for the evidence and remaining hosts.
 Done Dec 15 by codex-2 on fcstor007-010 (D139 and D140 together): all 74 listed directories removed and verified absent (the 56 old RDMA directories efs-rdma1981-e5f7b961-20261207 and the 18 W123 directories), after checking no process of the shared account referenced them and nothing was mounted; free space gained, GiB: fcstor007 1,092.60, fcstor008 1,115.32, fcstor009 1,052.46, fcstor010 1,022.32, total 4,282.70.
 
 ## D139 — The old RDMA port 1981 tree (about 4 TB) may be deleted; W123 data stays pending confirmation (user, Dec 14)
@@ -2167,9 +2167,9 @@ Read the relevant contract before changing its component.
 
 | ID | Accepted choice | Current state / gates |
 | --- | --- | --- |
-| D25 / W43 | Logical truncate with per-part epoch histories; deferred versioned reclamation, safe history retirement and bounded apply | Branch `d25-logical-truncate` (Oct 22, not yet merged): one 86 B inode-group TRUNCATE with opid receipts, lazy lane adoption, `TRUNC_SWEEP`/`SWEEP_DONE`/`RETIRE` with metadata clips and masked packing; the eager path, `LANE_FENCE`, tail stubs, the client tail rewrite and the switch are removed (step 5). Gates g0–g8 PASS on private node9901 and node9900 clusters (TCP and RDMA); multi-host placement, a sweep scheduler without both groups local, and >2 GiB sweep throughput remain. [Contract](../backlog/decision-contracts.md#d25--logical-truncate), [protocol](2026-10/d25-logical-truncate-design-20261021.md), [step 5 evidence](2026-10/d25-step5-gates-20261022.md), [routing](d25-admission-routing.md) |
+| D25 / W43 | Logical truncate with per-part epoch histories; deferred versioned reclamation, safe history retirement and bounded apply | Branch `d25-logical-truncate` (Oct 22, not yet merged): one 86 B inode-group TRUNCATE with opid receipts, lazy lane adoption, `TRUNC_SWEEP`/`SWEEP_DONE`/`RETIRE` with metadata clips and masked packing; the eager path, `LANE_FENCE`, tail stubs, the client tail rewrite and the switch are removed (step 5). Gates g0–g8 PASS on private node9901 and node9900 clusters (TCP and RDMA); multi-host placement, a sweep scheduler without both groups local, and >2 GiB sweep throughput remain. [Contract](../backlog/decision-contracts.md#d25--logical-truncate), [protocol](2026-10/d25-logical-truncate-design-20261021.md), [step 5 evidence](2026-10/d25-step5-gates-20261022.md), [routing](archive/d25-admission-routing.md) |
 | D26 / W44 | Pending-GC watermark plus bounded resumable scan | Historical development gate recorded; current reclamation correctness/diagnostics are W61–W63. [Contract](../backlog/decision-contracts.md#d26--bounded-gc-scan) |
-| D27 / 0a | Bound recovery attempts, retain unresolved bytes, sticky inode errors and refuse ordinary teardown before unresolved drain | Runtime foundations present; strict timing, contention/fault/recovery/RSS gates remain. [Contract](../backlog/decision-contracts.md#d27--retained-failed-writeback), [handoff](in-flight.md) |
+| D27 / 0a | Bound recovery attempts, retain unresolved bytes, sticky inode errors and refuse ordinary teardown before unresolved drain | Runtime foundations present; strict timing, contention/fault/recovery/RSS gates remain. [Contract](../backlog/decision-contracts.md#d27--retained-failed-writeback), [handoff](archive/in-flight.md) |
 
 ## D28–D30 — accepted Oct 8, 2026
 
@@ -2210,7 +2210,7 @@ lane-local authoritative views before activation. Ordinary write admission must
 read only its publication lane under ReadIndex; inode/lane coordination is
 reserved for cold lane bootstrap and rare resize/fence operations. Do not
 activate the staged inode-plus-lane RPC per application write. See the
-[implementation checkpoint and remaining gates](d25-admission-routing.md).
+[implementation checkpoint and remaining gates](archive/d25-admission-routing.md).
 
 
 <a id="d31--recorded-abandoned-upload-policy"></a>

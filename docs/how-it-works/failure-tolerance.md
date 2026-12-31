@@ -3,9 +3,9 @@
 **Implementation scope:** this page specifies the accepted design, not a
 current deployment guarantee. Alpha 1.0 is 2+1 only, including on four or
 more nodes. Use the [alpha guide](../using/alpha-1.0-guide.md) and
-[current acceptance matrix](../status/stage1-acceptance-matrix-20261030.md)
+[current acceptance matrix](../status/archive/stage1-acceptance-matrix-20261030.md)
 before claiming a deployment meets a guarantee. The
-[public-path review](../status/spec-implementation.md) is historical evidence.
+[public-path review](../status/archive/spec-implementation.md) is historical evidence.
 
 [Architecture](architecture.md) · [Design rationale](design-rationale.md) ·
 [Data protocol](protocols/data.md)

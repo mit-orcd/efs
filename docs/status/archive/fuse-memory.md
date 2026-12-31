@@ -1,7 +1,7 @@
 # FUSE client memory — current state and remaining gates
 
-[Status index](README.md) · [Decisions](decisions.md) ·
-[Historical evidence](../archive/fuse-memory-20261007.md)
+[Status index](../README.md) · [Decisions](../decisions.md) ·
+[Historical evidence](../../archive/fuse-memory-20261007.md)
 
 Review updated Oct 7, 2026. The Oct 5–6 diagnosis, failed runs, A/B evidence and
 implementation checkpoints are preserved in the archive. The original
@@ -21,8 +21,8 @@ outside this bound; oversized exports may require explicit larger budgets.
 
 Local allocation/reservation/failure and ownership regressions passed. The
 NUC rebuilt unit suite and broad POSIX gates are recorded in the
-[30-round ledger](../../results/measure/20261007-roadmap-rounds/SUMMARY.md).
-The [memory closure](2026-10/memory-closure-20261007.md) completes live failed
+[30-round ledger](../../../results/measure/20261007-roadmap-rounds/SUMMARY.md).
+The [memory closure](../2026-10/memory-closure-20261007.md) completes live failed
 publication plus physically exhausted scratch under a 1 GiB/no-swap cgroup,
 for both I/O modes and 32+32 / production 256+64 MiB values. Same-mount
 admission, cold bytes, concurrent sparse pressure and GC/restart pass.
@@ -34,7 +34,7 @@ Keep dirty bytes pinned until the matching commit; never drop on retry count.
 owner/destructor frees read/readdir reply storage on worker retirement.
 Local retirement and TLS/allocation-failure regressions passed. Unit success
 alone does not prove production RSS across repeated FUSE worker creation and
-retirement. The targeted direct/buffered gates and allocation/TLS/growth variants now pass; see the [30-round gate ledger](2026-10/gate-30-rounds-20261007.md) for retained evidence.
+retirement. The targeted direct/buffered gates and allocation/TLS/growth variants now pass; see the [30-round gate ledger](../2026-10/gate-30-rounds-20261007.md) for retained evidence.
 
 ## W60 — demand reads under speculative pressure
 
@@ -47,11 +47,11 @@ accepted GET/queue waits while preserving caller lifetime.
 NUC live 32 MiB A/B: old behavior failed 2000/2000 reads; fixed behavior failed
 0/2000 with bytes verified. Full NUC POSIX and units passed. The initial fixture
 against older servers is superseded by the aligned-build live run in the
-[W60 checkpoint](../../results/measure/20261006-d25-w60-ten-rounds/SUMMARY.md).
+[W60 checkpoint](../../../results/measure/20261006-d25-w60-ten-rounds/SUMMARY.md).
 **Oct 9 AMD follow-up:** the expanded nested-tree gate verifies 2000 tiny files
 and four 128 MiB files while a concurrent sequential reader pressures the
 32 MiB body budget. AMD direct-I/O/TCP has zero demand or sequential failures.
-[Gate evidence](../../results/measure/20261009-w60-amd-tree/README.md).
+[Gate evidence](../../../results/measure/20261009-w60-amd-tree/README.md).
 This extends coverage on the user-selected AMD cluster; it does not establish
 an Xorinox deployment result.
 

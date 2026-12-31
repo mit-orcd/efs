@@ -19,7 +19,7 @@ not a new full-suite qualification or a claim that all POSIX cases pass. Strict
 `pwrite(O_APPEND)` failures remain recorded. The mtime investigation is **not
 currently reproducible; parked**, reopening on recurrence at the original
 80-write/15-second bound. A specific fixing commit is not established. See the
-[latest full-context comparison](../docs/status/mtime-raft-durability-wsl2-20261206.md)
+[latest full-context comparison](../docs/status/archive/mtime-raft-durability-wsl2-20261206.md)
 for topology, workload, binary identities, timing, earlier failures and limits.
 
 No product conflict required resolution. Build/documentation conflicts retained

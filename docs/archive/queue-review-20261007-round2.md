@@ -1,6 +1,6 @@
 # Queue evidence review — Oct 7, round 2
 
-[Current status](../status/README.md) · [Current handoff](../status/in-flight.md)
+[Current status](../status/README.md) · [Current handoff](../status/archive/in-flight.md)
 
 Review window: 14:42–14:57 UTC, with a 15-minute limit. Local HEAD was
 `ddc677ae`; pre-existing working source changes were inspected but not modified.

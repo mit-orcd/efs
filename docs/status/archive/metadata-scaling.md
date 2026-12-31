@@ -6,10 +6,10 @@ protocol; staged engine foundation tested on AMD**. W66 is indexed in the
 status queue. Default production topology remains unchanged; active-client
 capacity and the D36 recovery contract are not yet proved.
 
-[Status queue](work-queue.md#1a-the-work-queue) ·
-[Architecture §7.1](../how-it-works/architecture.md#71-sharded-raft-and-linearizable-reads)
+[Status queue](../work-queue.md#1a-the-work-queue) ·
+[Architecture §7.1](../../how-it-works/architecture.md#71-sharded-raft-and-linearizable-reads)
 
-See the [distributed cluster roadmap](2026-10/distributed-cluster-roadmap-20261022.md)
+See the [distributed cluster roadmap](../2026-10/distributed-cluster-roadmap-20261022.md)
 for the 3-, 4- and larger-node diagrams, data/metadata dependencies and acceptance stages.
 
 ## D36 protection obligation — Oct 9
@@ -19,7 +19,7 @@ metadata; larger clusters add scale rather than raising the failure target.
 Current three-voter groups cannot meet that requirement. W66 must select and
 prove its metadata persistence/commit/recovery mechanism as well as routing.
 Safe refusal without quorum cannot substitute for preserving committed metadata.
-See [binding D36](2026-10/node-count-protection-20261009.md). No topology change is made
+See [binding D36](../2026-10/node-count-protection-20261009.md). No topology change is made
 or advertised by this note.
 
 ## Current implementation and intended behavior
@@ -120,7 +120,7 @@ and proposed implementation approach, not an assertion that it is implemented.
 
 ## Oct 8 measurement follow-up
 
-The [NUC metadata-group performance follow-up](2026-10/metadata-group-perf-followup-20261008.md)
+The [NUC metadata-group performance follow-up](../2026-10/metadata-group-perf-followup-20261008.md)
 records group-dependent read latency on the NUC. It supplies a bounded
 measurement/routing investigation for W66 phase 1. It does not establish the cause, implement
 generalized multi-Raft routing, or close W66.
@@ -136,7 +136,7 @@ change was made and W66 remains open.
 
 ## Tiny-file measurement follow-up — Oct 9
 
-[W92 cache profiling](2026-10/query-cache-tiny-profile-20261009.md) improved controlled
+[W92 cache profiling](../2026-10/query-cache-tiny-profile-20261009.md) improved controlled
 cache refreshes, but live file creation fell 225 → 85 files/s after advancing
 other devel code and retaining a larger namespace. This does not identify a
 W66 defect. Repeat with controlled revision, namespace/placement and foreground
@@ -151,7 +151,7 @@ SYNC stores retain an exact command copy after abrupt process exit and removal
 of any pair of store directories. Two cold survivors cannot elect, authorize
 reads or commit new writes. A negative control fails on the parent engine.
 Fatal ASan/UBSan exposed and fixed a null zero-length move in empty snapshot
-installation. See [raw evidence](../../results/measure/20261010-w66-foundation/README.md).
+installation. See [raw evidence](../../../results/measure/20261010-w66-foundation/README.md).
 
 This does **not** satisfy D36: copy survival lacks independently recoverable
 commit authority. Durable commit proof and verified quorum restoration remain,
@@ -174,7 +174,7 @@ snapshot membership and load IO are refused. Ten assertions fail against the
 prior engine; Raft/disk/simulator and fatal sanitizer runs pass with the fix.
 AMD direct/TCP private POSIX 212/212 and peer 64/64, staged leader-loss replay,
 cold bytes and physical GC pass; installed service restored. See
-[separate evidence](../../results/measure/20261010-w66-foundation/membership-fix/README.md).
+[separate evidence](../../../results/measure/20261010-w66-foundation/membership-fix/README.md).
 W66 protection, generalized topology and measured scaling remain open.
 
 ### GETCHUNKS endpoint/leader-hint retry correction — Oct 10
@@ -186,7 +186,7 @@ and pass on the fix. Full native/docs and separate AMD direct/TCP POSIX 212/212,
 peer 64/64, lane leader-death replay, cold bytes and GC pass. The earlier live
 readback assertion lacked an error code, so it is not causally attributed to
 this fix; the gate now prints that code on failure. See
-[routing evidence](../../results/measure/20261010-w66-foundation/routing-fix/README.md).
+[routing evidence](../../../results/measure/20261010-w66-foundation/routing-fix/README.md).
 
 ### Explicit private four-voter integration — Oct 10
 
@@ -194,11 +194,11 @@ A separate AMD direct/TCP fixture reconfigured both groups through production
 `raft-change` to 0xf, verified all four hosts report converged membership,
 passed 800/800 reads and both leader-loss/rejoin cases, and preserved membership
 and exact target inode identity through cold restart. See
-[raw results](../../results/measure/20261010-w66-foundation/four-voter-live/README.md).
+[raw results](../../../results/measure/20261010-w66-foundation/four-voter-live/README.md).
 Both leaders initially occupied one node: replica count is not leadership
 balancing or additional useful capacity. Installed topology was untouched.
 
-The [protection/routing implementation proposal](2026-10/w66-protection-routing-design-20261010.md)
+The [protection/routing implementation proposal](../2026-10/w66-protection-routing-design-20261010.md)
 makes the remaining protocol and gates explicit. D36 leaves post-two-loss
 availability unresolved. The recommendation is verified preservation followed
 by replacement nodes and quorum restoration before writes resume; the user has
@@ -225,7 +225,7 @@ Separate private AMD direct/TCP legacy and four-voter gates pass 800 reads each
 and 36 exact-inode recovery probes each. Preferred placement is verified after
 initial election, leader rejoin and cold restart. These CLI measurements include
 startup and use two mutation writers; no throughput improvement or active-client
-capacity claim follows. See [leader-distribution evidence](../../results/measure/20261010-w66-leadership/README.md).
+capacity claim follows. See [leader-distribution evidence](../../../results/measure/20261010-w66-leadership/README.md).
 
 This is a tested prerequisite, not W66 closure or D36 activation. The durable
 commit-evidence/recovery protocol, persisted versioned routing, migration,
@@ -237,13 +237,13 @@ boundary. OPEN now retries the exact retained lease edge within the caller's
 earlier deadline or a 30-second ceiling; timeout keeps cleanup ownership.
 The one-shot negative control fails the new regression, while the fixed
 ownership/deadline and existing serialization tests pass. The failure is
-preserved in the [OPEN evidence](../../results/measure/20261010-w66-leadership/failed-peer/README.md).
+preserved in the [OPEN evidence](../../../results/measure/20261010-w66-leadership/failed-peer/README.md).
 
 The corrected OPEN candidate then passed twenty repeated concurrent append
 races (16,000 exact records), full peer POSIX 64/64, cold exact bytes and drained
 GC queues; independent physical inventory is empty. Canonical native tests and
 all five documentation checks pass. Installed AMD direct/TCP service is restored.
-See [completed regression evidence](../../results/measure/20261010-w66-leadership/open-fixed/README.md).
+See [completed regression evidence](../../../results/measure/20261010-w66-leadership/open-fixed/README.md).
 
 ## W66 acceptance checklist (consolidated Oct 21)
 
@@ -328,7 +328,7 @@ user).
 | B3 | After rejection and after restart, both the durable KV cursor and the Raft applied index are unchanged | W66-compat | PASS on a private 3-node TCP set and the unit apply boundary (branch `claude/dead-code-cleanup-5f7087`; `tests/test_apply_unsupported.py` and `scripts/evidence/w127/w127_incompatible_entry.sh` PASS on node9901); RDMA and multi-host NOTRUN | Implementation review |
 | B4 | Incompatible-group state: sticky on the unchanged build; readiness withdrawn; affected service refused, including cross-group and cached read paths; diagnostics retained (group, index, term, tag; unsupported vs malformed). Never skip or truncate the entry. Not implemented by reusing `kv_incomplete`. | W66-compat | PARTIAL: separate sticky `incompatible` group state with the diagnostic; step-down, no campaign, proposals and ReadIndex refused (branch `claude/dead-code-cleanup-5f7087`; `tests/test_apply_unsupported.py` and `scripts/evidence/w127/w127_incompatible_entry.sh` PASS on node9901). Cross-group and cached read paths, and a status-reply field, NOTRUN | Implementation review; final constraints (4, 5) |
 | B5 | ~~Compatible-restart recovery of a retained incompatible entry~~: **dropped** (no backward compatibility); an incompatible store is reformatted | — | DROPPED | Final constraints (4) |
-| B6 | Store/log format marker: one current format. Every reader refuses a missing or different marker, and a format change bumps it. No supported-legacy set, no upgrade path. It covers command semantics, routing rules, snapshot interpretation and the packed row encoding, and is checked at startup, snapshot restore/import and WAL replay, before any apply. | W66-compat | NOTRUN | Implementation review; final constraints (3); MKDIR assessment (2). Also removes the APPEND suffix forms without an ACK and the sessionless REPORT flags, deferred here from the [dead-code audit](../reviews/dead-code-review-20261021.md#cleanup-status) P6 |
+| B6 | Store/log format marker: one current format. Every reader refuses a missing or different marker, and a format change bumps it. No supported-legacy set, no upgrade path. It covers command semantics, routing rules, snapshot interpretation and the packed row encoding, and is checked at startup, snapshot restore/import and WAL replay, before any apply. | W66-compat | NOTRUN | Implementation review; final constraints (3); MKDIR assessment (2). Also removes the APPEND suffix forms without an ACK and the sessionless REPORT flags, deferred here from the [dead-code audit](../../reviews/dead-code-review-20261021.md#cleanup-status) P6 |
 | B7 | Peer fence: exact build-ID match on every new or reconnected Raft connection, both directions, TCP and RDMA, bound to the expected peer identity, before frames reach Raft | W66-compat | NOTRUN | Follow-up review (2); implementation review |
 | B8 | ~~Pre-fence binary characterization of downgrade~~: **dropped**; downgrade is unsupported by rule, so there is nothing to characterize | — | DROPPED | Implementation review |
 | B9 | A single row validator at the apply boundary (transaction PUT, MKDIR, direct metadata writes, snapshot install/import) for the current row format only: exact length, enum ranges, key/value identity. Legitimate runtime states (for example unlinked inodes awaiting cleanup) stay valid. | W66-compat | NOTRUN | Transactional-row review; validator handoff |
@@ -395,7 +395,7 @@ separate defects; these are not inevitable consequences of adaptive placement:
   files in one directory on orcd-mini) listed 999,990 names, and `rm -rf`
   left 5 files behind. Names at the moving split frontier were missed for
   the hours the directory stayed SPLITTING
-  ([readdir split frontier](2026-10/readdir-split-frontier-20261021.md), code fix
+  ([readdir split frontier](../2026-10/readdir-split-frontier-20261021.md), code fix
   `f8b7a7818`, focused private-cluster PASS; original orcd-mini C7 rerun NOTRUN).
 - **An archived migrator improved one bounded run.** In a 500 k-file
   create workload, HASHED was reached 1,124 s after creation started; 64,516
@@ -428,9 +428,9 @@ Observed load (passive orcd-mini profiles, single snapshots, workloads not
 controlled):
 - On `9099380f3`, lock waits were 15.6% of the leader's context switches,
   nearly all on the Raft host mutex `h->mu` (submit 28%, REPORT 14%,
-  retained CREATE 13%, unlink 8%) — [profile](2026-10/orcd-mini-profile-9099380f3-20261017.md).
+  retained CREATE 13%, unlink 8%) — [profile](../2026-10/orcd-mini-profile-9099380f3-20261017.md).
 - On `f4a373b13`, the leader used about 5.8 cores and each follower about
-  2.5 — [profile](2026-10/orcd-mini-profile-f4a373b13-20261016.md).
+  2.5 — [profile](../2026-10/orcd-mini-profile-f4a373b13-20261016.md).
 
 These show one busy leader. They do not show how much spreading would gain.
 
@@ -453,7 +453,7 @@ contention in place.
 4. Design more groups with bounded transaction fan-out, plus migration,
    versioning and recovery. Don't replicate every group to every node.
    **Open conflict:** the review suggests three replicas per group, while
-   [D36](2026-10/node-count-protection-20261009.md) requires four-node, two-loss
+   [D36](../2026-10/node-count-protection-20261009.md) requires four-node, two-loss
    protection that three-voter groups cannot provide. The replica count per
    group must satisfy D36.
 5. A leader-spreading A/B is worthwhile. It must not be presented as the fix
@@ -466,7 +466,7 @@ contention in place.
 
 Remaining gates: the decision page itself, per-group traffic and blocked-time
 instrumentation (the step 1 metrics in the
-[Raft host mutex plan](2026-10/raft-host-mu-plan-20261016.md)), and the leader-spreading
+[Raft host mutex plan](../2026-10/raft-host-mu-plan-20261016.md)), and the leader-spreading
 A/B. All NOTRUN.
 
 ### Independent review of the origin narrative — Oct 21

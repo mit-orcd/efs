@@ -57,7 +57,7 @@ call.
    for a measurement. Never start a daemon under strace/perf; attach to
    the running one (the scripts do).
 6. **Deliverable = `SUMMARY.txt` + the raw files, committed under
-   `results/measure/`, plus 3–6 lines in [in-flight.md](../status/in-flight.md) progress log** saying
+   `results/measure/`, plus 3–6 lines in [in-flight.md](../status/archive/in-flight.md) progress log** saying
    what the number is and what it rules in or out. Do **not** change the
    protocol, the backoff, the budgets, or build a feature from the finding:
    each runbook says what the decision is and that it is the user's.
@@ -307,7 +307,7 @@ question; do not wipe.
 
 ## 9. After a runbook
 
-- `git add results/measure/<dir>` and commit it with the [in-flight.md](../status/in-flight.md)
+- `git add results/measure/<dir>` and commit it with the [in-flight.md](../status/archive/in-flight.md)
   progress-log lines (newest first) and, if a fact changed, the one line in
   `docs/status/in-flight.md`.
 - Clients you remounted with `EFS_RPC_PROF=1` are remounted plain by the

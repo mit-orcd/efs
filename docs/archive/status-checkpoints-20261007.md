@@ -3,14 +3,14 @@
 Archived during the timed documentation review. Dated implementation and
 cluster claims below are historical evidence, not the active work order or
 current authorization. Use [the status index](../status/README.md) and
-[the current handoff](../status/in-flight.md).
+[the current handoff](../status/archive/in-flight.md).
 
 ---
 
 # Project status — the task right now and the work queue
 
 [Architecture](../how-it-works/architecture.md) ·
-[Backlog](../backlog/README.md) · [In flight](../status/in-flight.md) ·
+[Backlog](../backlog/README.md) · [In flight](../status/archive/in-flight.md) ·
 [Decisions](../status/decisions.md) · [Operations](../operations/operations.md)
 
 This page exists because of the bar in [developing.md](../how-it-works/developing.md): **a
@@ -26,7 +26,7 @@ sends you to — not the whole spec.
 has not produced the expected space recovery on xorinox. Code review found
 discarded local sweep apply verdicts and silent delta-GC loss at batch
 boundaries; the live incident cause remains unconfirmed. See the
-[GC reclamation review](../status/gc-reclamation-review.md) for evidence, required fixes,
+[GC reclamation review](../status/archive/gc-reclamation-review.md) for evidence, required fixes,
 and acceptance checks.
 
 **Latency measurement correction (Oct 7).** Engine benchmark collection now
@@ -53,7 +53,7 @@ hardened. Append replay-cache concurrency and authoritative replies are fixed;
 durable append replay across leader changes remains open. D25 is staged and
 D27 strict timing/fault/RSS gates remain owed. The final rollout also found nuc
 n1 exceeding the ten-second daemon stop wait; investigate its shutdown blocker.
-See [in flight](../status/in-flight.md) for remaining integration work.
+See [in flight](../status/archive/in-flight.md) for remaining integration work.
 
 **Writer investigation (Oct 7), complete.** All 324 baseline repeats and 108
 isolated profiles passed. Inline multi-root placement is fixed. Buffered shard
@@ -84,7 +84,7 @@ the base object generation is unchanged. Missing rows use a zero merge base
 and empty-row CAS; failed read authority preserves the local dirty body and
 returns its actual error. Both pipelined and direct flush paths carry the
 captured byte observation into publication. See the current
-[in-flight handoff](../status/in-flight.md) for the remaining writer/sweep sequence.
+[in-flight handoff](../status/archive/in-flight.md) for the remaining writer/sweep sequence.
 
 
 **Metadata scaling gap (Oct 5).** The implementation still maps logical
@@ -92,7 +92,7 @@ metadata shards into two fixed Raft groups and routes REPORT batches through
 nodes hosting both groups. The architecture calls for independent shard groups
 with leadership distributed across nodes. This needs implementation work before
 claiming metadata capacity for 100–1,000 active clients; connection count alone
-does not establish capacity. The [metadata scaling plan](../status/metadata-scaling.md)
+does not establish capacity. The [metadata scaling plan](../status/archive/metadata-scaling.md)
 records the code evidence, routing/runtime changes, hotspot handling and gates.
 Open follow-up after correctness work, including W43/D25 and D27/0a; recording
 this plan does not enable or deploy a new topology.
@@ -372,9 +372,9 @@ sessions, directory spread, delete-2PC, FUSE A–D. The Raft+KV engine is
 the only metadata engine (Step 11, Sep 11). There is no next §10 step.
 What remains is the work queue in [§1a](../status/work-queue.md#1a-the-work-queue): measured
 gaps, in order. Record current cluster build, leaders and run evidence in
-[in-flight.md](../status/in-flight.md); verify live state before using a historical handoff.
+[in-flight.md](../status/archive/in-flight.md); verify live state before using a historical handoff.
 
-**How to pick work.** Finish [§1b](../status/in-flight.md)
+**How to pick work.** Finish [§1b](../status/archive/in-flight.md)
 first. Then take the lowest-numbered open item in §1a; correctness before
 performance. Each item names what to change, how to measure it, what
 proves it, and what is forbidden. If an item needs a decision the spec
@@ -446,13 +446,13 @@ existing local correctness fix; none of these items is closed by this triage.
 | 0j | the client's 50 ms lookup memo returns pre-mutation stats (posix 164/201) | correctness | IN TREE Oct 5, uncommitted — guarded memo invalidation + mutation serial; local regressions and ASan/UBSan pass; Linux posix + Spark du gates pending | [full text](../backlog/work-items.md#0j--the-clients-50-ms-lookup-memo-returns-pre-mutation-stats-queue-row-0j) |
 | 0k | **W55** · span committed to raft, fragment PUTs never landed → read EIO, data loss | correctness | open — found Oct 5 on the xorinox test cluster (write via the nfsd re-export from a macOS client); trigger not isolated | [full text](../backlog/work-items.md#w55--span-committed-to-raft-fragment-puts-never-landed--read-eio-data-loss-queue-row-0k) |
 | 0l | **W56** · root-level rename leaves a ghost name in the renaming client's local lookup | correctness | fixed in `f8fef814` — exact old directory-name cache eviction across parent/hash tabs; NUC full POSIX jobs=4/jobs=1 and two-client suites PASS Oct 6; xorinox roll still owed | [full text](../backlog/work-items.md#w56--root-level-rename-leaves-a-ghost-name-in-the-renaming-clients-local-lookup-queue-row-0l) |
-| mem1 | sparse dirty writes bypass reclaim; cache admission has no hard bound | correctness / resource exhaustion | in tree — Oct 5 working-tree implementation; local memory gates PASS; Linux load/cold-read/failure gates owed | [evidence, fix shape and gates](../status/fuse-memory.md#sparse-dirty-writes-bypass-reclaim-and-cache-admission-has-no-hard-bound) |
-| mem2 | read/readdir reply buffers leak when FUSE workers exit | resource lifetime | in tree — Oct 5 working-tree cleanup; 128 retired-worker and allocation/TLS-failure tests PASS; Linux FUSE worker gate owed | [evidence, fix shape and gates](../status/fuse-memory.md#readreaddir-reply-buffers-leak-when-fuse-workers-exit) |
+| mem1 | sparse dirty writes bypass reclaim; cache admission has no hard bound | correctness / resource exhaustion | in tree — Oct 5 working-tree implementation; local memory gates PASS; Linux load/cold-read/failure gates owed | [evidence, fix shape and gates](../status/archive/fuse-memory.md#sparse-dirty-writes-bypass-reclaim-and-cache-admission-has-no-hard-bound) |
+| mem2 | read/readdir reply buffers leak when FUSE workers exit | resource lifetime | in tree — Oct 5 working-tree cleanup; 128 retired-worker and allocation/TLS-failure tests PASS; Linux FUSE worker gate owed | [evidence, fix shape and gates](../status/archive/fuse-memory.md#readreaddir-reply-buffers-leak-when-fuse-workers-exit) |
 | 0m | parent dir mtime/ctime bump on entry create/unlink/rename/link (POSIX, §7.4) — ruled a bug if missing (user, Oct 6) | correctness | gate Oct 6 (nuc bare-metal cluster): posix `dir_times_*` 6/7 — create/unlink/mkdir/rmdir/link + same-dir rename all bump same-client; the cross-dir rename dst-parent failure is **W57**; posix2 `peer_dir_mtime_bump_visible` owed | [full text](../backlog/work-items.md#0m--parent-directory-mtimectime-must-bump-on-entry-createunlinkrenamelink-queue-row-0m) |
 | 0n | **W57** · cross-directory rename never refreshes the dst parent's attrs on the renaming client | correctness | fixed in `f8fef814` — refresh both parent attrs after rename and adopt authoritative directory attrs; NUC full POSIX jobs=4/jobs=1 and two-client suites PASS Oct 6 | [full text](../backlog/work-items.md#w57--cross-directory-rename-never-refreshes-the-dst-parents-attrs-on-the-renaming-client-queue-row-0n) |
 | 0o | **W58** · open(O_EXCL) create answered EEXIST for a name the same client's own create just landed | correctness | analyzed Oct 6 (xorinox, build `3d3f17c2-dirty`): the file exists (created 05:17:31.319Z, size 0), the retry was answered BUSY (rc=-13, 05:17:31.733Z), no server logged EEXIST; suspect the retry path — an opid replay must return the recorded verdict (I16), not EEXIST; BUSY on unique-name creates is new with the dirty D25 intent probes | [full text](../backlog/work-items.md#w58--openo_excl-create-answered-eexist-for-a-name-the-same-clients-own-create-just-landed-queue-row-0o) |
 | 0p | **W59** · write(2) via FUSE fails ENOSPC with 156 GiB free — client cache-admission mapped to ENOSPC; the 8 MiB metadata budget never drains | correctness | IN TREE Oct 6, uncommitted — metadata diagnostics + protected published-entry reclaim; local admission returns EAGAIN/ENOMEM; 8 MiB cap retained; metadata saturation + admitted-writer/drain reservation regressions and ASan/UBSan PASS; follow-up 251 MiB ENOMEM reproduced locally and reservation fix added; remount + sustained-write and posix jobs=1 gates owed | [full text](../backlog/work-items.md#w59--write2-via-fuse-fails-enospc-with-156-gib-free--client-cache-admission-mapped-to-enospc-the-8-mib-metadata-budget-never-drains-queue-row-0p) |
-| 0q | **W60** · sequential prefetch starves tiny demand reads | correctness | fixed in `73ce8aaa`; NUC 32 MiB A/B: baseline 2000/2000 failures, fixed 0/2000 and no read-NOMEM; Xorinox full-tree gate owed | [evidence and remaining gates](../status/fuse-memory.md) |
+| 0q | **W60** · sequential prefetch starves tiny demand reads | correctness | fixed in `73ce8aaa`; NUC 32 MiB A/B: baseline 2000/2000 failures, fixed 0/2000 and no read-NOMEM; Xorinox full-tree gate owed | [evidence and remaining gates](../status/archive/fuse-memory.md) |
 | 0r | **W61** · local GC discards failed lane-sweep verdicts | correctness | open — Oct 7 review; incident cause unconfirmed; implementation and gates owed | [full text](../backlog/work-items.md#w61) |
 | 0s | **W62** · sweep/truncate batch boundaries lose delta GC records | correctness | open — Oct 7 review; incident cause unconfirmed; implementation and gates owed | [full text](../backlog/work-items.md#w62) |
 | gc-obs | **W63** · GC backlog, reclaimed bytes and retry progress are missing | observability enhancement | open — Oct 7 review; incident cause unconfirmed; implementation and gates owed | [full text](../backlog/work-items.md#w63) |
@@ -471,7 +471,7 @@ existing local correctness fix; none of these items is closed by this triage.
 | P2.3 | **W23** · stalled-compactor test | performance | test + hook in tree; measured Oct 5Z (dev cluster): no stall-specific effect to 4.35 GiB (n_l0 never left 0 — the stall never bit; rss-2x stop = small-VM calibration artifact); refinements named in SUMMARY | [full text](../backlog/work-items.md#p23--w23--the-stalled-compactor-test-performance-plan-row) · [run](../../results/measure/20261005-040810-w23-stalled-compactor/SUMMARY.txt) |
 | P3 | `efs-bench --bench data/meta`, then `efs-fuse --bench` | performance | tools in tree + gated (dev cluster, Oct 5); Oct 6: local CLI moved to `efs-bench`, raw parallel read/write isolation (`io`), identical I/O with BLAKE3 (`io-blake3`), CPU-only BLAKE3 and `efs-bench.sh` baseline/perf/optional separate strace harness added ([usage](../how-it-works/performance.md#benchmark-profiling-harness)); first numbers measured on efs1 (write ≈82 % of the 1-disk fio ceiling at QD16; meta = the 36 ms fsync wall, batch ×32; client cpu 2.8 ≫ put 0.26 ≈ write GiB/s). Owed: the 6-NVMe fcstor run (named host) and the two-host client ladder | [server plan](../backlog/work-items.md#single-node-storage-bench-efsd---bench--asked-oct-2-2026-user-queue-position-after-w41--d23--d17--d26-in-plan-after-the-oct-1-2200z-review-its-number-decides-the-fragment-layout-w40-and-zero-copy-receive) · [client plan](../backlog/work-items.md#client-bench-efs-fuse---bench--asked-oct-2-2026-user-after-efsd---bench) · [run](../../results/measure/20261005-045140-p3-benches/SUMMARY.txt) |
 | P4.1–P4.4 | fragment on-disk layout (**wipe**), W40 FUSE write copy, RDMA zero-copy receive, 9-client scaling | performance | deferred until P3's numbers | [full text](../backlog/work-items.md#p4--deferred-until-p3s-numbers-long-one-is-a-wipe) |
-| meta-scale | metadata leadership distribution and topology-independent routing | scalability | open — Oct 5 implementation gap recorded; correctness work first, then baseline measurement and staged multi-Raft implementation | [evidence, phases and gates](../status/metadata-scaling.md) |
+| meta-scale | metadata leadership distribution and topology-independent routing | scalability | open — Oct 5 implementation gap recorded; correctness work first, then baseline measurement and staged multi-Raft implementation | [evidence, phases and gates](../status/archive/metadata-scaling.md) |
 | — | **D28** (who owns acknowledged bytes across client death) · **D29** (a REPORT receipt for "committed, apply pending") · **D30** (the remedy for compaction-induced apply lag) | ask | ask — not code until the user decides | [decisions.md](../status/decisions.md) |
 | — | **io-stats** · always-on per-op-class data-plane counters (`iostats:` log line + `efs-mgmt io-stats`) | observability | landed (dev cluster, Oct 4) | [note](../backlog/io-stats.md) |
 | — | **version reporting** · `--version` on all five binaries, startup log lines, `EFS_MSG_VERSION` op, `efs-mgmt version`, `status` Versions line | observability | landed (dev cluster, Oct 5) | [code](../../include/efs/version.h) |
@@ -865,7 +865,7 @@ accepted ownership (`dccd8a57`), retain tokens on invalid REPORT completion
 Linux build/tests, normal/ASan/UBSan regressions and the documentation gate pass.
 [Evidence](../../results/measure/20261006-writer-token-checkpoint/SUMMARY.md).
 
-The user accepted the [lane-local admission route](../status/d25-admission-routing.md):
+The user accepted the [lane-local admission route](../status/archive/d25-admission-routing.md):
 the existing writer RPC consults both inode and lane authorities, whereas §7.3
 keeps ordinary writes on lane authority. Implement lane-local authoritative
 views before activation; do not enable the temporary per-write inode RPC. No authoritative FUSE admission has been enabled.
@@ -891,7 +891,7 @@ geometry-checked cache APIs and durable bootstrap crash recovery are now staged.
 Next connect FUSE write callers and immutable epoch-owned flush plans, then
 finish coherent retirement, live sweep and distribution acceptance gates.
 [NUC ten-round checkpoint](../../results/measure/20261006-nuc-ten-rounds/SUMMARY.md). See the
-[accepted route and remaining work](../status/d25-admission-routing.md).
+[accepted route and remaining work](../status/archive/d25-admission-routing.md).
 
 [Lane-authority verification evidence](../../results/measure/20261006-lane-authority/SUMMARY.md).
 
@@ -914,7 +914,7 @@ Retries recover the same intent after lost replies or superseding writes;
 UNKNOWN retains ownership, exact rejection retains bytes but releases its token,
 and exact success acknowledges only its snapshot. Legacy REPORT and active FUSE
 flush paths are unchanged. [Validation evidence](../../results/measure/20261006-durable-publication/SUMMARY.md).
-See [implementation and remaining activation gates](../status/d25-admission-routing.md#durable-publication-results--implemented-staged).
+See [implementation and remaining activation gates](../status/archive/d25-admission-routing.md#durable-publication-results--implemented-staged).
 
 
 ## D25 receipt retirement checkpoint — Oct 6 2026
@@ -934,12 +934,12 @@ before activation. [Evidence and remaining gates](../../results/measure/20261006
 W60 speculative admission and bounded demand scratch recovery are committed
 (`73ce8aaa`). Read-pressure and sixteen-thread budget tests pass on the NUC;
 live NUC A/B passes: baseline 2000/2000 failures, fixed 0/2000 with zero
-read-NOMEM lines after aligning all four server builds. See [FUSE memory](../status/fuse-memory.md).
+read-NOMEM lines after aligning all four server builds. See [FUSE memory](../status/archive/fuse-memory.md).
 
 D25 now has staged, metadata-budgeted ordered receipt ACK ownership. It
 retains immutable intents across unknown/lost replies, prevents a newer
 receipt from fencing out older unsubmitted local intents, and applies
-backpressure at 64 entries. [Integration contract](../status/d25-admission-routing.md#ordered-client-retirement-ownership--implemented-staged).
+backpressure at 64 entries. [Integration contract](../status/archive/d25-admission-routing.md#ordered-client-retirement-ownership--implemented-staged).
 Public FUSE write/flush activation remains gated on I23 and mtime coherence.
 
 [Ten-round implementation and NUC acceptance checkpoint](../../results/measure/20261006-d25-w60-ten-rounds/SUMMARY.md):

@@ -645,7 +645,7 @@ test qualifies the receipt logic only.
 
 ## Current release acceptance and local POSIX suites
 
-[v0.2.0-pre-alpha AMD acceptance](../status/v020-amd-release.md) records
+[v0.2.0-pre-alpha AMD acceptance](../status/archive/v020-amd-release.md) records
 four modes: buffered/direct fragment I/O × TCP/RXE RDMA (buffered fragment I/O
 has since been removed; the store is `O_DIRECT` only, D42). Each has 216 POSIX
 passes, one unsupported writable-mmap skip, 64 peer passes and 26 cold-remount

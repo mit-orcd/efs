@@ -2,7 +2,7 @@
 
 **Mixed results.** In the December 4 Intel rotation, both databases passed the post-workload and reopen checks after five individual member outages. A later build had an unresolved storage failure during warmup without injected faults. The separate clean repeat measured where time went inside the FUSE sync handler. It did not replay that failure.
 
-This complements the [earlier profile and NFS comparison](../../../docs/status/current-design-performance.md) and [K257](../../../docs/status/k/K257.md). Counts are from retained driver and controller reports. No workload was rerun for this page.
+This complements the [earlier profile and NFS comparison](../../../docs/status/archive/current-design-performance.md) and [K257](../../../docs/status/k/K257.md). Counts are from retained driver and controller reports. No workload was rerun for this page.
 
 ## Measured database work
 

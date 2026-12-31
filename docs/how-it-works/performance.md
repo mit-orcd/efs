@@ -5,7 +5,7 @@
 
 **Scope:** the execution rules below are design requirements, not a claim
 that the current two-group/worker runtime implements every rule. See
-[W66 and public-path limits](../status/spec-implementation.md). Dated fcstor
+[W66 and public-path limits](../status/archive/spec-implementation.md). Dated fcstor
 measurements do not identify the running NUC/xorinox topology or establish
 W71 durability; local engine studies are separate from FUSE/cluster results.
 

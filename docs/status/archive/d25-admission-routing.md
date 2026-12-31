@@ -1,6 +1,6 @@
 # D25 writer admission routing — accepted: lane-local authority, Oct 6 2026
 
-[Queue](README.md) · [In flight](in-flight.md) · [Metadata scaling](metadata-scaling.md)
+[Queue](../README.md) · [In flight](in-flight.md) · [Metadata scaling](metadata-scaling.md)
 
 ## Why activation needs this choice
 
@@ -11,7 +11,7 @@ Calling this RPC for every admitted application write adds inode-authority
 traffic even when data publication is lane-owned. No capacity number has been
 measured for that proposed hot path.
 
-[Architecture §7.3](../how-it-works/architecture.md) says ordinary writes never
+[Architecture §7.3](../../how-it-works/architecture.md) says ordinary writes never
 consult the inode shard: a rare truncate pushes epoch/history to the active
 lanes. Enabling the existing RPC per write would be a temporary departure from
 that design, and intersects the user's metadata-leader scaling concern.
@@ -77,7 +77,7 @@ client admission helper invokes it only after lane NOT_FOUND. Cache admission
 and snapshot APIs validate lane geometry and preserve accepted ownership under
 the slot lock. Durable LSM bootstrap restart tests pass for COMMIT, ABORT and
 undecided PREPARE; unresolved lane intents remain BUSY. See the
-[NUC ten-round checkpoint](../../results/measure/20261006-nuc-ten-rounds/SUMMARY.md).
+[NUC ten-round checkpoint](../../../results/measure/20261006-nuc-ten-rounds/SUMMARY.md).
 
 Next connect FUSE callers to those staged APIs and carry immutable epoch-owned
 plans through both flush paths. Before activation, also complete coherent
@@ -86,7 +86,7 @@ live sweep progress and the recorded 100/1000-client routing/byte gates. The
 internal cold adapter currently requires a node hosting both relevant groups;
 the ordinary lane read path has no such topology requirement.
 
-The [publication continuation](../../results/measure/20261006-publication-ten-rounds/SUMMARY.md)
+The [publication continuation](../../../results/measure/20261006-publication-ten-rounds/SUMMARY.md)
 adds captured FileID validation at REPORT preflight and same-group durable apply,
 exact base/list identity, immutable materialization and staged typed cache PUT/
 REPORT lifecycle APIs. Failed PUT retains accepted bytes; ambiguous REPORT retains
@@ -175,7 +175,7 @@ both flush paths, live lane/leader-change and shrink/recovery gates,
 and sweep/history retirement. The staged adapter preserves the existing lane
 stamp rather than consulting the inode on every publish. No production activation
 or live cluster acceptance is claimed. See the
-[retirement validation checkpoint](../../results/measure/20261006-publication-retirement/SUMMARY.md).
+[retirement validation checkpoint](../../../results/measure/20261006-publication-retirement/SUMMARY.md).
 
 ## Ordered client retirement ownership — implemented, staged
 

@@ -1,6 +1,6 @@
 # Accepted D25–D30 contracts and gates
 
-[Decision register](../status/decisions.md) · [Current handoff](../status/in-flight.md)
+[Decision register](../status/decisions.md) · [Current handoff](../status/archive/in-flight.md)
 
 These accepted details remain binding where stated. Moving them out of the
 running register does not revoke a decision or close a gate. Implementation

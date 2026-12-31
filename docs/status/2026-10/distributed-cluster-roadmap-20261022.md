@@ -5,7 +5,7 @@ NOTRUN here.** Current-code observations checked on devel `22a2207cd`; no runtim
 change or new cluster test is part of this document.
 
 [Status index](../README.md) · [D36 protection contract](node-count-protection-20261009.md) ·
-[W66 metadata scaling](../metadata-scaling.md) ·
+[W66 metadata scaling](../archive/metadata-scaling.md) ·
 [W98 all-node metadata/query service](all-node-metadata-queries-20261009.md)
 
 ## Release sequencing — updated October 28

@@ -7,7 +7,7 @@
 Layout: dated pages (`*-YYYYMMDD[-suffix].md`) live in `YYYY-MM/` directories
 (`scripts/status_layout.py` files a new top-level one); undated pages and the
 living documents stay here, including the dated
-[stage1-acceptance-matrix-20261030.md](../../stage1-acceptance-matrix-20261030.md).
+[stage1-acceptance-matrix-20261030.md](../../archive/stage1-acceptance-matrix-20261030.md).
 
 Latest G/H integration: [current devel and isolated xorinox checks PASS](../stage3-gh-devel-integration-20261127.md); failed evidence and remaining NOTRUN gates preserved.
 
@@ -39,9 +39,9 @@ Private qualification tools: [full input controller](../../../../scripts/evidenc
 | --- | --- |
 | Rare defects parked as known errors of alpha 1.0 | [Known errors](../../known-errors.md) |
 | Ordered work and unresolved source findings | [Work queue](../../work-queue.md), preserving existing order and recorded verdicts |
-| Execution handoff and scope caveats | [Handoff](../../in-flight.md) |
-| Accepted architecture and pending decisions | [Decision register](../../decisions.md), [specification/public-path review](../../spec-implementation.md) |
-| Find a feature, platform or dated test report | [Complete topic catalog](../../catalog.md) |
+| Execution handoff and scope caveats | [Handoff](../../archive/in-flight.md) |
+| Accepted architecture and pending decisions | [Decision register](../../decisions.md), [specification/public-path review](../../archive/spec-implementation.md) |
+| Find a feature, platform or dated test report | [Complete topic catalog](../../archive/catalog.md) |
 | Earlier assignments, chronology and superseded captures | [Status archive](../../archive/README.md), [project archive](../../../archive/README.md) |
 | Dated wave and task entries, newest first | [November ledger](../ledger.md), [October ledger](../../2026-10/ledger.md) |
 
@@ -170,9 +170,9 @@ One row per active effort; the linked page states the exact source, verdict, rem
 | Growing-path creation attribution | OPEN: normal09 exact48300a2bc passes both deep cases in rounds0–9, then base case times out15s in round10; beyond64 still PASS. Prior regression passes preserved; recurrence phase unknown. Further attribution awaits parent diagnostic approval. | [Recurrence and bounded proposal](../../../../results/soak/deep-normal09-recurrence-20261121.md), [candidate](../../../../results/soak/deep-lookup-parent-candidate-20261120.md) |
 | Deep phase-only attribution | Harness unit/integration PASS; bounded one-round collector and explicitly scoped startup marker gap/unknown reasons tested. Linux/live attribution NOTRUN; no active fixture changes. | [Evidence](../../../../results/soak/deep-phase-only-20261120.md) |
 | Mac deep-directory timeout | OPEN: base deep timeout recurs through normal qualification07 while beyond-64 passes; phase/cause unproven. Prior passes preserved; exact-source regressions PASS. Bounded phase-only attribution plan prepared, not launched. | [Investigation](../mac-deep-nesting-20261120.md) |
-| Alpha 1.0 Stage 1 acceptance | OPEN. Prior candidate `9bb50fe79` is superseded; its scoped passes and failures remain evidence for that build. Batch R on `60c9fcdad` failed the halted-member gate (K106); its K110 failure was a missing settle flag in the run, and the settled rerun is owed. No new candidate is qualified. | [Acceptance matrix](../../stage1-acceptance-matrix-20261030.md), [batch R](../batch-r-rdma-reruns-20261111.md), [K110 diagnosis](../k110-rdma-kill-20261112.md) |
+| Alpha 1.0 Stage 1 acceptance | OPEN. Prior candidate `9bb50fe79` is superseded; its scoped passes and failures remain evidence for that build. Batch R on `60c9fcdad` failed the halted-member gate (K106); its K110 failure was a missing settle flag in the run, and the settled rerun is owed. No new candidate is qualified. | [Acceptance matrix](../../archive/stage1-acceptance-matrix-20261030.md), [batch R](../batch-r-rdma-reruns-20261111.md), [K110 diagnosis](../k110-rdma-kill-20261112.md) |
 | Alpha 1.0 known defects | OPEN. Current counts, blocking flags and owed gates live in the generated register; do not duplicate them here. | [K register](../../alpha-1.0-2plus1-checklist.md#k-stage-1-known-defects-in-the-alpha-scope), [row format](../../k/README.md) |
-| W123 crash recovery | Not accepted. The last recorded runtime and performance evidence is dated; it is not a live process inventory. Standalone ports do not qualify or merge the whole feature. | [W123 state and dated checkpoint](../../w123-current.md) |
+| W123 crash recovery | Not accepted. The last recorded runtime and performance evidence is dated; it is not a live process inventory. Standalone ports do not qualify or merge the whole feature. | [W123 state and dated checkpoint](../../archive/w123-current.md) |
 | W172 apply-abort counter ownership | Abort fix and clean-source Linux `test-all` PASS on `babf0ec0f` (48m51s); distinct-host/RDMA NOTRUN. | [Trial and failure evidence](../apply-abort-ownership-20261112.md) |
 | W171 less context per change | In progress. Latest full-source `b3dadd800` failed a stale settings-header gate, fixed in `31d9f8201`; the long branch was then stopped for the new host limit, so full requalification remains owed. Real read-proof daemon shutdown schedules pass on Linux with ASan/UBSan and TSan ([evidence](../read-proof-live-shutdown-20261113.md)); clean-source Linux `test-all` PASS on `000aa73c6` with explicit RDMA/script skips; PUT settlement race tests now link the real owner ([transfer evidence](../put-report-transfer-20261113.md)). PUT-window, group-view and read-proof owners are extracted; all three focused tasks and clean-source Linux `test-all` pass within recorded host limits. PUT completion is simplified; reader trials remain mixed. | [Structure plan](../structure-plan-20261102.md), [reader trials](../reader-trials-20261111.md), [read-proof owner](../read-proof-ownership-20261111.md), [three-task validation](../structure-validation-20261112.md) |
 
@@ -189,7 +189,7 @@ adequate summary and reproduction instructions exist.
 Add each new finding under an unused W identity in the [queue](../../work-queue.md),
 with class, state, evidence, next action and acceptance gate. Check the queue,
 [work-item details](../../../backlog/work-items.md) and decision register for collisions.
-Keep supporting pages discoverable in the [catalog](../../catalog.md). Accepted design
+Keep supporting pages discoverable in the [catalog](../../archive/catalog.md). Accepted design
 is not completed implementation; close only against the named acceptance gates.
 
 Archive only superseded records, preserve their findings and source-specific

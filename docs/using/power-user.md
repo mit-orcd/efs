@@ -54,7 +54,7 @@ export EFS_TRANSPORT=rdma EFS_RDMA_DEV=rxe0 EFS_RDMA_GID_INDEX=1
 ```
 
 The device/index must exist locally; use `rdma link` and inspect its GID table.
-AMD's [four-mode acceptance](../status/v020-amd-release.md) used software RXE,
+AMD's [four-mode acceptance](../status/archive/v020-amd-release.md) used software RXE,
 not hardware RoCE or cross-host offload. Fragment I/O is always `O_DIRECT`,
 independently of transport (D42). `EFS_TRANSPORT=rdma` refuses to start
 without a usable device; `auto` logs the transport it uses.

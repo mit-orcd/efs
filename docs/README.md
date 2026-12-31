@@ -30,9 +30,9 @@ EFS alpha 1.0.4 is an early release; use disposable data and read the limitation
 - [Alpha 1.1 performance design](status/alpha-1.1-performance-design.md) — client I/O, fragment layout, metadata scale and candidate evidence.
 - [Alpha release roadmap](status/release-roadmap.md) — releases 1.1 to 1.4 and beta, with the [1.2](status/alpha-1.2-checklist.md) and [1.3](status/alpha-1.3-checklist.md) checklists.
 - [Alpha 1.4 metadata replication proposal](status/alpha-1.4-metadata-replication.md) — isolate metadata and test whether a dedicated AppendEntries connection would help.
-- [Current-design performance investigation](status/current-design-performance.md) — general dirty-cache and durability improvements; review before code, no Alpha 1.1 features.
+- [Current-design performance investigation](status/archive/current-design-performance.md) — general dirty-cache and durability improvements; review before code, no Alpha 1.1 features.
 - [I/O amplification proposal](how-it-works/io-amplification-proposal.md) — unimplemented design options, durable-log placement and workload tradeoffs.
-- [Current work](status/README.md) and [handoff](status/in-flight.md) — selected tasks, defects and owed gates.
+- [Current work](status/README.md) and [handoff](status/archive/in-flight.md) — selected tasks, defects and owed gates.
 - [Decisions](status/decisions.md) and [backlog](backlog/README.md) — accepted choices and future work.
 
 Implemented behavior and qualified behavior are different. Use the user guide

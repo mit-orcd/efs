@@ -1,7 +1,7 @@
 # W66 — Metadata-group performance follow-up
 
 Status: **open investigation and benchmark-control follow-up**, recorded Oct 8.
-This note supports [W66](../metadata-scaling.md), without registering another
+This note supports [W66](../archive/metadata-scaling.md), without registering another
 work item, closing the package, or claiming a confirmed daemon defect.
 
 ## What group 0 and group 2 mean

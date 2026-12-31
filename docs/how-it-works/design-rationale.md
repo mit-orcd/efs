@@ -8,8 +8,8 @@ This is the rationale document: why the architecture in
 claimed and what is not, and what was deliberately rejected. The spec itself
 is normative; this file argues for it. Accepted design reasoning is not an
 implementation or release certificate. The [alpha guide](../using/alpha-1.0-guide.md)
-and [acceptance matrix](../status/stage1-acceptance-matrix-20261030.md) define
-the current scope and owed gates; the [public-path matrix](../status/spec-implementation.md)
+and [acceptance matrix](../status/archive/stage1-acceptance-matrix-20261030.md) define
+the current scope and owed gates; the [public-path matrix](../status/archive/spec-implementation.md)
 preserves an earlier source audit.
 
 Let's be precise about what is and isn't claimed. **Raft-per-shard over an

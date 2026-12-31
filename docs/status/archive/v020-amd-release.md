@@ -30,7 +30,7 @@ discard or durability relaxation was used. The Python symlink hard-link test
 now explicitly requests no-follow behavior; no production link repair was
 needed.
 
-[Raw logs, binary/source hashes, process proofs and TSV verdicts](../../results/measure/20261008-v020-amd/README.md).
+[Raw logs, binary/source hashes, process proofs and TSV verdicts](../../../results/measure/20261008-v020-amd/README.md).
 The release commit adds documentation/evidence to the tested code. Annotated
 tag `v0.2.0-pre-alpha` is prepared only after all four configurations pass.
 Existing roadmap, scale and RDMA stress gates remain as separately recorded.

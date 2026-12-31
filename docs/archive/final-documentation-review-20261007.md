@@ -1,6 +1,6 @@
 # Final documentation review — Oct 7, round 7
 
-[Current queue](../status/README.md) · [Current handoff](../status/in-flight.md) · [Review history](README.md)
+[Current queue](../status/README.md) · [Current handoff](../status/archive/in-flight.md) · [Review history](README.md)
 
 The final round started **16:10:06 UTC**, with a **16:25:06 UTC** checkpoint.
 Baseline: HEAD `b3a11877d5836655633875047c1c6e93e4849a07` plus the retained

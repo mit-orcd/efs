@@ -34,7 +34,7 @@ if D48 and the Nov 21 rule stand (3, 6 and 9 members on one host, private
 ports), the cells are `loopback-3`, `loopback-6` and `loopback-9`, TCP and RDMA;
 if distinct hosts stay required (checklist A4 as written), no single-host cell
 can pass and the 3, 4 and more than 4 distinct-host cells are needed. Later outcomes are in the
-[acceptance matrix](../status/stage1-acceptance-matrix-20261030.md); a cross-host client does not make
+[acceptance matrix](../status/archive/stage1-acceptance-matrix-20261030.md); a cross-host client does not make
 co-located storage daemons independent failure domains.
 
 | Run | Build | Core | Extras | Two-client | Durability |

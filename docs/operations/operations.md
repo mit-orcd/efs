@@ -378,7 +378,7 @@ fragment garbage collection; `meta/usage.bin` is an advisory persisted snapshot.
 It is not physical filesystem usage: metadata, fragment checksum tails and logs
 also occupy space. Unlink cleanup is asynchronous and open files can delay it.
 Compare EFS node usage with physical `df` on each storage root; a quiet GC log
-is not a completion signal. See [the GC review](../status/gc-reclamation-review.md)
+is not a completion signal. See [the GC review](../status/archive/gc-reclamation-review.md)
 for the active incident and validation limits.
 
 ## Cluster management
@@ -510,7 +510,7 @@ Implemented entry points: `chmod`, `chown`, `truncate`, `rename`, `utime(2)`, `u
 
 This list is not blanket POSIX/concurrency acceptance: staged logical truncate
 and public-path gates remain in the [queue](../status/README.md) and
-[capability matrix](../status/spec-implementation.md).
+[capability matrix](../status/archive/spec-implementation.md).
 
 While the cluster commands-policy allows it (`efs-mgmt commands-policy`,
 mask 3 by default; `EFS_COMMANDS` is removed, D42), each directory has a

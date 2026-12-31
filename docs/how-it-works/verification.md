@@ -39,7 +39,7 @@ rule.)
 Production metadata runs the Raft host over the durable LSM store;
 namespace RPCs carry operation IDs, subject to the exhaustion gap in W76.
 Session metadata/coordinator and staged publication admission exist, while
-mount-wide integration remains W72. The [public-path review](../status/spec-implementation.md)
+mount-wide integration remains W72. The [public-path review](../status/archive/spec-implementation.md)
 records durability, integrity, repair/profile and activation limits.
 
 `tests/test_sim`, metadata/transaction/session tests and real-store tests
@@ -52,7 +52,7 @@ POSIX or process-restart acceptance.
 
 The [fault suite](../../tests/faults/README.md) includes simulator and isolated
 process/FUSE layers; GAP/not_run is not PASS. Public writeback, memory, GC and
-cold-data gates remain in the [handoff](../status/in-flight.md). The final
+cold-data gates remain in the [handoff](../status/archive/in-flight.md). The final
 [NUC acceptance ledger](../../results/measure/20261007-roadmap-rounds/SUMMARY.md)
 is a dated build record, not current process inventory or blanket fault coverage.
 

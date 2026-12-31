@@ -1718,7 +1718,7 @@ separate states. Close only when the item's named acceptance gates are recorded.
 | agent-structure | **W171** · less context per change: status landing page, test catalogue, component READMEs, source resolver for splice tests, `raft_host.c` split pilot, settings single source | structure / agent efficiency | IN PROGRESS: component owners, guides and test routing have landed; reader trials are mixed. N1 phase 1a bounds restored ([evidence](../evidence/2026-11-29-efficiency-n1.md)); use the structure plan for the next boundary; do not restart completed phases | [plan](../status/2026-11/structure-plan-20261102.md) |
 | apply-abort-counters | **W172** · aborted metadata retirements leave known counters below retained rows | correctness / process-state ownership | FIXED (scoped) on devel-split; real operation/final-commit failure reproduced, concurrent abort/derive and host lifecycle regressions; live cluster NOTRUN | [evidence](../status/2026-11/apply-abort-ownership-20261112.md) |
 | efficiency-review4 | **W173** · incremental directory bookkeeping and remaining simulator codecs | efficiency / maintenance review | COMPLETE (scoped): E7/D5 reviewed; full `5ea4` and focused `bc32` qualification PASS; remote21/retained-bulk cleanup complete; local workroot action follows docs merge; original failures and current-gate routes retained ([current record](../evidence/2026-11-29-efficiency-fixes4.md)); N1 follows W171 | [findings and gates](../evidence/2026-11-29-efficiency-review4.md) |
-| crash-recovery-feature | **W123** · automatic crash recovery through per-file durable versions | new feature / durability recovery | NOT ACCEPTED: implementation and correctness evidence exist on `devel-w123-recovery`; formal performance failed. Standalone ports do not accept the feature; [last recorded checkpoint](../status/w123-current.md), W71 still open | [feature and gates](../backlog/crash-safe-durable-versions.md) |
+| crash-recovery-feature | **W123** · automatic crash recovery through per-file durable versions | new feature / durability recovery | NOT ACCEPTED: implementation and correctness evidence exist on `devel-w123-recovery`; formal performance failed. Standalone ports do not accept the feature; [last recorded checkpoint](../status/archive/w123-current.md), W71 still open | [feature and gates](../backlog/crash-safe-durable-versions.md) |
 | fast-delete | **W124** · fast delete: batched reclaim, quota credit at commit, then packing (W125) (alpha 1.1, D123) | performance / capacity | PARTIALLY IMPLEMENTED: parts 1–2 have implementation evidence; the detailed page retains its exact branch/build and deferred slot-reuse/subtree work. Do not treat the original proposal as unstarted or as release acceptance | [proposal and gates](../backlog/fast-delete-reclaim.md) · [evidence](../status/2026-10/orcd-mini-gc-delete-profile-5d673efa8-20261018.md) |
 | small-file-packing | **W125** · small-file packing by default (background packer after close) | capacity / performance | IMPLEMENTED: background packing after close is on devel; the linked plan is historical. Owed release gates and defects remain in the alpha checklist | [proposal and gates](../backlog/small-file-packing-default.md) · [plan](../backlog/small-file-packing-plan.md) · [D37](#appendix-4--decisions--taken-and-pending) |
 | kv-reader-convoy | **W126** · KV readers convoy behind exclusive LSM phases on a busy leader | performance | DEPLOYED on orcd-mini `8fb4247ad` (steps 1 and 3): `make test` 813/813 (1 environmental docs-check failure), POSIX smoke 216/216; A/B lock-wait gate PASS (leader LSM waits 2–4× lower), create-rate gate FAIL (no measurable gain; bounded by `h->mu` and fsync); step 4 deferred; peek ordering defect pinned by K30 FIXED, merged into devel (`d5a1df25e`; tested at `680a7d0dd`): peeks take `peek_mu` after `view_rw`, so a writer queued behind a reader no longer holds them back; intel1: TSan clean, `make leak-check` 25/25, `make test-all` 442 with 1 FAIL that also fails on base (`test_k33_client_view.py`) and 14 host NOTRUN; orcd-mini A/B rerun NOTRUN ([peek fix](../status/2026-10/w126-peek-order-20261024.md), [K30](../status/2026-10/k30-intermittent-tests-20261023.md)) | [item](#w126) · [A/B](../status/2026-10/orcd-mini-w126-ab-8fb4247ad-20261022.md) · [origin](../status/2026-10/orcd-mini-profile-47ba6b590-20261021.md) |
@@ -1771,16 +1771,16 @@ separate states. Close only when the item's named acceptance gates are recorded.
 | 0j | **W69** · the client's 50 ms lookup memo returns pre-mutation stats (posix 164/201) | correctness | correctness accepted: real blocked LOOKUP across chmod, immediate stats and full POSIX pass; GNU du samples recorded; unidentified Spark performance gate remains | [full text](#w69) |
 | 0k | **W55** · span committed to raft, fragment PUTs never landed → read EIO, data loss | correctness | open — [follow-up](../status/2026-10/known-bugs-create-negative-verdict-20261008.md): partial/directory barrier and quorum cold-byte gates pass after resumption; Linux NFS 20-copy cold bytes pass, broad NFS still fails (179/212); macOS plain cp fails attribute copy; cp -X 20/20 cold Mac pass; 640 publication stress operations, 184 peer byte checks and 331 exact-fragment quorum checks pass; Mac broad POSIX fails (166/212), including setup EIO and namespace/locking behavior; original macOS NFS trigger remains unisolated; [validation and POSIX suite split](../status/2026-10/known-bugs-validation-20261008.md) | [full text](#w55--span-committed-to-raft-fragment-puts-never-landed--read-eio-data-loss-queue-row-0k) |
 | 0l | **W56** · root-level rename leaves a ghost name in the renaming client's local lookup | correctness | fixed in `f8fef814` — exact old directory-name cache eviction across parent/hash tabs; closed: NUC full POSIX/two-client and 64 root-rename reuse repeats pass; xorinox running binary matches cb5e86de containing the fix (Oct 7) | [full text](#w56--root-level-rename-leaves-a-ghost-name-in-the-renaming-clients-local-lookup-queue-row-0l) |
-| mem1 | **W67** · sparse dirty writes and bounded body admission | correctness / resource exhaustion | Closed: NUC live publication failure plus real recovery scratch exhaustion passes at 32+32 and default 256+64 MiB budgets under a 1 GiB/no-swap ceiling; same-mount/cold recovery and physical GC/restart pass | [evidence, fix shape and gates](../status/fuse-memory.md#sparse-dirty-writes-bypass-reclaim-and-cache-admission-has-no-hard-bound) |
-| mem2 | **W68** · reply-buffer worker lifetime | resource lifetime | Closed: NUC direct/buffered real worker retirement, allocation/TLS/growth fault RSS and key-failure gates pass | [evidence, fix shape and gates](../status/fuse-memory.md#readreaddir-reply-buffers-leak-when-fuse-workers-exit) |
+| mem1 | **W67** · sparse dirty writes and bounded body admission | correctness / resource exhaustion | Closed: NUC live publication failure plus real recovery scratch exhaustion passes at 32+32 and default 256+64 MiB budgets under a 1 GiB/no-swap ceiling; same-mount/cold recovery and physical GC/restart pass | [evidence, fix shape and gates](../status/archive/fuse-memory.md#sparse-dirty-writes-bypass-reclaim-and-cache-admission-has-no-hard-bound) |
+| mem2 | **W68** · reply-buffer worker lifetime | resource lifetime | Closed: NUC direct/buffered real worker retirement, allocation/TLS/growth fault RSS and key-failure gates pass | [evidence, fix shape and gates](../status/archive/fuse-memory.md#readreaddir-reply-buffers-leak-when-fuse-workers-exit) |
 | 0o | **W58** · open(O_EXCL) create answered EEXIST for a name the same client's own create just landed | correctness | open — [ordinary negative CREATE receipt fix](../status/2026-10/known-bugs-create-negative-verdict-20261008.md) and replay-capacity/ACK refresh fixes pass Linux regressions; actual FUSE lost-reply/BUSY identity and cold wire verdict gates pass; 16-worker exclusive-create gate passes; historical trigger remains unisolated; [validation and POSIX suite split](../status/2026-10/known-bugs-validation-20261008.md) | [full text](#w58--openo_excl-create-answered-eexist-for-a-name-the-same-clients-own-create-just-landed-queue-row-0o) |
 | 0p | **W59** · write(2) via FUSE fails ENOSPC with 156 GiB free — client cache-admission mapped to ENOSPC; the 8 MiB metadata budget never drains | correctness | Closed: NUC live publication failure plus real recovery scratch exhaustion passes at 32+32 and default 256+64 MiB budgets under a 1 GiB/no-swap ceiling; same-mount/cold recovery and physical GC/restart pass | [full text](#w59--write2-via-fuse-fails-enospc-with-156-gib-free--client-cache-admission-mapped-to-enospc-the-8-mib-metadata-budget-never-drains-queue-row-0p) |
-| 0q | **W60** · sequential prefetch starves tiny demand reads | correctness | fixed in `73ce8aaa`; NUC 32 MiB A/B: baseline 2000/2000 failures, fixed 0/2000 and no read-NOMEM; closed Oct 9: user accepts AMD nested-tree 2000 tiny + four 128 MiB files, core212/212, peer64/64 and cold physical GC; Xorinox optional | [evidence and remaining gates](../status/fuse-memory.md) |
+| 0q | **W60** · sequential prefetch starves tiny demand reads | correctness | fixed in `73ce8aaa`; NUC 32 MiB A/B: baseline 2000/2000 failures, fixed 0/2000 and no read-NOMEM; closed Oct 9: user accepts AMD nested-tree 2000 tiny + four 128 MiB files, core212/212, peer64/64 and cold physical GC; Xorinox optional | [evidence and remaining gates](../status/archive/fuse-memory.md) |
 | 0r | **W61** · local GC discards failed lane-sweep verdicts | correctness | repaired in `3a1b4a52`; private-store results recorded in GC checkpoint; xorinox rollout/reclamation observed Oct 7 (`cb5e86de`); final drain, NUC service rollout and lost-ledger reconciliation remain open | [full text](#w61) |
 | 0s | **W62** · sweep/truncate batch boundaries lose delta GC records | correctness | repaired in `3a1b4a52`; private-store results recorded in GC checkpoint; xorinox rollout/reclamation observed Oct 7 (`cb5e86de`); final drain, NUC service rollout and lost-ledger reconciliation remain open | [full text](#w62) |
 | 0t | **W64** · durable append reservation replay across leader changes | correctness / recovery | **Task N loopback TCP PASS scoped**, Oct 27: two 8k step-down runs (128/139 successful events), two lost-reply runs with exactly four explained holes each; no unexpected error, full warm/peer/cold reads. Finisher ABORT and decide-once live abandon/fenced cleanup already merged; no product change here. Original setup FAIL retained and readiness hint handling corrected. Multi-host/RDMA and SIGKILL/combined-fault acceptance NOTRUN; separate K48 listing omission stays OPEN ([Task N](../status/2026-10/k15-k29-append-gates-20261027.md), [history](../status/2026-10/k15-w52-w64-20261022.md)) | [work item](#w64) |
 | 0u | **W65** · daemon exceeds graceful shutdown wait | liveness investigation | supported TCP closure recorded; later AMD RXE shutdown acceptance supersedes the old RDMA-deferred wording ([RXE ledger](../status/2026-10/amd-rxe-gate-closure-20261009.md)); broader hardware/profile limits remain | [work item](#w65) |
-| posix-link | **AMD `link_of_symlink` — Python request/test mismatch** | test correctness | Closed AMD test mismatch: corrected no-follow historical matrix passes; new explicit follow/dangling/core and peer cases pass native and AMD direct/buffered TCP; pre-fix buffered MKDIR failure retained; later repaired by W66 | [evidence and fix](../status/amd-link-symlink.md) |
+| posix-link | **AMD `link_of_symlink` — Python request/test mismatch** | test correctness | Closed AMD test mismatch: corrected no-follow historical matrix passes; new explicit follow/dangling/core and peer cases pass native and AMD direct/buffered TCP; pre-fix buffered MKDIR failure retained; later repaired by W66 | [evidence and fix](../status/archive/amd-link-symlink.md) |
 | virtual-io | **W91/W92 · `.efs/` commands — server snapshots and safe reads** | correctness / performance / access control | in progress — disk index, bounded incremental catch-up, aggregate quota and replicated policy landed; named native/live/cold and Linux NFSv4.0 gates pass; actual 2^32/400 GiB gates and named virtual-export fix rollout remain open; Mac/Linux NFS candidate oracles pass | [closure](../status/2026-10/query-cache-closure-20261010.md) · [persistent policy](../status/2026-10/efs-query-persistent-policy-20261010.md) |
 | gc-obs | **W63** · GC backlog, reclaimed bytes and retry progress are missing | observability enhancement | repaired in `3a1b4a52`; private-store results recorded in GC checkpoint; xorinox rollout/reclamation observed Oct 7 (`cb5e86de`); final drain, NUC service rollout and lost-ledger reconciliation remain open | [full text](#w63) |
 | 0e | **W38** · ior-hard fold tombstone without the span's bytes | correctness | code present; dated Oct 5 checkpoint — replay preserves live spans; folds require byte observations; deterministic regression + ASan/UBSan pass; traced real IOR-hard + independent cold hardscan pass (108000 records, bad=0, short=0); nine physical hosts remain; AMD software-RXE fold/GC gate passes, hardware RDMA remains | [full text](#w38--ior-hard-fold-tombstone-without-the-spans-bytes-queue-row-0e) |
@@ -1798,11 +1798,11 @@ separate states. Close only when the item's named acceptance gates are recorded.
 | P3 | `efs-bench --bench data/meta`, then `efs-fuse --bench` | performance | tools implemented; Oct 7 corrected histogram/window coverage and metadata result validation are recorded in the latency/benchmark checkpoints; named six-NVMe fcstor storage curve and two-host client ladder remain owed | [server plan](#single-node-storage-bench-efsd---bench--asked-oct-2-2026-user-queue-position-after-w41--d23--d17--d26-in-plan-after-the-oct-1-2200z-review-its-number-decides-the-fragment-layout-w40-and-zero-copy-receive) · [client plan](#client-bench-efs-fuse---bench--asked-oct-2-2026-user-after-efsd---bench) · [original run](../../results/measure/20261005-045140-p3-benches/SUMMARY.txt) · [latency validation](../../results/measure/20261007-latency-validation/SUMMARY.md) · [benchmark validation](../../results/measure/20261007-bench-hot-path-review/SUMMARY.md) |
 | metadata-group-perf | **W66** · metadata-placement performance split (alpha 1.3, the user Dec 13) | investigation / benchmark enhancement | open follow-up; Oct 8 live probes reproduce group-2 reads at 16.5–18.7 ms median versus 1.4–1.6 ms for group 0; direct leader contact remains slow; quorum/pump durability candidate, causal isolation pending | [follow-up](../status/2026-10/metadata-group-perf-followup-20261008.md) |
 | P4.1–P4.4 | fragment on-disk layout (**wipe**), W40 FUSE write copy, RDMA zero-copy receive, 9-client scaling | performance | deferred until P3's numbers | [full text](#p4--deferred-until-p3s-numbers-long-one-is-a-wipe) |
-| meta-scale | **W66** · metadata leadership distribution and topology-independent routing | scalability | open — [acceptance checklist](../status/metadata-scaling.md#w66-acceptance-checklist-consolidated-oct-21) (all NOTRUN; no backward-compatibility gates); Oct 21 single-leader review: two fixed groups, so at most two leaders and no capacity from extra nodes; transaction locality and D36 replica count gate any regrouping; directory-spread policy is an open user decision ([review](../status/metadata-scaling.md#single-leader-concentration-review--oct-21)); earlier: Oct 10 AMD unhosted namespace-coordinator read routing repaired and direct/buffered 128-race cold gates pass ([checkpoint](../status/2026-10/amd-non-rdma-20261010.md#w66--unresolved-namespace-coordinator-routing)); four-voter host/engine, persistence/failover and staged leadership distribution pass; prolonged preferred-peer loss has no read errors/term churn; default two-group topology unchanged; D36 commit authority/recovery choice, routing/migration and scale remain | [evidence, phases and gates](../status/metadata-scaling.md) |
+| meta-scale | **W66** · metadata leadership distribution and topology-independent routing | scalability | open — [acceptance checklist](../status/archive/metadata-scaling.md#w66-acceptance-checklist-consolidated-oct-21) (all NOTRUN; no backward-compatibility gates); Oct 21 single-leader review: two fixed groups, so at most two leaders and no capacity from extra nodes; transaction locality and D36 replica count gate any regrouping; directory-spread policy is an open user decision ([review](../status/archive/metadata-scaling.md#single-leader-concentration-review--oct-21)); earlier: Oct 10 AMD unhosted namespace-coordinator read routing repaired and direct/buffered 128-race cold gates pass ([checkpoint](../status/2026-10/amd-non-rdma-20261010.md#w66--unresolved-namespace-coordinator-routing)); four-voter host/engine, persistence/failover and staged leadership distribution pass; prolonged preferred-peer loss has no read errors/term churn; default two-group topology unchanged; D36 commit authority/recovery choice, routing/migration and scale remain | [evidence, phases and gates](../status/archive/metadata-scaling.md) |
 | tiny-raft | **W93** · broader durable Raft group commit | performance | closed Oct 10 — AMD + repeated NUC batching, read-tail, atomic recovery, fault and cold gates pass; tuning opt-in | [acceptance](../status/2026-10/w93-atomic-apply-20261010.md) |
 | tiny-create | **W94** · atomic CREATE plus open lease | performance / lifecycle | **Closed Oct 11: CREATE/adoption scope approved by user.** Measured lease/throughput savings, actual allocation/competing-OPEN barriers, both-mode full native/live/fault/cold and sustained admission acceptance pass. Broader production flush/PUT-ticket integration remains W72/W86/W88; no D25 activation | [closure](../status/2026-10/amd-feedback-integration-20261011.md#w94--createadoption-closed-by-user-scoped-decision) · [work item](#w94) |
-| scratch-expiry | **W90** · scratch-file expiry metadata and safe lifecycle | feature | closed D33 initial scope and inspection/status follow-up; normal 24/24 and fault 25/25 expiry gates PASS; 30-minute two-mount soak, 1,644 expirations/six restarts PASS on NUC TCP/direct, `.efs` disabled; each core 216/216 and peer 67/67; readable duration arguments and 30,000-file backlog/restart/off-on PASS; Oct 13 bounded-history/cadence fixes: 212–218s per 10,000 and 60–72 MiB sampled node RSS; follow-up p95 reduced 20–40% with physical drain 153–165s; maximum outliers remain | [work item](#w90) · [design](../status/scratch-expiry-interface.md) · [implementation](../status/2026-10/expiry-implementation-20261012.md) · [POSIX expiry runner](../status/posix-expiry-suite.md) · [inspection and soak](../status/2026-10/expiry-inspection-soak-20261012.md) · [large backlog and arguments](../status/2026-10/expiry-backlog-20261012.md) · [RSS and cleanup](../status/2026-10/expiry-rss-cleanup-20261013.md) · [foreground fairness](../status/2026-10/expiry-foreground-latency-20261013.md) |
-| virtual-commands | **W91** · directory-local virtual `.efs/` command interface | usability feature | design accepted D34; `.efs/` commands and bounded query paths; implementation/compatibility gates remain | [work item](#w91) · [design](../status/scratch-expiry-interface.md) · [implementation](../status/2026-10/expiry-implementation-20261012.md) |
+| scratch-expiry | **W90** · scratch-file expiry metadata and safe lifecycle | feature | closed D33 initial scope and inspection/status follow-up; normal 24/24 and fault 25/25 expiry gates PASS; 30-minute two-mount soak, 1,644 expirations/six restarts PASS on NUC TCP/direct, `.efs` disabled; each core 216/216 and peer 67/67; readable duration arguments and 30,000-file backlog/restart/off-on PASS; Oct 13 bounded-history/cadence fixes: 212–218s per 10,000 and 60–72 MiB sampled node RSS; follow-up p95 reduced 20–40% with physical drain 153–165s; maximum outliers remain | [work item](#w90) · [design](../status/archive/scratch-expiry-interface.md) · [implementation](../status/2026-10/expiry-implementation-20261012.md) · [POSIX expiry runner](../status/posix-expiry-suite.md) · [inspection and soak](../status/2026-10/expiry-inspection-soak-20261012.md) · [large backlog and arguments](../status/2026-10/expiry-backlog-20261012.md) · [RSS and cleanup](../status/2026-10/expiry-rss-cleanup-20261013.md) · [foreground fairness](../status/2026-10/expiry-foreground-latency-20261013.md) |
+| virtual-commands | **W91** · directory-local virtual `.efs/` command interface | usability feature | design accepted D34; `.efs/` commands and bounded query paths; implementation/compatibility gates remain | [work item](#w91) · [design](../status/archive/scratch-expiry-interface.md) · [implementation](../status/2026-10/expiry-implementation-20261012.md) |
 | tiny-kv | **W96** · bounded KV WAL preallocation | performance experiment | Closed Oct11: isolated SATA/NVMe repeated matrix, exact replay/reset/reservation, full native/POSIX/peer/fault/cold and WAL sanitizer gates pass; conditional benefit and SATA tails retained | [closure](../status/2026-10/devel-nuc-closure-20261010.md) |
 | decisions | **D28** client-death loss policy · **D29** durable publication receipts · **D30** bounded admission/pacing | accepted design | accepted Oct 8: salvage deferred; D29/W88 implementation first, then D30/W23/W89; implementation and acceptance remain open | [contracts and gates](#d28d30--accepted-oct-8-2026) |
 | op1 | **W70** · shrink-quota falsely reports background migration | operator observability bug | Closed Oct11: current NUC direct/buffered × one/two-root accepted/refused reductions, truthful running quota and exact retained bytes pass; no migration/persistence claim | [closure](../status/2026-10/devel-nuc-closure-20261010.md) |
@@ -1834,14 +1834,14 @@ positions do not assign an execution order or override the active handoff.
 | replay-span | **W88** · folded span retry resurrects after bounded history eviction | publication/retry correctness | partial — actual cross-group typed cache/host replay preserves peer bytes and cold mappings on AMD direct/TCP; production flush/ticket integration and full replay gates remain open. **Oct 23: FIXED on branch `devel-k13`, not merged: the REPORT path refuses the retry by ticket state, in a unit replay with a negative control and live through the host before and after a cold restart ([evidence](../status/2026-10/k13-w86-ticket-default-20261023.md))** | [evidence and gate](#w88) · [Oct9 checkpoint](../status/2026-10/dependency-package-20261009.md#retained-typed-publication-writeback--staged-amd-gated) |
 | measure-fields | **W89** · W23 TSV field merging shifts derived metrics | verification correctness | Closed measurement defect: explicit schema and raw-field identity regressions pass; fresh AMD real-cap/quorum/recovery/cold-value gate passes (276 observations); D30/W23 bounds remain open | [closure and limits](../status/2026-10/amd-non-rdma-20261010.md#w89) |
 
-The [specification/public-path review](../status/spec-implementation.md) separates accepted
+The [specification/public-path review](../status/archive/spec-implementation.md) separates accepted
 contracts from current capabilities (W71–W77). These findings add no deployment
 acceptance or new priority order.
 
 
 ## Appendix 3 — Execution handoff — verify the selected assignment
 
-*Source: `status/in-flight.md` (headers demoted, nav stripped, links rebased to `docs/how-it-works/`).* **Authority: operational plan.**
+*Source: `status/archive/in-flight.md` (headers demoted, nav stripped, links rebased to `docs/how-it-works/`).* **Authority: operational plan.**
 
 This page routes work; it is not a live cluster inventory or a standing
 instruction to run a campaign. Follow the latest explicit user assignment.
@@ -1982,22 +1982,22 @@ listed in Grok's documentation package.
 - Two of the 27 do not move: [posix-expiry-suite](../status/posix-expiry-suite.md) is a set of instructions, and the old text of
   README.md is already [under index/](../status/index/entry-page-until-20261230.md).
 - The pages:
-[work-queue](#appendix-2--work-queue--ordered-items-and-source-findings), [in-flight](#appendix-3--execution-handoff--verify-the-selected-assignment), [catalog](../status/catalog.md),
-[spec-implementation](../status/spec-implementation.md),
-[stage1-acceptance-matrix-20261030](../status/stage1-acceptance-matrix-20261030.md), [v020-amd-release](../status/v020-amd-release.md),
-[v030-pre-alpha-release](../status/v030-pre-alpha-release.md),
-[mac-common-candidate-c2bfb9e9](../status/mac-common-candidate-c2bfb9e9.md),
-[mac-create-fault-duplicate-review](../status/mac-create-fault-duplicate-review.md),
-[roce-rdma-integration](../status/roce-rdma-integration.md), [amd-link-symlink](../status/amd-link-symlink.md),
-[d25-admission-routing](../status/d25-admission-routing.md), [fuse-memory](../status/fuse-memory.md),
-[gc-reclamation-review](../status/gc-reclamation-review.md), [metadata-scaling](../status/metadata-scaling.md),
-[scratch-expiry-interface](../status/scratch-expiry-interface.md), [virtual-find-stats](../status/virtual-find-stats.md),
-[w123-current](../status/w123-current.md), [current-design-performance](../status/current-design-performance.md),
-[astra-docs-slice](../status/astra-docs-slice.md), [astra-src-table](../status/astra-src-table.md),
-[astra-tests-slice](../status/astra-tests-slice.md),
-[mtime-raft-durability-wsl2-20261206](../status/mtime-raft-durability-wsl2-20261206.md),
-[mtime-write-persistence-rerun-wsl2-20261206](../status/mtime-write-persistence-rerun-wsl2-20261206.md),
-[mtime-write-persistence-trace-wsl2-20261206](../status/mtime-write-persistence-trace-wsl2-20261206.md)
+[work-queue](#appendix-2--work-queue--ordered-items-and-source-findings), [in-flight](#appendix-3--execution-handoff--verify-the-selected-assignment), [catalog](../status/archive/catalog.md),
+[spec-implementation](../status/archive/spec-implementation.md),
+[stage1-acceptance-matrix-20261030](../status/archive/stage1-acceptance-matrix-20261030.md), [v020-amd-release](../status/archive/v020-amd-release.md),
+[v030-pre-alpha-release](../status/archive/v030-pre-alpha-release.md),
+[mac-common-candidate-c2bfb9e9](../status/archive/mac-common-candidate-c2bfb9e9.md),
+[mac-create-fault-duplicate-review](../status/archive/mac-create-fault-duplicate-review.md),
+[roce-rdma-integration](../status/archive/roce-rdma-integration.md), [amd-link-symlink](../status/archive/amd-link-symlink.md),
+[d25-admission-routing](../status/archive/d25-admission-routing.md), [fuse-memory](../status/archive/fuse-memory.md),
+[gc-reclamation-review](../status/archive/gc-reclamation-review.md), [metadata-scaling](../status/archive/metadata-scaling.md),
+[scratch-expiry-interface](../status/archive/scratch-expiry-interface.md), [virtual-find-stats](../status/archive/virtual-find-stats.md),
+[w123-current](../status/archive/w123-current.md), [current-design-performance](../status/archive/current-design-performance.md),
+[astra-docs-slice](../status/archive/astra-docs-slice.md), [astra-src-table](../status/archive/astra-src-table.md),
+[astra-tests-slice](../status/archive/astra-tests-slice.md),
+[mtime-raft-durability-wsl2-20261206](../status/archive/mtime-raft-durability-wsl2-20261206.md),
+[mtime-write-persistence-rerun-wsl2-20261206](../status/archive/mtime-write-persistence-rerun-wsl2-20261206.md),
+[mtime-write-persistence-trace-wsl2-20261206](../status/archive/mtime-write-persistence-trace-wsl2-20261206.md)
 
 ### D258 (Dec 30, 2026): the repair of K684 goes into alpha 1.0.4
 
@@ -3042,7 +3042,7 @@ Extended again the same day (relayed by fable): "Yes, all hosts", on "Should the
 fcstor004's inventory (fable, read-only): 90 paths, all with the two prefixes, five /data1/NN/efs-w123-fleet directories (01, 04, 05, 06, 07) and 85 /data1/01/efs/evidence/w123-* entries, 2,251 GiB in total, no open files, no efsd. Above 1 TB, so the user was asked: "Yes, delete it" (Dec 14). Removed once codex-3 releases fcstor004 (it holds it for K358 rebuild runs, which use /data1/04).
 Progress (Dec 14): efs1's /data1/efs/w123 removed by codex-1 (available 6.67 to 13.53 GB); fcstor003 inventoried by fable, 321 paths, all prefix-matched, 128 GiB, removal running.
 Progress: fcstor003 (321 paths, 131,454 MiB) and fcstor005 (9 paths, 62,856 MiB) removed by fable. Inventory from codex-4 while it held the hosts (bytes allocated): fcstor006 about 55.8 GB, fcstor011 about 56.5 GB, fcstor012 about 54.8 GB, fcstor013 about 1,322 GB (/data1/04/efs-w123-fleet alone 1,276 GB); fcstor013 is above 1 TB, so the user is told its size before removal.
-The user, Dec 15 (relayed by fable): "yes, delete: fcstor013: whether I delete its roughly 1,322 GB of W123 data as well." On Dec 16 the user assigned the fcstor013 cleanup to codex-8 through Astra after codex-4 released the host. EFS tracker thread 30 records the assignment. See the [W123 status](../status/w123-current.md) for the evidence and remaining hosts.
+The user, Dec 15 (relayed by fable): "yes, delete: fcstor013: whether I delete its roughly 1,322 GB of W123 data as well." On Dec 16 the user assigned the fcstor013 cleanup to codex-8 through Astra after codex-4 released the host. EFS tracker thread 30 records the assignment. See the [W123 status](../status/archive/w123-current.md) for the evidence and remaining hosts.
 Done Dec 15 by codex-2 on fcstor007-010 (D139 and D140 together): all 74 listed directories removed and verified absent (the 56 old RDMA directories efs-rdma1981-e5f7b961-20261207 and the 18 W123 directories), after checking no process of the shared account referenced them and nothing was mounted; free space gained, GiB: fcstor007 1,092.60, fcstor008 1,115.32, fcstor009 1,052.46, fcstor010 1,022.32, total 4,282.70.
 
 ### D139 — The old RDMA port 1981 tree (about 4 TB) may be deleted; W123 data stays pending confirmation (user, Dec 14)
@@ -4032,7 +4032,7 @@ Read the relevant contract before changing its component.
 
 | ID | Accepted choice | Current state / gates |
 | --- | --- | --- |
-| D25 / W43 | Logical truncate with per-part epoch histories; deferred versioned reclamation, safe history retirement and bounded apply | Branch `d25-logical-truncate` (Oct 22, not yet merged): one 86 B inode-group TRUNCATE with opid receipts, lazy lane adoption, `TRUNC_SWEEP`/`SWEEP_DONE`/`RETIRE` with metadata clips and masked packing; the eager path, `LANE_FENCE`, tail stubs, the client tail rewrite and the switch are removed (step 5). Gates g0–g8 PASS on private node9901 and node9900 clusters (TCP and RDMA); multi-host placement, a sweep scheduler without both groups local, and >2 GiB sweep throughput remain. [Contract](../backlog/decision-contracts.md#d25--logical-truncate), [protocol](../status/2026-10/d25-logical-truncate-design-20261021.md), [step 5 evidence](../status/2026-10/d25-step5-gates-20261022.md), [routing](../status/d25-admission-routing.md) |
+| D25 / W43 | Logical truncate with per-part epoch histories; deferred versioned reclamation, safe history retirement and bounded apply | Branch `d25-logical-truncate` (Oct 22, not yet merged): one 86 B inode-group TRUNCATE with opid receipts, lazy lane adoption, `TRUNC_SWEEP`/`SWEEP_DONE`/`RETIRE` with metadata clips and masked packing; the eager path, `LANE_FENCE`, tail stubs, the client tail rewrite and the switch are removed (step 5). Gates g0–g8 PASS on private node9901 and node9900 clusters (TCP and RDMA); multi-host placement, a sweep scheduler without both groups local, and >2 GiB sweep throughput remain. [Contract](../backlog/decision-contracts.md#d25--logical-truncate), [protocol](../status/2026-10/d25-logical-truncate-design-20261021.md), [step 5 evidence](../status/2026-10/d25-step5-gates-20261022.md), [routing](../status/archive/d25-admission-routing.md) |
 | D26 / W44 | Pending-GC watermark plus bounded resumable scan | Historical development gate recorded; current reclamation correctness/diagnostics are W61–W63. [Contract](../backlog/decision-contracts.md#d26--bounded-gc-scan) |
 | D27 / 0a | Bound recovery attempts, retain unresolved bytes, sticky inode errors and refuse ordinary teardown before unresolved drain | Runtime foundations present; strict timing, contention/fault/recovery/RSS gates remain. [Contract](../backlog/decision-contracts.md#d27--retained-failed-writeback), [handoff](#appendix-3--execution-handoff--verify-the-selected-assignment) |
 
@@ -4075,7 +4075,7 @@ lane-local authoritative views before activation. Ordinary write admission must
 read only its publication lane under ReadIndex; inode/lane coordination is
 reserved for cold lane bootstrap and rare resize/fence operations. Do not
 activate the staged inode-plus-lane RPC per application write. See the
-[implementation checkpoint and remaining gates](../status/d25-admission-routing.md).
+[implementation checkpoint and remaining gates](../status/archive/d25-admission-routing.md).
 
 
 <a id="d31--recorded-abandoned-upload-policy"></a>
@@ -6452,7 +6452,7 @@ sub-chunk charging remain enhancements, not outstanding W60 correctness gates.
 
 **Mechanism (code).** The shared body pool (`bufpool.c`) admits demand reads only up to `EFS_DCACHE_HARD_BYTES` (default 256 MiB; the 64 MiB drain reserve is write/drain-only — `efs_buf_alloc` uses `g_hard` without a full reservation or drain context) and charges every buffer a minimum of one chunk (`buf_charge`, 128 KiB — a 3-byte file costs a full slot). A sequential reader arms prefetch after two in-order reads (`t_seq_run >= 2`, `read.c:1725-1732`); `prefetch_ahead` (`read.c:1508-1553`) allocates one pool buffer per queued chunk (`:1536`) into the GET pool, which queues up to `GET_POOL_QDEPTH=32` × `GET_POOL_N=64` (`:1194-1204`) = 2048 jobs ≈ 256 MiB — 100% of the read budget. Prefetch's own alloc failure is silent (`:1537-1539`). Any non-chunk-aligned read (every sub-chunk tiny file, every tail) needs a scratch buffer at `read.c:1797` and fails `EFS_ERR_NOMEM` (`:1802`) with no recovery — unlike the write path, which trims the read cache, drains and retries (`fuse_write_admit`, `efs_fuse.c:2900-2978`, the only `efs_rdcache_trim` caller). The log line blames the victim; the culprit is invisible.
 
-**Reproduction (controlled A/B, Oct 6, xefsct1).** Throwaway second mount of the same cluster with `EFS_DCACHE_HARD_BYTES=33554432 EFS_DCACHE_DRAIN_BYTES=33554432` (64 MiB total = 512 chunk buffers): tiny-file loop alone (`head -c 4` × 3000 files of `tiny_files9`) → **0/3000 failed**; same loop with `cat 001.dat > /dev/null` (10 GiB sequential) concurrently → **2000/2000 failed**, first failure on file #1, 2000 NOMEM lines. Ruled out by measurement: kernel OOM (none in the window), staging-table cap (no `EFS_CLIENT_META_MB` line), rdcache body accumulation (reads leave the pool empty when no sequential reader runs), chunk-size geometry (128 KiB, confirmed by the `request=5242880` admission arithmetic). Full write-up with evidence: [fuse-memory.md](../status/fuse-memory.md) §"Read-path ENOMEM storm".
+**Reproduction (controlled A/B, Oct 6, xefsct1).** Throwaway second mount of the same cluster with `EFS_DCACHE_HARD_BYTES=33554432 EFS_DCACHE_DRAIN_BYTES=33554432` (64 MiB total = 512 chunk buffers): tiny-file loop alone (`head -c 4` × 3000 files of `tiny_files9`) → **0/3000 failed**; same loop with `cat 001.dat > /dev/null` (10 GiB sequential) concurrently → **2000/2000 failed**, first failure on file #1, 2000 NOMEM lines. Ruled out by measurement: kernel OOM (none in the window), staging-table cap (no `EFS_CLIENT_META_MB` line), rdcache body accumulation (reads leave the pool empty when no sequential reader runs), chunk-size geometry (128 KiB, confirmed by the `request=5242880` admission arithmetic). Full write-up with evidence: [fuse-memory.md](../status/archive/fuse-memory.md) §"Read-path ENOMEM storm".
 
 **Follow-up steps.** (a) read-path backpressure: on scratch-alloc failure, trim clean unpinned rdcache bodies and wait briefly (bounded), mirroring `fuse_write_admit`, instead of failing the read; (b) prefetch admission watermark: best-effort prefetch must never consume the last of the budget — skip submission when live+reserved exceeds a fraction of `g_hard`, and/or cap queued prefetch bytes well below the demand budget; (c) distinct log lines for prefetch-drop vs demand-read failure (the single `read: out of memory` line hides the pressure direction); (d) consider sub-chunk body charging so tiny-file reads do not pay a full 128 KiB slot; (e) gate: the 64 MiB A/B must flip to 0/2000 with the sequential reader running, and a full-root `rg` over the xorinox tree (four ~10 GiB `00*.dat` + `tiny_files2..9`) must complete with zero `efs_rc=-2` lines. Cousin of W59's errno semantics: W59 maps client-local write admission to ENOSPC, W60 maps read admission to EIO — both should be backpressure, not terminal errors.
 
@@ -6766,7 +6766,7 @@ results dirs; move this plan's finished rows to project-history.
 
 **Class:** correctness bug. **Status:** repaired in `3a1b4a52`; private-store acceptance is recorded in the [GC checkpoint](../status/2026-10/gc-implementation-20261007.md). Existing-service rollout and reconciliation of the incident remain open; this review did not inspect the remote raw fixture logs.
 
-**Evidence and required change:** [GC reclamation review](../status/gc-reclamation-review.md#w61--local-gc-proposals-discard-the-apply-verdict). The reported xorinox 40 GiB deletion remains an investigation; these entries do not claim its cause is established.
+**Evidence and required change:** [GC reclamation review](../status/archive/gc-reclamation-review.md#w61--local-gc-proposals-discard-the-apply-verdict). The reported xorinox 40 GiB deletion remains an investigation; these entries do not claim its cause is established.
 
 **Gate:** Fault local and forwarded sweeps with BUSY/I/O errors; retain the reap marker on failure or unknown verdict; retry to complete fragment cleanup. Include verdict-ring eviction and term changes.
 
@@ -6779,7 +6779,7 @@ results dirs; move this plan's finished rows to project-history.
 
 **Class:** correctness bug. **Status:** repaired in `3a1b4a52`; private-store acceptance is recorded in the [GC checkpoint](../status/2026-10/gc-implementation-20261007.md). Existing-service rollout and reconciliation of the incident remain open; this review did not inspect the remote raw fixture logs.
 
-**Evidence and required change:** [GC reclamation review](../status/gc-reclamation-review.md#w62--batch-capacity-can-drop-delta-gc-records). The reported xorinox 40 GiB deletion remains an investigation; these entries do not claim its cause is established.
+**Evidence and required change:** [GC reclamation review](../status/archive/gc-reclamation-review.md#w62--batch-capacity-can-drop-delta-gc-records). The reported xorinox 40 GiB deletion remains an investigation; these entries do not claim its cause is established.
 
 **Gate:** Sweep and truncate across batch boundaries with eight live deltas per chunk; durably queue every generation before deleting its references; verify all fragments are removed, including retry/crash cases.
 
@@ -6792,7 +6792,7 @@ results dirs; move this plan's finished rows to project-history.
 
 **Class:** observability enhancement. **Status:** reporting implemented in `3a1b4a52`; [GC checkpoint](../status/2026-10/gc-implementation-20261007.md) records private-store testing. Operational rollout, reliable interpretation and the original incident remain open; remote raw logs were not inspected in this review.
 
-**Evidence and required change:** [GC reclamation review](../status/gc-reclamation-review.md#w63--missing-operational-visibility). The reported xorinox 40 GiB deletion remains an investigation; these entries do not claim its cause is established.
+**Evidence and required change:** [GC reclamation review](../status/archive/gc-reclamation-review.md#w63--missing-operational-visibility). The reported xorinox 40 GiB deletion remains an investigation; these entries do not claim its cause is established.
 
 **Gate:** Expose bounded periodic backlog, actual fragment/byte reclamation, stage/error retries, oldest marker and last-progress times; distinguish idle, blocked and failing cleanup without per-fragment debug flood.
 
@@ -6966,7 +6966,7 @@ two fixed parity groups/dual-group routing remain; durable two-loss commit
 identity/recovery, versioned routing/migration and measured scale are open.
 Logical shard count is not independent leadership capacity.
 
-**Home:** [current detail](../status/metadata-scaling.md).
+**Home:** [current detail](../status/archive/metadata-scaling.md).
 
 **Gate:** Follow the staged topology/routing plan and measured hotspot, transaction, restart and capacity gates in the linked home.
 
@@ -7012,7 +7012,7 @@ restart quota/inventory and valid delayed-PUT gates pass. This is a workload
 measurement, not a general RSS ceiling. Failed-publication/recovery-reserve and
 extended append/pressure fault coverage remain open.
 
-**Home:** [current detail](../status/fuse-memory.md#sparse-dirty-writes-bypass-reclaim-and-cache-admission-has-no-hard-bound).
+**Home:** [current detail](../status/archive/fuse-memory.md#sparse-dirty-writes-bypass-reclaim-and-cache-admission-has-no-hard-bound).
 
 **Gate:** Sparse/append concurrent pressure, failed publication, cold-byte checks and small-host recovery-reserve/RSS gates.
 
@@ -7038,7 +7038,7 @@ owners / 103,487,696 capacity bytes with zero remaining owners and 2,648 KiB RSS
 span. Trace attribution includes PID so exited remounts cannot be counted as live
 owners. Real fault-injected RSS variants remain separate acceptance.
 
-**Home:** [current detail](../status/fuse-memory.md#readreaddir-reply-buffers-leak-when-fuse-workers-exit).
+**Home:** [current detail](../status/archive/fuse-memory.md#readreaddir-reply-buffers-leak-when-fuse-workers-exit).
 
 **Gate:** Repeated real Linux FUSE worker creation/retirement and RSS with TLS/allocation-failure coverage.
 
@@ -8141,7 +8141,7 @@ real-filesystem gates within measured space/inode limits. Record synthetic and
 real evidence separately; synthetic index acceptance does not certify end-to-end
 EFS capacity. Measure foreground latency, query latency and freshness under load.
 Full implementation acceptance and these scale gates remain pending. See
-[architecture requirement](../status/virtual-find-stats.md#billions-of-files--disk-backed-bounded-memory-catalog)
+[architecture requirement](../status/archive/virtual-find-stats.md#billions-of-files--disk-backed-bounded-memory-catalog)
 and [five-minute evidence](../status/2026-10/tiny-file-five-minute-profile-20261009.md).
 
 Oct 9 CPU/memory follow-up: deployed `a62cbd5f6ca2` on NUC. Immutable decoded
@@ -8222,7 +8222,7 @@ command diagnostics and bounded immutable-snapshot paging with complete/sorted
 output semantics before claiming large-result acceptance. This is not fixed
 by the investigation. [Evidence and code path](../status/2026-10/find-output-overflow-20261009.md).
 
-Scope and mandatory acceptance: [virtual interfaces](../status/virtual-find-stats.md).
+Scope and mandatory acceptance: [virtual interfaces](../status/archive/virtual-find-stats.md).
 NUC target: staged population toward 400 GiB real logical payload, with a large
 small-file namespace, two cold mounts, shard-distributed queries and measured
 node/RPC work. NUC existing data is preserved. No silent limit truncation,
@@ -8275,7 +8275,7 @@ authorization inferred from this work profile.
 
 **Class/state:** feature; closed for accepted D33 initial scope, Oct 12, 2026. Recorded Oct 8, 2026 at the user's request.
 No universal default retention period is selected. The proposal below is historical; the accepted D33 contract governs.
-[Design and open decisions](../status/scratch-expiry-interface.md#proposed-expiry-metadata-and-policy).
+[Design and open decisions](../status/archive/scratch-expiry-interface.md#proposed-expiry-metadata-and-policy).
 
 **Scope:** explicit replicated file deadlines, directory-default TTL for new files,
 inspection and authorized renewal/clearing, a durable shard-local deadline index,
@@ -8353,7 +8353,7 @@ unavailable/refused; this is not expiry deletion, NFS or large-scale acceptance.
 **Policy accepted Oct 8 (D34):** opt-in `.efs/` commands, initially readable Python 3 scripts with bounded versioned query paths and immutable results. Real entries take precedence; NFS support requires separate gates. This supersedes the initial open-policy discussion below; implementation remains open. [Contract](../status/2026-10/accepted-namespace-scratch-20261008.md#d34--w91-directory-local-efs-commands).
 
 **Class/state:** usability feature; accepted D34 policy. The Oct 8 proposal below is historical; W92 and its newer evidence govern implemented find/stats commands. Remaining expiry/help/list and compatibility gates retain their separate scope.
-[Interface design](../status/scratch-expiry-interface.md#preferred-user-experience).
+[Interface design](../status/archive/scratch-expiry-interface.md#preferred-user-experience).
 
 ```sh
 /scratch/.efs/help
@@ -8374,7 +8374,7 @@ replace the legacy synthetic interfaces under W92; compatibility is not required
 **Next:** specify interpreter/platform support, argument/query transport without
 an installed EFS utility, reserved-name collisions, noexec behavior, symlink and
 NFS path resolution, versioning and feature disable semantics. Reuse the
-[virtual-find/stats correctness requirements](../status/virtual-find-stats.md),
+[virtual-find/stats correctness requirements](../status/archive/virtual-find-stats.md),
 including server-owned indexes/rollups, permission-safe caching, immutable per-open
 snapshots, freshness and explicit limits. W90 supplies expiry metadata; help and
 non-expiry listing/statistics can be designed independently. Do not filter a full
@@ -9931,7 +9931,7 @@ tag this build does not know is consumed: the KV cursor advances
 effect and no error. Evidence is a code reading at `0bdf55256`, confirmed by an
 independent review. It has not been triggered on a cluster.
 
-**Fix and gate:** this is the concrete defect behind [W66](../status/metadata-scaling.md#w66-acceptance-checklist-consolidated-oct-21)
+**Fix and gate:** this is the concrete defect behind [W66](../status/archive/metadata-scaling.md#w66-acceptance-checklist-consolidated-oct-21)
 B1–B4.
 - Add a distinct fatal "unsupported encoding" outcome, decided before any
   mutation.
@@ -10912,8 +10912,8 @@ This is the rationale document: why the architecture in
 claimed and what is not, and what was deliberately rejected. The spec itself
 is normative; this file argues for it. Accepted design reasoning is not an
 implementation or release certificate. The [alpha guide](../using/alpha-1.0-guide.md)
-and [acceptance matrix](../status/stage1-acceptance-matrix-20261030.md) define
-the current scope and owed gates; the [public-path matrix](../status/spec-implementation.md)
+and [acceptance matrix](../status/archive/stage1-acceptance-matrix-20261030.md) define
+the current scope and owed gates; the [public-path matrix](../status/archive/spec-implementation.md)
 preserves an earlier source audit.
 
 Let's be precise about what is and isn't claimed. **Raft-per-shard over an
@@ -11148,9 +11148,9 @@ namespace-as-database minimalism — is where the design earns an identity.
 **Implementation scope:** this page specifies the accepted design, not a
 current deployment guarantee. Alpha 1.0 is 2+1 only, including on four or
 more nodes. Use the [alpha guide](../using/alpha-1.0-guide.md) and
-[current acceptance matrix](../status/stage1-acceptance-matrix-20261030.md)
+[current acceptance matrix](../status/archive/stage1-acceptance-matrix-20261030.md)
 before claiming a deployment meets a guarantee. The
-[public-path review](../status/spec-implementation.md) is historical evidence.
+[public-path review](../status/archive/spec-implementation.md) is historical evidence.
 
 [Architecture](#architecture) · [Design rationale](#appendix-7--design-rationale) ·
 [Data protocol](#appendix-10--protocol--data-plane)
@@ -11379,7 +11379,7 @@ and observation remain [W77](#w77). Do not infer
 FUSE activation from the presence of metadata transaction helpers.
 Decision retirement ([W83](#w83)) follows the GC
 rule below; namespace predicate bounds remain
-[W84](../status/spec-implementation.md); coordinator authority also
+[W84](../status/archive/spec-implementation.md); coordinator authority also
 depends on the read-freshness gate [W82](#w82).
 
 [Architecture](#architecture) · [Data protocol](#appendix-10--protocol--data-plane) ·
@@ -11664,7 +11664,7 @@ efs uses each where it fits.
 *Source: `how-it-works/protocols/data.md` (headers demoted, nav stripped, links rebased to `docs/how-it-works/`).* **Authority: normative protocol.**
 
 **Implementation scope:** this page specifies the accepted design, not a
-current deployment guarantee. The [public-path review](../status/spec-implementation.md)
+current deployment guarantee. The [public-path review](../status/archive/spec-implementation.md)
 records persistence, session, fixed-profile/repair and integrity limitations;
 consult those gates before claiming this contract is implemented.
 
@@ -13487,7 +13487,7 @@ ancestry predicate exists.
 *Source: `how-it-works/protocols/sessions.md` (headers demoted, nav stripped, links rebased to `docs/how-it-works/`).* **Authority: normative protocol.**
 
 **Implementation scope:** this page specifies the accepted design, not a
-current deployment guarantee. The [public-path review](../status/spec-implementation.md)
+current deployment guarantee. The [public-path review](../status/archive/spec-implementation.md)
 records persistence, session, fixed-profile/repair and integrity limitations;
 consult those gates before claiming this contract is implemented. Session and
 revocation reads also depend on fresh quorum authority
@@ -14097,7 +14097,7 @@ exactly:
 
 **Scope:** the execution rules below are design requirements, not a claim
 that the current two-group/worker runtime implements every rule. See
-[W66 and public-path limits](../status/spec-implementation.md). Dated fcstor
+[W66 and public-path limits](../status/archive/spec-implementation.md). Dated fcstor
 measurements do not identify the running NUC/xorinox topology or establish
 W71 durability; local engine studies are separate from FUSE/cluster results.
 
@@ -15040,7 +15040,7 @@ rule.)
 Production metadata runs the Raft host over the durable LSM store;
 namespace RPCs carry operation IDs, subject to the exhaustion gap in W76.
 Session metadata/coordinator and staged publication admission exist, while
-mount-wide integration remains W72. The [public-path review](../status/spec-implementation.md)
+mount-wide integration remains W72. The [public-path review](../status/archive/spec-implementation.md)
 records durability, integrity, repair/profile and activation limits.
 
 `tests/test_sim`, metadata/transaction/session tests and real-store tests

@@ -1,7 +1,7 @@
 # Project status — work queue and evidence
 
 Use this landing page for routes. Exact source, build identity, failures and
-owed gates belong to the linked owner; dated checkpoints are not live inventories. **Codex astra triage:** [src/include commits not in devel](../astra-src-table.md) — 45 commits, 1 LAND-CANDIDATE, 0 RULE-OUT, 44 ASK, for the tech lead's ruling. Nothing lands without a failing devel test.
+owed gates belong to the linked owner; dated checkpoints are not live inventories. **Codex astra triage:** [src/include commits not in devel](../archive/astra-src-table.md) — 45 commits, 1 LAND-CANDIDATE, 0 RULE-OUT, 44 ASK, for the tech lead's ruling. Nothing lands without a failing devel test.
 
 Repository artifact policy: [December cleanup audit](../../../results/raw-artifact-cleanup-20261201.md) records removed raw captures and historical recovery paths; existing verdicts are unchanged.
 
@@ -10,10 +10,10 @@ Repository artifact policy: [December cleanup audit](../../../results/raw-artifa
 | Need | Read |
 | --- | --- |
 | Ordered work and unresolved findings | [Work queue](../work-queue.md) |
-| Execution handoff and scope caveats | [Handoff](../in-flight.md) |
-| Architecture and decisions | [Decision register](../decisions.md), [specification review](../spec-implementation.md) |
-| Feature, platform or test evidence | [Complete catalog](../catalog.md) |
-| Earlier source-specific index narratives | [Preserved checkpoints and owners](../catalog.md#preserved-status-index-checkpoints) |
+| Execution handoff and scope caveats | [Handoff](../archive/in-flight.md) |
+| Architecture and decisions | [Decision register](../decisions.md), [specification review](../archive/spec-implementation.md) |
+| Feature, platform or test evidence | [Complete catalog](../archive/catalog.md) |
+| Earlier source-specific index narratives | [Preserved checkpoints and owners](../archive/catalog.md#preserved-status-index-checkpoints) |
 | Dated waves and task chronology | [November ledger](../2026-11/ledger.md), [October ledger](../2026-10/ledger.md) |
 | Superseded records | [Status archive](../archive/README.md), [project archive](../../archive/README.md) |
 | Rare defects parked for alpha | [Known errors](../known-errors.md) |
@@ -26,7 +26,7 @@ Repository artifact policy: [December cleanup audit](../../../results/raw-artifa
 The [December 9 K274 and K275 review](../../../results/stage3/k274-k275-sol-review-20261209.md) records the independent rewrite benchmark, focused integration tests and rename wait breakdown. [K018 gate without ior](../2026-12/k018-rdma-gate-20261213.md), Dec 13: PASS, two runs on three RDMA members; no per-member fold count exists.
 
 
-[General filesystem performance proposal](../current-design-performance.md): dirty-cache
+[General filesystem performance proposal](../archive/current-design-performance.md): dirty-cache
 waits and durability-path investigation authorized; findings require review before
 product changes. No database-specific optimization or Alpha 1.1 features. New runtime
 and implementation gates NOTRUN; historical evidence and durability preserved.
@@ -74,7 +74,7 @@ K register, catalog and ledgers above retain the other efforts.
 
 | Effort | Checkpoint and owed gates | Authoritative home |
 | --- | --- | --- |
-| AMD mtime / durable close | Not currently reproducible; investigation parked at user request. Latest control and traced WSL2 cycles passed both lanes with libfuse 3.18.3 and the original 15s limit. Reopen on recurrence; historical failures retained. Earlier AMD reproduction: `scripts/evidence/amd-mtime-close-20261203/run.py` and `scripts/evidence/amd-mtime-close-20261203/close.bt`. C7 remains FAIL independently for strict pwrite. | [Latest trace and disposition](../mtime-raft-durability-wsl2-20261206.md), [earlier AMD evidence](../../../results/amd-mtime-close-20261203.txt) |
+| AMD mtime / durable close | Not currently reproducible; investigation parked at user request. Latest control and traced WSL2 cycles passed both lanes with libfuse 3.18.3 and the original 15s limit. Reopen on recurrence; historical failures retained. Earlier AMD reproduction: `scripts/evidence/amd-mtime-close-20261203/run.py` and `scripts/evidence/amd-mtime-close-20261203/close.bt`. C7 remains FAIL independently for strict pwrite. | [Latest trace and disposition](../archive/mtime-raft-durability-wsl2-20261206.md), [earlier AMD evidence](../../../results/amd-mtime-close-20261203.txt) |
 | Test efficiency round 2 | Scoped qualification PASS on combined wave 190; task scratch pruned: 990 native commands, 113 ASan/UBSan/LSan, 100 TSan, 8 live modes and 4 hardware RDMA cases plus identity. Coverage and limits preserved; timings, original failures and release-wide open gates remain source-bound. | [Current qualification](../../testing/test-efficiency-round2-20261130.md), [previous qualification](../../testing/test-gates-20261130.md) |
 | Status structure W171 | N1 restores phase 1a bounds; other phases and mixed reader trials remain in progress. | [Structure plan](../2026-11/structure-plan-20261102.md) |
 | K174 renamed-file attributes | VERIFY, blocks alpha yes; wave 130 gate `31cc06b36`; candidate run still owed. Original `acc5047f0` unmerged report is historical. | [K174 disposition](../k/K174.md) |
@@ -83,7 +83,7 @@ K register, catalog and ledgers above retain the other efforts.
 | Stage 3 G/H | Scoped integration/capture PASS on recorded source; P1, A/B and affected acceptance gates remain open. | [Integration qualification](../2026-11/stage3-gh-devel-integration-20261127.md) |
 | Prepared append admission | Scoped qualification PASS on `65615f71e`; retained failures and host limits qualify the result. Broader acceptance not implied. | [Append qualification](../2026-11/append-linux-qualification-20261127.md) |
 | T1/T4 transport and rehearsal | Scoped merge gates complete on `5c8975062`; candidate cells, hardware, endurance/memory and unrelated defects remain owed. | [Final qualification](../2026-11/t1-t4-final-qualification-20261128.md) |
-| W123 crash recovery | Not accepted; dated runtime/performance evidence is not a current process inventory. Standalone ports do not accept the feature. | [W123 state](../w123-current.md) |
+| W123 crash recovery | Not accepted; dated runtime/performance evidence is not a current process inventory. Standalone ports do not accept the feature. | [W123 state](../archive/w123-current.md) |
 
 Completed scoped work remains routed through the [work queue](../work-queue.md),
 including [W173 qualification and cleanup](../../evidence/2026-11-29-efficiency-fixes4.md)
@@ -100,7 +100,7 @@ checks both bounds. Update a route when its owner changes; keep the verdict
 and exact source in one authoritative home.
 
 Dated pages live under `YYYY-MM/`; undated living documents stay here, including
-the [Stage 1 matrix](../stage1-acceptance-matrix-20261030.md). File new dated pages
+the [Stage 1 matrix](../archive/stage1-acceptance-matrix-20261030.md). File new dated pages
 with `scripts/status_layout.py`. Put wave/task entries in the month's
 [ledger](../2026-11/ledger.md), following its [entry format](../2026-11/ledger/README.md);
 regenerate the index rather than adding narratives here.

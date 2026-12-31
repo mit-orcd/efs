@@ -7,10 +7,10 @@ filesystem improvements, not database-specific optimization.
 
 ## December 7 disposition of the write-publication review
 
-The user made [K257](k/K257.md), [K258](k/K258.md) and [K259](k/K259.md)
+The user made [K257](../k/K257.md), [K258](../k/K258.md) and [K259](../k/K259.md)
 blocking requirements for Alpha 1.2 (D123; was 1.1): rolling uploads, per-inode dirty discovery
 and shorter publication-snapshot locks. Their implementation instructions and
-[shared evidence contract](alpha-1.1-consolidation.md#k257k259-write-publication-blockers)
+[shared evidence contract](../alpha-1.1-consolidation.md#k257k259-write-publication-blockers)
 are authoritative. This release assignment does not import compact spans or
 other format changes into these local improvements. All three are OPEN;
 individual benefit remains unmeasured and product implementation NOTRUN.
@@ -27,8 +27,8 @@ Keep current chunk geometry, full-image storage, publication and durability
 proofs. Exclude Alpha 1.1 compact spans (A11-G), new data logs or client caches,
 storage/wire format changes, and A11-B–F subsystem consolidation. A candidate
 requiring those changes is reported as out of scope, never silently imported.
-See [Alpha 1.1 boundaries](alpha-1.1-consolidation.md) and the separate
-[compact-span proposal](alpha-1.1-compact-span-gate.md).
+See [Alpha 1.1 boundaries](../alpha-1.1-consolidation.md) and the separate
+[compact-span proposal](../alpha-1.1-compact-span-gate.md).
 
 No application-name, executable, file-extension, SQL/redo/page-format detection;
 no database-specific bypass, preferred queue or hidden tuning preset. Do not move
@@ -192,4 +192,4 @@ proposal, not a newly reproduced experiment. Before a future runtime result is
 committed, publish a self-contained reproduction recipe with exact source/build,
 commands, prerequisites, topology, bounds, validation and cleanup under the
 repository evidence policy. All new performance/implementation gates here are
-NOTRUN. [Amplification design background](../how-it-works/io-amplification-proposal.md).
+NOTRUN. [Amplification design background](../../how-it-works/io-amplification-proposal.md).

@@ -1,6 +1,6 @@
 # W88/D29 publication replay package — Oct 8, 2026
 
-[Current handoff](../in-flight.md) · [Accepted D29 contract](../../backlog/decision-contracts.md#d29--durable-publication-receipts)
+[Current handoff](../archive/in-flight.md) · [Accepted D29 contract](../../backlog/decision-contracts.md#d29--durable-publication-receipts)
 
 ## Implemented in this portion
 
