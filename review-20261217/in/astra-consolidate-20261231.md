@@ -150,9 +150,7 @@ pass on devel, to be named and not counted as passed: tests/test_k211_turn_conte
 tests/test_d173_start_order.py, test_k106_accept_starved; tsan_tsd_destructor is NOTRUN there (toolchain).
  | Host | Passed | Not passed (names) | NOTRUN (names, reason) |
 E2. Owed by name on the joined head, once each on H, on a host that may carry mounts: the twelve test lines
-that commit 60551c5df8 took out of the Makefile (`git show 60551c5df8 -- Makefile` lists them; leave out the
-first line of that list, it belongs to a retired path), and the one line of tests/budgets.tsv whose text
-names K675.
+that commit 60551c5df8 took out of the Makefile (`git show 60551c5df8 -- Makefile` lists them), and the lines of tests/budgets.tsv whose text names K675.
  | Test line | Result on H |
 E3. The groups of the alpha set with scripts/candidate_run.py, as the run book's step 4 writes the command:
 `--list` shows the groups; the TCP groups and the RDMA groups run at the same time on different hosts, one
