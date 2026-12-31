@@ -378,3 +378,32 @@ It checks group 0 on voter 1 and group 2 on voter 3 during writes. After
 readback, it compares all three replicas at equal positions per group.
 Status probes cover both leaders and their followers throughout. Peer
 freshness is in ticks. A probe is a sample, not a continuous recording.
+
+### D173 mkdir under cleanup
+
+On a private, metadata-only cluster with the retained six-operation build,
+use a fresh alphanumeric prefix and a new timing file for each invocation.
+
+```sh
+EFS_TRANSPORT=tcp EFS_RPC_PROF=1 ./six "$seed" "$prefix" mkdir "$phases"
+```
+
+Discard pair 0 (128 operations). For pairs 1–5, compare 2,048 mkdir calls
+after a three-second pause with 2,048 after a create, rename, unlink and
+absence check on a second set of parents. Even rounds are the first arm.
+Both arms use 32 threads, one parent each, and verify the inode and type of
+every new directory. A pause does not prove cleanup has drained. Intersect
+phase times with member logs. A `lane` line gives round, worker, finish
+relative to phase start, summed operation time and longest operation, all
+times in ns. Each run leaves 21,120 directories. Only files created and
+verified by this trial are unlinked. Keep the ordinary five-round baseline
+separate from profiles and these paired diagnostics.
+
+For cleanup timing, run `python3 -B scripts/evidence/d173-batch/instrument.py --reap`
+only in an unpacked archive before building the three observation servers.
+Set `EFS_BATCH_OBS=1` and a fresh per-member `D173_EVENTS` file name.
+This mode retains only Y records. Decode each as eight native 64-bit words
+(kind, end µs, start µs, group, index, item count, apply result, term).
+The interval runs from just before KV apply admission through the end of
+the atomic apply scope. It excludes leader selection and replication.
+Check all voter indexes and counts against one another after orderly stop.

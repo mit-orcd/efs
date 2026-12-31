@@ -28,6 +28,8 @@ static unsigned nwork, ready, go, failures, round_no;
 static enum job task;
 static char prefix[49];
 static FILE *phases;
+static int mkdir_pairs;
+static uint64_t lane_end[THREADS];
 #ifdef SIX_WAITS
 #include "six_wait.h"
 #endif
@@ -157,6 +159,7 @@ static void *worker(void *arg)
         }
         counts[lane]++;
     }
+    if (mkdir_pairs && task==MK) lane_end[lane]=mono_ns();
     return NULL;
 }
 
@@ -186,6 +189,17 @@ static int phase(enum job op,unsigned count,int measure)
     for(unsigned i=0;i<THREADS;i++){ok+=counts[i];np+=pages[i];}
     if (failures || ok!=count || !elapsed) return 1;
     if (!measure) return 0;
+    if (mkdir_pairs && op==MK) {
+        for (unsigned lane=0;lane<THREADS;lane++) {
+            uint64_t ns=0, slow=0;
+            for (unsigned j=lane;j<count;j+=THREADS) {
+                ns+=times_ns[j];
+                if (slow<times_ns[j]) slow=times_ns[j];
+            }
+            printf("lane %u %u %"PRIu64" %"PRIu64" %"PRIu64"\n",
+                   round_no,lane,lane_end[lane]-start,ns,slow);
+        }
+    }
 #ifdef SIX_WAITS
     timers(count);
 #endif
@@ -218,17 +232,39 @@ static int run_six(int profile)
     return 0;
 }
 
+/* Separate diagnostic. Each pair uses two fresh sets of empty parents.
+ * Keep the original six-operation trial and its timings independent. */
+static int run_mkdir_pairs(void)
+{
+    for (unsigned pair=0;pair<=5;pair++) {
+        unsigned n=pair ? 2048 : 128;
+        round_no=2*pair;
+        /* Give previous cleanup a chance to drain. Check actual overlap
+         * against the member logs, as the pause alone cannot guarantee it. */
+        sleep(3);
+        if (phase(LANES,THREADS,0)||phase(MK,n,1)||phase(MADE,n,0)) return 1;
+        round_no++;
+        if (phase(LANES,THREADS,0)||phase(FILES,n,0)||phase(MOVE,n,0)||
+            phase(MOVED,n,0)||phase(DROP,n,1)||phase(GONE,n,0)||
+            phase(MK,n,1)||phase(MADE,n,0)) return 1;
+        printf("verified pair %u\n",pair);
+    }
+    return 0;
+}
+
 int main(int argc,char **argv)
 {
     if(argc!=5 || strlen(argv[2])<5 || strlen(argv[2])>=sizeof(prefix) ||
         strspn(argv[2],"abcdefghijklmnopqrstuvwxyz0123456789-")!=strlen(argv[2]) ||
-        (strcmp(argv[3],"baseline") && strcmp(argv[3],"profile"))) return 2;
+        (strcmp(argv[3],"baseline") && strcmp(argv[3],"profile") &&
+         strcmp(argv[3],"mkdir"))) return 2;
     strcpy(prefix,argv[2]);
     phases=fopen(argv[4],"wx");
     if(!phases) return 2;
     setlinebuf(stdout);
     if(published_client_start(argv[1],"default",0)!=EFS_OK) return 1;
-    int rc=run_six(!strcmp(argv[3],"profile"));
+    mkdir_pairs=!strcmp(argv[3],"mkdir");
+    int rc=mkdir_pairs ? run_mkdir_pairs() : run_six(!strcmp(argv[3],"profile"));
     if(efs_client_shutdown()!=EFS_OK || fclose(phases)) return 1;
     return rc;
 }

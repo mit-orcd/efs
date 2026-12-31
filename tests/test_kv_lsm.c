@@ -322,6 +322,79 @@ static void test_scan_across_levels(void)
     efs_kv_lsm_close(kv);
 }
 
+/* Pairs of key suffix and winning value. Refuse the first extra row. */
+static int scan_pairs_cb(void *user, const uint8_t *k, uint32_t n,
+                         const uint8_t *v, uint32_t vn)
+{
+    const char **want = user;
+
+    if (!**want)
+        return 2;
+    CHECK(n == 3 && !memcmp(k, "p/", 2) && k[2] == (*want)[0] &&
+          vn == 1 && v[0] == (*want)[1], "exact scan order and newest value");
+    *want += 2;
+    return 0;
+}
+
+static void test_scan_leading_runs(void)
+{
+    const uint8_t *p = (const uint8_t *)"p/";
+    uint8_t resume[EFS_KV_KEY_MAX], start[3];
+    uint32_t len;
+    struct efs_kv_lsm_snapshot *snap = NULL;
+    struct efs_kv_scan_stats st;
+    const char *want;
+
+    rmtree(g_dir);
+    struct efs_kv *kv = open_store(EFS_KV_LSM_NOSYNC, 0);
+    CHECK(kv != NULL, "open scan runs");
+    if (!kv)
+        return;
+    /* Older runs lead up to c and g. At e all three sources tie and
+     * the newest deletes. p0 sorts just beyond the requested prefix. */
+    char key[] = "p/a";
+    for (const char *s = "abcdeij"; *s; s++) {
+        key[2] = *s;
+        CHECK(!put_s(kv, key, "1"), "old run");
+    }
+    CHECK(!put_s(kv, "p0", "1") && !efs_kv_lsm_flush(kv) &&
+          !efs_kv_lsm_compact(kv), "old run to L1");
+    for (const char *s = "cdefg"; *s; s++) {
+        key[2] = *s;
+        CHECK(!put_s(kv, key, "2"), "middle run");
+    }
+    CHECK(!efs_kv_lsm_flush(kv), "middle run to L0");
+    CHECK(!efs_kv_del(kv, (const uint8_t *)"p/e", 3) &&
+          !put_s(kv, "p/g", "3") && !put_s(kv, "p/h", "3"), "newest run");
+
+    want = "a1b1c2d2f2g3h3i1j1";
+    CHECK(!efs_kv_scan_prefix(kv, p, 2, scan_pairs_cb, &want) && !*want, "live scan");
+    CHECK(!efs_kv_lsm_snapshot_pin(kv, 1 << 20, &snap), "pin scan runs");
+    if (snap) {
+        want = "a1b1c2d2f2g3h3i1j1";
+        CHECK(!efs_kv_lsm_snapshot_scan(snap, p, 2, NULL, 0, scan_pairs_cb, &want)
+              && !*want, "snapshot agrees");
+        efs_kv_lsm_snapshot_release(snap);
+    }
+    want = "a1";
+    CHECK(efs_kv_lsm_scan_work(kv, p, 2, NULL, 0, 5, scan_pairs_cb, &want,
+                               resume, &len) == 2 && !*want && !len,
+          "callback refusal inside a run has no work cursor");
+    want = "a1b1c2d2";
+    efs_kv_lsm_scan_stats(NULL, 1);
+    CHECK(efs_kv_lsm_scan_work(kv, p, 2, NULL, 0, 5, scan_pairs_cb, &want,
+                               resume, &len) == 1 && !*want && len == 3 &&
+          !memcmp(resume, "p/e", 3), "cursor includes hidden winner");
+    efs_kv_lsm_scan_stats(&st, 1);
+    CHECK(st.keys == 5 && st.emitted == 4 && st.tombstones == 1, "one charge per key");
+    memcpy(start, resume, sizeof(start));
+    want = "f2g3h3i1j1";
+    CHECK(!efs_kv_lsm_scan_work(kv, p, 2, start, 3, 6, scan_pairs_cb, &want,
+                                resume, &len) && !*want && !len,
+          "inclusive resume ends exactly at prefix boundary");
+    efs_kv_lsm_close(kv);
+}
+
 /* scan_from is what makes a paged readdir cost the page instead of the
  * directory, so it has to resume correctly from a key that exists, from one
  * that does not, and from a tombstone — with the same answers as the
@@ -2563,6 +2636,7 @@ int main(int argc, char **argv)
     RUN(test_reopen_wal);
     RUN(test_flush_and_levels);
     RUN(test_scan_across_levels);
+    RUN(test_scan_leading_runs);
     RUN(test_scan_from);
     RUN(test_torn_tail);
     RUN(test_crash_durability);

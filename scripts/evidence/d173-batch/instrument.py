@@ -245,11 +245,27 @@ enum { D173_LIMIT""")
     if (probe_read)
         d173_event('X', 5, probe_read, probe_end, d173_discovery-1,
                    bound.consumed, d173_same_view(&l->view_rw));""")
+# Long operation runs overflow the general event buffer. In cleanup mode
+# keep only REAP_MULTI apply intervals, in the existing eight-word format.
+elif sys.argv[1:] == ["--reap"]:
+    edit("common/batch_obs.c", "    uint64_t t = efs_batch_obs_now_us();\n    unsigned slot =",
+         """    if (kind != 'Y') return;
+    uint64_t t = efs_batch_obs_now_us();
+    unsigned slot =""")
+    marker = "    int scope_rc=efs_kv_lsm_apply_begin(h->kv);"
+    edit("server/raft_host.c", marker,
+         """    uint64_t reap_start = clen >= 3 && cmd[0] == EFS_MD_CMD_REAP_MULTI ? STAMP() : 0;
+""" + marker)
+    marker = "    /* A successful CREATE/APPEND means this replica's KV has the row."
+    edit("server/raft_host.c", marker,
+         """    if (reap_start)
+        d173_event('Y', reap_start, g->group, index, ((unsigned)cmd[1]<<8)|cmd[2], ret, term);
+""" + marker)
 elif sys.argv[1:] == ["--send"]:
     edit("raft/raft.c", "            BO_COUNT(why);", """            BO_COUNT(why);
             d173_event('T', r->group, r->current_term, ni, ni+m.nentries-1, to, r->id);""")
 elif sys.argv[1:]:
-    sys.exit("usage: instrument.py [--send | --follower [--view-waits]]")
+    sys.exit("usage: instrument.py [--reap | --send | --follower [--view-waits]]")
 for path, source in changes.items():
     path.write_text((header if path.name != "batch_obs.c" else "") + source)
     print(path.relative_to(root))
