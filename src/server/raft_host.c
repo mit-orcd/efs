@@ -13653,6 +13653,10 @@ static uint64_t host_reap_left[REAP_SCAN_MAX];
 static uint64_t host_reap_completed; /* inodes handed to REAP_MULTI (gc thread) */
 #define REAP_SWEEP_ROUNDS 32 /* chunk batches per lane per pass (8 chunks each) */
 
+/* Limit work inside one serialized apply. Keep the scan budget and the
+ * existing byte limit for large items independent of this item bound. */
+#define REAP_META_COMPLETIONS 64u
+
 /* W124 batched REAP pass (gc thread only, so the static buffers are private):
  *   1. sweep every active lane of up to REAP_SCAN_MAX dead inodes, as bounded
  *      LANE_SWEEP_MULTI entries per owning group (unhosted lanes keep the
@@ -13846,8 +13850,19 @@ static void host_gc_reap_pass(struct efs_raft_host *h, uint8_t group,
             memcpy(item + 18 + 32 * j, keys[j].key, EFS_META_REAP_KEY_MAX);
         }
         uint8_t ig = efs_raft_shard_group(efs_kv_inode_shard(host_reap_inos[k]));
-        reap_multi_add(h, &host_reap_done[ig >> 1], item, 17 + 32 * cnt);
+        struct reap_multi *done = &host_reap_done[ig >> 1];
+        reap_multi_add(h, done, item, 17 + 32 * cnt);
         host_reap_completed++;
+        /* Empty files fit hundreds of completions in one entry.
+         * Unsubmitted markers stay durable on shutdown. */
+        if (metadata_only && done->count >= REAP_META_COMPLETIONS) {
+            reap_multi_flush(h, done);
+            if (!__atomic_load_n(&h->gc_running, __ATOMIC_ACQUIRE) ||
+                !__atomic_load_n(&h->running, __ATOMIC_ACQUIRE)) {
+                times->done += now_us_() - started;
+                return;
+            }
+        }
     }
     for (unsigned g = 0; g < HOST_NGROUPS; g++) reap_multi_flush(h, &host_reap_done[g]);
     times->done += now_us_() - started;
