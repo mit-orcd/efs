@@ -2296,14 +2296,12 @@ int efs_client_extend(efs_ino_t ino, uint64_t size)
     return resize_file(ino, size, 1);
 }
 
-/* K126: the victim tuple a destructive namespace request names (UNLINK: the
- * inode `name` points to; RENAME: the inode at the destination name). Used
- * from this client's own knowledge when it has it (a LOOKUP, GETATTR, CREATE
- * or truncate reply with no lane-moving RPC of ours since), otherwise one
- * LOOKUP. `fresh` skips the local knowledge: the server just refused ours.
- * Absent name = zeros. */
+/* K126: for a move within a directory, a local miss lets us try the
+ * server's absent-destination precondition. The local mirror cannot prove
+ * absence. A destination present on the server causes MOVED before PREPARE.
+ * Always look again there after a refusal, even if the mirror still misses. */
 static int victim_observe(efs_ino_t parent, const char *name, int fresh,
-                          struct efs_victim *v)
+                          int same_parent, struct efs_victim *v)
 {
     if (!fresh) {
         struct efs_inode li;
@@ -2314,6 +2312,10 @@ static int victim_observe(efs_ino_t parent, const char *name, int fresh,
         lrc = efs_export_lookup(&g_client.export, parent, name, &li);
         pthread_mutex_unlock(&g_client.idx_mu);
         efs_client_unlock_dir(parent);
+        if (same_parent && lrc == EFS_ERR_NOT_FOUND) {
+            memset(v, 0, sizeof(*v));
+            return EFS_OK;
+        }
         if (lrc == 0 &&
             efs_client_victim_known(li.ino, S_ISREG(li.mode), v))
             return EFS_OK;
@@ -2349,7 +2351,7 @@ int efs_client_rename_at(efs_ino_t ino, efs_ino_t old_parent, const char *old_na
          * (it moved) looks again at once and resends under a new identity,
          * inside the same deadline and try budget; no pause. */
         if (!have_vic) {
-            rc = victim_observe(new_parent, new_name, fresh_vic, &vic);
+            rc = victim_observe(new_parent, new_name, fresh_vic, old_parent == new_parent, &vic);
             have_vic = rc == EFS_OK;
         }
         if (have_vic) {

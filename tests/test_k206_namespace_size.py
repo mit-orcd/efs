@@ -48,7 +48,7 @@ void efs_client_lock_dirs2(efs_ino_t a,efs_ino_t b){(void)a;(void)b;}
 void efs_client_unlock_dirs2(efs_ino_t a,efs_ino_t b){(void)a;(void)b;}
 void efs_client_mark_ino_dirty(efs_ino_t i){(void)i;}
 int efs_client_stat_refresh(efs_ino_t i,struct efs_inode *o){(void)i;memset(o,0,sizeof(*o));return EFS_OK;}
-static int victim_observe(efs_ino_t p,const char *n,int fresh,struct efs_victim *v){(void)p;(void)n;(void)fresh;memset(v,0,sizeof(*v));return 0;}
+static int victim_observe(efs_ino_t p,const char *n,int fresh,int same,struct efs_victim *v){(void)same;(void)p;(void)n;(void)fresh;memset(v,0,sizeof(*v));return 0;}
 int efs_client_rpc_rename_at(efs_export_id_t ex,efs_ino_t p,const char *n,efs_ino_t d,const char *nn,const struct efs_victim *v,struct efs_inode *o){
  (void)ex;(void)p;(void)n;(void)d;(void)nn;(void)v;*o=reply;return EFS_OK;}
 int efs_client_rpc_link(efs_export_id_t ex,efs_ino_t s,efs_ino_t d,const char *n,struct efs_inode *o){
