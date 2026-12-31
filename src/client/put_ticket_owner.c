@@ -474,31 +474,32 @@ static int stream_wait(struct stream_wait *me, struct efs_wait *w, uint64_t end_
 /* ---- K32 · admission group commit ------------------------------------------
  *
  * One ADMIT entry per object was eight Raft entries per 1 MiB write. Tickets
- * queue per Raft group; one queued thread at a time sends every ticket
- * queued for its group (up to EFS_PUT_TICKET_BATCH_MAX) as one ADMIT_BATCH,
- * so the queue fills while the previous batch is in flight. In a wait scope a
- * queued thread follows the sender (K171): its wait is renewed by the
- * sender's progress and by a batch answered ahead of it, and a ticket no
- * sender has taken leaves the queue when it ends. The sender
- * first waits, bounded by EFS_PUT_ADMIT_LINGER_US, for the running members
- * of its own cohort (the other chunks of its write). A ticket the batch did
- * not admit, a failed batch RPC and a lone ticket all take the single ADMIT
+ * queue per Raft group. The first sender waits up to EFS_PUT_ADMIT_LINGER_US
+ * for the running members of its cohort (the other chunks of its write).
+ * Once it takes a batch, a second sender can drain a queued batch without
+ * waiting for the first RPC. Both take from the same FIFO. Replies can come
+ * back in either order, each publishing only its own slots. In a wait scope
+ * a queued thread follows both senders (K171). Once taken it follows only
+ * its own sender, which must release the slot even if the wait expires.
+ * An unadmitted ticket, a failed batch RPC and a lone ticket take the single ADMIT
  * path below, with its exact verdicts and retries; admission is idempotent,
  * so a batch that committed unseen costs nothing. */
 #define ADMIT_GROUPS 4u /* Raft group ids (efs_raft_shard_group) */
+#define ADMIT_OVERLAP_MIN (EFS_PUT_TICKET_BATCH_MAX / 4u)
 struct admit_slot {
     struct admit_slot *next;
     struct efs_put_ticket *ticket;
-    int taken, done, admitted; /* taken: in a sender's batch, which reads it */
+    int taken, done, admitted; /* taken is the owning lane + 1, or zero while queued */
 };
 static struct {
     pthread_mutex_t mu;
     pthread_cond_t cv;
     struct admit_slot *head[ADMIT_GROUPS], **tail[ADMIT_GROUPS];
     uint32_t queued[ADMIT_GROUPS];
-    int sending[ADMIT_GROUPS];
+    unsigned sending[ADMIT_GROUPS]; /* bit per occupied sender */
+    int collecting[ADMIT_GROUPS];   /* first sender still gathering its cohort */
     struct efs_cv answered;                /* what a scoped queued thread sleeps on */
-    struct efs_watch sender[ADMIT_GROUPS]; /* of the sender's record */
+    struct efs_watch sender[ADMIT_GROUPS][2];
     uint64_t batches[ADMIT_GROUPS];        /* answered so far: all ahead of the queue */
 } g_admit = {.mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER,
              .answered = EFS_CV_INIT};
@@ -550,6 +551,18 @@ static void admit_unqueue(uint32_t g, struct admit_slot *me)
     g_admit.queued[g]--;
 }
 
+/* Caller holds g_admit.mu. A sender waiting for its cohort must keep the
+ * entire queue until it has picked its batch. Under light load let tickets
+ * accumulate behind the RPC as before. */
+static int admit_lane(uint32_t g)
+{
+    if (!g_admit.sending[g]) return 0;
+    if (g_admit.collecting[g] || g_admit.queued[g] < ADMIT_OVERLAP_MIN) return -1;
+    if (!(g_admit.sending[g] & 1u)) return 0;
+    if (!(g_admit.sending[g] & 2u)) return 1;
+    return -1;
+}
+
 /* 1 when a batch admitted *t; 0: use the single form; an error: the wait for
  * a sender ended before one took *t, which was not sent. */
 static int admit_batched(struct efs_put_ticket *t)
@@ -572,20 +585,22 @@ static int admit_batched(struct efs_put_ticket *t)
     efs_progress_set(&sender, &g_admit.answered);
     efs_wait_begin(&wait);
     while (!me.done) {
-        if (g_admit.sending[g]) {
+        int lane = me.taken ? -1 : admit_lane(g);
+        if (lane < 0) {
             if (!follow) {
                 pthread_cond_wait(&g_admit.cv, &g_admit.mu);
                 continue;
             }
-            if (batches != g_admit.batches[g]) {
+            if (!me.taken && batches != g_admit.batches[g]) {
                 batches = g_admit.batches[g];
                 efs_wait_moved(&wait, efs_wait_now_ms());
             }
             efs_progress_set(&sender, &g_admit.answered);
-            if (g_admit.sender[g].rec)
-                efs_progress_merge(&sender, g_admit.sender[g].rec, &g_admit.answered);
+            for (int i = 0; i < 2; i++)
+                if ((!me.taken || me.taken == i + 1) && g_admit.sender[g][i].rec)
+                    efs_progress_merge(&sender, g_admit.sender[g][i].rec, &g_admit.answered);
             int rc = efs_wait_cond(&wait, &g_admit.answered, &g_admit.mu, &sender, 0);
-            if (rc == EFS_OK || batches != g_admit.batches[g])
+            if (rc == EFS_OK || me.done || (!me.taken && batches != g_admit.batches[g]))
                 continue;
             if (!me.taken) {
                 admit_unqueue(g, &me);
@@ -595,7 +610,8 @@ static int admit_batched(struct efs_put_ticket *t)
             follow = 0; /* the sender reads the slot until its batch is answered */
             continue;
         }
-        g_admit.sending[g] = 1;
+        int first = !g_admit.sending[g];
+        g_admit.sending[g] |= 1u << lane;
         /* The queued follow the sender's record: a sender without a scope takes
          * one for its batch, ending where its thread deadline does. */
         struct efs_wait_scope own;
@@ -604,12 +620,16 @@ static int admit_batched(struct efs_put_ticket *t)
             efs_wait_scope_enter(&own, efs_client_rpc_deadline_ms());
             own.follow_only = 1; /* the batch keeps its own caps */
         }
-        efs_watch_set(&g_admit.sender[g], efs_wait_record(), &g_admit.answered);
-        struct timespec until;
-        admit_deadline(&until, EFS_PUT_ADMIT_LINGER_US);
-        while (mine && mine->running && g_admit.queued[g] < EFS_PUT_TICKET_BATCH_MAX &&
-               pthread_cond_timedwait(&g_admit.cv, &g_admit.mu, &until) == 0)
-            ;
+        efs_watch_set(&g_admit.sender[g][lane], efs_wait_record(), &g_admit.answered);
+        if (first && mine && mine->running) {
+            struct timespec until;
+            admit_deadline(&until, EFS_PUT_ADMIT_LINGER_US);
+            g_admit.collecting[g] = 1;
+            while (mine->running && g_admit.queued[g] < EFS_PUT_TICKET_BATCH_MAX &&
+                   pthread_cond_timedwait(&g_admit.cv, &g_admit.mu, &until) == 0)
+                ;
+            g_admit.collecting[g] = 0;
+        }
         struct admit_slot *take[EFS_PUT_TICKET_BATCH_MAX];
         struct efs_put_ticket batch[EFS_PUT_TICKET_BATCH_MAX];
         uint32_t n = 0, mask = 0;
@@ -617,11 +637,15 @@ static int admit_batched(struct efs_put_ticket *t)
             take[n] = g_admit.head[g];
             g_admit.head[g] = take[n]->next;
             batch[n] = *take[n]->ticket;
-            take[n]->taken = 1;
+            take[n]->taken = lane + 1;
             n++;
         }
         if (!g_admit.head[g]) g_admit.tail[g] = &g_admit.head[g];
         g_admit.queued[g] -= n;
+        if (first && g_admit.queued[g] >= ADMIT_OVERLAP_MIN) {
+            efs_cv_broadcast(&g_admit.answered);
+            pthread_cond_broadcast(&g_admit.cv);
+        }
         pthread_mutex_unlock(&g_admit.mu);
         int rc = EFS_ERR_INVAL;
         if (n >= 2) {
@@ -636,9 +660,9 @@ static int admit_batched(struct efs_put_ticket *t)
             take[i]->admitted = rc == EFS_OK && (mask >> i & 1u);
             take[i]->done = 1;
         }
-        g_admit.sending[g] = 0;
+        g_admit.sending[g] &= ~(1u << lane);
         g_admit.batches[g]++;
-        efs_watch_drop(&g_admit.sender[g]); /* before the sender can leave */
+        efs_watch_drop(&g_admit.sender[g][lane]); /* before the sender can leave */
         if (unscoped) efs_wait_scope_leave(&own);
         efs_cv_broadcast(&g_admit.answered);
         pthread_cond_broadcast(&g_admit.cv);

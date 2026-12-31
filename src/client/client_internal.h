@@ -508,15 +508,13 @@ int efs_client_put_stream_crowded(efs_ino_t ino, uint32_t ci);
 extern void (*efs_client_put_retired)(void); /* K531: called after a settle retired a ticket */
 /* K531: set round an upload whose failure leaves the chunk dirty for a flush: it keeps off the flush's places. */
 extern __thread int efs_put_background;
-/* K32: admissions group-commit per Raft group (one ADMIT_BATCH entry for
- * every ticket queued while the previous one is in flight). A cohort is a
- * set of concurrently running PUT jobs (one put_pool_run): the thread that
- * sends waits, at most EFS_PUT_ADMIT_LINGER_US, until every running member
- * of its own cohort has queued its ticket or finished without one. The
- * enter/leave calls bracket one job on its worker thread. The linger is a
- * bound, not a promise: a member that reaches admission after it (a
- * descheduled thread, a slow session admit) takes the single ADMIT, one
- * extra entry. Tests that count entries exactly set a longer linger. */
+/* K32: one FIFO per group, up to two ADMIT_BATCH calls in flight.
+ * The first sender waits up to EFS_PUT_ADMIT_LINGER_US for running jobs
+ * in its cohort (one put_pool_run) to queue or finish. Enough queued
+ * tickets can fill a second batch while the first RPC is in progress.
+ * The enter/leave calls bracket one job on its worker thread. A straggler
+ * can take the single ADMIT path. Tests that count entries exactly set
+ * a longer linger. */
 #ifndef EFS_PUT_ADMIT_LINGER_US
 #define EFS_PUT_ADMIT_LINGER_US 1000u
 #endif
