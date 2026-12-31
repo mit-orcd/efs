@@ -109,13 +109,15 @@ static void unreserve(struct efs_rmsg_rx *r, uint32_t n)
 static void drop_active(struct efs_rmsg_rx *r)
 {
     if (!r->active) return;
-    r->dealloc(r->active_mem); unreserve(r,r->active_held); r->active=r->active_mem=NULL;
+    if (r->active_mem) r->dealloc(r->active_mem);
+    unreserve(r,r->active_held); r->active=r->active_mem=NULL;
 }
 void efs_rmsg_rx_release(struct efs_rmsg_rx *r)
 {
     if (!r->count) return;
     struct efs_rmsg_view *v=&r->queue[r->head];
-    if (!v->body) { r->dealloc(v->mem); unreserve(r,v->held); }
+    if (v->mem) r->dealloc(v->mem);
+    if (v->held) unreserve(r,v->held);
     memset(v,0,sizeof(*v));
     r->head=(r->head+1)%r->capacity; r->count--;
 }
@@ -123,7 +125,15 @@ void *efs_rmsg_rx_take(struct efs_rmsg_rx *r)
 {
     if (!r->count || r->queue[r->head].body) return NULL; /* direct view: no buffer to hand over */
     struct efs_rmsg_view *v=&r->queue[r->head];uint8_t *p=v->mem;
-    memmove(p,v->frame+5,v->len-5); /* to what alloc returned: the caller frees it */
+    if (!p) {
+        /* A caller taking a small borrowed view needs its own allocation. */
+        p=r->alloc(v->len);
+        if (!p) return NULL;
+        memcpy(p,v->payload,v->len-5);
+    } else if (v->payload!=p) {
+        /* PUT data kept its special alignment. Dispatch normally borrows it. */
+        memmove(p,v->payload,v->len-5);
+    }
     unreserve(r,v->held);
     memset(v,0,sizeof(*v));r->head=(r->head+1)%r->capacity;r->count--;
     return p;
@@ -190,20 +200,34 @@ int efs_rmsg_rx_feed(struct efs_rmsg_rx *r, const void *frame, size_t len)
             struct efs_rmsg_view *v=&r->queue[r->head];
             memcpy(v->head,p,6+r->place_hdr);
             memcpy(place,p+6+r->place_hdr,r->place_len);
-            v->frame=v->head; v->len=h.total;
+            v->frame=v->head; v->payload=v->head+5; v->len=h.total;
             v->body=place; v->body_len=r->place_len;
             r->last_id=h.id; r->count++;
             return 1;
         }
-        /* K598: h.length>=5 was checked above, so p[4] is the message type. The server writes a PUT's data to
-         * the drive with O_DIRECT from where it lies here: after the 5-byte frame header and the PUT header.
-         * Other types keep alloc's base, which dispatch needs for its request structs. */
+        /* Preserve the PUT header and O_DIRECT alignment. Ordinary metadata
+         * payloads land at their final aligned address. The queue tail is
+         * stable during assembly even if the previous head is released. */
         int put = p[4]==EFS_MSG_PUT_CHUNK;
         uint32_t held = h.total + (put ? EFS_RMSG_PUT_SLACK : 0);
         if (reserve(r,held)) return fail(r);
-        r->active_mem=r->alloc(held);
-        if (!r->active_mem) { unreserve(r,held); return fail(r); }
-        r->active=r->active_mem;
+        unsigned tail=(r->head+r->count)%r->capacity;
+        uint8_t t=p[4];
+        int borrowed=t==EFS_MSG_RAFT || t==EFS_MSG_RAFT_REPLY ||
+            t==EFS_MSG_INODE_LOOKUP || t==EFS_MSG_INODE_GETATTR ||
+            t==EFS_MSG_INODE_CREATE || t==EFS_MSG_INODE_READDIR ||
+            t==EFS_MSG_INODE_LOOKUP_REPLY || t==EFS_MSG_INODE_GETATTR_REPLY ||
+            t==EFS_MSG_INODE_CREATE_REPLY;
+        if (borrowed && h.total-5<=sizeof(r->small[0]) && h.total==h.length) {
+            r->active=(uint8_t *)r->small[tail];
+            r->active_mem=NULL;
+        } else {
+            r->active_mem=r->alloc(held);
+            if (!r->active_mem) { unreserve(r,held); return fail(r); }
+            r->active=r->active_mem;
+        }
+        r->active_put=put;
+        if (!put) memcpy(r->queue[tail].head,p,5);
         if (put) {
             uintptr_t data=(uintptr_t)r->active_mem+5+EFS_PUT_HEADER_LEN;
             r->active+=((data+4095u)&~(uintptr_t)4095u)-data;
@@ -212,10 +236,18 @@ int efs_rmsg_rx_feed(struct efs_rmsg_rx *r, const void *frame, size_t len)
         r->active_total=h.total; r->received=0;
     } else if (h.id!=r->last_id+1 || h.total!=r->active_total) return fail(r);
     if (h.offset!=r->received) return fail(r);
-    memcpy(r->active+r->received,p,h.length); r->received+=h.length;
+    if (r->active_put)
+        memcpy(r->active+r->received,p,h.length);
+    else if (!r->received)
+        memcpy(r->active,p+5,h.length-5);
+    else
+        memcpy(r->active+(r->received-5),p,h.length);
+    r->received+=h.length;
     if (!(h.flags&EFS_RMSG_FINAL)) return 0;
     unsigned tail=(r->head+r->count)%r->capacity;
-    r->queue[tail].frame=r->active; r->queue[tail].len=r->active_total;
+    r->queue[tail].frame=r->active_put?r->active:r->queue[tail].head;
+    r->queue[tail].payload=r->active_put?r->active+5:r->active;
+    r->queue[tail].len=r->active_total;
     r->queue[tail].mem=r->active_mem; r->queue[tail].held=r->active_held;
     r->active=r->active_mem=NULL; r->active_total=r->received=0; r->last_id=h.id; r->count++;
     return 1;

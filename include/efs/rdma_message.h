@@ -51,7 +51,10 @@ struct efs_rmsg_budget { uint64_t limit, used; };
  * header), len is the whole message's length, and the body is already in the
  * caller's buffer: frame+len is NOT readable. */
 struct efs_rmsg_view {
-    uint8_t *frame; uint32_t len;
+    /* Only the five-byte header is guaranteed contiguous at frame. The
+     * payload begins separately. For a direct view it ends before body. */
+    uint8_t *frame, *payload;
+    uint32_t len;
     uint32_t body_len; void *body;
     uint8_t head[6 + EFS_RMSG_PLACE_HDR];
     uint8_t *mem;  /* what alloc returned; frame may lie inside it */
@@ -62,12 +65,14 @@ struct efs_rmsg_rx {
     uint64_t limit, used, last_id;
     uint32_t physical_cap, logical_cap, active_total, received;
     unsigned capacity, count, head;
-    int broken;
+    int broken, active_put;
     uint8_t *active, *active_mem;
     uint32_t active_held;
     void *place; /* set only by efs_rmsg_rx_place */
     uint32_t place_hdr, place_len;
     struct efs_rmsg_view queue[EFS_RMSG_QUEUE_MAX];
+    /* One aligned area per queued view. Never loan a physical receive. */
+    uint64_t small[EFS_RMSG_QUEUE_MAX][64];
     void *(*alloc)(size_t);
     void (*dealloc)(void *);
 };

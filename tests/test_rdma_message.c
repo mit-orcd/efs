@@ -15,6 +15,10 @@ static size_t segment(unsigned char *p, uint64_t id, unsigned total,
         off+n==total ? EFS_RMSG_FINAL : 0,id,total,off,n,0};
     assert(!efs_rmsg_encode(p,&h)); memcpy(p+32,body+off,n); return n+32;
 }
+static int same(const struct efs_rmsg_view *v, const unsigned char *msg, unsigned n)
+{
+    return n>=5 && v->len==n && !memcmp(v->frame,msg,5) && !memcmp(v->payload,msg+5,n-5);
+}
 static void setup(void)
 {
     unsigned char wire[73]={0};
@@ -101,7 +105,7 @@ static void sizes(void)
             if(off<total) assert(!efs_rmsg_rx_peek(&r));
         }
         const struct efs_rmsg_view *v=efs_rmsg_rx_peek(&r);
-        assert(v && v->len==total && !memcmp(v->frame,body,total));
+        assert(v && v->len==total && same(v,body,total));
         assert(b.used==total);efs_rmsg_rx_release(&r);assert(!b.used && !r.used);
         efs_rmsg_rx_destroy(&r);efs_rmsg_rx_destroy(&r);free(body);
     }
@@ -149,7 +153,7 @@ static void failures(void)
     efs_rmsg_rx_destroy(&r);assert(b.used==80);
     assert(efs_rmsg_rx_feed(&a,p,segment(p,3,40,0,40,body))==-1);
     assert(b.used==80); /* borrowed head survives failed send-side progress */
-    assert(efs_rmsg_rx_peek(&a) && !memcmp(efs_rmsg_rx_peek(&a)->frame,body,40));
+    assert(efs_rmsg_rx_peek(&a) && same(efs_rmsg_rx_peek(&a),body,40));
     efs_rmsg_rx_destroy(&a);efs_rmsg_rx_destroy(&r);assert(!b.used);
 }
 /* K270: a named destination takes a one-frame reply of the expected length
@@ -199,7 +203,7 @@ static void direct(void)
         start(&r,&b,HL);
         assert(efs_rmsg_rx_feed(&r,wire,reply(1,other[i],0,other[i]))==1);
         v=efs_rmsg_rx_peek(&r);
-        assert(allocs==1 && !v->body && v->len==other[i] && !memcmp(v->frame,msg,other[i]));
+        assert(allocs==1 && !v->body && v->len==other[i] && same(v,msg,other[i]));
         efs_rmsg_rx_release(&r);
         assert(efs_rmsg_rx_feed(&r,wire,reply(2,FULL,0,FULL))==1);
         untouched();assert(allocs==2);efs_rmsg_rx_destroy(&r);
@@ -208,7 +212,7 @@ static void direct(void)
     assert(!efs_rmsg_rx_feed(&r,wire,reply(1,FULL,0,50)));
     assert(efs_rmsg_rx_feed(&r,wire,reply(1,FULL,50,FULL-50))==1);
     v=efs_rmsg_rx_peek(&r);
-    assert(allocs==1 && !v->body && !memcmp(v->frame,msg,FULL));
+    assert(allocs==1 && !v->body && same(v,msg,FULL));
     untouched();efs_rmsg_rx_destroy(&r);
     /* Forgotten (a receive that timed out, a pooled connection): a late
      * reply on a healthy stream is assembled. */
@@ -267,9 +271,9 @@ static void puts_aligned(void)
             off+=n;
         }
         const struct efs_rmsg_view *v=efs_rmsg_rx_peek(&r);
-        assert(v && v->len==total && !memcmp(v->frame,body,total));
+        assert(v && v->len==total && same(v,body,total));
         if(!other) assert((uintptr_t)(v->frame+data)%4096==0);
-        else assert((uintptr_t)v->frame%16==0);
+        else assert((uintptr_t)v->payload%16==0 && v->payload==v->mem);
         assert(b.used==total+(other?0:EFS_RMSG_PUT_SLACK) && r.used==b.used);
         efs_rmsg_rx_release(&r);assert(!b.used && !r.used);
         /* taken by the caller: the payload, in a pointer free() accepts */
@@ -324,7 +328,7 @@ static void puts_short(void)
         assert(!efs_rmsg_rx_init(&r,&b,1u<<20,86016,1u<<20,2));
         assert(efs_rmsg_rx_feed(&r,wirep,segment(wirep,1,total,0,total,body))==1);
         const struct efs_rmsg_view *v=efs_rmsg_rx_peek(&r);
-        assert(v && v->len==total && !memcmp(v->frame,body,total));
+        assert(v && v->len==total && same(v,body,total));
         assert(((uintptr_t)v->frame+head)%4096==0);
         assert(b.used==total+EFS_RMSG_PUT_SLACK);
         if(i%2) efs_rmsg_rx_release(&r);
@@ -335,6 +339,43 @@ static void puts_short(void)
         else { unsigned char *m=efs_rmsg_rx_take(&r);assert(m && !memcmp(m,body+5,total-5));free(m); }
         efs_rmsg_rx_destroy(&r);assert(!b.used);
     }
+}
+/* A borrowed head must survive new arrivals, including queue wrap. Large
+ * replies transfer their allocation without sliding the payload. */
+static void metadata_views(void)
+{
+    struct efs_rmsg_budget budget={4096,0};
+    struct efs_rmsg_rx r;
+    unsigned char f[1024],a[517]={0},b[700]={0};
+    assert(!efs_rmsg_rx_init(&r,&budget,4096,sizeof(f),2048,2));
+    r.alloc=counted_alloc; r.dealloc=counted_free; allocs=deallocs=0;
+    be32(a,sizeof(a)-4); a[4]=EFS_MSG_INODE_GETATTR; a[5]=79;
+    for (unsigned id=1;id<=2;id++) {
+        a[6]=id;
+        assert(efs_rmsg_rx_feed(&r,f,segment(f,id,sizeof(a),0,sizeof(a),a))==1);
+    }
+    const struct efs_rmsg_view *v=efs_rmsg_rx_peek(&r);
+    assert(allocs==0 && !v->mem && (uintptr_t)v->payload%8==0 && budget.used==2*sizeof(a));
+    assert(v->payload[0]==79 && v->payload[1]==1);
+    efs_rmsg_rx_release(&r);
+    v=efs_rmsg_rx_peek(&r);
+    assert(same(v,a,sizeof(a)));
+    be32(b,sizeof(b)-4); b[4]=EFS_MSG_INODE_READDIR_REPLY; b[5]=141; b[699]=71;
+    assert(!efs_rmsg_rx_feed(&r,f,segment(f,3,sizeof(b),0,5,b)));
+    assert(same(v,a,sizeof(a)));
+    efs_rmsg_rx_release(&r);
+    assert(efs_rmsg_rx_feed(&r,f,segment(f,3,sizeof(b),5,sizeof(b)-5,b))==1);
+    v=efs_rmsg_rx_peek(&r);
+    assert(allocs==1 && same(v,b,sizeof(b)) && v->mem==v->payload);
+    void *at=v->payload, *taken=efs_rmsg_rx_take(&r);
+    assert(taken==at && !memcmp(taken,b+5,sizeof(b)-5));
+    counted_free(taken);
+    assert(efs_rmsg_rx_feed(&r,f,segment(f,4,sizeof(a),0,sizeof(a),a))==1);
+    taken=efs_rmsg_rx_take(&r);
+    assert(taken && !memcmp(taken,a+5,sizeof(a)-5));
+    counted_free(taken);
+    efs_rmsg_rx_destroy(&r);
+    assert(!budget.used && allocs==2 && deallocs==2);
 }
 static void credits(void)
 {
@@ -374,7 +415,7 @@ static void *worker(void *unused)
 }
 int main(void)
 {
-    setup();golden();sizes();failures();direct();puts_aligned();puts_budget();puts_short();credits();pthread_t t[8];
+    setup();golden();sizes();failures();direct();puts_aligned();puts_budget();puts_short();metadata_views();credits();pthread_t t[8];
     for(unsigned i=0;i<8;i++) assert(!pthread_create(&t[i],NULL,worker,NULL));
     for(unsigned i=0;i<8;i++) assert(!pthread_join(t[i],NULL));
     assert(!shared.used);

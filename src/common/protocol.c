@@ -491,12 +491,14 @@ static int conn_rdma_frame(struct efs_conn *c, uint8_t *type,
         return EFS_ERR_NET;
     }
     uint32_t flen = 0;
-    uint8_t *frame = efs_rdma_message_frame(c->rc, &flen);
+    void *data = NULL;
+    uint8_t *frame = efs_rdma_message_frame(c->rc, &flen, &data);
     if (!frame || flen < 5) {
         efs_rdma_message_release(c->rc);
         return EFS_ERR_PROTO;
     }
-    int rc = efs_wire_frame_decode(frame, flen, type, payload, payload_len);
+    int rc = efs_wire_frame_decode(frame, flen, type, NULL, payload_len);
+    *payload = flen > 5 ? data : NULL;
     if (rc != EFS_OK) {
         efs_rdma_message_release(c->rc);
         return rc;
@@ -532,6 +534,10 @@ int efs_conn_recv_msg(struct efs_conn *c, uint8_t *type, void **payload,
         return EFS_OK;
     }
     *payload = efs_rdma_message_take(c->rc);
+    if (!*payload) {
+        efs_rdma_message_release(c->rc);
+        return EFS_ERR_NOMEM;
+    }
     efs_conn_note_ok(c);
     return EFS_OK;
 }

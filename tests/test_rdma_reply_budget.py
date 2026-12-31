@@ -14,7 +14,7 @@ static int remaining,wait_result,expire,waits,reposts,seen_timeout,bad_frame;
 static uint8_t frame[6];
 int efs_net_remaining_ms(int cap){return remaining<cap?remaining:cap;}
 int efs_rdma_message_wait(struct efs_rdma_conn*c,int ms){(void)c;waits++;seen_timeout=ms;if(expire)remaining=0;return wait_result;}
-void *efs_rdma_message_frame(struct efs_rdma_conn*c,uint32_t*n){(void)c;*n=bad_frame?4:6;return frame;}
+void *efs_rdma_message_frame(struct efs_rdma_conn*c,uint32_t*n,void **p){(void)c;*p=frame+5;*n=bad_frame?4:6;return frame;}
 void efs_rdma_message_release(struct efs_rdma_conn*c){(void)c;reposts++;}
 static int open_send,quiesce_result;
 int efs_rdma_send_open(const struct efs_rdma_conn*c){(void)c;return open_send;}
@@ -65,7 +65,7 @@ int efs_rdma_message_wait(struct efs_rdma_conn*c,int ms){(void)ms;
  return efs_rmsg_rx_peek(&c->rx)?EFS_OK:EFS_ERR_NET;}
 int efs_rdma_send_open(const struct efs_rdma_conn*c){(void)c;return 0;}
 int efs_rdma_send_quiesce(struct efs_rdma_conn*c){(void)c;return 0;}
-void *efs_rdma_message_frame(struct efs_rdma_conn*c,uint32_t*n){const struct efs_rmsg_view*v=efs_rmsg_rx_peek(&c->rx);*n=v->len;return v->frame;}
+void *efs_rdma_message_frame(struct efs_rdma_conn*c,uint32_t*n,void **p){const struct efs_rmsg_view*v=efs_rmsg_rx_peek(&c->rx);*n=v->len;*p=v->payload;return v->frame;}
 void efs_rdma_message_release(struct efs_rdma_conn*c){efs_rmsg_rx_release(&c->rx);}
 void efs_rdma_message_place(struct efs_rdma_conn*c,uint32_t h,void*b,uint32_t n){efs_rmsg_rx_place(&c->rx,h,b,n);}
 const void *efs_rdma_message_placed(struct efs_rdma_conn*c,uint32_t*n){const struct efs_rmsg_view*v=efs_rmsg_rx_peek(&c->rx);if(!v)return NULL;*n=v->body_len;return v->body;}

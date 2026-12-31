@@ -396,7 +396,7 @@ void server_handle_conn(struct efs_conn *conn)
             if (wr != 0)
                 break;
             uint32_t flen = 0;
-            uint8_t *frame = efs_rdma_message_frame(conn->rc, &flen);
+            uint8_t *frame = efs_rdma_message_frame(conn->rc, &flen, &payload);
             if (!frame || flen < 5) {
                 efs_rdma_message_release(conn->rc);
                 break;
@@ -410,17 +410,8 @@ void server_handle_conn(struct efs_conn *conn)
             }
             type = frame[4];
             payload_len = nlen - 1;
-            /* The wire header is five bytes, but dispatch casts payloads
-             * to naturally aligned request structs. Keep the allocation
-             * charged/owned by the assembly queue until dispatch ends;
-             * slide only its payload to the malloc-aligned base. A PUT stays
-             * where it is (K598): its header is decoded byte by byte and its
-             * data lies on 4096 for the O_DIRECT write. */
-            payload = frame + 5;
-            if (type != EFS_MSG_PUT_CHUNK) {
-                memmove(frame, payload, payload_len);
-                payload = frame;
-            }
+            /* Assembly placed typed payloads at their aligned base and
+             * PUT data at the O_DIRECT boundary. Borrow until dispatch ends. */
             rdma_frame = 1;
         } else {
             uint32_t len = 0;

@@ -146,7 +146,7 @@ static int message_pause(struct efs_rdma_conn *rc, int64_t end) { (void)rc; (voi
 /* ---- reply intake ---- */
 static uint8_t reply_frame[6];
 int efs_rdma_message_wait(struct efs_rdma_conn *c, int ms) { (void)c; (void)ms; return EFS_OK; }
-void *efs_rdma_message_frame(struct efs_rdma_conn *c, uint32_t *n) { (void)c; *n = 6; return reply_frame; }
+void *efs_rdma_message_frame(struct efs_rdma_conn *c, uint32_t *n, void **p) { (void)c; *p=reply_frame+5; *n = 6; return reply_frame; }
 void efs_rdma_message_release(struct efs_rdma_conn *c) { (void)c; }
 ''' + function(proto, 'static int conn_rdma_frame(') + r'''
 

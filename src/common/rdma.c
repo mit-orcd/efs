@@ -1921,11 +1921,12 @@ int efs_rdma_message_wait(struct efs_rdma_conn *rc,int timeout_ms)
     }
     return rc->broken?EFS_ERR_NET:EFS_OK;
 }
-void *efs_rdma_message_frame(struct efs_rdma_conn *rc,uint32_t *len)
+void *efs_rdma_message_frame(struct efs_rdma_conn *rc,uint32_t *len,void **payload)
 {
     const struct efs_rmsg_view *v=efs_rmsg_rx_peek(&rc->messages);
     if (!v) return NULL;
     if (len) *len=v->len;
+    *payload=v->payload;
     return v->frame;
 }
 void efs_rdma_message_release(struct efs_rdma_conn *rc)

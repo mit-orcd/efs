@@ -113,7 +113,8 @@ void efs_rdma_tcp_violation(struct efs_rdma_conn *rc);
  * One checked-out owner must serialize every send/progress/receive/teardown. */
 int efs_rdma_message_ready(struct efs_rdma_conn *rc);
 int efs_rdma_message_wait(struct efs_rdma_conn *rc,int timeout_ms);
-void *efs_rdma_message_frame(struct efs_rdma_conn *rc,uint32_t *len);
+/* The header and payload need not be adjacent. len includes the five-byte header. */
+void *efs_rdma_message_frame(struct efs_rdma_conn *rc,uint32_t *len,void **payload);
 void efs_rdma_message_release(struct efs_rdma_conn *rc);
 /* efs_rmsg_rx_place on this connection; body NULL forgets it. */
 void efs_rdma_message_place(struct efs_rdma_conn *rc, uint32_t hdr_len,
