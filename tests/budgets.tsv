@@ -1,3 +1,4 @@
+# Manual only (outside both timed recipes): make test-k439-manual, tests/live/k439_discard_wait.py
 # tests/budgets.tsv (W160): every `make test-long` command, its wall-time budget in
 # seconds at EFS_TEST_JOBS=8: Task T maximum of three host medians (three clean
 # gates each on intel1/xorinox/fstor007), times 1.25 rounded up to 5 s. Evidence:
@@ -19,8 +20,10 @@
 # largest budgets first and lists OVERBUDGET commands; tests/test_make_test_recipe.py
 # bounds the budgets and the budgeted gate time. Evidence: docs/status/2026-10/gate-speed-20261025.md.
 #
+# Manual only (outside both timed recipes): make test-k435-manual, tests/live/k435_ended_sessions.py
 # Test catalogue (W171 1b): the file also lists every `make test` command.
 # Columns: command, budget_s, slots, reason, target, subsystem, purpose, optional requires.
+# Manual only (outside both timed recipes): make test-k380-manual, tests/live/k380_reclaim_rebuild.py
 #   store-scratch: this command needs a durable store in the runner TMPDIR.
 #   Unmarked commands run regardless of the store capability probe.
 #   target     test (the fast recipe) or test-long; tests/test_make_test_recipe.py
@@ -342,6 +345,7 @@ python3 tests/test_attribute_authority_errno.py	30	1	fast suite, 30 s ceiling	te
 python3 tests/test_read_errno.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.open	Exercise the production FUSE read handler with typed client failures
 python3 tests/test_opendir_authority_errno.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse	Exercise the production OPENDIR callback's metadata failure boundary
 python3 tests/test_xattr_names.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.ll_run	Actual xattr callbacks reject empty user namespace without issuing RPCs
+python3 tests/test_k478_errno.py	15	1	fast suite, 15 s ceiling	test	client/efs_fuse/ll_run,client/efs_fuse/namespace	K478: utimensat and xattr report EIO for BUSY after a flush or member request.
 python3 tests/test_unlink_authority_errno.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.namespace	Actual UNLINK/RMDIR callbacks preserve refusal of the namespace envelope
 python3 tests/test_fallocate_errno.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse	Actual FALLOCATE callback must reply with positive errno and preserve authority
 python3 tests/test_virtual_export_handles.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.support	Actual bounded virtual identities survive FORGET until safely recycled
@@ -467,6 +471,7 @@ python3 tests/test_k372_silent_owner.py	30	1	fast suite, 30 s ceiling	test	clien
 python3 tests/test_open_retry_fairness.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.open	A blocked lease admission must leave time for the CREATE owning its slot
 python3 tests/test_write_acceptance_gate.py	30	1	fast suite, 30 s ceiling	test	client/write,client/progress	Run actual write acceptance and REPORT exclusion through an early reclaim
 python3 tests/test_mount_identity_rpc.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	Actual HOLD/lock RPCs share a full UUID and admit the session (K5)
+python3 tests/test_k466_release_log.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse/delegation,client/efs_fuse/release	K466: reconcile and RELEASE identify failing step, inode and result.
 python3 tests/test_flock_description_release.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.release	Actual FUSE callbacks: flock follows the kernel open-description release
 python3 tests/test_k226_record_lock_release.py	5	1	fast suite row; fcstor005 (Dec 1), eight copies at once, three rounds, 24 runs: slowest 0.27 s	test	client/efs_fuse.plock_init,client/efs_fuse.ll_run	K226: the FLUSH of a lock owner releases its record locks, and no request for a file that never took one
 python3 tests/test_readdir_permission_authority.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.getattr	Production listing checks fresh permissions before any enumeration RPC
@@ -509,6 +514,7 @@ python3 tests/test_rdma_memcheck.py	30	1	fast suite, 30 s ceiling	test	common/rd
 python3 tests/test_live_fixture_names.py	30	1	fast suite, 30 s ceiling	test	harness	The enabled-command gate's cleanup contract matches the fixtures it runs
 python3 tests/test_candidate_run.py	30	1	fast suite, 30 s ceiling	test	harness	Candidate run driver (scripts/candidate_run.py): plan covers every FIXED or VERIFY K row once, stub groups pass, fail, are missing, time out and combine
 python3 tests/test_soak_transport.py	10	1	fast suite, 10 s ceiling	test	harness	scripts/soak.py --transport (D63): refusals, member environment and the every-member transport proof, against stand-ins
+python3 tests/test_k530_driver_options.py	30	1	fast suite, 30 s ceiling	test	harness	K530: exercise each documented test driver option and check refusal of removed options.
 python3 tests/test_qualify_driver.py	30	1	fast suite, 30 s ceiling	test	harness	Stage 2 driver bookkeeping (scripts/qualify.py) with stub gates
 python3 tests/test_qualify_standalone.py	30	1	fast suite, 30 s ceiling	test	harness	Standalone gates retain quiet-host isolation and restore owned fixtures
 python3 tests/test_qualify_rdma_live.py	30	1	fast suite, 30 s ceiling	test	harness	Live qualification gates select RDMA from the cluster description (Task BS)
@@ -588,6 +594,8 @@ python3 tests/test_lane_writer_host.py	30	1	fast suite, 30 s ceiling	test	server
 python3 tests/test_lane_bootstrap_host.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.lane,kv	Cold authority adoption validates export geometry before any transaction
 python3 tests/test_writer_deadline.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	Production retry pause consumes the inherited deadline without extending it
 python3 tests/test_truncate_admission.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.namespace	Exercise production FUSE truncate with failed flush and nested deadlines
+python3 tests/test_k676_fallocate_size.py	15	1	fast suite, 15 s ceiling	test	client/efs_fuse/ll_run	K676: fallocate rejects unrepresentable ends before changing size or privileges.
+python3 tests/test_k526_size.py	15	1	fast suite, 15 s ceiling	test	client/efs_fuse/ll_run	K526: reject sizes outside the write extent or the member truncate range before metadata access.
 python3 tests/test_truncate_read_reuse.py	30	1	fast suite, 30 s ceiling	test	server/raft_host,sim	Run the production truncate handler
 python3 tests/test_truncate_prefix.py	30	1	fast suite, 30 s ceiling	test	client/ops	#include "client_internal.h" #include <assert.h> #include <stdlib.h> #include <string.h> struct efs_client
 python3 tests/test_span_selection.py	30	1	fast suite, 30 s ceiling	test	client/write	A partial overwrite must never publish only its uncovered suffix
@@ -1271,6 +1279,8 @@ python3 tests/test_k204_getattr_eio.py	30	1	fast suite, 30 s ceiling	test	client
 python3 tests/test_k236_one_request_proof.py	30	1	fast suite, 30 s ceiling	test	server/raft_host,client/efs_fuse/delegation	A LOOKUP/GETATTR row is accepted alone only when no mount held cache rights (K236)
 python3 tests/test_k236_shared_call_table.py	30	1	fast suite, 30 s ceiling	test	client/write	A shared-mode write() waits for a cell of the full call table and never runs unlisted (K236 R1)
 python3 tests/test_k204_lookup_eio.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse	A name read with no serving member ends as EIO for lookup, unlink, rmdir and rename, a served BUSY stays EBUSY (K204)
+python3 tests/test_k517_reply_errno.py	15	1	fast suite, 15 s ceiling	test	client/efs_fuse/ll_run,client/efs_fuse/delegation,client/efs_fuse/find_res	K517: map exhausted waits and stopping replies to EIO and keep the .find concurrency limit.
+python3 tests/test_k517_reply_range.py	15	1	fast suite, 15 s ceiling	test	client/efs_fuse/ll_run	K517: positive reply inputs 1 through 4200 stay below 4096 and only the find limit returns EBUSY.
 python3 tests/test_k171_fixture_barrier.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.append	K171: raw-reserve identity selector, normal-build hook exclusion, owned FIFO and failed-writer cleanup
 python3 tests/test_pack_progress_refusal_oracle.py	5	1	Deterministic held-source refusal oracle, Linux below one second	test	server/packer	Repeated validation at a frozen model clock is rejected; advancing time and unheld sources still pass
 python3 tests/test_deferred_close_route.py	5	1	Deferred coordinator route and single-hop proposal regression	test	server/raft_host	Forwarded close coordination can issue guarded transactions; malformed and misplaced RPCs and repeated mutation forwarding remain refused

@@ -519,6 +519,8 @@ test-fold-observation:
 	python3 tests/test_lane_bootstrap_host.py
 	python3 tests/test_writer_deadline.py
 	python3 tests/test_truncate_admission.py
+	python3 tests/test_k676_fallocate_size.py
+	python3 tests/test_k526_size.py
 	python3 tests/test_truncate_read_reuse.py
 	python3 tests/test_truncate_prefix.py
 	python3 tests/test_truncate_capture.py
@@ -873,6 +875,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k236_one_request_proof.py
 	python3 tests/test_k236_shared_call_table.py
 	python3 tests/test_k204_lookup_eio.py
+	python3 tests/test_k517_reply_errno.py
+	python3 tests/test_k517_reply_range.py
 	python3 tests/test_posix_identity.py
 	python3 tests/test_posix_export_root_access.py
 	python3 tests/test_posix_sparse_seek_boundary.py
@@ -883,6 +887,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_read_errno.py
 	python3 tests/test_opendir_authority_errno.py
 	python3 tests/test_xattr_names.py
+	python3 tests/test_k478_errno.py
 	python3 tests/test_soak_store_usage.py
 	python3 tests/test_soak_work_paths.py
 	python3 tests/test_soak_symlink_probe.py
@@ -1054,6 +1059,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_write_acceptance_gate.py
 	python3 tests/test_write_gate_refusal.py
 	python3 tests/test_mount_identity_rpc.py
+	python3 tests/test_k466_release_log.py
 	python3 tests/test_flock_description_release.py
 	python3 tests/test_k226_record_lock_release.py
 	python3 tests/test_readdir_permission_authority.py
@@ -1105,6 +1111,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_cluster_stop.py
 	python3 tests/test_rdma_memcheck.py
 	python3 tests/test_live_fixture_names.py
+	python3 tests/test_k530_driver_options.py
 	python3 tests/test_qualify_driver.py
 	python3 tests/test_candidate_run.py
 	python3 tests/test_soak_transport.py
@@ -1790,12 +1797,22 @@ src/client/bufpool.o: src/client/buf_memory_limit.h
 tests/test_bench_latency: tests/test_bench_latency.c src/bench/latency.h
 	$(CC) $(CFLAGS) -o $@ $<
 
+# Manual K439 regression, expected red until the corresponding repair.
+.PHONY: test-k439-manual
+test-k439-manual:
+	python3 tests/live/k439_discard_wait.py
+
 # Linux/FUSE only: owns private stores and mounts, never the existing cluster.
 .PHONY: test-gc-live
 GC_MODE ?= direct
 GC_ARGS ?= --posix
 test-gc-live: all
 	python3 tests/live/gc_reclamation.py --mode $(GC_MODE) $(GC_ARGS)
+
+# Manual K435 regression on a private cluster, expected red pending repair.
+.PHONY: test-k435-manual
+test-k435-manual: efs-fuse efs-mgmt tests/faults/efsd
+	python3 tests/live/k435_ended_sessions.py
 
 tests/test_put_ticket.o: tests/live/ticket_probe_mutation.h
 
@@ -1804,6 +1821,11 @@ tests/test_put_ticket: tests/test_put_ticket.o $(LIB)
 
 tests/test_k122_late_report: tests/test_k122_late_report.o $(LIB)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
+
+# Manual K380 regression on a private cluster, expected red pending repair.
+.PHONY: test-k380-manual
+test-k380-manual: efs-fuse efs-mgmt tests/faults/efsd
+	python3 tests/live/k380_reclaim_rebuild.py
 
 tests/test_put_orphan: tests/test_put_orphan.o $(LIB)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)

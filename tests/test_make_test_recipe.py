@@ -34,6 +34,7 @@ NOT_WIRED = {
     'tests/test_k684_mounted.py': 'K684 mounted cell (three daemons, two mounts, FUSE), about 2 minutes, does not fit test-slow: by hand: EFS_STORE_ROOT=<run> TMPDIR=<run> python3 tests/test_k684_mounted.py [TREE]',
     'tests/test_c3_both_holders.py': 'K585 mounted cell (from claude/k585-cell): by hand: C3_FOUR=1 C3_SIZE=65536 C3_BASE=1 C3_SHORT=1 python3 tests/test_c3_both_holders.py; exit 0 says nothing, read its B lines',
     'tests/test_k629_mkfs_formed.py': 'K629 unit, green since d5366c2255; by hand: python3 tests/test_k629_mkfs_formed.py',
+    'tests/test_k481_flush_quota.py': 'K481 red unit for full-store flush waits. Run by hand until repaired: python3 tests/test_k481_flush_quota.py',
     'tests/test_k510_truncate_mounted.py': 'K510 mounted arms A to K, 4 to 5 minutes, does not fit test-slow: by hand: gate102 part 7',
     'tests/test_k484_mount_full.py': 'K484 mounted cell (three daemons behind a proxy each and a FUSE mount, Linux), not in make test because it needs a mount and takes six cases on one cluster: by hand, make -j4 all then EFS_STORE_ROOT=<run dir> TMPDIR=<run dir> python3 tests/test_k484_mount_full.py [discovery|declare|full|full-daemon|hold|hold-other|hold-recovers|mute|late]',
     'tests/test_k498_lost_member.py': 'K495 walk, by hand: green since K475 (status says DEGRADED for a listed down member); nothing asserts a way back to three copies',

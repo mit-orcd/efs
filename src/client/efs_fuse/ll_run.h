@@ -13,6 +13,9 @@
  * Failure behaviour: a body replies fuse_reply_err with the positive errno
  * its callee returned and never substitutes a default. */
 
+/* The one errno reply: maps EBUSY to EIO (K517) and logs reply-eio. */
+void ll_reply_err(fuse_req_t req, int err, const char *call, uint64_t ms);
+
 void ll_lookup(fuse_req_t req, fuse_ino_t parent, const char *name);
 void ll_forget(fuse_req_t req, fuse_ino_t ino, uint64_t nlookup);
 void ll_forget_multi(fuse_req_t req, size_t count,

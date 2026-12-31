@@ -19,6 +19,7 @@ PRE = r'''
 #define EFS_OK 0
 #define EFS_ERR_NOT_FOUND (-3)
 #define EFS_ERR_IO (-5)
+#define EFS_ERR_BUSY (-13)
 typedef uint64_t efs_ino_t; typedef uint64_t fuse_ino_t;
 struct efs_inode { uint32_t mode; };
 struct fuse_file_info { uint64_t fh; };

@@ -41,22 +41,23 @@ static void fuse_reply_err(fuse_req_t req,int err){(void)req;assert(err>=0);asse
 '''+function('fuse_stat_errno')+function('efs_rc_to_errno')+function('ll_fallocate_run')+r'''
 int main(void){
  struct fuse_file_info fi={0};fuse_req_t request=(void *)(uintptr_t)1;
- int cases[][2]={{EFS_ERR_QUOTA,ENOSPC},{EFS_ERR_IO,EIO},{EFS_ERR_NET,EIO},{EFS_ERR_BUSY,EBUSY},{EFS_ERR_AGAIN,EAGAIN},{EFS_ERR_NOMEM,ENOMEM},{EFS_ERR_ACCES,EACCES},{EFS_ERR_OVERFLOW,EOVERFLOW}};
+ int cases[][2]={{EFS_ERR_QUOTA,ENOSPC},{EFS_ERR_IO,EIO},{EFS_ERR_NET,EIO},{EFS_ERR_BUSY,EIO},{EFS_ERR_AGAIN,EAGAIN},{EFS_ERR_NOMEM,ENOMEM},{EFS_ERR_ACCES,EACCES},{EFS_ERR_OVERFLOW,EOVERFLOW}};
  for(unsigned i=0;i<sizeof(cases)/sizeof(cases[0]);i++){
   flush_rc=cases[i][0];ll_fallocate_run(request,42,0,0,200,&fi);assert(replied==cases[i][1]);assert(!mutations && !stat_calls);
  }
  flush_rc=0;
- int stat_cases[][2]={{EFS_ERR_IO,EIO},{EFS_ERR_NET,EIO},{EFS_ERR_NO_QUORUM,EIO},{EFS_ERR_BUSY,EBUSY},{EFS_ERR_NOT_PRIMARY,EBUSY},{EFS_ERR_NOMEM,ENOMEM},{EFS_ERR_ACCES,EACCES},{EFS_ERR_NOT_FOUND,ENOENT}};
+ int stat_cases[][2]={{EFS_ERR_IO,EIO},{EFS_ERR_NET,EIO},{EFS_ERR_NO_QUORUM,EIO},{EFS_ERR_BUSY,EIO},{EFS_ERR_NOT_PRIMARY,EBUSY},{EFS_ERR_NOMEM,ENOMEM},{EFS_ERR_ACCES,EACCES},{EFS_ERR_NOT_FOUND,ENOENT}};
  for(unsigned i=0;i<sizeof(stat_cases)/sizeof(stat_cases[0]);i++){
   stat_rc=stat_cases[i][0];ll_fallocate_run(request,42,0,0,200,&fi);assert(replied==stat_cases[i][1]);assert(!mutations);
  }
  stat_rc=0;ll_fallocate_run(request,42,0,0,50,&fi);assert(replied==0 && !mutations);
  ll_fallocate_run(request,42,FALLOC_FL_KEEP_SIZE,0,200,&fi);assert(replied==EOPNOTSUPP && !mutations);
  truncate_rc=EFS_ERR_QUOTA;ll_fallocate_run(request,42,0,0,200,&fi);assert(replied==ENOSPC && mutations==1);
- truncate_rc=0;ll_fallocate_run(request,42,0,0,200,&fi);assert(!replied && mutations==2);
- directory=1;ll_fallocate_run(request,42,0,0,200,&fi);assert(replied==EISDIR && mutations==2);directory=0;
- ll_fallocate_run(request,42,0,-1,200,&fi);assert(replied==EINVAL && mutations==2);
- ll_fallocate_run(request,42,2,0,200,&fi);assert(replied==EOPNOTSUPP && mutations==2);
+ truncate_rc=EFS_ERR_BUSY;ll_fallocate_run(request,42,0,0,200,&fi);assert(replied==EIO && mutations==2);
+ truncate_rc=0;ll_fallocate_run(request,42,0,0,200,&fi);assert(!replied && mutations==3);
+ directory=1;ll_fallocate_run(request,42,0,0,200,&fi);assert(replied==EISDIR && mutations==3);directory=0;
+ ll_fallocate_run(request,42,0,-1,200,&fi);assert(replied==EINVAL && mutations==3);
+ ll_fallocate_run(request,42,2,0,200,&fi);assert(replied==EOPNOTSUPP && mutations==3);
  return 0;
 }
 '''

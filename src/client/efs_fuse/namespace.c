@@ -723,6 +723,12 @@ int efs_fuse_link_at(fuse_ino_t src_ino, fuse_ino_t newparent,
     return rc == EFS_ERR_NOT_PRIMARY ? -EBUSY : efs_rc_to_errno(rc);
 }
 
+/* K478: a members' BUSY answer to utimensat() is EIO; efs_rc_to_errno keeps EBUSY for the other callers */
+static int utimens_rc_to_errno(int rc)
+{
+    return rc == EFS_ERR_BUSY ? -EIO : efs_rc_to_errno(rc);
+}
+
 int efs_fuse_utimens_ino(fuse_ino_t ino, const struct timespec tv[2])
 {
     if (virt_kind(ino))
@@ -784,24 +790,24 @@ int efs_fuse_utimens_ino(fuse_ino_t ino, const struct timespec tv[2])
             fprintf(stderr, "utimens ino=%llu flush rc=%d\n",
                     (unsigned long long)ino, rc);
         if (rc != EFS_OK)
-            return efs_rc_to_errno(rc);
+            return utimens_rc_to_errno(rc); /* K478: a flush that cannot store is EIO */
     }
     if (set_a && set_m) {
         rc = efs_client_utimens_both(ino, msec, nsec, asec, ansec);
         if (efs_dcache_trace_on())
             fprintf(stderr, "utimens ino=%llu setattr rc=%d\n",
                     (unsigned long long)ino, rc);
-        return efs_rc_to_errno(rc);
+        return utimens_rc_to_errno(rc);
     }
     if (set_a) {
         rc = efs_client_set_atime(ino, asec, ansec);
         if (rc != EFS_OK)
-            return efs_rc_to_errno(rc);
+            return utimens_rc_to_errno(rc);
     }
     if (set_m) {
         rc = efs_client_utimens(ino, msec, nsec);
         if (rc != EFS_OK)
-            return efs_rc_to_errno(rc);
+            return utimens_rc_to_errno(rc);
     }
     return 0;
 }
@@ -821,7 +827,7 @@ static int efs_fuse_truncate_run(fuse_ino_t ino, off_t size,
         if (rc == EFS_ERR_NOT_FOUND)
             return -ESTALE;
         if (rc != EFS_OK)
-            return efs_rc_to_errno(rc);
+            return rc == EFS_ERR_BUSY ? -EIO : efs_rc_to_errno(rc);
         if (efs_mode_is_dir(row.mode))
             return -EISDIR;
         const struct fuse_ctx *ctx = ll_ctx();
@@ -833,7 +839,7 @@ static int efs_fuse_truncate_run(fuse_ino_t ino, off_t size,
      * metadata question between publication and the truncate cut (K207). */
     int prc = fuse_kill_privileges(ino);
     if (prc != 0)
-        return prc == -ENOENT && by_path ? -ESTALE : prc;
+        return prc == -ENOENT && by_path ? -ESTALE : (prc == -EBUSY ? -EIO : prc);
     /* K170: publish what is buffered first, waiting for cache room; at the deadline EAGAIN, uncut. */
     /* K490: except bytes no flush can store, their chunk's old data being unreadable: they stay dirty, and those the
      * cut removes are dropped after it. */
@@ -846,7 +852,7 @@ static int efs_fuse_truncate_run(fuse_ino_t ino, off_t size,
         efs_dcache_truncate_unread((efs_ino_t)ino, (uint64_t)size);
     if (rc == EFS_ERR_NOT_FOUND && by_path)
         return -ESTALE;
-    return efs_rc_to_errno(rc);
+    return rc == EFS_ERR_BUSY ? -EIO : efs_rc_to_errno(rc);
 }
 
 /* K280: a truncate to the size the file has changes nothing. With this mount's own exclusive rights no peer can have
@@ -889,7 +895,9 @@ int efs_fuse_truncate_ino(fuse_ino_t ino, off_t size,
         efs_client_metadata_seq = barrier.id.seq;
         rc = efs_fuse_truncate_run(ino, size, fi);
         efs_client_metadata_seq = 0;
-    } else
+    } else if (rc == EFS_ERR_BUSY)
+        rc = -EIO;
+    else
         rc = rc == EFS_ERR_NOT_FOUND && !(fi && fi->fh) ? -ESTALE : efs_rc_to_errno(rc);
     int end = efs_metadata_end(&barrier);
     if (!rc && end != EFS_OK) /* K510: the cut is applied; its barrier's end failing later does not undo it */

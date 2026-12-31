@@ -56,6 +56,10 @@ int efs_fuse_release_ino(fuse_ino_t ino, struct fuse_file_info *fi)
         efs_client_stage_evict_ino(fh);
     }
     pthread_mutex_unlock(edge);
+    if (deleg_rc != EFS_OK || lock_rc != EFS_OK)
+        fprintf(stderr, "delegation-error ino=%llu step=%s rc=%d\n", (unsigned long long)fh,
+                deleg_rc != EFS_OK ? "release-detach" : "release-flock",
+                deleg_rc != EFS_OK ? deleg_rc : lock_rc);
     return efs_rc_to_errno(deleg_rc != EFS_OK ? deleg_rc : lock_rc);
 }
 
