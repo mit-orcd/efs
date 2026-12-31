@@ -55,7 +55,7 @@ static int remaining,deliver;
 static unsigned char wirebuf[32+6+32+64];
 static size_t frame_of(uint64_t id,uint32_t body){
  uint32_t total=6+32+body;unsigned char *m=wirebuf+32;
- struct efs_rmsg_header h={EFS_RMSG_DATA,EFS_RMSG_FINAL,id,total,0,total};
+ struct efs_rmsg_header h={EFS_RMSG_DATA,EFS_RMSG_FINAL,id,total,0,total,0};
  assert(!efs_rmsg_encode(wirebuf,&h)&&!efs_wire_frame_header(7,total-5,m));
  m[5]=0;memset(m+6,0x11,32);memset(m+38,0x22,body);return 32+total;
 }

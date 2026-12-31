@@ -60,8 +60,9 @@ static int valid(const struct efs_rmsg_header *h)
 {
     if (!h->id) return 0;
     if (h->kind == EFS_RMSG_CREDIT)
-        return !h->flags && !h->total && !h->offset && !h->length;
-    if (h->kind != EFS_RMSG_DATA || (h->flags & ~EFS_RMSG_FINAL) ||
+        return !h->returned_low && !h->flags && !h->total && !h->offset && !h->length;
+    if (h->kind != EFS_RMSG_DATA || (h->flags & ~(EFS_RMSG_FINAL | EFS_RMSG_RETURN)) ||
+        (!(h->flags & EFS_RMSG_RETURN) && h->returned_low) ||
         h->total < 5 || !h->length || h->offset > h->total ||
         h->length > h->total-h->offset) return 0;
     return !!(h->flags & EFS_RMSG_FINAL) ==
@@ -75,13 +76,15 @@ int efs_rmsg_encode(uint8_t out[EFS_RMSG_ENVELOPE], const struct efs_rmsg_header
     out[6]=h->flags>>8; out[7]=h->flags;
     put32(out+8,h->id>>32); put32(out+12,(uint32_t)h->id);
     put32(out+16,h->total); put32(out+20,h->offset); put32(out+24,h->length);
+    put32(out+28,h->returned_low);
     return 0;
 }
 int efs_rmsg_decode(struct efs_rmsg_header *h, const void *frame, size_t len)
 {
     const uint8_t *p=frame;
     if (!h || !p || len<EFS_RMSG_ENVELOPE || memcmp(p,"EFSG",4) ||
-        p[4]!=EFS_RMSG_VERSION || get32(p+28)) return -1;
+        p[4]!=EFS_RMSG_VERSION) return -1;
+    h->returned_low=get32(p+28);
     h->kind=p[5]; h->flags=((uint16_t)p[6]<<8)|p[7];
     h->id=((uint64_t)get32(p+8)<<32)|get32(p+12);
     h->total=get32(p+16); h->offset=get32(p+20); h->length=get32(p+24);
@@ -243,6 +246,18 @@ int efs_rmsg_credit_take(struct efs_rmsg_credits *c)
     if (c->sent==UINT64_MAX) return -1;
     if (c->sent-c->returned==c->capacity) return 0;
     c->sent++; return 1;
+}
+/* RC orders DATA and CREDIT on one send queue. At most half the negotiated
+ * receives (<=32) can be outstanding, so unsigned subtraction uniquely
+ * reconstructs the advance across a low-word wrap. Never mint credit on
+ * duplicate, backward or beyond-sent counters. */
+int efs_rmsg_credit_low(struct efs_rmsg_credits *c, uint32_t low)
+{
+    uint32_t advance=low-(uint32_t)c->returned;
+    if (!advance || advance>c->sent-c->returned || advance>c->capacity)
+        return -1;
+    c->returned+=advance;
+    return 0;
 }
 int efs_rmsg_credit_return(struct efs_rmsg_credits *c, uint64_t cumulative)
 {

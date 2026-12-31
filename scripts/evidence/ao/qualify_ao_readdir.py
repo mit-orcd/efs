@@ -161,7 +161,7 @@ def run(a):
                              violations=sum(int(c[7]) for c in counters))
                     evidence[name]=row
                     if ('transport rdma:' not in text or
-                        'RDMA transport up segmented-v1' not in text or
+                        'RDMA transport up segmented-v2' not in text or
                         not row['app_frames'] or row['violations'] or
                         row['post_setup_tcp_bytes']):
                         errors.append('RDMA transport evidence failed '+name+' '+repr(row))

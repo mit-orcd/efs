@@ -615,7 +615,7 @@ selfcheck() {
   expect 0 "an empty results file fails the gate" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; MOUNTS_FILE='$stub/busy'; GO='$stub/g5'; mkdir -p \"\$GO\"; : > \"\$GO/summary.tsv\"; ABORT=0; run_gate t '$stub/res-empty.tsv' '' true; grep -q '	FAIL	' \"\$GO/summary.tsv\""
   expect 0 "a failed remount sets ABORT" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; MOUNTS_FILE='$stub/busy'; GO='$stub/g6'; mkdir -p \"\$GO\"; : > \"\$GO/summary.tsv\"; ABORT=0; run_gate durability-remount - '' false; [ \"\$ABORT\" = 1 ]"
   printf 'x: transport tcp (EFS_TRANSPORT=tcp)\n' > "$stub/log-tcp"
-  printf 'x: transport rdma: rdma on mlx5_0 (TCP carries setup)\nefs: RDMA transport up segmented-v1 on mlx5_0 qpn=7\n' > "$stub/log-rdma"
+  printf 'x: transport rdma: rdma on mlx5_0 (TCP carries setup)\nefs: RDMA transport up segmented-v2 on mlx5_0 qpn=7\n' > "$stub/log-rdma"
   printf 'x: transport rdma: rdma on mlx5_0 (TCP carries setup)\n' > "$stub/log-rdma-noup"
   expect 0 "tcp proof: startup line, no RDMA up" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; proof_transport '$stub/log-tcp' 0 tcp mlx5_0"
   expect 1 "tcp proof refused when an RDMA up line is present" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; proof_transport '$stub/log-rdma' 0 tcp mlx5_0"

@@ -3,13 +3,14 @@
 #include <stdint.h>
 #include <stddef.h>
 
-/* Candidate protocol, not enabled by the verbs adapter yet. All wire integers
+/* RDMA segment and setup protocol. All wire integers
  * are big endian. Address/GID negotiation is independent of this version. */
-#define EFS_RMSG_VERSION 1u
+#define EFS_RMSG_VERSION 2u
 #define EFS_RMSG_ENVELOPE 32u
 #define EFS_RMSG_DATA 1u
 #define EFS_RMSG_CREDIT 2u
 #define EFS_RMSG_FINAL 1u
+#define EFS_RMSG_RETURN 2u /* DATA carries the low word of cumulative reposts */
 #define EFS_RMSG_QUEUE_MAX 4u
 
 #define EFS_RMSG_SETUP_BYTES 72u
@@ -33,7 +34,7 @@ struct efs_rmsg_header {
     uint8_t kind;
     uint16_t flags;
     uint64_t id; /* DATA: message sequence; CREDIT: cumulative reposts */
-    uint32_t total, offset, length;
+    uint32_t total, offset, length, returned_low;
 };
 int efs_rmsg_encode(uint8_t out[EFS_RMSG_ENVELOPE],
                     const struct efs_rmsg_header *h);
@@ -96,5 +97,6 @@ struct efs_rmsg_credits { uint64_t sent, returned; uint32_t capacity; };
 int efs_rmsg_credit_init(struct efs_rmsg_credits *c, uint32_t peer_receives,
                          uint32_t local_receives);
 int efs_rmsg_credit_take(struct efs_rmsg_credits *c);
+int efs_rmsg_credit_low(struct efs_rmsg_credits *c, uint32_t low);
 int efs_rmsg_credit_return(struct efs_rmsg_credits *c, uint64_t cumulative);
 #endif

@@ -1264,7 +1264,7 @@ static void setup_publish(struct efs_conn *c, struct efs_rdma_conn *rc)
     rc->tcp_counted=!efs_tcp_payload_counts(c->fd,&rc->bootstrap_tx,&rc->bootstrap_rx,&state,&fin);
     if (rc->tcp_counted && c->is_server) rc->bootstrap_tx+=5+EFS_RMSG_SETUP_BYTES;
     __sync_fetch_and_add(&g_live_conns,1);
-    efs_telemetry_log(0,"efs: RDMA transport up segmented-v1 on %s qpn=%u physical=%u logical=%u peer-receives=%u messages=%u\n",
+    efs_telemetry_log(0,"efs: RDMA transport up segmented-v2 on %s qpn=%u physical=%u logical=%u peer-receives=%u messages=%u\n",
             rc->dev->name,rc->qp->qp_num,rc->max_frame,rc->messages.logical_cap,
             rc->credits.capacity+1,rc->peer_outstanding);
 }
@@ -1646,9 +1646,9 @@ static int send_credit(struct efs_rdma_conn *rc)
         if (rc->send_busy[idx]) return 0; /* the timed retry remains */
     }
     if (send_buf_prepare(rc,idx)<0) return -1;
-    struct efs_rmsg_header h={EFS_RMSG_CREDIT,0,rc->reposted_data,0,0,0};
+    struct efs_rmsg_header h={EFS_RMSG_CREDIT,0,rc->reposted_data,0,0,0,0};
     if (efs_rmsg_encode(rc->send_bufs[idx],&h) ||
-        post_send(rc,SEND_WRID_POOL|idx,rc->send_bufs[idx],EFS_RMSG_ENVELOPE,0,NULL)) return -1;
+        post_send(rc,SEND_WRID_POOL|idx,rc->send_bufs[idx],EFS_RMSG_ENVELOPE,EFS_RMSG_ENVELOPE<=rc->max_inline,NULL)) return -1;
     rc->send_busy[idx]=1;rc->send_posted_us[idx]=now_us();
     rc->advertised_data=rc->reposted_data;rc->ctrl_tx++;return 0;
 }
@@ -1661,6 +1661,16 @@ int efs_rdma_send_quiesce(struct efs_rdma_conn *rc)
         if (rc->n_reaped<rc->n_posted && message_pause(rc,end)<0) return -1;
     }
     return rc->broken ? -1 : 0;
+}
+/* Sample after send_slot_wait, which can repost receives. The sole owner
+ * advances advertised_data only after the send was posted successfully. */
+static int encode_data(struct efs_rdma_conn *rc, uint8_t *dst, struct efs_rmsg_header *h)
+{
+    if (rc->advertised_data != rc->reposted_data) {
+        h->flags |= EFS_RMSG_RETURN;
+        h->returned_low = (uint32_t)rc->reposted_data;
+    }
+    return efs_rmsg_encode(dst,h);
 }
 /* A free pool slot and a data credit, waiting for both until `end`. -1: no progress, the send fails. */
 static int send_slot_wait(struct efs_rdma_conn *rc, int64_t end)
@@ -1691,8 +1701,8 @@ int efs_rdma_send_frame(struct efs_rdma_conn *rc, uint8_t type,
         int idx=send_slot_wait(rc,end);
         if (idx<0) goto fail;
         uint32_t n=total-off;if (n>rc->max_frame-EFS_RMSG_ENVELOPE) n=rc->max_frame-EFS_RMSG_ENVELOPE;
-        struct efs_rmsg_header h={EFS_RMSG_DATA,off+n==total?EFS_RMSG_FINAL:0,id,total,off,n};
-        uint8_t *b=rc->send_bufs[idx];if (efs_rmsg_encode(b,&h)) goto fail;
+        struct efs_rmsg_header h={EFS_RMSG_DATA,off+n==total?EFS_RMSG_FINAL:0,id,total,off,n,0};
+        uint8_t *b=rc->send_bufs[idx];if (encode_data(rc,b,&h)) goto fail;
         const void *parts[3]={header,p1,p2};uint32_t lens[3]={5,l1,l2};
         uint32_t pos=off,left=n,dst=EFS_RMSG_ENVELOPE;
         for (unsigned i=0;i<3 && left;i++) {
@@ -1703,6 +1713,7 @@ int efs_rdma_send_frame(struct efs_rdma_conn *rc, uint8_t type,
         }
         if (left || efs_rmsg_credit_take(&rc->credits)!=1 ||
             post_send(rc,SEND_WRID_POOL|idx,b,n+EFS_RMSG_ENVELOPE,n+EFS_RMSG_ENVELOPE<=rc->max_inline,NULL)) goto fail;
+        rc->advertised_data=rc->reposted_data;
         rc->send_busy[idx]=1;rc->send_posted_us[idx]=now_us();
         OWNER_ADD(rc->data_frames, 1);OWNER_ADD(rc->data_bytes, n+EFS_RMSG_ENVELOPE);off+=n;
     }
@@ -1741,12 +1752,13 @@ int efs_rdma_send_held(struct efs_rdma_conn *rc, uint8_t type,
     int idx=send_slot_wait(rc,now_us()+(int64_t)ms*1000);
     if (idx<0) goto fail;
     uint8_t *b=rc->send_bufs[idx];
-    struct efs_rmsg_header h={EFS_RMSG_DATA,EFS_RMSG_FINAL,++rc->tx_id,(uint32_t)total,0,(uint32_t)total};
-    if (efs_rmsg_encode(b,&h) || efs_wire_frame_header(type,l1+l2,b+EFS_RMSG_ENVELOPE)) goto fail;
+    struct efs_rmsg_header h={EFS_RMSG_DATA,EFS_RMSG_FINAL,++rc->tx_id,(uint32_t)total,0,(uint32_t)total,0};
+    if (encode_data(rc,b,&h) || efs_wire_frame_header(type,l1+l2,b+EFS_RMSG_ENVELOPE)) goto fail;
     if (l1) memcpy(b+EFS_RMSG_ENVELOPE+5,p1,l1);
     struct ibv_sge src={.addr=(uintptr_t)p2,.length=l2,.lkey=mr->lkey};
     if (efs_rmsg_credit_take(&rc->credits)!=1 ||
         post_send(rc,SEND_WRID_POOL|idx,b,EFS_RMSG_ENVELOPE+5+l1,0,&src)) goto fail;
+    rc->advertised_data=rc->reposted_data;
     rc->held_wr=rc->n_posted;
 #if EFS_FAULTS
     __atomic_add_fetch(&g_fault_held, 1, __ATOMIC_RELAXED);
@@ -1780,11 +1792,12 @@ int efs_rdma_send_commit(struct efs_rdma_conn *rc,void *buf,uint8_t type,uint32_
     if (idx<0) goto fail;
     rc->reserved=-1;rc->send_busy[idx]=0;
     uint8_t *b=rc->send_bufs[idx];uint32_t total=5+n,wire=EFS_RMSG_ENVELOPE+total;
-    struct efs_rmsg_header h={EFS_RMSG_DATA,EFS_RMSG_FINAL,++rc->tx_id,total,0,total};
+    struct efs_rmsg_header h={EFS_RMSG_DATA,EFS_RMSG_FINAL,++rc->tx_id,total,0,total,0};
     if (rc->broken || buf!=b+EFS_RMSG_ENVELOPE+5 || wire>rc->max_frame ||
-        efs_wire_frame_header(type,n,b+EFS_RMSG_ENVELOPE) || efs_rmsg_encode(b,&h) ||
+        efs_wire_frame_header(type,n,b+EFS_RMSG_ENVELOPE) || encode_data(rc,b,&h) ||
         efs_rmsg_credit_take(&rc->credits)!=1 ||
         post_send(rc,SEND_WRID_POOL|idx,b,wire,wire<=rc->max_inline,NULL)) goto fail;
+    rc->advertised_data=rc->reposted_data;
     rc->send_busy[idx]=1;rc->send_posted_us[idx]=now_us();
     OWNER_ADD(rc->data_frames, 1);OWNER_ADD(rc->data_bytes, wire);
     rc->app_tx++;rc->logical_tx+=total;return EFS_OK;
@@ -1832,6 +1845,8 @@ static int message_progress(struct efs_rdma_conn *rc,unsigned frames)
             if (efs_rmsg_credit_return(&rc->credits,h.id)) goto fail;
             rc->ctrl_rx++;
         } else {
+            if ((h.flags & EFS_RMSG_RETURN) &&
+                efs_rmsg_credit_low(&rc->credits,h.returned_low)) goto fail;
             if (!rc->messages.active) rc->assembly_end_us=now_us()+(int64_t)EFS_IO_TIMEOUT_MS*1000;
             int got=efs_rmsg_rx_feed(&rc->messages,p,len);
             if (got<0) goto fail;
@@ -1843,10 +1858,15 @@ static int message_progress(struct efs_rdma_conn *rc,unsigned frames)
         if (h.kind==EFS_RMSG_DATA) {
             if (rc->reposted_data==UINT64_MAX) goto fail;
             rc->reposted_data++;
+            /* Keep at most one final segment for the next outgoing DATA.
+             * A one-credit link and a partial assembly always make progress
+             * without waiting for application traffic in the other direction. */
+            if (rc->credits.capacity==1 || !(h.flags & EFS_RMSG_FINAL) ||
+                rc->reposted_data-rc->advertised_data>1) {
+                if (send_credit(rc)) goto fail;
+            }
         }
-        if (send_credit(rc)) goto fail;
     }
-    if (send_credit(rc)) goto fail;
     return 0;
 fail:
     rc->broken=1;return -1;
@@ -1865,6 +1885,8 @@ static int tcp_retired(struct efs_rdma_conn *rc)
 static int message_pause(struct efs_rdma_conn *rc,int64_t end)
 {
     if (rc->broken || now_us()>=end) {rc->broken=1;return -1;}
+    /* Neither a free-slot wait nor a receive wait can rely on another send. */
+    if (send_credit(rc)) {rc->broken=1;return -1;}
     struct pollfd pf[2]={{rc->efd,POLLIN,0},{rc->tcp_fd,POLLIN,0}};
     efd_arm(rc);
     int n=poll(pf,rc->tcp_fd>=0?2:1,1);efd_disarm(rc);
@@ -1884,6 +1906,7 @@ int efs_rdma_message_ready(struct efs_rdma_conn *rc)
         pend_drain_efd(rc);
     if (rc->broken) return -1;
     if (efs_rmsg_rx_peek(&rc->messages)) return 1;
+    if (send_credit(rc)) {rc->broken=1;return -1;}
     /* Nothing to read: a caller polling efd with the TCP socket (a PUT's
      * reply wait) must see a dead peer here, not at its deadline. */
     return tcp_retired(rc) ? -1 : 0;

@@ -85,7 +85,9 @@ int main(int argc,char **argv)
     pid_t pid=fork();OK(pid>=0);int server=pid==0;
     /* burst-asym: the sender has the small pool, so the peer's CREDIT
      * frames for our DATA land in two receives. */
-    if (!strcmp(mode,"burst-asym")) efs_rdma_test_nrecv=server?7:2;
+    int paired=!strcmp(mode,"return-pair"), four=!strcmp(mode,"return-four");
+    if (paired || four) efs_rdma_test_nrecv=server?7:4;
+    else if (!strcmp(mode,"burst-asym")) efs_rdma_test_nrecv=server?7:2;
     else if (strcmp(mode,"burst")) efs_rdma_test_nrecv=server?2:7;
     if (!efs_rdma_available()) {
         if (!server) { int st;waitpid(pid,&st,0);printf("NOTRUN: test_rdma_segmented %s: no usable RDMA device (EFS_TRANSPORT/EFS_RDMA_DEV)\n",mode); }
@@ -107,12 +109,15 @@ int main(int argc,char **argv)
         if (!server) {int st;OK(waitpid(pid,&st,0)==pid && WIFEXITED(st)&&WEXITSTATUS(st)==0);puts("PASS: interrupted assembly/credit wait releases all ownership");}
         return 0;
     }
-    if (!strcmp(mode,"burst") || !strcmp(mode,"burst-asym")) {
+    if (paired || four || !strcmp(mode,"burst") || !strcmp(mode,"burst-asym")) {
         /* Three small requests in flight per round, default or 2/7 pools.
          * When DATA plus CREDIT frames could exceed a peer's posted
          * receives, the NIC RNR-retried the overflow 0.64 ms later with no
          * completion to wake either side: rounds took ~2 ms, not ~30 us. */
-        enum { ROUNDS=400, DEPTH=3 };
+        enum { ROUNDS=400 };
+        /* Four requests exceed the two-credit window. A single request
+         * should return the repost count inside its reply in both directions. */
+        unsigned DEPTH=paired?1:four?4:3;
         if (server) {
             for (;;) {
                 int chan=efs_conn_wait_request(c);if (chan<0) break;
@@ -133,6 +138,12 @@ int main(int argc,char **argv)
             }
         }
         clock_gettime(CLOCK_MONOTONIC,&b);
+        if (paired || four) {
+            struct efs_rdma_message_stats stats;
+            efs_rdma_message_stats(c->rc,&stats);
+            OK(stats.data_frames_tx==ROUNDS*DEPTH && stats.data_frames_rx==ROUNDS*DEPTH);
+            if (paired) OK(!stats.controls_tx && !stats.controls_rx);
+        }
         double ms=(b.tv_sec-a.tv_sec)*1e3+(b.tv_nsec-a.tv_nsec)/1e6;
         efs_conn_destroy(c);
         int st;OK(waitpid(pid,&st,0)==pid && WIFEXITED(st)&&WEXITSTATUS(st)==0);

@@ -1170,6 +1170,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_rdma_segmented deadline
 	./tests/test_rdma_segmented burst
 	./tests/test_rdma_segmented burst-asym
+	./tests/test_rdma_segmented return-pair
+	./tests/test_rdma_segmented return-four
 	./tests/test_rdma_segmented churn
 	python3 tests/test_host_outbox.py
 	python3 tests/test_k367_beat.py
