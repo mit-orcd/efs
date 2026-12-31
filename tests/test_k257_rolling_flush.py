@@ -93,7 +93,7 @@ static int dcache_steal_dirty(efs_ino_t ino,uint32_t ci,uint8_t **copy,uint32_t 
  pthread_mutex_lock(&mu);made++;live++;if(live>peak)peak=live;if(++owner_live[o]>owner_peak[o])owner_peak[o]=owner_live[o];pthread_mutex_unlock(&mu);
  if(mode==3&&ci==3)deadline=1;
  return 1;}
-''' + block('put_batch') + block('chunk_put_job') + r'''
+''' + block('put_batch') + block('chunk_put_job')+'\n'+block('parked_put') + r'''
 static unsigned wakes;
 /* A job marked complete: what the flush acts on. The worker's return (finished) comes before it. */
 __attribute__((unused)) static void k257_completed(void){pthread_mutex_lock(&mu);completions++;pthread_cond_broadcast(&cv);pthread_mutex_unlock(&mu);}

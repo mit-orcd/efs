@@ -1,5 +1,6 @@
 #include "client_internal.h"
 #include "progress.h"
+#include "put_phase.h"
 #include "efs/put_ticket.h"
 #include "efs/kv_key.h"
 #include "efs/raft.h"
@@ -486,15 +487,48 @@ static int stream_wait(struct stream_wait *me, struct efs_wait *w, uint64_t end_
  * so a batch that committed unseen costs nothing. */
 #define ADMIT_GROUPS 4u /* Raft group ids (efs_raft_shard_group) */
 #define ADMIT_OVERLAP_MIN (EFS_PUT_TICKET_BATCH_MAX / 4u)
+#define ADMIT_DISPATCHERS 4u /* two groups with two concurrent batch calls each */
+#if EFS_PUT_PHASE_DIAGNOSTICS
+/* The same order as the admission experiment's ADMIT_SPLIT probe. Each
+ * participant is charged its shared RPC. SEND_NS counts that RPC only once. */
+enum admit_count { TICKETS, QUEUE_NS, DISPATCH_NS, BATCH_NS, RETURN_NS, SINGLE_NS,
+                   BATCHES, BATCH_TICKETS, SINGLES, RPC_ERRORS, FALLBACKS,
+                   SEND_NS, REJECTED, ADMIT_COUNT };
+static uint64_t admit_counts[ADMIT_GROUPS][ADMIT_COUNT];
+
+static uint64_t admit_now(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return 1000000000ull * ts.tv_sec + ts.tv_nsec;
+}
+
+static void admit_count(uint32_t g, enum admit_count key, uint64_t n)
+{
+    __atomic_fetch_add(&admit_counts[g][key], n, __ATOMIC_RELAXED);
+}
+#endif
+
 struct admit_slot {
     struct admit_slot *next;
     struct efs_put_ticket *ticket;
+    struct efs_put_async *async; /* NULL for a waiting caller's stack slot */
+#if EFS_PUT_PHASE_DIAGNOSTICS
+    uint64_t queued_ns, answered_ns;
+#endif
     int taken, done, admitted; /* taken is the owning lane + 1, or zero while queued */
 };
 static struct {
     pthread_mutex_t mu;
     pthread_cond_t cv;
     struct admit_slot *head[ADMIT_GROUPS], **tail[ADMIT_GROUPS];
+    /* The waiting-job cap already bounds this pool. Nonblocking checkout,
+     * never allocate a slot or hold a submitter's stack across a park. */
+    struct admit_slot slots[2 * EFS_WRITE_PIPELINE], *available;
+    pthread_t dispatch[ADMIT_DISPATCHERS];
+    pthread_cond_t work;
+    unsigned threads, cursor;
+    int stopping;
     uint32_t queued[ADMIT_GROUPS];
     unsigned sending[ADMIT_GROUPS]; /* bit per occupied sender */
     int collecting[ADMIT_GROUPS];   /* first sender still gathering its cohort */
@@ -502,7 +536,7 @@ static struct {
     struct efs_watch sender[ADMIT_GROUPS][2];
     uint64_t batches[ADMIT_GROUPS];        /* answered so far: all ahead of the queue */
 } g_admit = {.mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER,
-             .answered = EFS_CV_INIT};
+             .answered = EFS_CV_INIT, .work = PTHREAD_COND_INITIALIZER};
 static __thread struct efs_put_admit_cohort *tl_cohort;
 static __thread int tl_cohort_queued;
 
@@ -549,6 +583,7 @@ static void admit_unqueue(uint32_t g, struct admit_slot *me)
     *at = me->next;
     if (g_admit.tail[g] == &me->next) g_admit.tail[g] = at;
     g_admit.queued[g]--;
+    if (g_admit.head[g] && g_admit.head[g]->async) pthread_cond_signal(&g_admit.work);
 }
 
 /* Caller holds g_admit.mu. A sender waiting for its cohort must keep the
@@ -563,21 +598,232 @@ static int admit_lane(uint32_t g)
     return -1;
 }
 
+/* All submitters use the same FIFO, lane limits, watches and reply rules. */
+static void admit_enqueue(uint32_t g, struct admit_slot *me)
+{
+    if (!g_admit.tail[g]) g_admit.tail[g] = &g_admit.head[g];
+    *g_admit.tail[g] = me;
+    g_admit.tail[g] = &me->next;
+    g_admit.queued[g]++;
+    cohort_arrived();
+    if (g_admit.head[g]->async && admit_lane(g) >= 0)
+        pthread_cond_signal(&g_admit.work);
+}
+
+static int async_expired(const struct efs_put_async *a)
+{
+    if (efs_progress_cancelled(a->rec)) return 1;
+    if (!a->deadline && !a->absolute_ms) return 0;
+    uint64_t now = efs_wait_now_ms();
+    return (a->deadline && now >= a->deadline) ||
+           (a->absolute_ms && now >= a->absolute_ms);
+}
+
+/* Enter and return holding g_admit.mu. A dispatcher borrows the first
+ * parked job's scope. A synchronous sender retains its own scope. */
+static void admit_send(uint32_t g, int lane, struct efs_put_admit_cohort *mine,
+                       struct efs_wait_scope *joined)
+{
+    int first = !g_admit.sending[g];
+    g_admit.sending[g] |= 1u << lane;
+    /* The queued follow the sender's record: a sender without a scope takes
+     * one for its batch, ending where its thread deadline does. */
+    struct efs_wait_scope own;
+    const int unscoped = !efs_wait_current();
+    if (unscoped) {
+        efs_wait_scope_enter(&own, efs_client_rpc_deadline_ms());
+        own.follow_only = 1; /* the batch keeps its own caps */
+    }
+    efs_watch_set(&g_admit.sender[g][lane], efs_wait_record(), &g_admit.answered);
+    if (first && mine && mine->running) {
+        struct timespec until;
+        admit_deadline(&until, EFS_PUT_ADMIT_LINGER_US);
+        g_admit.collecting[g] = 1;
+        while (mine->running && g_admit.queued[g] < EFS_PUT_TICKET_BATCH_MAX &&
+               pthread_cond_timedwait(&g_admit.cv, &g_admit.mu, &until) == 0)
+            ;
+        g_admit.collecting[g] = 0;
+    }
+#if EFS_PUT_PHASE_DIAGNOSTICS
+    uint64_t picked = admit_now(), sent = picked, answered = picked;
+#endif
+    struct admit_slot *take[EFS_PUT_TICKET_BATCH_MAX];
+    struct efs_put_ticket batch[EFS_PUT_TICKET_BATCH_MAX];
+    uint32_t n = 0, mask = 0;
+    while (g_admit.head[g] && n < EFS_PUT_TICKET_BATCH_MAX) {
+        take[n] = g_admit.head[g];
+        g_admit.head[g] = take[n]->next;
+        batch[n] = *take[n]->ticket;
+        take[n]->taken = lane + 1;
+        n++;
+    }
+    if (!g_admit.head[g]) g_admit.tail[g] = &g_admit.head[g];
+    g_admit.queued[g] -= n;
+    if (first && g_admit.queued[g] >= ADMIT_OVERLAP_MIN) {
+        efs_cv_broadcast(&g_admit.answered);
+        pthread_cond_broadcast(&g_admit.cv);
+    }
+    if (g_admit.head[g]) pthread_cond_signal(&g_admit.work);
+    pthread_mutex_unlock(&g_admit.mu);
+    int rc = EFS_ERR_INVAL;
+    /* Expired and cancelled jobs never enter the RPC. Keep a position
+     * per entry because excluding one changes the returned mask indices. */
+    uint32_t used = 0;
+    int position[EFS_PUT_TICKET_BATCH_MAX];
+    for (uint32_t i = 0; i < n; i++) {
+        struct efs_put_async *a = take[i]->async;
+        if (a && async_expired(a)) {
+            position[i] = -1;
+        } else {
+            position[i] = (int)used;
+            if (used != i) batch[used] = batch[i];
+            used++;
+        }
+    }
+    if (used >= 2) {
+        for (uint32_t i = 0; i < used; i++) ledger_mark_sent(batch[i].id.seq);
+#if EFS_PUT_PHASE_DIAGNOSTICS
+        sent = admit_now();
+#endif
+        rc = efs_client_rpc_put_ticket_batch(batch, used, 0, &mask);
+#if EFS_PUT_PHASE_DIAGNOSTICS
+        answered = admit_now();
+        admit_count(g, BATCHES, 1);
+        admit_count(g, BATCH_TICKETS, used);
+        admit_count(g, SEND_NS, answered - sent);
+        if (rc != EFS_OK) admit_count(g, RPC_ERRORS, 1);
+#endif
+        if (ticket_debug())
+            fprintf(stderr, "put-ticket admit batch group=%u n=%u mask=%#x rc=%d\n",
+                    g, used, mask, rc);
+    }
+    struct efs_put_async *ready[EFS_PUT_TICKET_BATCH_MAX];
+    int results[EFS_PUT_TICKET_BATCH_MAX];
+    uint32_t nr = 0;
+    pthread_mutex_lock(&g_admit.mu);
+    for (uint32_t i = 0; i < n; i++) {
+        struct admit_slot *slot = take[i];
+        int result = position[i] < 0 ? EFS_ERR_BUSY :
+                     rc == EFS_OK && (mask >> position[i] & 1u);
+#if EFS_PUT_PHASE_DIAGNOSTICS
+        admit_count(g, TICKETS, 1);
+        admit_count(g, QUEUE_NS, picked - slot->queued_ns);
+        admit_count(g, DISPATCH_NS, sent - picked);
+        admit_count(g, BATCH_NS, answered - sent);
+        if (!result) admit_count(g, FALLBACKS, 1);
+        if (slot->async) slot->async->answered_ns = answered;
+        else slot->answered_ns = answered;
+#endif
+        if (slot->async) {
+            ready[nr] = slot->async;
+            results[nr++] = result;
+            slot->next = g_admit.available;
+            g_admit.available = slot;
+        } else {
+            slot->admitted = result;
+            slot->done = 1;
+        }
+    }
+    g_admit.sending[g] &= ~(1u << lane);
+    g_admit.batches[g]++;
+    efs_watch_drop(&g_admit.sender[g][lane]); /* before the sender can leave */
+    if (unscoped) efs_wait_scope_leave(&own);
+    efs_cv_broadcast(&g_admit.answered);
+    pthread_cond_broadcast(&g_admit.cv);
+    pthread_cond_signal(&g_admit.work);
+    /* Leave the borrowed scope before the callback can retire its owner. */
+    if (joined) efs_wait_scope_leave(joined);
+    if (nr) {
+        /* No slot survives unlocking: it can be reused immediately. */
+        pthread_mutex_unlock(&g_admit.mu);
+        for (uint32_t i = 0; i < nr; i++)
+            ready[i]->done(ready[i], results[i]);
+        pthread_mutex_lock(&g_admit.mu);
+    }
+}
+
+static void *admit_dispatch(void *unused)
+{
+    (void)unused;
+    pthread_mutex_lock(&g_admit.mu);
+    for (;;) {
+        unsigned i;
+        for (i = 0; i < ADMIT_GROUPS; i++) {
+            uint32_t g = (g_admit.cursor + i) % ADMIT_GROUPS;
+            struct admit_slot *head = g_admit.head[g];
+            int lane = admit_lane(g);
+            if (!head || !head->async || lane < 0) continue;
+            g_admit.cursor = (g + 1) % ADMIT_GROUPS;
+            struct efs_put_async *a = head->async;
+            struct efs_wait_scope joined;
+            efs_wait_scope_join(&joined, a->rec, a->absolute_ms);
+            efs_client_rpc_set_deadline_ms(a->deadline);
+            admit_send(g, lane, a->cohort, &joined);
+            efs_client_rpc_set_deadline_ms(0);
+            break;
+        }
+        if (i < ADMIT_GROUPS) continue;
+        if (g_admit.stopping) break;
+        pthread_cond_wait(&g_admit.work, &g_admit.mu);
+    }
+    pthread_mutex_unlock(&g_admit.mu);
+    return NULL;
+}
+
+static pthread_once_t dispatch_once = PTHREAD_ONCE_INIT;
+static void dispatch_start(void)
+{
+    pthread_mutex_lock(&g_admit.mu);
+    for (size_t i = 0; i < sizeof(g_admit.slots) / sizeof(g_admit.slots[0]); i++) {
+        g_admit.slots[i].next = g_admit.available;
+        g_admit.available = &g_admit.slots[i];
+    }
+    while (!g_admit.stopping && g_admit.threads < ADMIT_DISPATCHERS &&
+           !pthread_create(&g_admit.dispatch[g_admit.threads], NULL, admit_dispatch, NULL))
+        g_admit.threads++;
+    pthread_mutex_unlock(&g_admit.mu);
+}
+
+/* Teardown follows draining the PUT pool. Later callers, if any, use
+ * synchronous admission. */
+void efs_client_put_async_stop(void)
+{
+    pthread_mutex_lock(&g_admit.mu);
+    if (g_admit.stopping) {
+        pthread_mutex_unlock(&g_admit.mu);
+        return;
+    }
+    g_admit.stopping = 1;
+    unsigned threads = g_admit.threads;
+    g_admit.threads = 0;
+    pthread_cond_broadcast(&g_admit.work);
+    pthread_mutex_unlock(&g_admit.mu);
+    for (unsigned i = 0; i < threads; i++) pthread_join(g_admit.dispatch[i], NULL);
+#if EFS_PUT_PHASE_DIAGNOSTICS
+    for (uint32_t g = 0; g < ADMIT_GROUPS; g++) {
+        if (!__atomic_load_n(&admit_counts[g][TICKETS], __ATOMIC_RELAXED)) continue;
+        fprintf(stderr, "ADMIT_SPLIT %u", g);
+        for (unsigned i = 0; i < ADMIT_COUNT; i++)
+            fprintf(stderr, " %llu", (unsigned long long)__atomic_load_n(&admit_counts[g][i], __ATOMIC_RELAXED));
+        fprintf(stderr, "\n");
+    }
+#endif
+}
+
 /* 1 when a batch admitted *t; 0: use the single form; an error: the wait for
  * a sender ended before one took *t, which was not sent. */
 static int admit_batched(struct efs_put_ticket *t)
 {
     uint32_t g = efs_raft_shard_group(ticket_shard(t));
-    struct admit_slot me = {NULL, t, 0, 0, 0};
+    struct admit_slot me = {.ticket = t};
+#if EFS_PUT_PHASE_DIAGNOSTICS
+    me.queued_ns = admit_now();
+#endif
     struct efs_put_admit_cohort *mine = tl_cohort;
 
     if (g >= ADMIT_GROUPS) return 0;
     pthread_mutex_lock(&g_admit.mu);
-    if (!g_admit.tail[g]) g_admit.tail[g] = &g_admit.head[g];
-    *g_admit.tail[g] = &me;
-    g_admit.tail[g] = &me.next;
-    g_admit.queued[g]++;
-    cohort_arrived();
+    admit_enqueue(g, &me);
     int follow = efs_wait_current() != NULL, ended = EFS_OK;
     uint64_t batches = g_admit.batches[g];
     struct efs_progress sender;
@@ -610,65 +856,14 @@ static int admit_batched(struct efs_put_ticket *t)
             follow = 0; /* the sender reads the slot until its batch is answered */
             continue;
         }
-        int first = !g_admit.sending[g];
-        g_admit.sending[g] |= 1u << lane;
-        /* The queued follow the sender's record: a sender without a scope takes
-         * one for its batch, ending where its thread deadline does. */
-        struct efs_wait_scope own;
-        const int unscoped = !efs_wait_current();
-        if (unscoped) {
-            efs_wait_scope_enter(&own, efs_client_rpc_deadline_ms());
-            own.follow_only = 1; /* the batch keeps its own caps */
-        }
-        efs_watch_set(&g_admit.sender[g][lane], efs_wait_record(), &g_admit.answered);
-        if (first && mine && mine->running) {
-            struct timespec until;
-            admit_deadline(&until, EFS_PUT_ADMIT_LINGER_US);
-            g_admit.collecting[g] = 1;
-            while (mine->running && g_admit.queued[g] < EFS_PUT_TICKET_BATCH_MAX &&
-                   pthread_cond_timedwait(&g_admit.cv, &g_admit.mu, &until) == 0)
-                ;
-            g_admit.collecting[g] = 0;
-        }
-        struct admit_slot *take[EFS_PUT_TICKET_BATCH_MAX];
-        struct efs_put_ticket batch[EFS_PUT_TICKET_BATCH_MAX];
-        uint32_t n = 0, mask = 0;
-        while (g_admit.head[g] && n < EFS_PUT_TICKET_BATCH_MAX) {
-            take[n] = g_admit.head[g];
-            g_admit.head[g] = take[n]->next;
-            batch[n] = *take[n]->ticket;
-            take[n]->taken = lane + 1;
-            n++;
-        }
-        if (!g_admit.head[g]) g_admit.tail[g] = &g_admit.head[g];
-        g_admit.queued[g] -= n;
-        if (first && g_admit.queued[g] >= ADMIT_OVERLAP_MIN) {
-            efs_cv_broadcast(&g_admit.answered);
-            pthread_cond_broadcast(&g_admit.cv);
-        }
-        pthread_mutex_unlock(&g_admit.mu);
-        int rc = EFS_ERR_INVAL;
-        if (n >= 2) {
-            for (uint32_t i = 0; i < n; i++) ledger_mark_sent(batch[i].id.seq);
-            rc = efs_client_rpc_put_ticket_batch(batch, n, 0, &mask);
-            if (ticket_debug())
-                fprintf(stderr, "put-ticket admit batch group=%u n=%u mask=%#x rc=%d\n",
-                        g, n, mask, rc);
-        }
-        pthread_mutex_lock(&g_admit.mu);
-        for (uint32_t i = 0; i < n; i++) {
-            take[i]->admitted = rc == EFS_OK && (mask >> i & 1u);
-            take[i]->done = 1;
-        }
-        g_admit.sending[g] &= ~(1u << lane);
-        g_admit.batches[g]++;
-        efs_watch_drop(&g_admit.sender[g][lane]); /* before the sender can leave */
-        if (unscoped) efs_wait_scope_leave(&own);
-        efs_cv_broadcast(&g_admit.answered);
-        pthread_cond_broadcast(&g_admit.cv);
+        admit_send(g, lane, mine, NULL);
     }
     efs_wait_end(&wait, &sender);
     pthread_mutex_unlock(&g_admit.mu);
+#if EFS_PUT_PHASE_DIAGNOSTICS
+    if (me.done) admit_count(g, RETURN_NS, admit_now() - me.answered_ns);
+    else admit_count(g, REJECTED, 1);
+#endif
     return ended != EFS_OK ? ended : me.admitted;
 }
 
@@ -680,7 +875,7 @@ static int operation_stalled_out(void)
     return efs_wait_over(&w);
 }
 
-int efs_client_put_admit(efs_ino_t ino, uint32_t ci,
+static int admit_prepare(efs_ino_t ino, uint32_t ci,
                          const efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
                          const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE],
                          uint32_t frag_len, uint32_t delta_off, uint32_t delta_len,
@@ -694,25 +889,37 @@ int efs_client_put_admit(efs_ino_t ino, uint32_t ci,
     if (rc != EFS_OK) return rc;
     rc = ledger_add(ino, ci, gen, nodes, checksums, frag_len, delta_off, delta_len, order, out);
     if (rc != EFS_OK) return rc;
-    /* From here the ticket may be admitted: it stays in the ledger until a
-     * settle retires it, whatever this call returns. The lane shard must
-     * know this session first (K5); the client caches that per shard. */
-    uint32_t state = 0;
+    /* The lane shard must know this session first (K5). A registration
+     * failure means the ticket was never offered and can leave immediately. */
     rc = efs_client_session_admit(ticket_shard(out), &out->id);
-    if (rc == EFS_OK) {
-        int batched = admit_batched(out);
-        if (batched > 0)
-            return EFS_OK;
-        rc = batched; /* 0 is EFS_OK: the single form */
-    }
+    if (rc != EFS_OK) efs_client_put_release(out->id.seq, 0);
+    return rc;
+}
+
+/* A lone or unconfirmed ticket uses the original single admission path. */
+static int admit_single(struct efs_put_ticket *out, int rc)
+{
+    efs_ino_t ino = out->ino;
+    uint32_t ci = out->ci;
     if (rc == EFS_OK) ledger_mark_sent(out->id.seq);
+    uint32_t state = 0;
     struct stream_wait full = {NULL, out->id.seq, 0};
     struct efs_wait wait;
     uint64_t wait_end = 0;
     int enlisted = 0;
     /* tries counts the retries no event of this mount leads to. */
     for (unsigned tries = 0; rc == EFS_OK;) {
+#if EFS_PUT_PHASE_DIAGNOSTICS
+        uint64_t before = admit_now();
+#endif
         rc = efs_client_rpc_put_ticket(out, 0, &state);
+#if EFS_PUT_PHASE_DIAGNOSTICS
+        uint32_t g = efs_raft_shard_group(ticket_shard(out));
+        if (g < ADMIT_GROUPS) {
+            admit_count(g, SINGLE_NS, admit_now() - before);
+            admit_count(g, SINGLES, 1);
+        }
+#endif
         /* UNREGISTERED: this lane shard has not admitted the session (K5). */
         if ((rc == EFS_ERR_UNREGISTERED || rc == EFS_ERR_NOT_FOUND) && tries < 8) {
             rc = efs_client_session_admit(ticket_shard(out), &out->id);
@@ -749,6 +956,69 @@ int efs_client_put_admit(efs_ino_t ino, uint32_t ci,
                 (unsigned long long)ino, ci, (unsigned long long)out->id.seq,
                 ticket_shard(out), rc, state);
     return rc;
+}
+
+static int admit_sync(struct efs_put_ticket *out)
+{
+    int batched = admit_batched(out);
+    return batched > 0 ? EFS_OK : admit_single(out, batched);
+}
+
+int efs_client_put_admit(efs_ino_t ino, uint32_t ci,
+                         const efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
+                         const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE],
+                         uint32_t frag_len, uint32_t delta_off, uint32_t delta_len,
+                         struct efs_put_ticket *out)
+{
+    int rc = admit_prepare(ino, ci, nodes, checksums, frag_len, delta_off, delta_len, out);
+    return rc == EFS_OK ? admit_sync(out) : rc;
+}
+
+int efs_client_put_async_start(struct efs_put_async *a, efs_ino_t ino, uint32_t ci,
+                               const efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
+                               const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE],
+                               uint32_t frag_len, uint32_t delta_off, uint32_t delta_len, int *rc)
+{
+    *rc = admit_prepare(ino, ci, nodes, checksums, frag_len, delta_off, delta_len, &a->ticket);
+    if (*rc != EFS_OK) return 0;
+    uint32_t g = efs_raft_shard_group(ticket_shard(&a->ticket));
+    a->rec = efs_wait_record();
+    a->cohort = tl_cohort;
+    a->deadline = efs_client_rpc_deadline_ms();
+    a->absolute_ms = efs_wait_scope_end_ms();
+    pthread_once(&dispatch_once, dispatch_start);
+#if EFS_PUT_PHASE_DIAGNOSTICS
+    uint64_t queued = admit_now();
+#endif
+    pthread_mutex_lock(&g_admit.mu);
+    struct admit_slot *slot = g_admit.available;
+    if (!slot || !g_admit.threads || g >= ADMIT_GROUPS) {
+        pthread_mutex_unlock(&g_admit.mu);
+        *rc = admit_sync(&a->ticket);
+        return 0;
+    }
+    g_admit.available = slot->next;
+    *slot = (struct admit_slot){.ticket = &a->ticket, .async = a};
+#if EFS_PUT_PHASE_DIAGNOSTICS
+    slot->queued_ns = queued;
+#endif
+    admit_enqueue(g, slot);
+    pthread_mutex_unlock(&g_admit.mu);
+    return 1;
+}
+
+int efs_client_put_async_finish(struct efs_put_async *a, int batch)
+{
+#if EFS_PUT_PHASE_DIAGNOSTICS
+    uint32_t g = efs_raft_shard_group(ticket_shard(&a->ticket));
+    admit_count(g, RETURN_NS, admit_now() - a->answered_ns);
+#endif
+    if (batch < 0 || async_expired(a)) {
+        efs_client_put_release(a->ticket.id.seq, 0);
+        return batch < 0 ? batch : EFS_ERR_BUSY;
+    }
+    if (batch) return EFS_OK;
+    return admit_single(&a->ticket, EFS_OK);
 }
 
 void efs_client_put_release(uint64_t seq, int landed)
@@ -1203,6 +1473,7 @@ void efs_client_put_settle_kick(void)
 
 void efs_client_put_settle_stop(void)
 {
+    efs_client_put_async_stop();
     pthread_mutex_lock(&g_settle.mu);
     int started = g_settle.started;
     g_settle.stop = 1;

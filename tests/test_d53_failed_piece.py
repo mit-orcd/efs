@@ -23,6 +23,7 @@ Usage: test_d53_failed_piece.py   (EFS_TEST_TSAN / EFS_TEST_SANITIZE pass throug
 """
 import dcache_own
 from pathlib import Path
+from put_worker_slice import inline_upload
 import os
 import re
 import shlex
@@ -114,7 +115,7 @@ static int dcache_put_now(efs_ino_t ino, uint32_t ci, const uint8_t *p, uint32_t
     (void)ino; (void)ci; (void)p; (void)n; (void)bg; (void)q; (void)end; (void)off; (void)len; (void)obs;
     return EFS_ERR_IO;
 }
-''' + '#define dcache_stop_refuses(e) 0 /* K508: no stop here */\n' + fn('dcache_flush_keep') + '\n' + fn('dcache_flush_complete') + '\n' + fn('steal_and_put') + '\n' + fn('chunk_put_worker') + r'''
+''' + '#define dcache_stop_refuses(e) 0 /* K508: no stop here */\n' + fn('dcache_flush_keep') + '\n' + fn('dcache_flush_complete') + '\n' + inline_upload(text) + fn('steal_and_put') + '\n' + fn('chunk_put_worker') + r'''
 int main(void)
 {
     memset(old, 'o', CS);

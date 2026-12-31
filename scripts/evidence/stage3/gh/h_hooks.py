@@ -176,7 +176,8 @@ static int pub_get_locked(efs_ino_t ino, int report, uint64_t end_ms)''')
     p='src/client/put_ticket_owner.c';s=result[p]
     s=scope(s,'efs_client_put_admit','ino, ci, nodes, checksums, frag_len, delta_off, delta_len, out','GHH_ADMIT','ino')
     s=once(s,'    int taken, done, admitted;','    int taken, done, admitted;\n    uint64_t ghh_origin;')
-    s=once(s,'    struct admit_slot me = {NULL, t, 0, 0, 0};','    struct admit_slot me = {NULL, t, 0, 0, 0, ghh_current()};')
+    s=once(s,'    if (!g_admit.tail[g]) g_admit.tail[g] = &g_admit.head[g];',
+           '    me->ghh_origin = ghh_current();\n    if (!g_admit.tail[g]) g_admit.tail[g] = &g_admit.head[g];')
     # In a wait scope a queued ticket waits on the sender here instead.
     s=once(s,'            int rc = efs_wait_cond(&wait, &g_admit.answered, &g_admit.mu, &sender, 0);',
            '''            uint64_t ghh_wait_id=ghh_wait(2,ghh_current());
@@ -184,11 +185,11 @@ static int pub_get_locked(efs_ino_t ino, int report, uint64_t end_ms)''')
             ghh_waited(ghh_wait_id,rc);''')
     s=once(s,'            pthread_cond_wait(&g_admit.cv, &g_admit.mu);',
            '            ghh_cond_wait(&g_admit.cv, &g_admit.mu, ghh_current());')
-    s=once(s,'            rc = efs_client_rpc_put_ticket_batch(batch, n, 0, &mask);',
-           '''            struct ghh_scope ghh_batch=ghh_begin(GHH_ADMIT,0,0);
-            for (uint32_t i=0;i<n;i++) ghh_dependency(take[i]->ghh_origin);
-            rc = efs_client_rpc_put_ticket_batch(batch, n, 0, &mask);
-            ghh_end(&ghh_batch,rc);''')
+    s=once(s,'        rc = efs_client_rpc_put_ticket_batch(batch, used, 0, &mask);',
+           '''        struct ghh_scope ghh_batch=ghh_begin(GHH_ADMIT,0,0);
+        for (uint32_t i=0;i<n;i++) if (position[i]>=0) ghh_dependency(take[i]->ghh_origin);
+        rc = efs_client_rpc_put_ticket_batch(batch, used, 0, &mask);
+        ghh_end(&ghh_batch,rc);''')
     result[p]=s
     return result
 

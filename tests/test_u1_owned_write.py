@@ -36,6 +36,31 @@ def block(text, name):
     return text[a:text.index('\n};', a) + 3]
 
 
+# Retain support for U1_WORKER_SOURCE baseline mutants without a parked path.
+parked_upload = ''
+if 'struct parked_put {' in v:
+    parked_upload = block(v, 'parked_put') + r"""
+#define TEST_PARKED_WORKER
+static int drain, marks, admission_rc;
+void efs_buf_drain_enter(void){assert(!drain);drain=1;}
+void efs_buf_drain_leave(void){assert(drain);drain=0;}
+void put_win_marked(efs_ino_t i,uint32_t c,uint64_t seq){
+ assert(!drain&&windows==1&&i==7&&!c&&seq==last_order);marks++;
+}
+/* The RPC boundary returns control once, then delivers the saved answer.
+ * Use the same transport stub as the synchronous worker after admission. */
+static int dcache_put_now_budgeted(efs_ino_t i,uint32_t c,const uint8_t *p,uint32_t n,
+ uint64_t bg,uint64_t q,uint32_t end,uint32_t off,uint32_t len,
+ const struct efs_chunk_entry *obs,struct parked_put *park){
+ assert(drain&&efs_put_background&&park&&park->job->flush_buf==p);
+ if(!park->queued){park->queued=1;return EFS_OK;}
+ park->queued=0;
+ if(admission_rc)return admission_rc;
+ return dcache_put_now(i,c,p,n,bg,q,end,off,len,obs);
+}
+""" + fn(v, 'pool_upload') + '\n'
+
+
 code = dcache_own.CREDIT + r'''
 #include "client_internal.h"
 extern uint64_t g_dcache_seq; /* K485 */
@@ -151,7 +176,7 @@ int efs_client_put_fragments_parallel(efs_ino_t i,uint32_t c,efs_node_id_t n[EFS
 int dcache_store(efs_ino_t i,uint32_t c,const uint8_t *p,uint32_t n){(void)i;(void)c;(void)p;(void)n;return -1;}
 void frag_ptrs(uint8_t *b,uint32_t n,uint8_t **p){for(int i=0;i<3;i++)p[i]=b+i*n;}
 int assemble_write_chunk(efs_ino_t i,uint64_t old,uint64_t off,const char *p,uint64_t start,uint64_t lo,uint64_t hi,uint32_t n,uint8_t *out,int *z){(void)i;(void)old;(void)off;(void)p;(void)start;(void)lo;(void)hi;(void)n;(void)out;(void)z;return EFS_ERR_IO;}
-''' + fn(v, 'steal_and_put') + '\n' + fn(v, 'chunk_put_worker') + '\n' + fn(legacy.read_text(), 'dcache_flush_slot_inner_budgeted') + r'''
+''' + parked_upload + fn(v, 'steal_and_put') + '\n' + fn(v, 'chunk_put_worker') + '\n' + fn(legacy.read_text(), 'dcache_flush_slot_inner_budgeted') + r'''
 static void reset(void){
  free(g_dcache.e[0].data);own_zap(&g_dcache.e[0]);memset(&g_dcache,0,sizeof(g_dcache));
  g_dcache.e[0]=(struct dcache_ent){.ino=7,.data=malloc(CS),.len=CS,.dirty=1,.have_base=1,.base_gen=EFS_CHUNK_BASE_UNCOND,.pin_held=1,.wend=CS};
@@ -246,6 +271,25 @@ int main(void){
  alloc_failure=0;chunk_put_worker(&j);assert(j.rc==EFS_OK&&!windows&&last_order);exact(g_dcache.e[0].data,'B');
  reset();another_owner=1;chunk_put_worker(&j);assert(j.rc==EFS_OK&&j.deferred&&windows==1&&!puts);
  other.rc=EFS_ERR_IO;assert(dcache_flush_complete(&other,&other_copy,other.flush_len)==EFS_ERR_IO);assert(!windows&&g_dcache.e[0].dirty);exact(g_dcache.e[0].data,'B');
+#ifdef TEST_PARKED_WORKER
+ /* Park and resume the real worker. The caller buffer changes while the
+  * snapshot is parked, so a second patch or a fresh steal cannot pass. */
+ for(int denied=0;denied<=1;denied++){
+  reset();memset(p,'B',CS);marks=0;admission_rc=denied?EFS_ERR_IO:EFS_OK;
+  struct chunk_put_job held={.ino=7,.buf=(char *)p,.end=CS};
+  struct parked_put park={.job=&held};held.park=&park;
+  chunk_put_worker(&held);
+  assert(park.queued&&held.deferred&&held.flush_seq&&held.flush_buf);
+  assert(!drain&&!efs_put_background&&!marks&&!puts&&windows==1&&g_dcache.e[0].snapshots==1);
+  uint64_t order=held.flush_seq;exact(held.flush_buf,'B');memset(p,'C',CS);
+  chunk_put_worker(&held);
+  assert(!park.queued&&!drain&&!efs_put_background&&!held.flush_buf&&held.flush_seq==order);
+  assert(held.rc==EFS_OK&&!windows&&!g_dcache.e[0].snapshots);
+  assert(marks==!denied&&puts==!denied);exact(g_dcache.e[0].data,'B');
+  if(denied)assert(g_dcache.e[0].dirty); /* K252: accepted, retry on flush */
+  else {assert(last_order==order);exact(sent,'B');}
+ }
+#endif
  legacy_tests(0);legacy_tests(1);legacy_tests(2);legacy_tests(3);
  free(g_dcache.e[0].data);g_dcache.e[0].data=NULL;free(p);
  puts("U1 owned worker: order, zero bytes, ACK lifetime, allocation/PUT failure and retry PASS");return 0;

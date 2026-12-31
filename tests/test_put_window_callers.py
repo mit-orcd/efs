@@ -210,7 +210,8 @@ static void failed_write(uint32_t at) {
 }
 void efs_buf_drain_enter(void) {}
 void efs_buf_drain_leave(void) {}
-static int dcache_put_now_budgeted(efs_ino_t ino,uint32_t ci,const uint8_t *body,uint32_t len,uint64_t bg,uint64_t seq,uint32_t end,uint32_t off,uint32_t span,const struct efs_chunk_entry *obs) {
+static int dcache_put_now_budgeted(efs_ino_t ino,uint32_t ci,const uint8_t *body,uint32_t len,uint64_t bg,uint64_t seq,uint32_t end,uint32_t off,uint32_t span,const struct efs_chunk_entry *obs,struct parked_put *park) {
+    assert(!park); /* the slot flush always uses synchronous admission */
     assert(t_slot_put);probe_open(seq);if(put_rc==EFS_OK)slot_ok_seq=seq; /* the slot flush's upload, the only caller here: the K249 hold reaches it */
     assert(!want_end||end==want_end);(void)ino;(void)ci;nputs++;sent_end=end;memcpy(sent,body,len);(void)bg;(void)seq;(void)off;(void)span;(void)obs;
     if(concurrent_dirty){struct dcache_ent *e=&g_dcache.e[0];

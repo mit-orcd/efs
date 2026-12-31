@@ -96,6 +96,7 @@ EXCHANGE
 enum { OVERLAP_QUEUE = 8 };
 static uint64_t overlap_first;
 static unsigned overlap_calls, allow_reply[2];
+static uint64_t reject_single, partial_first;
 #endif
 static int real_requests; /* K397: go through rpc_put_ticket itself */
 int efs_client_rpc_put_ticket(const struct efs_put_ticket *t,int probe,uint32_t *state)
@@ -103,6 +104,7 @@ int efs_client_rpc_put_ticket(const struct efs_put_ticket *t,int probe,uint32_t 
  assert(!probe);*state=0;
 #if BATCH_CASES
  assert(!overlap_first); /* the two successful batches never fall back to singles */
+ if(reject_single){assert(t->id.seq==reject_single);reject_single=0;return EFS_ERR_IO;}
 #endif
  if(real_requests)return rpc_put_ticket(t,1,0,state);
  if(t->id.seq==__atomic_load_n(&refuse_seq,__ATOMIC_ACQUIRE)){
@@ -129,6 +131,10 @@ static int batch_held,batch_release,batch_pulse;static uint32_t batch_n;
 int efs_client_rpc_put_ticket_batch(const struct efs_put_ticket *t,uint32_t n,int settle,uint32_t *mask)
 {(void)t;
 #if BATCH_CASES
+ if(!settle && partial_first){
+  assert(n==2 && t[0].id.seq==partial_first && t[1].id.seq==partial_first+2);
+  *mask=2;return EFS_OK;
+ }
  if(!settle && overlap_first){
   unsigned call=__atomic_fetch_add(&overlap_calls,1,__ATOMIC_ACQ_REL);
   assert(call<2 && n==OVERLAP_QUEUE);
@@ -350,6 +356,98 @@ static void two_batches_finish_in_reverse(void){
  assert(!queued() && g_ledger.n==2*OVERLAP_QUEUE && overlap_calls==2);
  overlap_first=0;
 }
+/* No caller remains in the admission function while either RPC is stopped.
+ * A callback can take the queue lock (a sender must have released it). */
+struct parked { struct efs_put_async op; int batch,called; };
+static void resume(struct efs_put_async *a,int result){
+ struct parked *p=(struct parked *)a;
+ (void)queued();
+ p->batch=result;
+ assert(!__atomic_exchange_n(&p->called,1,__ATOMIC_ACQ_REL));
+}
+static void park(struct parked *p,struct efs_put_admit_cohort *cohort){
+ p->op.done=resume;
+ efs_client_put_cohort_enter(cohort);
+ int rc;
+ assert(efs_client_put_async_start(&p->op,4097,0,nodes,(const uint8_t (*)[EFS_SUM_SIZE])cks,32,0,0,&rc));
+ efs_client_put_cohort_leave();
+}
+static int complete_parked(struct parked *p){
+ UNTIL(__atomic_load_n(&p->called,__ATOMIC_ACQUIRE));
+ return efs_client_put_async_finish(&p->op,p->batch);
+}
+static void parked_replies(void){
+ empty();
+ overlap_first=next_seq;
+ overlap_calls=allow_reply[0]=allow_reply[1]=0;
+ struct parked first[OVERLAP_QUEUE]={0},next[OVERLAP_QUEUE]={0},expired={0};
+ struct efs_wait_scope scope;
+ efs_wait_scope_enter(&scope,0);
+ struct efs_put_admit_cohort hold={.running=1};
+ for(unsigned i=0;i<OVERLAP_QUEUE;i++)park(&first[i],&hold);
+ pthread_mutex_lock(&g_admit.mu);
+ assert(hold.running==1);hold.running=0;pthread_cond_broadcast(&g_admit.cv);
+ pthread_mutex_unlock(&g_admit.mu);
+ UNTIL(__atomic_load_n(&overlap_calls,__ATOMIC_ACQUIRE)==1);
+ for(unsigned i=0;i<OVERLAP_QUEUE;i++)park(&next[i],NULL);
+ UNTIL(__atomic_load_n(&overlap_calls,__ATOMIC_ACQUIRE)==2);
+ deadline=efs_wait_now_ms()+1;
+ park(&expired,NULL);deadline=0;
+ __atomic_add_fetch(&fake_now,1,__ATOMIC_ACQ_REL);
+ __atomic_store_n(&allow_reply[1],1,__ATOMIC_RELEASE);
+ for(unsigned i=0;i<OVERLAP_QUEUE;i++){
+  assert(complete_parked(&next[i])==EFS_OK);
+  assert(!__atomic_load_n(&first[i].called,__ATOMIC_ACQUIRE));
+ }
+ /* The first sender still borrows this operation. An admitted ticket
+  * cancelled before resumption is released for settlement. */
+ efs_wait_cancel(efs_wait_record());
+ __atomic_store_n(&allow_reply[0],1,__ATOMIC_RELEASE);
+ for(unsigned i=0;i<OVERLAP_QUEUE;i++){
+  assert(complete_parked(&first[i])==EFS_ERR_BUSY);
+  struct ledger_entry *e=ledger_find(first[i].op.ticket.id.seq);
+  assert(e && e->sent && !e->putting && e->done);
+ }
+ assert(complete_parked(&expired)==EFS_ERR_BUSY);
+ assert(expired.batch==EFS_ERR_BUSY && !ledger_find(expired.op.ticket.id.seq));
+ efs_wait_scope_leave(&scope);
+ assert(!queued() && overlap_calls==2);
+ overlap_first=0;
+ empty();
+ /* Cancel the middle ticket before dispatch and accept only the last.
+  * Its reply bit changes from position 2 to 1 in the shorter batch. */
+ struct parked partial[3]={0};
+ partial_first=next_seq;
+ hold.running=1;
+ park(&partial[0],&hold);
+ deadline=efs_wait_now_ms()+1;
+ park(&partial[1],&hold);
+ deadline=0;
+ park(&partial[2],&hold);
+ __atomic_add_fetch(&fake_now,1,__ATOMIC_ACQ_REL);
+ pthread_mutex_lock(&g_admit.mu);
+ assert(hold.running==1);hold.running=0;pthread_cond_broadcast(&g_admit.cv);
+ pthread_mutex_unlock(&g_admit.mu);
+ reject_single=partial_first;
+ assert(complete_parked(&partial[0])==EFS_ERR_IO && !reject_single);
+ assert(complete_parked(&partial[1])==EFS_ERR_BUSY && !ledger_find(partial_first+1));
+ assert(complete_parked(&partial[2])==EFS_OK && partial[2].batch==1);
+ partial_first=0;
+ empty();
+ /* A singleton retries the already allocated ticket. The final error
+  * leaves no uploading entry and no callback is repeated at shutdown. */
+ struct parked single={0};
+ park(&single,NULL);
+ reject_single=single.op.ticket.id.seq;
+ assert(complete_parked(&single)==EFS_ERR_IO && !reject_single && single.batch==0);
+ struct ledger_entry *e=ledger_find(single.op.ticket.id.seq);
+ assert(e && e->sent && !e->putting && e->done);
+ efs_client_put_async_stop();
+ struct parked after={0};int rc;
+ after.op.done=resume;
+ assert(!efs_client_put_async_start(&after.op,4097,0,nodes,(const uint8_t (*)[EFS_SUM_SIZE])cks,32,0,0,&rc));
+ assert(!after.called && rc==EFS_OK);
+}
 #else
 #define OLD 4097u /* one more than a full stream, so one can go and it stays full */
 static struct efs_put_ticket old[OLD], other;
@@ -447,6 +545,8 @@ int main(void){
 #elif BATCH_CASES
  a_queued_ticket_follows_its_sender();
  two_batches_finish_in_reverse();
+ parked_replies();
+ puts("parked admissions: reverse replies, deadline, cancellation, refusal, drain and sync fallback PASS");
  puts("K171 ticket batch: two concurrent sends, reverse replies, only an unsent ticket can time out PASS");
  puts("K171 ticket batch: a queued ticket follows its sender's progress and the batches ahead, leaves after B unsent, and stays while a sender holds it PASS");
 #else

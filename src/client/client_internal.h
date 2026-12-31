@@ -9,6 +9,7 @@
 #include "efs/protocol.h"
 #include "efs/opid.h"
 #include "efs/lock.h"
+#include "efs/put_ticket.h"
 #include <pthread.h>
 #include <sys/types.h>
 #include "progress.h"
@@ -521,6 +522,26 @@ extern __thread int efs_put_background;
 struct efs_put_admit_cohort {
     unsigned running; /* entered, not yet queued or left (under the admit lock) */
 };
+/* Pool jobs own this storage through finish. A queued start returns 1 and
+ * calls done exactly once, possibly before start returns. The callback only
+ * schedules a continuation. Resume with finish in the original operation's
+ * scope, even on cancellation. A 0 return instead gives the final result in rc. */
+struct efs_put_async {
+    struct efs_put_ticket ticket;
+    void (*done)(struct efs_put_async *, int batch);
+    struct efs_progress *rec;
+    struct efs_put_admit_cohort *cohort;
+    uint64_t deadline, absolute_ms;
+#if EFS_PUT_PHASE_DIAGNOSTICS
+    uint64_t answered_ns;
+#endif
+};
+int efs_client_put_async_start(struct efs_put_async *a, efs_ino_t ino, uint32_t ci,
+                               const efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
+                               const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE],
+                               uint32_t frag_len, uint32_t delta_off, uint32_t delta_len, int *rc);
+int efs_client_put_async_finish(struct efs_put_async *a, int batch);
+void efs_client_put_async_stop(void);
 /* Reuse a server-confirmed immutable FileID; does not authorize a PUT. */
 void efs_client_put_fileid_note(efs_ino_t ino, uint64_t generation);
 void efs_client_put_cohort_enter(struct efs_put_admit_cohort *);

@@ -6448,22 +6448,27 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
                                        uint32_t frag_len,
                                        const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE],
                                        uint32_t delta_off, uint32_t delta_len,
-                                       struct efs_put_ticket *ticket)
+                                       struct efs_put_ticket *ticket,
+                                       const struct efs_wait *admitted)
 {
     if (!ticket) return EFS_ERR_INVAL;
-    memset(ticket, 0, sizeof(*ticket));
+    if (!admitted) memset(ticket, 0, sizeof(*ticket));
     uint64_t previous = efs_client_rpc_deadline_ms();
     if (!previous && !efs_wait_current())
         efs_client_rpc_set_deadline_ms(report_clock_ms() + EFS_IO_TIMEOUT_MS);
     struct efs_wait own; /* K171: renewed by this PUT's acknowledgements only */
-    efs_wait_begin(&own);
+    if (admitted) own = *admitted; /* the original wait precedes admission */
+    else efs_wait_begin(&own);
     const uint64_t snap_order = efs_put_snap_order; /* K122: every placement of these bytes carries it */
     efs_put_snap_order = 0;
     const uint64_t refusals = g_put_refusals; /* K176: did this PUT hear "full" */
     int rc = EFS_OK;
-    if (efs_client_rpc_past_deadline()) rc = EFS_ERR_BUSY;
+    if (efs_client_rpc_past_deadline()) {
+        if (admitted) efs_client_put_release(ticket->id.seq, 0);
+        rc = EFS_ERR_BUSY;
+    }
     /* Only an object that has never been sent can change placement. */
-    if (rc == EFS_OK) reroute_untried_fragments(ino, chunk_index, nodes);
+    if (rc == EFS_OK && !admitted) reroute_untried_fragments(ino, chunk_index, nodes);
     /* 2+1 EC requires 3 distinct nodes. On a 1-2 node ring placement wraps and
      * two fragments land on one machine, so a "2-ack quorum" can be a single
      * disk — losing that node loses the chunk. Refuse rather than store
@@ -6487,13 +6492,15 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
         uint32_t quota_mask = 0, away_mask = 0;
         uint64_t ack_seq[EFS_NUM_FRAGMENTS], ack_epoch[EFS_NUM_FRAGMENTS],
             ack_pos[EFS_NUM_FRAGMENTS];
-        efs_put_snap_order = snap_order;
-        struct efs_put_phase_token admit_phase=efs_put_phase_begin(EFS_PP_ADMIT);
-        rc = efs_client_put_admit(ino, chunk_index, nodes, checksums, frag_len,
-                                  delta_off, delta_len, ticket);
-        efs_put_phase_end(admit_phase,rc);
-        if (rc != EFS_OK)
-            break;
+        if (!admitted || placement) {
+            efs_put_snap_order = snap_order;
+            struct efs_put_phase_token admit_phase=efs_put_phase_begin(EFS_PP_ADMIT);
+            rc = efs_client_put_admit(ino, chunk_index, nodes, checksums, frag_len,
+                                      delta_off, delta_len, ticket);
+            efs_put_phase_end(admit_phase,rc);
+            if (rc != EFS_OK)
+                break;
+        }
         struct efs_put_phase_token run_phase=efs_put_phase_begin(EFS_PP_RUN);
         rc = put_fragments_parallel_run(ticket, fragments, &quota_mask, ack_seq, ack_epoch,
                                         ack_pos, &away_mask, &own);
@@ -6615,7 +6622,7 @@ int efs_client_put_fragments_parallel(efs_ino_t ino, uint32_t chunk_index,
     struct efs_put_phase_token body_phase=efs_put_phase_begin(EFS_PP_BODY);
     efs_client_op_silent_clear();
     int rc = put_fragments_parallel_body(ino, chunk_index, nodes, fragments, frag_len, checksums,
-                                         delta_off, delta_len, ticket);
+                                         delta_off, delta_len, ticket, NULL);
     efs_client_op_silent_clear();
     efs_put_phase_end(body_phase,rc);
     return rc;
@@ -6679,6 +6686,7 @@ struct put_batch {
 };
 
 struct chunk_put_job {
+    struct parked_put *park; /* pool only, never part of the caller's snapshot */
     efs_ino_t ino;
     uint32_t ci;
     uint64_t deadline;
@@ -7462,11 +7470,85 @@ static int dcache_body_first_put(struct dcache_ent *e)
     return first;
 }
 
+/* The worker owns this record until it queues the ticket. Only the original
+ * shard resumes it, after leaving the worker's wait and allocation scopes.
+ * The detached snapshot stays owned and charged. Rebuild its cheap parity on
+ * resume so parked jobs cannot consume the drain's per-worker parity reserve. */
+struct parked_put {
+    struct efs_put_async admission; /* first, for the sender callback */
+    struct chunk_put_job *job;
+    struct parked_put *next;
+    struct efs_wait wait;
+    int shard, batch, queued;
+#if EFS_PUT_PHASE_DIAGNOSTICS
+    uint64_t start;
+#endif
+};
+
+static int park_admit(struct parked_put *p, uint32_t len, uint32_t off, uint32_t span,
+                      const efs_node_id_t *nodes, const uint8_t sums[][EFS_SUM_SIZE],
+                      int *rc)
+{
+    struct chunk_put_job *j = p->job;
+    memcpy(j->nodes, nodes, sizeof(j->nodes));
+    memcpy(j->checksums, sums, sizeof(j->checksums));
+    efs_client_op_silent_clear();
+    efs_wait_begin(&p->wait);
+#if EFS_PUT_PHASE_DIAGNOSTICS
+    struct timespec now;
+    if (!clock_gettime(CLOCK_MONOTONIC, &now))
+        p->start = (uint64_t)now.tv_sec * 1000000000ull + now.tv_nsec;
+#endif
+    reroute_untried_fragments(j->ino, j->ci, j->nodes);
+    *rc = EFS_ERR_NO_QUORUM;
+    if (j->nodes[0] != j->nodes[1] && j->nodes[0] != j->nodes[2] &&
+        j->nodes[1] != j->nodes[2]) {
+        *rc = EFS_ERR_BUSY;
+        if (!efs_client_rpc_past_deadline() && !efs_wait_cancelled()) {
+            efs_put_snap_order = j->flush_seq;
+            p->queued = efs_client_put_async_start(&p->admission, j->ino, j->ci,
+                j->nodes, j->checksums, len, off, span, rc);
+        }
+    }
+    efs_client_op_silent_clear();
+    return p->queued;
+}
+
+/* Charge the wait to the resumed call. No open diagnostic token crosses
+ * a context switch (phase slots are per-thread and strictly nested). */
+static int park_finish(struct parked_put *p, const uint8_t **frags,
+                       uint32_t len, uint32_t off, uint32_t span,
+                       struct efs_put_ticket *ticket, int rc)
+{
+    struct chunk_put_job *j = p->job;
+    struct efs_put_phase_token body = efs_put_phase_begin(EFS_PP_BODY);
+    struct efs_put_phase_token admit = efs_put_phase_begin(EFS_PP_ADMIT);
+#if EFS_PUT_PHASE_DIAGNOSTICS
+    if (p->start) body.start = admit.start = p->start;
+#endif
+    efs_client_op_silent_clear();
+    if (p->queued)
+        rc = efs_client_put_async_finish(&p->admission, p->batch);
+    p->queued = 0;
+    efs_put_phase_end(admit, rc);
+    if (rc == EFS_OK) {
+        *ticket = p->admission.ticket;
+        efs_put_snap_order = j->flush_seq;
+        rc = put_fragments_parallel_body(j->ino, j->ci, j->nodes, frags, len,
+                                         j->checksums, off, span, ticket, &p->wait);
+    } else {
+        efs_wait_end(&p->wait, NULL);
+    }
+    efs_client_op_silent_clear();
+    efs_put_phase_end(body, rc);
+    return rc;
+}
+
 static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *chunk,
                           uint32_t chunk_size, uint64_t base_gen,
                           uint64_t snap_seq, uint32_t snap_end,
                           uint32_t delta_off, uint32_t delta_len,
-                          const struct efs_chunk_entry *obs)
+                          const struct efs_chunk_entry *obs, struct parked_put *park)
 {
     uint32_t stripe = chunk_size;
     uint32_t frag_len;
@@ -7480,8 +7562,15 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
     frag_len = stripe / 2;
     int alloc_rc;
     parity = efs_buf_alloc_result(frag_len, &alloc_rc);
-    if (!parity)
+    if (!parity) {
+        if (park && park->queued) {
+            /* No fragment can follow an admission, even a successful one. */
+            efs_client_put_release(park->admission.ticket.id.seq, 0);
+            efs_wait_end(&park->wait, NULL);
+            park->queued = 0;
+        }
         return alloc_rc;
+    }
 
     uint8_t *frags[EFS_NUM_FRAGMENTS];
     frags[0] = (uint8_t *)(uintptr_t)chunk;
@@ -7490,25 +7579,39 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
     efs_encode_chunk(chunk, chunk_size, stripe, frags);
 
     const uint8_t *cfrags[EFS_NUM_FRAGMENTS] = {frags[0], frags[1], frags[2]};
-    uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
-    int from_zero = efs_bytes_are_zero(chunk, chunk_size);
-    hash_write_fragments(cfrags, frag_len, stripe, from_zero, 0, 0,
-                         stripe, checksums);
-
-    efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
-    efs_place_fragments(g_client.nodes, g_client.node_count, ino, ci, nodes);
+    uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE] = {0};
+    efs_node_id_t nodes[EFS_NUM_FRAGMENTS] = {0};
+    if (!park || !park->queued) {
+        int from_zero = efs_bytes_are_zero(chunk, chunk_size);
+        hash_write_fragments(cfrags, frag_len, stripe, from_zero, 0, 0,
+                             stripe, checksums);
+        efs_place_fragments(g_client.nodes, g_client.node_count, ino, ci, nodes);
+    }
     struct efs_put_ticket ticket;
 #if EFS_FAULTS
     /* K250: a slot PUT held before any fragment is stored (U1 phase "slot-put-pre"); released with L it is refused, storing nothing. */
-    if (t_slot_put && u1_fault_hold("slot-put-pre", ino, ci) == EFS_ERR_IO) {
+    if ((!park || !park->queued) && t_slot_put && u1_fault_hold("slot-put-pre", ino, ci) == EFS_ERR_IO) {
         efs_buf_free(parity, frag_len);
         return EFS_ERR_IO;
     }
 #endif
-    efs_put_snap_order = snap_seq; /* K122: the order of these bytes, for the apply's same-session guard */
-    int rc = efs_client_put_fragments_parallel(ino, ci, nodes, cfrags, frag_len,
+    int rc = EFS_OK;
+    if (park) {
+        if (!park->queued && park_admit(park, frag_len, span ? delta_off : 0,
+                                        span ? delta_len : 0, nodes, checksums, &rc)) {
+            efs_buf_free(parity, frag_len);
+            return EFS_OK; /* pending, the pool still owns this snapshot */
+        }
+        rc = park_finish(park, cfrags, frag_len, span ? delta_off : 0,
+                         span ? delta_len : 0, &ticket, rc);
+        memcpy(nodes, park->job->nodes, sizeof(nodes));
+        memcpy(checksums, park->job->checksums, sizeof(checksums));
+    } else {
+        efs_put_snap_order = snap_seq;
+        rc = efs_client_put_fragments_parallel(ino, ci, nodes, cfrags, frag_len,
                                                checksums, span ? delta_off : 0,
                                                span ? delta_len : 0, &ticket);
+    }
     efs_buf_free(parity, frag_len);
     if (rc != EFS_OK)
         return rc;
@@ -7635,7 +7738,7 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
                  * The byte-backed observation lets the same body publish as
                  * a full image, but only under its own full-image ticket. */
                 return dcache_put_now_budgeted(ino, ci, chunk, chunk_size, base_gen,
-                                               snap_seq, snap_end, 0, 0, obs);
+                                               snap_seq, snap_end, 0, 0, obs, NULL);
             }
         } else {
             efs_client_set_chunk(&g_client.export, ino, ci, nodes, checksums);
@@ -7715,7 +7818,7 @@ static int dcache_put_now(efs_ino_t ino, uint32_t ci, const uint8_t *chunk,
     int rc;
     efs_buf_drain_enter();
     rc = dcache_put_now_budgeted(ino, ci, chunk, chunk_size, base_gen,
-                                  snap_seq, snap_end, delta_off, delta_len, obs);
+                                  snap_seq, snap_end, delta_off, delta_len, obs, NULL);
     efs_buf_drain_leave();
     if (rc == EFS_OK) /* K249: its record, if it made one, is marked (7031): a stored chunk's wait ends here */
         put_win_marked(ino, ci, snap_seq);
@@ -13523,6 +13626,8 @@ static struct {
     struct efs_line room;  /* producers waiting for a slot, in order */
     struct efs_watch busy; /* of the record of the worker's job */
     struct chunk_put_job *q[PUT_POOL_QDEPTH];
+    struct parked_put *ready, *last;
+    unsigned pending; /* admissions whose callbacks still owe this shard a job */
     int head, tail, count;
     int idle; /* no job running and none queued; written under mu, read without */
 } g_put_sh[EFS_WRITE_PIPELINE];
@@ -13546,22 +13651,90 @@ static void put_pool_complete(struct chunk_put_job *job)
     pthread_mutex_unlock(&bp->mu);
 }
 
+#define PUT_PARK_LIMIT (2u * EFS_WRITE_PIPELINE)
+static unsigned park_waiting;
+#if EFS_PUT_PHASE_DIAGNOSTICS
+static unsigned park_peak;
+static uint64_t park_fallback, park_total, park_inline;
+static void __attribute__((destructor)) park_report(void)
+{
+    fprintf(stderr, "T1_POOL parked=%llu fallback=%llu inline=%llu high=%u left=%u\n",
+            (unsigned long long)park_total, (unsigned long long)park_fallback,
+            (unsigned long long)park_inline, park_peak, park_waiting);
+}
+#endif
+
+/* Sender callback. Never run the continuation here: it may need blocking
+ * I/O, and the submitting worker may still be unwinding its scopes. */
+static void park_answer(struct efs_put_async *a, int batch)
+{
+    struct parked_put *p = (struct parked_put *)a;
+    __typeof__(g_put_sh[0]) *sh = &g_put_sh[p->shard];
+    pthread_mutex_lock(&sh->mu);
+    p->batch = batch;
+    if (sh->last) sh->last->next = p;
+    else sh->ready = p;
+    sh->last = p;
+    pthread_cond_signal(&sh->cv);
+    pthread_mutex_unlock(&sh->mu);
+}
+
+/* Reserve before publishing the callback. A full queue or allocation
+ * failure leaves the synchronous path available. */
+static struct parked_put *park_reserve(struct chunk_put_job *j, int shard)
+{
+    unsigned n = __atomic_load_n(&park_waiting, __ATOMIC_RELAXED);
+    while (n < PUT_PARK_LIMIT) {
+        if (!__atomic_compare_exchange_n(&park_waiting, &n, n+1, 1,
+                                         __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+            continue;
+        struct parked_put *p = calloc(1, sizeof(*p));
+        if (p) {
+            p->shard = shard;
+            p->job = j;
+            p->admission.done = park_answer;
+#if EFS_PUT_PHASE_DIAGNOSTICS
+            unsigned high = __atomic_load_n(&park_peak, __ATOMIC_RELAXED);
+            while (high <= n && !__atomic_compare_exchange_n(&park_peak, &high,
+                       n+1, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+                ;
+#endif
+            return p;
+        }
+        __atomic_sub_fetch(&park_waiting, 1, __ATOMIC_RELAXED);
+        break;
+    }
+#if EFS_PUT_PHASE_DIAGNOSTICS
+    __atomic_fetch_add(&park_fallback, 1, __ATOMIC_RELAXED);
+#endif
+    return NULL;
+}
+
 static void *put_pool_thread(void *arg)
 {
     int si = (int)(intptr_t)arg;
     for (;;) {
         struct chunk_put_job *job;
-
-        pthread_mutex_lock(&g_put_sh[si].mu);
-        while (g_put_sh[si].count == 0 && !__atomic_load_n(&g_put_pool.shutdown, __ATOMIC_ACQUIRE))
-            pthread_cond_wait(&g_put_sh[si].cv, &g_put_sh[si].mu);
-        if (__atomic_load_n(&g_put_pool.shutdown, __ATOMIC_ACQUIRE) && g_put_sh[si].count == 0) {
-            pthread_mutex_unlock(&g_put_sh[si].mu);
-            return NULL;
+        __typeof__(g_put_sh[0]) *sh = &g_put_sh[si];
+        pthread_mutex_lock(&sh->mu);
+        while (!sh->ready && !sh->count) {
+            if (!sh->pending && __atomic_load_n(&g_put_pool.shutdown, __ATOMIC_ACQUIRE)) {
+                pthread_mutex_unlock(&sh->mu);
+                return NULL;
+            }
+            pthread_cond_wait(&sh->cv, &sh->mu);
         }
-        job = g_put_sh[si].q[g_put_sh[si].head];
-        g_put_sh[si].head = (g_put_sh[si].head + 1) % PUT_POOL_QDEPTH;
-        g_put_sh[si].count--;
+        int resume = sh->ready != NULL;
+        if (resume) {
+            job = sh->ready->job;
+            sh->ready = sh->ready->next;
+            if (!sh->ready) sh->last = NULL;
+            sh->pending--;
+        } else {
+            job = sh->q[sh->head];
+            sh->head = (sh->head + 1) % PUT_POOL_QDEPTH;
+            sh->count--;
+        }
         __atomic_store_n(&g_put_sh[si].idle, 0, __ATOMIC_RELAXED);
         efs_line_busy(&g_put_sh[si].room, 0, job->rec);
         efs_line_wake(&g_put_sh[si].room);
@@ -13574,22 +13747,36 @@ static void *put_pool_thread(void *arg)
         uint64_t previous = efs_client_rpc_deadline_ms();
         efs_client_rpc_set_deadline_ms(job->deadline);
         /* K171: a job not started when its operation is cancelled stays so. */
-        if (efs_client_rpc_past_deadline() || efs_progress_cancelled(job->rec)) {
+        if (!resume && (efs_client_rpc_past_deadline() || efs_progress_cancelled(job->rec))) {
             job->rc = EFS_ERR_BUSY;
         } else {
-            efs_client_put_cohort_enter(&job->bp->cohort);
+            if (!resume) efs_client_put_cohort_enter(&job->bp->cohort);
             int alloc_previous = efs_buf_pressure_alloc_scope(job->pressure_alloc);
+            if (!resume) job->park = park_reserve(job, si);
             chunk_put_worker(job);
             efs_buf_pressure_alloc_scope(alloc_previous);
-            efs_client_put_cohort_leave();
+            if (!resume) efs_client_put_cohort_leave();
         }
         efs_client_rpc_set_deadline_ms(previous);
         efs_wait_scope_leave(&joined);
         pthread_mutex_lock(&g_put_sh[si].mu);
         efs_line_idle(&g_put_sh[si].room, 0);
-        __atomic_store_n(&g_put_sh[si].idle, g_put_sh[si].count == 0, __ATOMIC_RELAXED);
-        pthread_mutex_unlock(&g_put_sh[si].mu);
+        int waiting = job->park && job->park->queued;
+        if (waiting) sh->pending++;
+        __atomic_store_n(&sh->idle, !sh->count && !sh->ready, __ATOMIC_RELAXED);
+        pthread_mutex_unlock(&sh->mu);
 
+        if (waiting) {
+#if EFS_PUT_PHASE_DIAGNOSTICS
+            __atomic_fetch_add(&park_total, 1, __ATOMIC_RELAXED);
+#endif
+            continue;
+        }
+        if (job->park) {
+            free(job->park);
+            job->park = NULL;
+            __atomic_sub_fetch(&park_waiting, 1, __ATOMIC_RELAXED);
+        }
         put_pool_complete(job);
     }
 }
@@ -13680,6 +13867,7 @@ static void put_pool_submit(struct chunk_put_job *job, struct put_batch *bp,
     int claimed;
     int si = put_pool_pick(start, &claimed);
 
+    job->park = NULL;
     job->completed = 0;
     job->bp = bp;
     job->deadline = deadline;
@@ -13766,8 +13954,13 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
         for (i = 0; i < batch; i++) {
             if (efs_client_rpc_past_deadline() || efs_wait_cancelled())
                 jobs[i].rc = EFS_ERR_BUSY;
-            else
+            else {
+                jobs[i].park = NULL;
+#if EFS_PUT_PHASE_DIAGNOSTICS
+                if (batch == 1) __atomic_fetch_add(&park_inline, 1, __ATOMIC_RELAXED);
+#endif
                 chunk_put_worker(&jobs[i]);
+            }
         }
         efs_client_rpc_set_deadline_ms(previous);
         return 0;
@@ -13791,35 +13984,51 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
     return 0;
 }
 
-/* Steal ino/ci from the cache and PUT the copy, in the calling worker: a steal
- * that waits (a merge-base fetch, a buffer under pressure) holds up only its own
- * chunk. Returns the steal's result; job->rc is the flush's when it is 1. */
+/* Shared by flush, reclaim and writeback. The caller keeps the snapshot
+ * until the final result. Only a completed upload marks its PUT window. */
+static int pool_upload(struct chunk_put_job *j)
+{
+    if (!j->park)
+        return dcache_put_now(j->ino, j->ci, j->flush_buf, j->flush_len,
+                              j->flush_base_gen, j->flush_seq, j->flush_end,
+                              j->flush_delta_off, j->flush_delta_len,
+                              j->flush_have_obs ? &j->flush_obs : NULL);
+    efs_buf_drain_enter();
+    int rc = dcache_put_now_budgeted(j->ino, j->ci, j->flush_buf, j->flush_len,
+                                    j->flush_base_gen, j->flush_seq, j->flush_end,
+                                    j->flush_delta_off, j->flush_delta_len,
+                                    j->flush_have_obs ? &j->flush_obs : NULL, j->park);
+    efs_buf_drain_leave();
+    if (!j->park->queued && rc == EFS_OK)
+        put_win_marked(j->ino, j->ci, j->flush_seq);
+    return rc;
+}
+
+/* A steal owns the snapshot until its single dcache_flush_complete. */
 static int steal_and_put(struct chunk_put_job *job)
 {
-    struct chunk_put_job snapshot = {0};
     uint8_t *copy = NULL;
-    int have_obs = 0;
-    snapshot.ino = job->ino;
-    snapshot.ci = job->ci;
-    int st = dcache_steal_dirty(job->ino, job->ci, &copy,
-                               &snapshot.flush_len, &snapshot.flush_base_gen,
-                               &snapshot.flush_seq, &snapshot.flush_end,
-                               &snapshot.flush_delta_off,
-                               &snapshot.flush_delta_len, &snapshot.flush_obs,
-                               &have_obs);
-    if (st <= 0)
-        return st;
+    if (!job->park || !job->park->queued) {
+        job->flush_have_obs = 0;
+        int st = dcache_steal_dirty(job->ino, job->ci, &copy,
+                                    &job->flush_len, &job->flush_base_gen,
+                                    &job->flush_seq, &job->flush_end,
+                                    &job->flush_delta_off, &job->flush_delta_len,
+                                    &job->flush_obs, &job->flush_have_obs);
+        if (st <= 0) return st;
+        job->flush_buf = copy;
+    } else {
+        copy = (uint8_t *)job->flush_buf;
+    }
     const int was = efs_put_background;
-    efs_put_background = 1; /* K531: a writeback or reclaim upload */
-    snapshot.rc = dcache_put_now(job->ino, job->ci, copy,
-                                  snapshot.flush_len, snapshot.flush_base_gen,
-                                  snapshot.flush_seq, snapshot.flush_end,
-                                  snapshot.flush_delta_off,
-                                  snapshot.flush_delta_len,
-                                  have_obs ? &snapshot.flush_obs : NULL);
+    efs_put_background = 1;
+    job->rc = pool_upload(job);
     efs_put_background = was;
-    job->rc = dcache_flush_complete(&snapshot, &copy, snapshot.flush_len);
-    return st;
+    if (!job->park || !job->park->queued) {
+        job->rc = dcache_flush_complete(job, &copy, job->flush_len);
+        job->flush_buf = NULL;
+    }
+    return 1;
 }
 
 /* Every writeback job enters the same retained-body ownership path as a
@@ -13831,15 +14040,16 @@ static void *chunk_put_worker(void *arg)
 {
     struct chunk_put_job *job = arg;
     if (job->flush_put) {
-        job->rc = dcache_put_now(job->ino, job->ci, job->flush_buf,
-                                 job->flush_len, job->flush_base_gen,
-                                 job->flush_seq, job->flush_end, job->flush_delta_off,
-                                 job->flush_delta_len,
-                                 job->flush_have_obs ? &job->flush_obs : NULL);
+        job->rc = pool_upload(job);
         return NULL;
     }
     if (job->reclaim_take) {
         job->take_rc = steal_and_put(job);
+        return NULL;
+    }
+    if (job->park && job->park->queued) {
+        (void)steal_and_put(job);
+        job->rc = EFS_OK; /* K252, already accepted by the cache */
         return NULL;
     }
     uint32_t cs = data_chunk_size();
