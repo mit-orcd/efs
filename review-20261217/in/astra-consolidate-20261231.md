@@ -136,30 +136,35 @@ Read for this part: docs/testing/test-plan.md (the table of the three levels and
 it) and docs/testing/release-gate-run-book.md sections 2, 3 and 4 (which groups are in the alpha set, how a
 tree is laid out and built on a host, where run, store, TMPDIR and mount directories go, the order of the
 run). That page was written for an earlier head: wherever it names a commit, read H; wherever it names a
-host, the tracker decides (below).
+host, the tracker decides (below); fcstor005 is usable again.
 Hosts, only through the tracker, activity `cluster`, at most 8 jobs on a host, each hold given back when its
 lane ends: for the TCP lanes any of fcstor003, fcstor005, fcstor006, fstor007, node9900; for the RDMA lanes
-any of fcstor003, fstor007, node9900, node9901 with their RDMA device; one host without AVX-512 (fcstor012)
-for the second unit run. Not fcstor004, fcstor009, fcstor011, fcstor010. If a host is held, take another of
+any of fcstor003, fstor007, node9900, node9901 with their RDMA device; no unit or mounted test on fcstor007 to fcstor015 (members only there). Not fcstor004, fcstor009, fcstor011, fcstor010. If a host is held, take another of
 the same kind; never wait more than one hour for a lane, then NOTRUN. Never ports 17000 to 17999, 1981,
 29641, 27432, 27433; where a group lets you choose a port base, 26400 to 26499. On node9900 and node9901
 touch nothing under /data1/efs except your own /data1/efs/src/<H>-astra, /data1/efs/runs/astra-cons-* and
 /data1/efs/mounts/astra-cons-*; on node9900 leave /tmp/efs alone. Remove nothing; name what you leave.
-E1. The unit lists as the run book's step 1: on the plain build of H with the private libfuse 3.18.3,
-  EFS_TEST_JOBS=8 EFS_TEST_TARGET=test-all bash scripts/make_test_summary.sh
-once on the host of the TCP lanes and once on fcstor012. tests/test_k211_turn_content.py and
-tests/test_d173_start_order.py are known not to pass on devel; name them, do not count them as passed.
+E1. The unit lists (`make -i -j8 test`, `make -i test-long`, as in part B): if part B ran them on H, cite
+that result and run nothing; otherwise once on H on the host of the TCP lanes. No second host. Known not to
+pass on devel, to be named and not counted as passed: tests/test_k211_turn_content.py,
+tests/test_d173_start_order.py, test_k106_accept_starved; tsan_tsd_destructor is NOTRUN there (toolchain).
  | Host | Passed | Not passed (names) | NOTRUN (names, reason) |
-E2. The groups of the alpha set with scripts/candidate_run.py, as the run book's step 4 writes the command:
+E2. Owed by name on the joined head, once each on H, on a host that may carry mounts: the twelve test lines
+that commit 60551c5df8 took out of the Makefile (`git show 60551c5df8 -- Makefile` lists them; leave out the
+first line of that list, it belongs to a retired path), and the one line of tests/budgets.tsv whose text
+names K675.
+ | Test line | Result on H |
+E3. The groups of the alpha set with scripts/candidate_run.py, as the run book's step 4 writes the command:
 `--list` shows the groups; the TCP groups and the RDMA groups run at the same time on different hosts, one
 `--dir` per attempt outside Git, each lane with its `--skip` list. Out of the set, as section 2 says: SK, SR,
-DC, MT, Hh and the placeholder groups. The script takes two trees, `--src` and a second one that section 3
-builds alone with its own make target; build both as written there. If your tooling declines the second
-tree, run every group that needs only `--src`, and list the others as NOTRUN "needs the second tree: for the
-gate sessions"; do not build it another way.
-E3. The sanitizer lists on H, unless part B ran them on H: make tsan-check, make asan-check.
-E4. Not yours: the run book's step 8 (the standing clusters belong to other owners) and its section 5.
-Write NOTRUN "tech lead" for them.
+DC, MT, Hh and the placeholder groups. Leave out as well what the run book repeats: the three solo runs of
+its step 1, its step 3 (the second unit run) and its step 8. Any cell that starts from a store of an older
+release is out: this version declines such stores. The script takes two trees, `--src` and a second one that
+section 3 builds alone with its own make target; build both as written there. If your tooling declines the
+second tree, run every group that needs only `--src`, and list the others as NOTRUN "needs the second tree:
+for the gate sessions"; do not build it another way.
+E4. The sanitizer lists on H, unless part B ran them on H: make tsan-check, make asan-check, on an fcstor
+host (not node9900).
 E5. `python3 scripts/candidate_run.py --combine <every dir>` and the combined table as it prints.
 For every group or test that did not pass: its name, its lane and host, the first line of its log that says
 what was expected and what came, and whether the same test passes on a plain devel build 7a1711b8fcea on the
