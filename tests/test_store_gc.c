@@ -94,6 +94,23 @@ static void test_identity(struct efsd_server *s,struct efs_export *ex,uint8_t *b
   assert(!server_read_fragment_with_sum(s,ex,ino,0,0,out,&len,sum,&ok));
   assert(ok==EFS_STORE_SUM_PRESENT&&len==EFS_FRAGMENT_SIZE&&!memcmp(sum,good,sizeof(sum))&&!memcmp(out,body,len));
   uint64_t refused=server_fragment_refusals();
+  /* K592: the digest and record are intact. Even one byte past the
+   * tail page makes this an invalid file, as does a whole extra page. */
+  {
+   const off_t end=EFS_FRAGMENT_SIZE+4096;
+   const off_t extra[]={1,4096};
+   for(int i=0;i<2;i++){
+    assert(!truncate(p[0],end+extra[i]));
+    len=EFS_FRAGMENT_SIZE;
+    uint64_t before=server_fragment_refusals();
+    assert(server_read_fragment_with_sum(s,ex,ino,0,0,out,&len,sum,&ok)==EFS_ERR_FRAG_FORMAT&&!ok);
+    assert(server_fragment_refusals()==before+1);
+   }
+   assert(!truncate(p[0],end));
+   len=EFS_FRAGMENT_SIZE;
+   assert(!server_read_fragment_with_sum(s,ex,ino,0,0,out,&len,sum,&ok));
+   assert(ok==EFS_STORE_SUM_PRESENT&&len==EFS_FRAGMENT_SIZE&&!memcmp(out,body,len));
+  }
   /* Object swap: chunk 1's complete, self-consistent file under chunk 0's
    * name. Same payload bytes and digest: only identity can tell. */
   copy_file(p[1],p[0]);len=EFS_FRAGMENT_SIZE;
@@ -259,6 +276,14 @@ static void test_root_probe(const uint8_t *body)
   efs_tls_write_root=pair[i][0]; /* last: the location cache now names it */
   assert(!server_write_fragment_with_sum_sync(&s,&ex,600,hc,0,body,EFS_FRAGMENT_SIZE,sum));
   fragment_path_at(&s,(uint32_t)pair[i][0],&ex,600,hc,0,torn,sizeof(torn));
+  /* K592: an oversized home copy never hides a good one on another root. */
+  if(i==0){
+   uint64_t before=server_fragment_refusals();
+   assert(!truncate(torn,EFS_FRAGMENT_SIZE+4096+1));
+   assert(!probe_get(&s,&ex,600,hc,body,out));
+   assert(server_fragment_refusals()==before+1);
+   frag_loc_note(ex.id,600,hc,0,efs_tls_chunk_gen,(uint32_t)pair[i][0]);
+  }
   assert(!truncate(torn,EFS_FRAGMENT_SIZE/2));
   uint8_t got[EFS_SUM_SIZE];uint32_t len=EFS_FRAGMENT_SIZE;int ok=0;
   assert(!server_read_fragment_with_sum(&s,&ex,600,hc,0,out,&len,got,&ok)); /* cache hit */
