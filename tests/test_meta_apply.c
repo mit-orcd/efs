@@ -7783,6 +7783,12 @@ static void test_reap_bounded_exact_keys(void)
         CHECK(efs_kv_batch(kv,&item,1)==EFS_OK,"bounded reap seed");
     }
     CHECK(efs_meta_reap_select(kv,ino,gen,keys,&n)==EFS_OK && n==8,"bounded reap selects eight");
+    CHECK(efs_meta_apply_reap_batch(kv,ino,gen,NULL,0)==EFS_ERR_BUSY,
+          "empty proposal cannot skip reservations");
+    efs_kv_key_reap(efs_kv_anchor_shard(efs_kv_inode_shard(ino)),ino,key,&kl);
+    vl=sizeof(value);
+    CHECK(efs_kv_get(kv,key,kl,value,&vl)==EFS_OK && vl==sizeof(marker) &&
+          !memcmp(value,marker,vl),"busy reap retains marker with reservations");
     memcpy(retry,keys,sizeof(keys));
     CHECK(efs_kv_mem_fail_next_batch(kv)==EFS_OK,"bounded reap fail atomic write");
     CHECK(efs_meta_apply_reap_batch(kv,ino,gen,keys,n)==EFS_ERR_IO,"bounded reap failure propagated");
@@ -7797,6 +7803,12 @@ static void test_reap_bounded_exact_keys(void)
     CHECK(efs_meta_apply_reap_batch(kv,ino,gen,retry,1)==EFS_ERR_INVAL,"cross inode key rejected");
     CHECK(efs_meta_apply_reap_batch(kv,ino,gen,keys,n)==EFS_ERR_BUSY,"second batch retains marker");
     CHECK(efs_meta_reap_select(kv,ino,gen,keys,&n)==EFS_OK && n==3,"last receipt batch");
+    CHECK(efs_meta_apply_reap_batch(kv,ino,gen,NULL,0)==EFS_ERR_BUSY,
+          "empty proposal cannot skip remaining receipts");
+    efs_kv_key_reap(efs_kv_anchor_shard(efs_kv_inode_shard(ino)),ino,key,&kl);
+    vl=sizeof(value);
+    CHECK(efs_kv_get(kv,key,kl,value,&vl)==EFS_OK && vl==sizeof(marker) &&
+          !memcmp(value,marker,vl),"busy reap retains marker with remaining receipts");
     CHECK(efs_meta_apply_reap_batch(kv,ino,gen,keys,n)==EFS_OK,"last batch finalizes");
     CHECK(efs_meta_apply_reap_batch(kv,ino,gen,keys,n)==EFS_OK,"last batch replay");
     efs_kv_key_reap(efs_kv_anchor_shard(efs_kv_inode_shard(ino)),ino,key,&kl);vl=sizeof(value);
@@ -11096,6 +11108,29 @@ static void k269_wrap(struct efs_kv *kv)
     k269.wrapped.scan = NULL;
     k269.wrapped.scan_from = NULL;
 }
+/* An empty proposal must prove both append prefixes empty locally, once.
+ * Reuse the read log to distinguish a duplicate scan from a missing check. */
+static void test_reap_empty_scans(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    CHECK(kv != NULL, "empty reap store");
+    if (!kv) return;
+    k269_wrap(kv);
+    k269.gets = k269.scans = k269.nread = 0;
+    kv->ops = &k269.wrapped;
+    int rc = efs_meta_apply_reap_batch(kv, 70001, 9, NULL, 0);
+    kv->ops = k269.real;
+    unsigned reservations = 0, receipts = 0;
+    for (unsigned i = 0; i < k269.nread; i++) {
+        if (!k269.read[i].prefix) continue;
+        reservations += k269.read[i].key[2] == EFS_KV_KIND_APPEND_RSV;
+        receipts += k269.read[i].key[2] == EFS_KV_KIND_APPEND_RECEIPT;
+    }
+    CHECK(rc == EFS_OK && reservations == 1 && receipts == 1,
+          "one local scan of each append prefix for an empty reap");
+    efs_kv_mem_free(kv);
+}
+
 /* One cached GETATTR; returns the KV calls it made. */
 static unsigned k269_ask(struct efs_kv *kv, efs_ino_t ino, struct efs_meta_stat *st,
                          uint64_t *rev, uint64_t *epoch, int *rc)
@@ -12484,6 +12519,7 @@ int main(int argc, char **argv)
     RUN(test_lookup_path);
     RUN(test_gc_reap);
     RUN(test_reap_bounded_exact_keys);
+    RUN(test_reap_empty_scans);
     RUN(test_gc_fold_live_alias);
     RUN(test_content_fence_prepared_writers);
     RUN(test_w36_split_source_snapshots);
