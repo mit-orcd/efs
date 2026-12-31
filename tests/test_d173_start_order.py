@@ -27,7 +27,7 @@ int main(int argc, char **argv) {
     FILE *f = fopen(argv[1], "r+b");
     size_t n = f ? fread(b, 1, sizeof(b), f) : 0;
     if (argc != 2 || n < 64) return 1;
-    b[11] = b[11] == 16 ? 18 : 16;
+    b[11] = b[11] == 18 ? 16 : 18;
     efs_hash(b, n - 32, b + n - 32);
     rewind(f);
     return fwrite(b, 1, n, f) != n || fclose(f);
@@ -314,7 +314,7 @@ def main(work):
         for root, mode in ((full, False), (meta, True)):
             subprocess.run([str(age), str(root / "mdraft/identity.bin")], check=True)
             for asked in (mode, not mode):
-                refused(root, asked, "another version (16, this build reads 18)" if mode else "another version (18, this build reads 16)")
+                refused(root, asked, "another version (16, this build reads 18)" if mode else "another version (18, this build reads 19)")
         print("wrong identity version refused in either mode, store unchanged PASS", flush=True)
 
 
