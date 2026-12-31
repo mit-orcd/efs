@@ -27,3 +27,22 @@ findmnt -rn -o TARGET | grep astra-cons
 screen -ls | grep ascons
 curl -sS -H 'Content-Type: application/json' -d '{"session_id":"astra-consolidate-20261231","host":"fcstor003"}' http://127.0.0.1:8765/api/release
 ```
+## C · Both tracker holds returned
+
+| Host | Retained paths | State |
+|---|---|---|
+| Shared | `$HOME/orcd/scratch/efs/astra-cons-20261231/{tcp,tcp3,rdma}` | Formation, nodes.py, per-process logs and status. tcp3 includes old-files, remaining, notes.sh, gc.sh, probes.sh, named.sh, umount.sh and debug.log. Both completed runs have attach.sh, posix.sh and five TSVs. |
+| Shared | Same parent, `d8751349e343/{src,tmp}` and the fixtures, prior, owed, cutoff jobs and logs | Protocol 33 test declarations and K479 link repair. |
+| fcstor012 | `/data1/13/astra-cons-20261231/{tcp,tcp3,rdma}` | First formation and both fresh store sets, n1 through n3 where started. All stopped. |
+| fcstor003 | `/data1/13/astra-cons-20261231/{tcp3,rdma,d8751349e343}` | Private client scratch and fixture stores, K493 displaced directory, logs, journal images, reverted K271/K356 test sources under prior. |
+| fcstor003 | `/tmp/efs/mounts/astra-cons/{tcp,tcp-peer,rdma,rdma-peer,astra-cons-20261231}` | Detached, no remaining test screens. |
+
+```sh
+# After client exit, in the corresponding shared tcp3 and rdma directories
+touch finish
+tail -5 member.log
+findmnt -rn -o TARGET | grep astra-cons
+screen -ls | grep ascons
+curl -sS --max-time 10 -w '\nHTTP %{http_code}\n' -H 'Content-Type: application/json' -d '{"session_id":"astra-consolidate-20261231","host":"fcstor003"}' http://127.0.0.1:8765/api/release
+curl -sS --max-time 10 -w '\nHTTP %{http_code}\n' -H 'Content-Type: application/json' -d '{"session_id":"astra-consolidate-20261231","host":"fcstor012"}' http://127.0.0.1:8765/api/release
+```
