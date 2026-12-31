@@ -879,40 +879,46 @@ static void harvest_recv_wcs(struct ibv_wc *wcs, int n)
                     n, n > 0 ? (int)wcs[0].status : -1,
                     n > 0 ? wcs[0].byte_len : 0);
     }
-    for (int i = 0; i < n; i++) {
-        uint32_t gen = (uint32_t)(wcs[i].wr_id >> 32);
-        uint32_t reg = ((uint32_t)(wcs[i].wr_id >> 8)) & 0xFFFFFF;
-        int buf = (int)(wcs[i].wr_id & 0xFF);
-        if (reg >= EFS_RDMA_MAX_CONNS)
-            continue;
+    /* A CQ poll has at most 32 entries. Amortize registry lookup locking,
+     * but let teardown run between groups of eight. Never retain a pointer
+     * across unlock, even for adjacent completions of the same QP. */
+    for (int begin = 0; begin < n; begin += 8) {
+        int end = n - begin < 8 ? n : begin + 8;
         pthread_mutex_lock(&g_reg_lock);
-        struct efs_rdma_conn *rc = g_conn_reg[reg];
-        if (rc && rc->reg_gen != gen)
-            rc = NULL; /* stale completion from a destroyed QP */
-        if (rc) {
-            if (wcs[i].status != IBV_WC_SUCCESS) {
-                /* A failed RECV takes the whole RC QP to ERR, which also
-                 * kills any send in flight on it. Silent before: the sender
-                 * then looked like an unexplained hang. */
-                static int nrerr;
-                int k = __sync_fetch_and_add(&nrerr, 1);
-                if (k < 10 || (k % 100) == 0)
-                    efs_telemetry_log(0,
-                            "efs: RDMA recv CQE error status=%d (%s) qpn=%u "
-                            "byte_len=%u\n",
-                            (int)wcs[i].status,
-                            ibv_wc_status_str(wcs[i].status),
-                            rc->qp ? rc->qp->qp_num : 0, wcs[i].byte_len);
-                rc->broken = 1;
-                uint64_t one = 1;
-                if (write(rc->efd, &one, sizeof(one)) < 0 && errno != EAGAIN)
+        for (int i = begin; i < end; i++) {
+            uint32_t gen = (uint32_t)(wcs[i].wr_id >> 32);
+            uint32_t reg = ((uint32_t)(wcs[i].wr_id >> 8)) & 0xFFFFFF;
+            int buf = (int)(wcs[i].wr_id & 0xFF);
+            if (reg >= EFS_RDMA_MAX_CONNS)
+                continue;
+            struct efs_rdma_conn *rc = g_conn_reg[reg];
+            if (rc && rc->reg_gen != gen)
+                rc = NULL; /* stale completion from a destroyed QP */
+            if (rc) {
+                if (wcs[i].status != IBV_WC_SUCCESS) {
+                    /* A failed RECV takes the whole RC QP to ERR, which also
+                     * kills any send in flight on it. Silent before: the sender
+                     * then looked like an unexplained hang. */
+                    static int nrerr;
+                    int k = __sync_fetch_and_add(&nrerr, 1);
+                    if (k < 10 || (k % 100) == 0)
+                        efs_telemetry_log(0,
+                                "efs: RDMA recv CQE error status=%d (%s) qpn=%u "
+                                "byte_len=%u\n",
+                                (int)wcs[i].status,
+                                ibv_wc_status_str(wcs[i].status),
+                                rc->qp ? rc->qp->qp_num : 0, wcs[i].byte_len);
                     rc->broken = 1;
-            } else {
-                if (buf >= 0 && buf < rc->nrecv)
-                    rdma_memcheck_recv_complete(rc->recv_bufs[buf] +
-                                               EFS_RDMA_RECV_ALIGN,
-                                               rc->bufsz, wcs[i].byte_len);
-                pend_push(rc, buf, wcs[i].byte_len);
+                    uint64_t one = 1;
+                    if (write(rc->efd, &one, sizeof(one)) < 0 && errno != EAGAIN)
+                        rc->broken = 1;
+                } else {
+                    if (buf >= 0 && buf < rc->nrecv)
+                        rdma_memcheck_recv_complete(rc->recv_bufs[buf] +
+                                                   EFS_RDMA_RECV_ALIGN,
+                                                   rc->bufsz, wcs[i].byte_len);
+                    pend_push(rc, buf, wcs[i].byte_len);
+                }
             }
         }
         pthread_mutex_unlock(&g_reg_lock);
@@ -946,7 +952,7 @@ static void *recv_poller(void *arg)
 {
     struct efs_rdma_dev *dev = arg;
     struct ibv_wc wcs[32];
-    unsigned empty = 0;
+    unsigned empty = 0, spins = 8;
     for (;;) {
         int n = recv_poll(dev, 32, wcs);
         if (n < 0) {
@@ -955,6 +961,7 @@ static void *recv_poller(void *arg)
         }
         if (n > 0) {
             harvest_recv_wcs(wcs, n);
+            spins = n > 1 ? 32 : 8;
             empty = 0;
             continue;
         }
@@ -964,11 +971,14 @@ static void *recv_poller(void *arg)
          * Acking an event before that wait disarms the notify, and
          * the next completion is then invisible until poll() times
          * out — that added about a millisecond to every RPC. */
-        if (__sync_fetch_and_add(&g_live_conns, 0) > 0 && ++empty < 32) {
+        /* Only a scheduling hint. Lifetime is protected by g_reg_lock.
+         * An isolated reply rarely justifies another 31 provider polls. */
+        if (++empty < spins && __atomic_load_n(&g_live_conns, __ATOMIC_RELAXED) > 0) {
             cpu_relax();
             continue;
         }
         empty = 0;
+        spins = 8;
         if (ibv_req_notify_cq(dev->recv_cq, 0) != 0) {
             usleep(1000);
             continue;
@@ -980,6 +990,7 @@ static void *recv_poller(void *arg)
         }
         if (n > 0) {
             harvest_recv_wcs(wcs, n);
+            spins = n > 1 ? 32 : 8;
             continue;
         }
         {
@@ -1992,6 +2003,10 @@ static int message_pause(struct efs_rdma_conn *rc,int64_t end)
     if (rc->broken || now_us()>=end) {rc->broken=1;return -1;}
     /* Neither a free-slot wait nor a receive wait can rely on another send. */
     if (send_credit(rc)) {rc->broken=1;return -1;}
+    /* A receive that arrived while we returned credits is ready now.
+     * Keep the arm-and-recheck below for every actual wait. */
+    if (__atomic_load_n(&rc->pr_head, __ATOMIC_ACQUIRE) != rc->pr_tail)
+        return tcp_retired(rc) ? -1 : 0;
     struct pollfd pf[2]={{rc->efd,POLLIN,0},{rc->tcp_fd,POLLIN,0}};
     efd_arm(rc);
     int n=poll(pf,rc->tcp_fd>=0?2:1,1);efd_disarm(rc);

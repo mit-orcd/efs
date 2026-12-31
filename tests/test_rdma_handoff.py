@@ -57,3 +57,56 @@ with tempfile.TemporaryDirectory(prefix='efs-rdma-handoff-') as directory:
         '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-pthread', str(source), '-o', str(binary)], check=True)
     subprocess.run([str(binary)], check=True)
 print('RDMA handoff: provider CQ copies ordered after buffer repost; error paths unlock PASS')
+
+# Exercise production completion dispatch across registry batches. A delayed
+# completion must never reach a new connection reusing a registry slot.
+start = text.index('static void harvest_recv_wcs(')
+end = text.index('\n}', start) + 2
+code = r'''
+#include <assert.h>
+#include <errno.h>
+#include <stdint.h>
+#include <unistd.h>
+#define EFS_RDMA_MAX_CONNS 2
+#define EFS_RDMA_RECV_ALIGN 64
+#define IBV_WC_SUCCESS 0
+#define efs_telemetry_log(...) ((void)0)
+struct ibv_wc {uint64_t wr_id;int status;uint32_t byte_len;};
+struct efs_rdma_conn {uint32_t reg_gen; int efd,broken,nrecv,bufsz;unsigned char **recv_bufs;int id;};
+static struct efs_rdma_conn *g_conn_reg[2];
+static int g_reg_lock,locks,pushed,expected[32];
+static int efs_rdma_trace_on(void){return 0;}
+static void pthread_mutex_lock(int *m){assert(!*m);*m=1;locks++;}
+static void pthread_mutex_unlock(int *m){assert(*m);*m=0;}
+static void rdma_memcheck_recv_complete(void *p,int n,int len){(void)p;(void)n;(void)len;}
+static void pend_push(struct efs_rdma_conn *c,int buf,unsigned len) {
+    assert(g_reg_lock && pushed<32 && c->id==(expected[pushed]&1));
+    assert(buf==expected[pushed] && (unsigned)buf==len);pushed++;
+}
+''' + text[start:end] + r'''
+int main(void){
+    struct efs_rdma_conn c[2]={{.reg_gen=3},{.reg_gen=3,.id=1}};
+    g_conn_reg[0]=c;g_conn_reg[1]=c+1;
+    for(int n=1;n<=32;n++){
+        struct ibv_wc w[32]={0};
+        int count=0;locks=pushed=0;
+        for(int i=0;i<n;i++){
+            unsigned gen=i%6?3:2,slot=i==7?2:(i&1);
+            w[i].wr_id=((uint64_t)gen<<32)|(slot<<8)|i;
+            w[i].byte_len=i;
+            if(gen==3 && slot<2)expected[count++]=i;
+        }
+        harvest_recv_wcs(w,n);
+        assert(pushed==count && !g_reg_lock && locks==(n+7)/8);
+    }
+    return 0;
+}
+'''
+with tempfile.TemporaryDirectory(prefix='efs-harvest-') as d:
+    source = Path(d)/'test.c'
+    source.write_text(code)
+    binary = source.with_suffix('')
+    subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + [
+        '-std=gnu11', '-Wall', '-Wextra', '-Werror', str(source), '-o', str(binary)], check=True)
+    subprocess.run([str(binary)], check=True)
+print('RDMA dispatch: ordered batches, stale generations skipped, bounded registry lock PASS')
