@@ -44,8 +44,13 @@ static int store(void *ctx,const struct efs_frag_id *id,const uint8_t *data,uint
 {
  assert(ctx==&server&&id->ino==expected.ino&&id->chunk_generation==expected.object&&id->inode_generation==(rebuild_mode?0u:7u));
  assert(id->fragment_index==0&&bytes==expected.fragment_len&&data[0]==91&&sum[0]==expected.checksums[0][0]);
- /* K133: a ticketed store runs under the uuid stripe mutex the seal takes. */
- if(!rebuild_mode){char gp[EFS_MAX_PATH+80];pthread_mutex_t *gm;assert(!storage_fence_path(&server,expected.id.client_uuid,gp,&gm));assert(pthread_mutex_trylock(gm)==EBUSY);}
+ /* The entire store must exclude a seal and a retry of this slot. */
+ if(!rebuild_mode){
+  char gp[EFS_MAX_PATH+80];pthread_rwlock_t *gm;
+  assert(!storage_fence_path(&server,expected.id.client_uuid,gp,&gm));
+  assert(pthread_rwlock_trywrlock(gm)==EBUSY);
+  assert(pthread_mutex_trylock(put_slot_lock(&expected,id->fragment_index))==EBUSY);
+ }
  assert(efs_tls_path_hint==-1 && efs_tls_retire_mark==17);stores++;efs_tls_path_used=1;if(stopping==2)stopping=1;return store_rc;
 }
 void efs_store_nvme_bind(struct efs_store *st,struct efs_nvme_store *ctx,struct efsd_server *s,struct efs_export *ex)
@@ -100,7 +105,7 @@ int main(void)
  assert(!server_put_upload(&server,frame,bytes,&path)&&stores==5);
  race_seal=1;assert(server_put_upload(&server,frame,bytes,&path)==EFS_ERR_STALE&&stores==5&&!export_refs);race_seal=0;
  assert(server_put_upload(&server,frame,bytes,&path)==EFS_ERR_STALE&&stores==5);
- {char sc[EFS_MAX_PATH+80];pthread_mutex_t *sm;assert(!stream_floor_path(&server,expected.id.client_uuid,2,efs_kv_lane_shard(expected.ino,0),sc,&sm));assert(!unlink(sc));*strrchr(sc,'/')=0;assert(!rmdir(sc));}
+ {char sc[EFS_MAX_PATH+80];pthread_rwlock_t *sm;assert(!stream_floor_path(&server,expected.id.client_uuid,2,efs_kv_lane_shard(expected.ino,0),sc,&sm));assert(!unlink(sc));*strrchr(sc,'/')=0;assert(!rmdir(sc));}
  /* W154 rebuild of fragment 0 on node 1: the mark, not a ticket, decides. */
  rebuild_mode=1;stores=0;
  struct efs_meta_degraded mark={.ino=expected.ino,.inode_gen=7,.object_gen=expected.object,.chunk_index=0,.lane=0,.missing_mask=1};
@@ -122,6 +127,6 @@ int main(void)
  assert(server_rebuild_put(&server,rf,rb,&path)==EFS_ERR_INVAL&&mark_checks==3);
  mark.missing_mask=1;server_degraded_mark_encode(rf+4,&mark);efs_put_upload_wr32(rf,2);
  assert(server_rebuild_put(&server,rf,rb,&path)==EFS_ERR_INVAL);
- free(rf);free(frame);char cert[EFS_MAX_PATH+80];pthread_mutex_t *mu;assert(!storage_fence_path(&server,expected.id.client_uuid,cert,&mu));assert(!unlink(cert));*strrchr(cert,'/')=0;assert(!rmdir(cert));*strrchr(cert,'/')=0;assert(!rmdir(cert));assert(!rmdir(root));
+ free(rf);free(frame);char cert[EFS_MAX_PATH+80];pthread_rwlock_t *mu;assert(!storage_fence_path(&server,expected.id.client_uuid,cert,&mu));assert(!unlink(cert));*strrchr(cert,'/')=0;assert(!rmdir(cert));*strrchr(cert,'/')=0;assert(!rmdir(cert));assert(!rmdir(root));
  puts("ticketed PUT receiver: exact frame/checksum, ADMITTED-only authority without a per-fragment lane view, IO retention, exact retry, revoke-before-store floor and no acknowledgement while stopping (K34) PASS; rebuild PUT authorized only by the exact degraded mark PASS");
 }

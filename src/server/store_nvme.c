@@ -8,9 +8,9 @@
  * seq is above every seq this process stored for its stream (a retry reuses
  * its ticket's seq; server_put_stream_first). Anything else (rebuild, retry,
  * duplicate, out-of-order seq, a restart) takes the stock walk. The retry of a
- * stream's PUT cannot overtake its predecessor: the session guard is held from
- * begin to the store's return. A guard shared between stores (K331) needs a
- * same-slot lock first. */
+ * stream's PUT cannot overtake its predecessor: the PUT guard holds the same
+ * fragment slot exclusively from before this check until the writer
+ * returns, even while other slots share the session lock (K331). */
 
 /* NVMe backend for the store vtable. ctx is struct efs_nvme_store bound
  * to an already-acquired export (handler holds the inflight ref). Every

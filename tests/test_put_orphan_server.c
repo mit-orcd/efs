@@ -184,7 +184,7 @@ int main(void)
     assert(server_put_orphan_delete(&server, two, sizeof(two), &br) == EFS_OK);
     assert(proof_calls == 1 && br.item_rc[0] == EFS_ERR_STALE && br.item_rc[1] == EFS_OK && deletes == 1);
     char cert[EFS_MAX_PATH + 80];
-    pthread_mutex_t *mu;
+    pthread_rwlock_t *mu;
     assert(!stream_floor_path(&server, expected.id.client_uuid, 3, sh, cert, &mu));
     assert(!unlink(cert));
     *strrchr(cert, '/') = 0;

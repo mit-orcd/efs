@@ -1,10 +1,11 @@
 /* K133: per-stream sequence floor on a storage member (put_fence.c): real
- * certificates on disk, real stripe mutex. Invariants:
+ * certificates on disk, real stripe rwlock. Invariants:
  *  a  after a seal at s, a PUT of that stream with seq <= s is refused, also from a
  *     process that never saw the seal (a restart reads the file);
  *  b  seq > s is accepted;
  *  c  the floor only moves up; an equal or lower seal is a no-op answered OK;
- *  e  a PUT and a seal racing under the one lock: either the PUT finished first
+ *  d  distinct slots can overlap within a stream, while a retry waits for its slot;
+ *  e  a PUT and a seal racing: either the PUT finished first
  *     (its body is there for the collector to delete) or it is refused;
  *  other streams (uuid, epoch, lane shard) keep their own floor;
  *  fail-closed: a failed sync never answers OK, a corrupt certificate refuses. */
@@ -15,10 +16,44 @@
 #include <unistd.h>
 static unsigned sync_calls, fail_sync;
 static int storage_fsync(int fd){sync_calls++;if(sync_calls==fail_sync){errno=EIO;return -1;}return fsync(fd);}
+/* Observe real contention before letting the first PUT go. The worker also
+ * signals on completion, so accidentally skipping the lock fails the test. */
+static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t cv=PTHREAD_COND_INITIALIZER;
+static int blocked,finished;
+static _Thread_local pthread_mutex_t *watch_slot;
+static _Thread_local pthread_rwlock_t *watch_seal;
+static void announce(int *flag)
+{
+    pthread_mutex_lock(&mu);
+    *flag=1;
+    pthread_cond_broadcast(&cv);
+    pthread_mutex_unlock(&mu);
+}
+static int observe_slot(pthread_mutex_t *m)
+{
+    if(m==watch_slot) {
+        assert(pthread_mutex_trylock(m)==EBUSY);
+        announce(&blocked);
+    }
+    return pthread_mutex_lock(m);
+}
+static int observe_seal(pthread_rwlock_t *m)
+{
+    if(m==watch_seal) {
+        assert(pthread_rwlock_trywrlock(m)==EBUSY);
+        announce(&blocked);
+    }
+    return pthread_rwlock_wrlock(m);
+}
+#define pthread_mutex_lock observe_slot
+#define pthread_rwlock_wrlock observe_seal
 #define fsync storage_fsync
 #include "../src/server/put_fence.c"
-#include "test_tmpdir.h"
 #undef fsync
+#undef pthread_rwlock_wrlock
+#undef pthread_mutex_lock
+#include "test_tmpdir.h"
 static struct efsd_server server;
 static uint8_t uuid[16]={9,8,7,6};
 #define EP 3u
@@ -35,18 +70,71 @@ static uint64_t floor_of(struct efsd_server *s)
 {
     uint64_t f=99;assert(!server_put_stream_floor(s,uuid,EP,SH,&f));return f;
 }
-/* e: a body store under the guard, and the collector's seal then delete. */
-static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t cv=PTHREAD_COND_INITIALIZER;
-static int sealing,sealed,body;
-static void *collector(void *unused)
+enum contender { OTHER_SLOT, RETRY, STREAM_SEAL, SESSION_SEAL };
+struct race {
+    enum contender op;
+    struct efs_put_ticket ticket;
+    struct efs_put_storage_guard held;
+    int body;
+};
+static void *contend(void *arg)
 {
-    (void)unused;
-    pthread_mutex_lock(&mu);sealing=1;pthread_cond_broadcast(&cv);pthread_mutex_unlock(&mu);
-    assert(!server_put_stream_seal(&server,uuid,EP,SH,40));
-    pthread_mutex_lock(&mu);sealed=1;pthread_cond_broadcast(&cv);pthread_mutex_unlock(&mu);
-    body=0; /* the delete, after the seal */
+    struct race *r=arg;
+    if(r->op==OTHER_SLOT || r->op==RETRY) {
+        struct efs_put_ticket t=r->ticket;
+        if(r->op==RETRY)watch_slot=r->held.slot;
+        else {
+            /* Keep the same lane shard, choose another lock stripe. */
+            t.id.seq++;
+            t.object++;
+            do {
+                t.ci+=EFS_META_LANES;
+                assert(t.ci<=1024*EFS_META_LANES);
+            } while(put_slot_lock(&t,0)==r->held.slot);
+        }
+        struct efs_put_storage_guard g={0};
+        assert(!server_put_fragment_begin(&server,&t,0,&g));
+        if(r->op==RETRY)assert(r->body==1);
+        server_put_session_end(&g);
+    } else {
+        watch_seal=r->held.locked;
+        if(r->op==STREAM_SEAL)assert(!server_put_stream_seal(&server,uuid,EP,SH,40));
+        else assert(!server_put_session_fence(&server,uuid,EP+1));
+        assert(r->body==1);
+        r->body=0; /* collector deletes the body after sealing */
+    }
+    announce(&finished);
     return NULL;
+}
+static void race_put(enum contender op)
+{
+    struct race r={.op=op,.ticket={.ino=4096+SH,.object=7}};
+    memcpy(r.ticket.id.client_uuid,uuid,sizeof(uuid));
+    r.ticket.id.session_epoch=EP;
+    r.ticket.id.seq=op==SESSION_SEAL?41:35;
+    assert(efs_kv_lane_shard(r.ticket.ino,0)==SH);
+    assert(!server_put_fragment_begin(&server,&r.ticket,0,&r.held));
+    assert(r.held.slot && r.held.locked);
+    blocked=finished=0;
+    pthread_t th;
+    assert(!pthread_create(&th,NULL,contend,&r));
+    pthread_mutex_lock(&mu);
+    while(!blocked && !finished)pthread_cond_wait(&cv,&mu);
+    if(op==OTHER_SLOT)assert(finished && !blocked);
+    else assert(blocked && !finished);
+    pthread_mutex_unlock(&mu);
+    r.body=1;
+    server_put_session_end(&r.held);
+    assert(!pthread_join(th,NULL) && finished);
+    assert(!r.held.slot && !r.held.locked);
+    if(op==STREAM_SEAL || op==SESSION_SEAL) {
+        assert(!r.body);
+        assert(server_put_fragment_begin(&server,&r.ticket,0,&r.held)==EFS_ERR_STALE);
+        assert(!r.held.slot && !r.held.locked);
+        pthread_mutex_t *slot=put_slot_lock(&r.ticket,0);
+        assert(!pthread_mutex_trylock(slot));
+        pthread_mutex_unlock(slot);
+    }
 }
 int main(int argc,char **argv)
 {
@@ -98,28 +186,28 @@ int main(int argc,char **argv)
     before=sync_calls;assert(!server_put_stream_seal(&server,uuid,EP,SH,want+1));
     assert(sync_calls-before>=5&&floor_of(&server)==want+1);
     /* A corrupt certificate refuses (fail closed) and is not replaced by a lower floor. */
-    char path[EFS_MAX_PATH+80];pthread_mutex_t *m;
+    char path[EFS_MAX_PATH+80];pthread_rwlock_t *m;
     assert(!stream_floor_path(&server,uuid,EP,SH,path,&m));
     int fd=open(path,O_WRONLY);assert(fd>=0);uint8_t bad=255;assert(pwrite(fd,&bad,1,30)==1&&!close(fd));
     assert(put(&server,1000)==EFS_ERR_IO&&server_put_stream_seal(&server,uuid,EP,SH,30)==EFS_ERR_IO);
     assert(!unlink(path));
-    /* e, order 1: the PUT is in flight; the seal waits for it, then the delete finds its body. */
-    pthread_t th;
-    assert(!server_put_stream_begin(&server,uuid,EP,SH,35,&g)); /* seq 35 > no floor now */
-    body=1;
-    assert(!pthread_create(&th,NULL,collector,NULL));
-    pthread_mutex_lock(&mu);while(!sealing)pthread_cond_wait(&cv,&mu);assert(!sealed);pthread_mutex_unlock(&mu);
-    server_put_session_end(&g);assert(!pthread_join(th,NULL));
-    assert(sealed&&body==0&&put(&server,35)==EFS_ERR_STALE&&put(&server,40)==EFS_ERR_STALE);
+    /* Same UUID and stream, with no floor after unlink. */
+    alarm(10);
+    race_put(OTHER_SLOT);
+    race_put(RETRY);
+    race_put(STREAM_SEAL);
+    assert(put(&server,35)==EFS_ERR_STALE&&put(&server,40)==EFS_ERR_STALE);
     /* e, order 2: the seal came first; the PUT is refused and no body appears. */
     assert(put(&server,36)==EFS_ERR_STALE);
-    body=0;if(put(&server,36)==EFS_OK)body=1;assert(body==0);
+    int body=0;if(put(&server,36)==EFS_OK)body=1;assert(body==0);
     assert(put(&server,41)==EFS_OK);
     /* The stream floor leaves the session certificate alone: the session gate (a
      * dead client's fence, kept for the D31 drain) still refuses a seq above the floor. */
-    assert(!server_put_session_fence(&server,uuid,EP+1)&&put(&server,500)==EFS_ERR_STALE);
+    race_put(SESSION_SEAL);
+    alarm(0);
+    assert(put(&server,500)==EFS_ERR_STALE);
     struct efs_put_storage_guard sg={0};assert(server_put_session_begin(&server,uuid,EP,&sg)==EFS_ERR_STALE);
     assert(!server_put_stream_begin(&server,uuid,EP+1,SH,5,&og));server_put_session_end(&og);
-    puts("K133 stream sequence floor: exact boundary, restart-durable, monotonic, per-stream, fail-closed, PUT/seal race under the one lock PASS");
+    puts("K133 stream sequence floor: exact boundary, restart-durable, monotonic, per-stream, fail-closed, parallel slots, serialized retries and PUT/seal races PASS");
     return 0;
 }

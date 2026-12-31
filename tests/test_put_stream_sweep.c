@@ -1,6 +1,6 @@
 /* K140: stream certificates (meta/put-stream/) are removed once the session floor
  * passes their epoch, and a crashed seal's temporaries are swept. Real files, real
- * stripe mutex, the production sweep. Invariants:
+ * stripe rwlock, the production sweep. Invariants:
  *  a  a floor raise to F removes the uuid's certificates of epoch < F (every shard),
  *     keeps epoch >= F, keeps other uuids, and keeps the enforced floor of a kept one;
  *  b  after the sweep a replayed seal of an epoch below the floor answers OK and
@@ -77,7 +77,7 @@ int main(void)
     /* d: crash after the session certificate, before the sweep. */
     seal_all(W,1,2);plant_tmp(W,2);
     uint8_t c[PUT_SESSION_CERT_BYTES]={0};memcpy(c,"EPF1",4);memcpy(c+4,W,16);c[23]=2;efs_hash(c,24,c+24);
-    char path[EFS_MAX_PATH+80];pthread_mutex_t *m;assert(!storage_fence_path(&server,W,path,&m));
+    char path[EFS_MAX_PATH+80];pthread_rwlock_t *m;assert(!storage_fence_path(&server,W,path,&m));
     assert(!fence_write(path,c,sizeof(c)));
     hex(W,h);assert(count(h)==5);
     server_put_stream_sweep_all(&server);
