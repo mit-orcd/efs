@@ -856,6 +856,8 @@ python3 tests/test_kv_compact_no_wait.py	30	1	fast suite, 30 s ceiling	test	kv	C
 ./tests/test_put_orphan	30	1	fast suite, 30 s ceiling	test	server/put_orphan,meta/put_orphan	D31 (K13) collection of abandoned ticketed uploads, in process: the real ticket ledger, session state machine
 ./tests/test_store_gc	30	1	fast suite, 30 s ceiling	test	server/store,server/reclaim,server/segment_store	Real fragment files, two roots, stored-format changes and syscall failures
 ./tests/test_store_gc unlimited	30	1	fast suite, 30 s ceiling	test	server/store,server/reclaim,server/segment_store	Real fragment files, two roots, stored-format changes and syscall failures [unlimited]
+./tests/test_k355_delete_root	30	1	fast suite, 30 s ceiling	test	server/store,server/reclaim	K355: removing a superseded fragment opens only the root that holds it
+./tests/test_k505_read_root	30	1	fast suite, 30 s ceiling	test	server/store	K505: a read with no cached location finds a displaced fragment with few opens
 ./tests/test_k462_drive_spread	30	1	fast suite, 30 s ceiling	test	server/store	K462: first fragments of one directory's files and of one file's chunks spread over 4 and 14 drives
 ./tests/test_iostats_snapshot	30	1	fast suite, 30 s ceiling	test	server/server_internal,server/iostats	Exercise the real routine/full snapshot split without an RDMA device
 ./tests/test_writer_routing	30	1	fast suite, 30 s ceiling	test	server/writer	Exercise the actual writer implementation with an in-memory disk boundary
@@ -1476,3 +1478,4 @@ python3 tests/test_d173_lifecycle.py	5	1	fast suite, standard placeholder	test	s
 ./tests/test_d173_delegation	5	1	fast suite, standard placeholder	test	meta/session,server/metadata_only	A metadata-only member writes no delegation row; a full member still does
 ./tests/test_d173_wire	5	1	fast suite, standard placeholder	test	common/protocol	D173: refuse versions 27 through 32 and accept the joined protocol
 ./tests/test_k637_unlink_rollup totals	30	1	fast suite, 30 s ceiling	test	meta/metadata	K637: directory totals after unlink and rename; the rollup times are printed as known red until K637 is repaired
+./tests/test_k391_restart_upload	30	1	fast suite, 30 s ceiling	test	server/store	K391: uploads after a restart do not walk every storage root

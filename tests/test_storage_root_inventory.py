@@ -19,6 +19,9 @@ static pthread_mutex_t gate=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv=PTHREAD_COND_INITIALIZER;
 static unsigned active,peak,entered,target,attempts,fail_on,visits[EFS_MAX_STORAGE_PATHS];
 static int released,error_root,overflow;
+static void frag_idx_usage_context(struct efsd_server *s,unsigned root){(void)s;(void)root;}
+static void up_inventory_begin(struct efsd_server *s){(void)s;}
+static void up_inventory_end(struct efsd_server *s,int rc){(void)s;(void)rc;}
 static uint64_t server_compute_usage(const char *path){
  unsigned i=(unsigned)atoi(path);assert(i<EFS_MAX_STORAGE_PATHS);
  pthread_mutex_lock(&gate);visits[i]++;active++;if(active>peak)peak=active;

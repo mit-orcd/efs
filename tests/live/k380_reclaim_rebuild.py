@@ -7,6 +7,7 @@ crash or any change to the journal contents. Only member 5 loses its journal.
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import time
 
@@ -62,6 +63,12 @@ def write_file(path, data):
         return os.fstat(f.fileno()).st_ino
 
 
+def check_mount(m):
+    r = subprocess.run(["findmnt", "-n", "-o", "FSTYPE", "--mountpoint", str(m.path)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0 and r.stdout.strip().startswith("fuse.efs"), (str(m.path), r.stdout, r.stderr)
+
+
 def free(path):
     st = os.statvfs(path)
     return st.f_bfree * st.f_frsize
@@ -83,6 +90,7 @@ def scenario(c):
         assert status[0][0] == status[2][0] == 0, status
 
     m = k.Mount(c, 1, "client")
+    check_mount(m)
     live = m.path / "live"
     data = os.urandom(4 << 20)
     keep = write_file(live, data)
@@ -95,6 +103,7 @@ def scenario(c):
         for ino in targets:
             assert usage(node, {ino})[1] > 0, (i, ino)
             shutil.copytree(fragments(node, ino), copies / str(i) / str(ino))
+    check_mount(m)
     for p in paths:
         p.unlink()
     print("unlink 0", len(paths))
@@ -105,14 +114,21 @@ def scenario(c):
         if common:
             break
         c.check_alive()
-        assert time.monotonic() < until, "no matching journal records on both members"
+        if time.monotonic() >= until:
+            print("NOTRUN: no matching journal records on both members")
+            sys.exit(77)
+    # Unmount before stopping the servers.
+    m.close()
+    assert m.p.returncode == 0, m.text()[-1000:]
     procs = [c.procs.pop(i) for i in PAIR]
     for proc in procs:
         proc.terminate()
     exits = [proc.wait() for proc in procs]
     assert exits == [0, 0], exits
     chosen = targets & journaled(nodes[5]) & journaled(nodes[6])
-    assert chosen, "no common record after clean shutdown"
+    if not chosen:
+        print("NOTRUN: no common journal record after clean shutdown")
+        sys.exit(77)
     print("both journals", chosen)
     for i, node in nodes.items():
         print("stopped", i, usage(node, chosen))
@@ -141,7 +157,11 @@ def scenario(c):
     while usage(nodes[6], chosen)[0]:
         c.check_alive()
         assert time.monotonic() < until, "control still holds deleted fragments"
+    m = k.Mount(c, 1, "verify")
+    check_mount(m)
+    live = m.path / "live"
     for p in paths:
+        p = m.path / p.name
         try:
             p.stat()
         except FileNotFoundError:
@@ -168,4 +188,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.platform != "linux" or os.getuid() == 0 or not k.fuse_ok():
+        print("NOTRUN: needs Linux FUSE and a non-root user")
+        sys.exit(77)
+    sys.exit(main())

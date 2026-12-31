@@ -161,6 +161,12 @@ TEST_BINS += tests/test_iostats_snapshot
 TEST_BINS += tests/test_k393_clock_writer tests/test_k393_clock_peer
 TEST_SRCS += tests/test_k462_drive_spread.c
 TEST_BINS += tests/test_k462_drive_spread
+TEST_SRCS += tests/test_k355_delete_root.c
+TEST_SRCS += tests/test_k505_read_root.c
+TEST_SRCS += tests/test_k391_restart_upload.c
+TEST_BINS += tests/test_k355_delete_root
+TEST_BINS += tests/test_k505_read_root
+TEST_BINS += tests/test_k391_restart_upload
 TEST_SRCS += tests/test_tcp_counts.c
 TEST_BINS += tests/test_tcp_counts
 TEST_SRCS += tests/test_tcp_recv_timeout.c
@@ -1257,6 +1263,9 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_put_orphan
 	./tests/test_store_gc
 	./tests/test_store_gc unlimited
+	./tests/test_k355_delete_root
+	./tests/test_k505_read_root
+	./tests/test_k391_restart_upload
 	./tests/test_k340_first_write
 	./tests/test_k393_why
 	./tests/test_k462_drive_spread
@@ -1619,6 +1628,12 @@ tests/test_store_overwrite: tests/test_store_overwrite.c tests/k598_dispatch.inc
 tests/test_store_gc: tests/test_store_gc.c src/server/store.c src/server/cluster_nodes.c src/server/meta_nodes.c src/server/server_health.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB) $(LDFLAGS)
 
+tests/test_k355_delete_root: tests/test_k355_delete_root.c src/server/store.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB) $(LDFLAGS)
+
+tests/test_k505_read_root: tests/test_k505_read_root.c src/server/store.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB) $(LDFLAGS)
+
 tests/test_reclaim: tests/test_reclaim.c src/server/store.c src/server/cluster_nodes.c src/server/meta_nodes.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/bench/writer.o src/bench/storage_roots.o $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/bench/writer.o src/bench/storage_roots.o $(LIB) $(LDFLAGS)
 
@@ -1815,11 +1830,6 @@ GC_ARGS ?= --posix
 test-gc-live: all
 	python3 tests/live/gc_reclamation.py --mode $(GC_MODE) $(GC_ARGS)
 
-# Manual K435 regression on a private cluster, expected red pending repair.
-.PHONY: test-k435-manual
-test-k435-manual: efs-fuse efs-mgmt tests/faults/efsd
-	python3 tests/live/k435_ended_sessions.py
-
 tests/test_put_ticket.o: tests/live/ticket_probe_mutation.h
 
 tests/test_put_ticket: tests/test_put_ticket.o $(LIB)
@@ -1827,11 +1837,6 @@ tests/test_put_ticket: tests/test_put_ticket.o $(LIB)
 
 tests/test_k122_late_report: tests/test_k122_late_report.o $(LIB)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
-
-# Manual K380 regression on a private cluster, expected red pending repair.
-.PHONY: test-k380-manual
-test-k380-manual: efs-fuse efs-mgmt tests/faults/efsd
-	python3 tests/live/k380_reclaim_rebuild.py
 
 tests/test_put_orphan: tests/test_put_orphan.o $(LIB)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
@@ -1872,8 +1877,29 @@ tests/test_put_storage_fence: tests/test_put_storage_fence.c src/server/put_fenc
 tests/test_k340_first_write: tests/test_k340_first_write.c src/server/store.c src/server/cluster_nodes.c src/server/meta_nodes.c src/server/store_nvme.c src/server/put_fence.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB) $(LDFLAGS)
 
+tests/test_k391_restart_upload: tests/test_k391_restart_upload.c src/server/store.c src/server/store_nvme.c src/server/put_fence.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB) $(LDFLAGS)
+
 tests/test_put_seq_floor: tests/test_put_seq_floor.c src/server/put_fence.c src/server/server_internal.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< $(LIB) $(LDFLAGS)
+
+tests/test_k504_first_drive: tests/test_k504_first_drive.c src/server/put_fence.c src/server/server_internal.h $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< $(LIB) $(LDFLAGS)
+
+# K435 mounted regressions for ended sessions and restart collection.
+.PHONY: test-k435-manual
+test-k435-manual: all tests/faults/efsd
+	python3 tests/live/k435_ended_sessions.py
+	python3 tests/test_k435_ended_sessions.py
+
+# Manual K380 regression on a private cluster, expected red pending repair.
+.PHONY: test-k380-manual
+test-k380-manual: efs-fuse efs-mgmt tests/faults/efsd
+	python3 tests/live/k380_reclaim_rebuild.py
+
+.PHONY: test-k486-manual
+test-k486-manual: all tests/faults/efsd
+	python3 tests/test_k486_other_copies.py
 
 # K140: stream certificate sweep (real files, real lock); mutants: scripts/evidence/k140/k140_mutants.py.
 tests/test_put_stream_sweep: tests/test_put_stream_sweep.c src/server/put_fence.c src/server/server_internal.h $(LIB)
