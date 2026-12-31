@@ -224,7 +224,7 @@ class Correlation(unittest.TestCase):
         code='\n'.join(['#include "client_internal.h"','#include "efs/put_ticket.h"','#include "stage3_h.h"',
                          'typedef uint64_t fuse_ino_t;','struct fuse_file_info; struct fuse_bufvec; struct efs_raft_host;',
                          'efs_ino_t efs_file_ino(struct fuse_file_info *, efs_ino_t);',
-                         'struct chunk_put_job { uint64_t ghh_origin; };'])+'\n'
+                         'struct parked_put;', 'struct chunk_put_job { uint64_t ghh_origin; };'])+'\n'
         for path,text in changed.items():
             for name in sorted(set(re.findall(r'\bghh_impl_(\w+)\(',text))):
                 a,b,c=hooks.function(text,name)
