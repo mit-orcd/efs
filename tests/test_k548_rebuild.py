@@ -154,7 +154,7 @@ int main(int argc, char **argv)
 
 # The start looks for the marker under the store lock and before it writes the next boot counter.
 efsd = (root / 'src/server/efsd.c').read_text()
-opened = efsd.index('member_store_open(&server.mstore')
+opened = efsd.index('member_store_open_mode(&server.mstore')
 assert opened < efsd.index('efs_kv_rebuild_pending(mdraft)') < efsd.index('member_store_boot(&server.mstore')
 
 with tempfile.TemporaryDirectory(prefix='efs-k548-') as t:
