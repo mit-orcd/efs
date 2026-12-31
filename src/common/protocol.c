@@ -876,25 +876,24 @@ int efs_conn_reply_watch_us(struct efs_conn *c, int budget_us)
     return efs_rdma_reply_fd(c->rc);
 }
 
-/* Only the checked-out PUT owns this buffer. Consume exactly one small frame,
- * leaving any subsequent frame in the socket. Partial TCP delivery must not
- * turn a readiness notification into a blocking recv across the whole quorum. */
+/* Only the checked-out PUT owns this buffer. The fixed reply size lets us
+ * read the length and body together without consuming the next reply. Check
+ * the length as soon as it arrives. A bad length retires the connection.
+ * Keep partial TCP delivery nonblocking so other peers can make progress. */
 int efs_conn_put_reply_watch(struct efs_conn *c, int budget_us)
 {
     if (c->rc)
         return budget_us > 0 ? efs_conn_reply_watch_us(c, budget_us) :
                                efs_conn_reply_watch_quick(c);
+    const size_t target = sizeof(c->put_reply);
     for (;;) {
-        uint32_t target = 4;
         if (c->put_reply_used >= 4) {
             uint32_t be;
             memcpy(&be, c->put_reply, sizeof(be));
-            uint32_t nlen = ntohl(be);
-            if (nlen != 1 + EFS_PUT_REPLY_LEN)
+            if (ntohl(be) != 1 + EFS_PUT_REPLY_LEN)
                 return -1;
-            target += nlen;
         }
-        if (c->put_reply_used == target && target > 4)
+        if (c->put_reply_used == target)
             return EFS_CONN_REPLY_READY;
         if (c->put_reply_used > target)
             return -1;
