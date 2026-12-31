@@ -814,8 +814,10 @@ Historical October 22 legend (retained):
 | K688 | a metadata leader sends log entries a second time when a late reply confirms only part of the batch it is waiting for | metadata, Raft replication, speed | OPEN | no | [K688](k/K688.md) |
 | K689 | where the time of the test runs goes cannot be reviewed: mounted tests record no phases, and no table of a run's parts is kept | tests and tools; run time | OPEN | no | [K689](k/K689.md) |
 | K690 | test_k208_shrink_beside_fsync can report "tested nothing" by chance, so a release run can turn red with no defect | test; engagement guard depends on timing | OPEN | no | [K690](k/K690.md) |
+| K691 | test_d173_start_order fails: a killed joiner leaves no durability record where the cell expects one | start of a server after an interrupted join; cause unknown, test or product | OPEN | yes | [K691](k/K691.md) |
+| K692 | the take-over of a 1.0.1 store's durability record cannot be reached any more and is still in the source | dead code | OPEN | no | [K692](k/K692.md) |
 
-Current counts: 80 FIXED / 274 VERIFIED / 16 VERIFY / 27 CLOSED / 9 DECIDED / 284 OPEN (690 rows).
+Current counts: 80 FIXED / 274 VERIFIED / 16 VERIFY / 27 CLOSED / 9 DECIDED / 286 OPEN (692 rows).
 <!-- K-REGISTER:END -->
 
 
