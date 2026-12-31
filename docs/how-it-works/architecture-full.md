@@ -1910,6 +1910,8 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D266 (Dec 31, 2026): release 1.0.5.0 includes the consolidation branch
+Full text: [decisions/2026-12.md](../status/decisions/2026-12.md#d266-dec-31-2026-release-1050-includes-the-consolidation-branch)
 ### D265 (Dec 30, 2026): 1.0.5.0 does not open 1.0.4 stores
 Full text: [decisions/2026-12.md](../status/decisions/2026-12.md#d265-dec-30-2026-1050-does-not-open-104-stores)
 ### D264 (Dec 30, 2026): release 1.0.5.0 starts using the isolated metadata engine; 1.0.5 becomes 1.0.5.1
