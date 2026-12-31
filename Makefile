@@ -212,6 +212,8 @@ TEST_BINS += tests/test_crc32 tests/test_kv_seg_stdio tests/test_kv_compact_mani
 TEST_BINS += tests/test_snap_import_host tests/test_snap_import_pump tests/test_k664_import_stamp
 TEST_BINS += tests/test_k591_rec_mark_order
 TEST_BINS += tests/test_snap_cut_unsynced
+TEST_SRCS += tests/test_k637_unlink_rollup.c
+TEST_BINS += tests/test_k637_unlink_rollup
 TEST_BINS += tests/test_snap_offered_unsynced
 TEST_BINS += tests/test_k176_full_verdict
 
@@ -1448,6 +1450,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k393_pool_submission.py
 	python3 tests/test_k395_sixcut_evidence.py
 	./tests/test_hardlink_alias
+	./tests/test_k637_unlink_rollup totals
 	./tests/test_verification_matrix
 	./tests/test_conn_fd
 
@@ -2171,6 +2174,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memo
 	python3 tests/test_k188_held_append.py cut
 	python3 tests/test_k388_model.py
 	python3 tests/test_k388_order.py
+	python3 tests/test_k608_rename_parents.py
 	python3 tests/test_k188_held_append.py open closed stale-cut lost relen held
 	python3 tests/test_k191_late_reserve.py
 	python3 tests/test_k191_failed_append.py
