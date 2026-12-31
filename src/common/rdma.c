@@ -2031,7 +2031,7 @@ void *efs_rdma_message_frame(struct efs_rdma_conn *rc,uint32_t *len,void **paylo
     const struct efs_rmsg_view *v=efs_rmsg_rx_peek(&rc->messages);
     if (!v) return NULL;
     if (len) *len=v->len;
-    *payload=v->payload;
+    if (payload) *payload=v->payload;
     return v->frame;
 }
 void efs_rdma_message_release(struct efs_rdma_conn *rc)

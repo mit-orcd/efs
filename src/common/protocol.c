@@ -695,6 +695,10 @@ int efs_conn_recv_segment_reply(struct efs_conn *c,
     /* Ownership transfer: the fragment stays where the NIC assembled it;
      * the caller hashes it there and frees the buffer. */
     *owned = efs_rdma_message_take(c->rc);
+    if (!*owned) {
+        efs_rdma_message_release(c->rc);
+        return EFS_ERR_NOMEM;
+    }
     efs_conn_note_ok(c);
     return EFS_OK;
 }
