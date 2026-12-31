@@ -1945,9 +1945,9 @@ red-k467: tests/k467_setattr.py
 # Manual red C cases, outside the test, test-long and test-slow gates.
 MANUAL_RED_C += tests/k479_damaged.c
 .PHONY: red-k479
-red-k479: tests/k479_damaged.c
+red-k479: tests/k479_damaged.c src/client/progress.c src/client/degraded_reason.c
 	@out=$$(mktemp -d "$${TMPDIR:-/tmp}/k479.XXXXXXXX") && \
-	$(CC) $(CFLAGS) $(INCLUDES) -I. -o "$$out/unit" $< src/client/progress.c -lpthread && "$$out/unit"
+	$(CC) $(CFLAGS) $(INCLUDES) -I. -o "$$out/unit" $^ -lpthread && "$$out/unit"
 
 # K464 stays manual until the fsync mark contributes to the mount total.
 .PHONY: red-k464

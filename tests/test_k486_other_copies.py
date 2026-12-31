@@ -16,7 +16,7 @@ root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / "tests"))
 import k33_daemons as k
 
-HELLO = struct.pack(">IB", 25, 165) + b"EFSP" + struct.pack("=IQQ", 28, 2, 0)
+HELLO = struct.pack(">IB", 25, 165) + b'EFSP' + struct.pack('=IQQ', 33, 2, 0)  # EFS_PROTOCOL_VERSION
 
 
 def exact(sock, n):
