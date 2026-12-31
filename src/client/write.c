@@ -6194,7 +6194,8 @@ static int put_full_member(efs_node_id_t id)
 }
 
 /* Retries reuse the ticket: same object name, placement and bytes.
- * *quota_mask gets the slots whose member refused the object as full.
+ * *quota_mask identifies fresh full replies on the final attempt. A
+ * retained QUOTA verdict after silence carries no placement mark.
  * On EFS_OK seq/epoch hold each acknowledged slot's acknowledgement (0 for
  * the slot of a degraded acknowledgement) and *unreachable_mask the
  * missing slot when its member failed hard (connect, send, reply), not by
@@ -6288,11 +6289,13 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
                                    (failed[slot] == 2 ||
                                     (failed[slot] == 1 && efs_client_rpc_past_deadline())) &&
                                    ((refused & missing) || put_full_member(nodes[slot]));
-            if (unanswered) *quota_mask |= missing;
-            if (missing & *quota_mask) rc = EFS_ERR_QUOTA;
+            /* K413: a prior refusal still prevents a degraded write (K176).
+             * Only this attempt's replies may renew the placement marks. */
+            const uint32_t full = unanswered ? missing : *quota_mask;
+            if (missing & full) rc = EFS_ERR_QUOTA;
             if (rc == EFS_ERR_QUOTA) {
-                if (put_quota_has_spares(nodes, *quota_mask)) return rc;
-                if (put_full_slots_final(nodes, *quota_mask) || efs_client_rpc_past_deadline() ||
+                if (put_quota_has_spares(nodes, full)) return rc;
+                if (put_full_slots_final(nodes, full) || efs_client_rpc_past_deadline() ||
                     (scoped && own_wait_expired(own)) ||
                     EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(PUT_FULL_ASK_MS * 1000)) != EFS_OK)
                     return rc;
@@ -6548,9 +6551,17 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
         efs_client_put_release(ticket->id.seq, 0);
         /* K585: members that failed hard are placed around as a full one is, inside this PUT's own wait. */
         const int gone = below && !(efs_wait_current() && own_wait_expired(&own));
-        if ((!gone && (rc != EFS_ERR_QUOTA || !quota_mask)) || placement >= EFS_NUM_FRAGMENTS - 1 ||
-            efs_client_rpc_past_deadline())
+        /* K413: the EC width bounds outage retries, not the number of
+         * members that can explicitly refuse a placement. Give each spare
+         * a chance within the same PUT budget, even if marks later expire. */
+        if (gone) {
+            if (placement >= EFS_NUM_FRAGMENTS - 1) break;
+        } else if (rc != EFS_ERR_QUOTA || !quota_mask ||
+                   placement >= EFS_MAX_NODES - EFS_NUM_FRAGMENTS ||
+                   (efs_wait_current() && own_wait_expired(&own))) {
             break;
+        }
+        if (efs_client_rpc_past_deadline()) break;
         const uint32_t mask = gone ? away_mask : quota_mask;
         efs_node_id_t before[EFS_NUM_FRAGMENTS];
         memcpy(before, nodes, sizeof(before));
