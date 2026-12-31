@@ -148,6 +148,10 @@ HEAD = r'''
 static void check_fail(const char *what){printf("ASSERT %s\n",what);fflush(stdout);_exit(134);}
 #define assert(c) ((c)?(void)0:check_fail(#c))
 #define CHECK(tag,c) ((c)?(void)0:check_fail(tag ": " #c))
+/* No store revision in this fixture. The parent must be read again. */
+#define efs_kv_lsm_ino_revision(k,i) 0
+#define efs_txn_key_exclusive(k,key,n) ((void)(key),(void)(n),EFS_ERR_BUSY)
+#define efs_meta_apply_lookup_row_tx(k,p,n,c,u,d) efs_meta_apply_lookup_tx(k,(p)->ino,n,c,u,d)
 #define HOST_CMD_MAX 512
 #define HOST_OPID_TRAILER (EFS_OPID_UUID_LEN + 4u + 8u + 8u)
 #define HOST_CREATE_F_FENCE 0x04

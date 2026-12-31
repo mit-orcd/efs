@@ -11030,7 +11030,38 @@ int efs_client_unit_gate_wait(efs_ino_t ino, uint64_t offset, uint64_t len,
     int rc = EFS_OK;
 
     pthread_mutex_lock(&g_unit_mu);
-    while (rc == EFS_OK && unit_gated(ino, offset, len)) {
+    while (rc == EFS_OK) {
+        if (!unit_gated(ino, offset, len)) {
+            /* K439: both write paths dropped their admission credits. Look
+             * again under the unit lock, as the discard may already be over.
+             * A writer's exit wakes g_unit_cv. A PUT's close wakes its own
+             * window, including on failure. Never wait for it under this lock. */
+            uint32_t lo = UINT32_MAX, hi = 0;
+            int writers = 0;
+            (void)unit_range(offset, len, &lo, &hi);
+            struct unit_ino *u = unit_find(ino, 0);
+            for (uint32_t k = 0; u && k < u->n; k++) {
+                const struct unit_span *sp = &u->span[k];
+                if (!sp->dead || sp->lo > hi || sp->hi < lo)
+                    continue;
+                if (sp->writers) {
+                    writers = 1;
+                    break;
+                }
+                /* A later upload must not extend this wait. */
+                uint64_t mark = put_win_mark();
+                for (uint64_t c = sp->lo; c <= sp->hi; c++) {
+                    uint32_t ci = (uint32_t)c;
+                    if (!put_win_open_in(ino, ci, ci))
+                        continue;
+                    pthread_mutex_unlock(&g_unit_mu);
+                    rc = put_win_wait_ci_mark(ino, ci, mark, EFS_WAIT_B_MS);
+                    return rc < 0 ? rc : EFS_OK; /* retry admission from scratch */
+                }
+            }
+            if (!writers)
+                break;
+        }
         if (!w->since_ms) {
             efs_wait_begin(w);
             t_gate_seen = g_unit_raised;
@@ -11100,6 +11131,11 @@ int efs_client_unit_begin(efs_ino_t ino, uint64_t offset, uint64_t len,
     for (k = 0; k < u->n; ) {
         if (!u->span[k].dead || u->span[k].lo > hi || u->span[k].hi < lo) {
             k++;
+        } else if (u->span[k].writers || put_win_open_in(ino, u->span[k].lo, u->span[k].hi)) {
+            /* A REPORT cannot finish an in-flight PUT or writer. Hand off
+             * to the gate wait before touching any of the new bytes. */
+            pthread_mutex_unlock(&g_unit_mu);
+            return EFS_ERR_BUSY;
         } else if (unit_empty(ino, &u->span[k])) {
             __atomic_sub_fetch(&g_unit_dead, 1, __ATOMIC_RELEASE);
             u->span[k] = u->span[--u->n];
@@ -13116,6 +13152,8 @@ static struct {
     uint64_t kicks;
     uint64_t empty_kicks;
     int64_t empty_until_ns;
+    int put_stalled; /* under mu: leftover complete credits cannot retry a failed batch */
+    uint64_t stalled_kicks; /* the failed walk's kick, independent of later empty walks */
     /* Full-chunk overwrites waiting to be PUT before close (W30). */
     uint64_t complete;
     /* dcache_kick_complete calls, never lowered: a walk that found nothing
@@ -13201,8 +13239,9 @@ static void *dcache_reclaim_main(void *arg)
              * since: the dirty set is fresh-file chunks, not our work.
              * A complete-chunk kick is work even under the cap. */
             kicks = __atomic_load_n(&g_reclaim.kicks, __ATOMIC_SEQ_CST);
-            if (__atomic_load_n(&g_reclaim.complete, __ATOMIC_SEQ_CST) == 0 &&
-                kicks == g_reclaim.empty_kicks) {
+            if ((g_reclaim.put_stalled && kicks == g_reclaim.stalled_kicks) ||
+                (kicks == g_reclaim.empty_kicks &&
+                 __atomic_load_n(&g_reclaim.complete, __ATOMIC_SEQ_CST) == 0)) {
                 pthread_cond_wait(&g_reclaim.cv, &g_reclaim.mu);
                 __atomic_sub_fetch(&g_reclaim.waiters, 1, __ATOMIC_SEQ_CST);
                 continue;
@@ -13234,7 +13273,9 @@ static void *dcache_reclaim_main(void *arg)
         uint64_t low = g_reclaim.lim - g_reclaim.lim / 8;
         int refused = 0;
         uint32_t claimed = 0, whole = 0, stored = 0;
-        int crowded = 0;
+        int crowded = 0, failed_rc = EFS_OK;
+        efs_ino_t failed_ino = 0;
+        uint32_t failed_ci = 0;
         /* Up to one pipeline of chunks claimed here, then each stolen and
          * PUT in its own pool worker: a steal that waits (a merge-base fetch,
          * a buffer under pressure, a fault hold) holds up only its own chunk,
@@ -13357,6 +13398,12 @@ static void *dcache_reclaim_main(void *arg)
                 jrc = jobs[i].rc;
                 crowded += jrc == EFS_ERR_BUSY && efs_client_put_stream_crowded(jobs[i].ino, jobs[i].ci);
                 stored += jrc == EFS_OK;
+                if (failed_rc == EFS_OK && jrc != EFS_OK && jrc != EFS_ERR_BUSY &&
+                    jrc != EFS_ERR_DRAIN_BUDGET) {
+                    failed_rc = jrc;
+                    failed_ino = jobs[i].ino;
+                    failed_ci = jobs[i].ci;
+                }
                 claimed++;
                 whole += (uint32_t)whole_of[i];
                 /* A real error from another job must not be hidden by a budget cut. */
@@ -13395,7 +13442,17 @@ static void *dcache_reclaim_main(void *arg)
             if (__atomic_load_n(&g_reclaim.retires, __ATOMIC_SEQ_CST) != retires_seen)
                 __atomic_add_fetch(&g_reclaim.kicks, 1, __ATOMIC_SEQ_CST);
         }
-        if (npopped == 0 || refused || parked_at_mark) {
+        /* K429: a failed PUT leaves the chunk dirty. Stop after one batch
+         * without progress. Keep the whole-chunk credits for the next kick
+         * and let a successful peer resume draining. BUSY and budget cuts
+         * alone are transient, and quota and stream parks have their own rules. */
+        int stalled = !refused && !stored && failed_rc != EFS_OK;
+        int log_stall = stalled && !g_reclaim.put_stalled;
+        if (stalled && (log_stall || (int64_t)(kicks_seen - g_reclaim.stalled_kicks) > 0))
+            g_reclaim.stalled_kicks = kicks_seen;
+        if (npopped)
+            g_reclaim.put_stalled = stalled;
+        if (npopped == 0 || refused || parked_at_mark || stalled) {
             /* Kicks that arrived during the sweep stay unconsumed:
              * kicks_seen was read before the walk. */
             if ((int64_t)(g_reclaim.empty_kicks - kicks_seen) < 0)
@@ -13408,6 +13465,12 @@ static void *dcache_reclaim_main(void *arg)
              * the herd. */
             g_reclaim.empty_kicks =
                 __atomic_load_n(&g_reclaim.kicks, __ATOMIC_SEQ_CST) - 1;
+        }
+        if (log_stall) {
+            pthread_mutex_unlock(&g_reclaim.mu);
+            fprintf(stderr, "dcache reclaim parked ino=%llu chunk=%u rc=%d attempts=%d\n",
+                    (unsigned long long)failed_ino, failed_ci, failed_rc, npopped);
+            pthread_mutex_lock(&g_reclaim.mu);
         }
         if (g_reclaim.shutdown)
             pthread_cond_broadcast(&g_reclaim.cv); /* reclaim_stop waits */

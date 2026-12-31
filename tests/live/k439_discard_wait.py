@@ -49,6 +49,11 @@ static int unit_chunk_state(efs_ino_t i, uint32_t ci, uint64_t *obj)
     if (ci == 3) { checks++; return !held; }
     return 1;
 }
+static int put_win_open_in(efs_ino_t i, uint32_t lo, uint32_t hi)
+{
+    uint64_t object;
+    return lo <= 3 && hi >= 3 && !unit_chunk_state(i, 3, &object);
+}
 static int efs_append_flush_report(const char *op, efs_ino_t i)
 { assert(i == 7); reports++; return EFS_OK; }
 """
@@ -74,7 +79,8 @@ int main(void)
     /* An unrelated chunk remains writable. */
     assert(!fuse_unit_begin(7, 0, 1, &wr) && !reports && !checks);
     int rc = fuse_unit_begin(7, pos, EFS_CHUNK_SIZE, &wr);
-    int err = fuse_write_errno(rc, &fi);
+    /* The sentinel is an internal handoff, with no errno to negate. */
+    int err = rc == FUSE_UNIT_GATED ? 0 : fuse_write_errno(rc, &fi);
     assert(checks && held && u->n == 1 && g_unit_dead == 1);
     printf("K439 blocking rc=%d errno=%d held=%d checks=%d reports=%d\n",
            rc, -err, held, checks, reports);
