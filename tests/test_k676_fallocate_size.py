@@ -22,7 +22,7 @@ typedef void *fuse_req_t;
 typedef uint64_t fuse_ino_t;
 struct fuse_file_info { uint64_t fh; };
 static fuse_req_t t_req;
-static uint64_t ll_t0, size, deadline, efs_client_metadata_seq;
+static uint64_t ll_t0, size, efs_client_metadata_seq;
 static struct { uint64_t export_id; } g_client;
 static uint32_t chunk;
 static int replies, result, kills, grows, bad;
@@ -30,8 +30,10 @@ uint32_t fuse_chunk_size(void) { return chunk; }
 int efs_chunk_size_valid(uint32_t c) { return c == 131072 || c == 262144; }
 static int virt_kind(uint64_t i) { return 0; }
 static uint64_t stats_now_ms(void) { return 123; }
-static uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
-static void efs_client_rpc_set_deadline_ms(uint64_t d) { deadline = d; }
+/* K510 covers the real request deadline. Check that this scope ends before the reply. */
+static int requests;
+static void leave_request(int *q) { assert(*q == 1 && requests == 1); requests--; }
+#define LL_REQUEST(q) int q __attribute__((cleanup(leave_request))) = ++requests
 static int efs_append_flush_report(const char *op, uint64_t i) { return EFS_OK; }
 static int efs_client_stat_refresh(uint64_t i, struct efs_inode *r)
 { *r = (struct efs_inode){.ino=i, .mode=S_IFREG, .size=size}; return EFS_OK; }
@@ -41,9 +43,9 @@ static int fuse_stat_errno(int rc) { return -EIO; }
 static int efs_rc_to_errno(int rc) { return rc ? -EIO : 0; }
 static int fuse_kill_privileges(uint64_t i) { kills++; return 0; }
 static int efs_client_extend(uint64_t i, uint64_t end)
-{ assert(efs_client_metadata_seq); grows++; size = end; return 0; }
+{ assert(efs_client_metadata_seq && requests == 1); grows++; size = end; return 0; }
 static void fuse_reply_err(fuse_req_t req, int err)
-{ assert(!t_req && !fixture_barriers && !efs_client_metadata_seq && !deadline); replies++; result = err; }
+{ assert(!t_req && !fixture_barriers && !efs_client_metadata_seq && !requests); replies++; result = err; }
 """ + callback + r"""
 static void check(int mode, off_t off, off_t len, int want)
 {

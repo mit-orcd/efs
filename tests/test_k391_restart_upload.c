@@ -24,6 +24,8 @@ static int counting_access(const char *p, int m) { accesses++; return access(p, 
 #define access counting_access
 #define EFS_BENCH_BUILD
 #include "../src/server/store.c"
+#include "../src/server/cluster_nodes.c"
+#include "../src/server/meta_nodes.c"
 #include "../src/server/reclaim.c"
 #include "../src/server/segment_store.c"
 #include "../src/server/store_nvme.c"

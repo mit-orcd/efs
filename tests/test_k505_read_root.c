@@ -29,6 +29,8 @@ static int k505_rmdir(const char *p)
 #define open k505_open
 #define rmdir k505_rmdir
 #include "../src/server/store.c"
+#include "../src/server/cluster_nodes.c"
+#include "../src/server/meta_nodes.c"
 #include "../src/server/reclaim.c"
 #include "../src/server/segment_store.c"
 #include "test_tmpdir.h"

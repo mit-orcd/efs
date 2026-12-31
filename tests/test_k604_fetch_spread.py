@@ -15,7 +15,7 @@ def fn(p):
 
 def block(n):
     a = s.index('struct ' + n + ' {')
-    return s[a:s.index('\n};', a) + 3]
+    return s[a:s.index('};', a) + 2]
 
 a = s.index('#define GET_POOL_QDEPTH')
 b = s.index('static void *get_pool_thread(', a)
@@ -43,7 +43,7 @@ static uint32_t data_chunk_size(void){return 131072;}
 void efs_buf_free(void*p,uint32_t n){(void)n;free(p);}
 int efs_net_remaining_ms(int cap){return cap;}
 int efs_client_pull_chunks_range(efs_ino_t i,uint32_t a,uint32_t b){(void)i;(void)a;(void)b;return 0;}
-''' + block('get_batch') + block('chunk_get_job') + r'''
+''' + block('get_batch') + block('read_miss') + block('chunk_get_job') + r'''
 static void *chunk_get_worker(void *arg){struct chunk_get_job*j=arg;assert(tls_worker>=0&&tls_worker<128);__atomic_store_n(&used[tls_worker],1,__ATOMIC_RELAXED);j->rc=EFS_OK;return NULL;}
 static void *get_job_run(void *arg){return chunk_get_worker(arg);}
 ''' + pool + thread + fn('static int get_wait_budget(')+fn('static int get_pool_shard(int map, unsigned k)') + fn('static int get_pool_ensure(void)') + fn('void efs_client_read_pools_stop(void)') + fn('static int get_pool_run_budgeted(') + fn('static int get_pool_run(') + r'''

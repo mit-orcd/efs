@@ -57,6 +57,8 @@ static pthread_mutex_t edge_mu = PTHREAD_MUTEX_INITIALIZER;
 static efs_ino_t efs_file_ino(struct fuse_file_info *fi, efs_ino_t ino) { return ino; }
 static int virt_kind(efs_ino_t ino) { return 0; }
 static void efs_file_close(struct fuse_file_info *fi) { closes++; }
+static void efs_open_give_back_try(efs_ino_t ino) {}
+static void efs_open_give_back_done(void) {}
 static void efs_client_note_meta_change(int force) {}
 static void efs_fuse_plock_release_desc(efs_ino_t i, struct fuse_file_info *fi) {}
 static int efs_delegation_detach(struct fuse_file_info *fi) { return detach; }
