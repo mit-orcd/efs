@@ -20,9 +20,7 @@
 /* One reply for every identity a client can keep outstanding. The
  * sequence span must fit even when the oldest request is still missing. */
 #define EFS_OPID_REPLY_CACHE 32
-#if EFS_OPID_REPLY_CACHE > EFS_OPID_BITMAP_BITS
-#error "operation replay window exceeds the completion bitmap"
-#endif
+_Static_assert(EFS_OPID_REPLY_CACHE <= EFS_OPID_BITMAP_BITS, "operation replay window exceeds the completion bitmap");
 
 struct efs_opid {
     uint8_t client_uuid[EFS_OPID_UUID_LEN];
