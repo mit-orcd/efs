@@ -1931,7 +1931,10 @@ int efs_client_rpc_lookup_path(efs_export_id_t export_id, efs_ino_t start,
  * RPC; a slot shared by two inodes only over-invalidates). Another client's
  * change is not seen here: the server refuses the request (STALE) and the
  * caller looks again. */
-#define VIC_SLOTS 1024u
+/* Keep a burst of observed names across the following unlinks. The
+ * direct map and its invalidation epochs together occupy 832 KiB on LP64. */
+#define VIC_BITS 14u
+#define VIC_SLOTS (1u << VIC_BITS)
 static struct { efs_ino_t ino; uint64_t gen, rev, size, nlink; uint32_t epoch; } g_vic[VIC_SLOTS];
 static uint32_t g_vic_epoch[VIC_SLOTS];
 static pthread_mutex_t g_vic_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -1940,7 +1943,7 @@ static pthread_mutex_t g_vic_mu = PTHREAD_MUTEX_INITIALIZER;
  * directory share them, so hash the whole number. */
 static uint32_t vic_slot(efs_ino_t ino)
 {
-    return (uint32_t)(((uint64_t)ino * 0x9E3779B97F4A7C15ull) >> 54);
+    return (uint32_t)(((uint64_t)ino * 0x9E3779B97F4A7C15ull) >> (64u - VIC_BITS));
 }
 
 static void vic_mut(efs_ino_t ino)
