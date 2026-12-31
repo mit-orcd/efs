@@ -106,7 +106,8 @@ static int scan(void *arg,const uint8_t *k,uint32_t kn,const uint8_t *v,uint32_t
 }
 /* A large older run must survive a background fold of three small
  * updates. The newest delete hides PUTs in both the retained L0 and L1. */
-static void test_size_tier(void)
+enum tier_trigger { TIER_DRAIN, TIER_FILES, TIER_BYTES, TIER_PROMOTE };
+static void test_size_tier(enum tier_trigger trigger)
 {
     char dir[EFS_TEST_PATH];
     efs_test_path(dir,sizeof(dir),"efs-fold-tier-XXXXXX");assert(efs_test_mkdtemp(dir));
@@ -119,7 +120,8 @@ static void test_size_tier(void)
         assert(!efs_kv_put(kv,k,sizeof(k),fill,4096));
         assert(!efs_kv_lsm_flush(kv));assert(!efs_kv_lsm_compact(kv));
     }
-    for (unsigned i=0;i<176;i++) {
+    /* The L1 promotion threshold here is just over 1 MiB + 32 KiB. */
+    for (unsigned i=0;i<132;i++) {
         uint8_t k[]={0,2,EFS_KV_KIND_INODE,200,(uint8_t)i};
         assert(!efs_kv_put(kv,k,sizeof(k),fill,65536));
     }
@@ -143,21 +145,50 @@ static void test_size_tier(void)
     expect(kv);
     efs_kv_lsm_close(kv);
     kv=efs_kv_lsm_open(dir,&cfg);assert(kv);expect(kv);
-    /* Bring the global count up to four without adding to the pair.
-     * The normal async pass defers it. An explicit drain must merge it. */
+    /* Bring the global count up to four without adding to the pair. */
     for (unsigned i=3;i<5;i++) {
         uint8_t k[]={0,(uint8_t)i,EFS_KV_KIND_INODE,2};
         assert(!efs_kv_put(kv,k,sizeof(k),&value,1));
     }
     assert(!efs_kv_lsm_flush(kv));
-    l=kv->ctx;lsm_lock(l);l->cfg.l0_max=0;
+    l=kv->ctx;kv_compactor_stop(l);
+    lsm_lock(l);l->cfg.l0_max=0;
     assert(l->n_l0==4 && kv_compact_locked(l,1)==EFS_ERR_BUSY);
     assert(l->n_l0==4 && !l->compact_idle);
+    l->cfg.l0_max=cfg.l0_max;
     lsm_unlock(l);
-    assert(!efs_kv_lsm_quiesce(kv));
-    lsm_lock(l);assert(l->n_l0==3);lsm_unlock(l);
+
+    /* A second small update stays separate even with the global trigger
+     * active. A 64 KiB addition crosses the L1 threshold, while still
+     * small enough for deferral if the promotion check were bypassed. */
+    uint8_t tailkey[]={0,2,EFS_KV_KIND_INODE,3};
+    uint8_t tail[65536]={42}, readback[sizeof(tail)];
+    uint32_t size=trigger==TIER_PROMOTE ? sizeof(tail) : 1;
+    assert(!efs_kv_put(kv,tailkey,sizeof(tailkey),tail,size));
+    assert(!efs_kv_lsm_flush(kv));
+    lsm_lock(l);assert(l->n_l0==5);
+    l->cfg.l0_max=trigger==TIER_FILES ? 4 : 0;
+    if (trigger==TIER_BYTES) l->l0_cap_bytes=1;
+    if (trigger==TIER_DRAIN) {
+        assert(kv_compact_locked(l,1)==EFS_ERR_BUSY);
+        assert(l->n_l0==5 && !l->compact_idle);
+    } else {
+        assert(!kv_compact_locked(l,1));
+        assert(l->n_l0==(trigger==TIER_FILES ? 3 : 2));
+    }
+    l->cfg.l0_max=cfg.l0_max;
+    lsm_unlock(l);
     expect(kv);efs_kv_lsm_close(kv);
     kv=efs_kv_lsm_open(dir,&cfg);assert(kv);expect(kv);
+    if (trigger==TIER_DRAIN) {
+        l=kv->ctx;lsm_lock(l);assert(l->n_l0==5);l->cfg.l0_max=0;lsm_unlock(l);
+        assert(!efs_kv_lsm_quiesce(kv));
+        lsm_lock(l);assert(l->n_l0==3);lsm_unlock(l);
+    }
+    uint32_t n=sizeof(readback);
+    assert(!efs_kv_get(kv,tailkey,sizeof(tailkey),readback,&n));
+    assert(n==size && !memcmp(tail,readback,size));
+    if (trigger!=TIER_DRAIN) {efs_kv_lsm_close(kv);return;}
     /* Force the byte trigger. The full merge must include the old run
      * and L1 before dropping a marker. */
     l=kv->ctx;kv_compactor_stop(l);
@@ -231,7 +262,10 @@ int main(void)
 {
     alarm(60);
     test_streaks();
-    test_size_tier();
+    test_size_tier(TIER_DRAIN);
+    test_size_tier(TIER_FILES);
+    test_size_tier(TIER_BYTES);
+    test_size_tier(TIER_PROMOTE);
     test_drain();
     char dir[EFS_TEST_PATH];
     efs_test_path(dir,sizeof(dir),"efs-fold-reopen-XXXXXX");assert(efs_test_mkdtemp(dir));

@@ -703,7 +703,10 @@ int kv_compact_locked(struct kv_lsm *l, int async)
                 if (tiers) {
                     uint64_t base = kv_seg_data_bytes(l->l0[oldest[r]].seg);
                     if (base >= (1u << 20) && l0b[r] - base <= base / 8) {
-                        if (inputs == 2) {
+                        /* Leave up to two updates beside the base. Fold
+                         * on the third so each small flush need not copy
+                         * the entire accumulated update. */
+                        if (inputs <= 3) {
                             deferred = 1;
                             continue;
                         }
