@@ -125,6 +125,8 @@ int main(void)
            !pthread_mutex_init(&H->rec_mu, NULL));
     H->kv = efs_kv_lsm_open(dir, &cfg); assert(H->kv);
     H->gc_running = H->running = 1;
+    static struct efsd_server srv; /* apply reads the member mode */
+    H->s = &srv;
     for (int i = 0; i < HOST_NGROUPS; i++) {
         H->g[i].host = H;
         H->g[i].group = i ? EFS_RAFT_GROUP_SHARD2 : EFS_RAFT_GROUP_SHARD;
