@@ -1894,6 +1894,16 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D265 (Dec 30, 2026): 1.0.5.0 does not open 1.0.4 stores
+
+Mike, typed to the tech lead: "Yes, refuse them" to "Should 1.0.5.0 refuse to open 1.0.4 stores?"
+
+- The full-mode identity version goes from 16 to 19. A store of 16 (1.0.0 to 1.0.4) is declined at open with a message
+  and nothing in it is changed. There is no take-over path.
+- This changes D253's rule that normal servers keep the old key kind: all servers use kind 70 for directory lanes.
+- [D219](#d219-dec-26-2026-102-takes-over-the-stores-of-101-servers)'s take-over of 1.0.1 stores cannot happen any more: they are 16.
+- The 1.0.5.0 release notes must say that 1.0.4 stores are not opened.
+
 ### D264 (Dec 30, 2026): release 1.0.5.0 starts using the isolated metadata engine; 1.0.5 becomes 1.0.5.1
 
 Mike, typed in the reviewer's session and relayed to the tech lead: "tech lead should merge what can be into devel from"
@@ -13011,7 +13021,7 @@ separate follow-up.
 **No earlier format is read.** The storage root marker (`.efs-engine`) now
 records root format 1. The fragment record is format 3; a format 2 record is
 refused as `EFS_ERR_FRAG_FORMAT`, and a member store written by that build is
-refused at start by its identity version (16 now). At startup a root
+refused at start by its identity version (19 now). At startup a root
 whose marker names format 0, the payload-only 32-byte digest tail, is
 refused, and so is an unmarked root whose `data/` directory is not empty. The error
 names the format, for example `storage: <root> has root format 0 (fragment
