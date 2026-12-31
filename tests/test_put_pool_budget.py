@@ -101,7 +101,12 @@ static int test_create(pthread_t *t,const pthread_attr_t *a,void *(*f)(void *),v
 #define pthread_create test_create
 '''+fn('put_pool_thread')+r'''
 static pthread_mutex_t g_put_init=PTHREAD_MUTEX_INITIALIZER;
-'''+fn('put_pool_ensure')+fn('put_shard_has_room')+fn('put_pool_pick')+fn('put_pool_submit')+fn('put_pool_done')+fn('put_pool_run')+block('flush_pipe')+r'''
+'''+fn('put_pool_ensure')+fn('put_shard_has_room')+r'''
+static __thread unsigned claim_attempts;
+#define __atomic_compare_exchange_n(...) (++claim_attempts, __atomic_compare_exchange_n(__VA_ARGS__))
+'''+fn('put_pool_pick')+r'''
+#undef __atomic_compare_exchange_n
+'''+fn('put_pool_submit')+fn('put_pool_done')+fn('put_pool_run')+block('flush_pipe')+r'''
 static int dcache_flush_complete(struct chunk_put_job *j,uint8_t **p,uint32_t n){(void)p;(void)n;return j->rc;}
 '''+'static void flush_pipe_unsent(efs_ino_t i,uint32_t c,uint8_t *b,uint32_t l,uint64_t s){(void)i;(void)c;(void)b;(void)l;(void)s;abort();}\n'+fn('flush_pipe_retire')+'static void put_pool_start(struct chunk_put_job *j,struct put_batch *bp){(void)j;(void)bp;abort();}\n'+fn('flush_pipe_start')+fn('flush_pipe_reap')+fn('flush_pipe_drain')+r'''
 static int dcache_flush_ino_pass(efs_ino_t ino,uint32_t limit){(void)ino;assert(limit==EFS_WRITE_PIPELINE);assert(efs_buf_pressure_alloc_active());return EFS_ERR_DRAIN_BUDGET;}
@@ -329,7 +334,12 @@ static void scenario(unsigned which) {
   assert(!put_pool_ensure());
   int c1,c2,a=put_pool_pick(0,&c1),b=put_pool_pick(0,&c2);
   if(a==b){fprintf(stderr,"FAIL: two picks took the same idle worker %d\n",a);_exit(1);}
-  assert(c1&&c2);
+  assert(c1&&c2 && claim_attempts==2);
+  /* A saturated pool still falls back to the round-robin shard, without
+   * trying to write the cache line of every known-busy worker. */
+  for(int i=0;i<g_put_pool.nworkers;i++)
+   __atomic_store_n(&g_put_sh[i].idle,0,__ATOMIC_RELAXED);
+  assert(put_pool_pick(1,&c1)==1 && !c1 && claim_attempts==2);
   __atomic_store_n(&g_put_sh[a].idle,1,__ATOMIC_RELAXED);__atomic_store_n(&g_put_sh[b].idle,1,__ATOMIC_RELAXED);
   __atomic_store_n(&g_put_pool.shutdown,1,__ATOMIC_RELEASE);
   for(int i=0;i<g_put_pool.nworkers;i++){pthread_mutex_lock(&g_put_sh[i].mu);pthread_cond_broadcast(&g_put_sh[i].cv);pthread_mutex_unlock(&g_put_sh[i].mu);}

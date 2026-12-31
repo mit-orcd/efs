@@ -13859,6 +13859,10 @@ static int put_pool_pick(int start, int *claimed)
     int n = g_put_pool.nworkers;
     for (int k = 0; k < n; k++) {
         int si = (int)(((unsigned)start + (unsigned)k) % (unsigned)n);
+        /* A failed compare-exchange can still request exclusive ownership
+         * of the cache line. Skip busy workers with a read-only hint. */
+        if (!__atomic_load_n(&g_put_sh[si].idle, __ATOMIC_RELAXED))
+            continue;
         int idle = 1;
         /* Claimed, not just read: two batches submitted at once otherwise
          * both pick one idle worker and one chunk waits behind the other's

@@ -395,11 +395,15 @@ static int ledger_add(efs_ino_t ino, uint32_t ci, uint64_t gen,
     return EFS_OK;
 }
 
-static void ledger_mark_sent(uint64_t seq)
+/* One lock acquisition per outgoing RPC. Batch positions can have holes
+ * after cancellation, so use the exact tickets selected for the wire. */
+static void ledger_mark_sent(const struct efs_put_ticket *tickets, uint32_t n)
 {
     pthread_mutex_lock(&g_ledger.mu);
-    struct ledger_entry *e = ledger_find(seq);
-    if (e) e->sent = 1;
+    for (uint32_t i = 0; i < n; i++) {
+        struct ledger_entry *e = ledger_find(tickets[i].id.seq);
+        if (e) e->sent = 1;
+    }
     pthread_mutex_unlock(&g_ledger.mu);
 }
 
@@ -721,7 +725,7 @@ static void admit_send(uint32_t g, int lane, struct efs_put_admit_cohort *mine,
         }
     }
     if (used >= 2) {
-        for (uint32_t i = 0; i < used; i++) ledger_mark_sent(batch[i].id.seq);
+        ledger_mark_sent(batch, used);
 #if EFS_PUT_PHASE_DIAGNOSTICS
         sent = admit_now();
 #endif
@@ -942,7 +946,7 @@ static int admit_single(struct efs_put_ticket *out, int rc)
 {
     efs_ino_t ino = out->ino;
     uint32_t ci = out->ci;
-    if (rc == EFS_OK) ledger_mark_sent(out->id.seq);
+    if (rc == EFS_OK) ledger_mark_sent(out, 1);
     uint32_t state = 0;
     struct stream_wait full = {NULL, out->id.seq, 0};
     struct efs_wait wait;

@@ -134,6 +134,14 @@ int efs_client_rpc_put_ticket_batch(const struct efs_put_ticket *t,uint32_t n,in
  if(!settle && partial_first){
   assert(!efs_client_rpc_past_deadline());
   assert(n==2 && t[0].id.seq==partial_first && t[1].id.seq==partial_first+2);
+  /* Mark the sparse, filtered batch before sending. The cancelled middle
+   * ticket must remain eligible for local removal with no settlement. */
+  pthread_mutex_lock(&g_ledger.mu);
+  for(unsigned i=0;i<3;i++){
+   struct ledger_entry *entry=ledger_find(partial_first+i);
+   assert(entry && !!entry->sent==(i!=1));
+  }
+  pthread_mutex_unlock(&g_ledger.mu);
   *mask=2;return EFS_OK;
  }
  if(!settle && overlap_first){
