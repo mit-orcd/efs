@@ -9,6 +9,7 @@ handler=(root/'src/server/handler.c').read_text()
 a=handler.index('        case EFS_MSG_INODE_LOOKUP: {');case=handler[a:handler.index('        case EFS_MSG_INODE_CREATE:',a)]
 code=r'''
 #include <efs/protocol.h>
+#include <efs/compact_inode.h>
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
@@ -47,7 +48,13 @@ int main(void){struct efs_raft_host h={0};struct efs_msg_inode_lookup q={.parent
  delta=0;bad_type=1;assert(host_inode_rpc_peer(&h,1,EFS_MSG_INODE_LOOKUP,&q,sizeof(q),EFS_MSG_INODE_LOOKUP_REPLY,&out,sizeof(out))==-1);
  sends=0;handle(EFS_MSG_INODE_LOOKUP,&q,sizeof(q));assert(host_calls==1&&sends==1&&sent.parent_state==EFS_LOOKUP_PARENT_PRESENT);
  for(int change=-1;change<=1;change+=2){handle(EFS_MSG_INODE_LOOKUP,&q,sizeof(q)+change);assert(host_calls==1&&sent.rpc.status==EFS_INODE_RPC_INVAL&&sent.parent_state==EFS_LOOKUP_PARENT_NONE);}
- memset(q.name,'x',sizeof(q.name));handle(EFS_MSG_INODE_LOOKUP,&q,sizeof(q));assert(host_calls==1&&sent.rpc.status==EFS_INODE_RPC_INVAL);
+ /* Protocol 35: a frame reaches the handler only through efs_inode_unpack(), so termination is the wire layer's:
+  * an unterminated name cannot be packed, and the longest counted name unpacks terminated. */
+ {uint8_t wire[EFS_INODE_WIRE_MAX];uint32_t n,full;struct efs_msg_inode_lookup in;
+  memset(q.name,'x',sizeof(q.name));assert(efs_inode_pack(EFS_MSG_INODE_LOOKUP,&q,sizeof(q),wire,&n)==EFS_ERR_PROTO);
+  q.name[255]=0;assert(!efs_inode_pack(EFS_MSG_INODE_LOOKUP,&q,sizeof(q),wire,&n));
+  memset(&in,0x5a,sizeof(in));assert(!efs_inode_unpack(EFS_MSG_INODE_LOOKUP,wire,n,&in,&full)&&full==sizeof(in)&&!in.name[255]&&strlen(in.name)==255);}
+ strcpy(q.name,"a/b");handle(EFS_MSG_INODE_LOOKUP,&q,sizeof(q));assert(host_calls==1&&sent.rpc.status==EFS_INODE_RPC_INVAL);
  q.name[0]=0;handle(EFS_MSG_INODE_LOOKUP,&q,sizeof(q));assert(host_calls==1);
  strcpy(q.name,"child");q.parent=0;handle(EFS_MSG_INODE_LOOKUP,&q,sizeof(q));assert(host_calls==1);
  return 0;}

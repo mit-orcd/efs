@@ -11,7 +11,7 @@ Replaced (stand-ins), with the lines each one replaces:
     efs_client_rpc_flock_ordered(). A blocking F_SETLKW (sleep) is not sent here: its wait loop (plock_grant) is not run,
     the stand-in only records whether a request end was given to it.
   - the transport: rpc_send_recv_admitted() and rpc_send_recv_owner() (the wire) return a scripted reply status.
-  - efs_client_publication_id(), efs_kv_inode_shard(), plock_release_fault(), session fencing: fixed values.
+  - efs_client_publication_id(), plock_release_fault(), session fencing: fixed values.
 Stepped clock (clock_gettime and pthread_cond_timedwait mapped to a clock the test moves).
 
 Cases (P1-P6, see TAIL):
@@ -111,7 +111,6 @@ int efs_rc_to_errno(int rc)
 int efs_client_busy_retry_take(void) { return 0; }
 void efs_client_session_fence(int rc) { (void)rc; }
 int efs_client_session_fenced(void) { return 0; }
-static uint32_t efs_kv_inode_shard(efs_ino_t ino) { (void)ino; return 0; }
 static int plock_release_fault(uint32_t op) { (void)op; return 0; }
 static void collect_idle_edge(void) {}
 

@@ -39,6 +39,7 @@ def fn(name):
 source = r'''
 #include "efs/common.h"
 #include "efs/protocol.h"
+#include "efs/compact_inode.h"
 #include "efs/network.h"
 #include "efs/rdma.h"
 #include <assert.h>
@@ -55,6 +56,7 @@ void efs_telemetry_log(int critical, const char *format, ...) {
 #include <sys/socket.h>
 #define EFS_HANDLER_TLS_MAX (1024 * 1024)
 static __thread uint8_t *tls_payload;
+static __thread uint8_t *tls_inode;
 static __thread uint32_t tls_payload_cap;
 /* D173: a zeroed g_server is a normal member: the refusal branch is compiled and never taken. */
 #define EFS_MEMBER_MODE_METADATA 1
@@ -191,7 +193,7 @@ int main(void)
 '''
 with tempfile.TemporaryDirectory(prefix='efs-node-left-') as d:
     path = Path(d)/'test.c'; path.write_text(source)
-    subprocess.run(shlex.split(os.environ.get('CC', 'cc'))+['-std=gnu11', '-Wall', '-Wextra', '-Werror','-Wno-unused-variable',
+    subprocess.run(shlex.split(os.environ.get('CC', 'cc'))+['-std=gnu11', '-Wall', '-Wextra', '-Werror','-Wno-unused-variable', '-Wno-unused-but-set-variable',
                    '-I'+str(root/'include'), str(path), '-o', str(path.with_suffix(''))], check=True)
     subprocess.run([str(path.with_suffix(''))], check=True, stderr=subprocess.DEVNULL)
 print('node-left: ID 24 retired, handler and remover deleted; a NODE_LEFT frame gets no reply, '
