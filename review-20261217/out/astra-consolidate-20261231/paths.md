@@ -93,3 +93,17 @@ Both tracker holds released with HTTP 200. The screens finished and all temporar
 | fcstor003 | `5182807b6c67` | Verified source and builds, focus, lists, san, tcppos, rdmapos, per-test stores, sanitizer builds and logs, TSVs, screen scripts, summaries and exit files. |
 | fcstor012 | `5182807b6c67` | tcpnodes/n1 through n3 and rdmanodes/n1 through n3 on XFS. Member and client logs are shared in postcp and posrdma. |
 | fcstor003 | `/tmp/efs/mounts/astra-cons/` | Detached tcp, tcp-peer, rdma, rdma-peer and astra-cons-20261231 test directories. |
+
+## Round 3
+
+The shared root on fcstor003 is `$HOME/orcd/scratch/efs/astra-cons-20261231`. The host-local XFS root is `/data1/13/astra-cons-20261231`. Append each id to either root. The jobs used the normal erbmi1 login.
+
+| Id | Shared files | Host-local subdirectories |
+|---|---|---|
+| `052a29367578` | Source archive tree, build, K505, K391 and K355 logs, bounds script, summary and exit file | `bounds/` |
+| `a0a56826e6fd` | Source archive tree, build and store logs, creates script, summary and exit file | `creates/` |
+| `3da8dea1a904` | Verified source tree and build, named case logs, `fast.log`, `tsan.log`, `asan.log`, sanitizer builds and logs under `tsan/` and `asan/`, scripts, summaries and exit files for focus, measure, fast and san | `focus/`, `measure/` with `t1_tables.c` and its executable, `fast/`, `san/` |
+
+`3da8dea1a904/measure.sh` uses the earlier Q3 probe at `26bf711a5e9f/src/tests/q3tables.c`. The measurements are in `3da8dea1a904/measure.summary` and `26bf711a5e9f/resizes.summary`.
+
+The tracker released fcstor003 with HTTP 200. No Astra screens, mounts, member or client processes remained.
