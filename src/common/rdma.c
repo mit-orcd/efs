@@ -756,9 +756,6 @@ struct efs_rdma_conn {
     int cur_buf;  /* buffer owned by message progress until repost */
     uint32_t cur_len;
     int counted;  /* counted in g_live_conns (set on successful handshake) */
-#if EFS_RDMA_WAKE_COUNT
-    unsigned wake_marks; /* diagnostic writes begun since the owner last armed */
-#endif
     int tcp_fd;   /* control-channel socket, borrowed from efs_conn: polled
                    * alongside efd so a dead peer (FIN/RST) wakes the wait
                    * even though the QP itself never errors when idle */
@@ -812,83 +809,6 @@ static int recv_poll(struct efs_rdma_dev *dev, int count, struct ibv_wc *wcs)
     return result;
 }
 
-#if EFS_RDMA_WAKE_COUNT
-/* K279 measurement only. Join 10 ms bins to the driver's windows after
- * shutdown. Nothing on the transport path reads these totals or prints. */
-enum wake_event {
-    WC_DATA, WC_CREDIT, WC_OTHER, WC_WRITE, WC_SELF, WC_LATE, WC_REPEAT,
-    WC_EMPTY, WC_NO_MESSAGE, WC_FAILED, WC_EVENTS
-};
-static uint64_t wake_bins[60000][WC_EVENTS];
-static int64_t wake_origin;
-
-static int64_t wake_tick(void)
-{
-    struct timespec t;
-    clock_gettime(CLOCK_REALTIME, &t);
-    return (int64_t)t.tv_sec * 100 + t.tv_nsec / 10000000;
-}
-
-static void __attribute__((constructor)) wake_begin(void)
-{
-    wake_origin = wake_tick();
-}
-
-static uint64_t *wake_bin(void)
-{
-    uint64_t n = (uint64_t)(wake_tick() - wake_origin);
-    /* Last bin is overflow, never treated as an ordinary window. */
-    return wake_bins[n < 59999 ? n : 59999];
-}
-
-static void wake_add(uint64_t *bin, enum wake_event what)
-{
-    __atomic_fetch_add(&bin[what], 1, __ATOMIC_RELAXED);
-}
-
-static void __attribute__((destructor)) wake_end(void)
-{
-    for (int i = 0; i < 60000; ++i) {
-        uint64_t v[WC_EVENTS], any = 0;
-        for (int j = 0; j < WC_EVENTS; ++j) {
-            v[j] = __atomic_load_n(&wake_bins[i][j], __ATOMIC_RELAXED);
-            any |= v[j];
-        }
-        if (any) {
-            fprintf(stderr, "K279 %lld", i == 59999 ? -1LL : (long long)wake_origin + i);
-            for (int j = 0; j < WC_EVENTS; ++j)
-                fprintf(stderr, " %llu", (unsigned long long)v[j]);
-            fputc('\n', stderr);
-        }
-    }
-}
-
-/* Classify at the existing write site. The owner signalling itself is
- * running. A producer can arrive after disarm or consumption, or be the
- * second signaller of the same arm. Categories are disjoint. This observes
- * protocol state, not whether the kernel actually descheduled a thread. */
-static ssize_t wake_write(struct efs_rdma_conn *rc, const uint64_t *one, int self, int error)
-{
-    unsigned prior = __atomic_fetch_add(&rc->wake_marks, 1, __ATOMIC_RELAXED);
-    int late = !__atomic_load_n(&rc->efd_armed, __ATOMIC_RELAXED) ||
-               (!error && __atomic_load_n(&rc->pr_head, __ATOMIC_RELAXED) ==
-                          __atomic_load_n(&rc->pr_tail, __ATOMIC_RELAXED));
-    ssize_t ret = write(rc->efd, one, sizeof(*one));
-    int saved = errno;
-    uint64_t *bin = wake_bin();
-    if (ret == (ssize_t)sizeof(*one)) {
-        wake_add(bin, WC_WRITE);
-        if (self) wake_add(bin, WC_SELF);
-        else if (late) wake_add(bin, WC_LATE);
-        else if (prior) wake_add(bin, WC_REPEAT);
-    } else {
-        wake_add(bin, WC_FAILED);
-    }
-    errno = saved;
-    return ret;
-}
-#endif
-
 /* Push one harvested recv completion onto the conn's pend ring. Called only
  * by the device's shared-CQ poller. */
 static void pend_push(struct efs_rdma_conn *rc, int buf, uint32_t len)
@@ -919,11 +839,7 @@ static void pend_push(struct efs_rdma_conn *rc, int buf, uint32_t len)
     if ((empty_before && __atomic_load_n(&rc->efd_armed, __ATOMIC_SEQ_CST)) ||
         buf < 0) {
         uint64_t one = 1;
-#if EFS_RDMA_WAKE_COUNT
-        if (wake_write(rc, &one, 0, buf < 0) < 0 && errno != EAGAIN)
-#else
         if (write(rc->efd, &one, sizeof(one)) < 0 && errno != EAGAIN)
-#endif
             rc->broken = 1;
     }
 }
@@ -934,19 +850,12 @@ static void pend_push(struct efs_rdma_conn *rc, int buf, uint32_t len)
  * here so the poll returns at once. */
 static void efd_arm(struct efs_rdma_conn *rc)
 {
-#if EFS_RDMA_WAKE_COUNT
-    __atomic_store_n(&rc->wake_marks, 0, __ATOMIC_RELAXED);
-#endif
     __atomic_store_n(&rc->efd_armed, 1, __ATOMIC_SEQ_CST);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     if (__atomic_load_n(&rc->pr_head, __ATOMIC_SEQ_CST) != rc->pr_tail ||
         rc->broken) {
         uint64_t one = 1;
-#if EFS_RDMA_WAKE_COUNT
-        if (wake_write(rc, &one, 1, 0) < 0 && errno != EAGAIN)
-#else
         if (write(rc->efd, &one, sizeof(one)) < 0 && errno != EAGAIN)
-#endif
             rc->broken = 1;
     }
 }
@@ -970,20 +879,12 @@ static void harvest_recv_wcs(struct ibv_wc *wcs, int n)
         uint32_t gen = (uint32_t)(wcs[i].wr_id >> 32);
         uint32_t reg = ((uint32_t)(wcs[i].wr_id >> 8)) & 0xFFFFFF;
         int buf = (int)(wcs[i].wr_id & 0xFF);
-#if EFS_RDMA_WAKE_COUNT
-        if (reg >= EFS_RDMA_MAX_CONNS)
-            wake_add(wake_bin(), WC_OTHER);
-#endif
         if (reg >= EFS_RDMA_MAX_CONNS)
             continue;
         pthread_mutex_lock(&g_reg_lock);
         struct efs_rdma_conn *rc = g_conn_reg[reg];
         if (rc && rc->reg_gen != gen)
             rc = NULL; /* stale completion from a destroyed QP */
-#if EFS_RDMA_WAKE_COUNT
-        if (!rc || wcs[i].status != IBV_WC_SUCCESS)
-            wake_add(wake_bin(), WC_OTHER);
-#endif
         if (rc) {
             if (wcs[i].status != IBV_WC_SUCCESS) {
                 /* A failed RECV takes the whole RC QP to ERR, which also
@@ -1000,32 +901,14 @@ static void harvest_recv_wcs(struct ibv_wc *wcs, int n)
                             rc->qp ? rc->qp->qp_num : 0, wcs[i].byte_len);
                 rc->broken = 1;
                 uint64_t one = 1;
-#if EFS_RDMA_WAKE_COUNT
-                if (wake_write(rc, &one, 0, 1) < 0 && errno != EAGAIN)
-#else
                 if (write(rc->efd, &one, sizeof(one)) < 0 && errno != EAGAIN)
-#endif
                     rc->broken = 1;
             } else {
                 if (buf >= 0 && buf < rc->nrecv)
                     rdma_memcheck_recv_complete(rc->recv_bufs[buf] +
                                                EFS_RDMA_RECV_ALIGN,
                                                rc->bufsz, wcs[i].byte_len);
-#if EFS_RDMA_WAKE_COUNT
-                /* The kind byte is at offset 5 in the envelope. Sample it
-                 * before publication. Only the owner validates the frame. */
-                enum wake_event kind = WC_OTHER;
-                if (buf >= 0 && buf < rc->nrecv && wcs[i].byte_len <= rc->bufsz &&
-                    wcs[i].byte_len >= EFS_RMSG_ENVELOPE) {
-                    unsigned k = rc->recv_bufs[buf][EFS_RDMA_RECV_ALIGN + 5];
-                    if (k == EFS_RMSG_DATA) kind = WC_DATA;
-                    if (k == EFS_RMSG_CREDIT) kind = WC_CREDIT;
-                }
-#endif
                 pend_push(rc, buf, wcs[i].byte_len);
-#if EFS_RDMA_WAKE_COUNT
-                wake_add(wake_bin(), kind);
-#endif
             }
         }
         pthread_mutex_unlock(&g_reg_lock);
@@ -1985,11 +1868,6 @@ static int message_pause(struct efs_rdma_conn *rc,int64_t end)
     struct pollfd pf[2]={{rc->efd,POLLIN,0},{rc->tcp_fd,POLLIN,0}};
     efd_arm(rc);
     int n=poll(pf,rc->tcp_fd>=0?2:1,1);efd_disarm(rc);
-#if EFS_RDMA_WAKE_COUNT
-    if (n > 0 && (pf[0].revents & POLLIN) &&
-        __atomic_load_n(&rc->pr_head, __ATOMIC_ACQUIRE) == rc->pr_tail)
-        wake_add(wake_bin(), WC_EMPTY);
-#endif
     if (n<0 && errno!=EINTR) {rc->broken=1;return -1;}
     if (rc->tcp_fd>=0 && pf[1].revents && tcp_retired(rc)) return -1;
     if (__atomic_load_n(&rc->pr_head,__ATOMIC_ACQUIRE)==rc->pr_tail) pend_drain_efd(rc);
@@ -1997,13 +1875,6 @@ static int message_pause(struct efs_rdma_conn *rc,int64_t end)
 }
 int efs_rdma_message_ready(struct efs_rdma_conn *rc)
 {
-#if EFS_RDMA_WAKE_COUNT
-    /* The caller owns poll(). Count an armed, signalled return only, not
-     * an ordinary speculative readiness check or an unmarked timeout. */
-    int signalled = __atomic_load_n(&rc->efd_armed, __ATOMIC_RELAXED) &&
-                    __atomic_load_n(&rc->wake_marks, __ATOMIC_RELAXED);
-    int old_tail = rc->pr_tail;
-#endif
     efd_disarm(rc);
     if (message_progress(rc,1)<0) return -1;
     /* CREDIT-only and consumed-frame wakes must not leave a permanently ready
@@ -2013,10 +1884,6 @@ int efs_rdma_message_ready(struct efs_rdma_conn *rc)
         pend_drain_efd(rc);
     if (rc->broken) return -1;
     if (efs_rmsg_rx_peek(&rc->messages)) return 1;
-#if EFS_RDMA_WAKE_COUNT
-    if (signalled)
-        wake_add(wake_bin(), old_tail == rc->pr_tail ? WC_EMPTY : WC_NO_MESSAGE);
-#endif
     /* Nothing to read: a caller polling efd with the TCP socket (a PUT's
      * reply wait) must see a dead peer here, not at its deadline. */
     return tcp_retired(rc) ? -1 : 0;
