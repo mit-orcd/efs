@@ -660,6 +660,7 @@ test-wb-runtime:
 	python3 tests/test_k122_report_loop.py
 	python3 tests/test_k208_epoch_wait.py
 	python3 tests/test_k122_flush_direct.py
+	python3 tests/test_k176_parked_full.py
 	python3 tests/test_k38_install_order.py
 	python3 tests/test_k262_rw_span.py
 	python3 tests/test_k473_read_path.py

@@ -185,6 +185,7 @@ static void put_win_failed(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;} /* K2
 #define replay_unheard(...) (assert(!"no image here awaits a verdict"), EFS_OK) /* K225: test_k38_stale_span_replay.py */
 #define park_admit(...) (abort(), 0)
 #define park_finish(...) (abort(), EFS_ERR_IO)
+#define put_full_cluster(refused) (0)
 static unsigned finishes, ended;
 void efs_client_op_silent_clear(void) {}
 #define efs_wait_end(...) (++ended)

@@ -7565,6 +7565,9 @@ static int park_finish(struct parked_put *p, const uint8_t **frags,
                                          j->checksums, off, span, ticket, &p->wait);
     } else {
         efs_wait_end(&p->wait, NULL);
+        /* K176: as the body's end: this admission failed on a store already judged full. */
+        if (rc == EFS_ERR_BUSY && put_full_cluster(0))
+            rc = EFS_ERR_QUOTA;
     }
     efs_client_op_silent_clear();
     efs_put_phase_end(body, rc);
@@ -7597,7 +7600,8 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
         if (verdict != EFS_OK) {
             efs_wait_end(&park->wait, NULL);
             efs_client_op_silent_clear();
-            return verdict;
+            /* K176: as park_finish()'s refusal. */
+            return verdict == EFS_ERR_BUSY && put_full_cluster(0) ? EFS_ERR_QUOTA : verdict;
         }
     }
     parity = efs_buf_alloc_result(frag_len, &alloc_rc);
