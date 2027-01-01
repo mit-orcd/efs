@@ -14,6 +14,7 @@ git -C ~/orcd/scratch/efs/efs-src.git archive src/$C-tree | tar -x -C "$R/tree" 
 export EFS_GIT_ID=$C EFS_GIT_DESCRIBE=$C EFS_GIT_BRANCH=level2-105 EFS_SOURCE_ID=$S PYTHONDONTWRITEBYTECODE=1
 export EFS_STORE_ROOT=$R/stores TMPDIR=$R/tmp EFS_MOUNT_ROOT=$M EFS_TRANSPORT=tcp
 export RDMA_DEV=${RDMA_DEV:-} RDMA_IP=${RDMA_IP:-}
+export L105=$SD RUNDIR=$R   # the level2-105 cells are run from the checkout of this script, not from the tree
 cd "$R/tree" || exit 2
 echo "$(date +%s) start build $(hostname -s)" >>"$R/times.txt"
 make -j16 all tests/faults/efsd tests/faults/symlink-replay-client tests/faults/flock-client tests/faults/fullwait-client >"$R/build.log" 2>&1 || { echo BUILDFAIL; exit 1; }
