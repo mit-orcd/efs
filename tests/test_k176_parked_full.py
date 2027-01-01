@@ -67,7 +67,7 @@ void efs_client_op_silent_clear(void) {}
 int efs_client_node_is_down(efs_node_id_t id) { (void)id; return 0; }
 static int spare_reprobe(efs_node_id_t id) { (void)id; return 0; }
 efs_node_id_t efs_place_spare(const efs_node_id_t *live, uint32_t count, efs_ino_t ino,
-                              uint32_t ci, int slot, const efs_node_id_t *in_stripe)
+                              uint32_t ci, int slot, const efs_node_id_t in_stripe[EFS_NUM_FRAGMENTS])
 {
     (void)ino; (void)ci; (void)slot;
     for (uint32_t k = 0; k < count; k++) {
@@ -77,7 +77,7 @@ efs_node_id_t efs_place_spare(const efs_node_id_t *live, uint32_t count, efs_ino
     }
     return 0;
 }
-void efs_place_fragments(const struct efs_node *n, uint32_t count, efs_ino_t ino, uint32_t ci, efs_node_id_t *out)
+void efs_place_fragments(const struct efs_node *n, uint32_t count, efs_ino_t ino, uint32_t ci, efs_node_id_t out[EFS_NUM_FRAGMENTS])
 { (void)n; (void)count; (void)ino; (void)ci; for (int i = 0; i < EFS_NUM_FRAGMENTS; i++) out[i] = (efs_node_id_t)(i + 1); }
 static uint8_t parity_buf[64];
 void *efs_buf_alloc_result(uint32_t n, int *rc) { (void)n; *rc = EFS_OK; return parity_buf; }
