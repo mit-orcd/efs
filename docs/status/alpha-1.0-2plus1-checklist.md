@@ -506,7 +506,7 @@ Historical October 22 legend (retained):
 | K405 | after an unclean stop a returning member checks every local fragment before repair can start, so the time to the first repair grows with the data on the member | Storage engine, member start-up; alpha 1.1 (fable, Dec 14) | OPEN | no | [K405](k/K405.md) |
 | K406 | open() with O_CREAT and without O_EXCL can return EEXIST when the existing name cannot be looked up in eight tries | client namespace, create path (efs_fuse/namespace.c) | FIXED | no | [K406](k/K406.md) |
 | K407 | a member that cannot open or read its metadata store's MANIFEST starts as an empty store and unlinks every segment file | metadata store start-up (src/kv/kv_lsm.c), stored data | VERIFIED | yes | [K407](k/K407.md) |
-| K408 | 24 timed waits build their deadline from CLOCK_REALTIME, so a wall-clock step shortens or lengthens them | member and client timed waits (pthread_cond_timedwait on default condition variables), timeouts | OPEN | no | [K408](k/K408.md) |
+| K408 | 24 timed waits build their deadline from CLOCK_REALTIME, so a wall-clock step shortens or lengthens them | member and client timed waits (pthread_cond_timedwait on default condition variables), timeouts | VERIFY | no | [K408](k/K408.md) |
 | K409 | while one server stays down, the copies owed to a server that came back can be repaired late: the repair scan first passes everything waiting for the down server | Server rebuild, scan order (raft_host.c host_rebuild_pass/dg_one); related to K358 (rate) and K378 (retry on return) | OPEN | no | [K409](k/K409.md) |
 | K410 | utimensat() on a file under write can wait 76.7 s with no deadline and then return EBUSY (K128's forced worst case) | client, utimens beside a writer; wait without a deadline | FIXED | no | [K410](k/K410.md) |
 | K411 | efs-kv-bench's efsd-model phase fails efs_kv_lsm_view_pin with -13 (busy) in about half of the smoke runs, on devel and train 1 | metadata key-value store; view pin under contention; make test flake | VERIFIED | no | [K411](k/K411.md) |
@@ -581,7 +581,7 @@ Historical October 22 legend (retained):
 | K480 | a member's limit of 4,096 connections is a constant: an operator can neither raise it nor see that it is near | Server, operator's view, scale | OPEN | no | [K480](k/K480.md) |
 | K481 | fsync() on a full store waits 30 s and returns EIO to most callers, where ENOSPC is owed at once | client, error numbers and waits at a full quota | VERIFY | no | [K481](k/K481.md) |
 | K482 | after ftruncate(), read() of a part this mount has just written again returns zeros for up to about 100 ms, with no error | client, read path; read after write | FIXED | yes | [K482](k/K482.md) |
-| K483 | a mount that gets SIGTERM while calls are in flight prints nothing until they have ended, for a minute and more | client, unmount, diagnostics | OPEN | no | [K483](k/K483.md) |
+| K483 | a mount that gets SIGTERM while calls are in flight prints nothing until they have ended, for a minute and more | client, unmount, diagnostics | VERIFY | no | [K483](k/K483.md) |
 | K484 | a new mount fails at once when the members are at their connection limit, and may tell the operator to upgrade | client, mount start-up, operator's view | FIXED | no | [K484](k/K484.md) |
 | K485 | read() returns the version before a write() that had returned 30 and 77 ms earlier on the same mount | client, read path; read after write | FIXED | yes | [K485](k/K485.md) |
 | K486 | after a member has found one of its copies missing, nothing checks its other copies | server, durability, operator's view | OPEN | no | [K486](k/K486.md) |
@@ -615,7 +615,7 @@ Historical October 22 legend (retained):
 | K514 | fsync() returns EIO for a write() that a retry would have stored, when another mount writes the same 128 KiB part | client, write-back after a refusal | FIXED | no | [K514](k/K514.md) |
 | K515 | a group's leader sends the same data again every 50 ms, without end, to a member that takes it and never answers | server, Raft replication; network load | OPEN | no | [K515](k/K515.md) |
 | K516 | with one slow drive on one member, 12 mounts fill all 4,096 connections of that member | client connections and server accept loop; one slow drive | OPEN | no | [K516](k/K516.md) |
-| K517 | many calls hand the client's internal "no answer in time" to the program as EBUSY, where Linux has no EBUSY | client, error numbers, POSIX (D180) | OPEN | no | [K517](k/K517.md) |
+| K517 | many calls hand the client's internal "no answer in time" to the program as EBUSY, where Linux has no EBUSY | client, error numbers, POSIX (D180) | VERIFY | no | [K517](k/K517.md) |
 | K518 | truncate(), utimensat() and setxattr() fail after exactly 1 s when one older operation of the mount is still waiting for its answer | client, operation identities; a member that hangs | FIXED | no | [K518](k/K518.md) |
 | K519 | a server that runs but has no room for another connection is listed as DOWN, and a new mount calls it an older daemon or down | operator status and mount message | OPEN | no | [K519](k/K519.md) |
 | K520 | flock(): the holder's unlock could be refused while 16 lock requests of the same mount waited, and the lock stayed held for minutes | client lock waits; healthy cluster | VERIFIED | no | [K520](k/K520.md) |
@@ -628,7 +628,7 @@ Historical October 22 legend (retained):
 | K527 | two uploads of one part outstanding, the later one refused: the mount's older bytes can go over another mount's newer ones | wrong data, silent loss; the rest of K501 | OPEN | no | [K527](k/K527.md) |
 | K528 | (by reading and a unit test; needs writes under 128 KiB and is not shown to occur) after one upload's metadata answer never arrives and 4,096 later uploads follow, the mount can start no further uploads for the parts that use that upload stream: fsync() and close() return EIO after 30 s | hang or honest error after 30 s; no wrong data seen | OPEN | no | [K528](k/K528.md) |
 | K529 | one request to start an upload that arrives after 4,096 later ones and is refused stops one of the mount's 64 upload streams until the mount is restarted: write(), fsync() and close() that need it return EIO | EIO until the mount is restarted; no wrong data seen | OPEN | no | [K529](k/K529.md) |
-| K530 | test tool only: two options of the release test driver call functions that do not exist and end with an error | test only | OPEN | no | [K530](k/K530.md) |
+| K530 | test tool only: two options of the release test driver call functions that do not exist and end with an error | test only | VERIFY | no | [K530](k/K530.md) |
 | K531 | after a program rewrote the same part of a file without a pause, a mount may no longer be able to store it: close() returns EIO, and calls on another file can stand | accepted write()s not stored, reported by EIO at close(); what the file holds then is not read yet | VERIFIED | no | [K531](k/K531.md) |
 | K532 | client, by reading: two locks are taken in both orders (the unmount gate and the control lock), one order only trying the lock; whether this can end in a standstill is not shown | possible hang; by reading only | OPEN | no | [K532](k/K532.md) |
 | K533 | one close() can store a copy of its own that is a piece, and two pieces seen at one moment carry the same number | client, order of a mount's own uploads; by source | OPEN | no | [K533](k/K533.md) |
@@ -774,7 +774,7 @@ Historical October 22 legend (retained):
 | K673 | two 2,000-call windows in a directory past 65,536 entries had a server writing about 360 to 400 KB of its find and statistics catalogue per call; three later windows of creates wrote none | metadata database, the .efs query catalogue; drive bytes | OPEN | no | [K673](k/K673.md) |
 | K674 | in efs_export_unlink_name_ex() an `if (ptab != dtab)` has lost its body, so removing a name whose rows share one table runs on into the flat-table path | client metadata table, dead or misleading control flow | VERIFY | no | [K674](k/K674.md) |
 | K675 | read() on a file the mount has to itself rests on a proof up to 1 s old: a mount shut out while it runs can return older bytes that long, and the mount asks again every second | client and metadata, a better design wanted | OPEN | no | [K675](k/K675.md) |
-| K676 | fallocate() and posix_fallocate() can grow a file one byte past the size at which ftruncate() gives EFBIG | client; error code of a call at the size limit | OPEN | no | [K676](k/K676.md) |
+| K676 | fallocate() and posix_fallocate() can grow a file one byte past the size at which ftruncate() gives EFBIG | client; error code of a call at the size limit | VERIFY | no | [K676](k/K676.md) |
 | K677 | a member that fails to read a fragment from its own drive answers "not found" and logs nothing | server; a failed drive read is reported as a missing fragment | VERIFY | no | [K677](k/K677.md) |
 | K678 | many programs that create files through one mount wait for one of the mount's 16 places for operations in progress | performance; creates from one mount into many directories | OPEN | no | [K678](k/K678.md) |
 | K679 | mkdir() in a directory another process has just removed answers ENOENT, but the server first writes entries to its log, built from a row it never read | server; useless log entries with undefined content; by source and one unit | OPEN | no | [K679](k/K679.md) |
@@ -793,7 +793,7 @@ Historical October 22 legend (retained):
 | K692 | the take-over of a 1.0.1 store's durability record cannot be reached any more and is still in the source | dead code | OPEN | no | [K692](k/K692.md) |
 | K693 | stat() and rename() return ENOMEM on a mount that has written many files, with memory free: an 8 MiB client metadata budget is full | client, error numbers, resource limit that fills with files written on the mount | OPEN | no | [K693](k/K693.md) |
 
-Current counts: 80 FIXED / 275 VERIFIED / 24 VERIFY / 27 CLOSED / 9 DECIDED / 278 OPEN (693 rows).
+Current counts: 80 FIXED / 275 VERIFIED / 29 VERIFY / 27 CLOSED / 9 DECIDED / 273 OPEN (693 rows).
 <!-- K-REGISTER:END -->
 
 

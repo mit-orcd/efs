@@ -20,18 +20,12 @@ written yet.
 - **Metadata engine.** 1.0.5.0 starts using the isolated metadata engine (D264). The consolidation branch
   `astra/consolidate-105` is included in 1.0.5.0 (D266). What the engine changes for an operator is **GAP**. The repairs that came
   with the consolidation (D266) are listed below. K671 (what was left in 1.0.5) is in 1.0.5.1 (D264).
-- **EBUSY becomes EIO** ([K517](../status/k/K517.md), open). Many calls returned `EBUSY` when the servers gave no answer
-  within the call's wait, and several calls of a client that is stopping. Linux lists no `EBUSY` for them; a program
-  expects `EIO`. Now one mapping where replies are sent turns these into `EIO` with a rate-limited log line. `unlink()`,
-  `rmdir()` and `rename()` are covered too, since `EBUSY` there told a program something false about the name. The one
-  exception is the limit of two `.find` searches, which still returns `EBUSY`. Its POSIX suites are owed after the
-  repair commit `12b5d45943`, an ancestor of `astra/consolidate-105`; the row stays OPEN until then (to confirm on the
-  joined head).
+- **EBUSY becomes EIO** ([K517](../status/k/K517.md)). Errno change: a reply that carried `EBUSY` where Linux lists none now returns `EIO`, for readlink(), readdir(), getxattr() and the other calls of the mount, when the servers gave no answer within the call's wait and when a client is stopping. unlink(), rmdir() and rename() are covered too. The one exception is the limit of two `.find` searches, which still returns `EBUSY`. Evidence: a mounted outage run with ten calls PASS, Astra's own run (Astra 107 closing page). POSIX suites are owed after `12b5d45943` and are not run.
 
 ## Repairs from the consolidation (D266)
 
-- **Full store, flush refused.** A flush that a full store refused now reaches the `fsync()` or `close()` waiting on it,
-  and most callers no longer wait 30 s for `EIO`; ENOSPC comes at once. Not measured for speed. ([K481](../status/k/K481.md))
+- **Full store, flush refused.** The exact refusal of a snapshot reaches the `fsync()` or `close()` that waits on it, and the
+  owner keeps its retry. The 30 s wait that ends in `EIO` is not re-timed after the change. ([K481](../status/k/K481.md))
 - **Placement after three "full" answers.** A `write()` or `fsync()` no longer returns `ENOSPC` when three servers
   answered full while another server that was not asked still has room; the next placement is tried, and a silent
   server renews no mark. ([K413](../status/k/K413.md))
@@ -50,12 +44,20 @@ written yet.
   longer prints success. ([K670](../status/k/K670.md))
 - **Removing a name that shares a table.** A name removed from a table shared with other rows no longer runs on into the
   flat-table path. ([K674](../status/k/K674.md))
-- **Still open from the consolidation.** [K391](../status/k/K391.md) and [K505](../status/k/K505.md): the correctness
-  parts of the fragment index are in, the speed of restart uploads and drive lookups is not shown.
-  [K355](../status/k/K355.md): the per-root delete cost is not repaired on a measured cell. [K435](../status/k/K435.md)
-  and [K638](../status/k/K638.md): repaired in part; the row's cost is not measured. [K568](../status/k/K568.md),
-  [K581](../status/k/K581.md), [K553](../status/k/K553.md): written up, no repair.
-
+- **Stop with calls in flight.** A mount that gets SIGTERM while calls are in flight now reports the number of active FUSE callbacks once; before, it printed nothing for a minute and more. ([K483](../status/k/K483.md); Astra's own Linux unit run)
+- **`fallocate()` at the file size ceiling.** `fallocate()` and `posix_fallocate()` past the size at which `ftruncate()` gives `EFBIG` now fail with `EFBIG` and grow nothing; before, the file could grow one byte past it. ([K676](../status/k/K676.md); Astra's own unit and mounted runs)
+- **Timed waits on a wall clock.** Metrics, staging eviction, ticket admission and writeback drain now wait on a monotonic clock: a clock stepped by the system no longer shifts these five waits. ([K408](../status/k/K408.md); Astra's own run: 27 units, TSan and ASan PASS)
+- **Invalid qualification modes (test tool, not the file system).** The qualification driver refuses two unsupported test-only modes before dispatch and exits with usage, status 2. ([K530](../status/k/K530.md); Astra's own unit run)
+- **Still open from the consolidation.** These rows have a repair on devel but are not shown to be repaired, or a revert removed it:
+  [K271](../status/k/K271.md) and [K356](../status/k/K356.md) and [K608](../status/k/K608.md) (their perf commits are reverted on devel);
+  [K467](../status/k/K467.md) (repair not run; the unit fails as expected); [K464](../status/k/K464.md), [K551](../status/k/K551.md),
+  [K588](../status/k/K588.md) (no named PASS); [K570](../status/k/K570.md), [K604](../status/k/K604.md), [K634](../status/k/K634.md),
+  [K665](../status/k/K665.md), [K667](../status/k/K667.md), [K279](../status/k/K279.md) (speed or count, not timed; K665, K667 and K279 were
+  not kept by their packages per their Tracks); [K564](../status/k/K564.md) (two unit command failures); [K466](../status/k/K466.md) (log lines only).
+  [K391](../status/k/K391.md) and [K505](../status/k/K505.md): the correctness parts of the fragment index are in, the restart upload
+  and drive lookup speeds are not shown. [K355](../status/k/K355.md): the per-root delete cost is not shown on a cell.
+  [K435](../status/k/K435.md) and [K638](../status/k/K638.md): repaired in part; the row's cost is not measured.
+  [K568](../status/k/K568.md), [K581](../status/k/K581.md), [K553](../status/k/K553.md): written up, no repair.
 ## Known issues
 
 - **Not decided: stat() and rename() return ENOMEM on a mount that has written many files** ([K693](../status/k/K693.md),

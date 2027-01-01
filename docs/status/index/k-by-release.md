@@ -11,18 +11,18 @@ A row is listed under every release or package in which its Track line places it
 | 1.0.3 | 2 | 0 |
 | 1.0.4 | 33 | 33 |
 | 1.0.6 | 2 | 2 |
-| 1.0.7 | 4 | 4 |
+| 1.0.7 | 5 | 5 |
 | 1.0.8 | 5 | 5 |
-| 1.0.9 | 5 | 5 |
+| 1.0.9 | 6 | 6 |
 | 1.0.10 | 4 | 4 |
 | 1.0.11 | 5 | 5 |
 | 1.0.12 | 3 | 3 |
 | 1.0.13 | 2 | 2 |
-| 1.0.14 | 1 | 1 |
+| 1.0.14 | 2 | 2 |
 | 1.1 | 11 | 10 |
 | 1.2 | 34 | 34 |
 | 1.4 | 1 | 1 |
-| no release | 554 | 209 |
+| no release | 552 | 207 |
 
 ## 1.0.1 (15)
 
@@ -123,13 +123,14 @@ A row is listed under every release or package in which its Track line places it
 | [K608](../k/K608.md) | OPEN | rename() in one directory makes several requests one after another and asks the server for the parent directory twice | 1.0.6 |
 | [K637](../k/K637.md) | OPEN | `unlink()` and rename into another directory make the client rescan every entry of the directory and of each ancestor | 1.0.6 |
 
-## 1.0.7 (4)
+## 1.0.7 (5)
 
 | Row | State | Title | Release |
 | --- | --- | --- | --- |
 | [K412](../k/K412.md) | OPEN | ftruncate() to the file's current size returns 0 but leaves st_mtime and st_ctime unchanged (Linux advances both) | 1.0.7 |
 | [K478](../k/K478.md) | OPEN | truncate(), ftruncate(), fallocate() and utimensat() return EBUSY where Linux returns EIO, after a flush that makes no progress for 30 s | 1.0.7 |
-| [K517](../k/K517.md) | OPEN | many calls hand the client's internal "no answer in time" to the program as EBUSY, where Linux has no EBUSY | 1.0.7 |
+| [K481](../k/K481.md) | VERIFY | fsync() on a full store waits 30 s and returns EIO to most callers, where ENOSPC is owed at once | 1.0.7 |
+| [K517](../k/K517.md) | VERIFY | many calls hand the client's internal "no answer in time" to the program as EBUSY, where Linux has no EBUSY | 1.0.7 |
 | [K526](../k/K526.md) | OPEN | truncate() to a size beyond the largest file returns EIO instead of EFBIG | 1.0.7 |
 
 ## 1.0.8 (5)
@@ -142,15 +143,16 @@ A row is listed under every release or package in which its Track line places it
 | [K665](../k/K665.md) | OPEN | 32 sequential readers on one mount are slower than 16 and fetch 1.16 bytes for each byte read | 1.0.8 |
 | [K667](../k/K667.md) | OPEN | one program reading a file in order waits for most reads while twenty other reads on the same open file come between them | 1.0.8 |
 
-## 1.0.9 (5)
+## 1.0.9 (6)
 
 | Row | State | Title | Release |
 | --- | --- | --- | --- |
 | [K380](../k/K380.md) | OPEN | after a lost or damaged reclaim journal, a member leaves dead fragments of inodes whose metadata group it does not host (space of deleted files never returns) | 1.0.9, 1.0.14 |
+| [K435](../k/K435.md) | OPEN | a server keeps one small file for every client session that ever ended and never removes it, and reads them all when it starts after a crash | 1.0.9, 1.0.14 |
 | [K466](../k/K466.md) | OPEN | on slow drives the mount's last step for a closed file fails with EIO about 52 s after the last flush; no program is told by that step, and in the runs checked 33 of 33 files were whole | 1.0.9 |
-| [K530](../k/K530.md) | OPEN | test tool only: two options of the release test driver call functions that do not exist and end with an error | 1.0.9 |
+| [K530](../k/K530.md) | VERIFY | test tool only: two options of the release test driver call functions that do not exist and end with an error | 1.0.9 |
 | [K534](../k/K534.md) | OPEN | the unit test of telemetry events fails when the reporter pauses: it sends more than there is room for | 1.0.9 |
-| [K676](../k/K676.md) | OPEN | fallocate() and posix_fallocate() can grow a file one byte past the size at which ftruncate() gives EFBIG | 1.0.9 |
+| [K676](../k/K676.md) | VERIFY | fallocate() and posix_fallocate() can grow a file one byte past the size at which ftruncate() gives EFBIG | 1.0.9 |
 
 ## 1.0.10 (4)
 
@@ -166,7 +168,7 @@ A row is listed under every release or package in which its Track line places it
 | Row | State | Title | Release |
 | --- | --- | --- | --- |
 | [K213](../k/K213.md) | OPEN | Five tests failed once or a few times under load with no error returned to an application | 1.0.11 |
-| [K408](../k/K408.md) | OPEN | 24 timed waits build their deadline from CLOCK_REALTIME, so a wall-clock step shortens or lengthens them | 1.0.11 |
+| [K408](../k/K408.md) | VERIFY | 24 timed waits build their deadline from CLOCK_REALTIME, so a wall-clock step shortens or lengthens them | 1.0.11 |
 | [K467](../k/K467.md) | OPEN | a change of mode and owner that arrives as one request is stored as two changes; a kill or an error between them leaves only the first | 1.0.11, 1.0.13 |
 | [K479](../k/K479.md) | OPEN | fsync() returns 0 with one good copy left when one copy is known to be missing and a second was damaged afterwards without anything reporting it; a later read() returns EIO | 1.0.11 |
 | [K644](../k/K644.md) | OPEN | fsync() starts one thread per member on every call and shares no COMMIT between calls; a mapping pull over several groups starts up to 15 threads per call | 1.0.11 |
@@ -186,11 +188,12 @@ A row is listed under every release or package in which its Track line places it
 | [K439](../k/K439.md) | OPEN | write() that meets data the mount is still discarding after a failed save can fail with EIO or EAGAIN instead of waiting for it (from source, not reproduced) | 1.0.13 |
 | [K467](../k/K467.md) | OPEN | a change of mode and owner that arrives as one request is stored as two changes; a kill or an error between them leaves only the first | 1.0.11, 1.0.13 |
 
-## 1.0.14 (1)
+## 1.0.14 (2)
 
 | Row | State | Title | Release |
 | --- | --- | --- | --- |
 | [K380](../k/K380.md) | OPEN | after a lost or damaged reclaim journal, a member leaves dead fragments of inodes whose metadata group it does not host (space of deleted files never returns) | 1.0.9, 1.0.14 |
+| [K435](../k/K435.md) | OPEN | a server keeps one small file for every client session that ever ended and never removes it, and reads them all when it starts after a crash | 1.0.9, 1.0.14 |
 
 ## 1.1 (11)
 
@@ -253,7 +256,7 @@ A row is listed under every release or package in which its Track line places it
 | --- | --- | --- | --- |
 | [K596](../k/K596.md) | OPEN | the mount checks up to seven times for the answers to an upload before it sleeps, and reads one fetched fragment's TCP answer with five recv() calls (cost not measured) | 1.4 |
 
-## no release (554)
+## no release (552)
 
 | Row | State | Title | Release |
 | --- | --- | --- | --- |
@@ -678,7 +681,6 @@ A row is listed under every release or package in which its Track line places it
 | [K432](../k/K432.md) | FIXED | efs-fuse refuses to mount with 'cannot establish safe-stop control channel' when $TMPDIR is too long for its control socket path | no release |
 | [K433](../k/K433.md) | FIXED | make_test_summary.sh cannot pass test-long's fault-unit lines: it runs make -n lines outside make, so test-fault-units' exports and prerequisites are lost | no release |
 | [K434](../k/K434.md) | FIXED | metadata_route_smoke aborts on its first LOOKUP reply: it expects the size of a smaller reply structure | no release |
-| [K435](../k/K435.md) | OPEN | a server keeps one small file for every client session that ever ended and never removes it, and reads them all when it starts after a crash | no release |
 | [K436](../k/K436.md) | FIXED | EFS_RAFT_OBS prints rtt_avg as if it were a round trip; it is the time of a whole batch divided by its frames | no release |
 | [K437](../k/K437.md) | FIXED | test_bench_cli --smoke fails on Linux: a failing fsync stops efs-bench at store open, before the BENCH_FAIL line the test expects | no release |
 | [K438](../k/K438.md) | CLOSED | a chunk retained under put quota backpressure is dropped: close() and unmount report nothing, the bytes are in no store and no line names them (1 round in 263) | no release |
@@ -717,9 +719,8 @@ A row is listed under every release or package in which its Track line places it
 | [K476](../k/K476.md) | OPEN | a read that finds a damaged fragment is served from the other copies, but the damaged one is not repaired and not shown | no release |
 | [K477](../k/K477.md) | OPEN | small changes of a file that stays open are never written out by time; a client crash loses them however old they are | no release |
 | [K480](../k/K480.md) | OPEN | a member's limit of 4,096 connections is a constant: an operator can neither raise it nor see that it is near | no release |
-| [K481](../k/K481.md) | VERIFY | fsync() on a full store waits 30 s and returns EIO to most callers, where ENOSPC is owed at once | no release |
 | [K482](../k/K482.md) | FIXED | after ftruncate(), read() of a part this mount has just written again returns zeros for up to about 100 ms, with no error | no release |
-| [K483](../k/K483.md) | OPEN | a mount that gets SIGTERM while calls are in flight prints nothing until they have ended, for a minute and more | no release |
+| [K483](../k/K483.md) | VERIFY | a mount that gets SIGTERM while calls are in flight prints nothing until they have ended, for a minute and more | no release |
 | [K484](../k/K484.md) | FIXED | a new mount fails at once when the members are at their connection limit, and may tell the operator to upgrade | no release |
 | [K485](../k/K485.md) | FIXED | read() returns the version before a write() that had returned 30 and 77 ms earlier on the same mount | no release |
 | [K486](../k/K486.md) | OPEN | after a member has found one of its copies missing, nothing checks its other copies | no release |
