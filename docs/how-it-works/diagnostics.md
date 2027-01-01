@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 173 diagnostic keys in 446 (key, function) rows, 39 error codes; 534 `fprintf(stderr` calls carry no key and are not listed.
+Found: 173 diagnostic keys in 446 (key, function) rows, 39 error codes; 538 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -245,8 +245,8 @@ Found: 173 diagnostic keys in 446 (key, function) rows, 39 error codes; 534 `fpr
 | `put-reply` | `src/client/write.c` | `put_reply_fault` | `client/write` |
 | `put-stream-full` | `src/client/put_ticket_owner.c` | `stream_full_report` | `client/put_ticket_owner` |
 | `put-ticket` | `src/client/inode_rpc.c` | `rpc_put_ticket` | `client/inode_rpc` |
-| `put-ticket` | `src/client/put_ticket_owner.c` | `admit_batched` | `client/put_ticket_owner` |
-| `put-ticket` | `src/client/put_ticket_owner.c` | `efs_client_put_admit` | `client/put_ticket_owner` |
+| `put-ticket` | `src/client/put_ticket_owner.c` | `admit_send` | `client/put_ticket_owner` |
+| `put-ticket` | `src/client/put_ticket_owner.c` | `admit_single` | `client/put_ticket_owner` |
 | `put-ticket` | `src/client/put_ticket_owner.c` | `ledger_linked` | `client/put_ticket_owner` |
 | `put-ticket` | `src/client/put_ticket_owner.c` | `settle_stream` | `client/put_ticket_owner` |
 | `put-ticket` | `src/client/put_ticket_owner.c` | `settle_streams` | `client/put_ticket_owner` |
