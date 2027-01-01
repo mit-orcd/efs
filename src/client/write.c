@@ -13307,6 +13307,12 @@ static void *dcache_reclaim_main(void *arg)
         }
         if (g_reclaim.shutdown)
             break;
+        /* The stalled batch has a new kick and this walk takes its retry.
+         * A peer finishing an older batch must leave that wake armed. */
+        if (g_reclaim.put_stalled) {
+            g_reclaim.put_stalled = 0;
+            __atomic_store_n(&g_reclaim.wake_on_store, 0, __ATOMIC_SEQ_CST);
+        }
         kicks_seen = __atomic_load_n(&g_reclaim.kicks, __ATOMIC_SEQ_CST);
         uint64_t stores_seen = __atomic_load_n(&g_reclaim.stores, __ATOMIC_SEQ_CST);
         uint64_t retires_seen = __atomic_load_n(&g_reclaim.retires, __ATOMIC_SEQ_CST);
@@ -13495,12 +13501,12 @@ static void *dcache_reclaim_main(void *arg)
         int log_stall = stalled && !g_reclaim.put_stalled;
         if (stalled && (log_stall || (int64_t)(kicks_seen - g_reclaim.stalled_kicks) > 0))
             g_reclaim.stalled_kicks = kicks_seen;
-        if (npopped) {
-            g_reclaim.put_stalled = stalled;
+        if (stalled) {
+            g_reclaim.put_stalled = 1;
             /* Arm before rechecking. A foreground drain can finish while
              * this batch fails, even with every writer waiting for room. */
-            __atomic_store_n(&g_reclaim.wake_on_store, stalled, __ATOMIC_SEQ_CST);
-            if (stalled && __atomic_load_n(&g_reclaim.stores, __ATOMIC_SEQ_CST) != stores_seen &&
+            __atomic_store_n(&g_reclaim.wake_on_store, 1, __ATOMIC_SEQ_CST);
+            if (__atomic_load_n(&g_reclaim.stores, __ATOMIC_SEQ_CST) != stores_seen &&
                 __atomic_exchange_n(&g_reclaim.wake_on_store, 0, __ATOMIC_SEQ_CST))
                 __atomic_add_fetch(&g_reclaim.kicks, 1, __ATOMIC_SEQ_CST);
         }

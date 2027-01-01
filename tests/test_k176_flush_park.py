@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """K176: the background flush parks after a sweep refused as full. Real code of
-src/client/write.c (one flush thread and its kick) against a cache whose one
+src/client/write.c (one or two flush threads and their kicks) against a cache whose one
 chunk stays dirty; every park and sweep is an event, no clock.
 
 K429=1: progress without a writer kick. A permanent PUT I/O failure above the cap must
 eventually park, keep the bytes dirty, then drain after a peer stores a chunk.
+The two-worker case also completes a previously stored batch between the failure and the kick.
 
 K527: the hook the client's own dcache_reclaim_start() hangs on efs_client_put_retired is what a retired put ticket
 calls. A refused PUT's own ticket must not wake a sweep parked for a full store; it must wake one parked because every
@@ -35,13 +36,18 @@ static pthread_mutex_t slot_mu = PTHREAD_MUTEX_INITIALIZER, ev_mu = PTHREAD_MUTE
 static pthread_cond_t ev = PTHREAD_COND_INITIALIZER;
 static void reclaim_kick(int stored);
 static int timed_waits, store_in_walk;
+static int two, peer_ready, release_peer;
+static __thread int peer;
+static pthread_cond_t peer_cv = PTHREAD_COND_INITIALIZER;
 static int parks, sweeps, answer, room_after, full_chunk, crowd, retire_in_walk, steal_zero;
 void (*efs_client_put_retired)(void);
 static void retire(void) { if (efs_client_put_retired) efs_client_put_retired(); }
 static void efs_setting_u64(const char *n, uint64_t v) { (void)n; (void)v; }
 static int parked_wait(pthread_cond_t *c, pthread_mutex_t *m) {
     pthread_mutex_lock(&ev_mu); parks++; pthread_cond_broadcast(&ev); pthread_mutex_unlock(&ev_mu);
-    return pthread_cond_wait(c, m);
+    /* Hold B out of the foreground wake so the test does not depend on
+     * which waiter pthread_cond_signal happens to choose. */
+    return pthread_cond_wait(peer ? &peer_cv : c, m);
 }
 static uint32_t dcache_slot(efs_ino_t i, uint32_t c) { (void)i; (void)c; return 0; }
 static pthread_mutex_t *dcache_mu(uint32_t x) { (void)x; return &slot_mu; }
@@ -63,6 +69,18 @@ static __attribute__((unused)) int efs_client_put_stream_crowded(efs_ino_t i, ui
 /* One sweep: the pool takes each claimed chunk and PUTs it, as chunk_put_worker's reclaim_take. */
 static int put_pool_run(struct chunk_put_job *jobs, uint32_t n) {
     if (!n) return 0;
+    if (two && peer) {
+        assert(n == 1 && jobs[0].ci == 1);
+        jobs[0].take_rc = 1;
+        jobs[0].rc = EFS_OK;
+        reclaim_kick(1); /* stored before A failed, batch completion still pending */
+        pthread_mutex_lock(&ev_mu);
+        peer_ready = 1;
+        pthread_cond_broadcast(&ev);
+        while (!release_peer) pthread_cond_wait(&ev, &ev_mu);
+        pthread_mutex_unlock(&ev_mu);
+        return 0;
+    }
     for (uint32_t k = 0; k < n; k++) {
         jobs[k].take_rc = dcache_steal_dirty(jobs[k].ino, jobs[k].ci, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
         jobs[k].rc = answer;
@@ -91,9 +109,59 @@ static void until_parked(int n) {
     while (parks < n) pthread_cond_wait(&ev, &ev_mu);
     pthread_mutex_unlock(&ev_mu);
 }
-int main(void) {
+static void *peer_main(void *arg) {
+    peer = 1;
+    return dcache_reclaim_main(arg);
+}
+static void two_workers(void) {
+    pthread_t a, b;
+    two = 1;
+    g_reclaim.lim = dcache_reclaim_limit();
+    g_reclaim.kicks = 1;
+    g_dcache.dirty_bytes = g_reclaim.lim * 2;
+    g_dcache.e[0] = (struct dcache_ent){ .ino = 429, .ci = 1, .data = (uint8_t *)"", .dirty = 1, .have_base = 1 };
+    g_dcache.dirty_head[0] = &g_dcache.e[0];
+    assert(!pthread_create(&b, NULL, peer_main, NULL));
+    pthread_mutex_lock(&ev_mu);
+    while (!peer_ready) pthread_cond_wait(&ev, &ev_mu);
+    pthread_mutex_unlock(&ev_mu);
+
+    /* B took chunk 1. A now takes chunk 0 and parks on its failure. */
+    g_dcache.e[0].ci = 0;
+    g_dcache.e[0].reclaim_claimed = 0;
+    answer = EFS_ERR_IO;
+    assert(!pthread_create(&a, NULL, dcache_reclaim_main, NULL));
+    until_parked(1);
+    pthread_mutex_lock(&ev_mu);
+    assert(sweeps == 1);
+    __atomic_store_n(&g_dcache.dirty_bytes, g_reclaim.lim, __ATOMIC_SEQ_CST);
+    release_peer = 1;
+    pthread_cond_broadcast(&ev);
+    pthread_mutex_unlock(&ev_mu);
+    until_parked(2);
+
+    pthread_mutex_lock(&g_reclaim.mu);
+    assert(__atomic_load_n(&g_reclaim.wake_on_store, __ATOMIC_SEQ_CST));
+    g_dcache.dirty_bytes = g_reclaim.lim * 2;
+    answer = EFS_OK;
+    room_after = 1;
+    pthread_mutex_unlock(&g_reclaim.mu);
+    reclaim_kick(1);
+    until_parked(3);
+    pthread_mutex_lock(&g_reclaim.mu);
+    assert(sweeps == 2 && !g_dcache.dirty_bytes && !g_reclaim.wake_on_store);
+    g_reclaim.shutdown = 1;
+    pthread_cond_broadcast(&g_reclaim.cv);
+    pthread_cond_broadcast(&peer_cv);
+    pthread_mutex_unlock(&g_reclaim.mu);
+    assert(!pthread_join(a, NULL) && !pthread_join(b, NULL));
+    puts("K429: B completed a stored batch, one foreground PUT woke A for exactly one retry PASS");
+}
+int main(int argc, char **argv) {
+    (void)argv;
     setenv("EFS_DCACHE_BYTES", "1048576", 1);
     for (int i = 0; i < DCACHE_SHARDS; i++) pthread_mutex_init(&g_dcache.shard[i], NULL);
+    if (argc == 2) { two_workers(); return 0; }
     pthread_once(&g_reclaim_once, dcache_reclaim_start);
     until_parked(1);
     if (getenv("K429")) {
@@ -200,3 +268,4 @@ with tempfile.TemporaryDirectory(prefix='efs-k176-park-') as td:
                     '-Wextra', '-Werror', '-I' + str(csrc.root / 'include'), str(p), '-o', str(p.with_suffix(''))],
                    check=True)
     subprocess.run([str(p.with_suffix(''))], check=True, timeout=30)
+    subprocess.run([str(p.with_suffix('')), 'two'], check=True, timeout=30)
