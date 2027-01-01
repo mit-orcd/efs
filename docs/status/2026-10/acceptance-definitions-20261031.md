@@ -2,7 +2,7 @@
 
 **Purpose:** give K2, K4, K11, K16, K17, K19, K45, K46 and K47 a named, runnable acceptance each, or a written decision for the user, so the D46 campaign can schedule and close them. Planning only: no code ran on a cluster for this page, it records no PASS, FAIL or NOTRUN verdict, and no row changes status.
 
-**Linked items:** [Stage 1 acceptance matrix](../stage1-acceptance-matrix-20261030.md) (Task BK found these rows undefined), [Section K register](../alpha-1.0-2plus1-checklist.md#k-stage-1-known-defects-in-the-alpha-scope), D45 item 5 and D46 in [decisions](../decisions.md), the project rule *No backward compatibility* in `AGENTS.md`.
+**Linked items:** [Stage 1 acceptance matrix](../archive/stage1-acceptance-matrix-20261030.md) (Task BK found these rows undefined), [Section K register](../alpha-1.0-2plus1-checklist.md#k-stage-1-known-defects-in-the-alpha-scope), D45 item 5 and D46 in [decisions](../decisions.md), the project rule *No backward compatibility* in `AGENTS.md`.
 
 **Source state:** devel at `909a07d71` (wave 45 merged). Every command below was read from the tree at that commit; none was run on Linux or on a cluster (this task ran on the Mac).
 

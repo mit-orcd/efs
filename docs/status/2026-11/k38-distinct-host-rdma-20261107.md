@@ -1,6 +1,6 @@
 # K38 shared-chunk pressure on a distinct-host RDMA cluster (Task DW)
 
-Task DW, Nov 7 2026. Purpose: the real-cluster, distinct-host RDMA shared-chunk acceptance that row K38 of the [checklist](../alpha-1.0-2plus1-checklist.md) and of the [Stage 1 acceptance matrix](../stage1-acceptance-matrix-20261030.md) owe (matrix run H7, the two-client case of O1): two `efs-fuse` clients on two hosts writing one shared file against three `efsd` on three other hosts, the K38 pressure shape, over RDMA, with TCP as the control. orcd-mini was not touched.
+Task DW, Nov 7 2026. Purpose: the real-cluster, distinct-host RDMA shared-chunk acceptance that row K38 of the [checklist](../alpha-1.0-2plus1-checklist.md) and of the [Stage 1 acceptance matrix](../archive/stage1-acceptance-matrix-20261030.md) owe (matrix run H7, the two-client case of O1): two `efs-fuse` clients on two hosts writing one shared file against three `efsd` on three other hosts, the K38 pressure shape, over RDMA, with TCP as the control. orcd-mini was not touched.
 
 **Verdict: PASS for the matrix's H7 shared-chunk case on distinct hosts, RDMA and TCP. O1 (orcd-mini `ior hard`) NOTRUN. K38 stays OPEN, blocks alpha: yes.** RDMA 10 of 10 runs and TCP 4 of 4 runs passed: no `EIO` from `write()`, `fsync` or `close()`, every byte exact on both mounts and after a remount, and no `publish-stalled` or `why=image-base`. K38 stays OPEN until the user approves the orcd-mini `ior hard` rerun, it is run, and the user accepts this result.**
 

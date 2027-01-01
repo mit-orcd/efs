@@ -23,7 +23,7 @@ DELETED pre-Sep-11 snapshot/2PC metadata engine and say so inline).
 Authoritative, current sources:
 
 - **What to work on:** [status/README.md](../status/README.md) §1 / §1a
-  (work queue) / [status/in-flight.md](../status/in-flight.md) (in-flight
+  (work queue) / [status/in-flight.md](../status/archive/in-flight.md) (in-flight
   handoff).
 - **Current facts and live do-not-re-chase learnings:**
   `.cursor/rules/efs-project-state.mdc` (kept under ~250 lines).

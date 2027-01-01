@@ -180,7 +180,7 @@ To clean up, remove `/data1/efs/evidence/testsuite/deadcode-0bdf55256` and
 - Any other tag that this build does not know is consumed: the KV cursor
   advances (`:3005–3010`) and `applied` moves past the entry on every
   replica.
-- Evidence: the code; [W66 checklist](../status/metadata-scaling.md#w66-acceptance-checklist-consolidated-oct-21) B1 NOTRUN.
+- Evidence: the code; [W66 checklist](../status/archive/metadata-scaling.md#w66-acceptance-checklist-consolidated-oct-21) B1 NOTRUN.
 - Action: return a distinct fatal "unsupported encoding" class, decided
   before any mutation (B1–B4). On that outcome, abort the KV scope, leave
   the cursor and `applied` unchanged, and withdraw readiness. Validate every

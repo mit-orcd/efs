@@ -1,6 +1,6 @@
 # Specification/public-path review — Oct 7, round 3
 
-[Current queue](../status/README.md) · [Public-path matrix](../status/spec-implementation.md)
+[Current queue](../status/README.md) · [Public-path matrix](../status/archive/spec-implementation.md)
 
 Review started 15:00 UTC with a 15-minute limit, at HEAD `ddc677ae` plus
 existing working changes. This is documentation/source/evidence review:

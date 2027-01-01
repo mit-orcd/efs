@@ -29,7 +29,7 @@ PASSED, and two new product failures were found (K108 and K109, both FAIL).**
 - **Merge state:** not merged, not pushed.
 
 - **Purpose:** run Stage 1 batch S, rows S1 and S2 of the
-  [acceptance matrix](../stage1-acceptance-matrix-20261030.md), for K43, K29
+  [acceptance matrix](../archive/stage1-acceptance-matrix-20261030.md), for K43, K29
   and K22 of the [checklist](../alpha-1.0-2plus1-checklist.md).
 - **Candidate:** `9bb50fe79` is no longer the release candidate: K38 recurred
   on orcd-mini, K102 is new, and K32 may reopen. A pass here therefore reads

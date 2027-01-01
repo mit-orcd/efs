@@ -26,7 +26,7 @@ is `EFS_RDMA_TRACE`, expiry is compiled out (`EFS_BUILD_EXPIRY`), and
 state after A7; the counts section keeps the A6 figures and adds the A7 column.
 
 - **Purpose:** alpha 1.0 Stage 2 "one supported behavior",
-  [A6–A8](../alpha-1.0-2plus1-checklist.md#a6a12-one-supported-behavior-audit-and-remove-ab-modes).
+  [A6–A8](../archive/alpha-1.0-checklist-history.md#a6a12-one-supported-behavior-audit-and-remove-ab-modes).
   A6: inventory every environment variable, CLI option and compile-time
   mode, with a check that keeps it complete. A7/A8, the part that needs no
   user decision: delete dead settings, move test hooks under `EFS_FAULTS`,

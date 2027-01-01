@@ -22,7 +22,7 @@ next-candidate repair passes Python 3.9/3.13/3.14, including Mac peer review and
 Central AMD full gates are running. See the
 [diagnostic ledger](../status/2026-10/v030-query-stage-diagnostic-20261012.md#shared-31abdd5e-fixture-portability-failure).
 
-[Release checkpoint, priorities and acceptance ledger](../status/v030-pre-alpha-release.md)
+[Release checkpoint, priorities and acceptance ledger](../status/archive/v030-pre-alpha-release.md)
 and [candidate operator notes](../using/v030-candidate.md):
 all agent improvements are being integrated on `release-v0.3.0-pre-alpha`;
 Mac authority/APPEND reconciliation and review pipeline/bounds/recorder fixes
@@ -70,7 +70,7 @@ fresh-namespace regression results are reported separately.
 [W108 owner-name rendering](../status/2026-10/w108-owner-name-display-20261011.md) is retained
 in the ORCD queue.
 
-[Architecture](../how-it-works/architecture.md) · [Current handoff](../status/in-flight.md) ·
+[Architecture](../how-it-works/architecture.md) · [Current handoff](../status/archive/in-flight.md) ·
 [Decisions](../status/decisions.md) · [Work-item details](../backlog/work-items.md) ·
 [Operations](../operations/operations.md) · [Archive](README.md)
 

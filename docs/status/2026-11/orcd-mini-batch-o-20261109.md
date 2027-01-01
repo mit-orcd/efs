@@ -1,7 +1,7 @@
 # orcd-mini batch O on the Stage 1 candidate (Task EW)
 
 Task EW, Nov 9–10 2026. Purpose: batch O of the
-[Stage 1 acceptance matrix](../stage1-acceptance-matrix-20261030.md) (runs O1 to
+[Stage 1 acceptance matrix](../archive/stage1-acceptance-matrix-20261030.md) (runs O1 to
 O9) on orcd-mini, the user's live RDMA cluster, on the Stage 1 candidate devel
 `9bb50fe79` (wave 67). Rows: K38, K40, K41 (O1), K32 (O2), K17 (O3), K1 (O4),
 K54 (O5), K8 (O6), K49, K51 (O8), K26 (O9) of the

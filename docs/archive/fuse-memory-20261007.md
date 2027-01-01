@@ -3,7 +3,7 @@
 Archived during the timed documentation review. Dated implementation and
 cluster claims below are historical evidence, not the active work order or
 current authorization. Use [the status index](../status/README.md) and
-[the current handoff](../status/in-flight.md).
+[the current handoff](../status/archive/in-flight.md).
 
 ---
 

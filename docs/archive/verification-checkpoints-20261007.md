@@ -1,7 +1,7 @@
 # Historical simulator and production rollout checkpoints
 
 [Current verification guide](../how-it-works/verification.md) ·
-[Current implementation limits](../status/spec-implementation.md)
+[Current implementation limits](../status/archive/spec-implementation.md)
 
 Preserved Oct 7 from the active guide: Sep 2 harness state and Step 9–10.5c
 rollout narrative. "Production uses the in-memory table", env-gated Raft,

@@ -1,6 +1,6 @@
 # Stage 3 experiment review (November 23, 2026)
 
-**Verdict: no product change qualifies; six of nine experiment branches are taken as documentation and tools after edits, three are parked. Stage 3 acceptance stays OPEN and NOTRUN.** Scope: [alpha 1.0 section P](../alpha-1.0-2plus1-checklist.md#p-stage-3-performance). Nothing here is a performance result: every measurement on the linked pages is a local fixture on one Mac.
+**Verdict: no product change qualifies; six of nine experiment branches are taken as documentation and tools after edits, three are parked. Stage 3 acceptance stays OPEN and NOTRUN.** Scope: [alpha 1.0 section P](../archive/alpha-1.0-checklist-history.md#p-stage-3-performance). Nothing here is a performance result: every measurement on the linked pages is a local fixture on one Mac.
 
 - **Purpose:** review the nine archived Stage 3 experiment chats of November 22 (baseline, tickets, data, commit, proofs, rounds, admission, barrier, leases) against current code and merge only what is justified.
 - **Reviewed source:** each chat's private clone head, all cut from devel `620c46c37`. The heads were read through local refs `refs/stage3/<task>`; the private clones were not changed and none of the refs is merged.

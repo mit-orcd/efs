@@ -1,4 +1,4 @@
-> Historical handoff preserved on 2026-10-15. Assignments and runtime claims below are dated evidence, not current authorization. See the [current handoff](../in-flight.md).
+> Historical handoff preserved on 2026-10-15. Assignments and runtime claims below are dated evidence, not current authorization. See the [current handoff](in-flight.md).
 
 # Agent handoff — AMD checkpoint awaiting authority clarification
 
@@ -62,7 +62,7 @@ NUC direct-store acceptance. Buffered broad concurrent append lost records
 The queues had not fully drained, xefs3 recorded one reap error, and lost-ledger
 reconciliation remains open. The Oct 7 follow-up deploys the NUC service and passes full direct-I/O gates;
 this does not establish final incident GC drainage. Preserve
-live references and keep the original [incident review](../gc-reclamation-review.md).
+live references and keep the original [incident review](gc-reclamation-review.md).
 This round did not inspect the remote fixture logs.
 
 **W86/D31 — PUT tickets:** checkpoint-recorded policy and metadata
@@ -75,7 +75,7 @@ local/cached fence.
 committed readers, internal resize coordination, lane authority/bootstrap,
 FileID-bound planning, durable publication, ordered ACK, I23 admission and
 mtime coherence are implemented and tested in recorded checkpoints. The
-[lane-local routing plan](../d25-admission-routing.md) owns their detailed contract.
+[lane-local routing plan](d25-admission-routing.md) owns their detailed contract.
 Remaining sequence:
 
 1. Connect every FUSE write entry point and both flush paths to epoch-owned
@@ -129,7 +129,7 @@ remain separate platform obligations.
 
 ## Additional public-contract findings
 
-The [source review](../spec-implementation.md) indexes W71–W77. In particular,
+The [source review](spec-implementation.md) indexes W71–W77. In particular,
 W71 now has production file/pathname barriers in `e77e1f13`; fault and live
 checks pass, but physical power-loss durability remains an acceptance obligation. W75
 records missing integrity evidence and the parallel-read verification bypass.

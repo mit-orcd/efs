@@ -3,6 +3,8 @@
  * a repeated upload still finds the original copy and charges quota once. */
 #include <assert.h>
 #include <fcntl.h>
+#include <errno.h>
+#include <sys/uio.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,6 +23,17 @@ static void server_put_stream_first_release(const uint8_t *u, uint32_t f) { (voi
 #endif
 static unsigned accesses;
 static int counting_access(const char *p, int m) { accesses++; return access(p, m); }
+static int fail_write;
+static ssize_t k391_writev(int fd, const struct iovec *iov, int n)
+{
+    if (fail_write) {
+        fail_write = 0;
+        errno = EIO;
+        return -1;
+    }
+    return writev(fd, iov, n);
+}
+#define writev k391_writev
 #define access counting_access
 #define EFS_BENCH_BUILD
 #include "../src/server/store.c"
@@ -32,6 +45,7 @@ static int counting_access(const char *p, int m) { accesses++; return access(p, 
 #include "../src/server/put_fence.c"
 #include "test_tmpdir.h"
 #undef access
+#undef writev
 /* No Raft host exists in this physical-store fixture. */
 void server_raft_host_expiry_status(struct efs_expiry_status *out){memset(out,0,sizeof(*out));}
 int64_t server_raft_host_ledger_count(unsigned gi,int kind){(void)gi;(void)kind;return -1;}
@@ -75,6 +89,35 @@ static struct efs_frag_id key(unsigned n, unsigned i)
     return id;
 }
 
+static void failed_create(struct efsd_server *s, struct efs_export *ex,
+                          const uint8_t *body, const uint8_t *sum)
+{
+    uint64_t usage[EFS_MAX_STORAGE_PATHS];
+    assert(!server_compute_roots_usage(s, usage) && up_enabled(s));
+    const efs_ino_t ino = key(2, 30).ino;
+    efs_tls_path_hint = -1;
+    efs_tls_chunk_gen = 7;
+    efs_tls_write_root = 0;
+    fail_write = 1;
+    assert(server_write_fragment_with_sum_sync(s, ex, ino, 0, 0, body, EFS_FRAGMENT_SIZE, sum) == EFS_ERR_IO);
+    assert(!fail_write && !s->nodes[0].used);
+    /* The retry would pick a different root if no old file was found. */
+    int root = server_find_fragment_root(s, ex, ino, 0, 0);
+    efs_tls_write_root = root < 0 ? 1 : root;
+    assert(server_write_fragment_with_sum_sync(s, ex, ino, 0, 0, body, EFS_FRAGMENT_SIZE, sum) == EFS_OK);
+    assert(copies(s, ex, ino, 0, &root) == 1 && root == 1);
+    assert(s->nodes[0].used == EFS_FRAGMENT_SIZE);
+
+    /* An overwrite failure must never remove an existing
+     * file of the same generation or refund its charge. */
+    efs_tls_chunk_gen = 7;
+    fail_write = 1;
+    assert(server_write_fragment_with_sum_sync(s, ex, ino, 0, 0, body, EFS_FRAGMENT_SIZE, sum) == EFS_ERR_IO);
+    assert(!fail_write && copies(s, ex, ino, 0, &root) == 1 && root == 1);
+    assert(s->nodes[0].used == EFS_FRAGMENT_SIZE && server_compute_local_usage(s) == EFS_FRAGMENT_SIZE);
+    fprintf(stderr, "K391 two roots: failed create, retry and failed overwrite left one file and one charge PASS\n");
+}
+
 static void child(unsigned roots)
 {
     static struct efsd_server s;
@@ -96,6 +139,11 @@ static void child(unsigned roots)
     uint8_t sum[EFS_SUM_SIZE];
     efs_sum(body, EFS_FRAGMENT_SIZE, sum);
     run_shard = roots;
+    if (roots == 2) {
+        failed_create(&s, &ex, body, sum);
+        free(body);
+        _exit(0);
+    }
 
     /* The previous server process leaves one fragment at its home and one away from it. */
     pid_t pid = fork();
@@ -183,9 +231,9 @@ static void child(unsigned roots)
 
 int main(void)
 {
-    const unsigned sizes[2] = {4, 14};
+    const unsigned sizes[] = {2, 4, 14};
     int failed = 0;
-    for (unsigned i = 0; i < 2; i++) {
+    for (unsigned i = 0; i < sizeof(sizes)/sizeof(sizes[0]); i++) {
         pid_t pid = fork();
         assert(pid >= 0);
         if (pid == 0) child(sizes[i]);

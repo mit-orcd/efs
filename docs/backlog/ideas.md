@@ -35,7 +35,7 @@ the pending ones remain asks.
 
 ## Parked: server-side `.stats` / `.find` refresh
 
-**Oct 7 follow-up:** tracked in the [current status repair plan](../status/virtual-find-stats.md). The architecture below remains the design direction; wire/default decisions and implementation/acceptance are still open. Use that plan for current gaps and gates rather than treating this parked note as implemented.
+**Oct 7 follow-up:** tracked in the [current status repair plan](../status/archive/virtual-find-stats.md). The architecture below remains the design direction; wire/default decisions and implementation/acceptance are still open. Use that plan for current gaps and gates rather than treating this parked note as implemented.
 
 Both virtual files are **user-triggered** today: `cat dir/.stats` computes
 rollups on the client (TTL ~1 s), and `cat dir/.find/<term>` walks the query

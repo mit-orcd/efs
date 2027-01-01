@@ -1,6 +1,6 @@
 # P3-K barrier window preparation — 2026-11-22
 
-Purpose: [alpha 1.0 checklist P3-K](../alpha-1.0-2plus1-checklist.md#p-stage-3-performance) and buffered KV maintenance interference.
+Purpose: [alpha 1.0 checklist P3-K](../archive/alpha-1.0-checklist-history.md#p-stage-3-performance) and buffered KV maintenance interference.
 Source reviewed: devel 620c46c37f0cb21aaaa39c6f842ff569ec81ca70.
 Verdict: environment-only preflight PASS (correctly refuses removed setting); performance,
 barrier correlation, correctness execution and end-to-end benefit NOTRUN.

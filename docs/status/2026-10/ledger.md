@@ -93,7 +93,7 @@ the dominant cost is the pre-existing `recompute_times_up` rescan (recorded
 as a follow-up finding). Gates: deterministic + named + ASan/LSan PASS;
 test-all 547/2/12 (b6 pre-existing, K41 timing-sensitive).
 
-[Stage 1 cross-path due diligence AY–BB](../alpha-1.0-2plus1-checklist.md#stage-1-additional-letter-tasks--cross-path-due-diligence-aybb):
+[Stage 1 cross-path due diligence AY–BB](../archive/alpha-1.0-checklist-history.md#stage-1-additional-letter-tasks--cross-path-due-diligence-aybb):
 **OPEN / audit qualification NOTRUN**: four source-verified areas—ordinary/packed
 upload completion, serve/audit/recovery validation, deletion authority, and
 client metadata overlays. Audit justified differences and failure semantics;
@@ -105,7 +105,7 @@ release after alpha 1.0, before alpha 2.0: explicit operation ownership, narrowe
 consensus/publication interfaces, shared storage primitives and removal of
 superseded machinery. Alpha 1.0 tasks/gates and D38 alpha 2.0–4.0 remain intact.
 
-[Stage 1 scan/index tasks AV–AX](../alpha-1.0-2plus1-checklist.md#stage-1-additional-letter-tasks--workload-sized-scans-avax):
+[Stage 1 scan/index tasks AV–AX](../archive/alpha-1.0-checklist-history.md#stage-1-additional-letter-tasks--workload-sized-scans-avax):
 **AW IMPLEMENTED on `agent/devel-taskaw` (`50218c827`, not merged;
 [evidence](aw-child-vector-index-20261028.md)); AV and AX OPEN /
 implementation and measurements NOTRUN**, source reviewed at `ee66f837b`:
@@ -113,7 +113,7 @@ REPORT chunk/size nested search (AV), local child-vector deletion/relocation sca
 and loaded hardlink-alias scans (AX). Scope and fixed-size fast paths distinguished;
 no new K defect or measured slowdown claimed. Existing tasks remain separate.
 
-[Stage 1 wakeup/polling tasks AS–AU](../alpha-1.0-2plus1-checklist.md#stage-1-additional-letter-tasks--wakeups-and-polling-asau):
+[Stage 1 wakeup/polling tasks AS–AU](../archive/alpha-1.0-checklist-history.md#stage-1-additional-letter-tasks--wakeups-and-polling-asau):
 **AT MEASURED, NO CHANGE on `agent/devel-taskat` (`dfd5fd191`, merged into devel, wave 36;
 [evidence](at-put-window-wakeups-20261028.md)); AS and AU OPEN /
 implementation and measurements NOTRUN**, source reviewed at `7dc73fb68`:
@@ -121,7 +121,7 @@ demand-read allocation polling (AS), broad PUT-window wakeups (AT), and repeated
 eventfd kicks (AU). Lost-wakeup, overflow, deadline and progress gates required;
 distinct from existing tasks, with no new K defect or measured gain claimed.
 
-[Stage 1 disk-I/O tasks AP–AR](../alpha-1.0-2plus1-checklist.md#stage-1-additional-letter-tasks--disk-io-and-write-amplification-apar):
+[Stage 1 disk-I/O tasks AP–AR](../archive/alpha-1.0-checklist-history.md#stage-1-additional-letter-tasks--disk-io-and-write-amplification-apar):
 **AR MEASURED, NO CHANGE on `agent/devel-taskar` (`9b5de147e`, merged into devel, wave 32;
 [evidence](ar-put-retry-rewrites-20261028.md)); AP and AQ OPEN /
 implementation and measurements NOTRUN**, source reviewed at `b42015536`:
@@ -129,13 +129,13 @@ separate segment payload/tail reads (AP), segment directory-barrier sharing (AQ)
 identical ordinary PUT retry rewrites (AR). Existing durability barriers and prior
 optimizations explicitly retained; distinct from AB–AO, P3 tasks and W123.
 
-[Stage 1 RPC/proof batching tasks AN–AO](../alpha-1.0-2plus1-checklist.md#stage-1-additional-letter-tasks--rpc-and-proof-batching-anao):
+[Stage 1 RPC/proof batching tasks AN–AO](../archive/alpha-1.0-checklist-history.md#stage-1-additional-letter-tasks--rpc-and-proof-batching-anao):
 **OPEN / implementation and measurements NOTRUN**, source reviewed at `d62a753d9`:
 per-fragment ticket STATUS/session proofs and serial 64-entry directory pages.
 Existing read-round sharing, admission batches and permission checks explicitly
 retained; distinct from AB–AM and P3-A–P3-F. No new K defect or measured gain.
 
-[Stage 1 copies/allocation tasks AK–AM](../alpha-1.0-2plus1-checklist.md#stage-1-additional-letter-tasks--copies-allocation-and-repeated-work-akam):
+[Stage 1 copies/allocation tasks AK–AM](../archive/alpha-1.0-checklist-history.md#stage-1-additional-letter-tasks--copies-allocation-and-repeated-work-akam):
 **AM MEASURED, NO CHANGE on `agent/devel-taskam` (`3fe865d98`, merged into devel, wave 32;
 [evidence](am-report-degraded-batch-20261028.md)); AK and AL OPEN /
 implementation and measurements NOTRUN**, source reviewed at `327d44a18`:
@@ -161,20 +161,20 @@ paired capture repair pass; one original IBS capture remains PARTIAL. Full
 gate: 545 commands, 0 FAIL, 4 NOTRUN, 690 s plus 15 s build; six individual
 overbudgets retained. No counter shards or product switch; raw evidence retained.
 
-[Stage 1 hot-path serialization tasks AG–AJ](../alpha-1.0-2plus1-checklist.md#stage-1-additional-letter-tasks--hot-path-serialization-agaj):
+[Stage 1 hot-path serialization tasks AG–AJ](../archive/alpha-1.0-checklist-history.md#stage-1-additional-letter-tasks--hot-path-serialization-agaj):
 **OPEN / implementation and measurements NOTRUN**: shared client allocation
 budget, mount-wide chunk map, RDMA completion registry and server export lifetime
 locks. Verified source mechanisms at `08a1606df`; no measured bottleneck, new K
 defect or acceptance claim. Distinct from P3-A–P3-F and AB–AF.
 
-[Stage 1 observability tasks AB–AF](../alpha-1.0-2plus1-checklist.md#stage-1-additional-letter-tasks--observability-interference-abaf):
+[Stage 1 observability tasks AB–AF](../archive/alpha-1.0-checklist-history.md#stage-1-additional-letter-tasks--observability-interference-abaf):
 **AD measured, no change; the other items' status is unchanged by AD**, added
 by user direction Oct 28:
 Raft-lock logging, unused RDMA status aggregation, shared counter contention,
 pump-thread telemetry and management status snapshots. AA remains W170; no K
 counts or acceptance verdicts change. P3-A–P3-F remain Stage 3.0 work.
 
-[Alpha 1.0 Stage 3.0 performance tasks](../alpha-1.0-2plus1-checklist.md#stage-30-letter-tasks--data-and-metadata-performance):
+[Alpha 1.0 Stage 3.0 performance tasks](../archive/alpha-1.0-checklist-history.md#stage-30-letter-tasks--data-and-metadata-performance):
 **P3-A–P3-F OPEN / measurements NOTRUN**: fragment PUT/GET startup overlap,
 batched ticket-ledger compaction, bounded COMMIT reuse/coalescing, GETCHUNKS
 proof overlap and CREATE routing proofs. Planning only; Stage 2 prerequisite,
@@ -285,9 +285,9 @@ full acceptance are separate states.
 
 [K81 report stall](k72-report-stall-20261030.md): **FIXED on `claude/bl-report-stall-b59547`, blocks alpha: no** (Task BL): the intermittent `test_pump_logging.py` foreground EIO is a REPORT reply held behind a synchronous `fprintf(stderr)` while the telemetry reporter holds the stdio lock on a full pipe; report-path lines now use the one reporter; the test fails on devel 5 of 5 (was 4 of 10) and passes 10 of 10 with the fix.
 
-[Wave 44 merge](../alpha-1.0-2plus1-checklist.md): **merged into devel Oct 30 (`cf482da72`; gate at `cf482da72`)**: Task BH, **K61** ([evidence](k61-delayed-put-stray-20261030.md)) FIXED, blocks alpha: no: a PUT takes a per-fragment-bucket retire epoch before it reads its authority and the fragment write refuses `STALE` under the mutex it already holds when a superseded or orphan delete of that identity ran in between (last 8 retired identities per bucket; more than 8 refuses, fail closed); `test_ba_upload_retire put|rebuild` fail on devel `8b0d128cc` and pass with the fix, now in `make test-long` (two 5 s rows); `efs-bench --bench data` on xorinox within noise (−0.01 %); xorinox gate 581 / 0 FAIL / 10 NOTRUN (host limits). Task BK, [Stage 1 acceptance matrix](../stage1-acceptance-matrix-20261030.md) (planning page: the owed gate per FIXED/VERIFY row, batch durations by host class, 63 h 30 sequential, estimates except the D46 cell figures); F-row K counts and the K66-K71 wording corrected. Task BJ, [leftover branch disposition](branch-disposition-20261030.md): no leftover branch holds an undecided product fix; five DELETE, `agent/task-h-repair` KEEP PARKED (evidence pages on no other ref; F25 held, its branch gone). Merge-time: K counts after K61 (36 FIXED / 35 VERIFY / 3 CLOSED / 3 DECIDED / 1 OPEN: K48), index lines for the BJ and BK pages, code graph and architecture docs regenerated; budgeted gate 1646 s of 1650 s. intel2 `make test-all` (8 jobs): TOTAL 581 FAIL 1 NOTRUN 10 STATUS FAIL (778 s), OVERBUDGET 2 (`test_b_geometry` 84.3 s vs 65, `test_opid_admission` 17.0 s vs 15); NOTRUN = host limits (no RDMA device, no Memcheck header). The one FAIL is `test_pump_logging.py`, the K72 intermittent that predates this wave: solo on intel2 it fails 1 of 5 on the merged tree and 3 of 5 on the untouched base `8b0d128cc`, same assertion (foreground EIO after an 8 s type-67 report RPC stall answered BUSY, outcome unknown after the client bound); no daemon logged a STALE, so the K61 path is not involved. Artifacts on intel2 `~/efs-artifacts/merge-wave44-20261030/` (`SHA256SUMS` sha256 `59c4f52df4ab2484c88b8c225c79b55f89e23a0efa06aaf4bc5d1e45cca068a9`).
+[Wave 44 merge](../alpha-1.0-2plus1-checklist.md): **merged into devel Oct 30 (`cf482da72`; gate at `cf482da72`)**: Task BH, **K61** ([evidence](k61-delayed-put-stray-20261030.md)) FIXED, blocks alpha: no: a PUT takes a per-fragment-bucket retire epoch before it reads its authority and the fragment write refuses `STALE` under the mutex it already holds when a superseded or orphan delete of that identity ran in between (last 8 retired identities per bucket; more than 8 refuses, fail closed); `test_ba_upload_retire put|rebuild` fail on devel `8b0d128cc` and pass with the fix, now in `make test-long` (two 5 s rows); `efs-bench --bench data` on xorinox within noise (−0.01 %); xorinox gate 581 / 0 FAIL / 10 NOTRUN (host limits). Task BK, [Stage 1 acceptance matrix](../archive/stage1-acceptance-matrix-20261030.md) (planning page: the owed gate per FIXED/VERIFY row, batch durations by host class, 63 h 30 sequential, estimates except the D46 cell figures); F-row K counts and the K66-K71 wording corrected. Task BJ, [leftover branch disposition](branch-disposition-20261030.md): no leftover branch holds an undecided product fix; five DELETE, `agent/task-h-repair` KEEP PARKED (evidence pages on no other ref; F25 held, its branch gone). Merge-time: K counts after K61 (36 FIXED / 35 VERIFY / 3 CLOSED / 3 DECIDED / 1 OPEN: K48), index lines for the BJ and BK pages, code graph and architecture docs regenerated; budgeted gate 1646 s of 1650 s. intel2 `make test-all` (8 jobs): TOTAL 581 FAIL 1 NOTRUN 10 STATUS FAIL (778 s), OVERBUDGET 2 (`test_b_geometry` 84.3 s vs 65, `test_opid_admission` 17.0 s vs 15); NOTRUN = host limits (no RDMA device, no Memcheck header). The one FAIL is `test_pump_logging.py`, the K72 intermittent that predates this wave: solo on intel2 it fails 1 of 5 on the merged tree and 3 of 5 on the untouched base `8b0d128cc`, same assertion (foreground EIO after an 8 s type-67 report RPC stall answered BUSY, outcome unknown after the client bound); no daemon logged a STALE, so the K61 path is not involved. Artifacts on intel2 `~/efs-artifacts/merge-wave44-20261030/` (`SHA256SUMS` sha256 `59c4f52df4ab2484c88b8c225c79b55f89e23a0efa06aaf4bc5d1e45cca068a9`).
 
-[Stage 1 acceptance matrix](../stage1-acceptance-matrix-20261030.md): **planning page, no verdicts** (Task BK): what each of the 70 FIXED/VERIFY K rows still owes, which D46 cell or own run supplies it, and batch durations by host class (F 1 h 55, O 5 h 50, D-TCP 18 h 45, D-RDMA 20 h 45, S 12 h 15, N 4 h 00; only the three D46 cell durations are measured). Also fixes the F-row K summary counts and the K66-K71 wording (merged in wave 39).
+[Stage 1 acceptance matrix](../archive/stage1-acceptance-matrix-20261030.md): **planning page, no verdicts** (Task BK): what each of the 70 FIXED/VERIFY K rows still owes, which D46 cell or own run supplies it, and batch durations by host class (F 1 h 55, O 5 h 50, D-TCP 18 h 45, D-RDMA 20 h 45, S 12 h 15, N 4 h 00; only the three D46 cell durations are measured). Also fixes the F-row K summary counts and the K66-K71 wording (merged in wave 39).
 
 [Leftover agent branch disposition](branch-disposition-20261030.md): **no leftover branch holds an undecided product fix** (Task BJ, git objects only, nothing built): DELETE `agent/devel-task-an`, `-ao`, `-taskad`, `-task-h` and `agent/orcd-eio-stress-repair-20261028`; KEEP PARKED `agent/task-h-repair` (five evidence pages exist on no other ref, F25 held). F25's branch no longer exists; the synthetic K48 harness lives only on the `an` branch.
 
@@ -1553,7 +1553,7 @@ persisted; ior write regression needs a K row.
 [D40, alpha 1.0 scope decisions Oct 23](../decisions.md#d40--alpha-10-scope-decisions-taken-oct-23-user-in-one-pass):
 **D39 amended (simple startup, automatic identity, online addition; removal deferred; model first); W154 rebuild on return; K10 known limitation; K13 and K14 fixed in alpha; K23 stays deferred; orcd-mini reformat and the K27 A/B approved.**
 
-[Alpha 1.0 Stage 1, Oct 22](../alpha-1.0-2plus1-checklist.md#stage-1-tally-end-of-oct-22-adjusted-after-the-integration-review):
+[Alpha 1.0 Stage 1, Oct 22](../archive/alpha-1.0-checklist-history.md#stage-1-tally-end-of-oct-22-adjusted-after-the-integration-review):
 **7 K rows fixed and merged (K2, K3, K4, K8, K16, K24, K28); of the 5 rows
 REOPENED by the [integration review](devel-integration-review-20261022.md),
 their fixes are merged; the third review reopened K1 (T2) and K5 (T1), both fixed and merged Oct 23 (`c083b98b5`, `9a88e332e`); the K15 live gates on intel2 ([evidence](k15-live-gates-20261022.md)) FAILED under a load stall with integrity intact, opening K29; amd `make test` exposed intermittent devel failures, K30; the Oct 23 live gates are merged: [xorinox](gates-xorinox-20261022.md) K28 five-node PASS with finding F1 (W154), K22 scoped PASS, K9 not reproduced in 110 rounds; [nuc](gates-nuc-20261022.md) K26 x86_64 PASS, K5 fence gate PASS, K1 stop PASS, W148 signature 0 of 9 (NOT REPRODUCED on TCP) but the gate FAILS on ambiguous-completion EIO/EBUSY (W155); the nuc raw bundles were lost with the session; both confirmed by the [parent session's response](devel-integration-review-20261022.md#response-to-the-third-pass-parent-session-devel-62d30994f) (T3, the D38 placement question, closed by amending D38: two three-voter groups on nodes 1–4, K28's layout stands),
@@ -1654,14 +1654,14 @@ verification. Four harness bugs fixed on `claude/orcd-test-suites`; W121 reprodu
 concurrent clients twice, the live `.efs` harnesses, a restart on existing
 data. Branch `claude/dead-code-cleanup-5f7087`, not merged.
 
-[W66 acceptance checklist](../metadata-scaling.md#w66-acceptance-checklist-consolidated-oct-21)
+[W66 acceptance checklist](../archive/metadata-scaling.md#w66-acceptance-checklist-consolidated-oct-21)
 (distribution, fail-closed hardening, MKDIR/born-HASHED, conditional split
 rediscovery; B1, B2 and B4 PARTIAL and B3 PASS on the cleanup branch (W127–W131), the rest NOTRUN, directory-spread policy OPEN-DECISION; no backward
 compatibility: B5/B8 and legacy parts dropped) consolidates the
 review thread below. Final review accepts this policy: group B can proceed;
 A7 is independent. Existing scoped restart/reformat authorization persists,
 with no automatic formatting on store refusal or redundant approval gate.
-[W66 single-leader concentration review](../metadata-scaling.md#single-leader-concentration-review--oct-21):
+[W66 single-leader concentration review](../archive/metadata-scaling.md#single-leader-concentration-review--oct-21):
 **analysis only, NOTRUN.** Two fixed metadata groups mean at most two
 leaders; extra nodes do not automatically receive groups under the default
 placement. Follower reads exist, but

@@ -14,7 +14,7 @@ the [surface list](alpha-1.0-surface.md) and the
 **Latest alpha scope:** ordinary files/TCP/direct only, `EFS_COMMANDS=0`, `EFS_COMMANDS_SERVER=0`. `.efs`, RDMA, buffered and dedicated repair/recovery are excluded.
 
 This is an integration candidate, not a published or tagged release. The
-[acceptance ledger](../status/v030-pre-alpha-release.md) records exact tested
+[acceptance ledger](../status/archive/v030-pre-alpha-release.md) records exact tested
 commits, failures and remaining gates. No push has occurred.
 
 ## Current qualification state

@@ -2,7 +2,7 @@
 
 **Local correctness controls PASS; product acceptance OPEN; P1, end-to-end A/B,
 Linux and affected Stage 2 gates NOTRUN.** No performance measurements were run.
-Purpose: [P3-C and P4](../../docs/status/alpha-1.0-2plus1-checklist.md#p-stage-3-performance).
+Purpose: [P3-C and P4](../../docs/status/archive/alpha-1.0-checklist-history.md#p-stage-3-performance).
 The stopped soak remains stopped. No remote activity, grant, push or evidence pruning.
 
 ## Source and disposition

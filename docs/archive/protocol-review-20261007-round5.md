@@ -1,6 +1,6 @@
 # Protocol/documentation review — Oct 7, round 5
 
-[Queue](../status/README.md) · [Coverage](../status/spec-implementation.md)
+[Queue](../status/README.md) · [Coverage](../status/archive/spec-implementation.md)
 
 Review started 15:29:08 UTC; checkpoint deadline 15:44:08 UTC. Source baseline
 was HEAD `ddc677ae4bf351a7f73ead7384ee7cccfccc844e` plus existing working

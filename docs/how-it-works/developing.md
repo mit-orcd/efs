@@ -266,7 +266,7 @@ rediscover them (the other recurring ones are already in §3):
 ## Keeping the agent handoff current
 
 Start with [the status index](../status/README.md) and
-[the current handoff](../status/in-flight.md), then the selected work item's
+[the current handoff](../status/archive/in-flight.md), then the selected work item's
 home and gates. Historical rollout results are not live cluster state.
 
 When documenting a bug, feature, enhancement or investigation, allocate an

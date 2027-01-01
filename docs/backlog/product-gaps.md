@@ -17,7 +17,7 @@ Everything here is larger than a queue item and most of it needs a design
 decision first. Nothing on this page is scheduled. Do not start an item here
 without asking.
 
-**Release follow-up:** [v0.2.0-pre-alpha](../status/v020-amd-release.md)
+**Release follow-up:** [v0.2.0-pre-alpha](../status/archive/v020-amd-release.md)
 adds RoCE addressing and records four-mode AMD functional acceptance. It does
 not close the persistence, session, repair or many-group topology gaps. The
 portal shown in the project README is external and is not a shipped product
@@ -28,7 +28,7 @@ baseline, not a complete current source audit. Fault-harness availability and co
 gaps below have been checked against public paths; remaining surface claims
 need re-audit against the
 current build and public paths. Follow the [active queue](../status/README.md)
-and [current handoff](../status/in-flight.md) for current implementation/gates.
+and [current handoff](../status/archive/in-flight.md) for current implementation/gates.
 
 ---
 
@@ -194,7 +194,7 @@ is also present in the reviewed working tree.
 These files establish harness availability, not execution or acceptance of a
 current deployment. The remaining fault/recovery, protection/repair, fencing,
 GC and deadline gates are tracked in the [queue](../status/README.md) and
-[handoff](../status/in-flight.md). Inspect named raw results and build identity
+[handoff](../status/archive/in-flight.md). Inspect named raw results and build identity
 before claiming a scenario passes. This review did not run those fixtures.
 
 ---

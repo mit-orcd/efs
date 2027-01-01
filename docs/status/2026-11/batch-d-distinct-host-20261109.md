@@ -6,7 +6,7 @@
 
 **Verdict: FAIL (Nov 9-10, final).** Two product failures, both owned by the coordinator: K42 recurred on RDMA (clean stops refused in `rdma-4x1` and in one of three peer-stop loops, 20 of 20 stops), and the H1 kill modes end in a final-fsync `EIO` on both transports (K110, number assigned at merge). H15 failed on its fixture and is owed. Every other cell gate and own run that ran passed, apart from harness NOTRUNs. Per-row consequences are in the dated batch D clauses in the [checklist](../alpha-1.0-2plus1-checklist.md).
 
-- Purpose: [Stage 1 acceptance matrix](../stage1-acceptance-matrix-20261030.md) batch D (D-TCP then D-RDMA): the D46 cell gates on distinct hosts and the own runs H1-H10, H12-H15, for the K rows the matrix lists against batch D in the [checklist](../alpha-1.0-2plus1-checklist.md).
+- Purpose: [Stage 1 acceptance matrix](../archive/stage1-acceptance-matrix-20261030.md) batch D (D-TCP then D-RDMA): the D46 cell gates on distinct hosts and the own runs H1-H10, H12-H15, for the K rows the matrix lists against batch D in the [checklist](../alpha-1.0-2plus1-checklist.md).
 - Candidate: devel `9bb50fe79` (wave 67), built from `git archive 9bb50fe79`.
 - Hosts: fcstor010-014 only (fcstor012-014 the member hosts of every cell, fcstor010 and fcstor011 the FUSE clients; the 4- and 5-member cells add members on fcstor011 and fcstor010). The live orcd-test cluster (fcstor003-006, ports 17432-17435, `/tmp/efs-mount` on fcstor007-013), orcd-mini, `/data1` and the `efs` user were not touched.
 

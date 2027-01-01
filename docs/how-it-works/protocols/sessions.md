@@ -1,7 +1,7 @@
 # Client sessions, fencing, open-unlinked files, and POSIX locking
 
 **Implementation scope:** this page specifies the accepted design, not a
-current deployment guarantee. The [public-path review](../../status/spec-implementation.md)
+current deployment guarantee. The [public-path review](../../status/archive/spec-implementation.md)
 records persistence, session, fixed-profile/repair and integrity limitations;
 consult those gates before claiming this contract is implemented. Session and
 revocation reads also depend on fresh quorum authority

@@ -1,7 +1,7 @@
 # User documentation audit against `ec3e09306` (Oct 25, 2026)
 
 **Purpose.** Checklist items S1–S5 and F4 of the
-[alpha 1.0 checklist](../alpha-1.0-2plus1-checklist.md#s-stage-2-functional-scope):
+[alpha 1.0 checklist](../archive/alpha-1.0-checklist-history.md#s-stage-2-functional-scope):
 check every user-facing page against the code and the binaries at the
 current devel, exercise every documented command, workflow and failure
 case on a loopback cluster, record each disagreement, fix the docs (never

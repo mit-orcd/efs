@@ -1,7 +1,7 @@
 # fsync(): what DATA_COMMIT costs and what concurrent calls already share
 
 **Purpose.** Alpha 1.1 write optimizations, candidate priority 2 of
-[the performance page](../current-design-performance.md) ("improve use of existing durability
+[the performance page](../archive/current-design-performance.md) ("improve use of existing durability
 batching; remove proven duplicate work"); context in
 [the consolidation page](../alpha-1.1-consolidation.md). Investigation only, no product change.
 

@@ -1,6 +1,6 @@
 # GC implementation checkpoint — Oct 7, 2026
 
-[Status](../README.md) · [Incident review](../gc-reclamation-review.md) · [Decisions](../decisions.md)
+[Status](../README.md) · [Incident review](../archive/gc-reclamation-review.md) · [Decisions](../decisions.md)
 
 Review routing: [W61/W62/W63](../work-queue.md#1a-the-work-queue) identify the
 committed repairs (`3a1b4a52`); [W86](../../backlog/work-items.md#w86) tracks staged

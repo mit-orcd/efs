@@ -1,6 +1,6 @@
 # Pre-candidate sweep, Nov 19
 
-**Purpose:** find which of the 96 VERIFY and FIXED rows of section K would fail on today's devel, so the candidate is not frozen onto a known failure. **This sweep verifies nothing**: the tree is not a frozen candidate, no row changes status, and a PASS here is not an acceptance. Linked items: [K register](../alpha-1.0-2plus1-checklist.md#k-stage-1-known-defects-in-the-alpha-scope), [Stage 1 acceptance matrix](../stage1-acceptance-matrix-20261030.md).
+**Purpose:** find which of the 96 VERIFY and FIXED rows of section K would fail on today's devel, so the candidate is not frozen onto a known failure. **This sweep verifies nothing**: the tree is not a frozen candidate, no row changes status, and a PASS here is not an acceptance. Linked items: [K register](../alpha-1.0-2plus1-checklist.md#k-stage-1-known-defects-in-the-alpha-scope), [Stage 1 acceptance matrix](../archive/stage1-acceptance-matrix-20261030.md).
 
 **Verdict:** FAIL (three findings F1 to F3 and one load flake F4; see "Findings" and "Counts").
 

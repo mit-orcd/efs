@@ -18,7 +18,7 @@ on `merge-wave5` (`376369aa8`); not merged, not pushed.
 
 ## Purpose
 
-Checklist [A11](../alpha-1.0-2plus1-checklist.md#a6a12-one-supported-behavior-audit-and-remove-ab-modes):
+Checklist [A11](../archive/alpha-1.0-checklist-history.md#a6a12-one-supported-behavior-audit-and-remove-ab-modes):
 publish the supported configuration dimensions that remain after A6/A7 and
 D42 ([inventory](a6-settings-inventory-20261024.md),
 [A7 removals](a7-removals-20261024.md)), count the reachable configurations

@@ -3,7 +3,7 @@
 **Class:** new feature / durability recovery. **Recorded:** 2026-10-16.
 **Status:** NOT ACCEPTED. Implementation and correctness evidence exist on
 `devel-w123-recovery`; formal performance comparisons failed. See the
-[last recorded checkpoint](../status/w123-current.md) for source and evidence;
+[last recorded checkpoint](../status/archive/w123-current.md) for source and evidence;
 its run details are dated, not a live inventory. The requirements below are
 the original design scope, not a claim that implementation has not started.
 Hardware power-loss acceptance remains separate. Format changes require a

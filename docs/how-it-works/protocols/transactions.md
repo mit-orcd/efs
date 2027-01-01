@@ -6,7 +6,7 @@ and observation remain [W77](../../backlog/work-items.md#w77). Do not infer
 FUSE activation from the presence of metadata transaction helpers.
 Decision retirement ([W83](../../backlog/work-items.md#w83)) follows the GC
 rule below; namespace predicate bounds remain
-[W84](../../status/spec-implementation.md); coordinator authority also
+[W84](../../status/archive/spec-implementation.md); coordinator authority also
 depends on the read-freshness gate [W82](../../backlog/work-items.md#w82).
 
 [Architecture](../architecture.md) · [Data protocol](data.md) ·

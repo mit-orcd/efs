@@ -1,7 +1,7 @@
 # E2 clean client stop on a busy client: bounded revoke, progress-based stop (Oct 24)
 
 **Purpose.** Fix [A11 finding 1](a11-qualification-matrix-20261024.md#validation-runs-nuc)
-for checklist item [E2](../alpha-1.0-2plus1-checklist.md#e-full-verification-and-orderly-lifecycle):
+for checklist item [E2](../archive/alpha-1.0-checklist-history.md#e-full-verification-and-orderly-lifecycle):
 in 2 of 2 full `nuc-private-3` runs the clean stop in `posix-durability`
 failed because the unmount's session revoke took about 11 s (`touched=765`)
 while `client_processes.py` allowed 10 s after the unmount. A clean stop must

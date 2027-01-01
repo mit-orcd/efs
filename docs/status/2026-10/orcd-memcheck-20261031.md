@@ -1,6 +1,6 @@
 # Memcheck on the ORCD hosts without root, October 31
 
-**Purpose:** make the two Memcheck-based gate tests (`tests/test_rdma_memcheck.py`, `tests/test_leak_gate.py`) run on ORCD, for the NOTRUN cells of the [Stage 1 acceptance matrix](../stage1-acceptance-matrix-20261030.md) (K26 ORCD leak check, row O9). Task BU. **Verdict: PASS** (both tests ran to a result on fstor007; no product or test change was needed).
+**Purpose:** make the two Memcheck-based gate tests (`tests/test_rdma_memcheck.py`, `tests/test_leak_gate.py`) run on ORCD, for the NOTRUN cells of the [Stage 1 acceptance matrix](../archive/stage1-acceptance-matrix-20261030.md) (K26 ORCD leak check, row O9). Task BU. **Verdict: PASS** (both tests ran to a result on fstor007; no product or test change was needed).
 
 ## Result in one paragraph
 

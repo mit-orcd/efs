@@ -1,0 +1,114 @@
+# Local branches deleted Dec 31, 2026 by fable on Mike's order ("remove what can be removed now").
+# Each was an ancestor of devel 0b15d24e42 and held by no worktree. git branch -d (refuses unmerged).
+# name commit last-commit-date ; restore: git branch <name> <commit>
+claude/103-gate 84a33b4f27ffb826f4839d3a52964e25ed51ca5b 2026-12-29
+claude/103-measure 487c87a23994fc0ba9ac705cbcf67204986984ae 2026-12-29
+claude/103-reads b1e8ac72db002c8d025c6a0a4e583329edfc920e 2026-12-29
+claude/103-reads-10257d 4cdd730c418fd956f6159bcb3577854b9510a452 2026-12-29
+claude/104 376482a5d5827a232ad4f8bd308603d066ab0ae7 2026-12-30
+claude/104-cells 31421ff674e0edea675025d5a19773ec0c1818c7 2026-12-30
+claude/104-into-devel 9630a4ae3add965f189f363344e16f0f58487d3d 2026-12-30
+claude/104-k550 aa8614138c83edd46462bb05e339e6623d23cbbb 2026-12-30
+claude/104-k559 4fd640a90daa3c3cdc5c6277085513780e55b35a 2026-12-29
+claude/104-k625 fff8e95942d817c71bd80c325b38d83397213cd8 2026-12-30
+claude/104-k675 6cdfec2d37467650535fcd40bf61fd4c4a5f74f4 2026-12-30
+claude/104-level2-page 3187a865f615a6a63e1d7172a7242ec6516acb64 2026-12-30
+claude/104-meta 0925e6fbebaa912c573f793be30def1c1d61c41d 2026-12-30
+claude/104-notes eb7441bb28df4ae4049e27031dc7791b52ce6124 2026-12-30
+claude/104-rename-over-dir 964a81ade8673e8e8ab3efd61ea7114b55361eb2 2026-12-30
+claude/104-s 376482a5d5827a232ad4f8bd308603d066ab0ae7 2026-12-30
+claude/105-meta-join-8b449e 920b288a84c2fc34a4547e1a06f9d844db706a82 2026-12-30
+claude/admiring-meitner-cd1493 156e831bb7bdf2d3337ff3c8cca1f2d0e9835943 2026-12-28
+claude/devel-with-102 ac458844828ab3d24e82d10608edefe6803e5d2f 2026-12-29
+claude/docs-103 cb0b11071875293ca12c922ddaca019176bfc16a 2026-12-29
+claude/docs-103-join 5469b1832411e777217f63de65ef3535cb59652d 2026-12-29
+claude/docs-105-step0 96c36c5a3fae5b5c5e1285b449954506c114974f 2026-12-29
+claude/docs-105-steps f2e903aa7ee1727d963b6793b59b5418e8f9af26 2026-12-29
+claude/docs-106-rows 12a6d0feac3a4b602d9f0309207d0b8db9ef6723 2026-12-29
+claude/docs-after-102 dea19efe78b540512680a8f6ec95ca433a4c0b94 2026-12-29
+claude/docs-astra-abc 0f2b0e4f9e02ba577ed370d4d4b18d57ceca4553 2026-12-29
+claude/docs-d245 e3e418db547a1f6662b4aa79aa8a6515cff51867 2026-12-29
+claude/docs-d245b addc47e0d7991007bdeac2f4b5e74feaaf94cf4c 2026-12-29
+claude/docs-k391-likely e2ce17c8a9628055f75a03bef3d5897cd9a970f3 2026-12-29
+claude/docs-k439 ebb23638831e878875905d2d979cfa39abdd08f1 2026-12-29
+claude/docs-k672 56411f04d4e038ba03bc0df3c28647f367165cc8 2026-12-29
+claude/docs-pkgd-rows 310a31b310fa368bdeb09225f9eb78443e6d8352 2026-12-29
+claude/fable-notes-20261229g d6cb60a76f1de368c629124d2f8a2998822425ba 2026-12-29
+claude/fable-notes-20261229h 325b0c3f620aead0a4442fc08bcfb286ba9f9534 2026-12-29
+claude/fable-notes-20261229i 969d0d140e5092cae55786d1f04e9cbc7af15d2e 2026-12-29
+claude/fable-notes-20261229j 8b7e1f2b42808ad70b6048cf203ea411dc98bf2a 2026-12-29
+claude/fable-notes-20261229k e7ddf1372e7a4df58c85ae8dd6aab4a7065d3f7a 2026-12-29
+claude/fable-notes-20261229l b096abf828363ce7342eeb66a777a10eb683c6fa 2026-12-29
+claude/fable-notes-20261229m 38f00c7d258509c304b87f2dfb837c8fe6da9518 2026-12-29
+claude/fable-notes-20261229n f8509cd32cb3944a92c03b186a59b2c9f3d745a9 2026-12-29
+claude/fable-notes-20261229o 80425f3a717afb88b054e5dcd388780111277134 2026-12-29
+claude/fable-notes-20261229p cf39042dceb96b0cfff907ea8708fe22c8a71a07 2026-12-29
+claude/fable-notes-20261229q f068572caaf2b87340cd1e58dadd16c162226d9e 2026-12-29
+claude/fable-notes-20261229r 6dc48af199a1df02ccb6f57e440be7f39f66e8d6 2026-12-29
+claude/fable-notes-20261229s 1ce808b6964bad3839b2c61098361cc161926baf 2026-12-29
+claude/fable-notes-20261229t 016ee0c003f5893c8dd26e516e8a1a538f29ce6c 2026-12-29
+claude/fable-notes-20261229u cd08e058138ad0a7bd9bb0b04fb95dc2355edafc 2026-12-29
+claude/fable-notes-20261229v 5a7c8feb1d4ea19b0ef16b4a3853d5e671fc1445 2026-12-29
+claude/fable-notes-20261229w fd26bc1a2c627bdb7c9619d7ee3c3a6be94fb9c5 2026-12-29
+claude/fable-notes-20261229x 58ead9dd1e5ce7256e3190e0953e938208b1a98c 2026-12-29
+claude/fable-notes-20261230a 94cdf76bcfa49c909a6766a8eeecee153c1af168 2026-12-29
+claude/fable-notes-20261230b f7d70956f5f5562ac9fbf0ae654c7d1f2a95d19b 2026-12-29
+claude/fable-notes-20261230c b056708a5eeb85070053d7e379756d223533a58a 2026-12-29
+claude/fable-notes-20261230d d48ffa75b7f7ffc3dcd80bede7b80e3897e00688 2026-12-29
+claude/fable-notes-20261230e acd019f0583cef5cb4b63ca70b910e5244e5f421 2026-12-30
+claude/fable-notes-20261230f 3111b65d72045d8c213241d8c0c8bd55d42830fb 2026-12-30
+claude/fable-notes-20261230g e4695f5998e4420003233785f8566bb191ead27a 2026-12-30
+claude/fable-notes-20261230h a6156a7e830fddefbd30455b08a12aa09d57fe66 2026-12-30
+claude/fable-notes-20261230i 12c2d739ca09be1f0ddb5c9ee8e20d84b13ff1b3 2026-12-30
+claude/fable-notes-20261230j 34144023176b4fe7dfcf7050d6b4d64d850e950b 2026-12-30
+claude/fable-notes-20261230k e2b477e2c237a1f256b36e2935736a8a8e8f5023 2026-12-30
+claude/fable-notes-20261230l 628c15c6656aeb09f385f53cfe96d19ea89646c6 2026-12-30
+claude/fable-notes-20261230m 24403c2ddef04908287bff36b4d39c6fc2c7ddd6 2026-12-30
+claude/fable-notes-20261230n 050232167386e21dc37f7358a11b3d4967252bb6 2026-12-30
+claude/fable-notes-20261230o b3a746b34f2aac2dba684624664c0d1c4a262fc6 2026-12-30
+claude/fable-notes-20261230p 1c1dd0f2a6a7af939720c97c05cc9260fdeb0adb 2026-12-30
+claude/fable-notes-20261230q f9e8858e9f243a60c9f227b8cc6c3dbf83c2bcc4 2026-12-30
+claude/fable-notes-20261230r 8d3fb035b6f0a730277d5f5e1762f63b5410580f 2026-12-30
+claude/fable-notes-20261230s 0d1edfa7e29980c87396249235a055acc885789b 2026-12-30
+claude/fable-notes-20261230t d3f1b897e80565432b1a0ff9e2afc72182cc0b31 2026-12-30
+claude/fable-notes-20261230u b82054f42da7d3688f26b7116547fd5ac078f57a 2026-12-30
+claude/fable-notes-20261230v bcb1d5b32b6f377b70764e8eef83c49c9bdcae6e 2026-12-30
+claude/fable-notes-20261230w 9c972ee803d74d02af56e9579b610fd92d54c0b3 2026-12-30
+claude/fable-notes-20261230x 02076ea5737959f3bce0096de5305e77f4cea186 2026-12-30
+claude/fable-notes-20261230y ada7d2c2b3a7a50a0e0acbc2613b7685390689d7 2026-12-30
+claude/fable-notes-20261230z dd12f34b76494b24f8d4e8fc52c0f83af64b5dc0 2026-12-30
+claude/fable-notes-20261230za 6c4a41945da785310800dac2caa15729cfb796b7 2026-12-30
+claude/gracious-engelbart-778bdf 156e831bb7bdf2d3337ff3c8cca1f2d0e9835943 2026-12-28
+claude/stoic-pascal-8efe56 156e831bb7bdf2d3337ff3c8cca1f2d0e9835943 2026-12-28
+# Dec 31, tech lead, Mike 'Yes, remove them': merged branches and their worktrees
+claude/102d-k106-prlimit 41eb9fbc14a3c8b3144c5400b9b15e03b05996c6 (worktree /Users/mike/git/efs/.claude/worktrees/k106-prlimit)
+claude/102d-k121 84daac1139fd13cc422323197e2fb59289c8b280 (worktree /private/tmp/claude-501/s/187163269377/scratchpad/d121)
+claude/104-k684 e49606b2456606a9be66cee47a42fd91b5ae9802 (worktree /Users/mike/git/efs/.claude/worktrees/104-k559)
+claude/104-release-plan 23337a0cd2ca1329aef9336b61a18163f64e0199 (worktree /Users/mike/git/efs/.claude/worktrees/fix-k456)
+claude/105-meta-join2b 7a1711b8fcea05ed47955c56dbe278e2334f2167 (worktree /Users/mike/git/efs/.claude/worktrees/gallant-tesla-a2ff9f)
+claude/after-tag-train 6d81ad5470d6cc5ecf34b707af78eccef4c28611 (worktree /private/tmp/claude-501/s/718230162498/scratchpad/wt-train)
+claude/after-tag-train-on-101 7986fbf1341115123a89607cbf857619525f2129 (worktree /private/tmp/claude-501/s/718230162498/scratchpad/wt-land)
+claude/append-taken-back-101 169936ba79dc95722275976a12569b7595e743fa (worktree /Users/mike/git/efs/.claude/worktrees/append-taken-back-101)
+claude/docs-packages-108-111 18f19ef58ad47482625009330a4039476f4adfbb (worktree /Users/mike/git/efs/.claude/worktrees/docs-packages-108-111)
+claude/k510-landing-devel b13865aa3de290a206a774caf0cbd78dd8e5fc42 (worktree /private/tmp/claude-501/s/193927003009/scratchpad/k510m)
+coord/after-101-rows 2c159e1c797e2d4ac0d1b84565c51f4bd69ece41 (worktree directory was already gone)
+claude/fable-notes-20261230zb b4d0fb27b5057cfe6f94cc354ee920957bf0f046
+claude/fable-notes-20261230zc 5b439b80777ca6abebcc96bc5bf807fff67c574c
+claude/fable-notes-20261230zd fc709d31074bbcd5cea2cde97054bbe99ce0edc0
+claude/fable-notes-20261230ze ee8920a9ad805160c5aa230d6cbd5b3e0e035372
+claude/fable-notes-20261230zf 76417a20c7a21a8310c01539e514c50f96145835
+claude/fable-notes-20261231a 6bf3ac2a6a8a1cac124aa83ee4bb74f3c0c456e1
+claude/fable-notes-20261231b c15690bb26bdfad6d6655bfa5766dca67cb712b3
+claude/fable-notes-20261231c a6d2825f7706f4eec021cbea79b5bbeeb1b1fdaf
+claude/fable-notes-20261231d dce57362c3ee68a8e8e2d3c67715889f49d3bde8
+claude/fable-notes-20261231e abfe6196cae1e83a825199ea5f4f089aa7eda72d
+claude/fable-notes-20261231f 3face3562c8be4c5423c8bc0e0988cfc36c63747
+claude/fable-notes-20261231g 7ecf45151f2b9f92f85d4ef268961f1a81647dad
+claude/fable-notes-20261231h 1ab13862693651ff308ce73a47ce1f392c687ec1
+claude/fable-notes-20261231i 8f042544e224432b1748a6f2eef1762b21ba42c5
+claude/fable-notes-20261231j b091a3c57100979d727bc72797f9095f613ffce8
+claude/fable-notes-20261231k 6d87a131a21ec4532356bf231d49d48debd8296a
+claude/fable-notes-20261231l f023a862b8572d4421484e7dc5b9d0c2ac96affb
+claude/fable-notes-20261231m 95bf9f5637a0d09b0e2c700646eda93ceb72b342
+claude/fable-notes-20261231n 0e14910b80dc88112e3c8d7a7ead608a99f6ae9e
+claude/fable-notes-20261231o 5245862d28ca1b125bbe7184203d9492456fc384

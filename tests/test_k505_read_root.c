@@ -25,6 +25,10 @@ static int k505_rmdir(const char *p)
  if(counting)dirs++;
  return rmdir(p);
 }
+static unsigned accesses;
+static int k505_access(const char *p, int mode) { accesses++; return access(p, mode); }
+#define access k505_access
+#define FRAG_INDEX_MAX_SLOTS 2048u
 #define EFS_BENCH_BUILD
 #define open k505_open
 #define rmdir k505_rmdir
@@ -34,6 +38,7 @@ static int k505_rmdir(const char *p)
 #include "../src/server/reclaim.c"
 #include "../src/server/segment_store.c"
 #include "test_tmpdir.h"
+#undef access
 #undef open
 #undef rmdir
 void server_raft_host_expiry_status(struct efs_expiry_status *out){memset(out,0,sizeof(*out));}
@@ -56,6 +61,61 @@ static unsigned read_one(struct efsd_server *s,struct efs_export *ex,efs_ino_t i
   printf("K505 FAIL read rc=%d expected=%d\n",rc,expect);(*fails)++;
  }
  return opens;
+}
+
+static void test_index_limit(struct efsd_server *s, struct efs_export *ex,
+                             uint8_t *body, uint8_t *got, uint8_t *sum)
+{
+    s->storage_path_count = 4;
+    efs_ino_t ino = 700000;
+    while (path_spread_hash(s, ino, 0, 0) % 4 != 0) ino++;
+    const efs_ino_t kept = ino;
+    do { ino++; } while (path_spread_hash(s, ino, 0, 0) % 4 != 0);
+    const efs_ino_t missed = ino;
+    const size_t limit = FRAG_INDEX_MAX_SLOTS * 3 / 4;
+    efs_tls_chunk_gen = 100;
+    efs_tls_write_root = 3;
+    efs_tls_path_hint = -1;
+    up_inventory_begin(s);
+    up_inventory_end(s, EFS_OK);
+    assert(up_enabled(s) && !up_count && !frag_idx_count);
+    assert(server_write_fragment_with_sum_sync(s, ex, kept, 0, 0, body, EFS_FRAGMENT_SIZE, sum) == EFS_OK);
+
+    /* Fill both arrays with distinct displaced inventory records. */
+    for (uint32_t i = 1; i < limit; i++) {
+        struct frag_idx_entry k = frag_idx_key(ex->id, kept, i, 0, 101);
+        uint32_t r = (path_spread_hash(s, kept, i, 0) + 1) % 4;
+        up_note(s, k, r);
+        frag_idx_note(s, k, r);
+    }
+    int result;
+    assert(up_lookup(s, ex, missed, 0, 0, &result) && result == -1);
+    assert(server_write_fragment_with_sum_sync(s, ex, missed, 0, 0, body, EFS_FRAGMENT_SIZE, sum) == EFS_OK);
+    assert(!up_lookup(s, ex, missed, 0, 0, &result));
+    struct frag_idx_entry absent = frag_idx_key(ex->id, missed, 0, 0, 100);
+    uint32_t where;
+    assert(!frag_idx_get(absent, &where));
+    memset(frag_loc_cache, 0, sizeof(frag_loc_cache));
+    int fails = 0;
+    accesses = 0;
+    assert(server_find_fragment_root(s, ex, missed, 0, 0) == 3 && accesses == 4);
+    assert(read_one(s, ex, missed, got, body, EFS_OK, &fails) == 4);
+    accesses = 0;
+    assert(server_find_fragment_root(s, ex, kept, 0, 0) == 3 && accesses == 1);
+    assert(read_one(s, ex, kept, got, body, EFS_OK, &fails) == 1 && !fails);
+
+    /* An existing key can still change roots in both tables. */
+    efs_tls_write_root = 2;
+    assert(server_write_fragment_with_sum_sync(s, ex, kept, 0, 0, body, EFS_FRAGMENT_SIZE, sum) == EFS_OK);
+    struct frag_idx_entry key = frag_idx_key(ex->id, kept, 0, 0, 100);
+    assert(frag_idx_get(key, &where) && where == 2);
+    assert(up_tab[up_slot(up_tab, up_cap, &key)].root1 == (UP_DUPLICATE | 3u));
+    assert(up_cap == FRAG_INDEX_MAX_SLOTS && frag_idx_cap == FRAG_INDEX_MAX_SLOTS);
+    assert(up_count == limit && frag_idx_count == limit);
+    up_drop(s, &key, 1);
+    up_note(s, absent, 3);
+    assert(!up_lookup(s, ex, missed, 0, 0, &result));
+    puts("K391/K505: bounded tables, scan on miss, one-probe hit and duplicate mark PASS");
 }
 
 int main(void)
@@ -96,6 +156,7 @@ int main(void)
    reached++;
   }
  }
+ test_index_limit(&s,&ex,body,got,sum);
  free(body);free(got);
  if(reached!=19){printf("K505 incomplete: %u of 19 cases\n",reached);return 1;}
  printf("K505 %s\n",fails?"FAIL":"PASS");

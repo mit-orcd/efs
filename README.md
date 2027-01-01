@@ -84,7 +84,7 @@ suites with six and nine servers were left out.
 [D224](docs/status/decisions.md).
 
 History: the [1.0 release notes](docs/release-notes/alpha-1.0.md) and the
-[v0.2.0 checkpoint](docs/status/v020-amd-release.md); neither is a result for
+[v0.2.0 checkpoint](docs/status/archive/v020-amd-release.md); neither is a result for
 1.0.1. Development continues on `devel`. Contributor checks and measurement
 methods are in [Testing](docs/how-it-works/testing.md).
 

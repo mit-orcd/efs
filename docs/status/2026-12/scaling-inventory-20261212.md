@@ -1,7 +1,7 @@
 # Where cost grows: members, stores, objects, metadata groups (Dec 12 2026)
 
 **Verdict: NOTRUN.** A paper inventory, read from the source at devel `d33205964` (rows K352 to K354 from `d51ca75f9`, same source). No build, no host, no run.
-Purpose: the user's question whether EFS scales with more members and more stores. Linked: [W66](../metadata-scaling.md),
+Purpose: the user's question whether EFS scales with more members and more stores. Linked: [W66](../archive/metadata-scaling.md),
 [D113](../decisions.md#d113--more-drives-must-never-make-an-operation-slower-software-uses-every-store-in-parallel-user-dec-11),
 [D48](../decisions.md#d48--alpha-10-cluster-sizes-3-6-and-9-ior-throughput-must-rise-with-the-member-count-user-nov-10).
 To reproduce: read the named functions at that commit.
@@ -21,7 +21,7 @@ caps a cluster at 16 members.
 
 | Where | What grows | Who pays | Order | Evidence | D48 / note |
 | --- | --- | --- | --- | --- | --- |
-| `efs_md_group_voters()` (`include/efs/raft.h`) | Nothing: from 4 members on, group 0 is on members 1-3 and group 2 on 2-4. Members 5 to 16 hold no metadata | every metadata call: `open(O_CREAT)`, `stat()`, `rename()`, `fsync()` | **flat capacity**: no more leaders, no more metadata disk | read; [W66](../metadata-scaling.md) | Breaks D36's "scale" wording; open as W66 |
+| `efs_md_group_voters()` (`include/efs/raft.h`) | Nothing: from 4 members on, group 0 is on members 1-3 and group 2 on 2-4. Members 5 to 16 hold no metadata | every metadata call: `open(O_CREAT)`, `stat()`, `rename()`, `fsync()` | **flat capacity**: no more leaders, no more metadata disk | read; [W66](../archive/metadata-scaling.md) | Breaks D36's "scale" wording; open as W66 |
 | `broadcast_ae()`, `try_commit()` (`src/raft/raft.c`) | AppendEntries and heartbeat go to the group's voters only | every commit | constant (2 or 3 followers) | read | Fine |
 | `server` heartbeat thread (`src/server/cluster.c`) | every member probes every other every 2 s, one thread per peer per beat | idle and always | linear per member, quadratic per cluster (240 probes per 2 s at 16) | read | Small at the cap |
 | HELLO and membership (`handler.c`, `cluster.c`) | member table sent and merged | member start and join | linear | [K91](../k/K091.md) (relay storm, fixed) | |
@@ -74,11 +74,11 @@ caps a cluster at 16 members.
 
 | Where | What grows | Who pays | Order | Evidence |
 | --- | --- | --- | --- | --- |
-| parity map (`efs_raft_shard_group()`), `g_group_leader[2]` (`inode_rpc.c`), fixed voters | nothing can grow: at most 2 leaders cluster-wide for 4,096 logical shards | all metadata writes | **hard ceiling** | read; [W66](../metadata-scaling.md). One member leading both halved creates: **measured** [K256](../k/K256.md), its fix at VERIFY |
+| parity map (`efs_raft_shard_group()`), `g_group_leader[2]` (`inode_rpc.c`), fixed voters | nothing can grow: at most 2 leaders cluster-wide for 4,096 logical shards | all metadata writes | **hard ceiling** | read; [W66](../archive/metadata-scaling.md). One member leading both halved creates: **measured** [K256](../k/K256.md), its fix at VERIFY |
 | one pump, one GC thread per member (`host_pump`, `host_gc_thread`) | every hosted group shares them; a follower's `fsync()` of one group delays the other's read round | `stat()`, lookup | worse with more groups per member | **measured:** [K341](../k/K341.md), fix at VERIFY |
 | `host_bootstrap_lane()` in the report path (`raft_host.c`) | one commit per cross-group lane, **one after another**, up to 32 | `fsync()`, `close()` of a new large file | linear in cross-group lanes; with N groups the cross-group share tends to 1 | **measured:** [K342](../k/K342.md), 87 to 91 % of reports of 10 s or more; fix not landed |
 | cross-group transactions and rights changes | extra sequential commits | `rename()`, `close()`, `stat()` beside a writer | more groups make cross-group the common case | **measured:** [round counts](metadata-rounds-20261210.md) (rename 3 to 8 commits), [K334](../k/K334.md), [K345](../k/K345.md) |
-| `raft_dual_voter_conn()` (`inode_rpc.c`), REPORT | a report needs a member that hosts **both** groups | `fsync()` | does not generalise to N groups | read; [W66](../metadata-scaling.md) item 4 |
+| `raft_dual_voter_conn()` (`inode_rpc.c`), REPORT | a report needs a member that hosts **both** groups | `fsync()` | does not generalise to N groups | read; [W66](../archive/metadata-scaling.md) item 4 |
 
 ## The five most likely to stop EFS scaling
 
