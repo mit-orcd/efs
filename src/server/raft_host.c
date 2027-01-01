@@ -20461,7 +20461,19 @@ void server_raft_host_storage_session_fence(const struct efs_msg_storage_session
     else {
         struct efs_put_storage_guard guard={0};
         int rc=server_put_session_begin(g_host->s,request->uuid,request->floor-1,&guard);
-        server_put_session_end(&guard);out->rc=rc==EFS_ERR_STALE?EFS_OK:rc==EFS_OK?EFS_ERR_BUSY:rc;
+        server_put_session_end(&guard);
+        out->rc=rc==EFS_ERR_STALE?EFS_OK:rc==EFS_OK?EFS_ERR_BUSY:rc;
+        if(rc==EFS_OK && state==EFS_SESSION_ACTIVE) {
+            /* K435: after restart the collector may have removed the
+             * certificate. Use its same committed proof, for this exact
+             * previous epoch only. A FENCING session still needs seals. */
+            uint8_t ended[22]={query[0],EFS_MD_REQ_SESSION_TERMINATED};
+            memcpy(ended+2,request->uuid,16);
+            wr32be(ended+18,request->floor-1);
+            struct efs_msg_raft_mkfs_reply proof={0};
+            server_raft_host_submit(ended,sizeof(ended),&proof);
+            if(proof.rc==EFS_OK)out->rc=EFS_OK;
+        }
     }
 }
 

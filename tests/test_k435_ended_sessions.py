@@ -59,6 +59,35 @@ def finish(c, ticket):
     raise AssertionError("session fence failed: " + r.stdout + r.stderr)
 
 
+def repeat_finish(c, name):
+    # Replay the exact FINISH. The management "fence" command would BEGIN
+    # a different epoch and recreate its certificates.
+    for via in (1, 2, 3):
+        get = subprocess.run([str(root / "efs-mgmt"), "raft-session", c.ep(via), "get", name],
+                             env=c.env, capture_output=True, text=True, timeout=30)
+        if not get.returncode:
+            break
+    assert not get.returncode, (get.stdout, get.stderr)
+    ssh, epoch, state = map(int, re.search(r"ssh=(\d+).*epoch=(\d+) state=(\d+)", get.stdout).groups())
+    assert epoch >= 2 and state == 1
+    group = 0 if ssh & 1 else 2
+    for floor in (epoch, epoch + 1):
+        payload = bytes((group, 9, 6)) + bytes.fromhex(name) + struct.pack(">I", floor)
+        results = []
+        for via in (1, 2, 3):
+            with socket.create_connection(("127.0.0.1", c.ports[via]), timeout=10) as sock:
+                sock.sendall(HELLO)
+                assert exact(sock, struct.unpack(">I", exact(sock, 4))[0])[0] == 166
+                sock.sendall(struct.pack(">IB", len(payload) + 1, 95) + payload)
+                reply = exact(sock, struct.unpack(">I", exact(sock, 4))[0])
+                assert reply[0] == 96
+                results.append(struct.unpack_from("=i", reply, 1)[0])
+            if results[-1] != -15:  # NOT_PRIMARY
+                break
+        print("K435 repeat FINISH", floor, results, flush=True)
+        assert results[-1] == (0 if floor == epoch else -14), results
+
+
 def fuse(path):
     r = subprocess.run(["findmnt", "-n", "-o", "FSTYPE", "--mountpoint", str(path)],
                        capture_output=True, text=True)
@@ -173,6 +202,18 @@ def main():
               (len(before) + 1, len(after), "kept" if first in after else "collected",
                "kept" if ended_name in after else "collected"), flush=True)
 
+        # No volatile knowledge or files left on a majority or on the third voter.
+        for member_id in (2, 1):
+            c.stop(member_id)
+            c.restart(member_id)
+            ready()
+        certs = [Path(c.store) / f"n{i}/meta/put-session" / ended_name for i in (1, 2, 3)]
+        end = time.monotonic() + 10
+        while time.monotonic() < end and any(p.exists() for p in certs):
+            time.sleep(.1)
+        assert not any(p.exists() for p in certs), certs
+        repeat_finish(c, ended_name)
+        assert not any(p.exists() for p in certs)
         statuses = [put_status(c, ended, i) for i in range(3)]
         print("K435 old upload replay statuses:", statuses, flush=True)
         assert statuses == [ticket_put.STALE] * 3, statuses
