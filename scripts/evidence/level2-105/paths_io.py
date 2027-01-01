@@ -5,7 +5,8 @@ rdma: EFS_RDMA_DEV and EFS_TEST_HOST name the device and this host's address on 
 Three members, one mount. O_DIRECT and plain write() and read() in 64 KiB, 1 MiB and 4 MiB aligned requests, one file of
 64 MiB, fsync(); every byte compared before an unmount and again by a new mount reading plainly and another reading with
 O_DIRECT. A tree of 300 files in nested directories, part unlinked and renamed, a directory renamed: readdir, stat and
-the directory totals (.efs/.query stats) against the expected values before and after a remount. Over rdma the members'
+the directory totals (.efs/.query stats) against the expected values before and after a remount; st_nlink of every
+directory against its subdirectories, and st_nlink, st_mtime and st_ctime equal on both sides of the remount. Over rdma the members'
 io-stats RDMA data bytes must grow by at least the payload written and read, else NOTRUN.
 O_DIRECT and plain reads take the same path in the client (every regular open gets FOPEN_DIRECT_IO); O_DIRECT adds the
 kernel flag and the 4 KiB alignment rule.
@@ -128,6 +129,15 @@ def check_tree(top, model, when):
           (when, want['']['tree_files'], len(want), want['']), flush=True)
 
 
+def dir_stats(top, model, when):
+    """stat() of every directory; st_nlink is 2 and one more per subdirectory."""
+    out = {d: os.stat(top / d) for d, v in model.items() if v is None}
+    bad = {d: (2 + totals(model, d)['imm_dirs'], st.st_nlink) for d, st in out.items()
+           if st.st_nlink != 2 + totals(model, d)['imm_dirs']}
+    assert not bad, '%s: directory st_nlink (want, got): %s' % (when, list(bad.items())[:5])
+    return {d: (st.st_nlink, st.st_mtime_ns, st.st_ctime_ns) for d, st in out.items()}
+
+
 def rdma_totals(c):
     """Sum over members of efs-mgmt io-stats' RDMA counters."""
     out = dict.fromkeys(('data_tx_bytes', 'data_tx_frames', 'data_rx_bytes', 'data_rx_frames'), 0)
@@ -173,6 +183,7 @@ def main():
         print('writing mount: %d files, %d bytes, equal' % (len(FILES), TOTAL), flush=True)
         model = build_tree(m.path / 'tree')
         check_tree(m.path / 'tree', model, 'writing mount')
+        dirs = dir_stats(m.path / 'tree', model, 'writing mount')
         m.close()
         for direct in (False, True):
             how = 'O_DIRECT' if direct else 'plain'
@@ -184,6 +195,11 @@ def main():
             print('new mount, %s read: %d bytes equal' % (how, TOTAL), flush=True)
             if before:
                 proof(how + ' read', before, 'data_tx_bytes', TOTAL)
+            got = dir_stats(r.path / 'tree', model, 'new mount (%s)' % how)   # before anything else reads the directories
+            diff = [(d, dirs[d], got[d]) for d in dirs if got[d] != dirs[d]]
+            assert not diff, 'directory (st_nlink, st_mtime_ns, st_ctime_ns) before and after remount differ: %s' % diff[:5]
+            print('new mount (%s): st_nlink, st_mtime, st_ctime of %d directories as before the remount (d0: %s)' %
+                  (how, len(dirs), got['d0']), flush=True)
             check_tree(r.path / 'tree', model, 'new mount (%s)' % how)
             for line in sorted(set(re.findall(r'RDMA transport up (segmented\S* on \S+).*?(physical=\d+ logical=\d+)', r.text()))):
                 print('mount log: RDMA transport up %s %s' % line, flush=True)
