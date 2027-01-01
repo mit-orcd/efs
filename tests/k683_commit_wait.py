@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """K683 COMMIT wait regression. One COMMIT has been sent. An independent probe
-is refused, never connects, or races a queued reply. No daemon or sockets.
+is refused, never connects, or succeeds ahead of a slow COMMIT. No daemon or sockets.
 Only the transport and clock are simulated. No claim of an fsync result.
 """
 import re
@@ -44,7 +44,7 @@ static __thread int noconn_cut_mark;
 ''' + re.search(r'enum \{ NODE_EX_FAILED[^;]+;', cache).group() + r'''
 #define EFS_NODE_PROBE_MS 1000
 #define EFS_NODE_ADMISSION_MS 5000
-#define member_declared(i,r) abort()
+#define member_declared(i,r) assert(queued == 3 && (r) == EFS_OK)
 #define node_index_for_id(id) ((void)(id), 0)
 #define slot_for_conn(i,c) 0
 #define node_other_unmarked(i) 1
@@ -60,6 +60,11 @@ int efs_net_remaining_ms(int cap) {
     return n < 1 ? 0 : n < cap ? (int)n : cap;
 }
 static int step(struct pollfd *p, int n, int ms) {
+    if (queued == 3 && now + ms >= 140000) {
+        now = 140000;
+        p[0].revents = POLLIN;
+        return 1;
+    }
     if ((queued == 1 && probes) || cuts) {
         p[0].revents = cuts ? POLLHUP : POLLIN;
         return 1;
@@ -71,16 +76,18 @@ static int step(struct pollfd *p, int n, int ms) {
 #define shutdown(fd,how) (++cuts)
 int efs_connect_tcp(const char *host, uint16_t port) {
     probes++;
+    if (queued == 3) return 11;
     if (timeout)
         now += efs_net_remaining_ms(EFS_CONNECT_TIMEOUT_SEC * 1000);
     errno = timeout ? ETIMEDOUT : ECONNREFUSED;
     return -1;
 }
-#define efs_set_recv_timeout(fd,ms) abort()
-#define efs_set_send_timeout(fd,ms) abort()
-#define efs_conn_wrap_tcp(fd,server) NULL
-#define efs_conn_declare(c) EFS_ERR_NET
-#define efs_conn_destroy(c) abort()
+static struct efs_conn probe;
+#define efs_set_recv_timeout(fd,ms) assert((fd) == 11)
+#define efs_set_send_timeout(fd,ms) assert((fd) == 11)
+#define efs_conn_wrap_tcp(fd,server) (&probe)
+#define efs_conn_declare(c) EFS_OK
+#define efs_conn_destroy(c) assert((c) == &probe)
 ''' + ''.join(body(name) for name in (
     'node_reply_queued', 'node_full_ended_locked', 'node_cut_slot_locked',
     'node_exchange', 'conn_await', 'efs_client_conn_await_reply', 'efs_client_conn_await_commit')) + r'''
@@ -91,7 +98,7 @@ int efs_conn_send_msg(struct efs_conn *c, uint8_t t, const void *p, uint32_t n) 
     return 0;
 }
 int efs_conn_recv_msg(struct efs_conn *c, uint8_t *t, void **p, uint32_t *n) {
-    if (cuts || !queued)
+    if (cuts || !queued || (queued == 3 && now < 140000))
         return -1;
     struct efs_msg_data_commit_reply *r = calloc(1, sizeof(*r));
     r->boot_epoch = 4;
@@ -121,16 +128,16 @@ static int run(int silent, int reply, int budget)
     commit_one(&j);
     int ms = now - 100000;
     printf("%s queued=%d parent=%d ms probes=%d refused=%d noconn=%d wait=%d cuts=%d rc=%d proofs=%d\n",
-           silent ? "unanswered" : "refusal", reply, budget, probes, node_refused[0],
+           reply == 3 ? "slow" : silent ? "unanswered" : "refusal", reply, budget, probes, node_refused[0],
            g_client.node_noconn[0] != 0, ms, cuts, j.rc, replies);
     assert(probes && j.done && !deadline && !g_client.node_down_until_ms[0]);
-    assert(!g_client.node_mute[0] && node_refused[0] == !silent);
+    assert(!g_client.node_mute[0] && node_refused[0] == (!silent && reply != 3));
     assert(reply ? !cuts && j.rc == EFS_OK && j.epoch == 4 && replies == 1 :
                    j.rc == EFS_ERR_NET && !j.epoch && !replies && checkouts == 2);
     if (reply)
-        return 0;
+        return reply == 3 && ms != 40000;
     if (silent)
-        return cuts || ms != (budget < EFS_WAIT_B_MS ? budget : EFS_WAIT_B_MS);
+        return cuts || ms != budget;
     return cuts != 1 || probes != 1 || ms != EFS_NODE_PROBE_MS;
 }
 int main(void)
@@ -141,7 +148,8 @@ int main(void)
     bad |= run(1, 0, 9500);
     bad |= run(0, 1, 60000);
     bad |= run(0, 2, 60000);
-    puts(bad ? "FAIL wait outlived its no-progress budget" : "PASS");
+    bad |= run(0, 3, 60000); /* healthy probes, slow COMMIT */
+    puts(bad ? "FAIL unexpected COMMIT wait" : "PASS");
     return bad;
 }
 '''

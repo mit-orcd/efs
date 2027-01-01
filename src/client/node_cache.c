@@ -1571,12 +1571,8 @@ void efs_client_conn_await_reply(efs_node_id_t node_id, struct efs_conn *conn)
 
 void efs_client_conn_await_commit(efs_node_id_t node_id, struct efs_conn *conn)
 {
-    /* K683: only the COMMIT reply proves progress. Bound the receive
-     * and any retry together. commit_one restores the calling deadline. */
-    uint64_t parent = efs_client_rpc_deadline_ms();
-    uint64_t end = (uint64_t)monotonic_ms() + EFS_WAIT_B_MS;
-    if (!parent || end < parent)
-        efs_client_rpc_set_deadline_ms(end);
+    /* K683: keep commit_one's deadline through receive and retry. Only
+     * a peer verdict can end an otherwise healthy wait early. */
     conn_await(node_id, conn, 0);
 }
 
