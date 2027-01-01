@@ -17,7 +17,7 @@ from sanitize_env import cflags, wrap
 root = Path(__file__).resolve().parents[1]
 s = (root / 'src/client/ops.c').read_text()
 a = s.index('static int resize_file(')
-f = s[a:s.index('/* K126: the victim tuple', a)]
+f = s[a:s.index('/* K126:', a)]
 code = r'''
 #include "client_internal.h"
 #include "efs/busy_pace.h"
