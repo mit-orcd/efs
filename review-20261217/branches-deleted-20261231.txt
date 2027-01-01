@@ -92,3 +92,23 @@ claude/append-taken-back-101 169936ba79dc95722275976a12569b7595e743fa (worktree 
 claude/docs-packages-108-111 18f19ef58ad47482625009330a4039476f4adfbb (worktree /Users/mike/git/efs/.claude/worktrees/docs-packages-108-111)
 claude/k510-landing-devel b13865aa3de290a206a774caf0cbd78dd8e5fc42 (worktree /private/tmp/claude-501/s/193927003009/scratchpad/k510m)
 coord/after-101-rows 2c159e1c797e2d4ac0d1b84565c51f4bd69ece41 (worktree directory was already gone)
+claude/fable-notes-20261230zb b4d0fb27b5057cfe6f94cc354ee920957bf0f046
+claude/fable-notes-20261230zc 5b439b80777ca6abebcc96bc5bf807fff67c574c
+claude/fable-notes-20261230zd fc709d31074bbcd5cea2cde97054bbe99ce0edc0
+claude/fable-notes-20261230ze ee8920a9ad805160c5aa230d6cbd5b3e0e035372
+claude/fable-notes-20261230zf 76417a20c7a21a8310c01539e514c50f96145835
+claude/fable-notes-20261231a 6bf3ac2a6a8a1cac124aa83ee4bb74f3c0c456e1
+claude/fable-notes-20261231b c15690bb26bdfad6d6655bfa5766dca67cb712b3
+claude/fable-notes-20261231c a6d2825f7706f4eec021cbea79b5bbeeb1b1fdaf
+claude/fable-notes-20261231d dce57362c3ee68a8e8e2d3c67715889f49d3bde8
+claude/fable-notes-20261231e abfe6196cae1e83a825199ea5f4f089aa7eda72d
+claude/fable-notes-20261231f 3face3562c8be4c5423c8bc0e0988cfc36c63747
+claude/fable-notes-20261231g 7ecf45151f2b9f92f85d4ef268961f1a81647dad
+claude/fable-notes-20261231h 1ab13862693651ff308ce73a47ce1f392c687ec1
+claude/fable-notes-20261231i 8f042544e224432b1748a6f2eef1762b21ba42c5
+claude/fable-notes-20261231j b091a3c57100979d727bc72797f9095f613ffce8
+claude/fable-notes-20261231k 6d87a131a21ec4532356bf231d49d48debd8296a
+claude/fable-notes-20261231l f023a862b8572d4421484e7dc5b9d0c2ac96affb
+claude/fable-notes-20261231m 95bf9f5637a0d09b0e2c700646eda93ceb72b342
+claude/fable-notes-20261231n 0e14910b80dc88112e3c8d7a7ead608a99f6ae9e
+claude/fable-notes-20261231o 5245862d28ca1b125bbe7184203d9492456fc384
