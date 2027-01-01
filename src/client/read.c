@@ -1452,7 +1452,6 @@ static int overlay_one_delta_ex(efs_ino_t ino, uint32_t ci, uint8_t *buf,
                                 int *transient)
 {
     uint32_t frag_len, i, ngood;
-    uint8_t *decoded, *fbuf;
     uint8_t *frags[EFS_NUM_FRAGMENTS];
     int have[EFS_NUM_FRAGMENTS];
     int a = -1, b = -1, missing = -1, integrity = 0, reprobed = 0;
@@ -1461,35 +1460,87 @@ static int overlay_one_delta_ex(efs_ino_t ino, uint32_t ci, uint8_t *buf,
         (chunk_len % 2u) != 0)
         return EFS_ERR_INVAL;
     frag_len = chunk_len / 2;
-    decoded = malloc(chunk_len);
-    fbuf = malloc((size_t)EFS_NUM_FRAGMENTS * frag_len);
-    if (!decoded || !fbuf) {
-        free(decoded);
-        free(fbuf);
+    /* The two data fragments already form the decoded image. As for a
+     * base GET, receive into its halves and reconstruct in place. Never
+     * paint the caller's bytes until both fragments have been verified.
+     * Keep only ordinary small scratch for the lifetime of a worker. */
+    uint8_t *owned = NULL, *decoded;
+    if (chunk_len <= EFS_MIN_CHUNK_SIZE)
+        decoded = decode_frag_scratch(EFS_NUM_FRAGMENTS * frag_len);
+    else
+        decoded = owned = malloc((size_t)EFS_NUM_FRAGMENTS * frag_len);
+    if (!decoded)
         return EFS_ERR_NOMEM;
-    }
-    memset(decoded, 0, chunk_len);
     for (i = 0; i < EFS_NUM_FRAGMENTS; i++)
-        frags[i] = fbuf + (size_t)i * frag_len;
+        frags[i] = decoded + (size_t)i * frag_len;
 retry_fragments:
     a = b = missing = -1;
     memset(have, 0, sizeof(have));
     ngood = 0;
+    /* A read knows the immutable span generation. Use the same paired
+     * GET and receive/mapping digest checks as a base. The writer's
+     * replay (transient) and an implicit generation keep the serial path. */
+    int pair = !transient && d->generation && d->generation != EFS_CHUNK_BASE_UNCOND;
+    uint64_t retry_until = 0;
+    struct frag_get_job jobs[2];
+    if (pair) {
+        for (i = 0; i < 2; i++)
+            jobs[i] = (struct frag_get_job){
+                .node = d->nodes[i], .ino = ino, .chunk_index = ci, .fi = (int)i,
+                .frag_len = frag_len, .out = frags[i], .chunk_generation = d->generation,
+                .expected_sum = d->checksums[i], .rc = EFS_ERR_NET};
+        uint64_t previous = efs_client_rpc_deadline_ms();
+        uint64_t until = read_peer_now_ms() + read_frag_timeout_ms;
+        efs_client_rpc_set_deadline_ms(previous && previous < until ? previous : until);
+        get_two_parallel(jobs);
+        retry_until = until + read_frag_timeout_ms;
+        efs_client_rpc_set_deadline_ms(previous);
+    }
     for (i = 0; i < EFS_NUM_FRAGMENTS && ngood < 2; i++) {
-        uint32_t got = 0;
-        uint8_t sum[EFS_SUM_SIZE];
-        int grc = efs_client_get_fragment(d->nodes[i], ino, ci, i, frag_len,
+        int grc;
+        if (pair && i < 2) {
+            grc = jobs[i].rc;
+            if (grc == EFS_OK && jobs[i].len != frag_len)
+                grc = EFS_ERR_CHECKSUM;
+        } else {
+            uint32_t got = 0;
+            uint8_t sum[EFS_SUM_SIZE];
+            grc = efs_client_get_fragment(d->nodes[i], ino, ci, i, frag_len,
                                           frags[i], &got, sum, d->generation);
-
-        if (grc == EFS_OK && got == frag_len &&
-            memcmp(sum, d->checksums[i], EFS_SUM_SIZE) == 0) {
+            if (grc == EFS_OK && (got != frag_len || memcmp(sum, d->checksums[i], EFS_SUM_SIZE)))
+                grc = EFS_ERR_CHECKSUM;
+        }
+        if (grc == EFS_OK) {
             have[i] = 1;
             ngood++;
-        } else if (grc == EFS_ERR_CHECKSUM || grc == EFS_OK) {
+        } else if (grc == EFS_ERR_CHECKSUM) {
             integrity = 1;
         } else if (transient && (grc == EFS_ERR_NET || grc == EFS_ERR_BUSY)) {
             *transient = 1;
         }
+    }
+    /* Ask parity before retrying a stalled peer. With one verified
+     * data fragment, parity can finish the read in the time left.
+     * Only retry transport failures while still short of two, within
+     * the original two data-attempt budgets. */
+    if (pair && ngood < 2) {
+        uint64_t previous = efs_client_rpc_deadline_ms();
+        if (!previous || previous > retry_until)
+            efs_client_rpc_set_deadline_ms(retry_until);
+        for (i = 0; i < 2 && ngood < 2 && !efs_client_rpc_past_deadline(); i++) {
+            struct frag_get_job *j = &jobs[i];
+            if ((j->rc != EFS_ERR_NET && j->rc != EFS_ERR_BUSY) ||
+                !j->node || efs_client_node_is_down(j->node))
+                continue;
+            frag_get_thread(j);
+            if (j->rc == EFS_OK && j->len == frag_len) {
+                have[i] = 1;
+                ngood++;
+            } else if (j->rc == EFS_ERR_CHECKSUM || j->rc == EFS_OK) {
+                integrity = 1;
+            }
+        }
+        efs_client_rpc_set_deadline_ms(previous);
     }
     /* Like a base stripe, a published span may have skipped a recovered
      * member solely because of this client's earlier cooldown. Before
@@ -1514,13 +1565,11 @@ retry_fragments:
     if (a < 0 || b < 0 || missing < 0 ||
         efs_decode_chunk(frags, chunk_len, a, b, missing, decoded,
                          chunk_len) != 0) {
-        free(decoded);
-        free(fbuf);
+        free(owned);
         return integrity ? EFS_ERR_CHECKSUM : EFS_ERR_DECODE;
     }
     memcpy(buf + d->off, decoded + d->off, d->len);
-    free(decoded);
-    free(fbuf);
+    free(owned);
     return EFS_OK;
 }
 
@@ -1603,21 +1652,38 @@ int efs_rdcache_get(efs_ino_t ino, uint32_t ci, uint8_t *dst, uint32_t len)
     return -1;
 }
 
+/* A reply bypasses the worker that paints peer spans. Inspect the
+ * span count, the late-row flag and the complete read key together.
+ * K212: with spans, only the exact published image already includes
+ * them all. A writer's own image still goes through the worker. */
+static uint64_t rdcache_reply_key(efs_ino_t ino, uint32_t ci, int *spans)
+{
+    struct efs_chunk_entry ce;
+    pthread_mutex_lock(&g_client.idx_mu);
+    int rc = efs_export_get_chunk(&g_client.export, ino, ci, &ce);
+    pthread_mutex_unlock(&g_client.idx_mu);
+    if (rc != EFS_OK || ce.pull_first)
+        return 0;
+    *spans = ce.ndelta != 0;
+    return efs_chunk_read_key(&ce);
+}
+
 int efs_rdcache_copy(efs_ino_t ino, uint32_t ci, uint32_t off,
                      uint8_t *dst, uint32_t len)
 {
-    uint64_t tg;
+    int spans;
 
     if (!dst || !len)
         return -1;
-    tg = rdcache_map_gen(ino, ci);
+    uint64_t tg = rdcache_reply_key(ino, ci, &spans);
     if (!tg)
         return -1;
     uint32_t s = rdcache_slot(ino, ci);
     pthread_mutex_t *mu = rdcache_mu(s);
     pthread_mutex_lock(mu);
     struct rdcache_ent *e = rdcache_find(s, ino, ci);
-    if (e && e->gen == tg && (uint64_t)off + len <= e->len) {
+    if (e && !e->pending && e->gen == tg && (!spans || e->published) &&
+        (uint64_t)off + len <= e->len) {
         memcpy(dst, e->data + off, len);
         e->was_read = 1;
         e->tick = __atomic_add_fetch(&g_rdcache.tick, 1, __ATOMIC_RELAXED); /* one clock, many stripe locks */
@@ -1778,17 +1844,20 @@ int efs_rdcache_put_owned(efs_ino_t ino, uint32_t ci, uint8_t *buf,
  * entry handle (opaque) and its bytes, or NULL when there is no current,
  * complete, non-pending image. The entry is neither replaced nor
  * overwritten until efs_rdcache_unpin. */
-void *efs_rdcache_pin(efs_ino_t ino, uint32_t ci, uint32_t len,
+void *efs_rdcache_pin(efs_ino_t ino, uint32_t ci, uint32_t len, int single,
                       const uint8_t **data)
 {
-    uint64_t tg = rdcache_map_gen(ino, ci);
-    if (!tg || !len)
+    int spans;
+    uint64_t tg = rdcache_reply_key(ino, ci, &spans);
+    /* K262: collect multi-chunk reads with spans inside efs_rw_read.
+     * Check the span count from the very mapping used for this pin. */
+    if (!tg || !len || (spans && !single))
         return NULL;
     uint32_t s = rdcache_slot(ino, ci);
     pthread_mutex_t *mu = rdcache_mu(s);
     pthread_mutex_lock(mu);
     struct rdcache_ent *e = rdcache_find(s, ino, ci);
-    if (e && !e->pending && e->data && e->gen == tg && e->len >= len) {
+    if (e && !e->pending && e->data && e->gen == tg && (!spans || e->published) && e->len >= len) {
         e->pins++;
         e->was_read = 1;
         e->tick = __atomic_add_fetch(&g_rdcache.tick, 1, __ATOMIC_RELAXED); /* one clock, many stripe locks */
@@ -2203,7 +2272,7 @@ static struct {
     int nworkers;
     int ready;
     int shutdown;
-    int rr;
+    unsigned rr, map_rr;
 } g_get_pool;
 static pthread_mutex_t g_get_init = PTHREAD_MUTEX_INITIALIZER;
 
@@ -2359,7 +2428,9 @@ static int get_pool_run_budgeted(struct chunk_get_job *jobs, uint32_t batch)
         return 0;
     }
     bp.remaining = (int)batch;
-    unsigned base = (unsigned)__sync_fetch_and_add(&g_get_pool.rr, 1);
+    /* Reserve all consecutive data workers for this batch. Advancing
+     * only one makes adjacent eight-chunk reads share seven queues. */
+    unsigned base = __atomic_fetch_add(&g_get_pool.rr, batch, __ATOMIC_RELAXED);
     for (uint32_t i = 0; i < batch; i++) {
         unsigned si = (unsigned)get_pool_shard(0, base + i);
         int rc = EFS_OK;
@@ -2420,7 +2491,10 @@ static int get_pool_try_submit(struct chunk_get_job *job)
     int si;
     if (get_pool_ensure() != 0)
         return -1;
-    si = get_pool_shard(job->map_end != 0, (unsigned)__sync_fetch_and_add(&g_get_pool.rr, 1));
+    /* Mapping jobs have their own workers. Interleaving one data
+     * submission per map must still rotate both sets independently. */
+    unsigned *cursor = job->map_end ? &g_get_pool.map_rr : &g_get_pool.rr;
+    si = get_pool_shard(job->map_end != 0, __atomic_fetch_add(cursor, 1, __ATOMIC_RELAXED));
     pthread_mutex_lock(&g_get_sh[si].mu);
     if (__atomic_load_n(&g_get_pool.shutdown, __ATOMIC_ACQUIRE) || g_get_sh[si].count >= GET_POOL_QDEPTH / 2) {
         pthread_mutex_unlock(&g_get_sh[si].mu);
@@ -2715,8 +2789,8 @@ static void maybe_prefetch(int want, efs_ino_t ino, uint64_t end_off,
     prefetch_ahead(ino, next_ci, file_size, 0, 0);
 }
 
-/* Zero-copy read (Oct 1 read review): a chunk-aligned read whose every
- * chunk has a current rdcache image, no dirty dcache entry and no spans is
+/* Zero-copy read: a single slice or whole chunks with complete
+ * rdcache images and no dirty dcache entries can be
  * answered with pinned references to those images; libfuse writev's them
  * to the kernel and the 128 KiB copy per chunk into the FUSE buffer is
  * gone. Returns the number of refs (> 0), 0 when the caller must take
@@ -3124,11 +3198,18 @@ int efs_client_read_refs(efs_ino_t ino, uint64_t offset, size_t size,
         return EFS_ERR_BUSY;
     if (size && efs_write_extent_valid(offset, size, cs) != EFS_OK)
         return 0;
-    if (!cs || size == 0 || (offset % cs) != 0 || (size % cs) != 0 ||
-        size / cs > (size_t)max_refs || efs_ino_is_meta_table(ino))
+    if (!cs || !size || efs_ino_is_meta_table(ino))
         return 0;
-    for (uint32_t i = 0; i < size / cs; ++i)
-        if (!rdcache_ready(ino, (uint32_t)(offset / cs) + i, cs))
+    /* K262: take an unaligned multi-chunk range through efs_rw_read.
+     * A slice inside one chunk needs no local writer registration. */
+    uint32_t ci0 = (uint32_t)(offset / cs);
+    uint32_t start = (uint32_t)(offset % cs);
+    int slice = size <= cs - start;
+    if (!slice && (start || size % cs || size / cs > (size_t)max_refs))
+        return 0;
+    int n = slice ? 1 : (int)(size / cs);
+    for (int i = 0; i < n; ++i)
+        if (!rdcache_ready(ino, ci0 + (uint32_t)i, cs))
             return 0;
     struct efs_inode inode;
     int leased;
@@ -3140,8 +3221,6 @@ int efs_client_read_refs(efs_ino_t ino, uint64_t offset, size_t size,
     /* K473: beside a PUT of the range the copy path reads; this one never waits or fails for it. */
     if (put_win_open_in(ino, offset / cs, (offset + size - 1) / cs))
         return 0;
-    int n = (int)(size / cs);
-    uint32_t ci0 = (uint32_t)(offset / cs);
     int got = 0;
     /* W77: zero-copy refs follow the same one-snapshot rule as reads. */
     uint64_t snap_keys[EFS_PUB_UNIT_MAX];
@@ -3150,21 +3229,14 @@ int efs_client_read_refs(efs_ino_t ino, uint64_t offset, size_t size,
         return 0;
     for (int i = 0; i < n; i++) {
         uint32_t ci = ci0 + (uint32_t)i;
-        struct efs_chunk_entry sce;
-        int spans;
-
         if (efs_dcache_has(ino, ci))
             break;
-        pthread_mutex_lock(&g_client.idx_mu);
-        spans = efs_export_get_chunk(&g_client.export, ino, ci, &sce) != 0 ||
-                sce.ndelta > 0 || sce.pull_first;
-        pthread_mutex_unlock(&g_client.idx_mu);
-        if (spans)
-            break;
-        refs[i].pin = efs_rdcache_pin(ino, ci, cs, &refs[i].data);
+        refs[i].pin = efs_rdcache_pin(ino, ci, cs, n == 1, &refs[i].data);
         if (!refs[i].pin)
             break;
-        refs[i].len = cs;
+        /* Keep the full cache pin. Only the reply's iovec is sliced. */
+        refs[i].data += start; /* zero for a multi-chunk request */
+        refs[i].len = slice ? (uint32_t)size : cs;
         got++;
     }
     int stale = 0; /* K185: efs_client_read judges and retries it */
@@ -3338,10 +3410,6 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
         (offset / chunk_size) == ((end - 1) / chunk_size)) {
         uint32_t ci = (uint32_t)(offset / chunk_size);
         uint32_t off = (uint32_t)(offset % chunk_size);
-        /* Peer spans do not move the base generation, so a cached image
-         * from our own fold stays "current" and hides them. The batch
-         * path paints spans onto a decoded-cache hit; this 2 KiB path
-         * must not return that hit raw (peer_overlap_pwrite_chunk_straddle). */
         struct efs_chunk_entry unused;
         uint64_t hits;
         int prc = efs_client_map_fresh(ino, ci, ci + 1) ? EFS_OK
@@ -3360,24 +3428,15 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
             maybe_prefetch(want_pf, ino, end, file_size);
             return EFS_OK;
         }
-        {
-            struct efs_chunk_entry sce;
-            int spans;
-
-            pthread_mutex_lock(&g_client.idx_mu);
-            spans = efs_export_get_chunk(&g_client.export, ino, ci, &sce) != 0
-                    || sce.ndelta > 0 || sce.pull_first;
-            pthread_mutex_unlock(&g_client.idx_mu);
-            if (!spans &&
-                efs_rdcache_copy(ino, ci, off, (uint8_t *)buf,
-                                 (uint32_t)size) == 0) {
-                int crc = read_round_check(ino, inode.content_epoch, ci, ci + 1, moved);
-                if (crc != EFS_OK || *moved)
-                    return crc;
-                *out_len = size;
-                maybe_prefetch(want_pf, ino, end, file_size);
-                return EFS_OK;
-            }
+        /* A partial writer overlay still takes the worker. */
+        if (!efs_dcache_has(ino, ci) &&
+            efs_rdcache_copy(ino, ci, off, (uint8_t *)buf, (uint32_t)size) == 0) {
+            int crc = read_round_check(ino, inode.content_epoch, ci, ci + 1, moved);
+            if (crc != EFS_OK || *moved)
+                return crc;
+            *out_len = size;
+            maybe_prefetch(want_pf, ino, end, file_size);
+            return EFS_OK;
         }
     }
     /* W77 (I24, observation): a read of several chunks returns one state of
@@ -3396,6 +3455,22 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
         }
         if (src != EFS_OK)
             return src == EFS_MAP_CHANGING ? EFS_ERR_BUSY : src;
+    }
+    /* A short read can straddle a chunk boundary. Keep it inside the
+     * read span and the snapshot checks, but skip two whole-chunk jobs
+     * when both clean slices are already here. A miss on either side
+     * leaves total at zero and the ordinary batch replaces both slices. */
+    if (snap && open_view && size < chunk_size && snap_c1 - snap_c0 == 2 &&
+        !put_win_open_in(ino, snap_c0, snap_c1 - 1) &&
+        !efs_dcache_has(ino, snap_c0) && !efs_dcache_has(ino, snap_c0 + 1) &&
+        efs_client_map_fresh(ino, snap_c0, snap_c1)) {
+        uint32_t off = (uint32_t)(offset % chunk_size), first = chunk_size - off;
+        if (!efs_rdcache_copy(ino, snap_c0, off, (uint8_t *)buf, first) &&
+            !efs_rdcache_copy(ino, snap_c0 + 1, 0, (uint8_t *)buf + first, (uint32_t)size - first)) {
+            total = size;
+            maybe_prefetch(want_pf, ino, end, file_size);
+            goto check_snapshot;
+        }
     }
     uint32_t pipe = EFS_WRITE_PIPELINE;
     if (pipe < 1)
@@ -3583,6 +3658,7 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
         }
     }
 
+check_snapshot:
     if (snap && !efs_client_map_snapshot_same(ino, snap_c0, snap_c1, snap_keys)) {
         *moved = READ_CHANGED;
         return EFS_OK;

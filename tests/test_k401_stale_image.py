@@ -29,7 +29,7 @@ def fn(src, head):
 body = read[read.index('#define RDCACHE_SLOTS'):read.index('static void rdcache_ensure(void)')]
 body += ''.join(fn(read, h) for h in (
     'static void rdcache_ensure(', 'static uint32_t rdcache_slot(', 'static pthread_mutex_t *rdcache_mu(',
-    'static struct rdcache_ent *rdcache_find(', 'int efs_rdcache_get(', 'int efs_rdcache_copy(', 'void *efs_rdcache_pin(',
+    'static struct rdcache_ent *rdcache_find(', 'int efs_rdcache_get(', 'static uint64_t rdcache_reply_key(', 'int efs_rdcache_copy(', 'void *efs_rdcache_pin(',
     'void efs_rdcache_invalidate(', 'static int rdcache_exact(', 'static int rdcache_claim(',
     'static int rdcache_acquire('))
 body += fn(ops, 'static void invalidate_file_layout(')
@@ -43,6 +43,12 @@ code = r'''
 #define CS 131072u
 #define OLD 7u
 #define NEW 8u
+struct efs_client g_client;
+static struct efs_chunk_entry row;
+static int absent;
+int efs_export_get_chunk(struct efs_export *e,efs_ino_t ino,uint32_t ci,struct efs_chunk_entry *out){
+ (void)e;(void)ino;(void)ci;*out=row;return absent?EFS_ERR_NOT_FOUND:EFS_OK;
+}
 static uint64_t key_now = OLD; /* the key of the chunk's mapping as this mount knows it */
 static uint64_t rdcache_map_gen(efs_ino_t ino, uint32_t ci){(void)ino;(void)ci;return key_now;}
 static uint32_t data_chunk_size(void){return CS;}
@@ -71,12 +77,29 @@ int main(void)
     const efs_ino_t ino = 5;
     const uint8_t *data;
     uint64_t published;
+    pthread_mutex_init(&g_client.idx_mu,NULL);
+    row.ino=ino;row.chunk_index=1;row.generation=OLD;
+    row.ndelta=1;row.deltas[0].len=12;
+    put(ino,1);
+    struct rdcache_ent *entry=&g_rdcache.e[rdcache_slot(ino,1)][0];
+    entry->gen=efs_chunk_read_key(&row);
+    for(int test=0;test<6;test++){
+        entry->pending=test==5;entry->published=test!=1;entry->pins=0;
+        row.pull_first=test==2;row.deltas[0].off=test==3;absent=test==4;
+        want("published span copy",(!efs_rdcache_copy(ino,1,4,dst,16))==(test==0));
+        want("multi-chunk span pin refused",!efs_rdcache_pin(ino,1,CS,0,&data));
+        want("single span pin",(efs_rdcache_pin(ino,1,CS,1,&data)!=NULL)==(test==0));
+    }
+    row.ndelta=0;
+    uint64_t old_image=efs_chunk_read_key(&row);
     /* key: under the old key each lookup finds the image (the control), under the new one none does */
     for (key_now = OLD; key_now <= NEW; key_now++) {
-        int same = key_now == OLD;
+        int same = key_now == OLD;row.generation=key_now;
         put(ino, 1); want("key: efs_rdcache_get", (efs_rdcache_get(ino, 1, dst, CS) == 0) == same);
-        put(ino, 1); want("key: efs_rdcache_copy", (efs_rdcache_copy(ino, 1, 0, dst, CS) == 0) == same);
-        put(ino, 1); want("key: efs_rdcache_pin", (efs_rdcache_pin(ino, 1, CS, &data) != NULL) == same);
+        put(ino, 1); entry->gen=old_image;
+        want("key: efs_rdcache_copy", (efs_rdcache_copy(ino, 1, 0, dst, CS) == 0) == same);
+        put(ino, 1); entry->gen=old_image;
+        want("key: efs_rdcache_pin", (efs_rdcache_pin(ino, 1, CS, 0, &data) != NULL) == same);
         put(ino, 1); want("key: rdcache_exact", (rdcache_exact(ino, 1, key_now, dst, CS) == 1) == same);
         put(ino, 1); want("key: rdcache_claim", (rdcache_claim(ino, 1, key_now) == 0) == same);
         put(ino, 1); want("key: rdcache_acquire", (rdcache_acquire(ino, 1, dst, CS, &published) == 0) == same);

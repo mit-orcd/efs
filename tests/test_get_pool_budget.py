@@ -12,6 +12,9 @@ a=s.index('#define GET_POOL_QDEPTH');b=s.index('static void *get_pool_thread(',a
 c=s.index('static int rdcache_acquire(',s.index('static int rdcache_acquire(')+1)
 exact=fn('static int rdcache_exact(')+fn('static int rdcache_claim(')
 cache_wait_prefix=s[c:s.index('        /* Victim:',c)]+"        pthread_mutex_unlock(mu); return 1;\n    }\n}\n"
+# Record the actual worker used by each modeled fetch.
+worker=fn('static void *get_pool_thread(').replace('int si = (int)(intptr_t)arg;', 'int si = worker_index = (int)(intptr_t)arg;')
+assert 'si = worker_index' in worker
 code=r'''
 #include "client_internal.h"
 #include <assert.h>
@@ -30,17 +33,23 @@ int efs_net_remaining_ms(int cap){if(!deadline)return cap;uint64_t now=now_ms();
 static uint32_t data_chunk_size(void){return 131072;}
 void efs_buf_free(void*p,uint32_t n){(void)n;__sync_fetch_and_add(&frees,1);free(p);}
 '''+K559+block('get_batch')+block('chunk_get_job')+r'''
+static __thread int worker_index = -1;
+static int data_thread[4], map_thread[2];
 static unsigned held_ms; /* how long a mapping job's answer takes (K263, K401) */
 static int pull_rc; /* what that answer says */
 static int silent; /* no answer: the call returns when the caller's deadline passes, as the socket does */
-int efs_client_pull_chunks_range(efs_ino_t i,uint32_t a,uint32_t b){(void)i;(void)a;(void)b;if(silent){while(!efs_client_rpc_past_deadline())usleep(1000);return EFS_ERR_BUSY;}assert(held_ms);usleep(held_ms*1000);return pull_rc;}
+int efs_client_pull_chunks_range(efs_ino_t i,uint32_t a,uint32_t b){
+ if(i==777){assert(a<2&&worker_index>=4);map_thread[a]=worker_index;return EFS_OK;}
+ (void)b;if(silent){while(!efs_client_rpc_past_deadline())usleep(1000);return EFS_ERR_BUSY;}assert(held_ms);usleep(held_ms*1000);return pull_rc;}
 static unsigned marks_done; /* K401: a mapping job ends its group's outstanding mark, however it ends */
 #define map_asked_done slot_done /* the real slot functions, behind the counter */
 '''+s[s.index('static uint64_t g_map_asked'):s.index('/* A pool batch owns its jobs', s.index('static uint64_t g_map_asked'))]+r'''
 #undef map_asked_done
 static void map_asked_done(efs_ino_t i,uint32_t c){slot_done(i,c);__sync_fetch_and_add(&marks_done,1);}
-static void *chunk_get_worker(void*p){struct chunk_get_job*j=p;assert(deadline&&!efs_client_rpc_past_deadline());__sync_fetch_and_add(&reads,1);usleep(1000);j->rc=EFS_OK;return NULL;}
-'''+fn('static int read_retry_pause(')+fn('static uint64_t get_budget_deadline(')+fn('static int get_wait_budget(')+fn('static void *get_job_run(')+'\n'+s[a:b].replace('#define GET_POOL_QDEPTH 32','#define GET_POOL_QDEPTH 1').replace('#define GET_POOL_N 64','#define GET_POOL_N 2\n#define GET_MAP_WORKERS 2u')+fn('static void *get_pool_thread(')+fn('static int get_pool_ensure(void)')+fn('void efs_client_read_pools_stop(void)')+fn('static int get_pool_shard(')+s[s.index('static int get_pool_try_submit('):s.index('\n}',s.index('static int get_pool_try_submit('))+2].replace('GET_POOL_QDEPTH / 2','GET_POOL_QDEPTH')+fn('static void read_ahead_group(')+fn('static int get_pool_run_budgeted(')+fn('static int get_pool_run(')+r'''
+static void *chunk_get_worker(void*p){struct chunk_get_job*j=p;
+ if(j->ino==777){assert(j->ci<4&&worker_index>=0&&worker_index<4);data_thread[j->ci]=worker_index;}
+ assert(deadline&&!efs_client_rpc_past_deadline());__sync_fetch_and_add(&reads,1);usleep(1000);j->rc=EFS_OK;return NULL;}
+'''+fn('static int read_retry_pause(')+fn('static uint64_t get_budget_deadline(')+fn('static int get_wait_budget(')+fn('static void *get_job_run(')+'\n'+s[a:b].replace('#define GET_POOL_QDEPTH 32','#define GET_POOL_QDEPTH 1').replace('#define GET_POOL_N 64','#define GET_POOL_N 6\n#define GET_MAP_WORKERS 2u')+worker+fn('static int get_pool_ensure(void)')+fn('void efs_client_read_pools_stop(void)')+fn('static int get_pool_shard(')+s[s.index('static int get_pool_try_submit('):s.index('\n}',s.index('static int get_pool_try_submit('))+2].replace('GET_POOL_QDEPTH / 2','GET_POOL_QDEPTH')+fn('static void read_ahead_group(')+fn('static int get_pool_run_budgeted(')+fn('static int get_pool_run(')+r'''
 #define RDCACHE_STRIPES 1
 #define RDCACHE_WAYS 2
 struct rdcache_ent {efs_ino_t ino;uint32_t ci;int pending;uint64_t pending_key;uint8_t*data;uint64_t gen,tick;uint32_t len;int published;int pins,was_read;};
@@ -109,23 +118,39 @@ static void scenario(unsigned which){
   assert(g.rc==EFS_ERR_BUSY&&now_ms()-t0>=30&&!*slot&&marks_done==3&&!deadline);return;
  }
  if(which==8){ /* K401: every worker that takes mapping jobs waits for an answer: fetches are still served */
-  assert(!get_pool_ensure()&&g_get_pool.nworkers==2);held_ms=600;
+  assert(!get_pool_ensure());g_get_pool.nworkers=2;held_ms=600;
   read_ahead_group(1,0,64);usleep(50000);          /* running */
-  read_ahead_group(1,64,128);assert(!marks_done);  /* queued behind it */
-  read_ahead_group(1,128,192);assert(marks_done==1); /* no room: dropped, its mark ended */
+  read_ahead_group(1,64,128);assert(!__atomic_load_n(&marks_done,__ATOMIC_RELAXED));  /* queued behind it */
+  read_ahead_group(1,128,192);assert(__atomic_load_n(&marks_done,__ATOMIC_RELAXED)==1); /* no room: dropped, its mark ended */
   uint64_t t0=now_ms();assert(!get_pool_run(jobs,1)&&!jobs[0].rc);uint64_t one=now_ms()-t0;
   t0=now_ms();assert(!get_pool_run(jobs,2)&&!jobs[0].rc&&!jobs[1].rc);uint64_t two=now_ms()-t0;
   printf("with the mapping worker held %u ms: a 1-chunk read %llu ms, a 2-chunk read %llu ms\n",
          held_ms,(unsigned long long)one,(unsigned long long)two);
-  fflush(stdout);assert(one<200&&two<200);efs_client_read_pools_stop();assert(marks_done==3);return;
+  fflush(stdout);assert(one<200&&two<200);g_get_pool.nworkers=GET_POOL_N;efs_client_read_pools_stop();assert(marks_done==3);return;
+ }
+ if(which==10){ /* K604: two consecutive batches must reach all four fetch workers. */
+  assert(!get_pool_ensure()&&g_get_pool.nworkers==6);
+  for(unsigned i=0;i<4;i++){jobs[i].ino=777;jobs[i].ci=i;}
+  assert(!get_pool_run(jobs,2)&&!get_pool_run(jobs+2,2)&&reads==4);
+  for(unsigned i=0;i<4;i++)
+   for(unsigned k=0;k<i;k++)assert(data_thread[i]!=data_thread[k]);
+  efs_client_read_pools_stop();return;
+ }
+ if(which==11){ /* One data job between mapping asks must not pin both to the same map worker. */
+  assert(!get_pool_ensure()&&g_get_pool.nworkers==6);
+  read_ahead_group(777,0,1);
+  struct chunk_get_job *j=calloc(1,sizeof(*j));assert(j);j->owned=1;assert(!get_pool_try_submit(j));
+  read_ahead_group(777,1,2);
+  efs_client_read_pools_stop();assert(reads==1&&marks_done==2);
+  assert(map_thread[0]>=4&&map_thread[1]>=4&&map_thread[0]!=map_thread[1]);return;
  }
  uint64_t start=now_ms();deadline=start+10;assert(read_retry_pause(100000)==EFS_ERR_BUSY&&now_ms()-start<200);
  assert(read_retry_pause(50000)==EFS_ERR_BUSY);deadline=0;assert(read_retry_pause(1000)==EFS_OK);
 }
-int main(void){for(unsigned i=0;i<10;i++){pid_t p=fork();assert(p>=0);if(!p){scenario(i);_exit(0);}int st;assert(waitpid(p,&st,0)==p&&WIFEXITED(st)&&!WEXITSTATUS(st));}return 0;}
+int main(void){for(unsigned i=0;i<12;i++){pid_t p=fork();assert(p>=0);if(!p){scenario(i);_exit(0);}int st;assert(waitpid(p,&st,0)==p&&WIFEXITED(st)&&!WEXITSTATUS(st));}return 0;}
 '''
 with tempfile.TemporaryDirectory(prefix='efs-get-budget-') as d:
  p=Path(d)/'t.c';p.write_text(code)
  subprocess.run(['cc','-std=gnu11','-pthread','-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),'-o',str(p.with_suffix(''))],check=True)
  subprocess.run([str(p.with_suffix(''))],check=True,timeout=10)
-print('GET pool: expired inline, queue timeout, shutdown, immediate wakeup, prefetch cleanup, pending cache ownership, published hits and capped retry sleeps PASS')
+print('GET pool: expired inline, queue timeout, shutdown, immediate wakeup, prefetch cleanup, pending cache ownership, published hits, capped retry sleeps and data/map dispatch PASS')

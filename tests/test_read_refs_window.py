@@ -52,7 +52,10 @@ __thread efs_ino_t efs_client_strict_ino;
 int put_win_open_in(efs_ino_t n,uint32_t ci0,uint32_t ci_last){(void)n;assert(ci0<=ci_last);return window_rc;}
 int efs_dcache_has(efs_ino_t n,uint32_t ci){(void)n;(void)ci;return 0;}
 int efs_export_get_chunk(struct efs_export*e,efs_ino_t n,uint32_t ci,struct efs_chunk_entry*r){(void)e;(void)n;(void)ci;memset(r,0,sizeof(*r));if(map_epoch){r->read_view.count=1;r->read_view.fence_epoch=map_epoch;}return 0;}
-void *efs_rdcache_pin(efs_ino_t n,uint32_t ci,uint32_t len,const uint8_t **p){(void)n;(void)ci;(void)len;pins++;*p=data;return data;}
+static int second_has_spans;
+void *efs_rdcache_pin(efs_ino_t n,uint32_t ci,uint32_t len,int single,const uint8_t **p){
+ (void)n;(void)len;if(second_has_spans&&ci==1&&!single)return NULL;
+ pins++;*p=data;return data;}
 void efs_rdcache_unpin(void*p){assert(p==data);unpins++;}
 void efs_client_stage_touch(efs_ino_t n){(void)n;}
 static void maybe_prefetch(int pf,efs_ino_t n,uint64_t off,uint64_t end){(void)pf;(void)n;(void)off;(void)end;}
@@ -89,7 +92,7 @@ static int efs_rc_to_errno(int rc){return rc ? -EIO : 0;}
 static fuse_req_t t_req;static uint64_t ll_t0;
 __thread int (*efs_client_read_killed)(void);
 static int fuse_req_killed(fuse_req_t r){(void)r;return 0;} /* K559; the wait: test_k559_read_retry.py */
-static int err, copies, replies;
+static int err, copies, replies, sliced;
 static uint64_t copy_deadline;
 static int virt_kind(fuse_ino_t ino){(void)ino;return 0;}
 int efs_client_session_fenced(void){return 0;} /* D92: cased in delegation_lifetime.py */
@@ -98,7 +101,11 @@ static int fuse_odirect_unaligned(struct fuse_file_info *fi, off_t off, size_t n
 static efs_ino_t efs_file_ino(struct fuse_file_info *fi, efs_ino_t ino)
 {(void)fi;return ino;}
 static void fuse_reply_iov(fuse_req_t req,const struct iovec *iov,int n)
-{(void)req;assert(n>0&&iov[0].iov_base==data);replies++;}
+{(void)req;
+ if(sliced){
+  assert(n==1 && iov[0].iov_base==data+47008 && iov[0].iov_len==47008);
+ }else assert(n>0&&iov[0].iov_base==data);
+ replies++;}
 static void fuse_reply_err(fuse_req_t req,int result){(void)req;err=result;}
 static void fuse_reply_buf(fuse_req_t req,const char *buf,size_t n)
 {(void)req;(void)buf;assert(n==1);replies++;}
@@ -137,6 +144,26 @@ int main(void){struct efs_read_ref refs[2];pthread_mutex_init(&g_client.idx_mu,N
   if(i==3){assert(got==2&&!opened&&!refreshed);for(int j=0;j<2;j++)efs_rdcache_unpin(refs[j].pin);}
   else assert(!got&&pins==p0+2&&unpins==u0+2&&opened==1&&refreshed==(i==0));}
  unpub=0;row_epoch=seen=map_epoch=3;opened=0;assert(efs_client_read_refs(42,0,262144,refs,2)==2&&!opened);for(int i=0;i<2;i++)efs_rdcache_unpin(refs[i].pin);
+ /* A published span is eligible for a single pin. A two-chunk read
+  * must drop its first pin before falling back to the K262 path. */
+ second_has_spans=1;p0=pins;u0=unpins;
+ assert(!efs_client_read_refs(42,0,262144,refs,2)&&pins==p0+1&&unpins==u0+1);
+ assert(efs_client_read_refs(42,131072,47008,refs,1)==1&&refs[0].len==47008);
+ efs_rdcache_unpin(refs[0].pin);second_has_spans=0;
+ /* Only one chunk may be sliced outside the K262 read span. */
+ p0=pins;u0=unpins;v0=views;
+ assert(efs_client_read_refs(42,131055,47008,refs,2)==0&&views==v0&&pins==p0);
+ assert(efs_client_read_refs(42,65535,65537,refs,1)==1&&refs[0].data==data+65535&&refs[0].len==65537);
+ efs_rdcache_unpin(refs[0].pin);
+ assert(efs_client_read_refs(42,262143,1,refs,1)==1&&refs[0].data==data+131071&&refs[0].len==1);
+ efs_rdcache_unpin(refs[0].pin);
+ assert(!efs_client_read_refs(42,262143,2,refs,2)&&pins==p0+2);
+ window_rc=1;assert(!efs_client_read_refs(42,47008,47008,refs,2)&&pins==p0+2);window_rc=0;
+ sliced=1;ll_read(NULL,42,47008,47008,NULL);
+ assert(!err&&!copies&&replies==1&&pins==p0+3&&unpins==u0+3);
+ sliced=0;ll_read(NULL,42,47008,131055,NULL);
+ assert(!err&&copies==1&&replies==2&&pins==p0+3&&unpins==u0+3);
+ copies=replies=0;
  /* The actual FUSE entry point owns one deadline and preserves the
   * caller's earlier deadline across both fast and copying paths. */
  view_rc=EFS_ERR_IO;deadline=0;now_ms=100;view_ms=200;

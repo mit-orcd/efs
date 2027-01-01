@@ -78,7 +78,8 @@ static int read_open_view(efs_ino_t i,uint64_t o,size_t n,struct efs_inode*r,int
  memset(r,0,sizeof(*r));r->ino=i;r->size=cli.size;r->content_epoch=cli.epoch;return EFS_OK;}
 static int rdcache_ready(efs_ino_t i,uint32_t c,uint32_t n){(void)i;(void)c;(void)n;return 1;}
 int efs_dcache_has(efs_ino_t i,uint32_t c){(void)i;return ent[c].have;}
-void*efs_rdcache_pin(efs_ino_t i,uint32_t c,uint32_t n,const uint8_t**d){static uint8_t b[CS];(void)i;(void)c;(void)n;*d=b;return b;}
+void*efs_rdcache_pin(efs_ino_t i,uint32_t c,uint32_t n,int single,const uint8_t**d){
+ static uint8_t b[CS];(void)i;(void)c;(void)n;(void)single;*d=b;return b;}
 void efs_rdcache_unpin(void*p){(void)p;}
 ''' + extra + r'''
 static uint64_t deadline;

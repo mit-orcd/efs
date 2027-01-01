@@ -1001,7 +1001,7 @@ struct efs_read_seq {
 };
 /* Begin a request on an open file's cursors; NULL ends it, and serves callers with no open file. */
 void efs_read_seq_request(struct efs_read_seq *q);
-/* Zero-copy read: pinned rdcache images for a chunk-aligned range. */
+/* Zero-copy read: a slice of one pinned rdcache image or aligned full images. */
 struct efs_read_ref {
     const uint8_t *data;
     uint32_t len;
@@ -1009,7 +1009,7 @@ struct efs_read_ref {
 };
 int efs_client_read_refs(efs_ino_t ino, uint64_t offset, size_t size,
                          struct efs_read_ref *refs, int max_refs);
-void *efs_rdcache_pin(efs_ino_t ino, uint32_t ci, uint32_t len,
+void *efs_rdcache_pin(efs_ino_t ino, uint32_t ci, uint32_t len, int single,
                       const uint8_t **data);
 void efs_rdcache_unpin(void *handle);
 void efs_client_read_pools_stop(void);
