@@ -78,3 +78,18 @@ ps -u "$(id -un)" -o pid=,comm=,args= |awk '$2 ~ /^(efs-fuse|efsd|efs-mgmt|fullw
 # Local tracker
 curl -sS --max-time 10 -w '\nHTTP %{http_code}\n' -H 'Content-Type: application/json' -d '{"session_id":"astra-consolidate-20261231","host":"fcstor003"}' http://127.0.0.1:8765/api/release
 ```
+
+## Round 2
+
+Both tracker holds released with HTTP 200. The screens finished and all temporary mounts detached. The shared root below is `$HOME/orcd/scratch/efs/astra-cons-20261231`. Host-local test roots are under `/data1/13/astra-cons-20261231`. Each id names a directory below the corresponding root.
+
+| Host | Ids | Retained contents |
+|---|---|---|
+| fcstor003 | `dc6958ce73db`, `2b425954fe5f` | Storage builds, store tests and logs, including the first run that exposed the second obsolete length assertion. |
+| fcstor003 | `26bf711a5e9f` | FINISH and store checks, measurement binaries in src/tests, Q2 driver and client logs (q2bat), Q3 probe and timing (resizes), preliminary script diagnostics. |
+| fcstor012 | `26bf711a5e9f` | q2members/n1 through n3 on XFS. q2nodes contains the shared formation logs and status. The earlier setup left memberQ2 scratch and q2cluster on the shared side. |
+| fcstor003 | `929ece6ccb63` | Reread test archive, scripts, logs and scratch. |
+| fcstor003 | `6cabf28136a5`, `6b8e695da414` | Intermediate K481 reproductions and controls, including fullcheck and focus. |
+| fcstor003 | `5182807b6c67` | Verified source and builds, focus, lists, san, tcppos, rdmapos, per-test stores, sanitizer builds and logs, TSVs, screen scripts, summaries and exit files. |
+| fcstor012 | `5182807b6c67` | tcpnodes/n1 through n3 and rdmanodes/n1 through n3 on XFS. Member and client logs are shared in postcp and posrdma. |
+| fcstor003 | `/tmp/efs/mounts/astra-cons/` | Detached tcp, tcp-peer, rdma, rdma-peer and astra-cons-20261231 test directories. |
