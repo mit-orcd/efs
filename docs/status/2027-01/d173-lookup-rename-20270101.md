@@ -181,7 +181,7 @@ Use the [four-host procedure](../2026-12/d173-startup-rename-20261231.md#reprodu
 Reserve fcstor004, fcstor009 and fcstor011 as voters 1–3 and fcstor006 as client.
 Use the retained metadata-only store. Send each revision once via `send-src.sh`.
 In the unpacked tree apply `observe.py`, then `observe108.py` and the
-[resolution counters](../../../scripts/evidence/rdma-staging/observe109.py)
+resolution counters (`scripts/evidence/rdma-staging/observe109.py` on `astra/meta-105`, not in this tree)
 from this report. Build `six` with `scripts/evidence/d173-batch/six.mk`,
 apply `instrument.py --reap` and build the servers with at most four jobs.
 Collect user stacks with `perf record -e cpu-clock:u -F 199 --call-graph fp --clockid mono`

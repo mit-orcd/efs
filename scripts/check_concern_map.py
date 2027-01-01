@@ -21,6 +21,7 @@ def defined(paths):
                 m = DEF.match(line)
                 if m and not SKIP.match(line):
                     names.add(m.group(1))
+    names.discard("__attribute__")   # "static void __attribute__((destructor)) f(void)"
     return names
 
 
