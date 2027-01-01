@@ -791,8 +791,9 @@ Historical October 22 legend (retained):
 | K690 | test_k208_shrink_beside_fsync can report "tested nothing" by chance, so a release run can turn red with no defect | test; engagement guard depends on timing | OPEN | no | [K690](k/K690.md) |
 | K691 | test_d173_start_order fails: a killed joiner leaves no durability record where the cell expects one | start of a server after an interrupted join; cause unknown, test or product | VERIFIED | yes | [K691](k/K691.md) |
 | K692 | the take-over of a 1.0.1 store's durability record cannot be reached any more and is still in the source | dead code | OPEN | no | [K692](k/K692.md) |
+| K693 | stat() and rename() return ENOMEM on a mount that has written many files, with memory free: an 8 MiB client metadata budget is full | client, error numbers, resource limit that fills with files written on the mount | OPEN | no | [K693](k/K693.md) |
 
-Current counts: 80 FIXED / 275 VERIFIED / 16 VERIFY / 27 CLOSED / 9 DECIDED / 285 OPEN (692 rows).
+Current counts: 80 FIXED / 275 VERIFIED / 16 VERIFY / 27 CLOSED / 9 DECIDED / 286 OPEN (693 rows).
 <!-- K-REGISTER:END -->
 
 
