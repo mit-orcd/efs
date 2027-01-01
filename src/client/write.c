@@ -7470,8 +7470,8 @@ static int dcache_body_first_put(struct dcache_ent *e)
     return first;
 }
 
-/* The worker owns this record until it queues the ticket. Only the original
- * shard resumes it, after leaving the worker's wait and allocation scopes.
+/* The worker owns this record until it leaves both wait and allocation
+ * scopes. Only then can a peer resume a job behind another active PUT.
  * The detached snapshot stays owned and charged. Rebuild its cheap parity on
  * resume so parked jobs cannot consume the drain's per-worker parity reserve. */
 struct parked_put {
@@ -7480,6 +7480,7 @@ struct parked_put {
     struct parked_put *next;
     struct efs_wait wait;
     int shard, batch, queued;
+    int released; /* under the submitting shard lock, after scope teardown */
 #if EFS_PUT_PHASE_DIAGNOSTICS
     uint64_t start;
 #endif
@@ -13623,7 +13624,7 @@ void efs_dcache_reclaim_stop(void)
     pthread_mutex_unlock(&g_reclaim.mu);
 }
 
-/* Persistent PUT workers draining a shared FIFO of chunk jobs. Reentrant:
+/* Persistent PUT workers draining per-worker FIFOs of chunk jobs. Reentrant:
  * each put_pool_run enqueues its jobs tagged with a per-batch tracker and
  * waits on that tracker, so concurrent writers (WB workers) all stay in flight
  * instead of racing on a single batch slot. Queue depth spans several batches
@@ -13636,7 +13637,9 @@ static struct {
     struct efs_watch busy; /* of the record of the worker's job */
     struct chunk_put_job *q[PUT_POOL_QDEPTH];
     struct parked_put *ready, *last;
-    unsigned pending; /* admissions whose callbacks still owe this shard a job */
+    unsigned pending; /* includes ready admissions until the worker takes them */
+    int running; /* job executing, including an unscoped job */
+    int sleeping; /* atomic hint, recheck the queues under mu */
     int head, tail, count;
     int idle; /* no job running and none queued; written under mu, read without */
 } g_put_sh[EFS_WRITE_PIPELINE];
@@ -13662,6 +13665,8 @@ static void put_pool_complete(struct chunk_put_job *job)
 
 #define PUT_PARK_LIMIT (2u * EFS_WRITE_PIPELINE)
 static unsigned park_waiting;
+static uint64_t park_offers; /* hint only, rechecked with the owner locked */
+_Static_assert(EFS_WRITE_PIPELINE <= 64, "worker bitmap");
 #if EFS_PUT_PHASE_DIAGNOSTICS
 static unsigned park_peak;
 static uint64_t park_fallback, park_total, park_inline;
@@ -13673,19 +13678,54 @@ static void __attribute__((destructor)) park_report(void)
 }
 #endif
 
+/* Mark a released head that would wait behind another PUT. The owning
+ * shard keeps both the FIFO and its pending count until actual pickup.
+ * Caller holds that shard's mutex. */
+static int park_offer(int si)
+{
+    __typeof__(g_put_sh[0]) *sh = &g_put_sh[si];
+    if (!sh->running || !sh->ready || !sh->ready->released)
+        return 0;
+    __atomic_fetch_or(&park_offers, 1ull << si, __ATOMIC_RELAXED);
+    return 1;
+}
+
+/* Best effort only. The owner always drains unclaimed answers. Called
+ * with no shard lock and no reference to a possibly retired job. */
+static void park_wake(int si)
+{
+    for (int k = 1; k < EFS_WRITE_PIPELINE; k++) {
+        __typeof__(g_put_sh[0]) *peer = &g_put_sh[(si + k) % EFS_WRITE_PIPELINE];
+        if (!__atomic_load_n(&peer->sleeping, __ATOMIC_RELAXED) ||
+            pthread_mutex_trylock(&peer->mu))
+            continue;
+        int wake = !peer->ready && !peer->count &&
+                   __atomic_load_n(&peer->sleeping, __ATOMIC_RELAXED);
+        if (wake) {
+            __atomic_store_n(&peer->sleeping, 0, __ATOMIC_RELAXED);
+            pthread_cond_signal(&peer->cv);
+        }
+        pthread_mutex_unlock(&peer->mu);
+        if (wake) return;
+    }
+}
+
 /* Sender callback. Never run the continuation here: it may need blocking
  * I/O, and the submitting worker may still be unwinding its scopes. */
 static void park_answer(struct efs_put_async *a, int batch)
 {
     struct parked_put *p = (struct parked_put *)a;
-    __typeof__(g_put_sh[0]) *sh = &g_put_sh[p->shard];
+    int home = p->shard;
+    __typeof__(g_put_sh[0]) *sh = &g_put_sh[home];
     pthread_mutex_lock(&sh->mu);
     p->batch = batch;
     if (sh->last) sh->last->next = p;
     else sh->ready = p;
     sh->last = p;
+    int offer = park_offer(home);
     pthread_cond_signal(&sh->cv);
     pthread_mutex_unlock(&sh->mu);
+    if (offer) park_wake(home);
 }
 
 /* Reserve before publishing the callback. A full queue or allocation
@@ -13719,6 +13759,43 @@ static struct parked_put *park_reserve(struct chunk_put_job *j, int shard)
     return NULL;
 }
 
+static struct chunk_put_job *park_take(int si)
+{
+    __typeof__(g_put_sh[0]) *sh = &g_put_sh[si];
+    struct chunk_put_job *job = sh->ready->job;
+    sh->ready = sh->ready->next;
+    sh->pending--;
+    if (!sh->ready) {
+        sh->last = NULL;
+        if (__atomic_load_n(&park_offers, __ATOMIC_RELAXED) & (1ull << si))
+            __atomic_fetch_and(&park_offers, ~(1ull << si), __ATOMIC_RELAXED);
+    }
+    return job;
+}
+
+/* When every worker was busy at answer time, the first to finish may
+ * resume a released job on behalf of a peer still running another PUT.
+ * The peer remains active so it needs neither a wake nor an idle update. */
+static struct chunk_put_job *park_help(int si)
+{
+    uint64_t offers = __atomic_load_n(&park_offers, __ATOMIC_RELAXED) & ~(1ull << si);
+    while (offers) {
+        uint64_t ahead = offers >> si;
+        int i = ahead ? si + __builtin_ctzll(ahead) : __builtin_ctzll(offers);
+        offers &= ~(1ull << i);
+        __typeof__(g_put_sh[0]) *peer = &g_put_sh[i];
+        if (pthread_mutex_trylock(&peer->mu))
+            continue;
+        struct chunk_put_job *job = NULL;
+        if (peer->running && peer->ready && peer->ready->released)
+            job = park_take(i);
+        pthread_mutex_unlock(&peer->mu);
+        if (job)
+            return job;
+    }
+    return NULL;
+}
+
 static void *put_pool_thread(void *arg)
 {
     int si = (int)(intptr_t)arg;
@@ -13726,25 +13803,32 @@ static void *put_pool_thread(void *arg)
         struct chunk_put_job *job;
         __typeof__(g_put_sh[0]) *sh = &g_put_sh[si];
         pthread_mutex_lock(&sh->mu);
-        /* At the global limit, an additional synchronous admission could
-         * pin this worker behind its own replies for another entire RPC.
-         * Drain one of its outstanding admissions first. A shard without
-         * an outstanding callback can still take the synchronous fallback. */
-        while (!sh->ready && (!sh->count ||
-               (sh->pending && __atomic_load_n(&park_waiting, __ATOMIC_RELAXED) >= PUT_PARK_LIMIT))) {
+        /* Keep local admissions moving. At capacity, prefer a released
+         * answer to blocking in a synchronous admission. Never block a
+         * worker behind an outstanding callback of its own. */
+        job = NULL;
+        while (!sh->ready) {
+            int full = __atomic_load_n(&park_waiting, __ATOMIC_RELAXED) >= PUT_PARK_LIMIT;
+            if (sh->count && !full)
+                break;
+            job = park_help(si);
+            if (job || (sh->count && !sh->pending))
+                break;
             if (!sh->pending && __atomic_load_n(&g_put_pool.shutdown, __ATOMIC_ACQUIRE)) {
                 pthread_mutex_unlock(&sh->mu);
                 return NULL;
             }
+            __atomic_store_n(&sh->sleeping, 1, __ATOMIC_RELAXED);
             pthread_cond_wait(&sh->cv, &sh->mu);
+            __atomic_store_n(&sh->sleeping, 0, __ATOMIC_RELAXED);
         }
-        int resume = sh->ready != NULL;
-        if (resume) {
-            job = sh->ready->job;
-            sh->ready = sh->ready->next;
-            if (!sh->ready) sh->last = NULL;
-            sh->pending--;
-        } else {
+        sh->running = 1;
+        if (sh->ready)
+            job = park_take(si);
+        /* The first of a burst can expose a previously blocked head. */
+        int offer = park_offer(si);
+        int resume = job != NULL;
+        if (!resume) {
             job = sh->q[sh->head];
             sh->head = (sh->head + 1) % PUT_POOL_QDEPTH;
             sh->count--;
@@ -13753,6 +13837,7 @@ static void *put_pool_thread(void *arg)
         efs_line_busy(&g_put_sh[si].room, 0, job->rec);
         efs_line_wake(&g_put_sh[si].room);
         pthread_mutex_unlock(&g_put_sh[si].mu);
+        if (offer) park_wake(si);
         /* The job's I/O is the submitter's progress. */
         assert(!efs_wait_current());
         struct efs_wait_scope joined;
@@ -13776,7 +13861,11 @@ static void *put_pool_thread(void *arg)
         pthread_mutex_lock(&g_put_sh[si].mu);
         efs_line_idle(&g_put_sh[si].room, 0);
         int waiting = job->park && job->park->queued;
-        if (waiting) sh->pending++;
+        sh->running = 0;
+        if (waiting) {
+            sh->pending++;
+            job->park->released = 1;
+        }
         __atomic_store_n(&sh->idle, !sh->count && !sh->ready && !sh->pending, __ATOMIC_RELAXED);
         pthread_mutex_unlock(&sh->mu);
 
@@ -13901,9 +13990,9 @@ static void put_pool_submit(struct chunk_put_job *job, struct put_batch *bp,
     int shutdown = __atomic_load_n(&g_put_pool.shutdown, __ATOMIC_ACQUIRE);
     if (shutdown || room_rc != EFS_OK || efs_client_rpc_past_deadline() ||
         efs_wait_cancelled()) {
-        /* Not queued: give the claim back. shortcut: a fallback job
-         * already running there is not seen; costs only a wait in line. */
-        if (claimed && g_put_sh[si].count == 0)
+        /* A helper may have taken a job since the idle claim. */
+        if (claimed && !g_put_sh[si].running && !g_put_sh[si].count &&
+            !g_put_sh[si].ready && !g_put_sh[si].pending)
             __atomic_store_n(&g_put_sh[si].idle, 1, __ATOMIC_RELAXED);
         pthread_mutex_unlock(&g_put_sh[si].mu);
         job->rc = shutdown ? EFS_ERR_IO :
