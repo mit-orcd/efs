@@ -70,3 +70,59 @@ of a range straddling two chunks jumps to `check_snapshot`, which is followed by
 Green tsan list and asan list on the joined head; K106, K109 and the one-member-stopped cell including a
 member exit and restart during fsync; the K212/K262 two-mount cells (P1); an unmount under load (P2); the four
 POSIX suites over TCP and RDMA as level 2 has them. RDMA source is part 2 of this read.
+
+# Part 2: RDMA transport, storage index, sweep (same range, read Jan 1)
+
+Read: `include/efs/rdma.h`, `include/efs/rdma_message.h`, `src/common/rdma.c`, `src/common/rdma_message.c`,
+`include/efs/kv_lsm.h`, `src/kv/kv_lsm.c`, `src/kv/kv_seg.c`, `src/meta/meta_apply/sweep.c` (about 870 diff
+lines). With part 1 every changed file under `src/` and `include/` is read. Of the 89 changed test files I read
+only the list, the budget rows and two diffs (below). Nothing built or run by me.
+
+No blocking point in this part.
+
+| Area | Change | Read result |
+|---|---|---|
+| RDMA sends (rdma.c) | Up to four segments of one message go to the adapter in one call; only the last of a chain reports completion, and its completion frees exactly the slots of that chain (bit mask in `wr_id`). `sq_sig_all` 1 -> 0, `max_send_wr` 32 -> 64 (= EFS_RDMA_NSEND). | A chain is always posted before the loop waits or ends; every error exit marks the connection unusable, so no slot is reused early. All four `post_send` callers use pool slots. |
+| RDMA send memory | Each connection starts with 64 slots of 512 bytes inside the receive registration; a slot gets its own full-size mapping the first time a larger frame needs it. | Length is checked against the slot's real size in `send_buf_pick`, `post_send`, `chain_add` and `efs_rdma_send_commit`. |
+| RDMA credits | Segment format version 1 -> 2: a DATA segment can carry the low 32 bits of the receive count (`EFS_RMSG_RETURN`), so most CREDIT-only segments disappear. One credit for a final segment may wait for the next outgoing segment, wait or ready call. | `efs_rmsg_credit_low` turns away zero, backward and beyond-sent values. With capacity 1 or a partial message the credit goes out at once, so neither side can wait on the other. |
+| RDMA receive (rdma_message.c) | The body is stored without its 5-byte header, at the allocation's start; small LOOKUP, GETATTR, CREATE, READDIR frames and their replies land in a per-queue-entry 512-byte area with no allocation. | Both callers of `efs_rdma_message_frame` (protocol.c:546, handler.c:403) take the separate body pointer. Release and take handle the no-allocation case. |
+| Receive poller | Completions are handled in groups of eight under one registry lock; the idle spin is 8 polls after a single completion, 32 after a burst. | Pointer never kept across the unlock. |
+| Snapshot export (kv_lsm.c) | `efs_kv_lsm_view_export_until_stop`: checks the stop callback every 1,024 input keys and once before `fsync`; after that it finishes. | The temporary file is removed on every exit before the rename and never after it. |
+| Bloom filter (kv_seg.c) | All six probes of a key fall into one 64-byte block. | Built in memory when a segment is opened, so nothing stored changes. Build and probe share `seg_bloom_bit`. |
+| REAP (sweep.c) | A batch that leaves nothing selected finishes without the two clean-up scans. | Sound: `efs_meta_reap_select` returning 0 means both prefixes (reservations of this generation, receipts) were scanned empty in the same apply. |
+
+Notes, not blocking:
+
+- **N6 mixed builds over RDMA.** Segment version 2 and protocol 35: a member or mount of an older build is
+  turned away at setup. Expected under "no compatibility"; one line for the 1.0.5.0 notes.
+- **N7 the adapter decides.** `sq_sig_all = 0`, four-segment chains and 64 send requests per connection are
+  adapter-facing. Soft RoCE does not prove them; the level 2 RDMA suites must run on mlx5 (fcstor or fstor007
+  with node9900), plus `tests/test_rdma_segmented` entries `chain`, `return-pair`, `return-four` and
+  `tests/test_rdma_xprt` on hardware.
+- **N8 Bloom filter.** One-block filters give slightly more false "maybe" answers at 10 bits per key; each
+  costs one extra index probe. `tests/test_kv_seg_bloom.c` was extended; a lookup-rate line in the matched
+  series would show the net effect.
+- **N3 (part 1) partly answered:** `tests/test_get_pool_budget.py` keeps the check that a prefetch dropped for
+  lack of room ends its mark.
+
+Tests: no test file was removed or renamed. `tests/budgets.tsv` gains `test_compact_inode` and three
+`test_rdma_segmented` entries; `test_d173_wire` now turns away versions 27 to 34. The removed check lines in
+`tests/test_fold_observation.py` (14) and `tests/test_get_pool_budget.py` (7) are the same checks with the new
+argument, plus new cases. The other 87 test diffs are unread; the whole lists on the joined head decide.
+
+Three more checks on part 1, done after it was sent:
+
+- **Server PUT lock taken once per thread.** `server_put_fragment_begin` has one caller (put_upload.c:156), its
+  guard is released at put_upload.c:191, and a guard already in use is turned away with INVAL. Between the two
+  lines the store code calls only `server_put_stream_first`, which has its own mutex. So no thread takes the
+  shared lock or a slot mutex twice, and a waiting seal cannot hang a PUT on itself. raft_host.c:20537 takes
+  and releases a session guard in one line on its own thread.
+- **All 27 changed files under `src/` and `include/` are in the three diffs I read** (compared by name).
+- **`dcache_prepare_pressure` stays inside `struct flush_pipe`:** `efs_buf_drain_batch_fits(n)` returns 0 for
+  `n > EFS_WRITE_PIPELINE`, and `jobs[]` has EFS_WRITE_PIPELINE entries.
+
+## Where the read stands
+
+Source read complete. Open for a go: P1 (peer spans from the read cache), P2 (parked PUTs at unmount),
+P3 (K413 repair in the parked path of the join), and the runs named under "Conditions for a go", with the RDMA
+suites on mlx5 hardware.
