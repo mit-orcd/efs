@@ -73,7 +73,7 @@ int server_frag_open(const char *path, int flags, mode_t mode)
 /* O_DIRECT pread of len bytes at a 4 KiB aligned off into any buffer: direct
  * when buffer and len are aligned, else through an aligned bounce. Returns the
  * bytes read (short at EOF) or -1. */
-ssize_t server_frag_pread(int fd, void *out, size_t len, off_t off)
+static ssize_t frag_pread_at_least(int fd, void *out, size_t len, off_t off, size_t need)
 {
     if (off & 4095) { errno = EINVAL; return -1; }
     size_t alloc = (len + 4095u) & ~(size_t)4095u;
@@ -83,7 +83,7 @@ ssize_t server_frag_pread(int fd, void *out, size_t len, off_t off)
         bounce = out;
     else if (posix_memalign((void **)&bounce, 4096, alloc) != 0) { errno = ENOMEM; return -1; }
     size_t done = 0;
-    while (done < alloc) {
+    while (done < need) {
         ssize_t n = pread(fd, bounce + done, alloc - done, off + (off_t)done);
         if (n < 0 && errno == EINTR) continue;
         if (n < 0) { int e = errno; if (bounce != out) free(bounce); errno = e; return -1; }
@@ -94,6 +94,11 @@ ssize_t server_frag_pread(int fd, void *out, size_t len, off_t off)
     size_t copy = done < len ? done : len;
     if (bounce != out) { memcpy(out, bounce, copy); free(bounce); }
     return (ssize_t)copy;
+}
+
+ssize_t server_frag_pread(int fd, void *out, size_t len, off_t off)
+{
+    return frag_pread_at_least(fd, out, len, off, len);
 }
 
 /* Startup refusal (D42): a storage root whose filesystem cannot open, write
@@ -1123,7 +1128,7 @@ uint64_t server_fragment_refusals(void)
 {
     return __atomic_load_n(&fragment_refusals, __ATOMIC_RELAXED);
 }
-static uint64_t fragment_read_errors;
+static uint64_t fragment_read_errors, fragment_long_reads;
 static uint64_t server_fragment_read_errors(void)
 {
     return __atomic_load_n(&fragment_read_errors, __ATOMIC_RELAXED);
@@ -1926,7 +1931,10 @@ static int read_file_bytes(uint32_t root, const char *path,
      * Only a whole tail page is this build's layout; anything shorter (a
      * torn write, a bare 128-byte record) has no record. */
     uint32_t span = (want_len + 4095u) & ~4095u;
-    size_t alloc = (size_t)span + (rec ? 4096u : 0u);
+    /* K592: read one page past the tail in the same aligned call.
+     * Reaching the expected length is sufficient, including at EOF. */
+    size_t need = (size_t)span + (rec ? 4096u : 0u);
+    size_t alloc = need + (rec ? 4096u : 0u);
     if (alloc < 4096)
         alloc = 4096;
     uint8_t *aligned = NULL;
@@ -1934,38 +1942,38 @@ static int read_file_bytes(uint32_t root, const char *path,
         close(fd);
         return EFS_ERR_NOMEM;
     }
-    ssize_t n = server_frag_pread(fd, aligned, alloc, 0);
+    ssize_t n = frag_pread_at_least(fd, aligned, alloc, 0, need);
     int read_err = n < 0 ? errno : 0;
     *got = n > 0 ? (uint32_t)((size_t)n < want_len ? (size_t)n : want_len) : 0;
     memcpy(buf, aligned, *got);
     if (rec && rec_ok && n > 0) {
-        *rec_ok = n == (ssize_t)span + 4096;
-        if (*rec_ok) {
+        *rec_ok = (size_t)n >= need;
+        if (*rec_ok)
             memcpy(rec, aligned + span, EFS_FRAG_RECORD_BYTES);
+        if ((size_t)n > need) {
+            /* Only an anomaly needs the file identity and exact size.
+             * Never evict an identity that has already been reported. */
+            static pthread_mutex_t longer_mu = PTHREAD_MUTEX_INITIALIZER;
+            static struct { dev_t dev; ino_t ino; } seen[256];
+            static unsigned used;
             struct stat st;
-            if (fstat(fd, &st) == 0 && (uint64_t)st.st_size > (uint64_t)span + 4096u) {
-                static pthread_mutex_t longer_mu = PTHREAD_MUTEX_INITIALIZER;
-                static struct { dev_t dev; ino_t ino; int used; } seen[256];
-                static unsigned seen_next;
-                int already = 0;
-                pthread_mutex_lock(&longer_mu);
-                for (unsigned i = 0; i < 256; i++) {
-                    if (seen[i].used && seen[i].dev == st.st_dev && seen[i].ino == st.st_ino) {
-                        already = 1;
-                        break;
-                    }
+            int report = 0;
+            pthread_mutex_lock(&longer_mu);
+            __atomic_add_fetch(&fragment_long_reads, 1, __ATOMIC_RELAXED);
+            if (used < 256 && fstat(fd, &st) == 0 && (uint64_t)st.st_size > need) {
+                unsigned i = 0;
+                while (i < used && (seen[i].dev != st.st_dev || seen[i].ino != st.st_ino))
+                    i++;
+                if (i == used) {
+                    seen[used].dev = st.st_dev;
+                    seen[used++].ino = st.st_ino;
+                    report = 1;
                 }
-                if (!already) {
-                    unsigned slot = seen_next++ & 255u;
-                    seen[slot].dev = st.st_dev;
-                    seen[slot].ino = st.st_ino;
-                    seen[slot].used = 1;
-                }
-                pthread_mutex_unlock(&longer_mu);
-                if (!already)
-                    efs_telemetry_log(0, "store: fragment longer than written path=%s size=%lld expected=%zu\n",
-                                      path, (long long)st.st_size, (size_t)span + 4096u);
             }
+            pthread_mutex_unlock(&longer_mu);
+            if (report)
+                efs_telemetry_log(0, "store: fragment longer than written path=%s size=%lld expected=%zu\n",
+                                  path, (long long)st.st_size, need);
         }
     }
     free(aligned);

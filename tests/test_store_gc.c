@@ -8,6 +8,8 @@
 #include <stdlib.h>
 #include <string.h>
 static int fault;
+static __thread int read_calls, stat_calls;
+static int gc_fstat(int f,struct stat *st){stat_calls++;return fstat(f,st);}
 /* K267: ENOENT answers to fragment read opens, and a root that cannot be read. */
 static int probe_misses;
 static const char *bad_root;
@@ -16,12 +18,13 @@ static int gc_memalign(void **p,size_t a,size_t n){__atomic_fetch_add(&aligned_a
 static int gc_fsync(int fd){if(fault==5){errno=EIO;return -1;}return fsync(fd);}
 static int gc_syncfs(int fd){if(fault==5){errno=EIO;return -1;}return syncfs(fd);}
 static int gc_open(const char *p,int f,...){int m=0;if(f&O_CREAT){va_list a;va_start(a,f);m=va_arg(a,int);va_end(a);}int ro=(f&O_ACCMODE)==O_RDONLY&&(f&O_DIRECT);if(ro&&(fault==1||(bad_root&&!strncmp(p,bad_root,strlen(bad_root))&&p[strlen(bad_root)]=='/'))){errno=EACCES;return -1;}int fd=open(p,f,m);if(ro&&fd<0&&errno==ENOENT)__atomic_fetch_add(&probe_misses,1,__ATOMIC_RELAXED);return fd;}
-static ssize_t gc_pread(int f,void*b,size_t n,off_t o){if(fault==2){errno=EIO;return -1;}if(fault==3)return 1;return pread(f,b,n,o);}
+static ssize_t gc_pread(int f,void*b,size_t n,off_t o){read_calls++;if(fault==2){errno=EIO;return -1;}if(fault==3)return 1;return pread(f,b,n,o);}
 static int gc_unlink(const char*p){if(fault==4){errno=EACCES;return -1;}return unlink(p);}
 #define EFS_BENCH_BUILD
 #define posix_memalign gc_memalign
 #define open gc_open
 #define pread gc_pread
+#define fstat gc_fstat
 #define unlink gc_unlink
 #define fsync gc_fsync
 #define syncfs gc_syncfs
@@ -34,6 +37,7 @@ static int gc_unlink(const char*p){if(fault==4){errno=EACCES;return -1;}return u
 #include "test_tmpdir.h"
 #undef open
 #undef pread
+#undef fstat
 #undef unlink
 #undef fsync
 #undef syncfs
@@ -94,21 +98,32 @@ static void test_identity(struct efsd_server *s,struct efs_export *ex,uint8_t *b
   assert(!server_read_fragment_with_sum(s,ex,ino,0,0,out,&len,sum,&ok));
   assert(ok==EFS_STORE_SUM_PRESENT&&len==EFS_FRAGMENT_SIZE&&!memcmp(sum,good,sizeof(sum))&&!memcmp(out,body,len));
   uint64_t refused=server_fragment_refusals();
-  /* K592: the digest and record are intact. Even one byte past the
-   * tail page makes this an invalid file, as does a whole extra page. */
+  /* K592: the valid record is still verified, even with excess bytes. */
   {
+   char logpath[EFS_TEST_PATH],log[16384];
+   efs_test_path(logpath,sizeof(logpath),"efs-gc-length-XXXXXX");
+   int sink=efs_test_mkstemp(logpath),saved=dup(STDERR_FILENO);
+   fflush(stderr);assert(sink>=0&&saved>=0&&dup2(sink,STDERR_FILENO)>=0);
    const off_t end=EFS_FRAGMENT_SIZE+4096;
    const off_t extra[]={1,4096};
    for(int i=0;i<2;i++){
     assert(!truncate(p[0],end+extra[i]));
-    len=EFS_FRAGMENT_SIZE;
-    uint64_t before=server_fragment_refusals();
-    assert(server_read_fragment_with_sum(s,ex,ino,0,0,out,&len,sum,&ok)==EFS_ERR_FRAG_FORMAT&&!ok);
-    assert(server_fragment_refusals()==before+1);
+    len=EFS_FRAGMENT_SIZE;ok=0;
+    memset(out,0,len);memset(sum,0,sizeof(sum));
+    assert(!server_read_fragment_with_sum(s,ex,ino,0,0,out,&len,sum,&ok));
+    assert(ok==EFS_STORE_SUM_PRESENT&&len==EFS_FRAGMENT_SIZE);
+    assert(!memcmp(sum,good,sizeof(sum))&&!memcmp(out,body,len));
+    assert(server_fragment_refusals()==refused);
    }
+   fflush(stderr);assert(dup2(saved,STDERR_FILENO)>=0);close(saved);
+   ssize_t got=pread(sink,log,sizeof(log)-1,0);assert(got>0);log[got]=0;close(sink);
+   const char *hit=strstr(log,"fragment longer than written");
+   assert(hit&&strstr(hit,p[0])&&!strstr(hit+1,"fragment longer than written"));
    assert(!truncate(p[0],end));
    len=EFS_FRAGMENT_SIZE;
+   read_calls=stat_calls=0;
    assert(!server_read_fragment_with_sum(s,ex,ino,0,0,out,&len,sum,&ok));
+   assert(read_calls==1&&!stat_calls);
    assert(ok==EFS_STORE_SUM_PRESENT&&len==EFS_FRAGMENT_SIZE&&!memcmp(out,body,len));
   }
   /* Object swap: chunk 1's complete, self-consistent file under chunk 0's
@@ -276,12 +291,13 @@ static void test_root_probe(const uint8_t *body)
   efs_tls_write_root=pair[i][0]; /* last: the location cache now names it */
   assert(!server_write_fragment_with_sum_sync(&s,&ex,600,hc,0,body,EFS_FRAGMENT_SIZE,sum));
   fragment_path_at(&s,(uint32_t)pair[i][0],&ex,600,hc,0,torn,sizeof(torn));
-  /* K592: an oversized home copy never hides a good one on another root. */
+  /* K592: read and report the intact overlong home copy first. */
   if(i==0){
-   uint64_t before=server_fragment_refusals();
+   uint64_t before=server_fragment_refusals(),long_before=fragment_long_reads;
    assert(!truncate(torn,EFS_FRAGMENT_SIZE+4096+1));
+   forget_root_locations();
    assert(!probe_get(&s,&ex,600,hc,body,out));
-   assert(server_fragment_refusals()==before+1);
+   assert(server_fragment_refusals()==before && fragment_long_reads==long_before+1);
    frag_loc_note(ex.id,600,hc,0,efs_tls_chunk_gen,(uint32_t)pair[i][0]);
   }
   assert(!truncate(torn,EFS_FRAGMENT_SIZE/2));

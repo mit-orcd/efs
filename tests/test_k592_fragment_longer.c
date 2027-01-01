@@ -113,6 +113,40 @@ int main(void)
     assert(strstr(logbuf, expect_sz) != NULL);
     assert(strstr(logbuf, actual_sz) != NULL);
 
+    /* Exceed the diagnostic capacity, then revisit the first file. The
+     * small sparse fixtures exercise the reader below record verification. */
+    saved_err = dup(STDERR_FILENO);
+    lfd = open(logpath, O_RDWR | O_TRUNC);
+    assert(lfd >= 0 && saved_err >= 0 && dup2(lfd, STDERR_FILENO) >= 0);
+    for (int i = 0; i < 257; i++) {
+        char name[8192];
+        snprintf(name, sizeof(name), "%s/tail-%d", root, i);
+        int fd = open(name, O_WRONLY | O_CREAT | O_EXCL, 0600);
+        assert(fd >= 0 && !ftruncate(fd, 8193));
+        close(fd);
+        uint8_t rec[EFS_FRAG_RECORD_BYTES];
+        uint32_t got = 0;
+        int present = 0;
+        assert(!read_file_bytes(0, name, out, 4096, &got, rec, &present));
+        assert(got == 4096 && present);
+    }
+    uint32_t len = EFS_FRAGMENT_SIZE;
+    int ok = 0;
+    assert(!server_read_fragment_with_sum(&s, &ex, ino, 0, 0, out, &len, sum, &ok));
+    assert(ok && !memcmp(out, body, EFS_FRAGMENT_SIZE));
+    fflush(stderr);
+    assert(dup2(saved_err, STDERR_FILENO) >= 0);
+    close(saved_err);
+    assert(!lseek(lfd, 0, SEEK_SET));
+    FILE *lines = fdopen(lfd, "r");
+    assert(lines);
+    unsigned reports = 0;
+    while (fgets(logbuf, sizeof(logbuf), lines)) {
+        assert(!strstr(logbuf, path));
+        if (strstr(logbuf, "fragment longer than written")) reports++;
+    }
+    fclose(lines);
+    assert(reports == 255 && fragment_long_reads == 260);
     free(body);
     free(out);
     printf("K592: fragment longer than written logged once with path and both sizes (%s vs %s), data intact PASS\n",
