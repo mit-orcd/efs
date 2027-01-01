@@ -58,7 +58,7 @@ R1 is carried, by this route:
   Only placement 0 skips admission (6514). `full_mask`, `quota_mask` and the `avoid` reroute (6598) are in
   that loop, so a replacement placement is rerouted, admitted and sent as in the direct path. The loop
   writes `job->nodes`, which `dcache_put_now_budgeted()` copies back.
-- Sure: high by reading. No test drives a refusal through a parked job.
+- Sure: high by reading. A refusal through a parked job is now driven by `test_k176_parked_full.py` (F1 below).
 
 **K176 in the parked path (reviewer's F1), fixed in 1df310c250:** when parked admission failed
 (`park_finish()` with `rc != EFS_OK`, or a failed verdict on resume) the body's closing rule
@@ -73,8 +73,9 @@ In `make test` (through `test-wb-runtime`) with a `tests/budgets.tsv` row.
 perf's parked branch calls `dcache_put_now_budgeted()` itself and did only the K249 mark. cons added to
 `dcache_put_now()` the reclaim wake on a stored PUT (143ed9ba5d, K429) and the final quota verdict to
 flush waiters (5182807b6c, K481). Both are now in the parked branch too, only when the job is not still
-queued. Sure: high that it was needed; medium on the whole K429/K481 behaviour with parked jobs, which no
-test drives (the sliced harnesses abort on or stub the parked epilogue).
+queued. Sure: high that it was needed; medium on the whole K429/K481 behaviour with parked jobs:
+`test_k176_parked_full.py` drives the parked epilogue's refusal and quota verdict, not a parked job that
+stores and wakes K429 waiters.
 
 ## Is a PUT still parked when `efs_client_put_settle_stop()` runs? (reviewer's P2)
 
@@ -129,17 +130,27 @@ mounted tests, not run).
 | cons bb234b9d88d4 | 11 |
 | perf 04333e81cafb | 16 |
 
-- All three (11): b6_room_claimant, k102_removed_inode_flush, k190_swept_base_live, k293_rename_cells,
-  k38_swept_hint_live, k90_unmount_enospc, cli_surface, env_removed, transport_select, k566_perror_export
-  (all hit the stub: NOTRUN), and build_libfuse (`AssertionError: []`, reason not examined).
-- Head and perf, not cons (5): k518_lock_window, lookup_parent_boundary, node_left_refused (harness compile
-  errors), truncate_prefix (slice marker not found): same output at head and perf, so they come with the
-  perf branch and what those tests cover is untested on the join. live_protocol_version: perf's
-  `test_gc_status_expiry.py` form, plus, at head only, two cons harnesses still declaring 33 (fixed in
-  87fe83e584; the test still fails on the perf part).
+- All three, NOTRUN at the mount stub (6): b6_room_claimant, k102_removed_inode_flush,
+  k190_swept_base_live, k293_rename_cells, k38_swept_hint_live, k90_unmount_enospc.
+- All three, failed on my stub, so **not compared and owed on a mount host** (5): cli_surface, env_removed,
+  transport_select, k566_perror_export, build_libfuse (they run or inspect the `efs-fuse` binary without
+  needing a mount; build_libfuse reads its RUNPATH, and line 359 expects /data1/efs/libfuse, which this host
+  does not have, so it may stay red here with the real binary).
+- NOTRUN or skip lines from commands that exited 0, same in all three: cluster_stop (no cluster scripts),
+  direct_io_required (mount stub), efs_build (tree has no .git), rdma_memcheck (no valgrind header),
+  soak_symlink_probe (skipped=1). A mounted test that passes silently without mounting would not show here.
+- **Green on cons, red at head, inherited from perf (5):** k518_lock_window, lookup_parent_boundary,
+  node_left_refused (harness compile errors), truncate_prefix (slice marker not found): same output at head
+  and perf, so what they cover is untested on the join. live_protocol_version: perf's
+  `test_gc_status_expiry.py` form, plus, at head only, two cons harnesses still declaring 33. 87fe83e584
+  changes that number to 35 (not asked for; neither harness was run, and whether their hand-built messages
+  still fit protocol 35's inode wire form is unchecked). The test stays red on the perf part.
 - Head only (1): the new test_k176_parked_full did not compile under gcc 11.5 (`-Werror=array-parameter`).
   Fixed in 3f1fbeeb02. On the host the fixed file then passes 6/6, and with write.c from before F1
   (604b2cd22d) fails the two BUSY-on-full cases.
-- The full `make -i test` was not repeated after 3f1fbeeb02 and 87fe83e584 (test files only).
+- The list ran at 1df310c250, where the new harness FAILED (compile). Its 6/6 pass is a by-name run of the
+  fixed file; the full `make -i test` was not repeated after 3f1fbeeb02 and 87fe83e584 (test files only).
+- `make docs-check` on the Mac at the branch: 5 of 6 pass; `links` fails on two d173 status pages (missing
+  `scripts/evidence/rdma-staging/*` and a grok review), not on files of this task.
 - Not run: any mount, sanitizers, RDMA tests beyond what `make test` holds, the manual and long targets.
 - Logs on fcstor012, node-local: /tmp/efs-join1-erbmi1/{head,cons,astra}.test.log, *.build.log, progress.log.
