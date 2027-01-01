@@ -109,6 +109,8 @@ int main(void)
     size_t want_sz = (size_t)EFS_FRAGMENT_SIZE + 4096u;
     snprintf(expect_sz, sizeof(expect_sz), "%zu", want_sz);
     snprintf(actual_sz, sizeof(actual_sz), "%zu", want_sz + sizeof(extra));
+    assert(strstr(hit, "long_reads=1\n"));
+    assert(!strstr(logbuf, "further over-length files are only counted"));
     assert(strstr(logbuf, path) != NULL);
     assert(strstr(logbuf, expect_sz) != NULL);
     assert(strstr(logbuf, actual_sz) != NULL);
@@ -140,13 +142,22 @@ int main(void)
     assert(!lseek(lfd, 0, SEEK_SET));
     FILE *lines = fdopen(lfd, "r");
     assert(lines);
-    unsigned reports = 0;
+    unsigned reports = 0, limits = 0;
     while (fgets(logbuf, sizeof(logbuf), lines)) {
         assert(!strstr(logbuf, path));
-        if (strstr(logbuf, "fragment longer than written")) reports++;
+        if (strstr(logbuf, "fragment longer than written")) {
+            char count[64];
+            /* The first file was read twice before this log was opened. */
+            snprintf(count, sizeof(count), "long_reads=%u\n", ++reports + 2);
+            assert(strstr(logbuf, count));
+        }
+        if (strstr(logbuf, "further over-length files are only counted")) {
+            assert(reports == 255 && strstr(logbuf, "long_reads=257\n"));
+            limits++;
+        }
     }
     fclose(lines);
-    assert(reports == 255 && fragment_long_reads == 260);
+    assert(reports == 255 && limits == 1 && fragment_long_reads == 260);
     free(body);
     free(out);
     printf("K592: fragment longer than written logged once with path and both sizes (%s vs %s), data intact PASS\n",

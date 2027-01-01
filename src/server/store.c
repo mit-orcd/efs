@@ -1986,13 +1986,14 @@ static int read_file_bytes(uint32_t root, const char *path,
             /* Only an anomaly needs the file identity and exact size.
              * Never evict an identity that has already been reported. */
             static pthread_mutex_t longer_mu = PTHREAD_MUTEX_INITIALIZER;
-            static struct { dev_t dev; ino_t ino; } seen[256];
+            enum { report_limit = 256 };
+            static struct { dev_t dev; ino_t ino; } seen[report_limit];
             static unsigned used;
             struct stat st;
-            int report = 0;
+            int report = 0, full = 0;
             pthread_mutex_lock(&longer_mu);
-            __atomic_add_fetch(&fragment_long_reads, 1, __ATOMIC_RELAXED);
-            if (used < 256 && fstat(fd, &st) == 0 && (uint64_t)st.st_size > need) {
+            uint64_t count = __atomic_add_fetch(&fragment_long_reads, 1, __ATOMIC_RELAXED);
+            if (used < report_limit && fstat(fd, &st) == 0 && (uint64_t)st.st_size > need) {
                 unsigned i = 0;
                 while (i < used && (seen[i].dev != st.st_dev || seen[i].ino != st.st_ino))
                     i++;
@@ -2000,12 +2001,16 @@ static int read_file_bytes(uint32_t root, const char *path,
                     seen[used].dev = st.st_dev;
                     seen[used++].ino = st.st_ino;
                     report = 1;
+                    full = used == report_limit;
                 }
             }
             pthread_mutex_unlock(&longer_mu);
             if (report)
-                efs_telemetry_log(0, "store: fragment longer than written path=%s size=%lld expected=%zu\n",
-                                  path, (long long)st.st_size, need);
+                efs_telemetry_log(0, "store: fragment longer than written path=%s size=%lld expected=%zu long_reads=%llu\n",
+                                  path, (long long)st.st_size, need, (unsigned long long)count);
+            if (full)
+                efs_telemetry_log(0, "store: reported %u files, further over-length files are only counted long_reads=%llu\n",
+                                  (unsigned)report_limit, (unsigned long long)count);
         }
     }
     free(aligned);
