@@ -2,7 +2,7 @@
 
 Branch `claude/105-perf-join-trial`, merge commit `8c9fb307a3`: `astra/ior-write-path-20261231`
 (04333e81cafb, "perf") into `astra/consolidate-105` (bb234b9d88d4, "cons"); merge base 7a1711b8fc.
-Nothing was built or run on a host. A later consolidation round changes write.c, so the write.c part
+Host results are in the last section. A later consolidation round changes write.c, so the write.c part
 needs a second look then.
 
 ## Conflict hunks
@@ -60,11 +60,14 @@ R1 is carried, by this route:
   writes `job->nodes`, which `dcache_put_now_budgeted()` copies back.
 - Sure: high by reading. No test drives a refusal through a parked job.
 
-**Open, not changed (K176, older than R1):** when parked admission fails (`park_finish()` with `rc != EFS_OK`,
-or a failed verdict on resume), the body's closing rule `EFS_ERR_BUSY && put_full_cluster()` →
-`EFS_ERR_QUOTA` does not run. The direct path runs it when admission fails. A store already judged full
-can answer BUSY instead of ENOSPC on a parked PUT. This is perf's code as it was; adding the rule to the
-parked path is a design choice for its author.
+**K176 in the parked path (reviewer's F1), fixed in 1df310c250:** when parked admission failed
+(`park_finish()` with `rc != EFS_OK`, or a failed verdict on resume) the body's closing rule
+`EFS_ERR_BUSY && put_full_cluster()` -> `EFS_ERR_QUOTA` did not run, so a full store answered BUSY where
+the direct path answers ENOSPC. Both exits now apply it with `refused = 0` (no fragment of this job was
+sent). This came from the perf branch as it was, not from a resolution.
+`tests/test_k176_parked_full.py` drives the parked job through six cases; without the fix the two
+"BUSY admission on a full cluster" cases fail (`rc=-13 want=-11`, no K481 verdict), the other four pass.
+In `make test` (through `test-wb-runtime`) with a `tests/budgets.tsv` row.
 
 ### C. `pool_upload()` (write.c 14276): K429 and K481 missing on the parked path
 perf's parked branch calls `dcache_put_now_budgeted()` itself and did only the K249 mark. cons added to
@@ -99,13 +102,44 @@ dispatchers are then not joined; the PUT pool threads are never joined at shutdo
 ## Tests changed to match
 `put_worker_slice.py` and `test_u1_owned_write.py` (stubs for the two new calls in `pool_upload()`);
 `test_k147_placement_cap.py` (the body's new argument); `test_k279_message_pause.py` (`advertised_data`);
-`test_k408_ticket.py` (the linger moved to `admit_send()`).
+`test_k408_ticket.py` (the linger moved to `admit_send()`); `test_fold_observation.py` (`put_full_cluster`
+stub for F1); `test_k435_ended_sessions.py` and `test_k486_other_copies.py` (protocol 33 -> 35, manual
+mounted tests, not run).
 
-## Checked on the Mac, and not
+## Checked on the Mac before the host run
 - 172 `tests/*.py` that name write.c, read.c, put_ticket_owner.c or rdma.c: every non-zero exit also occurs,
   with the same code, on both parents (14 tests). Reasons were not compared; those tests are unchecked.
 - `cc -fsyntax-only`: write.c (with `pthread_condattr_setclock` defined away), put_ticket_owner.c, read.c,
   ops.c, node_cache.c, put_window.c, bufpool.c pass, also with `EFS_FAULTS=1` and `EFS_PUT_PHASE_DIAGNOSTICS=1`;
   handler.c and protocol.c pass plain. Apple clang and Mac headers, so not the Linux build.
-- Not checked at all: rdma.c (also not with `EFS_RDMA_WAKE_COUNT`), raft_host.c, inode_rpc.c, efs_bench.c
-  (Linux headers), linking, C tests, sanitizers, `scripts/evidence` mutants, any mount.
+
+## Host run (fcstor012, shared, activity build, 2027-01-01)
+
+- Builds (`make -j12 all test-bins decoder-bins`): head 1df310c250, the same head with
+  `EXTRA_DEFS=-DEFS_RDMA_WAKE_COUNT=1` in its own directory, cons bb234b9d88d4, perf 04333e81cafb: all rc=0,
+  95 warnings each, same warning lines after line numbers are removed. The wake build's efs-fuse has the
+  `K279` report string, the plain one does not.
+- `make -i test`, serial, one tree at a time. fcstor012 is server-only, so each tree's `efs-fuse` and
+  `fusermount3` were stubs that exit 77: tests needing a mount are NOTRUN. No mount of this run was seen in
+  /proc/mounts (sampled every 0.2 s).
+
+| tree | `(ignored)` lines |
+|---|---|
+| head 1df310c250 | 17 |
+| cons bb234b9d88d4 | 11 |
+| perf 04333e81cafb | 16 |
+
+- All three (11): b6_room_claimant, k102_removed_inode_flush, k190_swept_base_live, k293_rename_cells,
+  k38_swept_hint_live, k90_unmount_enospc, cli_surface, env_removed, transport_select, k566_perror_export
+  (all hit the stub: NOTRUN), and build_libfuse (`AssertionError: []`, reason not examined).
+- Head and perf, not cons (5): k518_lock_window, lookup_parent_boundary, node_left_refused (harness compile
+  errors), truncate_prefix (slice marker not found): same output at head and perf, so they come with the
+  perf branch and what those tests cover is untested on the join. live_protocol_version: perf's
+  `test_gc_status_expiry.py` form, plus, at head only, two cons harnesses still declaring 33 (fixed in
+  87fe83e584; the test still fails on the perf part).
+- Head only (1): the new test_k176_parked_full did not compile under gcc 11.5 (`-Werror=array-parameter`).
+  Fixed in 3f1fbeeb02. On the host the fixed file then passes 6/6, and with write.c from before F1
+  (604b2cd22d) fails the two BUSY-on-full cases.
+- The full `make -i test` was not repeated after 3f1fbeeb02 and 87fe83e584 (test files only).
+- Not run: any mount, sanitizers, RDMA tests beyond what `make test` holds, the manual and long targets.
+- Logs on fcstor012, node-local: /tmp/efs-join1-erbmi1/{head,cons,astra}.test.log, *.build.log, progress.log.
