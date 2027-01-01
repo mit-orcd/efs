@@ -50,7 +50,7 @@ static __thread int noconn_cut_mark;
 #define node_other_unmarked(i) 1
 #define node_mark_silent_locked(i,n,d,w) abort()
 #define efs_rdma_message_poll_ms(r) (-1)
-#define efs_conn_reply_watch(c) (queued == 2 && probes ? EFS_CONN_REPLY_READY : 9)
+#define efs_conn_reply_watch(c) (queued == 2 && probes >= 2 ? EFS_CONN_REPLY_READY : 9)
 static int64_t monotonic_ms(void) { return now; }
 uint64_t efs_net_deadline_ms(void) { return deadline; }
 uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
@@ -60,6 +60,11 @@ int efs_net_remaining_ms(int cap) {
     return n < 1 ? 0 : n < cap ? (int)n : cap;
 }
 static int step(struct pollfd *p, int n, int ms) {
+    if (queued == 4 && now + ms >= 101500) {
+        now = 101500;
+        p[0].revents = POLLIN;
+        return 1;
+    }
     if (queued == 3 && now + ms >= 140000) {
         now = 140000;
         p[0].revents = POLLIN;
@@ -135,10 +140,10 @@ static int run(int silent, int reply, int budget)
     assert(reply ? !cuts && j.rc == EFS_OK && j.epoch == 4 && replies == 1 :
                    j.rc == EFS_ERR_NET && !j.epoch && !replies && checkouts == 2);
     if (reply)
-        return reply == 3 && ms != 40000;
+        return (reply == 3 && ms != 40000) || (reply == 4 && (ms != 1500 || probes != 1));
     if (silent)
         return cuts || ms != budget;
-    return cuts != 1 || probes != 1 || ms != EFS_NODE_PROBE_MS;
+    return cuts != 1 || probes != 2 || ms != 2 * EFS_NODE_PROBE_MS;
 }
 int main(void)
 {
@@ -149,6 +154,7 @@ int main(void)
     bad |= run(0, 1, 60000);
     bad |= run(0, 2, 60000);
     bad |= run(0, 3, 60000); /* healthy probes, slow COMMIT */
+    bad |= run(0, 4, 60000); /* listener closed, handler still answering */
     puts(bad ? "FAIL unexpected COMMIT wait" : "PASS");
     return bad;
 }

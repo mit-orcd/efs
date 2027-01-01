@@ -1460,6 +1460,7 @@ static void conn_await(efs_node_id_t node_id, struct efs_conn *conn, int cut_noc
     int unbounded = efs_net_deadline_ms() == 0;
     int bound = conn->recv_timeout_ms ? conn->recv_timeout_ms : EFS_IO_TIMEOUT_MS;
     int64_t start = monotonic_ms(), last = start;
+    int refused_once = 0;
     for (;;) {
         int remaining = efs_net_remaining_ms(INT_MAX);
         int64_t now = monotonic_ms();
@@ -1515,10 +1516,10 @@ static void conn_await(efs_node_id_t node_id, struct efs_conn *conn, int cut_noc
                 if (cut || dials)
                     fprintf(stderr, "node-waiter-cut: node=%u conns=%d dials=%d silent for the whole exchange bound\n",
                             (unsigned)node_id, cut, dials);
-                /* K683: a fresh refusal during an idempotent COMMIT lets
-                 * this waiter retry. Leave other slots and peer health alone.
-                 * Check RDMA completions before the locked TCP queue check. */
-                if (!cut_noconn && verdict == NODE_EX_REFUSED) {
+                /* K683: efsd closes the listener before draining handlers.
+                 * Keep polling this COMMIT for another probe interval. Only
+                 * two consecutive refusals justify retrying it early. */
+                if (!cut_noconn && refused_once && verdict == NODE_EX_REFUSED) {
                     if (!conn->rc || efs_conn_reply_watch(conn) >= 0) {
                         pthread_mutex_lock(&g_client.conn_lock[idx]);
                         node_cut_slot_locked(idx, slot, conn->fd);
@@ -1526,6 +1527,7 @@ static void conn_await(efs_node_id_t node_id, struct efs_conn *conn, int cut_noc
                     }
                     break;
                 }
+                refused_once = verdict == NODE_EX_REFUSED;
                 last = now;
             }
             remaining = efs_net_remaining_ms(INT_MAX);
