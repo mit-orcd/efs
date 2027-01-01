@@ -3,11 +3,12 @@
 import os,re,shlex,subprocess,tempfile
 from pathlib import Path
 import csrc
+import k510_site as K
 root=Path(__file__).resolve().parents[1]
 s=csrc.module('efs_fuse','EFS_QUERY_FUSE_SOURCE')
 a=s.index('#define EFS_FIND_RES_N');b=s.index('/* Fetch an authorized',a);state=s[a:b] # find_res.c: the private table
 a=s.index('static int find_query_ensure(');b=s.index('\n/* Result length',a);function=s[a:b]
-code=r'''
+code=K.FIND_LIMIT+r'''
 #include "efs/common.h"
 #include "efs/protocol.h"
 #include <assert.h>

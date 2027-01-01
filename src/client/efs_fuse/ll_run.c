@@ -18,14 +18,24 @@
 /* K342: an EIO reply is otherwise silent on several paths (read, a blocking write()'s EAGAIN, the name calls), so each
  * one names its handler and the request's age. Diagnostic only; a fenced mount answers every call EIO, hence the cap. */
 static __thread uint64_t ll_t0;
-static void ll_reply_err(fuse_req_t req, int err, const char *call)
+/* K517: map internal EBUSY at the reply boundary (main.c and delegation.c send through here too). EBUSY here means
+ * a wait was used up or the client is stopping; Linux lists no EBUSY for those calls, so the program gets EIO. The one
+ * exception is the .find fetch limit, which has its own value. */
+void ll_reply_err(fuse_req_t req, int err, const char *call, uint64_t ms)
 {
     static unsigned told;
+    int busy = err == EBUSY;
+    if (busy)
+        err = EIO;
+    else if (err == EFS_ERRNO_FIND_LIMIT)
+        err = EBUSY;
+    else if (err >= 4096) /* Never send an unrecognized private value to the kernel. */
+        err = EIO;
     if (err == EIO && __atomic_fetch_add(&told, 1, __ATOMIC_RELAXED) < 1000)
-        fprintf(stderr, "reply-eio call=%s ms=%llu\n", call, (unsigned long long)(stats_now_ms() - ll_t0));
+        fprintf(stderr, "reply-eio call=%s ms=%llu%s\n", call, (unsigned long long)ms, busy ? " was=EBUSY" : "");
     fuse_reply_err(req, err);
 }
-#define fuse_reply_err(req, err) ll_reply_err(req, err, __func__)
+#define fuse_reply_err(req, err) ll_reply_err(req, err, __func__, stats_now_ms() - ll_t0)
 
 /* K398: a mount of a cluster that no longer exists serves nothing but its own .efs files. */
 #define LL_REPLACED(req, ino) do { if (!virt_kind(ino) && efs_client_other_cluster()) { \
@@ -129,6 +139,17 @@ void ll_setattr_run(fuse_req_t req, fuse_ino_t ino, struct stat *attr,
     ll_t0 = stats_now_ms();
     if (to_set & FUSE_SET_ATTR_SIZE) {
         struct efs_inode row;
+        /* K526: check before even the old-size lookup or a compound SETATTR.
+         * The write extent needs a 32-bit exclusive chunk end. A truncate
+         * record also bounds size / EFS_MIN_CHUNK_SIZE (apply_truncate_lazy_cmd).
+         * open(O_TRUNC) always supplies zero directly. */
+        if (attr->st_size > 0 &&
+            (efs_write_extent_valid(0, (uint64_t)attr->st_size, fuse_chunk_size()) != EFS_OK ||
+             (uint64_t)attr->st_size / EFS_MIN_CHUNK_SIZE > UINT32_MAX)) {
+            t_req = NULL;
+            fuse_reply_err(req, EFBIG);
+            return;
+        }
         /* Size only. st_blocks is not an input to truncate. */
         if (efs_client_stat_ino((efs_ino_t)ino, &row) == EFS_OK)
             old_size = (off_t)row.size;
@@ -604,7 +625,7 @@ void ll_fallocate_run(fuse_req_t req, fuse_ino_t ino, int mode, off_t offset,
     rc = efs_append_flush_report("fallocate", (efs_ino_t)ino);
     if (rc != EFS_OK) {
         t_req = NULL;
-        fuse_reply_err(req, -efs_rc_to_errno(rc));
+        fuse_reply_err(req, rc == EFS_ERR_BUSY ? EIO : -efs_rc_to_errno(rc));
         return;
     }
     struct efs_metadata_barrier barrier = {0};
@@ -614,25 +635,36 @@ void ll_fallocate_run(fuse_req_t req, fuse_ino_t ino, int mode, off_t offset,
     if (rc == EFS_OK)
         rc = efs_client_rpc_getattr(g_client.export_id, ino, &row);
     if (rc != EFS_OK)
-        rc = fuse_stat_errno(rc);
+        rc = rc == EFS_ERR_BUSY ? -EIO : fuse_stat_errno(rc);
     else if (efs_mode_is_dir(row.mode))
         rc = -EISDIR;
     else if (end > row.size && mode & FALLOC_FL_KEEP_SIZE)
         rc = -EOPNOTSUPP;
-    else if (end > INT64_MAX)
+    /* K676: use the same extent and truncate-record limits as SETATTR,
+     * before killing privileges or extending the file. */
+#ifdef FUSE_USE_VERSION
+    else if (efs_write_extent_valid(0, end, fuse_chunk_size()) != EFS_OK ||
+             end / EFS_MIN_CHUNK_SIZE > UINT32_MAX)
+#else
+    /* Standalone callback fixtures have no negotiated chunk size. */
+    else if (end > (uint64_t)UINT32_MAX * EFS_MIN_CHUNK_SIZE)
+#endif
         rc = -EFBIG;
     else if (end > row.size) {
         LL_REQUEST(q); /* D238: ends 30 s after the last completed metadata call, as truncate(), not after a fixed 8 s */
         efs_client_metadata_seq = barrier.id.seq;
         rc = fuse_kill_privileges(ino);
-        if (!rc)
-            rc = efs_rc_to_errno(efs_client_extend(ino, end));
+        if (!rc) {
+            rc = efs_client_extend(ino, end);
+            rc = rc == EFS_ERR_BUSY ? -EIO : efs_rc_to_errno(rc);
+        } else if (rc == -EBUSY)
+            rc = -EIO;
         efs_client_metadata_seq = 0;
     }
     (void)fi;
     int end_rc = efs_metadata_end(&barrier);
     if (!rc)
-        rc = efs_rc_to_errno(end_rc);
+        rc = end_rc == EFS_ERR_BUSY ? -EIO : efs_rc_to_errno(end_rc);
     t_req = NULL;
     fuse_reply_err(req, rc ? -rc : 0);
 }
@@ -997,6 +1029,12 @@ static int xattr_user_name(const char *name)
     return 0;
 }
 
+/* K478: a members' BUSY answer to an xattr call is EIO; efs_rc_to_errno keeps EBUSY for the other callers */
+static int xattr_rc_to_errno(int rc)
+{
+    return rc == EFS_ERR_BUSY ? -EIO : efs_rc_to_errno(rc);
+}
+
 void ll_setxattr_run(fuse_req_t req, fuse_ino_t ino, const char *name,
                         const char *value, size_t size, int flags)
 {
@@ -1025,7 +1063,7 @@ void ll_setxattr_run(fuse_req_t req, fuse_ino_t ino, const char *name,
                                       (uint16_t)strlen(name), value, (uint32_t)size,
                                       NULL, NULL);
             if (rc)
-                rc = efs_rc_to_errno(rc);
+                rc = xattr_rc_to_errno(rc);
         }
     }
     t_req = NULL;
@@ -1052,7 +1090,7 @@ void ll_getxattr(fuse_req_t req, fuse_ino_t ino, const char *name,
                                       EFS_XATTR_GET, 0, name,
                                       (uint16_t)strlen(name), NULL, 0, buf, &n);
             if (rc)
-                rc = efs_rc_to_errno(rc);
+                rc = xattr_rc_to_errno(rc);
         }
     }
     t_req = NULL;
@@ -1083,7 +1121,7 @@ void ll_listxattr(fuse_req_t req, fuse_ino_t ino, size_t size)
             rc = efs_client_rpc_xattr(g_client.export_id, (efs_ino_t)ino,
                                       EFS_XATTR_LIST, 0, NULL, 0, NULL, 0, buf, &n);
             if (rc)
-                rc = efs_rc_to_errno(rc);
+                rc = xattr_rc_to_errno(rc);
         }
     }
     t_req = NULL;
@@ -1114,7 +1152,7 @@ void ll_removexattr_run(fuse_req_t req, fuse_ino_t ino, const char *name)
                                       EFS_XATTR_REMOVE, 0, name,
                                       (uint16_t)strlen(name), NULL, 0, NULL, NULL);
             if (rc)
-                rc = efs_rc_to_errno(rc);
+                rc = xattr_rc_to_errno(rc);
         }
     }
     t_req = NULL;

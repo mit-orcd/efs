@@ -80,6 +80,8 @@ static void efs_buf_metadata_stats(uint64_t*a,uint64_t*b,uint64_t*c){*a=*b=*c=0;
 static void efs_rdcache_trim(void){}
 static void efs_dcache_trim_metadata(void){}
 static efs_ino_t efs_dcache_pressure_ino(efs_ino_t after){selected++;if(one_cand)return cand_calls++?0:42;return after<42?42:after<43?43:0;}
+efs_ino_t efs_dcache_pressure_scan(efs_ino_t after, int any)
+{ (void)any; return efs_dcache_pressure_ino(after); }
 static void efs_buf_drain_enter(void){assert(!depth);depth++;}
 static void efs_buf_drain_leave(void){assert(depth==1);depth--;}
 static int lost42; /* the first file's REPORT has no known outcome */

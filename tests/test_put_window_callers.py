@@ -208,6 +208,7 @@ static void failed_write(uint32_t at) {
     struct dcache_ent *e=&g_dcache.e[0];memset(e->data+550,'F',150);
     own_add(e,550,150);e->wend=700;lost_byte=at;
 }
+static void reclaim_kick(int stored) { assert(stored); }
 void efs_buf_drain_enter(void) {}
 void efs_buf_drain_leave(void) {}
 static int dcache_put_now_budgeted(efs_ino_t ino,uint32_t ci,const uint8_t *body,uint32_t len,uint64_t bg,uint64_t seq,uint32_t end,uint32_t off,uint32_t span,const struct efs_chunk_entry *obs) {

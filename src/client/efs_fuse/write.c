@@ -111,7 +111,9 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
     if (admission == EFS_ERR_BUSY && efs_client_put_full_ask(1))
         return efs_client_session_fenced() ? -EIO : -ENOSPC;
     if (admission == 0) {
-        if (!efs_buf_should_drain() || fuse_pressure_kick() || !efs_dcache_pressure_ino(0))
+        /* K570: only this existence check may stop at the first hit. */
+        extern efs_ino_t efs_dcache_pressure_scan(efs_ino_t after, int any);
+        if (!efs_buf_should_drain() || fuse_pressure_kick() || !efs_dcache_pressure_scan(0, 1))
             return 0;
         efs_buf_unreserve();
         admission = EFS_ERR_BUSY;
@@ -1102,7 +1104,7 @@ int efs_fuse_write_buf(fuse_ino_t ino, struct fuse_bufvec *buf,
 static int fuse_fsync_run(fuse_ino_t ino, int isdatasync,
                           struct fuse_file_info *fi, const char *caller)
 {
-    uint64_t t0, t1, t2, flush_ms, report_ms;
+    uint64_t t0, t1, t2;
     int rc;
 
     (void)isdatasync;
@@ -1111,6 +1113,7 @@ static int fuse_fsync_run(fuse_ino_t ino, int isdatasync,
     int was_stalled = efs_wb_inode_stalled(file);
     rc = efs_append_flush_report(caller, file);
     rc = efs_file_sync_error(fi, file, was_stalled, rc);
+    t1 = stats_now_ms(); /* the flush includes REPORT */
     /* Published is not durable when servers acknowledge asynchronously.
      * K35 (D42): prove each stripe this client wrote to the file, COMMIT
      * on the nodes holding its fragments only; with one of them away the
@@ -1122,10 +1125,10 @@ static int fuse_fsync_run(fuse_ino_t ino, int isdatasync,
         rc = efs_client_data_commit(file);
         efs_wait_scope_leave(&scope);
     }
+    t2 = stats_now_ms();
     /* K398: the proof may have come from the old members while the fence arrived. */
     if (rc == EFS_OK && efs_client_other_cluster())
         rc = EFS_ERR_FENCED;
-    t1 = stats_now_ms();
     if (rc == EFS_ERR_QUOTA) {
         efs_fuse_log_err("fsync", rc, ino, 0, 0, NULL);
         return -ENOSPC;
@@ -1134,23 +1137,11 @@ static int fuse_fsync_run(fuse_ino_t ino, int isdatasync,
         efs_fuse_log_err("fsync", rc, ino, 0, 0, NULL);
         return -EIO;
     }
-    rc = EFS_OK;
-    t2 = stats_now_ms();
-    flush_ms = t1 - t0;
-    report_ms = t2 - t1;
-    if (flush_ms + report_ms >= 100) {
+    if (t2 - t0 >= 100) {
         fprintf(stderr,
-                "fsync-split ino=%llu flush_ms=%llu report_ms=%llu rc=%d\n",
-                (unsigned long long)ino, (unsigned long long)flush_ms,
-                (unsigned long long)report_ms, rc);
-    }
-    if (rc == EFS_ERR_QUOTA) {
-        efs_fuse_log_err("fsync-meta", rc, ino, 0, 0, NULL);
-        return -ENOSPC;
-    }
-    if (rc != 0) {
-        efs_fuse_log_err("fsync-meta", rc, ino, 0, 0, NULL);
-        return -EIO;
+                "fsync-split ino=%llu flush_ms=%llu commit_ms=%llu rc=%d\n",
+                (unsigned long long)ino, (unsigned long long)(t1 - t0),
+                (unsigned long long)(t2 - t1), rc);
     }
     return 0;
 }

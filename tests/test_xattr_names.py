@@ -29,7 +29,7 @@ static void fuse_reply_buf(fuse_req_t req,const char *buf,size_t n){(void)req;as
 static int efs_client_rpc_xattr(uint64_t export_id,uint64_t ino,uint8_t op,uint32_t flags,const char *name,uint16_t nlen,const void *value,uint32_t vlen,void *out,uint32_t *nbytes){
  (void)export_id;(void)ino;(void)flags;(void)value;(void)vlen;assert(name&&nlen==strlen(name));calls++;if(op==EFS_XATTR_SET||op==EFS_XATTR_REMOVE)mutations++;if(out){((char*)out)[0]='x';*nbytes=1;}return rpc_rc;
 }
-'''+function('efs_rc_to_errno')+function('xattr_user_name')+function('ll_setxattr_run')+function('ll_getxattr')+function('ll_removexattr_run')+r'''
+'''+function('efs_rc_to_errno')+function('xattr_user_name')+function('xattr_rc_to_errno')+function('ll_setxattr_run')+function('ll_getxattr')+function('ll_removexattr_run')+r'''
 static void refused(const char *name,int error){
  int before=calls;fuse_req_t req=(void*)(uintptr_t)1;
  ll_setxattr_run(req,42,name,"x",1,0);assert(replied==error);

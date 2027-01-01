@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 172 diagnostic keys in 442 (key, function) rows, 39 error codes; 533 `fprintf(stderr` calls carry no key and are not listed.
+Found: 173 diagnostic keys in 446 (key, function) rows, 39 error codes; 536 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -81,6 +81,9 @@ Found: 172 diagnostic keys in 442 (key, function) rows, 39 error codes; 533 `fpr
 | `dcache-pressure` | `src/client/efs_fuse/write.c` | `fuse_write_admit_run` | `client/efs_fuse.write` |
 | `dcache-record` | `src/client/write.c` | `dcache_own_new` | `client/write` |
 | `degraded-mark` | `src/client/inode_rpc.c` | `efs_client_rpc_degraded_mark` | `client/inode_rpc` |
+| `delegation-error` | `src/client/efs_fuse/delegation.c` | `answer` | `client/efs_fuse.delegation` |
+| `delegation-error` | `src/client/efs_fuse/delegation.c` | `reconcile` | `client/efs_fuse.delegation` |
+| `delegation-error` | `src/client/efs_fuse/release.c` | `efs_fuse_release_ino` | `client/efs_fuse.release` |
 | `efs-client` | `src/client/inode_rpc.c` | `efs_client_cluster_replaced` | `client/inode_rpc` |
 | `efs-client` | `src/client/inode_rpc.c` | `efs_client_session_fence` | `client/inode_rpc` |
 | `efs-fuse` | `src/client/efs_fuse/main.c` | `boot_hold_members` | `client/efs_fuse.main` |
@@ -93,6 +96,7 @@ Found: 172 diagnostic keys in 442 (key, function) rows, 39 error codes; 533 `fpr
 | `efs-fuse` | `src/client/efs_fuse/main.c` | `main` | `client/efs_fuse.main` |
 | `efs-fuse` | `src/client/efs_fuse/main.c` | `protocol_check` | `client/efs_fuse.main` |
 | `efs-fuse` | `src/client/efs_fuse/main.c` | `raft_bootstrap_metadata` | `client/efs_fuse.main` |
+| `efs-fuse` | `src/client/efs_fuse/main.c` | `watch_loop_exit` | `client/efs_fuse.main` |
 | `efs-fuse` | `src/client/efs_fuse/open.c` | `efs_open_retry_start` | `client/efs_fuse.open` |
 | `efs-fuse` | `src/client/efs_fuse/open.c` | `efs_open_retry_stop` | `client/efs_fuse.open` |
 | `efs-fuse` | `src/client/efs_fuse/support.c` | `ll_inval_start` | `client/efs_fuse.support` |

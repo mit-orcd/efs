@@ -125,6 +125,7 @@ static void host_opid_reply_ino(struct efs_raft_host*h,efs_ino_t p,const char*n,
 static void set_inode_rc(struct efs_msg_inode_reply*o,int rc,int hint){(void)hint;o->status=rc;}
 static void host_ug_free(struct host_ug*u){(void)u;}
 /* what host_create_ex() needs up to its receipt look */
+#define efs_kv_lsm_ino_revision(k,i) 0
 #define EFS_META_SYMLINK_MAX 8
 #define EFS_CREATE_F_HOLD 1
 #define EFS_CREATE_F_PENDING 2

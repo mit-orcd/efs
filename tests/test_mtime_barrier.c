@@ -1,5 +1,7 @@
 /* Exact-image mtime fencing, publication races, and durable decision recovery. */
 #include "efs/meta_apply.h"
+#include "efs/dir_layout.h"
+#include "efs/kv_key.h"
 #include "efs/session.h"
 #include "efs/kv_lsm.h"
 #include "efs/raft.h"
@@ -536,4 +538,55 @@ static void refused_then_rerun(int reclaim,int copy)
     }
     refused_expect(kv,ino,copy?222:111,at);efs_kv_mem_free(kv);
 }
-int main(void){lagging_lane();unit();identified();for(int i=ONE_BY_ONE;i<=LOG_WRITER;i++)late_fold(i);acknowledged_create();window_histories();for(int i=0;i<4;i++)refused_then_rerun(i&1,i>>1);recovery(EFS_TXN_COMMIT);recovery(EFS_TXN_ABORT);recovery(0);puts("mtime barrier publication races and durable recovery PASS");}
+/* K553. Migrating the name populates used_shards without writing a
+ * time stamp. The first committed directory REDUCE supplies that row. */
+static int directory_reduce(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct efs_meta_attrs attrs = {1000, 1000, 100};
+    const efs_ino_t dir = EFS_ROOT_INO;
+    efs_ino_t child;
+    struct efs_meta_row row;
+    struct efs_txid update = {{31}}, change = {{32}};
+    struct efs_txn_parts parts = {0};
+    struct efs_meta_mtime_plan *plan = malloc(sizeof(*plan));
+    uint8_t key[EFS_KV_KEY_MAX], val[128];
+    uint32_t klen, len = sizeof(val);
+    uint8_t lane = efs_kv_dir_lane("seed");
+
+    assert(kv && plan);
+    assert(efs_meta_apply_init(kv, 1) == EFS_OK);
+    assert(efs_meta_apply_create_file(kv, &attrs, dir, S_IFREG | 0644, "seed", &child) == EFS_OK);
+    assert(efs_meta_dir_begin_split(kv, dir) == EFS_OK);
+    assert(efs_meta_dir_migrate_one(kv, dir) == EFS_OK);
+    assert(efs_meta_dir_finish_hashed(kv, dir) == EFS_OK);
+    assert(efs_meta_apply_get_inode(kv, dir, &row) == EFS_OK);
+    assert(row.layout == EFS_META_LAYOUT_HASHED && row.used_shards == (1ull << lane));
+    struct efs_txn_reduce delta = {.max_mtime = 200, .max_ctime = 200, .mtime_gen = row.mtime_gen};
+    parts.shard[parts.n++] = efs_kv_lane_shard(dir, lane);
+    assert(efs_kv_key_lane(parts.shard[0], dir, row.generation, lane, key, &klen) == EFS_OK);
+    assert(efs_txn_prepare_reduce(kv, &update, &parts, key, klen, &delta) == EFS_OK);
+    assert(decide(kv, &update, &parts, EFS_TXN_COMMIT) == EFS_OK);
+    assert(resolve(kv, &update, &parts, EFS_TXN_COMMIT) == EFS_OK);
+    assert(efs_kv_get(kv, key, klen, val, &len) == EFS_OK && len == 48);
+    assert(efs_meta_capture_mtime(kv, dir, 300, EFS_META_SET_MTIME, 150, 0,
+                                  decision, kv, plan) == EFS_OK);
+    assert(plan->count == 2 && plan->images[1].expected_len == len);
+    assert(!memcmp(plan->images[1].expected, val, len));
+    int rc = efs_meta_execute_mtime(plan, &change, &ops, kv);
+    printf("K553 REDUCE=%u captured=%u proposed=%u execute=%d INVAL=%d\n",
+           len, plan->images[1].expected_len, plan->images[1].new_len, rc, EFS_ERR_INVAL);
+    if (rc == EFS_OK) {
+        assert(efs_meta_apply_get_inode(kv, dir, &row) == EFS_OK);
+        assert(row.base_mtime == 150);
+    }
+    free(plan);
+    efs_kv_mem_free(kv);
+    return rc == EFS_OK ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 2 && !strcmp(argv[1], "--directory-reduce"))
+        return directory_reduce();
+    lagging_lane();unit();identified();for(int i=ONE_BY_ONE;i<=LOG_WRITER;i++)late_fold(i);acknowledged_create();window_histories();for(int i=0;i<4;i++)refused_then_rerun(i&1,i>>1);recovery(EFS_TXN_COMMIT);recovery(EFS_TXN_ABORT);recovery(0);puts("mtime barrier publication races and durable recovery PASS");}

@@ -39,6 +39,9 @@
 #include <fuse_lowlevel.h>
 #include <fuse_opt.h>
 #include <errno.h>
+
+/* K517: the one EBUSY a program may see (the .find fetch limit); ll_reply_err() turns every other EBUSY into EIO. */
+#define EFS_ERRNO_FIND_LIMIT (EBUSY | 0x1000)
 #include <unistd.h>
 #include <sys/stat.h>
 #include <sys/wait.h>

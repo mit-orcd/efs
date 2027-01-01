@@ -81,6 +81,7 @@ for pattern in (r'^static uint64_t g_unit_raised;.*$', r'^static __thread uint64
 units = (re.search(r'^#define UNIT_BUCKETS.*$', w, re.M)[0] + '\n' + struct('unit_span') + struct('unit_ino') +
          struct('unit_gate') + unit_globals +
          ''.join(fn(w, n) for n in ('unit_find', 'unit_range', 'unit_gated', 'unit_wake')) +
+         'static int put_win_open_in(efs_ino_t i,uint32_t a,uint32_t b){(void)i;(void)a;(void)b;assert(0);return 0;}\n'
          'static int unit_empty(efs_ino_t i,const struct unit_span *p){(void)i;(void)p;assert(0);return 0;} /* no dead unit */\n')
 
 # the real identity window every mutation on the mount shares, and the append's take from it

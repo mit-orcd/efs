@@ -40,6 +40,7 @@ static uint64_t now(void){return 42;}
 void efs_client_stage_pin(efs_ino_t i){(void)i;}
 void efs_client_stage_unpin(efs_ino_t i){(void)i;}
 void efs_client_stage_evict_ino(efs_ino_t i){(void)i;} /* K231 */
+int efs_client_stage_drop_live(efs_ino_t i){(void)i;return 0;} /* K608: not dropped */
 void efs_client_stage_touch(efs_ino_t i){(void)i;}
 void efs_client_map_opened(efs_ino_t i){(void)i;}
 void efs_client_lock_dir(efs_ino_t i){(void)i;}

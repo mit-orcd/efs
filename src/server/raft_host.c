@@ -20461,7 +20461,19 @@ void server_raft_host_storage_session_fence(const struct efs_msg_storage_session
     else {
         struct efs_put_storage_guard guard={0};
         int rc=server_put_session_begin(g_host->s,request->uuid,request->floor-1,&guard);
-        server_put_session_end(&guard);out->rc=rc==EFS_ERR_STALE?EFS_OK:rc==EFS_OK?EFS_ERR_BUSY:rc;
+        server_put_session_end(&guard);
+        out->rc=rc==EFS_ERR_STALE?EFS_OK:rc==EFS_OK?EFS_ERR_BUSY:rc;
+        if(rc==EFS_OK && state==EFS_SESSION_ACTIVE) {
+            /* K435: after restart the collector may have removed the
+             * certificate. Use its same committed proof, for this exact
+             * previous epoch only. A FENCING session still needs seals. */
+            uint8_t ended[22]={query[0],EFS_MD_REQ_SESSION_TERMINATED};
+            memcpy(ended+2,request->uuid,16);
+            wr32be(ended+18,request->floor-1);
+            struct efs_msg_raft_mkfs_reply proof={0};
+            server_raft_host_submit(ended,sizeof(ended),&proof);
+            if(proof.rc==EFS_OK)out->rc=EFS_OK;
+        }
     }
 }
 
@@ -22716,6 +22728,7 @@ static void host_lookup_once(efs_ino_t parent, const char *name,
     if (prof)
         p1 = now_us_();
     txn.covered=covered;
+    uint64_t parent_rev = rc == EFS_OK ? efs_kv_lsm_ino_revision(h->kv, parent) : 0;
     if (rc == EFS_OK) {
         rc = efs_meta_apply_get_inode_tx(h->kv,parent,host_txn_read_coord,&txn,&prow);
         covered=txn.covered;
@@ -22754,8 +22767,23 @@ static void host_lookup_once(efs_ino_t parent, const char *name,
         host_view_get(&h->gv, t_lookup_group, &dv);
         t_lookup_applied = dv.has ? dv.applied : 0;
     }
-    if (rc == EFS_OK)
-        rc = efs_meta_apply_lookup_tx(h->kv, parent, name, host_txn_read_coord, &txn, &dent);
+    if (rc == EFS_OK) {
+        /* An existing intent can change its decision without moving the
+         * parent revision. In that case keep the transaction-aware reread. */
+        uint8_t key[EFS_KV_KEY_MAX];
+        uint32_t kl;
+        int reuse = parent_rev && prow.layout == EFS_META_LAYOUT_LOCAL &&
+                    efs_kv_key_inode(efs_kv_inode_shard(parent), parent, key, &kl) == EFS_OK &&
+                    efs_txn_key_exclusive(h->kv, key, kl) == EFS_OK;
+        if (reuse) {
+            rc = efs_meta_apply_lookup_row_tx(h->kv, &prow, name, host_txn_read_coord, &txn, &dent);
+            if ((rc == EFS_OK || rc == EFS_ERR_NOT_FOUND) &&
+                efs_kv_lsm_ino_revision(h->kv, parent) != parent_rev)
+                reuse = 0; /* A concurrent edit or a slot collision invalidated the shortcut. */
+        }
+        if (!reuse)
+            rc = efs_meta_apply_lookup_tx(h->kv, parent, name, host_txn_read_coord, &txn, &dent);
+    }
     if (rc != EFS_OK && txn.unhosted_coordinator) {
         uint8_t need[2];host_need_both(need);
         host_fwd_lookup(h,parent,name,reply,need,2);
@@ -22814,8 +22842,9 @@ static void host_lookup_once(efs_ino_t parent, const char *name,
     if (prof)
         p3 = now_us_();
     if (rc == EFS_OK)
-        rc = efs_meta_apply_getattr_rev(h->kv, dent.ino, host_txn_read_coord, &txn, &st, &lk_rev,
-                                        &lk_epoch);
+        rc = efs_meta_apply_getattr_cached(h->kv, dent.ino, efs_kv_lsm_ino_revision,
+                                           host_txn_read_coord, &txn, &st, &lk_rev,
+                                           &lk_epoch);
     if (rc != EFS_OK && txn.unhosted_coordinator) {
         uint8_t need[2];host_need_both(need);
         host_fwd_lookup(h,parent,name,reply,need,2);
@@ -23558,6 +23587,7 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
     if (rc == EFS_OK)
         rc = host_test_dir_serve_read(h, parent, pg);
 #endif
+    uint64_t parent_rev = rc == EFS_OK ? efs_kv_lsm_ino_revision(h->kv, parent) : 0;
     if (rc == EFS_OK) {
         txn.covered=covered;
         rc = efs_meta_apply_get_inode_tx(h->kv, parent, host_txn_read_coord, &txn, &prow);
@@ -23626,7 +23656,21 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
         ((prow.used_shards & (1ull << efs_kv_dir_lane(name))) == 0 ||
          prow.layout == EFS_META_LAYOUT_SPLITTING) && pg != dg;
     if (rc == EFS_OK) {
-        rc = efs_meta_apply_lookup_tx(h->kv, parent, name, host_txn_read_coord, &txn, &dent);
+        /* An existing intent can change its decision without moving the
+         * parent revision. In that case keep the transaction-aware reread. */
+        uint8_t key[EFS_KV_KEY_MAX];
+        uint32_t kl;
+        int reuse = parent_rev && prow.layout == EFS_META_LAYOUT_LOCAL &&
+                    efs_kv_key_inode(efs_kv_inode_shard(parent), parent, key, &kl) == EFS_OK &&
+                    efs_txn_key_exclusive(h->kv, key, kl) == EFS_OK;
+        if (reuse) {
+            rc = efs_meta_apply_lookup_row_tx(h->kv, &prow, name, host_txn_read_coord, &txn, &dent);
+            if ((rc == EFS_OK || rc == EFS_ERR_NOT_FOUND) &&
+                efs_kv_lsm_ino_revision(h->kv, parent) != parent_rev)
+                reuse = 0; /* A concurrent edit or a slot collision invalidated the shortcut. */
+        }
+        if (!reuse)
+            rc = efs_meta_apply_lookup_tx(h->kv, parent, name, host_txn_read_coord, &txn, &dent);
         if (rc == EFS_OK && !(q && efs_opid_req_valid(q))) {
             set_inode_rc(out, EFS_ERR_EXIST, hint);
             return;

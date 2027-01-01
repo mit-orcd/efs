@@ -749,7 +749,7 @@ void efs_client_node_mark_mute(efs_node_id_t node_id)
     fprintf(stderr, "node-dial-silent: node=%u marked down at mount\n", node_id);
 }
 
-enum { NODE_EX_FAILED = 0, NODE_EX_ANSWERED = 1, NODE_EX_SILENT = 2 };
+enum { NODE_EX_FAILED = 0, NODE_EX_ANSWERED = 1, NODE_EX_SILENT = 2, NODE_EX_REFUSED = 3 };
 
 /* K106: a reply already readable at the bound means the member answered and this client was late to read it (a
  * client stalled past its own bound), not that the member is silent. */
@@ -800,7 +800,8 @@ int efs_client_node_full_unheld(efs_node_id_t node_id)
  * NODE_EX_ANSWERED; NODE_EX_SILENT when TCP was accepted and the declaration
  * stayed unanswered for the whole local bound (the only verdict that marks the
  * peer mute: the caller's own deadline, a reset, a refusal or a local failure
- * say nothing about the peer's silence); NODE_EX_FAILED otherwise.
+ * say nothing about the peer's silence). NODE_EX_REFUSED identifies this
+ * probe's ECONNREFUSED. Other failures return NODE_EX_FAILED.
  * A member already marked mute stays silent also when the connect runs out its
  * own bound: a stopped process's listen backlog fills and its kernel drops the
  * SYN. */
@@ -888,7 +889,8 @@ static int node_exchange(const char *host, uint16_t port, int idx, int bg)
     else if (refused)
         node_refused[idx] = 1;
     pthread_mutex_unlock(&g_client.conn_lock[idx]);
-    return ok ? NODE_EX_ANSWERED : silent ? NODE_EX_SILENT : NODE_EX_FAILED;
+    return ok ? NODE_EX_ANSWERED : silent ? NODE_EX_SILENT :
+           refused ? NODE_EX_REFUSED : NODE_EX_FAILED;
 }
 
 /* A marked peer is probed here, by the caller, only when it was not last
@@ -1458,6 +1460,7 @@ static void conn_await(efs_node_id_t node_id, struct efs_conn *conn, int cut_noc
     int unbounded = efs_net_deadline_ms() == 0;
     int bound = conn->recv_timeout_ms ? conn->recv_timeout_ms : EFS_IO_TIMEOUT_MS;
     int64_t start = monotonic_ms(), last = start;
+    int refused_once = 0;
     for (;;) {
         int remaining = efs_net_remaining_ms(INT_MAX);
         int64_t now = monotonic_ms();
@@ -1513,6 +1516,18 @@ static void conn_await(efs_node_id_t node_id, struct efs_conn *conn, int cut_noc
                 if (cut || dials)
                     fprintf(stderr, "node-waiter-cut: node=%u conns=%d dials=%d silent for the whole exchange bound\n",
                             (unsigned)node_id, cut, dials);
+                /* K683: efsd closes the listener before draining handlers.
+                 * Keep polling this COMMIT for another probe interval. Only
+                 * two consecutive refusals justify retrying it early. */
+                if (!cut_noconn && refused_once && verdict == NODE_EX_REFUSED) {
+                    if (!conn->rc || efs_conn_reply_watch(conn) >= 0) {
+                        pthread_mutex_lock(&g_client.conn_lock[idx]);
+                        node_cut_slot_locked(idx, slot, conn->fd);
+                        pthread_mutex_unlock(&g_client.conn_lock[idx]);
+                    }
+                    break;
+                }
+                refused_once = verdict == NODE_EX_REFUSED;
                 last = now;
             }
             remaining = efs_net_remaining_ms(INT_MAX);
@@ -1558,6 +1573,8 @@ void efs_client_conn_await_reply(efs_node_id_t node_id, struct efs_conn *conn)
 
 void efs_client_conn_await_commit(efs_node_id_t node_id, struct efs_conn *conn)
 {
+    /* K683: keep commit_one's deadline through receive and retry. Only
+     * a peer verdict can end an otherwise healthy wait early. */
     conn_await(node_id, conn, 0);
 }
 

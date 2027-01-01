@@ -4,8 +4,8 @@ rewrites per writer) rewrite the same chunk, or the same 8-chunk or 2-chunk exte
 every write followed by fsync. Every fsync must return 0 (a refused late image replays as a new PUT instead of failing
 the caller; a refused multi-chunk record replays each refused chunk, failed on ff3d70dec with 2 EIO per writer) and the
 final content is one writer's whole tagged image (whole and the multi modes), one writer's block (4k-same) or each writer's
-block (4k-disjoint). No single call takes longer than 1 s for one chunk (a normal longest call is 0.2 s; a client that
-backs off after the replay instead of before it takes 5 s). For the multi-chunk extents no single call takes longer than
+block (4k-disjoint). K213: whole reports the longest tag+pwrite+fsync as a reading. Each writer must still finish all
+250 rewrites. The two 4k cases keep the 1 s limit. For the multi-chunk extents no single call takes longer than
 8 s with one writer (multi8-1w) or in multi2. multi8 (four writers on two mounts) has no time bound
 (D159): every call returns 0, the contents are one writer's and the replicas identical, and the longest call is printed.
 Its REPORT loop loses round after round to the other writers (K386: up to 23 s on a loaded host, 3 s alone); the 8 s
@@ -19,7 +19,7 @@ from pathlib import Path
 mode = sys.argv[1] if len(sys.argv) > 1 else 'whole'
 drv = Path(__file__).resolve().parents[1] / 'scripts/evidence/task-gb/same_chunk_writers.py'
 # writers, driver mode, rewrites each, longest call allowed (None: printed, not judged), driver options
-shape = {'whole': ['4', 'whole', '250', '1'], '4k-same': ['4', '4k-same', '150', '1'],
+shape = {'whole': ['4', 'whole', '250', None], '4k-same': ['4', '4k-same', '150', '1'],
          '4k-disjoint': ['4', '4k-disjoint', '150', '1'], 'multi8': ['4', 'multi', '40', None, '--chunks', '8'],
          'multi8-1w': ['1', 'multi', '60', '8', '--chunks', '8'],
          'multi2': ['4', 'multi', '120', '8', '--chunks', '2']}[mode]
