@@ -161,6 +161,16 @@ TEST_BINS += tests/test_iostats_snapshot
 TEST_BINS += tests/test_k393_clock_writer tests/test_k393_clock_peer
 TEST_SRCS += tests/test_k462_drive_spread.c
 TEST_BINS += tests/test_k462_drive_spread
+TEST_SRCS += tests/test_k355_delete_root.c
+TEST_SRCS += tests/test_k505_read_root.c
+TEST_SRCS += tests/test_k391_restart_upload.c
+TEST_BINS += tests/test_k355_delete_root
+TEST_BINS += tests/test_k505_read_root
+TEST_BINS += tests/test_k391_restart_upload
+TEST_SRCS += tests/test_k592_fragment_longer.c
+TEST_BINS += tests/test_k592_fragment_longer
+TEST_SRCS += tests/test_k677_fragment_read_error.c
+TEST_BINS += tests/test_k677_fragment_read_error
 TEST_SRCS += tests/test_tcp_counts.c
 TEST_BINS += tests/test_tcp_counts
 TEST_SRCS += tests/test_tcp_recv_timeout.c
@@ -212,6 +222,8 @@ TEST_BINS += tests/test_crc32 tests/test_kv_seg_stdio tests/test_kv_compact_mani
 TEST_BINS += tests/test_snap_import_host tests/test_snap_import_pump tests/test_k664_import_stamp
 TEST_BINS += tests/test_k591_rec_mark_order
 TEST_BINS += tests/test_snap_cut_unsynced
+TEST_SRCS += tests/test_k637_unlink_rollup.c
+TEST_BINS += tests/test_k637_unlink_rollup
 TEST_BINS += tests/test_snap_offered_unsynced
 TEST_BINS += tests/test_k176_full_verdict
 
@@ -425,11 +437,13 @@ test-report-pressure:
 	python3 tests/test_rdma_handler_alignment.py
 	python3 tests/test_rdma_handoff.py
 	python3 tests/test_k588_pend_wakeup.py
+	python3 tests/test_k279_message_pause.py
 	python3 tests/test_rdma_registry_probe.py
 	python3 tests/test_heartbeat_shutdown.py
 	python3 tests/test_k423_band.py
 	python3 tests/test_wb_worker_budget.py
 	python3 tests/test_wb_drain_budget.py
+	python3 tests/test_k408_wb.py
 	python3 tests/test_append_flush_budget.py
 	python3 tests/test_append_lock_attribution.py
 	python3 tests/test_append_lock_per_inode.py
@@ -453,6 +467,9 @@ test-report-pressure:
 	python3 tests/test_put_pool_budget.py
 	python3 tests/test_get_pool_startup.py
 	python3 tests/test_get_pool_budget.py
+	python3 tests/test_k604_fetch_spread.py
+	python3 tests/test_k665_bucket_keep.py
+	python3 tests/test_k667_interrupted_reader.py
 	python3 tests/test_read_peer_order.py
 	python3 tests/test_get_pair_budget.py
 	python3 tests/test_get_pair_readiness.py
@@ -514,6 +531,8 @@ test-fold-observation:
 	python3 tests/test_lane_bootstrap_host.py
 	python3 tests/test_writer_deadline.py
 	python3 tests/test_truncate_admission.py
+	python3 tests/test_k676_fallocate_size.py
+	python3 tests/test_k526_size.py
 	python3 tests/test_truncate_read_reuse.py
 	python3 tests/test_truncate_prefix.py
 	python3 tests/test_truncate_capture.py
@@ -567,6 +586,7 @@ test-wb-runtime:
 	python3 tests/test_k485_unreported_base.py
 	python3 tests/test_k485_late_row.py
 	python3 tests/test_stale_pull_order.py
+	python3 tests/test_late_getattr.py
 	python3 tests/test_k485_errno.py
 	python3 tests/test_k500_base_label.py
 	python3 tests/test_k508_discard_putback.py
@@ -868,6 +888,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k236_one_request_proof.py
 	python3 tests/test_k236_shared_call_table.py
 	python3 tests/test_k204_lookup_eio.py
+	python3 tests/test_k517_reply_errno.py
+	python3 tests/test_k517_reply_range.py
 	python3 tests/test_posix_identity.py
 	python3 tests/test_posix_export_root_access.py
 	python3 tests/test_posix_sparse_seek_boundary.py
@@ -878,6 +900,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_read_errno.py
 	python3 tests/test_opendir_authority_errno.py
 	python3 tests/test_xattr_names.py
+	python3 tests/test_k478_errno.py
 	python3 tests/test_soak_store_usage.py
 	python3 tests/test_soak_work_paths.py
 	python3 tests/test_soak_symlink_probe.py
@@ -1013,6 +1036,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_own_run_lanes.py
 	python3 tests/test_k05_mount_gate.py
 	python3 tests/test_put_ticket_owner.py
+	python3 tests/test_k408_ticket.py
 	python3 tests/test_k171_ticket_wait.py
 	python3 tests/test_k397_file_grant.py
 	python3 tests/test_k587_create_attach.py
@@ -1049,6 +1073,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_write_acceptance_gate.py
 	python3 tests/test_write_gate_refusal.py
 	python3 tests/test_mount_identity_rpc.py
+	python3 tests/test_k466_release_log.py
 	python3 tests/test_flock_description_release.py
 	python3 tests/test_k226_record_lock_release.py
 	python3 tests/test_readdir_permission_authority.py
@@ -1093,6 +1118,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k170_replay_refusal.py
 	python3 tests/test_k170_open_flush.py
 	python3 tests/test_pressure_index.py
+	python3 tests/test_k570_pressure.py
 	python3 tests/test_query_node_warmup.py
 	python3 tests/test_runtime_exe_identity.py
 	python3 tests/test_fuse_workers.py
@@ -1100,6 +1126,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_cluster_stop.py
 	python3 tests/test_rdma_memcheck.py
 	python3 tests/test_live_fixture_names.py
+	python3 tests/test_k530_driver_options.py
 	python3 tests/test_qualify_driver.py
 	python3 tests/test_candidate_run.py
 	python3 tests/test_soak_transport.py
@@ -1156,7 +1183,9 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_k398_late_join
 	python3 tests/test_declaration_gate_handler.py
 	python3 tests/test_rdma_fork_poller.py
+	python3 tests/k483_exit.py
 	python3 tests/test_k484_session_retry.py
+	python3 tests/test_k408_evict.py
 	python3 tests/test_kv_kind_unique.py
 	python3 tests/test_live_protocol_version.py
 	python3 tests/test_live_ticketed_put.py
@@ -1204,6 +1233,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k167_victim_lease_recheck.py
 	python3 tests/test_k167_truncate_estale.py
 	python3 tests/test_k167_setattr_estale.py
+	python3 tests/k467_setattr.py
 	python3 tests/test_k510_setattr_resend.py
 	python3 tests/test_k510_truncate_attr.py
 	python3 tests/test_k121_late_truncate.py --judge-selftest
@@ -1242,6 +1272,11 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_put_orphan
 	./tests/test_store_gc
 	./tests/test_store_gc unlimited
+	./tests/test_k355_delete_root
+	./tests/test_k505_read_root
+	./tests/test_k391_restart_upload
+	./tests/test_k592_fragment_longer
+	./tests/test_k677_fragment_read_error
 	./tests/test_k340_first_write
 	./tests/test_k393_why
 	./tests/test_k462_drive_spread
@@ -1249,6 +1284,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_k393_clock_peer
 	./tests/test_iostats_snapshot
 	python3 tests/test_metrics.py
+	python3 tests/test_k408_metrics.py
 	python3 tests/test_metrics_e2e_report.py
 	./tests/test_writer_routing
 	./tests/test_kv_snapshot_tail
@@ -1444,11 +1480,13 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k018_trunc_sweep_busy.py
 	python3 tests/test_k015_append_verdict.py
 	python3 tests/test_k386_writer_verdict.py
+	python3 tests/test_k213_whole.py
 	python3 tests/test_seven_clients.py
 	python3 tests/test_k392_verdict.py
 	python3 tests/test_k393_pool_submission.py
 	python3 tests/test_k395_sixcut_evidence.py
 	./tests/test_hardlink_alias
+	./tests/test_k637_unlink_rollup totals
 	./tests/test_verification_matrix
 	./tests/test_conn_fd
 
@@ -1599,6 +1637,18 @@ tests/test_store_overwrite: tests/test_store_overwrite.c tests/k598_dispatch.inc
 	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< $@_rmsg.o src/bench/writer.o src/bench/storage_roots.o $(LIB) $(LDFLAGS)
 
 tests/test_store_gc: tests/test_store_gc.c src/server/store.c src/server/cluster_nodes.c src/server/meta_nodes.c src/server/server_health.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB) $(LDFLAGS)
+
+tests/test_k355_delete_root: tests/test_k355_delete_root.c src/server/store.c src/server/cluster_nodes.c src/server/meta_nodes.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB) $(LDFLAGS)
+
+tests/test_k505_read_root: tests/test_k505_read_root.c src/server/store.c src/server/cluster_nodes.c src/server/meta_nodes.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB) $(LDFLAGS)
+
+tests/test_k592_fragment_longer: tests/test_k592_fragment_longer.c src/server/store.c src/server/cluster_nodes.c src/server/meta_nodes.c src/server/server_health.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB) $(LDFLAGS)
+
+tests/test_k677_fragment_read_error: tests/test_k677_fragment_read_error.c src/server/store.c src/server/cluster_nodes.c src/server/meta_nodes.c src/server/server_health.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB) $(LDFLAGS)
 
 tests/test_reclaim: tests/test_reclaim.c src/server/store.c src/server/cluster_nodes.c src/server/meta_nodes.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/bench/writer.o src/bench/storage_roots.o $(LIB)
@@ -1785,6 +1835,11 @@ src/client/bufpool.o: src/client/buf_memory_limit.h
 tests/test_bench_latency: tests/test_bench_latency.c src/bench/latency.h
 	$(CC) $(CFLAGS) -o $@ $<
 
+# Manual K439 regression, expected red until the corresponding repair.
+.PHONY: test-k439-manual
+test-k439-manual:
+	python3 tests/live/k439_discard_wait.py
+
 # Linux/FUSE only: owns private stores and mounts, never the existing cluster.
 .PHONY: test-gc-live
 GC_MODE ?= direct
@@ -1839,8 +1894,34 @@ tests/test_put_storage_fence: tests/test_put_storage_fence.c src/server/put_fenc
 tests/test_k340_first_write: tests/test_k340_first_write.c src/server/store.c src/server/cluster_nodes.c src/server/meta_nodes.c src/server/store_nvme.c src/server/put_fence.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB) $(LDFLAGS)
 
+tests/test_k391_restart_upload: tests/test_k391_restart_upload.c src/server/store.c src/server/cluster_nodes.c src/server/meta_nodes.c src/server/store_nvme.c src/server/put_fence.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB) $(LDFLAGS)
+
 tests/test_put_seq_floor: tests/test_put_seq_floor.c src/server/put_fence.c src/server/server_internal.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< $(LIB) $(LDFLAGS)
+
+tests/test_k504_first_drive: tests/test_k504_first_drive.c src/server/put_fence.c src/server/server_internal.h $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< $(LIB) $(LDFLAGS)
+
+# K435 mounted regressions for ended sessions and restart collection.
+.PHONY: test-k435-manual
+test-k435-manual: all tests/faults/efsd
+	python3 tests/live/k435_ended_sessions.py
+	python3 tests/test_k435_ended_sessions.py
+
+# Manual K380 regression on a private cluster, expected red pending repair.
+.PHONY: test-k380-manual
+test-k380-manual: efs-fuse efs-mgmt tests/faults/efsd
+	python3 tests/live/k380_reclaim_rebuild.py
+
+# K670 requires a private three-member fixture. Run by name outside the timed lists.
+.PHONY: test-k670-manual
+test-k670-manual: efsd efs-bench
+	python3 tests/test_k670_bench_ok.py
+
+.PHONY: test-k486-manual
+test-k486-manual: all tests/faults/efsd
+	python3 tests/test_k486_other_copies.py
 
 # K140: stream certificate sweep (real files, real lock); mutants: scripts/evidence/k140/k140_mutants.py.
 tests/test_put_stream_sweep: tests/test_put_stream_sweep.c src/server/put_fence.c src/server/server_internal.h $(LIB)
@@ -1857,8 +1938,26 @@ tests/test_k490_member_mark: tests/test_k490_member_mark.c tests/test_put_upload
 tests/test_put_orphan_server: tests/test_put_orphan_server.c src/server/put_orphan.c src/server/put_fence.c include/efs/put_ticket.h src/server/server_internal.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< $(LIB) $(LDFLAGS)
 
-tests/test_data_commit tests/test_data_commit_index tests/test_k490_lost_copy: %: %.c tests/test_data_commit.c src/client/data_commit.c src/client/progress.c src/client/progress.h src/client/client_internal.h include/efs/protocol.h
-	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< src/client/progress.c -lpthread
+# Keep the original manual target alongside the repaired unit in test.
+.PHONY: red-k467
+red-k467: tests/k467_setattr.py
+	python3 $<
+
+# Manual red C cases, outside the test, test-long and test-slow gates.
+MANUAL_RED_C += tests/k479_damaged.c
+.PHONY: red-k479
+red-k479: tests/k479_damaged.c src/client/progress.c src/client/degraded_reason.c
+	@out=$$(mktemp -d "$${TMPDIR:-/tmp}/k479.XXXXXXXX") && \
+	$(CC) $(CFLAGS) $(INCLUDES) -I. -o "$$out/unit" $^ -lpthread && "$$out/unit"
+
+# K464 stays manual until the fsync mark contributes to the mount total.
+.PHONY: red-k464
+red-k464: tests/k464_degraded.c
+	@out=$$(mktemp -d "$${TMPDIR:-/tmp}/k464.XXXXXXXX") && \
+	$(CC) $(CFLAGS) $(INCLUDES) -I. -o "$$out/unit" $< src/client/progress.c src/client/degraded_reason.c -lpthread && "$$out/unit"
+
+tests/test_data_commit tests/test_data_commit_index tests/test_k490_lost_copy: %: %.c tests/test_data_commit.c src/client/data_commit.c src/client/progress.c src/client/progress.h src/client/client_internal.h include/efs/protocol.h src/client/degraded_reason.c src/client/degraded_reason.h
+	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< src/client/progress.c src/client/degraded_reason.c -lpthread
 # Publication coalescing is shared by the real worker and its policy gate.
 src/server/raft_host.o tests/test_query_refresh: src/server/query_refresh.h src/server/query_export_lease.h
 src/server/read_proof.o: src/server/read_index_pair_remote.h
@@ -2172,6 +2271,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memo
 	python3 tests/test_k188_held_append.py cut
 	python3 tests/test_k388_model.py
 	python3 tests/test_k388_order.py
+	python3 tests/test_k608_rename_parents.py
 	python3 tests/test_k188_held_append.py open closed stale-cut lost relen held
 	python3 tests/test_k191_late_reserve.py
 	python3 tests/test_k191_failed_append.py

@@ -1041,6 +1041,9 @@ int efs_client_link(efs_ino_t src_ino, efs_ino_t new_parent, const char *new_nam
 /* Set mode bits. */
 int efs_client_chmod(efs_ino_t ino, uint32_t mode);
 
+/* One SETATTR when chown also clears privilege bits. */
+int efs_client_chmod_chown(efs_ino_t ino, uint32_t mode, uid_t uid, gid_t gid);
+
 /* Set owner/group. */
 int efs_client_chown(efs_ino_t ino, uid_t uid, gid_t gid);
 

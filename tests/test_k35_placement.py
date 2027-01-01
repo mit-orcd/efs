@@ -74,7 +74,7 @@ static int efs_client_rpc_past_deadline(void) { return deadline && now_ms >= dea
 static void place(efs_ino_t ino, uint32_t ci, efs_node_id_t out[3])
 {
     efs_place_fragments(g_client.nodes, g_client.node_count, ino, ci, out);
-    reroute_untried_fragments(ino, ci, out);
+    reroute_untried_fragments(ino, ci, out, 0);
 }
 int main(void)
 {

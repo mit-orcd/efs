@@ -2,6 +2,7 @@
 #include "efs/protocol.h"
 #include "efs/put_ticket.h"
 #include "progress.h"
+#include "degraded_reason.h"
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,6 +45,7 @@ struct stripe {
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
     uint64_t seq[EFS_NUM_FRAGMENTS], epoch[EFS_NUM_FRAGMENTS], ack[EFS_NUM_FRAGMENTS];
     uint8_t state[EFS_NUM_FRAGMENTS];
+    uint8_t counted_on_write; /* a two-fragment PUT already included in the mount total */
     uint8_t suspect; /* K490: a bit per fragment whose member has had a miss since; once published only a proof counts */
     struct efs_put_ticket ticket; /* K344: the identity, length and BLAKE3 a restarted member proves a fragment by */
     uint8_t published; /* this object had a successful REPORT/receipt */
@@ -188,15 +190,18 @@ static int stripe_note_locked(const struct efs_put_ticket *t,
     if (p) {
         /* The same object again (a resent ticket): a new acknowledgement
          * of a fragment not yet proven replaces the older one. */
-        for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
-            if (seq[i] && (p->state[i] == FRAG_PENDING || p->state[i] == FRAG_MISSING ||
-                           p->state[i] == FRAG_LOST)) {
+        for (int i = 0; i < EFS_NUM_FRAGMENTS; i++) {
+            if (!seq[i]) {
+                p->counted_on_write = 1;
+            } else if (p->state[i] == FRAG_PENDING || p->state[i] == FRAG_MISSING ||
+                       p->state[i] == FRAG_LOST) {
                 p->state[i] = FRAG_PENDING;
                 p->suspect &= (uint8_t)~(1u << i);
                 p->seq[i] = seq[i];
                 p->epoch[i] = epoch[i];
                 p->ack[i] = ack[i];
             }
+        }
         return EFS_OK;
     }
     struct stripe s;
@@ -212,6 +217,7 @@ static int stripe_note_locked(const struct efs_put_ticket *t,
         s.epoch[i] = epoch[i];
         s.ack[i] = ack[i];
         s.state[i] = seq[i] ? FRAG_PENDING : FRAG_MISSING;
+        if (!seq[i]) s.counted_on_write = 1;
     }
     return stripe_insert(&s);
 }
@@ -849,6 +855,14 @@ static int stripe_prove(efs_ino_t ino, int all)
             }
             if (retire) {
                 pthread_mutex_lock(&commit_mu);
+                /* Only the sweep retiring the live identity counts the mark.
+                 * A concurrent fsync may have marked the same snapshot, or
+                 * a resent PUT may already have counted a missing slot. */
+                if (open >= 0 && s->state[open] == FRAG_MARKED) {
+                    const struct stripe *p = stripe_find(s->ino, s->ci, s->object);
+                    if (p && !p->counted_on_write)
+                        efs_degraded_count(0); /* no placement reason at fsync */
+                }
                 stripe_remove(s->ino, s->ci, s->object);
                 pthread_mutex_unlock(&commit_mu);
                 s->ino = 0;

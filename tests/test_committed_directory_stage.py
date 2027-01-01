@@ -31,6 +31,13 @@ static uint64_t now(void){return 42;}
 void efs_client_stage_pin(efs_ino_t ino){(void)ino;pins++;}
 void efs_client_stage_unpin(efs_ino_t ino){(void)ino;pins--;}
 void efs_client_stage_evict_ino(efs_ino_t ino){(void)ino;} /* K231 */
+/* K608: each parent of a committed rename is dropped (own pins released) or read again (pins held). */
+static int drop_ok, dropped, settled;
+int efs_client_stage_drop_live(efs_ino_t ino){
+ assert((ino==1||ino==3)&&!pins&&!locks&&!(settled&(1<<ino)));
+ if(!drop_ok)return 0;
+ dropped++;settled|=1<<ino;return 1;
+}
 void efs_client_stage_touch(efs_ino_t ino){(void)ino;}
 void efs_client_map_opened(efs_ino_t ino){(void)ino;}
 void efs_client_lock_dir(efs_ino_t ino){(void)ino;locks++;}
@@ -82,9 +89,11 @@ void efs_export_forget_name(struct efs_export *ex,efs_ino_t parent,const char *n
  (void)ex;(void)parent;(void)name;assert(ino==2&&pins==3&&locks==1);forgot++;
 }
 int efs_client_stat_refresh(efs_ino_t ino,struct efs_inode *out){
- (void)ino;assert(pins==3&&!locks);memset(out,0,sizeof(*out));refreshed++;
+ assert(pins==3&&!locks);memset(out,0,sizeof(*out));refreshed++;
+ assert((ino==1||ino==3)&&!(settled&(1<<ino)));settled|=1<<ino;
  return refresh_failure?EFS_ERR_IO:EFS_OK;
 }
+static int parents_settled(int want){int ok=settled==want;settled=0;return ok;}
 ''' + function('create_stage_inode') + '\n' + function('efs_client_create_stage_open_result') + '\n' + function('efs_client_create_result_inode') + '\n' + function('efs_client_rename_at') + r'''
 int main(void){
  pthread_mutex_init(&g_client.idx_mu,NULL);
@@ -117,28 +126,37 @@ int main(void){
   * and same-inode pending ownership must never be cleared. */
  marks=4;inherited_deadline=37;
  assert(!efs_client_rename_at(2,1,"dir",3,"moved"));
- assert(marks==4&&!pins&&!locks&&rename_calls==1&&forgot==1&&refreshed==2&&inherited_deadline==37);
+ assert(marks==4&&!pins&&!locks&&rename_calls==1&&forgot==1&&parents_settled((1<<1)|(1<<3))&&inherited_deadline==37);
  marks=6;local_missing=1;refresh_failure=1;
  assert(!efs_client_rename_at(2,1,"dir",3,"moved"));
- assert(marks==6&&!pins&&!locks&&rename_calls==2&&forgot==2&&refreshed==4&&inherited_deadline==37);
+ assert(marks==6&&!pins&&!locks&&rename_calls==2&&forgot==2&&parents_settled((1<<1)|(1<<3))&&inherited_deadline==37);
  /* Same-name/no-op and same-parent moves obey the same ownership rule. */
  marks=4;local_missing=0;refresh_failure=0;
  assert(!efs_client_rename_at(2,1,"dir",1,"dir"));
- assert(marks==4&&!pins&&!locks&&forgot==2&&refreshed==5);
+ assert(marks==4&&!pins&&!locks&&forgot==2&&parents_settled(1<<1));
  /* An RPC refusal cannot mutate local ownership or mirror state. */
  rename_status=EFS_ERR_INVAL;marks=4;
  assert(efs_client_rename_at(2,1,"dir",3,"moved")==EFS_ERR_INVAL);
- assert(marks==4&&!pins&&!locks&&forgot==2&&refreshed==5&&inherited_deadline==37);
+ assert(marks==4&&!pins&&!locks&&forgot==2&&parents_settled(0)&&inherited_deadline==37);
  /* A committed regular-file RENAME adds no mark either: a mark with no data
   * answers the old size and mtime over another mount's change. The row is held
   * by the pins until after the stripes drop (the stat_refresh stub checks). */
  rename_status=0;rename_mode=S_IFREG|0644;marks=4;int old_mark_calls=mark_calls;
  assert(!efs_client_rename_at(2,1,"file",3,"moved"));
- assert(marks==4&&!pins&&!locks&&forgot==2&&refreshed==7);
+ assert(marks==4&&!pins&&!locks&&forgot==2&&parents_settled((1<<1)|(1<<3)));
  /* A file renamed while it owes data keeps that ownership. */
  marks=6;
  assert(!efs_client_rename_at(2,1,"file",3,"again"));
- assert(marks==6&&!pins&&!locks&&forgot==2&&refreshed==9&&mark_calls==old_mark_calls);
+ assert(marks==6&&!pins&&!locks&&forgot==2&&parents_settled((1<<1)|(1<<3))&&mark_calls==old_mark_calls);
+ /* K608: the same with a drop that succeeds. */
+ drop_ok=1;marks=4;
+ assert(!efs_client_rename_at(2,1,"file",3,"moved"));
+ assert(marks==4&&!pins&&!locks&&parents_settled((1<<1)|(1<<3)));
+ assert(!efs_client_rename_at(2,1,"file",1,"moved"));
+ assert(marks==4&&!pins&&!locks&&parents_settled(1<<1));
+ rename_status=EFS_ERR_INVAL;
+ assert(efs_client_rename_at(2,1,"file",3,"moved")==EFS_ERR_INVAL);
+ assert(marks==4&&!pins&&!locks&&parents_settled(0));
  puts("committed directory stage: MKDIR/RENAME add no REPORT; existing marks, failure cleanup and regular create admission retained PASS");
 }
 '''

@@ -221,7 +221,10 @@ static uint8_t host_lookup_plan_group(struct efs_raft_host *h, efs_ino_t p, cons
 #define host_read_index_pair(h, a, b, hint) host_read_index(h, a, hint)
 #define host_wait_applied(h, g, i, x) EFS_OK
 static int host_txn_read_coord(void *u, const struct efs_txid *t, uint32_t s, int *d) { (void)u; (void)t; (void)s; (void)d; return EFS_OK; }
-#define efs_kv_lsm_ino_revision NULL
+/* No store revision in this fixture. The parent must be read again. */
+#define efs_kv_lsm_ino_revision(k,i) 0
+#define efs_txn_key_exclusive(k,key,n) ((void)(key),(void)(n),EFS_ERR_BUSY)
+#define efs_meta_apply_lookup_row_tx(k,p,n,c,u,d) efs_meta_apply_lookup_tx(k,(p)->ino,n,c,u,d)
 #define efs_meta_apply_getattr_cached(kv, i, r, c, u, st, rev, ep) ((void)(st), EFS_OK)
 #define efs_meta_apply_get_inode_tx(kv, i, c, u, row) ((row)->layout = EFS_META_LAYOUT_LOCAL, EFS_OK)
 #define efs_meta_apply_lookup_tx(kv, p, n, c, u, d) ((d)->ino = 9, EFS_OK)

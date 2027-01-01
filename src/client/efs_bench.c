@@ -2061,6 +2061,7 @@ int main(int argc, char **argv)
     uint16_t port = 0;
     if (parse_host_port(seed, host, sizeof(host), &port) != 0) {
         fprintf(stderr, "Invalid seed address: %s\n", seed);
+        puts("BENCH_FAIL kind=net phase=seed");
         return 1;
     }
 
@@ -2070,10 +2071,12 @@ int main(int argc, char **argv)
     int found = efs_client_discover_mount_nodes(&g_client, host, port);
     if (found == EFS_ERR_METADATA_ONLY) {
         fprintf(stderr, "metadata-only cluster: efs-bench needs fragment storage\n");
+        puts("BENCH_FAIL kind=net phase=metadata-only");
         return 1;
     }
     if (found != 0) {
         fprintf(stderr, "Failed to discover cluster from %s:%u\n", host, port);
+        puts("BENCH_FAIL kind=net phase=discovery");
         return 1;
     }
 
@@ -2086,8 +2089,10 @@ int main(int argc, char **argv)
     fflush(stdout);
 
     uint8_t *zero_frag = calloc(1, EFS_FRAGMENT_SIZE);
-    if (!zero_frag)
+    if (!zero_frag) {
+        puts("BENCH_FAIL kind=net phase=allocation");
         return 1;
+    }
     uint8_t checksum[EFS_SUM_SIZE];
     efs_hash_zero_fragment(checksum);
 
@@ -2122,6 +2127,7 @@ int main(int argc, char **argv)
         free(zero_frag);
         free(args);
         free(tids);
+        puts("BENCH_FAIL kind=net phase=allocation");
         return 1;
     }
 
@@ -2148,6 +2154,7 @@ int main(int argc, char **argv)
         free(args);
         free(tids);
         efs_client_shutdown();
+        puts("BENCH_FAIL kind=net phase=refused");
         return 1;
     }
     double wall = now_sec() - t0;
@@ -2175,9 +2182,10 @@ int main(int argc, char **argv)
     }
     printf("\n");
 
-    printf("BENCH_OK kind=net wall_s=%.3f bytes=%llu GiB_s=%.3f workers=%d "
+    int failed = !ok || fail != 0;
+    printf("%s kind=net wall_s=%.3f bytes=%llu GiB_s=%.3f workers=%d "
                "chunks_ok=%llu chunks_fail=%llu nodes=%u\n",
-               wall, (unsigned long long)total, gib_s, nworkers,
+               failed ? "BENCH_FAIL" : "BENCH_OK", wall, (unsigned long long)total, gib_s, nworkers,
                (unsigned long long)ok, (unsigned long long)fail,
                g_client.node_count);
     fflush(stdout);
@@ -2231,5 +2239,5 @@ int main(int argc, char **argv)
     free(args);
     free(tids);
     efs_client_shutdown();
-    return ok == 0 || fail != 0 ? 1 : 0;
+    return failed;
 }

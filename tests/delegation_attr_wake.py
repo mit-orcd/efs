@@ -21,6 +21,8 @@ import subprocess
 import sys
 import tempfile
 from sanitize_env import cflags, timeout, wrap
+import csrc
+import k510_site as K
 
 CASES = {
     'during-step': 'the release ends while the call is still asking, before it parks',
@@ -165,6 +167,7 @@ static __attribute__((unused)) int fuse_req_killed(fuse_req_t req)
 static __attribute__((unused)) void fuse_kill_watch(void) {}
 static __attribute__((unused)) int fuse_interrupt_end(int rc) { return rc; }
 static void fuse_reply_err(fuse_req_t req, int error);
+''' + K.reply_c(csrc.module('efs_fuse')) + r'''
 static int fuse_stat_errno(int rc) { return rc; }
 int efs_attr_call_parked(struct attr_call *call);
 /* The member's side of the file, part 2: rights held by this mount, by another one, and a barrier on it. */

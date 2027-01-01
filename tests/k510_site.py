@@ -41,10 +41,14 @@ def request_end_c(progress_src):
     return between(progress_src, 'static __thread uint64_t t_request_end;', '#ifndef EFS_WAIT_HOOKS')
 
 
+# K517: what the reply mapping needs beside the harness's fuse_reply_err stub (fuse_internal.h's value, verbatim)
+FIND_LIMIT = re.search(r'^#define EFS_ERRNO_FIND_LIMIT .*\n',
+                       (Path(__file__).resolve().parents[1] / 'src/client/efs_fuse/fuse_internal.h').read_text(), re.M).group(0)
+
+
 def reply_c(ll_src):
-    """No errno mapping here: devel's ll_reply_err (sliced by ll_scope_c) passes the raw errno to fuse_reply_err, so the
-    harness reads what the caller gets. Only the refusal-note stubs are added (weak: the real ones may be linked)."""
-    return REFUSAL_TAKE_STUB
+    """ll_run.c: ll_reply_err(), the one errno mapping (K517), verbatim; it calls the harness's fuse_reply_err."""
+    return FIND_LIMIT + between(ll_src, 'void ll_reply_err(', '#define fuse_reply_err(req, err)')
 
 
 # weak: a harness that also links the real progress.c (it defines these) takes the real ones
@@ -54,7 +58,7 @@ REFUSAL_TAKE_STUB = ('__attribute__((weak)) int efs_refusal_take(int *rc, unsign
 
 def ll_scope_c(ll_src):
     """ll_run.c: the reply mapping, ll_reply_err, struct ll_request, ll_request_leave and the LL_REQUEST macro, verbatim."""
-    return reply_c(ll_src) + between(ll_src, 'static void ll_reply_err(', 'q.scope.follow_only = 1; fuse_kill_watch()') + 'fuse_kill_watch()\n'
+    return REFUSAL_TAKE_STUB + reply_c(ll_src) + between(ll_src, '#define fuse_reply_err(req, err)', 'q.scope.follow_only = 1; fuse_kill_watch()') + 'fuse_kill_watch()\n'
 
 
 # Stubs shared by every unit: the clock, the wait scope, the kill watch, and the past-deadline model.

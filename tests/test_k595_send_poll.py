@@ -111,6 +111,8 @@ static void node_note_back(efs_node_id_t n){(void)n;}
 static int put_quota_has_spares(const efs_node_id_t *n,uint32_t m){(void)n;(void)m;return 0;}
 static void efs_client_conn_invalidate_node(efs_node_id_t n){(void)n;fails++;}
 static int put_full_member(efs_node_id_t n){(void)n;return 0;}
+/* No open flush windows in this placement/transport fixture. */
+static int put_win_quota(efs_ino_t ino, uint32_t ci, uint64_t seq, int final) { (void)ino; (void)ci; (void)seq; (void)final; return 0; }
 static int put_full_slots_final(const efs_node_id_t *n,uint32_t m){(void)n;(void)m;return 0;}
 const char *efs_strerror(int e){(void)e;return "no quorum";}
 static int report_retry_pause(useconds_t us){usleep(us);return EFS_OK;}
@@ -193,9 +195,9 @@ int main(void){
  /* the same through the retry loop: four attempts and its pauses, no sooner than with one poll per member */
  cell="all full, retry loop";puts(cell);setup();fill(0);fill(1);fill(2);{
   struct efs_put_ticket ticket={.ino=1,.ci=0,.nodes={1,2,3},.fragment_len=1};
-  static const uint8_t byte=9;const uint8_t *fr[3]={&byte,&byte,&byte};uint32_t quota=0,unreachable=0;uint64_t seq[3],epoch[3],pos[3];
+  static const uint8_t byte=9;const uint8_t *fr[3]={&byte,&byte,&byte};uint32_t quota=0,full=0,unreachable=0;uint64_t seq[3],epoch[3],pos[3];
   deadline=report_clock_ms()+30000;uint64_t from=report_clock_ms();
-  rc=put_fragments_parallel_run(&ticket,fr,&quota,seq,epoch,pos,&unreachable,NULL);
+  rc=put_fragments_parallel_run(&ticket,fr,&quota,&full,seq,epoch,pos,&unreachable,NULL);
   uint64_t took=report_clock_ms()-from;printf("  rc=%d releases=%d blocked_ms=%llu took_ms=%llu\n",rc,nev,(unsigned long long)blocked_ms,(unsigned long long)took);
   CHECK(rc==EFS_ERR_NO_QUORUM&&nev==12&&!fails&&!unreachable);CHECK(blocked_ms>=1190&&took>=1890&&took<2700);}done();
  /* all three full, one drains at 150 ms: it is sent to then */

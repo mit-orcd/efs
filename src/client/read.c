@@ -1685,6 +1685,21 @@ retry:
             if (!e || c->tick < e->tick)
                 e = c;
         }
+        /* K665: prefer a body already read to read-ahead still waiting for its reader, as rdcache_steal_body() does.
+         * An unread body is protected for 1,024 updates of the cache clock; if every body waits, the oldest is taken. */
+        if (e && e->data && !e->was_read &&
+            (uint32_t)(__atomic_load_n(&g_rdcache.tick, __ATOMIC_RELAXED) - e->tick) < 1024u) {
+            struct rdcache_ent *used_way = NULL;
+            for (int w = 0; w < RDCACHE_WAYS; w++) {
+                struct rdcache_ent *c = &g_rdcache.e[s][w];
+                if (c->pending || c->pins > 0 || !c->data || !c->was_read)
+                    continue;
+                if (!used_way || c->tick < used_way->tick)
+                    used_way = c;
+            }
+            if (used_way)
+                e = used_way;
+        }
         if (!e) {
             pthread_mutex_unlock(mu);
             if (spare)
@@ -1948,6 +1963,21 @@ static int rdcache_claim(efs_ino_t ino, uint32_t ci, uint64_t key)
             continue;
         if (!victim || (victim->data && (!c->data || c->tick < victim->tick)))
             victim = c;
+    }
+    /* K665: prefer a body already read to read-ahead still waiting for its reader, as rdcache_steal_body() does.
+     * An unread body is protected for 1,024 updates of the cache clock; if every body waits, the oldest is taken. */
+    if (victim && victim->data && !victim->was_read &&
+        (uint32_t)(__atomic_load_n(&g_rdcache.tick, __ATOMIC_RELAXED) - victim->tick) < 1024u) {
+        struct rdcache_ent *used_way = NULL;
+        for (int w = 0; w < RDCACHE_WAYS; w++) {
+            struct rdcache_ent *c = &g_rdcache.e[s][w];
+            if (c->pending || c->pins > 0 || !c->data || !c->was_read)
+                continue;
+            if (!used_way || c->tick < used_way->tick)
+                used_way = c;
+        }
+        if (used_way)
+            victim = used_way;
     }
     if (victim) {
         victim->ino = ino;
@@ -2356,7 +2386,8 @@ static int get_pool_run_budgeted(struct chunk_get_job *jobs, uint32_t batch)
         return 0;
     }
     bp.remaining = (int)batch;
-    unsigned base = (unsigned)__sync_fetch_and_add(&g_get_pool.rr, 1);
+    /* K604: a batch takes `batch` consecutive workers, so the next batch starts after them. */
+    unsigned base = (unsigned)__sync_fetch_and_add(&g_get_pool.rr, (int)batch);
     for (uint32_t i = 0; i < batch; i++) {
         unsigned si = (unsigned)get_pool_shard(0, base + i);
         int rc = EFS_OK;
@@ -2541,6 +2572,21 @@ static int rdcache_acquire(efs_ino_t ino, uint32_t ci, uint8_t *dst,
             if (!e || c->tick < e->tick)
                 e = c;
         }
+        /* K665: prefer a body already read to read-ahead still waiting for its reader, as rdcache_steal_body() does.
+         * An unread body is protected for 1,024 updates of the cache clock; if every body waits, the oldest is taken. */
+        if (e && e->data && !e->was_read &&
+            (uint32_t)(__atomic_load_n(&g_rdcache.tick, __ATOMIC_RELAXED) - e->tick) < 1024u) {
+            struct rdcache_ent *used_way = NULL;
+            for (int w = 0; w < RDCACHE_WAYS; w++) {
+                struct rdcache_ent *c = &g_rdcache.e[s][w];
+                if (c->pending || c->pins > 0 || !c->data || !c->was_read)
+                    continue;
+                if (!used_way || c->tick < used_way->tick)
+                    used_way = c;
+            }
+            if (used_way)
+                e = used_way;
+        }
         if (e) {
             e->ino = ino;
             e->ci = ci;
@@ -2724,11 +2770,39 @@ void efs_read_seq_request(struct efs_read_seq *q)
 /* K401: 1 to read ahead: the read starts the file, continues one of its cursors, or repeats a cursor's stride for
  * the second time (then t_seq_step and t_seq_next say where to read). A request that the read path repeats (rw_span.c, a moved
  * map) keeps its first answer: asked again, a random read would continue itself. */
+/* K667: ends of cursors evicted from an open file's eight. Only a read that misses every cursor looks here.
+ * confirmed of a cursor: 0 new, -1 one exact continuation recovered from here (still replaced as a new cursor),
+ * 1 or more continued. Recovered read-ahead starts after two exact continuations, so random reads start none.
+ * Fixed table for the process; its lock follows the open file's lock and takes no other. */
+#define SEQ_LEFT_N 4096u
+static struct {
+    const struct efs_read_seq *q;
+    efs_ino_t ino;
+    uint64_t end, used;
+    unsigned chain;
+} seq_left[SEQ_LEFT_N];
+static pthread_mutex_t seq_left_mu = PTHREAD_MUTEX_INITIALIZER;
+
+static uint32_t seq_left_slot(const struct efs_read_seq *q, uint64_t end)
+{
+    uint64_t h = (uint64_t)(uintptr_t)q * UINT64_C(0x9E3779B97F4A7C15) ^ end * UINT64_C(0xBF58476D1CE4E5B9);
+    h ^= h >> 29;
+    return (uint32_t)(h & (SEQ_LEFT_N - 1));
+}
+
+/* Recovered streams: a restored stream does not start read-ahead beside many other restored streams of its file. */
+static struct {
+    const struct efs_read_seq *q;
+    uint64_t last;
+    unsigned count;
+} seq_rest[1024];
+
 static int seq_note(efs_ino_t ino, uint64_t off, size_t size)
 {
     struct efs_read_seq *q = t_seq_open ? t_seq_open : &t_seq_local;
     uint64_t end = off + size, w = 8 * (uint64_t)size;
-    int i, hit = -1, old = 0, fresh = -1, nfresh = 0, quiet = 0;
+    int i, hit = -1, old = 0, fresh = -1, nfresh = 0, quiet = 0, left = 0;
+    unsigned chain = 0;
 
     if (t_seq_open && t_seq_answer >= 0)
         return t_seq_answer;
@@ -2777,7 +2851,7 @@ static int seq_note(efs_ino_t ino, uint64_t off, size_t size)
         for (i = 0; i < EFS_READ_SEQ_CURSORS; i++) {
             if (q->c[i].used < q->c[old].used)
                 old = i;
-            if (q->c[i].used && !q->c[i].confirmed) {
+            if (q->c[i].used && q->c[i].confirmed <= 0) {
                 nfresh++;
                 if (fresh < 0 || q->c[i].used < q->c[fresh].used)
                     fresh = i;
@@ -2792,12 +2866,52 @@ static int seq_note(efs_ino_t ino, uint64_t off, size_t size)
                 if (q->c[i].used > q->c[old].used)
                     old = i;
         for (i = 0; i < EFS_READ_SEQ_CURSORS; i++)
-            if (q->c[i].used && !q->c[i].confirmed && q->tick - q->c[i].used >= 2 * EFS_READ_SEQ_CURSORS &&
-                (q->tick - q->c[old].used < 2 * EFS_READ_SEQ_CURSORS || q->c[old].confirmed ||
+            if (q->c[i].used && q->c[i].confirmed <= 0 && q->tick - q->c[i].used >= 2 * EFS_READ_SEQ_CURSORS &&
+                (q->tick - q->c[old].used < 2 * EFS_READ_SEQ_CURSORS || q->c[old].confirmed > 0 ||
                  q->c[i].used < q->c[old].used))
                 old = i;
     }
+    if (t_seq_open && hit >= 0 && off == q->c[hit].end) {
+        int was = q->c[hit].confirmed;
+        chain = was < 0 ? 2 : was == 0 ? 1 : (unsigned)was < 2 ? 2 : 3;
+    } else if (t_seq_open && hit < 0) {
+        uint32_t k = seq_left_slot(q, off);
+        pthread_mutex_lock(&seq_left_mu);
+        if (seq_left[k].q == q && seq_left[k].ino == ino && seq_left[k].end == off && seq_left[k].used &&
+            seq_left[k].used <= q->tick) {
+            chain = seq_left[k].chain + 1;
+            seq_left[k].q = NULL;
+        }
+        pthread_mutex_unlock(&seq_left_mu);
+        left = chain >= 2;
+        if (left) {
+            uint32_t r = seq_left_slot(q, 0) & 1023u;
+            pthread_mutex_lock(&seq_left_mu);
+            if (seq_rest[r].q != q)
+                seq_rest[r].count = 0;
+            else if (q->tick - seq_rest[r].last < 8)
+                seq_rest[r].count++;
+            else if (seq_rest[r].count)
+                seq_rest[r].count--;
+            if (seq_rest[r].count > 8) seq_rest[r].count = 8;
+            seq_rest[r].q = q;
+            seq_rest[r].last = q->tick;
+            if (seq_rest[r].count >= 3) left = 0;
+            pthread_mutex_unlock(&seq_left_mu);
+        }
+    }
     i = hit >= 0 ? hit : old;
+    if (t_seq_open && hit < 0 && q->c[i].used) {
+        int was = q->c[i].confirmed;
+        uint32_t k = seq_left_slot(q, q->c[i].end);
+        pthread_mutex_lock(&seq_left_mu);
+        seq_left[k].q = q;
+        seq_left[k].ino = ino;
+        seq_left[k].end = q->c[i].end;
+        seq_left[k].used = q->c[i].used;
+        seq_left[k].chain = was < 0 ? 1 : was == 0 ? 0 : 2;
+        pthread_mutex_unlock(&seq_left_mu);
+    }
     if (hit < 0) { /* the distance from the nearest reader behind: two strided readers each meet their own */
         uint64_t near = 0;
         int j;
@@ -2810,11 +2924,14 @@ static int seq_note(efs_ino_t ino, uint64_t off, size_t size)
     }
     if (hit < 0 || end > q->c[i].end)
         q->c[i].end = end;
-    q->c[i].confirmed = hit >= 0 && !quiet;
+    if ((hit >= 0 && !quiet) || left)
+        q->c[i].confirmed = chain >= 2 ? 2 : 1;
+    else
+        q->c[i].confirmed = hit < 0 && chain == 1 ? -1 : 0;
     q->c[i].used = ++q->tick;
     q->c[i].last = (uint32_t)size;
     pthread_mutex_unlock(&q->mu);
-    return t_seq_answer = !quiet && (hit >= 0 || off == 0);
+    return t_seq_answer = !quiet && (hit >= 0 || off == 0 || left);
 }
 
 /* End of the mapping refresh for a read of chunks [ci0, ci1). A sequential

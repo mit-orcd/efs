@@ -18,6 +18,7 @@
  * shared and private terms are only ever served their own result (TSan
  * entry). */
 #include "efs_fuse/find_res.h"
+#include "efs_fuse/fuse_internal.h"
 #include "efs_fuse/support.h"
 #include <assert.h>
 #include <errno.h>
@@ -291,7 +292,7 @@ static void third_fetch_is_busy(void)
     term_name(name, sizeof(name), "p2");
     as_caller(1005, 2005, 0);
     off_t size;
-    assert(stat_size(300, name, &size) == -EBUSY && rpc_calls == calls); /* no RPC sent */
+    assert(stat_size(300, name, &size) == -EFS_ERRNO_FIND_LIMIT && rpc_calls == calls); /* no RPC sent */
     pthread_mutex_lock(&stub_mu);
     rpc_hold = 0;
     pthread_cond_broadcast(&stub_cv);
@@ -324,9 +325,9 @@ static void close_is_not_refused_at_fetch_limit(void)
     as_caller(1005, 2005, 0);
     off_t size;
     t_admit = 1; /* a wrongly admitted probe returns at once instead of parking; rpc_hold and both parked fetches stay */
-    assert(stat_size(300, fetch, &size) == -EBUSY && rpc_calls == calls); /* a fetch is refused */
-    assert(stat_size(300, zero, &size) == -EBUSY && rpc_calls == calls);
-    assert(stat_size(300, next, &size) == -EBUSY && rpc_calls == calls);
+    assert(stat_size(300, fetch, &size) == -EFS_ERRNO_FIND_LIMIT && rpc_calls == calls); /* a fetch is refused */
+    assert(stat_size(300, zero, &size) == -EFS_ERRNO_FIND_LIMIT && rpc_calls == calls);
+    assert(stat_size(300, next, &size) == -EFS_ERRNO_FIND_LIMIT && rpc_calls == calls);
     assert(stat_size(300, shut, &size) == 0 && rpc_calls == calls + 1); /* the close reached the server */
     t_admit = 0;
     pthread_mutex_lock(&stub_mu);
@@ -391,13 +392,13 @@ static void *churn(void *arg)
         fuse_ino_t q;
         off_t size;
         int rc = open_copy(500, (i & 1) ? own : shared, &copy);
-        if (rc == -EBUSY) continue; /* fetch limit */
+        if (rc == -EFS_ERRNO_FIND_LIMIT) continue; /* fetch limit */
         assert(rc == 0 && !strncmp(copy, prefix, strlen(prefix)));
         free(copy);
         rc = find_res_intern(500, "/.find/x", shared, &q);
-        assert(rc == 0 || rc == -EBUSY);
+        assert(rc == 0 || rc == -EFS_ERRNO_FIND_LIMIT);
         rc = stat_size(500, own, &size);
-        assert(rc == 0 || rc == -EBUSY);
+        assert(rc == 0 || rc == -EFS_ERRNO_FIND_LIMIT);
     }
     return NULL;
 }

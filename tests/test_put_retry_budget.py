@@ -48,7 +48,7 @@ static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static int efs_client_rpc_past_deadline(void){return deadline&&report_clock_ms()>=deadline;}
 static int efs_client_put_admit(efs_ino_t ino,uint32_t ci,const efs_node_id_t nodes[3],const uint8_t checksums[3][EFS_SUM_SIZE],uint32_t len,uint32_t off,uint32_t dlen,struct efs_put_ticket *t)
-{(void)checksums;assert(ino==1&&!ci&&len==1&&!off&&!dlen&&(nodes[2]==3||nodes[2]==4)&&(deadline||efs_wait_current()));admitted_on[admits%8]=nodes[2];admits++;if(admit_rc)return admit_rc;memset(t,0,sizeof(*t));t->ino=ino;t->object=77;t->id.seq=admits;memcpy(t->nodes,nodes,12);return EFS_OK;}
+{(void)checksums;assert(ino==1&&!ci&&len==1&&!off&&!dlen&&(nodes[2]==3||nodes[2]==4)&&(deadline||efs_wait_current()));admitted_on[admits%8]=nodes[2];admits++;if(admit_rc)return admit_rc;memset(t,0,sizeof(*t));t->ino=ino;t->order=321;t->object=77;t->id.seq=admits;memcpy(t->nodes,nodes,12);return EFS_OK;}
 static void efs_client_put_release(uint64_t seq,int landed){assert(seq==admits&&!landed);releases++;}
 /* K34: down_third marks member 3 down in this client; reprobe_ok says
  * whether it answers a probe. */
@@ -89,12 +89,19 @@ static __thread uint64_t g_put_refusals; /* the refusals this thread's PUTs read
 static int cluster_full,final_full; /* no stripe by the latest answers / by final verdicts */
 static int put_full_cluster(int refused){return final_full||(refused&&cluster_full);}
 static unsigned kept;static void put_full_stored(void){kept++;} /* a chunk was stored */
+static unsigned quota_notices, quota_waiting;
+static int put_win_quota(efs_ino_t ino, uint32_t ci, uint64_t seq, int final)
+{
+    assert(ino == 1 && ci == 0 && seq == 321 && two_full);
+    quota_notices += final;
+    return quota_waiting;
+}
 static int put_full_slots_final(const efs_node_id_t *n,uint32_t mask){(void)n;assert(mask);return final_at&&calls>=final_at;}
 static unsigned backs;static void node_note_back(efs_node_id_t n){(void)n;backs++;}
 /* B5: a full member's slot moves to the spare (node 4) while one is left. */
 static unsigned aways,stripes,drops;static int stripe_rc=EFS_OK,degrade_hard;
 static void node_note_away(efs_node_id_t n){assert(n>=1&&n<=3);aways++;} /* K585: also the failed ones of a PUT under two acks */
-static void reroute_untried_fragments(efs_ino_t i,uint32_t c,efs_node_id_t *n){(void)i;(void)c;if((fulls||aways)&&spare_left&&n[2]==3){n[2]=4;spare_left--;}}
+static void reroute_untried_fragments(efs_ino_t i,uint32_t c,efs_node_id_t *n,uint32_t avoid){(void)i;(void)c;(void)avoid;if((fulls||aways)&&spare_left&&n[2]==3){n[2]=4;spare_left--;}}
 /* K35: every acknowledged object is recorded with its acknowledgements. */
 static unsigned held; /* fragments the last recorded stripe has an acknowledgement for */
 static int efs_client_stripe_note(const struct efs_put_ticket *t,const uint64_t *seq,const uint64_t *epoch,const uint64_t *ack)
@@ -438,12 +445,19 @@ int main(int argc,char **argv){
   calls=0;sibling=1;final_at=2000;from=stepped;n0=notes;
   assert(PUT(&t)==EFS_ERR_QUOTA&&calls>128&&calls<2000&&ENDS_B_AFTER(from)&&notes==n0);
   /* the same for a QUOTA attempt (two full members), renewed by a fragment of its own */
+  assert(!quota_notices);
   full_slot=-1;two_full=1;ack_at=300;calls=0;from=stepped;
   assert(PUT(&t)==EFS_ERR_QUOTA&&calls<2000&&acked_ms>from&&ENDS_B_AFTER(acked_ms));
+  assert(!quota_notices); /* the outer owner alone publishes terminal QUOTA */
   /* so a PUT past B from its start but not from its last acknowledgement still succeeds */
   quota_recover_after=800;calls=0;from=stepped;
   assert(PUT(&t)==EFS_OK&&calls==801&&stepped-from>EFS_WAIT_B_MS);
-  two_full=0;ack_at=0;sibling=0;
+  assert(!quota_notices); /* 800 refusals and recovery must not wake a waiter as full */
+  quota_waiting=1;quota_recover_after=1;calls=0;
+  assert(PUT(&t)==EFS_OK&&calls==2&&!quota_notices); /* first refusal is recoverable even with a waiter */
+  quota_recover_after=0;calls=0;
+  assert(PUT(&t)==EFS_ERR_QUOTA&&calls==2&&!quota_notices); /* owner ends before notifying */
+  quota_waiting=0;two_full=0;ack_at=0;sibling=0;
   /* a PUT that succeeds under a call's 30 s still does: room returns late, with that deadline and with none */
   full_slot=2;quota_recover_after=500;
   for(int d=0;d<2;d++){calls=0;deadline=d?0:stepped+EFS_WAIT_B_MS;assert(PUT(&t)==EFS_OK&&calls==501&&notes==n0);}

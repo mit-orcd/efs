@@ -6065,14 +6065,15 @@ static int spare_reprobe(efs_node_id_t id)
  * members, so a down node's share spreads over all of them rather than
  * the first in the list. */
 static void reroute_untried_fragments(efs_ino_t ino, uint32_t chunk_index,
-                                      efs_node_id_t nodes[EFS_NUM_FRAGMENTS])
+                                      efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
+                                      uint32_t avoid)
 {
     efs_node_id_t live[EFS_MAX_NODES], away[EFS_MAX_NODES], down[EFS_MAX_NODES];
     uint32_t nlive = 0, naway = 0, ndown = 0;
     int built = 0, probed = 0;
 
     for (int i = 0; i < EFS_NUM_FRAGMENTS; i++) {
-        int bad = (nodes[i] == 0) || efs_client_node_is_down(nodes[i]) ||
+        int bad = (avoid & (1u << i)) || (nodes[i] == 0) || efs_client_node_is_down(nodes[i]) ||
                   node_is_full(nodes[i]) || node_is_away(nodes[i]);
         if (!bad)
             continue;
@@ -6082,7 +6083,12 @@ static void reroute_untried_fragments(efs_ino_t ino, uint32_t chunk_index,
              * down[] the down-marked ones, probed before that (K39). */
             for (uint32_t n = 0; n < g_client.node_count && nlive < EFS_MAX_NODES; n++) {
                 efs_node_id_t id = g_client.nodes[n].id;
-                if (id == 0 || node_is_full(id))
+                /* Also exclude this placement's old refusals from every
+                 * spare list, without extending a shared full mark. */
+                int skip = 0;
+                for (int j = 0; j < EFS_NUM_FRAGMENTS; j++)
+                    skip |= (avoid & (1u << j)) && nodes[j] == id;
+                if (skip || id == 0 || node_is_full(id))
                     continue;
                 if (efs_client_node_is_down(id))
                     down[ndown++] = id;
@@ -6194,7 +6200,8 @@ static int put_full_member(efs_node_id_t id)
 }
 
 /* Retries reuse the ticket: same object name, placement and bytes.
- * *quota_mask gets the slots whose member refused the object as full.
+ * *quota_mask identifies fresh full replies on the final attempt.
+ * *full_mask also includes earlier refusals that still require a spare.
  * On EFS_OK seq/epoch hold each acknowledged slot's acknowledgement (0 for
  * the slot of a degraded acknowledgement) and *unreachable_mask the
  * missing slot when its member failed hard (connect, send, reply), not by
@@ -6202,7 +6209,7 @@ static int put_full_member(efs_node_id_t id)
  * that failed hard with no acknowledgement (K585). */
 static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
                                       const uint8_t *fragments[EFS_NUM_FRAGMENTS],
-                                      uint32_t *quota_mask,
+                                      uint32_t *quota_mask, uint32_t *full_mask,
                                       uint64_t seq[EFS_NUM_FRAGMENTS],
                                       uint64_t epoch[EFS_NUM_FRAGMENTS],
                                       uint64_t pos[EFS_NUM_FRAGMENTS],
@@ -6221,7 +6228,7 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
     int quota[EFS_NUM_FRAGMENTS] = {0, 0, 0};
     int hard_attempts = 0, resent = 0;
     uint32_t refused = 0; /* K176: slots whose member answered "full" to any attempt */
-    *quota_mask = 0;
+    *quota_mask = *full_mask = 0;
     for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
         seq[i] = epoch[i] = pos[i] = 0;
     int reprobed = 0, quota_waited = 0;
@@ -6231,6 +6238,7 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
     const int scoped = efs_wait_current() != NULL;
     for (int attempt = 1, counted = 0; counted < 128; attempt++, counted++) {
         int had = acked[0] + acked[1] + acked[2];
+        uint32_t prior_quota = *quota_mask;
         memset(quota, 0, sizeof(quota));
         *quota_mask = 0;
         *unreachable_mask = 0; /* K385: this attempt's hard failures, never an earlier one's */
@@ -6245,6 +6253,7 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
             if (quota[i] && !acked[i])
                 *quota_mask |= 1u << i;
         }
+        *full_mask = *quota_mask;
         refused |= *quota_mask;
         if (*quota_mask && (rc == EFS_OK || rc == EFS_ERR_QUOTA) &&
             !put_quota_has_spares(nodes, *quota_mask) && !quota_waited) {
@@ -6288,11 +6297,14 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
                                    (failed[slot] == 2 ||
                                     (failed[slot] == 1 && efs_client_rpc_past_deadline())) &&
                                    ((refused & missing) || put_full_member(nodes[slot]));
-            if (unanswered) *quota_mask |= missing;
-            if (missing & *quota_mask) rc = EFS_ERR_QUOTA;
+            /* K413: a prior refusal still prevents a degraded write (K176).
+             * Only this attempt's replies may renew the placement marks. */
+            if (unanswered) *full_mask |= missing;
+            const uint32_t full = *full_mask;
+            if (missing & full) rc = EFS_ERR_QUOTA;
             if (rc == EFS_ERR_QUOTA) {
-                if (put_quota_has_spares(nodes, *quota_mask)) return rc;
-                if (put_full_slots_final(nodes, *quota_mask) || efs_client_rpc_past_deadline() ||
+                if (put_quota_has_spares(nodes, full)) return rc;
+                if (put_full_slots_final(nodes, full) || efs_client_rpc_past_deadline() ||
                     (scoped && own_wait_expired(own)) ||
                     EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(PUT_FULL_ASK_MS * 1000)) != EFS_OK)
                     return rc;
@@ -6336,6 +6348,13 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
                                    failed[mi]);
         }
         if (rc == EFS_ERR_QUOTA && *quota_mask && !put_quota_has_spares(nodes, *quota_mask)) {
+            /* K481: give a transient refusal its normal paced retry. If
+             * the same quorum explicitly refuses again with no spare and
+             * a flush owns or awaits this snapshot, end this placement.
+             * Only dcache_put_now publishes a terminal quota result. */
+            if (__builtin_popcount(prior_quota & *quota_mask) >= 2 &&
+                put_win_quota(ino, chunk_index, ticket->order, 0))
+                return rc;
             if (put_full_slots_final(nodes, *quota_mask) || efs_client_rpc_past_deadline() ||
                 (scoped && own_wait_expired(own)) ||
                 EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(PUT_FULL_ASK_MS * 1000)) != EFS_OK)
@@ -6463,7 +6482,7 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
     int rc = EFS_OK;
     if (efs_client_rpc_past_deadline()) rc = EFS_ERR_BUSY;
     /* Only an object that has never been sent can change placement. */
-    if (rc == EFS_OK) reroute_untried_fragments(ino, chunk_index, nodes);
+    if (rc == EFS_OK) reroute_untried_fragments(ino, chunk_index, nodes, 0);
     /* 2+1 EC requires 3 distinct nodes. On a 1-2 node ring placement wraps and
      * two fragments land on one machine, so a "2-ack quorum" can be a single
      * disk — losing that node loses the chunk. Refuse rather than store
@@ -6484,7 +6503,7 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
      * collected as an abandoned upload). With no such member left, QUOTA:
      * ENOSPC, never a two-fragment acknowledgement. */
     for (int placement = 0; rc == EFS_OK; placement++) {
-        uint32_t quota_mask = 0, away_mask = 0;
+        uint32_t quota_mask = 0, full_mask = 0, away_mask = 0;
         uint64_t ack_seq[EFS_NUM_FRAGMENTS], ack_epoch[EFS_NUM_FRAGMENTS],
             ack_pos[EFS_NUM_FRAGMENTS];
         efs_put_snap_order = snap_order;
@@ -6495,8 +6514,8 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
         if (rc != EFS_OK)
             break;
         struct efs_put_phase_token run_phase=efs_put_phase_begin(EFS_PP_RUN);
-        rc = put_fragments_parallel_run(ticket, fragments, &quota_mask, ack_seq, ack_epoch,
-                                        ack_pos, &away_mask, &own);
+        rc = put_fragments_parallel_run(ticket, fragments, &quota_mask, &full_mask,
+                                        ack_seq, ack_epoch, ack_pos, &away_mask, &own);
         efs_put_phase_end(run_phase,rc);
         /* K585: under two acknowledgements, from this run and not from a later step. */
         const int below = (rc == EFS_ERR_NET || rc == EFS_ERR_NO_QUORUM) && away_mask;
@@ -6513,7 +6532,7 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
             for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
                 if (away_mask & (1u << i))
                     node_note_away(nodes[i]);
-            reroute_untried_fragments(ino, chunk_index, nodes);
+            reroute_untried_fragments(ino, chunk_index, nodes, 0);
             int moved = 1;
             for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
                 if ((away_mask & (1u << i)) && nodes[i] == before[i])
@@ -6548,20 +6567,28 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
         efs_client_put_release(ticket->id.seq, 0);
         /* K585: members that failed hard are placed around as a full one is, inside this PUT's own wait. */
         const int gone = below && !(efs_wait_current() && own_wait_expired(&own));
-        if ((!gone && (rc != EFS_ERR_QUOTA || !quota_mask)) || placement >= EFS_NUM_FRAGMENTS - 1 ||
-            efs_client_rpc_past_deadline())
+        /* K413: the EC width bounds outage retries, not the number of
+         * members that can explicitly refuse a placement. Give each spare
+         * a chance within the same PUT budget, even if marks later expire. */
+        if (gone) {
+            if (placement >= EFS_NUM_FRAGMENTS - 1) break;
+        } else if (rc != EFS_ERR_QUOTA || !full_mask ||
+                   placement >= EFS_MAX_NODES - EFS_NUM_FRAGMENTS ||
+                   (efs_wait_current() && own_wait_expired(&own))) {
             break;
-        const uint32_t mask = gone ? away_mask : quota_mask;
+        }
+        if (efs_client_rpc_past_deadline()) break;
+        const uint32_t mask = gone ? away_mask : full_mask;
         efs_node_id_t before[EFS_NUM_FRAGMENTS];
         memcpy(before, nodes, sizeof(before));
         for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
             if (mask & (1u << i)) {
                 if (gone)
                     node_note_away(nodes[i]);
-                else
+                else if (quota_mask & (1u << i))
                     node_note_full(nodes[i]);
             }
-        reroute_untried_fragments(ino, chunk_index, nodes);
+        reroute_untried_fragments(ino, chunk_index, nodes, gone ? 0 : full_mask);
         int usable = 0;
         for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
             usable += !(mask & (1u << i)) ||
@@ -7706,6 +7733,8 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
     return EFS_OK;
 }
 
+static void reclaim_kick(int stored);
+
 static int dcache_put_now(efs_ino_t ino, uint32_t ci, const uint8_t *chunk,
                           uint32_t chunk_size, uint64_t base_gen,
                           uint64_t snap_seq, uint32_t snap_end,
@@ -7717,8 +7746,11 @@ static int dcache_put_now(efs_ino_t ino, uint32_t ci, const uint8_t *chunk,
     rc = dcache_put_now_budgeted(ino, ci, chunk, chunk_size, base_gen,
                                   snap_seq, snap_end, delta_off, delta_len, obs);
     efs_buf_drain_leave();
-    if (rc == EFS_OK) /* K249: its record, if it made one, is marked (7031): a stored chunk's wait ends here */
-        put_win_marked(ino, ci, snap_seq);
+    if (rc == EFS_OK) {
+        put_win_marked(ino, ci, snap_seq); /* K249: the record is marked */
+        reclaim_kick(1);
+    } else if (rc == EFS_ERR_QUOTA)
+        put_win_quota(ino, ci, snap_seq, 1);
     return rc;
 }
 
@@ -8370,7 +8402,7 @@ again:
 
 /* Bounded caller-controlled pressure walk: identities, never entry pointers.
  * Also select clean PUT-complete bodies whose REPORT has not committed. */
-efs_ino_t efs_dcache_pressure_ino(efs_ino_t after)
+efs_ino_t efs_dcache_pressure_scan(efs_ino_t after, int any)
 {
     efs_ino_t found = 0;
     dcache_ensure();
@@ -8385,8 +8417,13 @@ efs_ino_t efs_dcache_pressure_ino(efs_ino_t after)
                 for (struct dcache_ent *e = &g_dcache.e[s]; e; e = e->next) {
                     if ((e->data || e->object_gen) && dcache_keep_on_drop(e)) {
                         retained = 1;
-                        if (e->ino > after && (!found || e->ino < found))
+                        if (e->ino > after && (!found || e->ino < found)) {
                             found = e->ino;
+                            if (any) {
+                                pthread_mutex_unlock(&g_dcache.shard[sh]);
+                                return found;
+                            }
+                        }
                     }
                 }
                 /* Never clear just because this inode is before the cursor. */
@@ -8398,6 +8435,11 @@ efs_ino_t efs_dcache_pressure_ino(efs_ino_t after)
         pthread_mutex_unlock(&g_dcache.shard[sh]);
     }
     return found;
+}
+
+efs_ino_t efs_dcache_pressure_ino(efs_ino_t after)
+{
+    return efs_dcache_pressure_scan(after, 0);
 }
 
 /* First 4k to a chunk: load the published base NOW (one GET), patch the 4k,
@@ -11030,7 +11072,38 @@ int efs_client_unit_gate_wait(efs_ino_t ino, uint64_t offset, uint64_t len,
     int rc = EFS_OK;
 
     pthread_mutex_lock(&g_unit_mu);
-    while (rc == EFS_OK && unit_gated(ino, offset, len)) {
+    while (rc == EFS_OK) {
+        if (!unit_gated(ino, offset, len)) {
+            /* K439: both write paths dropped their admission credits. Look
+             * again under the unit lock, as the discard may already be over.
+             * A writer's exit wakes g_unit_cv. A PUT's close wakes its own
+             * window, including on failure. Never wait for it under this lock. */
+            uint32_t lo = UINT32_MAX, hi = 0;
+            int writers = 0;
+            (void)unit_range(offset, len, &lo, &hi);
+            struct unit_ino *u = unit_find(ino, 0);
+            for (uint32_t k = 0; u && k < u->n; k++) {
+                const struct unit_span *sp = &u->span[k];
+                if (!sp->dead || sp->lo > hi || sp->hi < lo)
+                    continue;
+                if (sp->writers) {
+                    writers = 1;
+                    break;
+                }
+                /* A later upload must not extend this wait. */
+                uint64_t mark = put_win_mark();
+                for (uint64_t c = sp->lo; c <= sp->hi; c++) {
+                    uint32_t ci = (uint32_t)c;
+                    if (!put_win_open_in(ino, ci, ci))
+                        continue;
+                    pthread_mutex_unlock(&g_unit_mu);
+                    rc = put_win_wait_ci_mark(ino, ci, mark, EFS_WAIT_B_MS);
+                    return rc < 0 ? rc : EFS_OK; /* retry admission from scratch */
+                }
+            }
+            if (!writers)
+                break;
+        }
         if (!w->since_ms) {
             efs_wait_begin(w);
             t_gate_seen = g_unit_raised;
@@ -11100,6 +11173,11 @@ int efs_client_unit_begin(efs_ino_t ino, uint64_t offset, uint64_t len,
     for (k = 0; k < u->n; ) {
         if (!u->span[k].dead || u->span[k].lo > hi || u->span[k].hi < lo) {
             k++;
+        } else if (u->span[k].writers || put_win_open_in(ino, u->span[k].lo, u->span[k].hi)) {
+            /* A REPORT cannot finish an in-flight PUT or writer. Hand off
+             * to the gate wait before touching any of the new bytes. */
+            pthread_mutex_unlock(&g_unit_mu);
+            return EFS_ERR_BUSY;
         } else if (unit_empty(ino, &u->span[k])) {
             __atomic_sub_fetch(&g_unit_dead, 1, __ATOMIC_RELEASE);
             u->span[k] = u->span[--u->n];
@@ -13116,6 +13194,10 @@ static struct {
     uint64_t kicks;
     uint64_t empty_kicks;
     int64_t empty_until_ns;
+    int put_stalled; /* under mu: leftover complete credits cannot retry a failed batch */
+    uint64_t stores; /* K429: successful foreground and background PUTs */
+    int wake_on_store;
+    uint64_t stalled_kicks; /* the failed walk's kick, independent of later empty walks */
     /* Full-chunk overwrites waiting to be PUT before close (W30). */
     uint64_t complete;
     /* dcache_kick_complete calls, never lowered: a walk that found nothing
@@ -13201,8 +13283,9 @@ static void *dcache_reclaim_main(void *arg)
              * since: the dirty set is fresh-file chunks, not our work.
              * A complete-chunk kick is work even under the cap. */
             kicks = __atomic_load_n(&g_reclaim.kicks, __ATOMIC_SEQ_CST);
-            if (__atomic_load_n(&g_reclaim.complete, __ATOMIC_SEQ_CST) == 0 &&
-                kicks == g_reclaim.empty_kicks) {
+            if ((g_reclaim.put_stalled && kicks == g_reclaim.stalled_kicks) ||
+                (kicks == g_reclaim.empty_kicks &&
+                 __atomic_load_n(&g_reclaim.complete, __ATOMIC_SEQ_CST) == 0)) {
                 pthread_cond_wait(&g_reclaim.cv, &g_reclaim.mu);
                 __atomic_sub_fetch(&g_reclaim.waiters, 1, __ATOMIC_SEQ_CST);
                 continue;
@@ -13224,7 +13307,14 @@ static void *dcache_reclaim_main(void *arg)
         }
         if (g_reclaim.shutdown)
             break;
+        /* The stalled batch has a new kick and this walk takes its retry.
+         * A peer finishing an older batch must leave that wake armed. */
+        if (g_reclaim.put_stalled) {
+            g_reclaim.put_stalled = 0;
+            __atomic_store_n(&g_reclaim.wake_on_store, 0, __ATOMIC_SEQ_CST);
+        }
         kicks_seen = __atomic_load_n(&g_reclaim.kicks, __ATOMIC_SEQ_CST);
+        uint64_t stores_seen = __atomic_load_n(&g_reclaim.stores, __ATOMIC_SEQ_CST);
         uint64_t retires_seen = __atomic_load_n(&g_reclaim.retires, __ATOMIC_SEQ_CST);
         /* Before any PUT of this walk: if the store is full, their tickets' retirements must find no park to end. */
         int was_at_mark = __atomic_exchange_n(&g_reclaim.at_mark, 0, __ATOMIC_SEQ_CST);
@@ -13234,7 +13324,9 @@ static void *dcache_reclaim_main(void *arg)
         uint64_t low = g_reclaim.lim - g_reclaim.lim / 8;
         int refused = 0;
         uint32_t claimed = 0, whole = 0, stored = 0;
-        int crowded = 0;
+        int crowded = 0, failed_rc = EFS_OK;
+        efs_ino_t failed_ino = 0;
+        uint32_t failed_ci = 0;
         /* Up to one pipeline of chunks claimed here, then each stolen and
          * PUT in its own pool worker: a steal that waits (a merge-base fetch,
          * a buffer under pressure, a fault hold) holds up only its own chunk,
@@ -13357,6 +13449,12 @@ static void *dcache_reclaim_main(void *arg)
                 jrc = jobs[i].rc;
                 crowded += jrc == EFS_ERR_BUSY && efs_client_put_stream_crowded(jobs[i].ino, jobs[i].ci);
                 stored += jrc == EFS_OK;
+                if (failed_rc == EFS_OK && jrc != EFS_OK && jrc != EFS_ERR_BUSY &&
+                    jrc != EFS_ERR_DRAIN_BUDGET) {
+                    failed_rc = jrc;
+                    failed_ino = jobs[i].ino;
+                    failed_ci = jobs[i].ci;
+                }
                 claimed++;
                 whole += (uint32_t)whole_of[i];
                 /* A real error from another job must not be hidden by a budget cut. */
@@ -13395,7 +13493,24 @@ static void *dcache_reclaim_main(void *arg)
             if (__atomic_load_n(&g_reclaim.retires, __ATOMIC_SEQ_CST) != retires_seen)
                 __atomic_add_fetch(&g_reclaim.kicks, 1, __ATOMIC_SEQ_CST);
         }
-        if (npopped == 0 || refused || parked_at_mark) {
+        /* K429: a failed PUT leaves the chunk dirty. Stop after one batch
+         * without progress. Keep the whole-chunk credits for the next kick
+         * and let a successful peer resume draining. BUSY and budget cuts
+         * alone are transient, and quota and stream parks have their own rules. */
+        int stalled = !refused && !stored && failed_rc != EFS_OK;
+        int log_stall = stalled && !g_reclaim.put_stalled;
+        if (stalled && (log_stall || (int64_t)(kicks_seen - g_reclaim.stalled_kicks) > 0))
+            g_reclaim.stalled_kicks = kicks_seen;
+        if (stalled) {
+            g_reclaim.put_stalled = 1;
+            /* Arm before rechecking. A foreground drain can finish while
+             * this batch fails, even with every writer waiting for room. */
+            __atomic_store_n(&g_reclaim.wake_on_store, 1, __ATOMIC_SEQ_CST);
+            if (__atomic_load_n(&g_reclaim.stores, __ATOMIC_SEQ_CST) != stores_seen &&
+                __atomic_exchange_n(&g_reclaim.wake_on_store, 0, __ATOMIC_SEQ_CST))
+                __atomic_add_fetch(&g_reclaim.kicks, 1, __ATOMIC_SEQ_CST);
+        }
+        if (npopped == 0 || refused || parked_at_mark || stalled) {
             /* Kicks that arrived during the sweep stay unconsumed:
              * kicks_seen was read before the walk. */
             if ((int64_t)(g_reclaim.empty_kicks - kicks_seen) < 0)
@@ -13409,6 +13524,12 @@ static void *dcache_reclaim_main(void *arg)
             g_reclaim.empty_kicks =
                 __atomic_load_n(&g_reclaim.kicks, __ATOMIC_SEQ_CST) - 1;
         }
+        if (log_stall) {
+            pthread_mutex_unlock(&g_reclaim.mu);
+            fprintf(stderr, "dcache reclaim parked ino=%llu chunk=%u rc=%d attempts=%d\n",
+                    (unsigned long long)failed_ino, failed_ci, failed_rc, npopped);
+            pthread_mutex_lock(&g_reclaim.mu);
+        }
         if (g_reclaim.shutdown)
             pthread_cond_broadcast(&g_reclaim.cv); /* reclaim_stop waits */
     }
@@ -13419,8 +13540,16 @@ static void *dcache_reclaim_main(void *arg)
 /* One kick: count it, wake one parked worker if there is one. Busy
  * workers re-read `kicks`/`complete` at their loop head and need no
  * signal; taking `mu` for them put the FUSE thread behind the pool. */
-static void reclaim_kick(void)
+static void reclaim_kick(int stored)
 {
+    /* K429: one success releases a failed batch. A permanent failure
+     * must not kick itself, nor should a success end a quota park. */
+    if (stored) {
+        __atomic_add_fetch(&g_reclaim.stores, 1, __ATOMIC_SEQ_CST);
+        if (!__atomic_load_n(&g_reclaim.wake_on_store, __ATOMIC_SEQ_CST) ||
+            !__atomic_exchange_n(&g_reclaim.wake_on_store, 0, __ATOMIC_SEQ_CST))
+            return;
+    }
     __atomic_add_fetch(&g_reclaim.kicks, 1, __ATOMIC_SEQ_CST);
     if (__atomic_load_n(&g_reclaim.waiters, __ATOMIC_SEQ_CST) == 0)
         return;
@@ -13434,7 +13563,7 @@ static void reclaim_retired(void)
 {
     __atomic_add_fetch(&g_reclaim.retires, 1, __ATOMIC_SEQ_CST);
     if (__atomic_exchange_n(&g_reclaim.at_mark, 0, __ATOMIC_SEQ_CST))
-        reclaim_kick();
+        reclaim_kick(0);
 }
 
 static void dcache_reclaim_start(void)
@@ -13458,7 +13587,7 @@ static void dcache_kick_complete(void)
     /* full_kicks first: a walk that takes this count away must see it. */
     __atomic_add_fetch(&g_reclaim.full_kicks, 1, __ATOMIC_SEQ_CST);
     __atomic_add_fetch(&g_reclaim.complete, 1, __ATOMIC_SEQ_CST);
-    reclaim_kick();
+    reclaim_kick(0);
 }
 
 void efs_dcache_maybe_reclaim(void)
@@ -13477,7 +13606,7 @@ void efs_dcache_maybe_reclaim(void)
     if (dirty <= lim)
         return;
     pthread_once(&g_reclaim_once, dcache_reclaim_start);
-    reclaim_kick();
+    reclaim_kick(0);
     /* Inline assistance at 2x the soft target: the background pool is
      * drain-limited (a partial-entry flush is a GET+PUT at disk latency).
      * Allocation admission is the hard bound; this only helps throughput.
