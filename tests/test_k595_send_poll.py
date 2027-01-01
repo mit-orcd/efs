@@ -195,9 +195,9 @@ int main(void){
  /* the same through the retry loop: four attempts and its pauses, no sooner than with one poll per member */
  cell="all full, retry loop";puts(cell);setup();fill(0);fill(1);fill(2);{
   struct efs_put_ticket ticket={.ino=1,.ci=0,.nodes={1,2,3},.fragment_len=1};
-  static const uint8_t byte=9;const uint8_t *fr[3]={&byte,&byte,&byte};uint32_t quota=0,unreachable=0;uint64_t seq[3],epoch[3],pos[3];
+  static const uint8_t byte=9;const uint8_t *fr[3]={&byte,&byte,&byte};uint32_t quota=0,full=0,unreachable=0;uint64_t seq[3],epoch[3],pos[3];
   deadline=report_clock_ms()+30000;uint64_t from=report_clock_ms();
-  rc=put_fragments_parallel_run(&ticket,fr,&quota,seq,epoch,pos,&unreachable,NULL);
+  rc=put_fragments_parallel_run(&ticket,fr,&quota,&full,seq,epoch,pos,&unreachable,NULL);
   uint64_t took=report_clock_ms()-from;printf("  rc=%d releases=%d blocked_ms=%llu took_ms=%llu\n",rc,nev,(unsigned long long)blocked_ms,(unsigned long long)took);
   CHECK(rc==EFS_ERR_NO_QUORUM&&nev==12&&!fails&&!unreachable);CHECK(blocked_ms>=1190&&took>=1890&&took<2700);}done();
  /* all three full, one drains at 150 ms: it is sent to then */

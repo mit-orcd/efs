@@ -116,16 +116,16 @@ int efs_client_put_admit(efs_ino_t ino, uint32_t ci, efs_node_id_t *nodes,
 static int mode;
 static unsigned runs;
 int put_fragments_parallel_run(struct efs_put_ticket *t, const uint8_t *frag[EFS_NUM_FRAGMENTS],
-                               uint32_t *quota_mask, uint64_t *seq, uint64_t *ep, uint64_t *pos,
+                               uint32_t *quota_mask, uint32_t *full_mask, uint64_t *seq, uint64_t *ep, uint64_t *pos,
                                uint32_t *away_mask, struct efs_wait *own)
 {
     (void)t; (void)frag; (void)seq; (void)ep; (void)pos; (void)own;
     runs++;
-    *quota_mask = 0;
+    *quota_mask = *full_mask = 0;
     *away_mask = 0;
     if (mode == 0) {
         if (last_nodes[0] == 6) return EFS_OK;
-        *quota_mask = 1u;
+        *quota_mask = *full_mask = 1u;
         g_put_refusals++;
         return EFS_ERR_QUOTA;
     }
@@ -189,7 +189,7 @@ with tempfile.TemporaryDirectory(dir=str(root)) as d:
         print(f'  exit={rc_}')
 
 # K413: use K585's production retry loop, including K176's unanswered
-# path. Member 4 becomes available after the first attempt. In each arm
+# path. Member 4 becomes available after the first attempt. In the first two arms
 # there is exactly one full reply on this ticket, from member 1.
 other = root / 'tests/test_k585_replace_below_quorum.py'
 env = {'__file__': str(other)}
@@ -198,7 +198,10 @@ probe = env['code'].split('int main(int argc')[0]
 prefix, rest = probe.split('static int put_fragments_parallel_once(', 1)
 sig, rest = rest.split('{ (void)f;', 1)
 rest = rest.split('EFS_ERR_NET; }', 1)[1]
-probe = prefix + 'static int fresh;\nstatic int put_fragments_parallel_once(' + sig + r'''
+# Arm 2 starts with a full verdict from a previous ticket and no new reply.
+prefix = prefix.replace('static int put_full_member(efs_node_id_t id) { (void)id; return 0; }',
+                        'static int fresh; static int put_full_member(efs_node_id_t id) { return fresh == 2 && id == 1; }')
+probe = prefix + 'static int put_fragments_parallel_once(' + sig + r'''
 {
     (void)f; (void)pos;
     calls++;
@@ -206,14 +209,14 @@ probe = prefix + 'static int fresh;\nstatic int put_fragments_parallel_once(' + 
         failed[i] = 0;
         if (t->nodes[i] != 1) {
             if (!acked[i]) { acked[i] = 1; seq[i] = 10+i; epoch[i] = 9; }
-        } else if ((calls == 1 && !fresh) || (calls == 2 && fresh)) {
+        } else if ((calls == 1 && !fresh) || (calls == 2 && fresh == 1)) {
             quota[i] = 1;
             g_put_refusals++;
         } else {
-            failed[i] = fresh ? 3 : 2; /* BUSY before full, or silence after full */
+            failed[i] = fresh == 1 ? 3 : 2; /* BUSY before full, or silence after full */
         }
     }
-    down = calls == 1 ? 1u << 4 : 0;
+    down = calls == 1 && fresh != 2 ? 1u << 4 : 0;
     return EFS_OK;
 }
 ''' + rest + r'''
@@ -223,11 +226,11 @@ int main(int argc, char **argv)
     fresh = atoi(argv[1]);
     int rc = put(4, 0, 0, 0, 0);
     int marked = node_is_full(1);
-    printf("K413 fresh=%d replies_full=%llu marked=%d rc=%d calls=%u held=%u\\n",
+    printf("K413 fresh=%d replies_full=%llu marked=%d rc=%d calls=%u held=%u\n",
            fresh, (unsigned long long)g_put_refusals, marked, rc, calls, held);
-    assert(g_put_refusals == 1 && calls >= 2);
-    assert(rc != EFS_OK || (held == 3 && IN_STRIPE(4) && !IN_STRIPE(1)));
-    return marked != fresh;
+    assert(g_put_refusals == (fresh != 2) && calls >= 2);
+    assert(rc == EFS_OK && held == 3 && IN_STRIPE(4) && !IN_STRIPE(1));
+    return marked != (fresh == 1);
 }
 '''
 with tempfile.TemporaryDirectory() as d:
@@ -236,7 +239,7 @@ with tempfile.TemporaryDirectory() as d:
     subprocess.run(['cc', '-std=gnu11', '-D_GNU_SOURCE', '-pthread', '-DEFS_WAIT_HOOKS',
                     '-Iinclude', '-Isrc/client', str(p), 'src/client/progress.c',
                     'src/common/placement.c', '-o', str(p.with_suffix(''))], cwd=root, check=True)
-    for fresh in (0, 1):
+    for fresh in (0, 1, 2):
         r = subprocess.run([str(p.with_suffix('')), str(fresh)], timeout=10)
         outs[3 + fresh] = (r.returncode, [])
 assert all(rc == 0 for rc, _ in outs.values()), {m: rc for m, (rc, _) in outs.items()}

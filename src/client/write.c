@@ -6065,14 +6065,15 @@ static int spare_reprobe(efs_node_id_t id)
  * members, so a down node's share spreads over all of them rather than
  * the first in the list. */
 static void reroute_untried_fragments(efs_ino_t ino, uint32_t chunk_index,
-                                      efs_node_id_t nodes[EFS_NUM_FRAGMENTS])
+                                      efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
+                                      uint32_t avoid)
 {
     efs_node_id_t live[EFS_MAX_NODES], away[EFS_MAX_NODES], down[EFS_MAX_NODES];
     uint32_t nlive = 0, naway = 0, ndown = 0;
     int built = 0, probed = 0;
 
     for (int i = 0; i < EFS_NUM_FRAGMENTS; i++) {
-        int bad = (nodes[i] == 0) || efs_client_node_is_down(nodes[i]) ||
+        int bad = (avoid & (1u << i)) || (nodes[i] == 0) || efs_client_node_is_down(nodes[i]) ||
                   node_is_full(nodes[i]) || node_is_away(nodes[i]);
         if (!bad)
             continue;
@@ -6082,7 +6083,12 @@ static void reroute_untried_fragments(efs_ino_t ino, uint32_t chunk_index,
              * down[] the down-marked ones, probed before that (K39). */
             for (uint32_t n = 0; n < g_client.node_count && nlive < EFS_MAX_NODES; n++) {
                 efs_node_id_t id = g_client.nodes[n].id;
-                if (id == 0 || node_is_full(id))
+                /* Also exclude this placement's old refusals from every
+                 * spare list, without extending a shared full mark. */
+                int skip = 0;
+                for (int j = 0; j < EFS_NUM_FRAGMENTS; j++)
+                    skip |= (avoid & (1u << j)) && nodes[j] == id;
+                if (skip || id == 0 || node_is_full(id))
                     continue;
                 if (efs_client_node_is_down(id))
                     down[ndown++] = id;
@@ -6194,8 +6200,8 @@ static int put_full_member(efs_node_id_t id)
 }
 
 /* Retries reuse the ticket: same object name, placement and bytes.
- * *quota_mask identifies fresh full replies on the final attempt. A
- * retained QUOTA verdict after silence carries no placement mark.
+ * *quota_mask identifies fresh full replies on the final attempt.
+ * *full_mask also includes earlier refusals that still require a spare.
  * On EFS_OK seq/epoch hold each acknowledged slot's acknowledgement (0 for
  * the slot of a degraded acknowledgement) and *unreachable_mask the
  * missing slot when its member failed hard (connect, send, reply), not by
@@ -6203,7 +6209,7 @@ static int put_full_member(efs_node_id_t id)
  * that failed hard with no acknowledgement (K585). */
 static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
                                       const uint8_t *fragments[EFS_NUM_FRAGMENTS],
-                                      uint32_t *quota_mask,
+                                      uint32_t *quota_mask, uint32_t *full_mask,
                                       uint64_t seq[EFS_NUM_FRAGMENTS],
                                       uint64_t epoch[EFS_NUM_FRAGMENTS],
                                       uint64_t pos[EFS_NUM_FRAGMENTS],
@@ -6222,7 +6228,7 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
     int quota[EFS_NUM_FRAGMENTS] = {0, 0, 0};
     int hard_attempts = 0, resent = 0;
     uint32_t refused = 0; /* K176: slots whose member answered "full" to any attempt */
-    *quota_mask = 0;
+    *quota_mask = *full_mask = 0;
     for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
         seq[i] = epoch[i] = pos[i] = 0;
     int reprobed = 0, quota_waited = 0, quota_notified = 0;
@@ -6246,6 +6252,7 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
             if (quota[i] && !acked[i])
                 *quota_mask |= 1u << i;
         }
+        *full_mask = *quota_mask;
         refused |= *quota_mask;
         if (*quota_mask && (rc == EFS_OK || rc == EFS_ERR_QUOTA) &&
             !put_quota_has_spares(nodes, *quota_mask) && !quota_waited) {
@@ -6291,7 +6298,8 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
                                    ((refused & missing) || put_full_member(nodes[slot]));
             /* K413: a prior refusal still prevents a degraded write (K176).
              * Only this attempt's replies may renew the placement marks. */
-            const uint32_t full = unanswered ? missing : *quota_mask;
+            if (unanswered) *full_mask |= missing;
+            const uint32_t full = *full_mask;
             if (missing & full) rc = EFS_ERR_QUOTA;
             if (rc == EFS_ERR_QUOTA) {
                 if (put_quota_has_spares(nodes, full)) return rc;
@@ -6473,7 +6481,7 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
     int rc = EFS_OK;
     if (efs_client_rpc_past_deadline()) rc = EFS_ERR_BUSY;
     /* Only an object that has never been sent can change placement. */
-    if (rc == EFS_OK) reroute_untried_fragments(ino, chunk_index, nodes);
+    if (rc == EFS_OK) reroute_untried_fragments(ino, chunk_index, nodes, 0);
     /* 2+1 EC requires 3 distinct nodes. On a 1-2 node ring placement wraps and
      * two fragments land on one machine, so a "2-ack quorum" can be a single
      * disk — losing that node loses the chunk. Refuse rather than store
@@ -6494,7 +6502,7 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
      * collected as an abandoned upload). With no such member left, QUOTA:
      * ENOSPC, never a two-fragment acknowledgement. */
     for (int placement = 0; rc == EFS_OK; placement++) {
-        uint32_t quota_mask = 0, away_mask = 0;
+        uint32_t quota_mask = 0, full_mask = 0, away_mask = 0;
         uint64_t ack_seq[EFS_NUM_FRAGMENTS], ack_epoch[EFS_NUM_FRAGMENTS],
             ack_pos[EFS_NUM_FRAGMENTS];
         efs_put_snap_order = snap_order;
@@ -6505,8 +6513,8 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
         if (rc != EFS_OK)
             break;
         struct efs_put_phase_token run_phase=efs_put_phase_begin(EFS_PP_RUN);
-        rc = put_fragments_parallel_run(ticket, fragments, &quota_mask, ack_seq, ack_epoch,
-                                        ack_pos, &away_mask, &own);
+        rc = put_fragments_parallel_run(ticket, fragments, &quota_mask, &full_mask,
+                                        ack_seq, ack_epoch, ack_pos, &away_mask, &own);
         efs_put_phase_end(run_phase,rc);
         /* K585: under two acknowledgements, from this run and not from a later step. */
         const int below = (rc == EFS_ERR_NET || rc == EFS_ERR_NO_QUORUM) && away_mask;
@@ -6523,7 +6531,7 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
             for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
                 if (away_mask & (1u << i))
                     node_note_away(nodes[i]);
-            reroute_untried_fragments(ino, chunk_index, nodes);
+            reroute_untried_fragments(ino, chunk_index, nodes, 0);
             int moved = 1;
             for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
                 if ((away_mask & (1u << i)) && nodes[i] == before[i])
@@ -6563,23 +6571,23 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
          * a chance within the same PUT budget, even if marks later expire. */
         if (gone) {
             if (placement >= EFS_NUM_FRAGMENTS - 1) break;
-        } else if (rc != EFS_ERR_QUOTA || !quota_mask ||
+        } else if (rc != EFS_ERR_QUOTA || !full_mask ||
                    placement >= EFS_MAX_NODES - EFS_NUM_FRAGMENTS ||
                    (efs_wait_current() && own_wait_expired(&own))) {
             break;
         }
         if (efs_client_rpc_past_deadline()) break;
-        const uint32_t mask = gone ? away_mask : quota_mask;
+        const uint32_t mask = gone ? away_mask : full_mask;
         efs_node_id_t before[EFS_NUM_FRAGMENTS];
         memcpy(before, nodes, sizeof(before));
         for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
             if (mask & (1u << i)) {
                 if (gone)
                     node_note_away(nodes[i]);
-                else
+                else if (quota_mask & (1u << i))
                     node_note_full(nodes[i]);
             }
-        reroute_untried_fragments(ino, chunk_index, nodes);
+        reroute_untried_fragments(ino, chunk_index, nodes, gone ? 0 : full_mask);
         int usable = 0;
         for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
             usable += !(mask & (1u << i)) ||

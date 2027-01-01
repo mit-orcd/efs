@@ -100,7 +100,7 @@ static unsigned backs;static void node_note_back(efs_node_id_t n){(void)n;backs+
 /* B5: a full member's slot moves to the spare (node 4) while one is left. */
 static unsigned aways,stripes,drops;static int stripe_rc=EFS_OK,degrade_hard;
 static void node_note_away(efs_node_id_t n){assert(n>=1&&n<=3);aways++;} /* K585: also the failed ones of a PUT under two acks */
-static void reroute_untried_fragments(efs_ino_t i,uint32_t c,efs_node_id_t *n){(void)i;(void)c;if((fulls||aways)&&spare_left&&n[2]==3){n[2]=4;spare_left--;}}
+static void reroute_untried_fragments(efs_ino_t i,uint32_t c,efs_node_id_t *n,uint32_t avoid){(void)i;(void)c;(void)avoid;if((fulls||aways)&&spare_left&&n[2]==3){n[2]=4;spare_left--;}}
 /* K35: every acknowledged object is recorded with its acknowledgements. */
 static unsigned held; /* fragments the last recorded stripe has an acknowledgement for */
 static int efs_client_stripe_note(const struct efs_put_ticket *t,const uint64_t *seq,const uint64_t *epoch,const uint64_t *ack)
