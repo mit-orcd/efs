@@ -168,7 +168,7 @@ static void arm_unlock(int shard, void (*f)(void)) {
 /* `n` counts stand for chunks other sweepers took; wake the flush thread. */
 static void start_walk(uint64_t n) {
     __atomic_store_n(&g_reclaim.complete, n, __ATOMIC_SEQ_CST);
-    reclaim_kick();
+    reclaim_kick(0);
 }
 static void fill_behind(void) { dirty_chunk(0); dcache_kick_complete(); }
 /* waits until the creator has armed the pause (it holds ev_mu until it waits) */
@@ -267,7 +267,7 @@ int main(int argc, char **argv) {
         until(&parks, p + 1);
         expect("stream-full", 0, 1);
         p = parks_now();
-        reclaim_kick();
+        reclaim_kick(0);
         until(&parks, p + 1);
         expect("stream-full", 0, 2);
     } else if (!strcmp(argv[1], "taken-by-another")) {

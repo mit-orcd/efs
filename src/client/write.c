@@ -7732,6 +7732,8 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
     return EFS_OK;
 }
 
+static void reclaim_kick(int stored);
+
 static int dcache_put_now(efs_ino_t ino, uint32_t ci, const uint8_t *chunk,
                           uint32_t chunk_size, uint64_t base_gen,
                           uint64_t snap_seq, uint32_t snap_end,
@@ -7743,9 +7745,10 @@ static int dcache_put_now(efs_ino_t ino, uint32_t ci, const uint8_t *chunk,
     rc = dcache_put_now_budgeted(ino, ci, chunk, chunk_size, base_gen,
                                   snap_seq, snap_end, delta_off, delta_len, obs);
     efs_buf_drain_leave();
-    if (rc == EFS_OK) /* K249: its record, if it made one, is marked (7031): a stored chunk's wait ends here */
-        put_win_marked(ino, ci, snap_seq);
-    else if (rc == EFS_ERR_QUOTA)
+    if (rc == EFS_OK) {
+        put_win_marked(ino, ci, snap_seq); /* K249: the record is marked */
+        reclaim_kick(1);
+    } else if (rc == EFS_ERR_QUOTA)
         put_win_quota(ino, ci, snap_seq);
     return rc;
 }
@@ -13191,6 +13194,8 @@ static struct {
     uint64_t empty_kicks;
     int64_t empty_until_ns;
     int put_stalled; /* under mu: leftover complete credits cannot retry a failed batch */
+    uint64_t stores; /* K429: successful foreground and background PUTs */
+    int wake_on_store;
     uint64_t stalled_kicks; /* the failed walk's kick, independent of later empty walks */
     /* Full-chunk overwrites waiting to be PUT before close (W30). */
     uint64_t complete;
@@ -13302,6 +13307,7 @@ static void *dcache_reclaim_main(void *arg)
         if (g_reclaim.shutdown)
             break;
         kicks_seen = __atomic_load_n(&g_reclaim.kicks, __ATOMIC_SEQ_CST);
+        uint64_t stores_seen = __atomic_load_n(&g_reclaim.stores, __ATOMIC_SEQ_CST);
         uint64_t retires_seen = __atomic_load_n(&g_reclaim.retires, __ATOMIC_SEQ_CST);
         /* Before any PUT of this walk: if the store is full, their tickets' retirements must find no park to end. */
         int was_at_mark = __atomic_exchange_n(&g_reclaim.at_mark, 0, __ATOMIC_SEQ_CST);
@@ -13488,8 +13494,15 @@ static void *dcache_reclaim_main(void *arg)
         int log_stall = stalled && !g_reclaim.put_stalled;
         if (stalled && (log_stall || (int64_t)(kicks_seen - g_reclaim.stalled_kicks) > 0))
             g_reclaim.stalled_kicks = kicks_seen;
-        if (npopped)
+        if (npopped) {
             g_reclaim.put_stalled = stalled;
+            /* Arm before rechecking. A foreground drain can finish while
+             * this batch fails, even with every writer waiting for room. */
+            __atomic_store_n(&g_reclaim.wake_on_store, stalled, __ATOMIC_SEQ_CST);
+            if (stalled && __atomic_load_n(&g_reclaim.stores, __ATOMIC_SEQ_CST) != stores_seen &&
+                __atomic_exchange_n(&g_reclaim.wake_on_store, 0, __ATOMIC_SEQ_CST))
+                __atomic_add_fetch(&g_reclaim.kicks, 1, __ATOMIC_SEQ_CST);
+        }
         if (npopped == 0 || refused || parked_at_mark || stalled) {
             /* Kicks that arrived during the sweep stay unconsumed:
              * kicks_seen was read before the walk. */
@@ -13520,8 +13533,16 @@ static void *dcache_reclaim_main(void *arg)
 /* One kick: count it, wake one parked worker if there is one. Busy
  * workers re-read `kicks`/`complete` at their loop head and need no
  * signal; taking `mu` for them put the FUSE thread behind the pool. */
-static void reclaim_kick(void)
+static void reclaim_kick(int stored)
 {
+    /* K429: one success releases a failed batch. A permanent failure
+     * must not kick itself, nor should a success end a quota park. */
+    if (stored) {
+        __atomic_add_fetch(&g_reclaim.stores, 1, __ATOMIC_SEQ_CST);
+        if (!__atomic_load_n(&g_reclaim.wake_on_store, __ATOMIC_SEQ_CST) ||
+            !__atomic_exchange_n(&g_reclaim.wake_on_store, 0, __ATOMIC_SEQ_CST))
+            return;
+    }
     __atomic_add_fetch(&g_reclaim.kicks, 1, __ATOMIC_SEQ_CST);
     if (__atomic_load_n(&g_reclaim.waiters, __ATOMIC_SEQ_CST) == 0)
         return;
@@ -13535,7 +13556,7 @@ static void reclaim_retired(void)
 {
     __atomic_add_fetch(&g_reclaim.retires, 1, __ATOMIC_SEQ_CST);
     if (__atomic_exchange_n(&g_reclaim.at_mark, 0, __ATOMIC_SEQ_CST))
-        reclaim_kick();
+        reclaim_kick(0);
 }
 
 static void dcache_reclaim_start(void)
@@ -13559,7 +13580,7 @@ static void dcache_kick_complete(void)
     /* full_kicks first: a walk that takes this count away must see it. */
     __atomic_add_fetch(&g_reclaim.full_kicks, 1, __ATOMIC_SEQ_CST);
     __atomic_add_fetch(&g_reclaim.complete, 1, __ATOMIC_SEQ_CST);
-    reclaim_kick();
+    reclaim_kick(0);
 }
 
 void efs_dcache_maybe_reclaim(void)
@@ -13578,7 +13599,7 @@ void efs_dcache_maybe_reclaim(void)
     if (dirty <= lim)
         return;
     pthread_once(&g_reclaim_once, dcache_reclaim_start);
-    reclaim_kick();
+    reclaim_kick(0);
     /* Inline assistance at 2x the soft target: the background pool is
      * drain-limited (a partial-entry flush is a GET+PUT at disk latency).
      * Allocation admission is the hard bound; this only helps throughput.

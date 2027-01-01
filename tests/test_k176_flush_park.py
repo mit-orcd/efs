@@ -3,8 +3,8 @@
 src/client/write.c (one flush thread and its kick) against a cache whose one
 chunk stays dirty; every park and sweep is an event, no clock.
 
-K429=1: manual red case. A permanent PUT I/O failure above the cap must
-eventually park, keep the bytes dirty, then drain after a new kick.
+K429=1: progress without a writer kick. A permanent PUT I/O failure above the cap must
+eventually park, keep the bytes dirty, then drain after a peer stores a chunk.
 
 K527: the hook the client's own dcache_reclaim_start() hangs on efs_client_put_retired is what a retired put ticket
 calls. A refused PUT's own ticket must not wake a sweep parked for a full store; it must wake one parked because every
@@ -33,7 +33,8 @@ struct dcache_ent { efs_ino_t ino; uint32_t ci, len; uint8_t *data; int dirty, h
 static struct { uint64_t dirty_bytes; pthread_mutex_t shard[DCACHE_SHARDS]; struct dcache_ent *dirty_head[DCACHE_SHARDS], e[1]; } g_dcache;
 static pthread_mutex_t slot_mu = PTHREAD_MUTEX_INITIALIZER, ev_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t ev = PTHREAD_COND_INITIALIZER;
-static int timed_waits;
+static void reclaim_kick(int stored);
+static int timed_waits, store_in_walk;
 static int parks, sweeps, answer, room_after, full_chunk, crowd, retire_in_walk, steal_zero;
 void (*efs_client_put_retired)(void);
 static void retire(void) { if (efs_client_put_retired) efs_client_put_retired(); }
@@ -70,6 +71,7 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t n) {
     if (answer == EFS_ERR_QUOTA || retire_in_walk) { retire_in_walk = 0; retire(); }
     pthread_mutex_lock(&ev_mu);
     sweeps++;
+    if (store_in_walk) { store_in_walk = 0; reclaim_kick(1); }
     if (answer == EFS_OK && !--room_after) { g_dcache.e[0].dirty = 0; g_dcache.dirty_bytes = 0; }
     if (sweeps >= 1000) {
         fprintf(stderr, "1000 sweeps: refused chunks are sent again without a kick, rc=%d timed_waits=%d dirty=%d\n",
@@ -101,7 +103,7 @@ int main(void) {
         g_dcache.dirty_bytes = g_reclaim.lim * 2;
         answer = EFS_ERR_IO;
         pthread_mutex_unlock(&g_reclaim.mu);
-        reclaim_kick();
+        reclaim_kick(0);
         until_parked(2);
         pthread_mutex_lock(&g_reclaim.mu);
         assert(sweeps > 0 && g_dcache.e[0].dirty && g_dcache.dirty_bytes);
@@ -109,10 +111,19 @@ int main(void) {
         answer = EFS_OK;
         room_after = 1;
         pthread_mutex_unlock(&g_reclaim.mu);
-        reclaim_kick();
+        reclaim_kick(1); /* a pressure PUT, no new write */
         until_parked(3);
         assert(sweeps == before + 1 && !g_dcache.dirty_bytes);
-        printf("K429: parked after %d refusals, drained on a new kick\n", before);
+        pthread_mutex_lock(&g_reclaim.mu);
+        g_dcache.e[0].dirty = 1;
+        g_dcache.dirty_bytes = g_reclaim.lim * 2;
+        answer = EFS_ERR_IO;
+        store_in_walk = 1;
+        pthread_mutex_unlock(&g_reclaim.mu);
+        reclaim_kick(0);
+        until_parked(4);
+        assert(sweeps == before + 3 && g_dcache.e[0].dirty);
+        printf("K429: peer success during or after failure wakes exactly one retry\n");
         return 0;
     }
     for (full_chunk = 0; full_chunk < 2; full_chunk++) {
@@ -123,7 +134,7 @@ int main(void) {
         g_dcache.dirty_bytes = g_reclaim.lim * 2;
         answer = EFS_ERR_QUOTA;
         __atomic_store_n(&g_reclaim.complete, 100, __ATOMIC_SEQ_CST);
-        reclaim_kick();
+        reclaim_kick(0);
         until_parked(p + 1);
         assert(sweeps == n + 1);
         /* and after it has parked */
@@ -132,13 +143,13 @@ int main(void) {
         assert(__atomic_load_n(&g_reclaim.kicks, __ATOMIC_SEQ_CST) == kicks);
         /* one kick, one more sweep */
         p = parks;
-        reclaim_kick();
+        reclaim_kick(0);
         until_parked(p + 1);
         assert(sweeps == n + 2);
         /* room again: the next kick drains to the end without further kicks */
         p = parks;
         answer = EFS_OK; room_after = 3;
-        reclaim_kick();
+        reclaim_kick(0);
         until_parked(p + 1);
         assert(sweeps == n + 5 && !g_dcache.dirty_bytes);
         /* every upload refused at its stream's mark: parked, and a retired ticket wakes it */
@@ -147,7 +158,7 @@ int main(void) {
         __atomic_store_n(&g_reclaim.complete, 0, __ATOMIC_SEQ_CST);
         /* first one retiring between the walk and the park, with no park before it: not lost */
         p = parks; n = sweeps; answer = EFS_ERR_BUSY; crowd = 1; retire_in_walk = 1;
-        reclaim_kick();
+        reclaim_kick(0);
         until_parked(p + 1);
         assert(sweeps == n + 2);
         retire();
@@ -155,13 +166,13 @@ int main(void) {
         assert(sweeps == n + 3);
         /* K531: parked at the mark, another walk that pops nothing, and the retirement during it: still not lost */
         p = parks; n = sweeps; steal_zero = 1; retire_in_walk = 1;
-        reclaim_kick();
+        reclaim_kick(0);
         until_parked(p + 1);
         assert(sweeps == n + 2);
         steal_zero = 0;
         /* parked at the mark, then the store is found full: that park is K176's again, no retirement ends it */
         p = parks; n = sweeps; answer = EFS_ERR_QUOTA; crowd = 0;
-        reclaim_kick();
+        reclaim_kick(0);
         until_parked(p + 1);
         assert(sweeps == n + 1);
         kicks = __atomic_load_n(&g_reclaim.kicks, __ATOMIC_SEQ_CST);
@@ -169,7 +180,7 @@ int main(void) {
         assert(__atomic_load_n(&g_reclaim.kicks, __ATOMIC_SEQ_CST) == kicks);
         p = parks;
         crowd = 0; answer = EFS_OK; room_after = 1;
-        reclaim_kick();
+        reclaim_kick(0);
         until_parked(p + 1);
         assert(!g_dcache.dirty_bytes);
     }
