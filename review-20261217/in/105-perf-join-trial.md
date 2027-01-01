@@ -91,7 +91,7 @@ dispatchers are then not joined; the PUT pool threads are never joined at shutdo
 - `message_pause()` (rdma.c): perf's credit return and early ready check sit before cons's K588 arm and
   recheck. Both kept by git; the arm/recheck still precedes every sleep.
 - read.c: cons's K665 victim choice and K667 cursor recovery and perf's prefetch mark and reply key share
-  `was_read`/`tick`, no new lock. Read of both diffs only.
+  `was_read`/`tick` and no lock across the two sides (`seq_left_mu` is cons only). Read of both diffs only.
 - raft_host.c, ops.c, ll_run.c, client_internal.h: both sides' hunks are in different functions.
 - K439 gate (cons): a parked PUT holds its window longer, so a writer behind a dead unit span waits longer.
   It still ends when the resumed job closes the window.
