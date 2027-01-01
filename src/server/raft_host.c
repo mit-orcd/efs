@@ -22779,10 +22779,10 @@ static void host_lookup_once(efs_ino_t parent, const char *name,
             rc = efs_meta_apply_lookup_row_tx(h->kv, &prow, name, host_txn_read_coord, &txn, &dent);
             if ((rc == EFS_OK || rc == EFS_ERR_NOT_FOUND) &&
                 efs_kv_lsm_ino_revision(h->kv, parent) != parent_rev)
-                rc = EFS_ERR_BUSY;
-        } else {
-            rc = efs_meta_apply_lookup_tx(h->kv, parent, name, host_txn_read_coord, &txn, &dent);
+                reuse = 0; /* A concurrent edit or a slot collision invalidated the shortcut. */
         }
+        if (!reuse)
+            rc = efs_meta_apply_lookup_tx(h->kv, parent, name, host_txn_read_coord, &txn, &dent);
     }
     if (rc != EFS_OK && txn.unhosted_coordinator) {
         uint8_t need[2];host_need_both(need);
@@ -23667,10 +23667,10 @@ static void host_create_ex(efs_ino_t parent, const char *name, uint32_t mode,
             rc = efs_meta_apply_lookup_row_tx(h->kv, &prow, name, host_txn_read_coord, &txn, &dent);
             if ((rc == EFS_OK || rc == EFS_ERR_NOT_FOUND) &&
                 efs_kv_lsm_ino_revision(h->kv, parent) != parent_rev)
-                rc = EFS_ERR_BUSY;
-        } else {
-            rc = efs_meta_apply_lookup_tx(h->kv, parent, name, host_txn_read_coord, &txn, &dent);
+                reuse = 0; /* A concurrent edit or a slot collision invalidated the shortcut. */
         }
+        if (!reuse)
+            rc = efs_meta_apply_lookup_tx(h->kv, parent, name, host_txn_read_coord, &txn, &dent);
         if (rc == EFS_OK && !(q && efs_opid_req_valid(q))) {
             set_inode_rc(out, EFS_ERR_EXIST, hint);
             return;

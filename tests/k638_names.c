@@ -190,12 +190,15 @@ int main(int argc, char **argv)
             if (change != REMOVE)
                 assert(!efs_meta_apply_create_file(kv, &g_at, p, S_IFREG|0644, "f", &child));
             race = change;
+            via_parent = via_row = 0;
             unsigned rc = call(p, c);
             assert(race == STABLE);
             printf("%s change=%d status=%u\n", c ? "CREATE" : "LOOKUP", change, rc);
-            if (change == REPLACE && rc == EFS_INODE_RPC_OK)
-                continue; /* A live dentry read can see the replacement. */
-            red |= rc != EFS_INODE_RPC_BUSY;
+            /* A changed revision must go back through the transaction
+             * read. Pending CREATE still goes to apply for authoritative
+             * absence and opid replay. This fixture stops before proposal. */
+            assert(via_row == 1 && via_parent == 1);
+            red |= rc != (!c && change == REMOVE ? EFS_INODE_RPC_NOT_FOUND : EFS_INODE_RPC_OK);
             if (change == SPLIT) {
                 via_parent = via_row = 0;
                 assert(call(p, 0) == EFS_INODE_RPC_OK && via_parent && !via_row);
