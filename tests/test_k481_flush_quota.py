@@ -7,8 +7,8 @@ only an unrelated upload. The chunk state and the flush's own PUT are stubs.
 Four cases over three members (the whole
 placement of a chunk, EFS_NUM_FRAGMENTS = 3):
 
-  A   the owner's PUT was refused as full and still asks at the waiter's
-      deadline. Expect -11 (ENOSPC).
+  A   the owner's PUT returned QUOTA before its window closed.
+      Expect -11 (ENOSPC).
   B1  the window hangs and no member refused. Expect -13 (EIO). Green today.
   B2  the window hangs for another reason (member 1 silent) while member 3
       refused as full within this wait. Expect -13. Green today; a check that
@@ -133,9 +133,10 @@ static int dcache_own_look(efs_ino_t ino, uint32_t ci, uint64_t seq0, uint64_t w
 }
 /* Separate translation unit so the flush's mocks stay private here. */
 extern unsigned put_win_mark_waiters;
+int put_win_own_scope(int);
 int put_win_open(efs_ino_t, uint32_t, uint64_t);
 void put_win_close(efs_ino_t, uint32_t);
-void put_win_quota(efs_ino_t, uint32_t, uint64_t);
+int put_win_quota(efs_ino_t, uint32_t, uint64_t, int);
 void put_win_marked(efs_ino_t, uint32_t, uint64_t);
 int put_win_wait_marked(efs_ino_t, uint32_t, uint64_t);
 void efs_buf_pressure_progress(void) {}
@@ -145,7 +146,9 @@ static void *close_owner(void *unused)
 {
     while (!__atomic_load_n(&put_win_mark_waiters, __ATOMIC_ACQUIRE))
         sched_yield();
-    put_win_quota(1, 0, 1);
+    assert(!put_win_quota(1, 0, 2, 0));
+    assert(put_win_quota(1, 0, 1, 0));
+    assert(put_win_quota(1, 0, 1, 1));
     put_win_close(1, 0);
     return NULL;
 }
@@ -162,19 +165,22 @@ static int wait_for_owner(efs_ino_t ino, uint32_t ci, uint64_t seq)
         if (closes_while_waiting)
             assert(!pthread_create(&owner, NULL, close_owner, NULL));
         else
-            put_win_quota(ino, ci, seq);
+            put_win_quota(ino, ci, seq, 1);
     } else if (silent_member) {
-        put_win_quota(ino + 1, ci, seq);
-        put_win_quota(ino, ci + 1, seq);
-        put_win_quota(ino, ci, seq + 1);
+        put_win_quota(ino + 1, ci, seq, 1);
+        put_win_quota(ino, ci + 1, seq, 1);
+        put_win_quota(ino, ci, seq + 1, 1);
     }
     int rc = put_win_wait_marked(ino, ci, seq);
     if (closes_while_waiting)
         assert(!pthread_join(owner, NULL));
     else {
-        /* Recovery on the same ticket cancels an earlier refusal. */
-        put_win_marked(ino, ci, seq);
-        assert(put_win_wait_marked(ino, ci, seq) == 0);
+        if (!owner_refuses) {
+            put_win_marked(ino, ci, seq);
+            assert(put_win_wait_marked(ino, ci, seq) == 0);
+        } else {
+            assert(put_win_wait_marked(ino, ci, seq) == EFS_ERR_QUOTA);
+        }
         put_win_close(ino, ci);
     }
     return rc;
@@ -215,13 +221,25 @@ static void setup(int member_1_silent, int member_3_refuses, int owner_refuse, i
     if (member_3_refuses) refuse(3);
 }
 
+#undef put_win_wait_marked
 int main(int argc, char **argv)
 {
     const char *which = argc > 1 ? argv[1] : "";
     struct put_win_flush r; memset(&r, 0, sizeof r);
     int rc = 0;
+    /* A close retry can own the PUT, with no other waiter. Asking
+     * whether the flush depends on it must leave success possible. */
+    assert(!put_win_own_scope(1));
+    assert(!put_win_open(7, 3, 9));
+    assert(put_win_own_scope(0));
+    assert(!put_win_quota(7, 3, 8, 0));
+    assert(put_win_quota(7, 3, 9, 0));
+    assert(put_win_quota(7, 3, 9, 0));
+    put_win_marked(7, 3, 9);
+    assert(put_win_wait_marked(7, 3, 9) == 0);
+    put_win_close(7, 3);
     if (!strcmp(which, "A")) {
-        /* owner refused as full and still asking; the waiter's deadline ends the wait */
+        /* the owner has a final quota result but has yet to close the window */
         setup(0, 0, 1, 0, EFS_OK, 1);
         refuse(1); refuse(2);                   /* the owner's refusal, before this wait's end */
         rc = dcache_flush_owned_pass(1, &r, 0);

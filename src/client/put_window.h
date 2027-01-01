@@ -37,8 +37,8 @@
  *                    marked for the REPORT, which follows the record with no
  *                    RPC between (shard mutex, then g_bp_mu, g_ledger.mu,
  *                    g_settle.mu, dirty_mu: none held across an RPC).
- *   put_win_quota   the owner has no placement after full replies. Notify
- *                    waiters for this snapshot only. Its PUT can still recover.
+ *   put_win_quota   the owner returned QUOTA after placement ended.
+ *                    Notify waiters for this snapshot only.
  *   put_win_wait_marked  until quota or no unmarked window of ci carries seq. A window
  *                    of another snapshot neither holds nor renews it. No bound
  *                    of its own: a scope's, else the thread's RPC deadline.
@@ -118,8 +118,9 @@ int put_win_open_in(efs_ino_t ino, uint32_t ci0, uint32_t ci_last);
 int put_win_wait_ci(efs_ino_t ino, uint32_t ci, unsigned max_ms);
 /* The PUT of snapshot seq returned OK (dcache_put_now, after its record and mark). */
 void put_win_marked(efs_ino_t ino, uint32_t ci, uint64_t seq);
-/* A matching unmarked upload has no placement for its full slots. */
-void put_win_quota(efs_ino_t ino, uint32_t ci, uint64_t seq);
+/* With final=0, only ask whether a flush owns or awaits this snapshot.
+ * With final=1, the owner returned QUOTA: record it and wake waiters. */
+int put_win_quota(efs_ino_t ino, uint32_t ci, uint64_t seq, int final);
 /* Until this snapshot closes, is marked or reports QUOTA. Returns 0 for no
  * window, 1 after waiting, EFS_ERR_QUOTA on refusal or the wait error. */
 int put_win_wait_marked(efs_ino_t ino, uint32_t ci, uint64_t seq);

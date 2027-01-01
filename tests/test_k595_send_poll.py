@@ -112,7 +112,7 @@ static int put_quota_has_spares(const efs_node_id_t *n,uint32_t m){(void)n;(void
 static void efs_client_conn_invalidate_node(efs_node_id_t n){(void)n;fails++;}
 static int put_full_member(efs_node_id_t n){(void)n;return 0;}
 /* No open flush windows in this placement/transport fixture. */
-static void put_win_quota(efs_ino_t ino, uint32_t ci, uint64_t seq) { (void)ino; (void)ci; (void)seq; }
+static int put_win_quota(efs_ino_t ino, uint32_t ci, uint64_t seq, int final) { (void)ino; (void)ci; (void)seq; (void)final; return 0; }
 static int put_full_slots_final(const efs_node_id_t *n,uint32_t m){(void)n;(void)m;return 0;}
 const char *efs_strerror(int e){(void)e;return "no quorum";}
 static int report_retry_pause(useconds_t us){usleep(us);return EFS_OK;}

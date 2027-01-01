@@ -279,21 +279,24 @@ void put_win_marked(efs_ino_t ino, uint32_t ci, uint64_t seq)
     pthread_mutex_unlock(&put_win_mu);
 }
 
-/* K481: only the PUT carrying this snapshot can answer its waiters.
- * An unplaced upload can still recover on a later attempt. Its owner
- * keeps the ticket and its retry budget, as before. */
-void put_win_quota(efs_ino_t ino, uint32_t ci, uint64_t seq)
+/* K481: during placement check for a flush owning or awaiting this PUT.
+ * Publish and wake only once the snapshot's owner has finished. */
+int put_win_quota(efs_ino_t ino, uint32_t ci, uint64_t seq, int final)
 {
-    if (!seq) return;
+    int waiting = 0;
+    if (!seq) return 0;
     pthread_mutex_lock(&put_win_mu);
     for (struct put_win *w = put_wins; w; w = w->next) {
         if (w->ino != ino || w->ci != ci || w->seq != seq || w->marked || w->quota)
             continue;
-        w->quota = 1;
-        if (w->waiters)
-            efs_cv_broadcast(&put_win_cv);
+        waiting |= w->waiters != 0 || (!final && w->owned);
+        if (final)
+            w->quota = 1;
     }
+    if (final && waiting)
+        efs_cv_broadcast(&put_win_cv);
     pthread_mutex_unlock(&put_win_mu);
+    return waiting;
 }
 
 /* K249: the stored chunk's mark. Waits only for the window of the PUT that carries snapshot seq (the one whose record
@@ -331,7 +334,7 @@ int put_win_wait_marked(efs_ino_t ino, uint32_t ci, uint64_t seq)
         int slept = efs_wait_cond(&wait, &put_win_cv, &put_win_mu, &holders, 0);
         __atomic_sub_fetch(&put_win_mark_waiters, 1, __ATOMIC_RELAXED);
         /* The owner may have closed and unlinked the window before we
-         * regained the mutex. A recorded success wins over an earlier refusal. */
+         * regained the mutex. Keep its terminal result through that close. */
         int quota = w->quota && !w->marked;
         if (!--w->waiters && w->closed)
             free(w);

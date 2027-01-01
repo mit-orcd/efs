@@ -6231,13 +6231,14 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
     *quota_mask = *full_mask = 0;
     for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
         seq[i] = epoch[i] = pos[i] = 0;
-    int reprobed = 0, quota_waited = 0, quota_notified = 0;
+    int reprobed = 0, quota_waited = 0;
     /* In a wait scope a BUSY member does not use up the 128 attempts, nor does a
      * full one: those resends end when own_wait_expired does (a full member's
      * earlier, on the members' verdict). Everything else counts as before. */
     const int scoped = efs_wait_current() != NULL;
     for (int attempt = 1, counted = 0; counted < 128; attempt++, counted++) {
         int had = acked[0] + acked[1] + acked[2];
+        uint32_t prior_quota = *quota_mask;
         memset(quota, 0, sizeof(quota));
         *quota_mask = 0;
         *unreachable_mask = 0; /* K385: this attempt's hard failures, never an earlier one's */
@@ -6347,13 +6348,13 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
                                    failed[mi]);
         }
         if (rc == EFS_ERR_QUOTA && *quota_mask && !put_quota_has_spares(nodes, *quota_mask)) {
-            /* K481: two fresh refusals on this placement preclude even a
-             * data quorum. Let its flush waiters report ENOSPC now. A
-             * single full member may still be packing (K423). */
-            if (!quota_notified && __builtin_popcount(*quota_mask) >= 2) {
-                put_win_quota(ino, chunk_index, ticket->order);
-                quota_notified = 1;
-            }
+            /* K481: give a transient refusal its normal paced retry. If
+             * the same quorum explicitly refuses again with no spare and
+             * a flush owns or awaits this snapshot, end this placement.
+             * Only dcache_put_now publishes a terminal quota result. */
+            if (__builtin_popcount(prior_quota & *quota_mask) >= 2 &&
+                put_win_quota(ino, chunk_index, ticket->order, 0))
+                return rc;
             if (put_full_slots_final(nodes, *quota_mask) || efs_client_rpc_past_deadline() ||
                 (scoped && own_wait_expired(own)) ||
                 EFS_PUT_PHASE_VALUE(EFS_PP_PAUSE, report_retry_pause(PUT_FULL_ASK_MS * 1000)) != EFS_OK)
@@ -7749,7 +7750,7 @@ static int dcache_put_now(efs_ino_t ino, uint32_t ci, const uint8_t *chunk,
         put_win_marked(ino, ci, snap_seq); /* K249: the record is marked */
         reclaim_kick(1);
     } else if (rc == EFS_ERR_QUOTA)
-        put_win_quota(ino, ci, snap_seq);
+        put_win_quota(ino, ci, snap_seq, 1);
     return rc;
 }
 

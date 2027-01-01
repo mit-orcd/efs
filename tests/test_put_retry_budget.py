@@ -89,11 +89,12 @@ static __thread uint64_t g_put_refusals; /* the refusals this thread's PUTs read
 static int cluster_full,final_full; /* no stripe by the latest answers / by final verdicts */
 static int put_full_cluster(int refused){return final_full||(refused&&cluster_full);}
 static unsigned kept;static void put_full_stored(void){kept++;} /* a chunk was stored */
-static unsigned quota_notices;
-static void put_win_quota(efs_ino_t ino, uint32_t ci, uint64_t seq)
+static unsigned quota_notices, quota_waiting;
+static int put_win_quota(efs_ino_t ino, uint32_t ci, uint64_t seq, int final)
 {
     assert(ino == 1 && ci == 0 && seq == 321 && two_full);
-    quota_notices++;
+    quota_notices += final;
+    return quota_waiting;
 }
 static int put_full_slots_final(const efs_node_id_t *n,uint32_t mask){(void)n;assert(mask);return final_at&&calls>=final_at;}
 static unsigned backs;static void node_note_back(efs_node_id_t n){(void)n;backs++;}
@@ -447,12 +448,16 @@ int main(int argc,char **argv){
   assert(!quota_notices);
   full_slot=-1;two_full=1;ack_at=300;calls=0;from=stepped;
   assert(PUT(&t)==EFS_ERR_QUOTA&&calls<2000&&acked_ms>from&&ENDS_B_AFTER(acked_ms));
-  assert(quota_notices==1); /* K481: one wake per refused upload, despite the retries */
+  assert(!quota_notices); /* the outer owner alone publishes terminal QUOTA */
   /* so a PUT past B from its start but not from its last acknowledgement still succeeds */
   quota_recover_after=800;calls=0;from=stepped;
   assert(PUT(&t)==EFS_OK&&calls==801&&stepped-from>EFS_WAIT_B_MS);
-  assert(quota_notices==2); /* a waiter may end while the owner still recovers */
-  two_full=0;ack_at=0;sibling=0;
+  assert(!quota_notices); /* 800 refusals and recovery must not wake a waiter as full */
+  quota_waiting=1;quota_recover_after=1;calls=0;
+  assert(PUT(&t)==EFS_OK&&calls==2&&!quota_notices); /* first refusal is recoverable even with a waiter */
+  quota_recover_after=0;calls=0;
+  assert(PUT(&t)==EFS_ERR_QUOTA&&calls==2&&!quota_notices); /* owner ends before notifying */
+  quota_waiting=0;two_full=0;ack_at=0;sibling=0;
   /* a PUT that succeeds under a call's 30 s still does: room returns late, with that deadline and with none */
   full_slot=2;quota_recover_after=500;
   for(int d=0;d<2;d++){calls=0;deadline=d?0:stepped+EFS_WAIT_B_MS;assert(PUT(&t)==EFS_OK&&calls==501&&notes==n0);}
