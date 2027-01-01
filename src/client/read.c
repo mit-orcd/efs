@@ -2428,7 +2428,9 @@ static int get_pool_run_budgeted(struct chunk_get_job *jobs, uint32_t batch)
         return 0;
     }
     bp.remaining = (int)batch;
-    unsigned base = (unsigned)__sync_fetch_and_add(&g_get_pool.rr, 1);
+    /* Reserve all consecutive data workers for this batch. Advancing
+     * only one makes adjacent eight-chunk reads share seven queues. */
+    unsigned base = __atomic_fetch_add(&g_get_pool.rr, batch, __ATOMIC_RELAXED);
     for (uint32_t i = 0; i < batch; i++) {
         unsigned si = (unsigned)get_pool_shard(0, base + i);
         int rc = EFS_OK;
