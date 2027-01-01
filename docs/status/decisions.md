@@ -29,6 +29,8 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D267 (Jan 1, 2027): the performance branch's code goes into 1.0.5
+Full text: [decisions/2027-01.md](decisions/2027-01.md#d267-jan-1-2027-the-performance-branchs-code-goes-into-105)
 ## D266 (Dec 31, 2026): release 1.0.5.0 includes the consolidation branch
 Full text: [decisions/2026-12.md](decisions/2026-12.md#d266-dec-31-2026-release-1050-includes-the-consolidation-branch)
 ## D265 (Dec 30, 2026): 1.0.5.0 does not open 1.0.4 stores

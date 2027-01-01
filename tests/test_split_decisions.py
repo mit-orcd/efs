@@ -40,6 +40,12 @@ def sections(text):
 
 
 class SplitDecisions(unittest.TestCase):
+    def test_year_in_heading(self):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from split_decisions import month_of
+        self.assertEqual(month_of("D267 (Jan 1, 2027): x"), "2027-01")
+        self.assertEqual(month_of("D5 (user, Dec 14): until Jan 3, 2027"), "2026-12")
+
     def test_split_and_second_run(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

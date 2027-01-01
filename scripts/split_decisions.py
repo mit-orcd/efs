@@ -62,7 +62,9 @@ def month_of(heading):
     dated = [m for m in matches if re.match(r"\.?\s+\d{1,2}\b|\d{1,2}\b", heading[m.end():])]
     if dated or matches:
         m = (dated or matches)[0]
-        return f"2026-{MONTH_NUM[m.group(1).lower()]:02d}"
+        # A year written after the day wins; headings without one are from 2026.
+        year = re.match(r"\.?\s*\d{1,2},?\s+(20\d\d)\b", heading[m.end():])
+        return f"{year.group(1) if year else 2026}-{MONTH_NUM[m.group(1).lower()]:02d}"
     iso = re.search(r"\b2026-(0[1-9]|1[0-2])(?:-\d{2})?\b", heading)
     if iso:
         return "2026-" + iso.group(1)
