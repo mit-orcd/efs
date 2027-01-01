@@ -62,8 +62,9 @@ written yet.
   open, release not decided; it does not block alpha). With memory free, a client's 8 MiB metadata budget fills, because
   collision nodes of the write path stay charged after reuse. Measured at `7a1711b8fcea` with 24 writers that keep every
   file: 4 to 31 failed calls per run, the first after 212,304 to 742,269 files written. `rename()` stops at its lookup, so
-  no data is affected and the same call works later. Nothing the application can do. Whether unmount or unlink frees the
-  charge is not measured.
+  no data is affected and the same call works later. The application
+  can do nothing about it; waiting, `sync` and deleting files do not help, unmounting and mounting again does
+  (one run).
 - **A `write()` split by the kernel can mix with another mount's `O_APPEND` write()** ([K388](../status/k/K388.md), open).
   A `write()` of more than 1 MiB, or from an unaligned buffer, can be sent as several requests; against another mount's
   `O_APPEND` write() to the same file, bytes are lost or records torn, and all calls return success. This is a stated
