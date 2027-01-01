@@ -1844,6 +1844,7 @@ struct chunk_get_job {
     const struct efs_chunk_entry *map; /* shared read: exactly this mapping, no local staging */
     struct efs_inode *attr; /* shared read: its closing GETATTR, beside the fetches */
     uint8_t *chunk; /* data_chunk_size() bytes, owned by caller unless owned */
+    uint64_t *prefetch_mark; /* advisory, only the job that claimed it clears it */
     struct get_batch *bp;
     uint64_t deadline;
 };
@@ -2180,6 +2181,8 @@ static void *get_job_run(void *arg)
     job->miss = t_miss;
     if (job->map_end) /* however it ended: a mark left set is a group never asked for again */
         map_asked_done(job->ino, job->ci);
+    if (job->prefetch_mark)
+        __atomic_store_n(job->prefetch_mark, 0, __ATOMIC_RELAXED);
     efs_client_rpc_set_deadline_ms(previous);
     return NULL;
 }
@@ -2628,24 +2631,35 @@ static void prefetch_ahead(efs_ino_t ino, uint64_t from, uint64_t file_size, uin
             }
             continue;
         }
+        /* Overlapping windows can queue the same fetch before a worker
+         * marks the cache pending. Only speculation consults this hint.
+         * As for mapping jobs, an inode alias can cost a prefetch. */
+        static uint64_t asked_data[4096];
+        uint64_t key = (ino << 32 | ci) + 1, seen = 0;
+        uint64_t *mark = &asked_data[(key * 0x9E3779B97F4A7C15ull) >> 52];
+        if (!__atomic_compare_exchange_n(mark, &seen, key, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+            if (seen == key)
+                continue;
+            mark = NULL; /* different chunk in this slot: fetch untracked */
+        }
         job = calloc(1, sizeof(*job));
-        if (!job)
+        if (!job) {
+            if (mark) __atomic_store_n(mark, 0, __ATOMIC_RELAXED);
             return;
+        }
+        job->prefetch_mark = mark;
         job->chunk = efs_buf_alloc_prefetch(cs);
         if (!job->chunk)
             job->chunk = rdcache_steal_body(cs); /* budget held by the cache */
-        if (!job->chunk) {
-            free(job);
-            return;
-        }
         job->ino = ino;
         job->ci = ci;
         job->have_ce = 1;
         job->cacheable = 1;
         job->owned = 1;
         job->rc = EFS_ERR_IO;
-        if (get_pool_try_submit(job) != 0) {
-            efs_buf_free(job->chunk, cs);
+        if (!job->chunk || get_pool_try_submit(job) != 0) {
+            if (mark) __atomic_store_n(mark, 0, __ATOMIC_RELAXED);
+            if (job->chunk) efs_buf_free(job->chunk, cs);
             free(job);
             return;
         }
