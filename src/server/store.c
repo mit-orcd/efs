@@ -3492,7 +3492,7 @@ static void *shard_io_thread(void *arg)
                     pthread_mutex_unlock(&zero_dio_mu);
                     close(fd);
                     a->result = EFS_ERR_NOMEM;
-                    return NULL;
+                    goto write_done;
                 }
                 memset(fresh, 0, alloc);
                 zero_dio = fresh;
@@ -3517,7 +3517,7 @@ static void *shard_io_thread(void *arg)
                     posix_memalign((void **)&buffers->tail, 4096, 4096) != 0)) {
                     close(fd);
                     a->result = EFS_ERR_NOMEM;
-                    return NULL;
+                    goto write_done;
                 }
                 memcpy(buffers->tail, a->rec, EFS_FRAG_RECORD_BYTES);
                 memset(buffers->tail + EFS_FRAG_RECORD_BYTES, 0,
@@ -3535,10 +3535,10 @@ static void *shard_io_thread(void *arg)
                 if (rc != 0) {
                     close(fd);
                     a->result = EFS_ERR_IO;
-                    return NULL;
+                    goto write_done;
                 }
                 a->result = finish_fragment_put(a, fd, (size_t)a->len + 4096);
-                return NULL;
+                goto write_done;
             }
             wbuf = a->buf;
         } else {
@@ -3550,7 +3550,7 @@ static void *shard_io_thread(void *arg)
             if (!buffers) {
                 close(fd);
                 a->result = EFS_ERR_NOMEM;
-                return NULL;
+                goto write_done;
             }
             if (buffers->bounce_len < alloc) {
                 free(buffers->bounce);
@@ -3559,7 +3559,7 @@ static void *shard_io_thread(void *arg)
                 if (posix_memalign((void **)&buffers->bounce, 4096, alloc) != 0) {
                     close(fd);
                     a->result = EFS_ERR_NOMEM;
-                    return NULL;
+                    goto write_done;
                 }
                 buffers->bounce_len = alloc;
             }
@@ -3580,11 +3580,20 @@ static void *shard_io_thread(void *arg)
             if (n <= 0) {
                 close(fd);
                 a->result = EFS_ERR_IO;
-                return NULL;
+                goto write_done;
             }
             written += (size_t)n;
         }
         a->result = finish_fragment_put(a, fd, written);
+write_done:
+        /* All paths here have closed the descriptor. Only O_EXCL proves
+         * this attempt owns the file. On failure it will have no quota
+         * charge or location note, so do not leave it for a retry. */
+        if (a->result != EFS_OK && a->excl && unlink(a->path) != 0 && errno != ENOENT) {
+            /* The path may still exist. A negative inventory result is
+             * unsafe until a fresh inventory has seen it. */
+            if (a->s && up_enabled(a->s)) up_fail();
+        }
     } else {
         uint32_t got = 0;
         a->result = read_file_bytes(EFS_MAX_STORAGE_PATHS, a->path, a->buf, a->len, &got,
@@ -4245,7 +4254,8 @@ static int server_write_fragment_to_path(struct efsd_server *s, struct efs_expor
             server_usage_save(s);
     }
 
-    /* One full fragment on the writer-selected storage root. */
+    /* A precharged new file needs the same ownership proof for cleanup. */
+    arg.excl = charge_quota;
     arg.no_create = 0;
     arg.result = EFS_ERR_IO;
     shard_io_thread(&arg);
