@@ -173,12 +173,12 @@ def main():
     print('logs %s' % c.dir, flush=True)
     if bad:
         return 'FAIL', '; '.join(bad)
-    parked = re.search(r'T1_POOL parked=(\d+)', text)
+    parked = re.search(r'T1_POOL parked=(\d+).*?high=(\d+) left=(\d+)', text)
     if not parked or parked.group(1) == '0':
         return 'NOTRUN', 'no upload was parked (%s)' % (parked.group(0) if parked else 'no T1_POOL line')
     return 'PASS', ('efs-fuse ended %.1f s after the unmount during writes (%s), %d acknowledged files complete, '
-                    '%s uploads parked over the mount life, no tsan report') % (
-        took, 'SIGTERM' if um.returncode else 'fusermount3 -u', len(acked), parked.group(1))
+                    '%s uploads parked over the mount life (high=%s, left=%s at the end), no tsan report') % (
+        took, 'SIGTERM' if um.returncode else 'fusermount3 -u', len(acked), *parked.groups())
 
 
 if __name__ == '__main__':
