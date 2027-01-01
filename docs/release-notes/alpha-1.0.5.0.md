@@ -51,9 +51,7 @@ written yet.
 - **Still open from the consolidation.** These rows have a repair on devel but are not shown to be repaired, or a revert removed it:
   [K271](../status/k/K271.md) and [K356](../status/k/K356.md) and [K608](../status/k/K608.md) (their perf commits are reverted on devel);
   [K467](../status/k/K467.md) (repair not run; the unit fails as expected); [K464](../status/k/K464.md), [K551](../status/k/K551.md),
-  [K588](../status/k/K588.md) (no named PASS); [K570](../status/k/K570.md), [K604](../status/k/K604.md), [K634](../status/k/K634.md),
-  [K665](../status/k/K665.md), [K667](../status/k/K667.md), [K279](../status/k/K279.md) (speed or count, not timed; K665, K667 and K279 were
-  not kept by their packages per their Tracks); [K564](../status/k/K564.md) (two unit command failures); [K466](../status/k/K466.md) (log lines only).
+  [K588](../status/k/K588.md) (no named PASS); [K570](../status/k/K570.md), [K634](../status/k/K634.md) (speed or count, not timed); [K564](../status/k/K564.md) (two unit command failures); [K466](../status/k/K466.md) (log lines only).
   [K391](../status/k/K391.md) and [K505](../status/k/K505.md): the correctness parts of the fragment index are in, the restart upload
   and drive lookup speeds are not shown. [K355](../status/k/K355.md): the per-root delete cost is not shown on a cell.
   [K435](../status/k/K435.md) and [K638](../status/k/K638.md): repaired in part; the row's cost is not measured.
