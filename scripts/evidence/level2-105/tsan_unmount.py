@@ -4,8 +4,9 @@
 Builds efs-fuse in a copy of TREE under TMPDIR (tests/sanitizer_check.sh's tsan flags, plus
 EFS_PUT_PHASE_DIAGNOSTICS=1 for the parked-upload counter), or takes EFS_TSAN_FUSE=PATH. Three members (plain fault
 build); four writer processes write, fsync() and close files; member 2 is then stopped (SIGSTOP) so uploads queue, and
-efs-fuse is unmounted: fusermount3 -u first (EBUSY is expected with open files), then SIGTERM; member 2 continues 3 s
-later. PASS: efs-fuse ends by itself within 180 s with status 0 or 15 and its session revoked, every file whose fsync()
+efs-fuse is unmounted: fusermount3 -u first (EBUSY is expected with open files; scripts/client.sh stop refuses a mount
+in use too), then SIGTERM; member 2 continues 3 s later. The parked count is the mount's total over its life, not the
+uploads parked at the signal. PASS: efs-fuse ends by itself within 180 s with status 0 or 15 and its session revoked, every file whose fsync()
 or close() returned 0 reads complete on a new mount, and no ThreadSanitizer report. NOTRUN: no upload was parked
 (the mount's T1_POOL line), or nothing was written."""
 import errno, hashlib, os, re, shutil, signal, subprocess, sys, tempfile, time
@@ -175,8 +176,9 @@ def main():
     parked = re.search(r'T1_POOL parked=(\d+)', text)
     if not parked or parked.group(1) == '0':
         return 'NOTRUN', 'no upload was parked (%s)' % (parked.group(0) if parked else 'no T1_POOL line')
-    return 'PASS', 'unmounted in %.1f s during writes, %d acknowledged files complete, %s uploads parked, no tsan report' % (
-        took, len(acked), parked.group(1))
+    return 'PASS', ('efs-fuse ended %.1f s after the unmount during writes (%s), %d acknowledged files complete, '
+                    '%s uploads parked over the mount life, no tsan report') % (
+        took, 'SIGTERM' if um.returncode else 'fusermount3 -u', len(acked), parked.group(1))
 
 
 if __name__ == '__main__':

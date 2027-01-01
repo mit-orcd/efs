@@ -7,8 +7,10 @@ Three members, one mount. O_DIRECT and plain write() and read() in 64 KiB, 1 MiB
 O_DIRECT. A tree of 300 files in nested directories, part unlinked and renamed, a directory renamed: readdir, stat and
 the directory totals (.efs/.query stats) against the expected values before and after a remount. Over rdma the members'
 io-stats RDMA data bytes must grow by at least the payload written and read, else NOTRUN.
-Not covered: segmented RDMA messages. The chunk is 128 KiB, so a data fragment is 64 KiB and fits one frame (physical
-86016 in the mount log); tests/test_rdma_segmented.c covers segmentation."""
+O_DIRECT and plain reads take the same path in the client (every regular open gets FOPEN_DIRECT_IO); O_DIRECT adds the
+kernel flag and the 4 KiB alignment rule.
+Not shown: segmented RDMA messages. A send is split when it exceeds the frame (src/common/rdma.c; physical=86016 in the
+mount log); a data fragment of a 128 KiB chunk is 64 KiB. tests/test_rdma_segmented.c covers segmentation."""
 import errno, json, mmap, os, re, stat, sys, tempfile, time
 from pathlib import Path
 
