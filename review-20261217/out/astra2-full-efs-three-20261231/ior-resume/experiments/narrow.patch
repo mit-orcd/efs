@@ -1,0 +1,5 @@
+--- a/src/client/write.c
++++ b/src/client/write.c
+@@ -13666 +13666 @@
+-#define PUT_PARK_LIMIT (2u * EFS_WRITE_PIPELINE)
++#define PUT_PARK_LIMIT 96u

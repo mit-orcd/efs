@@ -1,0 +1,19 @@
+round,variant,leg,transport,mount,shared,other_work,reps,attempts,skipped,pct
+r05,clean,128-rdma-alt857-clean,rdma,verify,fcstor003,"fcstor003 cluster K380 6 member TCP private reclaim journal loss and replay measurement, about 8 min",3,213574,21485,10.06
+r05,clean,128-rdma-alt857-clean,rdma,mixed-run,fcstor003,"fcstor003 cluster K380 6 member TCP private reclaim journal loss and replay measurement, about 8 min",3,40822,27216,66.67
+r05,clean,128-rdma-alt857-clean,rdma,mixed-verify,fcstor003,"fcstor003 cluster K380 6 member TCP private reclaim journal loss and replay measurement, about 8 min",3,33201,0,0.0
+r05,clean,128-tcp-alt857-clean-ib,tcp,verify,fcstor003,"fcstor003 cluster K380 6 member TCP private reclaim journal loss and replay measurement, about 8 min",3,208338,16027,7.69
+r05,clean,128-tcp-alt857-clean-ib,tcp,mixed-run,fcstor003,"fcstor003 cluster K380 6 member TCP private reclaim journal loss and replay measurement, about 8 min",3,45531,31926,70.12
+r05,clean,128-tcp-alt857-clean-ib,tcp,mixed-verify,fcstor003,"fcstor003 cluster K380 6 member TCP private reclaim journal loss and replay measurement, about 8 min",3,34036,835,2.45
+r05,cueread,128-rdma-alt857-cueread,rdma,verify,fcstor003,"fcstor003 cluster K380 6 member TCP private reclaim journal loss and replay measurement, about 8 min",3,214561,22362,10.42
+r05,cueread,128-rdma-alt857-cueread,rdma,mixed-run,fcstor003,"fcstor003 cluster K380 6 member TCP private reclaim journal loss and replay measurement, about 8 min",3,40721,27250,66.92
+r05,cueread,128-rdma-alt857-cueread,rdma,mixed-verify,fcstor003,"fcstor003 cluster K380 6 member TCP private reclaim journal loss and replay measurement, about 8 min",3,33209,8,0.02
+r05,cueread,128-tcp-alt857-cueread-ib,tcp,verify,fcstor003,"fcstor003 cluster K380 6 member TCP private reclaim journal loss and replay measurement, about 8 min",3,208805,16422,7.86
+r05,cueread,128-tcp-alt857-cueread-ib,tcp,mixed-run,fcstor003,"fcstor003 cluster K380 6 member TCP private reclaim journal loss and replay measurement, about 8 min",3,44297,30687,69.28
+r05,cueread,128-tcp-alt857-cueread-ib,tcp,mixed-verify,fcstor003,"fcstor003 cluster K380 6 member TCP private reclaim journal loss and replay measurement, about 8 min",3,34442,1241,3.6
+r05,relread,128-rdma-alt857-relread,rdma,verify,fcstor003,"fcstor003 cluster K380 6 member TCP private reclaim journal loss and replay measurement, about 8 min",3,213526,21168,9.91
+r05,relread,128-rdma-alt857-relread,rdma,mixed-run,fcstor003,"fcstor003 cluster K380 6 member TCP private reclaim journal loss and replay measurement, about 8 min",3,39519,25878,65.48
+r05,relread,128-rdma-alt857-relread,rdma,mixed-verify,fcstor003,"fcstor003 cluster K380 6 member TCP private reclaim journal loss and replay measurement, about 8 min",3,33203,2,0.01
+r05,relread,128-tcp-alt857-relread-ib,tcp,verify,fcstor003,"fcstor003 cluster K380 6 member TCP private reclaim journal loss and replay measurement, about 8 min",3,208479,15997,7.67
+r05,relread,128-tcp-alt857-relread-ib,tcp,mixed-run,fcstor003,"fcstor003 cluster K380 6 member TCP private reclaim journal loss and replay measurement, about 8 min",3,44452,30658,68.97
+r05,relread,128-tcp-alt857-relread-ib,tcp,mixed-verify,fcstor003,"fcstor003 cluster K380 6 member TCP private reclaim journal loss and replay measurement, about 8 min",3,34509,1308,3.79

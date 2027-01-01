@@ -1,0 +1,81 @@
+--- a/src/client/write.c
++++ b/src/client/write.c
+@@ -13680,0 +13681,32 @@
++/* Mark a released head that would wait behind another PUT. The owning
++ * shard keeps both the FIFO and its pending count until actual pickup.
++ * Caller holds that shard's mutex. */
++static int park_offer(int si)
++{
++    __typeof__(g_put_sh[0]) *sh = &g_put_sh[si];
++    if (!sh->running || !sh->ready || !sh->ready->released)
++        return 0;
++    __atomic_fetch_or(&park_offers, 1ull << si, __ATOMIC_RELAXED);
++    return 1;
++}
++
++/* Best effort only. The owner always drains unclaimed answers. Called
++ * with no shard lock and no reference to a possibly retired job. */
++static void park_wake(int si)
++{
++    for (int k = 1; k < EFS_WRITE_PIPELINE; k++) {
++        __typeof__(g_put_sh[0]) *peer = &g_put_sh[(si + k) % EFS_WRITE_PIPELINE];
++        if (!__atomic_load_n(&peer->sleeping, __ATOMIC_RELAXED) ||
++            pthread_mutex_trylock(&peer->mu))
++            continue;
++        int wake = !peer->ready && !peer->count &&
++                   __atomic_load_n(&peer->sleeping, __ATOMIC_RELAXED);
++        if (wake) {
++            __atomic_store_n(&peer->sleeping, 0, __ATOMIC_RELAXED);
++            pthread_cond_signal(&peer->cv);
++        }
++        pthread_mutex_unlock(&peer->mu);
++        if (wake) return;
++    }
++}
++
+@@ -13686 +13718,2 @@
+-    __typeof__(g_put_sh[0]) *sh = &g_put_sh[p->shard];
++    int home = p->shard;
++    __typeof__(g_put_sh[0]) *sh = &g_put_sh[home];
+@@ -13689,2 +13721,0 @@
+-    int offer = p->released && (sh->running || sh->ready);
+-    int home = p->shard;
+@@ -13694,2 +13725 @@
+-    if (offer)
+-        __atomic_fetch_or(&park_offers, 1ull << home, __ATOMIC_RELAXED);
++    int offer = park_offer(home);
+@@ -13698,17 +13728 @@
+-
+-    /* The owner still drains every unclaimed answer. Nudge one sleeper
+-     * if the owner is busy. The job may have been freed by now. */
+-    if (offer) {
+-        int n = g_put_pool.nworkers;
+-        for (int k = 1; k < n; k++) {
+-            __typeof__(sh) peer = &g_put_sh[(home + k) % n];
+-            if (!__atomic_load_n(&peer->sleeping, __ATOMIC_RELAXED) ||
+-                pthread_mutex_trylock(&peer->mu))
+-                continue;
+-            int wake = __atomic_exchange_n(&peer->sleeping, 0, __ATOMIC_RELAXED);
+-            if (wake)
+-                pthread_cond_signal(&peer->cv);
+-            pthread_mutex_unlock(&peer->mu);
+-            if (wake) break;
+-        }
+-    }
++    if (offer) park_wake(home);
+@@ -13813,0 +13828,2 @@
++        /* The first of a burst can expose a previously blocked head. */
++        int offer = park_offer(si);
+@@ -13823,0 +13840 @@
++        if (offer) park_wake(si);
+@@ -13976,3 +13993,3 @@
+-        /* Not queued: give the claim back. shortcut: a fallback job
+-         * already running there is not seen; costs only a wait in line. */
+-        if (claimed && g_put_sh[si].count == 0)
++        /* A helper may have taken a job since the idle claim. */
++        if (claimed && !g_put_sh[si].running && !g_put_sh[si].count &&
++            !g_put_sh[si].ready && !g_put_sh[si].pending)
+--- a/tests/test_put_pool_budget.py
++++ b/tests/test_put_pool_budget.py
+@@ -258,0 +259 @@
++  assert(park_offer(0) && park_offers==1);

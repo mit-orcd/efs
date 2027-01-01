@@ -1,0 +1,123 @@
+--- a/src/client/write.c
++++ b/src/client/write.c
+@@ -7482,0 +7483 @@
++    int released; /* under the submitting shard lock, after scope teardown */
+@@ -13626 +13627 @@
+-/* Persistent PUT workers draining a shared FIFO of chunk jobs. Reentrant:
++/* Persistent PUT workers draining per-worker FIFOs of chunk jobs. Reentrant:
+@@ -13639 +13640,3 @@
+-    unsigned pending; /* admissions whose callbacks still owe this shard a job */
++    unsigned pending; /* includes ready admissions until the worker takes them */
++    int running; /* job executing, including an unscoped job */
++    int sleeping; /* atomic hint, recheck the queues under mu */
+@@ -13683,0 +13687,23 @@
++    /* An inline answer belongs to the submitting worker until it has
++     * dropped all scopes and counted the admission. Once released, avoid
++     * waiting behind a different PUT when a peer can resume immediately.
++     * Move the shutdown obligation with the job. Never block on two locks. */
++    if (p->released && (sh->running || sh->ready)) {
++        int n = g_put_pool.nworkers;
++        for (int k = 1; k < n; k++) {
++            __typeof__(sh) peer = &g_put_sh[(p->shard + k) % n];
++            if (!__atomic_load_n(&peer->sleeping, __ATOMIC_RELAXED) ||
++                pthread_mutex_trylock(&peer->mu))
++                continue;
++            if (!peer->running && !peer->ready && !peer->count &&
++                !__atomic_load_n(&g_put_pool.shutdown, __ATOMIC_ACQUIRE)) {
++                sh->pending--;
++                peer->pending++;
++                __atomic_store_n(&peer->idle, 0, __ATOMIC_RELAXED);
++                pthread_mutex_unlock(&sh->mu);
++                sh = peer;
++                break;
++            }
++            pthread_mutex_unlock(&peer->mu);
++        }
++    }
+@@ -13738,0 +13765 @@
++            __atomic_store_n(&sh->sleeping, 1, __ATOMIC_RELAXED);
+@@ -13740 +13767,3 @@
+-        }
++            __atomic_store_n(&sh->sleeping, 0, __ATOMIC_RELAXED);
++        }
++        sh->running = 1;
+@@ -13779 +13808,5 @@
+-        if (waiting) sh->pending++;
++        sh->running = 0;
++        if (waiting) {
++            sh->pending++;
++            job->park->released = 1;
++        }
+--- a/tests/test_put_pool_budget.py
++++ b/tests/test_put_pool_budget.py
+@@ -74 +74 @@
+- if(j->ci==101 || j->ci==102) {
++ if(j->ci==101 || j->ci==102 || j->ci==103) {
+@@ -76,0 +77 @@
++  assert(efs_wait_record()==j->rec && efs_buf_pressure_alloc_active()==j->pressure_alloc);
+@@ -79,0 +81,6 @@
++  } else if(j->ci==103) {
++   /* The real sender can reply before async_start returns to set queued. */
++   assert(__atomic_load_n(&writes,__ATOMIC_ACQUIRE)==1);
++   a->admission.done(&a->admission,EFS_ERR_IO);
++   held_job();
++   a->queued=1;
+@@ -231,0 +239,52 @@
++ if(which==17 || which==18){
++  /* 17: the original worker is held in its next job when a reply comes.
++   * 18: it is still submitting the very job that the reply is for. */
++  struct put_batch bp={.mu=PTHREAD_MUTEX_INITIALIZER,.cv=PTHREAD_COND_INITIALIZER,
++                       .remaining=which==17?2:1,.each=1};
++  struct chunk_put_job jobs[2]={{.ci=which==17?101:103},{.ci=100}};
++  struct efs_wait_scope s;
++  expect_absolute=efs_wait_now_ms()+100000;
++  efs_wait_scope_enter(&s,expect_absolute);
++  assert(!put_pool_ensure() && g_put_pool.nworkers>1);
++  assert(!efs_buf_pressure_alloc_scope(1));
++  put_pool_submit(&jobs[0],&bp,0,0);
++  assert(efs_buf_pressure_alloc_scope(0)==1);
++  if(which==17){
++   UNTIL(({pthread_mutex_lock(&g_put_sh[0].mu);
++    int parked=g_put_sh[0].pending==1;
++    pthread_mutex_unlock(&g_put_sh[0].mu);parked;}));
++   /* Force just this submission onto shard zero, then restore the idle
++    * pool before delivering the reply. No other producer competes here. */
++   for(int i=1;i<g_put_pool.nworkers;i++)__atomic_store_n(&g_put_sh[i].idle,0,__ATOMIC_RELAXED);
++   put_pool_submit(&jobs[1],&bp,0,0);
++   for(int i=1;i<g_put_pool.nworkers;i++)__atomic_store_n(&g_put_sh[i].idle,1,__ATOMIC_RELAXED);
++   tell(1);
++   pthread_mutex_lock(&g_put_sh[0].mu);
++   assert(g_put_sh[0].busy.rec==efs_wait_record() && g_put_sh[0].pending==1);
++   pthread_mutex_unlock(&g_put_sh[0].mu);
++   struct parked_put *a=__atomic_load_n(&held_admit,__ATOMIC_ACQUIRE);
++   assert(a && a->shard==0);
++   a->admission.done(&a->admission,EFS_OK);
++   /* Only a helper can finish this before the held job is released. */
++   assert(put_pool_done(jobs,3,&bp,1)==1);
++   assert(jobs[0].rc==EFS_OK && !jobs[0].park);
++  }else{
++   tell(1); /* the early callback has returned but queued is still unset */
++   for(int i=1;i<g_put_pool.nworkers;i++){
++    pthread_mutex_lock(&g_put_sh[i].mu);
++    assert(!g_put_sh[i].ready && !g_put_sh[i].pending && !g_put_sh[i].busy.rec);
++    pthread_mutex_unlock(&g_put_sh[i].mu);
++   }
++   assert(!put_pool_done(jobs,1,&bp,0) && !__atomic_load_n(&resumed,__ATOMIC_ACQUIRE));
++  }
++  tell(3);
++  uint64_t last=which==17?2:1;
++  assert(put_pool_done(jobs,last,&bp,1)==last);
++  assert(!bp.remaining && !park_waiting && resumed==1 && !jobs[0].park);
++  assert(writes==(which==17?3u:2u) && saw_absolute==writes);
++  assert(cohort_in==writes-1 && cohort_out==cohort_in);
++  assert(which==17?jobs[1].rc==EFS_OK:jobs[0].rc==EFS_ERR_IO);
++  efs_wait_scope_leave(&s);
++  pthread_cond_destroy(&bp.cv);pthread_mutex_destroy(&bp.mu);
++  goto shutdown;
++ }
+@@ -399,0 +459,2 @@
++ if(which==17 || which==18)for(int i=0;i<g_put_pool.nworkers;i++)
++  assert(!g_put_sh[i].pending && !g_put_sh[i].ready && !g_put_sh[i].last && !g_put_sh[i].busy.rec);
+@@ -402 +463 @@
+- for(unsigned i=0;i<17;i++) {pid_t p=fork();assert(p>=0);if(!p){alarm(CHILD_S);scenario(i);_exit(0);}int status;assert(waitpid(p,&status,0)==p&&WIFEXITED(status)&&!WEXITSTATUS(status));}
++ for(unsigned i=0;i<19;i++) {pid_t p=fork();assert(p>=0);if(!p){alarm(CHILD_S);scenario(i);_exit(0);}int status;assert(waitpid(p,&status,0)==p&&WIFEXITED(status)&&!WEXITSTATUS(status));}

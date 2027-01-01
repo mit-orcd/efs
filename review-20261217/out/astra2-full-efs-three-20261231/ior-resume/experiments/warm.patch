@@ -1,0 +1,8 @@
+--- a/src/client/write.c
++++ b/src/client/write.c
+@@ -13700 +13700 @@
+-            if (!peer->running && !peer->ready && !peer->count &&
++            if (!peer->running && !peer->ready &&
+@@ -13847 +13847 @@
+-        __atomic_store_n(&sh->idle, !sh->count && !sh->ready && !sh->pending, __ATOMIC_RELAXED);
++        __atomic_store_n(&sh->idle, !sh->count && !sh->ready, __ATOMIC_RELAXED);

@@ -1,0 +1,5 @@
+--- a/src/client/put_ticket_owner.c
++++ b/src/client/put_ticket_owner.c
+@@ -493 +493 @@
+-#define ADMIT_OVERLAP_MIN (EFS_PUT_TICKET_BATCH_MAX / 4u)
++#define ADMIT_OVERLAP_MIN 16u
