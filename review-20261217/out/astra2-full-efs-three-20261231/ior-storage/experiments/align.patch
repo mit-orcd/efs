@@ -1,0 +1,109 @@
+--- a/src/server/handler.c
++++ b/src/server/handler.c
+@@ -434,28 +434,35 @@
+-            /* Reuse an aligned payload with the type in the byte before it.
+-             * Keep the allocation base for realloc and cleanup. On growth
+-             * still wait for the type before allocating from a length alone. */
+-            const size_t pad = __BIGGEST_ALIGNMENT__;
+-            if (payload_len && payload_len <= tls_payload_cap) {
+-                uint8_t *body = tls_payload + pad;
+-                if (efs_recv_all(fd, body - 1, len) != 0)
+-                    break;
+-                type = body[-1];
+-                payload = body;
+-            } else {
+-                if (efs_recv_all(fd, &type, 1) != 0)
+-                    break;
+-                if (payload_len) {
+-                    if (payload_len <= EFS_HANDLER_TLS_MAX) {
+-                        uint8_t *nb = realloc(tls_payload, pad + payload_len);
+-                        if (!nb)
+-                            break;
+-                        tls_payload = nb;
+-                        tls_payload_cap = payload_len;
+-                        payload = nb + pad;
+-                    } else {
+-                        payload = malloc(payload_len);
+-                        if (!payload)
+-                            break;
+-                        to_free = payload;
+-                    }
+-                    if (efs_recv_all(fd, payload, payload_len) != 0) {
++            /* A warm read includes the type, so any frame large enough for
++             * a PUT needs room to align its data for O_DIRECT. Short frames
++             * need only natural alignment. Keep the base for realloc/free. */
++            _Static_assert(EFS_PUT_HEADER_LEN % 16u == 0,
++                           "PUT header must preserve typed payload alignment");
++            const int warm = payload_len && payload_len <= tls_payload_cap;
++            /* Wait for the type before allocating from a length alone. */
++            if (!warm && efs_recv_all(fd, &type, 1) != 0)
++                break;
++            if (payload_len) {
++                const size_t align = payload_len >= EFS_PUT_HEADER_LEN
++                                     ? 4096u : __BIGGEST_ALIGNMENT__;
++                uint8_t *base = tls_payload;
++                if (payload_len > EFS_HANDLER_TLS_MAX) {
++                    base = malloc(align + payload_len);
++                    if (!base)
++                        break;
++                    to_free = base;
++                } else if (!warm) {
++                    base = realloc(tls_payload, align + payload_len);
++                    if (!base)
++                        break;
++                    tls_payload = base;
++                    tls_payload_cap = payload_len;
++                }
++                /* Offset in [1, align] always leaves a byte for the type. */
++                const size_t pad = align - (((uintptr_t)base + EFS_PUT_HEADER_LEN) & (align - 1));
++                uint8_t *body = base + pad;
++                if (warm) {
++                    if (efs_recv_all(fd, body - 1, len) != 0)
++                        break;
++                    type = body[-1];
++                } else {
++                    body[-1] = type;
++                    if (efs_recv_all(fd, body, payload_len) != 0) {
+@@ -465,0 +473 @@
++                payload = body;
+--- a/tests/test_rdma_handler_alignment.py
++++ b/tests/test_rdma_handler_alignment.py
+@@ -82,0 +83,5 @@
++            if (bytes < EFS_PUT_HEADER_LEN)
++                assert((uint8_t *)payload <= tls_payload + __BIGGEST_ALIGNMENT__);
++            if (want == EFS_MSG_PUT_CHUNK && bytes >= EFS_PUT_HEADER_LEN)
++                assert(((uintptr_t)payload + EFS_PUT_HEADER_LEN) % 4096 == 0);
++            assert(((uint8_t *)payload)[-1] == want);
+@@ -117,0 +123 @@
++    assert(tls_payload_cap == cold.bytes);
+@@ -122,0 +129,9 @@
++    /* A warm PUT must also work after a different type grew the arena. */
++    struct sender other = {sv[1], EFS_MSG_CLIENT_HELLO, EFS_PUT_HEADER_LEN + 4096};
++    send_frame(&other);
++    assert(!receive(sv[0], other.type, other.bytes) && calls == 3);
++    base = tls_payload;
++    other.type = EFS_MSG_PUT_CHUNK;
++    send_frame(&other);
++    assert(!receive(sv[0], other.type, other.bytes) && calls == 2 && tls_payload == base);
++    /* Cold, warm, then one-shot above the TLS limit. */
+@@ -146,0 +162,9 @@
++
++    /* An interrupted one-shot allocation must release its original base. */
++    assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, sv));
++    wake = 0;
++    uint32_t big = htonl(EFS_HANDLER_TLS_MAX + 2);
++    assert(write(sv[1], &big, 4) == 4 && write(sv[1], &other.type, 1) == 1);
++    assert(!shutdown(sv[1], SHUT_WR));
++    assert(receive(sv[0], 0, 0) < 0 && calls == 3 && !tls_payload && !tls_payload_cap);
++    close(sv[0]); close(sv[1]);
+@@ -175 +199 @@
+-print('TCP handler: aligned reuse, short reads, framing, size limits, timeout, EOF, shutdown and cleanup PASS')
++print('TCP handler: aligned PUT data, typed reuse, short reads, framing, size limits, timeout, EOF, shutdown and cleanup PASS')
+--- a/tests/test_node_left_refused.py
++++ b/tests/test_node_left_refused.py
+@@ -41,0 +42 @@
++#include "efs/compact_inode.h"
+@@ -56,0 +58 @@
++static __thread uint8_t *tls_inode;
+@@ -122,0 +125 @@
++            (void)missing_identity;

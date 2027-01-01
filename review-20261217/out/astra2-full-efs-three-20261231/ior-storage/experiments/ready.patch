@@ -1,0 +1,29 @@
+--- a/src/client/write.c
++++ b/src/client/write.c
+@@ -13662,0 +13663,3 @@
++/* Bound queued admissions, including answers still on a ready list.
++ * A running continuation no longer consumes queue capacity. Its storage
++ * lives to completion, at most one additional object per worker. */
+@@ -13746,0 +13750 @@
++            __atomic_sub_fetch(&park_waiting, 1, __ATOMIC_RELAXED);
+@@ -13792 +13796,2 @@
+-            __atomic_sub_fetch(&park_waiting, 1, __ATOMIC_RELAXED);
++            if (!resume) /* reservation never published */
++                __atomic_sub_fetch(&park_waiting, 1, __ATOMIC_RELAXED);
+--- a/tests/test_put_pool_budget.py
++++ b/tests/test_put_pool_budget.py
+@@ -67,0 +68 @@
++static int hold_resumed;
+@@ -78,0 +80 @@
++   if(hold_resumed && j->ci==101)held_job();
+@@ -236,0 +239 @@
++  hold_resumed=1;
+@@ -244,0 +248,8 @@
++  /* An answered job still writing fragments must not consume a queue
++   * slot. No second job can start on this worker while it is held. */
++  tell(1);
++  struct parked_put *p=park_reserve(NULL,0);
++  assert(p && !park_reserve(NULL,0));
++  free(p);
++  __atomic_sub_fetch(&park_waiting,1,__ATOMIC_RELAXED);
++  tell(3);
