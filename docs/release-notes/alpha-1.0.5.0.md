@@ -18,8 +18,8 @@ written yet.
 ## Changes
 
 - **Metadata engine.** 1.0.5.0 starts using the isolated metadata engine (D264). The consolidation branch
-  `astra/consolidate-105` is included in 1.0.5.0 (D266). What the engine changes for an operator, and the rows of the
-  consolidation, are **GAP**: to be written from the joined head. K671 (what was left in 1.0.5) is in 1.0.5.1 (D264).
+  `astra/consolidate-105` is included in 1.0.5.0 (D266). What the engine changes for an operator is **GAP**. The repairs that came
+  with the consolidation (D266) are listed below. K671 (what was left in 1.0.5) is in 1.0.5.1 (D264).
 - **EBUSY becomes EIO** ([K517](../status/k/K517.md), open). Many calls returned `EBUSY` when the servers gave no answer
   within the call's wait, and several calls of a client that is stopping. Linux lists no `EBUSY` for them; a program
   expects `EIO`. Now one mapping where replies are sent turns these into `EIO` with a rate-limited log line. `unlink()`,
@@ -27,6 +27,34 @@ written yet.
   exception is the limit of two `.find` searches, which still returns `EBUSY`. Its POSIX suites are owed after the
   repair commit `12b5d45943`, an ancestor of `astra/consolidate-105`; the row stays OPEN until then (to confirm on the
   joined head).
+
+## Repairs from the consolidation (D266)
+
+- **Full store, flush refused.** A flush that a full store refused now reaches the `fsync()` or `close()` waiting on it,
+  and most callers no longer wait 30 s for `EIO`; ENOSPC comes at once. Not measured for speed. ([K481](../status/k/K481.md))
+- **Placement after three "full" answers.** A `write()` or `fsync()` no longer returns `ENOSPC` when three servers
+  answered full while another server that was not asked still has room; the next placement is tried, and a silent
+  server renews no mark. ([K413](../status/k/K413.md))
+- **`fsync()` with a refused connection.** A server that refuses a new connection while it holds a `fsync()` commit
+  no longer holds the call for 60 s: the wait is cut on a fresh refusal, and a queued reply is still used. One run of
+  the held-commit case (TCP, three members, one stopped during `fsync()`) returned 0 after 5.4 s with equal bytes; the
+  refused-dial branch is covered by its unit only. ([K683](../status/k/K683.md))
+- **Fragment read errors on a member.** A member that cannot read a fragment from its drive logs the error with its path
+  and errno and counts it apart from "not found". ([K677](../status/k/K677.md))
+- **Fragment longer than written.** Its bytes are read as before, and the extra length is reported once in the log
+  rather than on every read. ([K592](../status/k/K592.md))
+- **Background flush after a refusal for good.** A mount whose uploads a server refused for good parks its retry until
+  progress (a successful store or a foreground write), instead of retrying without a pause. The rate of the retry
+  before the repair is not re-measured. ([K429](../status/k/K429.md))
+- **`efs-bench` with no server.** Network mode against a port with no listener prints `BENCH_FAIL` and exits 1; it no
+  longer prints success. ([K670](../status/k/K670.md))
+- **Removing a name that shares a table.** A name removed from a table shared with other rows no longer runs on into the
+  flat-table path. ([K674](../status/k/K674.md))
+- **Still open from the consolidation.** [K391](../status/k/K391.md) and [K505](../status/k/K505.md): the correctness
+  parts of the fragment index are in, the speed of restart uploads and drive lookups is not shown.
+  [K355](../status/k/K355.md): the per-root delete cost is not repaired on a measured cell. [K435](../status/k/K435.md)
+  and [K638](../status/k/K638.md): repaired in part; the row's cost is not measured. [K568](../status/k/K568.md),
+  [K581](../status/k/K581.md), [K553](../status/k/K553.md): written up, no repair.
 
 ## Known issues
 

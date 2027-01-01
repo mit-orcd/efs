@@ -11,18 +11,18 @@ A row is listed under every release or package in which its Track line places it
 | 1.0.3 | 2 | 0 |
 | 1.0.4 | 33 | 33 |
 | 1.0.6 | 2 | 2 |
-| 1.0.7 | 5 | 5 |
+| 1.0.7 | 4 | 4 |
 | 1.0.8 | 5 | 5 |
-| 1.0.9 | 6 | 6 |
+| 1.0.9 | 5 | 5 |
 | 1.0.10 | 4 | 4 |
 | 1.0.11 | 5 | 5 |
 | 1.0.12 | 3 | 3 |
 | 1.0.13 | 2 | 2 |
-| 1.0.14 | 2 | 2 |
+| 1.0.14 | 1 | 1 |
 | 1.1 | 11 | 10 |
 | 1.2 | 34 | 34 |
 | 1.4 | 1 | 1 |
-| no release | 552 | 207 |
+| no release | 554 | 209 |
 
 ## 1.0.1 (15)
 
@@ -123,13 +123,12 @@ A row is listed under every release or package in which its Track line places it
 | [K608](../k/K608.md) | OPEN | rename() in one directory makes several requests one after another and asks the server for the parent directory twice | 1.0.6 |
 | [K637](../k/K637.md) | OPEN | `unlink()` and rename into another directory make the client rescan every entry of the directory and of each ancestor | 1.0.6 |
 
-## 1.0.7 (5)
+## 1.0.7 (4)
 
 | Row | State | Title | Release |
 | --- | --- | --- | --- |
 | [K412](../k/K412.md) | OPEN | ftruncate() to the file's current size returns 0 but leaves st_mtime and st_ctime unchanged (Linux advances both) | 1.0.7 |
 | [K478](../k/K478.md) | OPEN | truncate(), ftruncate(), fallocate() and utimensat() return EBUSY where Linux returns EIO, after a flush that makes no progress for 30 s | 1.0.7 |
-| [K481](../k/K481.md) | OPEN | fsync() on a full store waits 30 s and returns EIO to most callers, where ENOSPC is owed at once | 1.0.7 |
 | [K517](../k/K517.md) | OPEN | many calls hand the client's internal "no answer in time" to the program as EBUSY, where Linux has no EBUSY | 1.0.7 |
 | [K526](../k/K526.md) | OPEN | truncate() to a size beyond the largest file returns EIO instead of EFBIG | 1.0.7 |
 
@@ -143,12 +142,11 @@ A row is listed under every release or package in which its Track line places it
 | [K665](../k/K665.md) | OPEN | 32 sequential readers on one mount are slower than 16 and fetch 1.16 bytes for each byte read | 1.0.8 |
 | [K667](../k/K667.md) | OPEN | one program reading a file in order waits for most reads while twenty other reads on the same open file come between them | 1.0.8 |
 
-## 1.0.9 (6)
+## 1.0.9 (5)
 
 | Row | State | Title | Release |
 | --- | --- | --- | --- |
 | [K380](../k/K380.md) | OPEN | after a lost or damaged reclaim journal, a member leaves dead fragments of inodes whose metadata group it does not host (space of deleted files never returns) | 1.0.9, 1.0.14 |
-| [K435](../k/K435.md) | OPEN | a server keeps one small file for every client session that ever ended and never removes it, and reads them all when it starts after a crash | 1.0.9, 1.0.14 |
 | [K466](../k/K466.md) | OPEN | on slow drives the mount's last step for a closed file fails with EIO about 52 s after the last flush; no program is told by that step, and in the runs checked 33 of 33 files were whole | 1.0.9 |
 | [K530](../k/K530.md) | OPEN | test tool only: two options of the release test driver call functions that do not exist and end with an error | 1.0.9 |
 | [K534](../k/K534.md) | OPEN | the unit test of telemetry events fails when the reporter pauses: it sends more than there is room for | 1.0.9 |
@@ -188,12 +186,11 @@ A row is listed under every release or package in which its Track line places it
 | [K439](../k/K439.md) | OPEN | write() that meets data the mount is still discarding after a failed save can fail with EIO or EAGAIN instead of waiting for it (from source, not reproduced) | 1.0.13 |
 | [K467](../k/K467.md) | OPEN | a change of mode and owner that arrives as one request is stored as two changes; a kill or an error between them leaves only the first | 1.0.11, 1.0.13 |
 
-## 1.0.14 (2)
+## 1.0.14 (1)
 
 | Row | State | Title | Release |
 | --- | --- | --- | --- |
 | [K380](../k/K380.md) | OPEN | after a lost or damaged reclaim journal, a member leaves dead fragments of inodes whose metadata group it does not host (space of deleted files never returns) | 1.0.9, 1.0.14 |
-| [K435](../k/K435.md) | OPEN | a server keeps one small file for every client session that ever ended and never removes it, and reads them all when it starts after a crash | 1.0.9, 1.0.14 |
 
 ## 1.1 (11)
 
@@ -256,7 +253,7 @@ A row is listed under every release or package in which its Track line places it
 | --- | --- | --- | --- |
 | [K596](../k/K596.md) | OPEN | the mount checks up to seven times for the answers to an upload before it sleeps, and reads one fetched fragment's TCP answer with five recv() calls (cost not measured) | 1.4 |
 
-## no release (552)
+## no release (554)
 
 | Row | State | Title | Release |
 | --- | --- | --- | --- |
@@ -660,7 +657,7 @@ A row is listed under every release or package in which its Track line places it
 | [K409](../k/K409.md) | OPEN | while one server stays down, the copies owed to a server that came back can be repaired late: the repair scan first passes everything waiting for the down server | no release |
 | [K410](../k/K410.md) | FIXED | utimensat() on a file under write can wait 76.7 s with no deadline and then return EBUSY (K128's forced worst case) | no release |
 | [K411](../k/K411.md) | VERIFIED | efs-kv-bench's efsd-model phase fails efs_kv_lsm_view_pin with -13 (busy) in about half of the smoke runs, on devel and train 1 | no release |
-| [K413](../k/K413.md) | OPEN | write() or fsync() returns ENOSPC after three servers answered "full", while a server that was not asked still has room | no release |
+| [K413](../k/K413.md) | VERIFY | write() or fsync() returns ENOSPC after three servers answered "full", while a server that was not asked still has room | no release |
 | [K414](../k/K414.md) | VERIFIED | with one member that answered and then stalls, a background mount exits 1 after 30 s and a foreground mount waits 30 s per attempt | no release |
 | [K415](../k/K415.md) | OPEN | stat() of a file no other mount holds returns EIO after 30 s: the leader answers the mount's session registration BUSY at a 2 s cap, then applies it | no release |
 | [K416](../k/K416.md) | VERIFIED | Unit cases and harnesses that need a fault build (EFS_FAULTS) never run in any gate, so a fix's guard can be removed with every gate green | no release |
@@ -675,12 +672,13 @@ A row is listed under every release or package in which its Track line places it
 | [K426](../k/K426.md) | FIXED | posix_fallocate() past the room claimed by another mount returned 0 on devel where ENOSPC was expected (test_b6_room_claimant, once) | no release |
 | [K427](../k/K427.md) | FIXED | unlink(), rmdir(), rename(), mkdir() and the first stat() of a file, and read() during a copy, sometimes take one heartbeat (about 50 ms) instead of about 1 ms | no release |
 | [K428](../k/K428.md) | CLOSED | a write ticket the server admitted stays "putting" for good when the client loses the admit answer: 8 to 12 tickets per 4 lost answers outstanding at unmount, never settled | no release |
-| [K429](../k/K429.md) | OPEN | after the servers refuse an upload for good, the mount retries the failed flush without end and without pause, about 1,260 times a second in the test; the program is correctly told EIO | no release |
+| [K429](../k/K429.md) | VERIFY | after the servers refuse an upload for good, the mount retries the failed flush without end and without pause, about 1,260 times a second in the test; the program is correctly told EIO | no release |
 | [K430](../k/K430.md) | FIXED | test_bench_cli fails on a slow disk: its 50 ms data window must hold more than one read | no release |
 | [K431](../k/K431.md) | FIXED | after its session is fenced, a mount cannot be stopped with client.sh stop or --force-discard; only SIGTERM to efs-fuse ends it | no release |
 | [K432](../k/K432.md) | FIXED | efs-fuse refuses to mount with 'cannot establish safe-stop control channel' when $TMPDIR is too long for its control socket path | no release |
 | [K433](../k/K433.md) | FIXED | make_test_summary.sh cannot pass test-long's fault-unit lines: it runs make -n lines outside make, so test-fault-units' exports and prerequisites are lost | no release |
 | [K434](../k/K434.md) | FIXED | metadata_route_smoke aborts on its first LOOKUP reply: it expects the size of a smaller reply structure | no release |
+| [K435](../k/K435.md) | OPEN | a server keeps one small file for every client session that ever ended and never removes it, and reads them all when it starts after a crash | no release |
 | [K436](../k/K436.md) | FIXED | EFS_RAFT_OBS prints rtt_avg as if it were a round trip; it is the time of a whole batch divided by its frames | no release |
 | [K437](../k/K437.md) | FIXED | test_bench_cli --smoke fails on Linux: a failing fsync stops efs-bench at store open, before the BENCH_FAIL line the test expects | no release |
 | [K438](../k/K438.md) | CLOSED | a chunk retained under put quota backpressure is dropped: close() and unmount report nothing, the bytes are in no store and no line names them (1 round in 263) | no release |
@@ -719,6 +717,7 @@ A row is listed under every release or package in which its Track line places it
 | [K476](../k/K476.md) | OPEN | a read that finds a damaged fragment is served from the other copies, but the damaged one is not repaired and not shown | no release |
 | [K477](../k/K477.md) | OPEN | small changes of a file that stays open are never written out by time; a client crash loses them however old they are | no release |
 | [K480](../k/K480.md) | OPEN | a member's limit of 4,096 connections is a constant: an operator can neither raise it nor see that it is near | no release |
+| [K481](../k/K481.md) | VERIFY | fsync() on a full store waits 30 s and returns EIO to most callers, where ENOSPC is owed at once | no release |
 | [K482](../k/K482.md) | FIXED | after ftruncate(), read() of a part this mount has just written again returns zeros for up to about 100 ms, with no error | no release |
 | [K483](../k/K483.md) | OPEN | a mount that gets SIGTERM while calls are in flight prints nothing until they have ended, for a minute and more | no release |
 | [K484](../k/K484.md) | FIXED | a new mount fails at once when the members are at their connection limit, and may tell the operator to upgrade | no release |
@@ -763,7 +762,7 @@ A row is listed under every release or package in which its Track line places it
 | [K581](../k/K581.md) | OPEN | an unmount while the metadata servers have no quorum keeps efs-fuse running about 30 s for each unsaved 128 KiB, with no total limit | no release |
 | [K582](../k/K582.md) | OPEN | one server whose drive stops answering, while a client's session is being shut out there, freezes that server's metadata work: other mounts' calls fail with EIO after 30 to 90 s | no release |
 | [K586](../k/K586.md) | OPEN | when the leader and every possible successor are out of memory or file descriptors at once, a server that cannot reach the new leader answers "busy": open() and fsync() return EIO after 30 to 42 s | no release |
-| [K592](../k/K592.md) | OPEN | a fragment file with extra bytes after its right content is served by read() and not reported | no release |
+| [K592](../k/K592.md) | VERIFY | a fragment file with extra bytes after its right content is served by read() and not reported | no release |
 | [K597](../k/K597.md) | OPEN | test tool: xprt_bench labels 251 bytes as the last inline payload (a mount's is at most 219) and runs with 64 receive buffers where a mount has 6 | no release |
 | [K599](../k/K599.md) | OPEN | a server does fixed work for every upload and every fetch, whatever the size: allocations, copies, locks and wake-ups (not measured) | no release |
 | [K600](../k/K600.md) | CLOSED | the zero-payload write path of a member is never taken at 1.0.1; C3 makes it reachable again, so nothing is deleted | no release |
@@ -794,15 +793,15 @@ A row is listed under every release or package in which its Track line places it
 | [K660](../k/K660.md) | OPEN | a server applies a write from a client that holds no right to the file: publish with grant 0 is accepted, setattr asks no grant | no release |
 | [K661](../k/K661.md) | OPEN | a plain raft-resync merges into a damaged store and keeps what it wrongly shows, and nothing says why the store could not be read | no release |
 | [K666](../k/K666.md) | OPEN | raft-status does not count the REPORT records a server refused | no release |
-| [K670](../k/K670.md) | OPEN | efs-bench over RDMA sets up no connection, and its last line still says BENCH_OK | no release |
+| [K670](../k/K670.md) | VERIFY | efs-bench over RDMA sets up no connection, and its last line still says BENCH_OK | no release |
 | [K671](../k/K671.md) | OPEN | eight readers are slower on eight files of one directory than on one shared file: 0.764 against 1.404 GiB/s (RDMA, 64 KiB reads) | no release |
 | [K672](../k/K672.md) | OPEN | open() or stat() of a name that is already waiting when the mount learns it is shut out returns EIO only after its full 30 s | no release |
 | [K673](../k/K673.md) | OPEN | two 2,000-call windows in a directory past 65,536 entries had a server writing about 360 to 400 KB of its find and statistics catalogue per call; three later windows of creates wrote none | no release |
-| [K674](../k/K674.md) | OPEN | in efs_export_unlink_name_ex() an `if (ptab != dtab)` has lost its body, so removing a name whose rows share one table runs on into the flat-table path | no release |
-| [K677](../k/K677.md) | OPEN | a member that fails to read a fragment from its own drive answers "not found" and logs nothing | no release |
+| [K674](../k/K674.md) | VERIFY | in efs_export_unlink_name_ex() an `if (ptab != dtab)` has lost its body, so removing a name whose rows share one table runs on into the flat-table path | no release |
+| [K677](../k/K677.md) | VERIFY | a member that fails to read a fragment from its own drive answers "not found" and logs nothing | no release |
 | [K678](../k/K678.md) | OPEN | many programs that create files through one mount wait for one of the mount's 16 places for operations in progress | no release |
 | [K680](../k/K680.md) | OPEN | read() calls that wait for silent servers hold the mount's fetch workers and request threads: other calls on that mount wait too | no release |
-| [K683](../k/K683.md) | OPEN | fsync() takes 60 s when a server takes no connection any more and stops while it holds the call's COMMIT | no release |
+| [K683](../k/K683.md) | VERIFY | fsync() takes 60 s when a server takes no connection any more and stops while it holds the call's COMMIT | no release |
 | [K685](../k/K685.md) | OPEN | the rate of stat() falls into two groups between runs of one build: about 33,000 or 23,000 calls a second with 16 programs | no release |
 | [K686](../k/K686.md) | OPEN | after a last close() that failed with EIO, appended bytes stay unstored: other mounts see the grown size without them until the writing mount can store them | no release |
 | [K687](../k/K687.md) | OPEN | chown() of a set-user-ID or set-group-ID file by a process that holds CAP_CHOWN but neither owns the file nor holds CAP_FOWNER returns EPERM; Linux returns 0 | no release |
