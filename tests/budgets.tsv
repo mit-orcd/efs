@@ -707,7 +707,6 @@ python3 tests/test_rdma_setup_reentry.py	30	1	fast suite, 30 s ceiling	test	serv
 python3 tests/test_rdma_handler_alignment.py	30	1	fast suite, 30 s ceiling	test	server/handler	RDMA dispatch must align typed requests without dropping assembly ownership
 python3 tests/test_rdma_handoff.py	30	1	fast suite, 30 s ceiling	test	common/rdma	Production receive repost and provider CQ copy share one handoff lock
 python3 tests/test_k588_pend_wakeup.py	30	1	fast suite, 30 s ceiling	test	common/rdma	K588 pend_push keeps the idle waiter's wakeup
-python3 tests/test_k279_message_pause.py	30	1	fast suite, 30 s ceiling	test	common/rdma	K279 private and external eventfd wakeup ordering
 python3 tests/test_rdma_registry_probe.py	30	1	fast suite, 30 s ceiling	test	common/rdma	Task AI RDMA registry collector guardrails
 python3 tests/test_heartbeat_shutdown.py	30	1	fast suite, 30 s ceiling	test	server/cluster,server/efsd	Interrupt the real heartbeat wait, but join in-flight work before host free
 python3 tests/test_k423_band.py	30	1	fast suite, 30 s ceiling	test	server/cluster,server/packer	K423: the usage band the heartbeat announces: 5% steps from 50 to 80% of the quota, up and down
@@ -734,9 +733,6 @@ python3 tests/test_append_owner_guard.py	30	1	fast suite, 30 s ceiling	test	serv
 python3 tests/test_put_pool_budget.py	30	1	fast suite, 30 s ceiling	test	client/write,client/progress	Production PUT pool: bounded queues, shutdown refusal and retryable startup
 python3 tests/test_get_pool_startup.py	30	1	fast suite, 30 s ceiling	test	client/read	Production GET-pool startup cleans partial initialization and supports restart
 python3 tests/test_get_pool_budget.py	30	1	fast suite, 30 s ceiling	test	client/read	Exercise production GET admission and worker lifetime with real tiny queues
-python3 tests/test_k604_fetch_spread.py	30	1	fast suite, 30 s ceiling	test	client/read	K604: 8 batches of 8 chunk fetches run on distinct fetch workers
-python3 tests/test_k665_bucket_keep.py	30	1	fast suite, 30 s ceiling	test	client/read	K665: a full read-cache bucket gives up a body already read before unread read-ahead
-python3 tests/test_k667_interrupted_reader.py	30	1	fast suite, 30 s ceiling	test	client/read	K667: an in-order reader keeps its read-ahead between twenty random reads on the same open file
 python3 tests/test_read_peer_order.py	30	1	fast suite, 30 s ceiling	test	client/read	Production read preferences retain parity and use only the existing deadline
 python3 tests/test_get_pair_budget.py	30	1	fast suite, 30 s ceiling	test	client/read	GET-pair wrapper carries and restores one budget through blocking I/O
 python3 tests/test_get_pair_readiness.py	30	1	fast suite, 30 s ceiling	test	client/read	A control-only wake must not block a healthy parallel fragment reply

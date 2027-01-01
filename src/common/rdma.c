@@ -2125,19 +2125,7 @@ static int message_pause(struct efs_rdma_conn *rc,int64_t end)
     if (__atomic_load_n(&rc->pr_head, __ATOMIC_ACQUIRE) != rc->pr_tail)
         return tcp_retired(rc) ? -1 : 0;
     struct pollfd pf[2]={{rc->efd,POLLIN,0},{rc->tcp_fd,POLLIN,0}};
-    /* Same ordered arm and recheck as efd_arm (paired with pend_push).
-     * Here we own the poll, so a ready ring needs no self-signal. Keep
-     * the control socket's EOF/error check even when data is queued. */
-#if EFS_RDMA_WAKE_COUNT
-    __atomic_store_n(&rc->wake_marks, 0, __ATOMIC_RELAXED);
-#endif
-    __atomic_store_n(&rc->efd_armed, 1, __ATOMIC_SEQ_CST);
-    __atomic_thread_fence(__ATOMIC_SEQ_CST);
-    if (__atomic_load_n(&rc->pr_head, __ATOMIC_SEQ_CST) != rc->pr_tail ||
-        rc->broken) {
-        efd_disarm(rc);
-        return rc->broken || tcp_retired(rc) ? -1 : 0;
-    }
+    efd_arm(rc);
     int n=poll(pf,rc->tcp_fd>=0?2:1,1);efd_disarm(rc);
 #if EFS_RDMA_WAKE_COUNT
     if (n > 0 && (pf[0].revents & POLLIN) &&

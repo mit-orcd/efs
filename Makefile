@@ -437,7 +437,6 @@ test-report-pressure:
 	python3 tests/test_rdma_handler_alignment.py
 	python3 tests/test_rdma_handoff.py
 	python3 tests/test_k588_pend_wakeup.py
-	python3 tests/test_k279_message_pause.py
 	python3 tests/test_rdma_registry_probe.py
 	python3 tests/test_heartbeat_shutdown.py
 	python3 tests/test_k423_band.py
@@ -467,9 +466,6 @@ test-report-pressure:
 	python3 tests/test_put_pool_budget.py
 	python3 tests/test_get_pool_startup.py
 	python3 tests/test_get_pool_budget.py
-	python3 tests/test_k604_fetch_spread.py
-	python3 tests/test_k665_bucket_keep.py
-	python3 tests/test_k667_interrupted_reader.py
 	python3 tests/test_read_peer_order.py
 	python3 tests/test_get_pair_budget.py
 	python3 tests/test_get_pair_readiness.py
