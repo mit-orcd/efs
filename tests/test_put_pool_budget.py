@@ -70,6 +70,7 @@ static void *chunk_put_worker(void *p) {
  struct chunk_put_job *j=p;const struct efs_wait_scope *in=efs_wait_current();
  assert((in?!deadline:deadline!=0)&&!efs_client_rpc_past_deadline());
  if(in){assert(in->absolute_ms==expect_absolute);if(expect_absolute)__sync_fetch_and_add(&saw_absolute,1);}
+ assert(t_pressure_owner == j->pressure_owner);
  __sync_fetch_and_add(&writes,1);
  if(j->ci==101 || j->ci==102 || j->ci==103) {
   struct parked_put *a=j->park;
@@ -438,6 +439,11 @@ static void scenario(unsigned which) {
   assert(!efs_buf_pressure_alloc_active());
   assert(efs_dcache_flush_pressure_ino(1)==EFS_ERR_DRAIN_BUDGET);
   assert(!efs_buf_pressure_alloc_active());
+  struct efs_buf_pressure_waiter waiter = {0};
+  for(int i=0;i<4;i++)jobs[i].pressure_owner=&waiter;
+  assert(!put_pool_run(jobs,4));
+  for(int i=0;i<4;i++)jobs[i].pressure_owner=NULL;
+  assert(!put_pool_run(jobs,4));
   /* Real queued workers: budget and true malloc failures in one cohort. */
   assert(!efs_buf_pressure_alloc_scope(1));
   for(int pass=0;pass<2;pass++){

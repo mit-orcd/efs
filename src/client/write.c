@@ -6700,6 +6700,8 @@ struct chunk_put_job {
     struct buf_credit *credit; /* K474: a write-back job's writer's reservation */
     int flush_put; /* 1: dcache_put_now(flush_buf) — W3 fsync pipeline */
     int reclaim_take; /* 1: steal ino/ci here, then PUT it (dcache reclaim) */
+    int pressure_take; /* take for a pressure flush with its usual admission rules */
+    struct efs_buf_pressure_waiter *pressure_owner;
     int take_rc;      /* of that steal: 1 taken, 0 another took it, <0 error */
     const uint8_t *flush_buf;
     uint32_t flush_len;
@@ -10302,6 +10304,51 @@ void efs_dcache_truncate_unread(efs_ino_t ino, uint64_t size)
     free(cis);
 }
 
+/* A pressure cohort of patches would otherwise fetch each fresh merge
+ * base in turn before sending its first PUT. Dispatch the same bounded
+ * list to the ordinary steal + PUT workers. A concurrent update is
+ * rechecked by the steal, including ownership, the epoch and loss cuts.
+ * Keep the serial path for small budgets and full-overwrite streams. */
+static int dcache_prepare_pressure(struct flush_pipe *p, efs_ino_t ino,
+                                    const uint32_t *cis, uint32_t n)
+{
+    /* The drain headroom calculation uses the default buffer quantum.
+     * Larger chunk geometries retain serial preparation. */
+    if (data_chunk_size() != EFS_CHUNK_SIZE ||
+        !efs_buf_drain_batch_fits(n) || efs_client_rpc_past_deadline())
+        return 0;
+    uint32_t s = dcache_slot(ino, cis[0]);
+    pthread_mutex_lock(dcache_mu(s));
+    struct dcache_ent *e = dcache_find(s, ino, cis[0]);
+    int patch = e && e->dirty && e->data && e->own && !e->writer &&
+                e->base_gen != EFS_CHUNK_BASE_UNCOND;
+    pthread_mutex_unlock(dcache_mu(s));
+    if (!patch)
+        return 0;
+
+    struct efs_buf_pressure_waiter *owner = efs_buf_pressure_self();
+    for (uint32_t i = 0; i < n; i++) {
+        p->jobs[i].ino = ino;
+        p->jobs[i].ci = cis[i];
+        p->jobs[i].pressure_take = 1;
+        p->jobs[i].pressure_owner = owner;
+    }
+    put_pool_run(p->jobs, n);
+    /* Each successful take was retired exactly once by its own worker.
+     * An unstarted job has take_rc zero but still carries its refusal.
+     * Retain the first error in input order, real failures before cuts. */
+    for (uint32_t i = 0; i < n; i++) {
+        int st = p->jobs[i].take_rc;
+        if (st < 0 && (dcache_retire_gone(ino, cis[i], st) ||
+                       dcache_truncate_skips(ino, cis[i])))
+            continue;
+        int rc = st < 0 ? st : p->jobs[i].rc;
+        if (rc != EFS_OK && (p->rc == EFS_OK || p->rc == EFS_ERR_DRAIN_BUDGET))
+            p->rc = rc;
+    }
+    return 1;
+}
+
 /* Until Oct 1 2026 this walked ci = 0 .. size/128 KiB from the staged
  * row (one chain walk under two mutexes per chunk, dirty or not) and
  * every slot once the file was 8 GiB; it was 36.9 % of the client's
@@ -10320,6 +10367,11 @@ static int dcache_flush_ino_pass(efs_ino_t ino, uint32_t max_chunks)
     if (ncis == 0)
         return EFS_OK;
     flush_pipe_init(&pipe);
+    if (max_chunks && dcache_prepare_pressure(&pipe, ino, cis,
+                                             (uint32_t)ncis < max_chunks ? (uint32_t)ncis : max_chunks)) {
+        free(cis);
+        return pipe.rc;
+    }
     for (i = 0; i < ncis && (!max_chunks || (uint32_t)i < max_chunks) && pipe.rc == EFS_OK; i++) {
         uint32_t ci = cis[i];
 
@@ -13852,7 +13904,12 @@ static void *put_pool_thread(void *arg)
             if (!resume) efs_client_put_cohort_enter(&job->bp->cohort);
             int alloc_previous = efs_buf_pressure_alloc_scope(job->pressure_alloc);
             if (!resume) job->park = park_reserve(job, si);
+            struct efs_buf_pressure_waiter *outer = NULL;
+            if (job->pressure_owner)
+                outer = efs_buf_pressure_behalf(job->pressure_owner);
             chunk_put_worker(job);
+            if (job->pressure_owner)
+                efs_buf_pressure_behalf(outer);
             efs_buf_pressure_alloc_scope(alloc_previous);
             if (!resume) efs_client_put_cohort_leave();
         }
@@ -14128,7 +14185,8 @@ static int steal_and_put(struct chunk_put_job *job)
         copy = (uint8_t *)job->flush_buf;
     }
     const int was = efs_put_background;
-    efs_put_background = 1;
+    if (!job->pressure_take)
+        efs_put_background = 1;
     job->rc = pool_upload(job);
     efs_put_background = was;
     if (!job->park || !job->park->queued) {
@@ -14150,7 +14208,7 @@ static void *chunk_put_worker(void *arg)
         job->rc = pool_upload(job);
         return NULL;
     }
-    if (job->reclaim_take) {
+    if (job->reclaim_take || job->pressure_take) {
         job->take_rc = steal_and_put(job);
         return NULL;
     }

@@ -72,6 +72,7 @@ struct buf_credit;
 struct buf_credit *efs_buf_credit_self(void);
 struct buf_credit *efs_buf_credit_borrow(struct buf_credit *credit);
 int efs_buf_pressure_alloc_active(void);
+int efs_buf_drain_batch_fits(uint32_t n);
 int efs_buf_pressure_alloc_scope(int active); /* returns previous thread scope */
 void efs_buf_pressure_watch(struct efs_qlock *stripe, int watch);
 void efs_buf_pressure_unlock(struct efs_qlock *stripe);

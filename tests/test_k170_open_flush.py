@@ -185,6 +185,7 @@ struct efs_qlock *append_mu(efs_ino_t i){return &stripes[i];}
 #define APPEND_MU_N 64
 struct flush_pipe {int rc;};
 static void dcache_ensure(void){}
+#define dcache_prepare_pressure(...) 0 /* foreground flush only */
 static int dcache_dirty_cis_of(efs_ino_t i,uint32_t **out){passes[i]++;if(!dirty[i])return 0;*out=calloc(1,sizeof(**out));return 1;}
 static int dcache_retire_gone(efs_ino_t i,uint32_t c,int rc){(void)i;(void)c;(void)rc;return 0;}
 static int copied;

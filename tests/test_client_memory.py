@@ -227,6 +227,15 @@ int main(void) {
     assert(efs_write_extent_valid(0,1,1)==EFS_ERR_INVAL);
     setenv("EFS_DCACHE_HARD_BYTES","33554432",1);
     setenv("EFS_DCACHE_DRAIN_BYTES","33554432",1);
+    assert(!efs_buf_drain_batch_fits(1) && !efs_buf_drain_batch_fits(EFS_WRITE_PIPELINE + 1));
+    assert(efs_buf_drain_batch_fits(EFS_WRITE_PIPELINE));
+    uint64_t saved_live=g_live;
+    g_live=g_hard + g_drain - parity_reserve_locked() - (2ull*EFS_WRITE_PIPELINE+1)*EFS_CHUNK_SIZE;
+    assert(efs_buf_drain_batch_fits(EFS_WRITE_PIPELINE));
+    ++g_reserved;
+    assert(!efs_buf_drain_batch_fits(EFS_WRITE_PIPELINE));
+    --g_reserved;
+    g_live=saved_live;
     for(int i=0;i<DCACHE_SHARDS;i++) assert(!pthread_mutex_init(&g_dcache.shard[i],NULL));
     /* a partial store brings its record, as write() does (K474) */
     static uint64_t *rec; struct dcache_init in={0,0,0,0,1,0,&rec};

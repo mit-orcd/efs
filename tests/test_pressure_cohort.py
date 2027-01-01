@@ -29,12 +29,35 @@ static int efs_buf_pressure_alloc_scope(int v){int prev=alloc_scope;alloc_scope=
 #define FUSE_PRESSURE_CONTENDED 1
 #define EFS_ERR_BUSY -13
 #define EFS_ERR_IO -1
+#define EFS_ERR_STALE -14
 #define EFS_ERR_NOMEM -2
 #define EFS_ERR_AGAIN -18
 #define EFS_ERR_QUOTA -11
 #define EFS_WRITE_PIPELINE @PIPE@
+#define EFS_CHUNK_SIZE 131072u
+static uint32_t geometry=EFS_CHUNK_SIZE;
+static uint32_t data_chunk_size(void){return geometry;}
 typedef uint64_t efs_ino_t;typedef unsigned efs_node_id_t;
-struct efs_chunk_entry {int unused;};struct flush_pipe {int rc;};
+#include <string.h>
+struct efs_chunk_entry {int unused;};
+struct efs_buf_pressure_waiter { int id; };
+struct chunk_put_job {
+    efs_ino_t ino; uint32_t ci;
+    int pressure_take, take_rc, rc;
+    struct efs_buf_pressure_waiter *pressure_owner;
+};
+struct flush_pipe {int rc; struct chunk_put_job jobs[EFS_WRITE_PIPELINE];};
+struct dcache_ent {int dirty,data,own,writer;uint64_t base_gen;};
+#define EFS_CHUNK_BASE_UNCOND UINT64_MAX
+static struct efs_buf_pressure_waiter waiter;
+static struct dcache_ent entry;
+static pthread_mutex_t slot=PTHREAD_MUTEX_INITIALIZER;
+static uint32_t dcache_slot(efs_ino_t ino,uint32_t ci){assert(ino==42 && !ci);return 0;}
+static pthread_mutex_t *dcache_mu(uint32_t s){assert(!s);return &slot;}
+static struct dcache_ent *dcache_find(uint32_t s,efs_ino_t i,uint32_t c){assert(!s&&i==42&&!c);return &entry;}
+static int room,parallel;
+static int efs_buf_drain_batch_fits(uint32_t n){assert(n==EFS_WRITE_PIPELINE && alloc_scope);return room;}
+static struct efs_buf_pressure_waiter *efs_buf_pressure_self(void){return &waiter;}
 static int stolen,drained,reports,fail_at,waits,whole_flushes,held,foreground,whole_fail;static uint64_t deadline;
 /* The append lock as a mutex; its queue is test_k171_progress.py's. */
 struct efs_qlock {pthread_mutex_t m;};
@@ -90,8 +113,24 @@ held=1;return -18;
 }
 static void dcache_ensure(void){}
 static int dcache_dirty_cis_of(efs_ino_t ino,uint32_t **out){assert(ino==42);*out=malloc(100*sizeof(**out));assert(*out);for(int i=0;i<100;i++)(*out)[i]=i;return 100;}
-static void flush_pipe_init(struct flush_pipe*p){p->rc=0;}
-static int dcache_retire_gone(efs_ino_t ino,uint32_t ci,int rc){(void)ino;(void)ci;(void)rc;return 0;}
+static void flush_pipe_init(struct flush_pipe*p){memset(p,0,sizeof(*p));}
+static int put_pool_run(struct chunk_put_job *j,uint32_t n){
+ assert(n==EFS_WRITE_PIPELINE && !parallel && alloc_scope);
+ assert(!pthread_mutex_trylock(&slot));pthread_mutex_unlock(&slot);
+ parallel++;
+ for(uint32_t i=n;i-->0;){
+  assert(j[i].ino==42 && j[i].ci==i && j[i].pressure_take && j[i].pressure_owner==&waiter);
+  j[i].take_rc=1;
+  if(i==0)j[i].take_rc=0; /* raced another taker */
+  if(fail_at && fail_at<=4 && i==1)j[i].take_rc=EFS_ERR_DRAIN_BUDGET;
+  if(fail_at==2 && i==6)j[i].rc=EFS_ERR_IO;
+  if(fail_at==3 && i==3)j[i].take_rc=EFS_ERR_NOMEM;
+  if(fail_at>=5 && i==3)j[i].take_rc=EFS_ERR_STALE;
+  if(fail_at==4 && i==3){j[i].take_rc=0;j[i].rc=EFS_ERR_BUSY;} /* queue refused */
+ }
+ return 0;
+}
+static int dcache_retire_gone(efs_ino_t ino,uint32_t ci,int rc){(void)ino;(void)ci;return rc==EFS_ERR_STALE&&fail_at==6;}
 static int dcache_steal_dirty(efs_ino_t ino,uint32_t ci,uint8_t **b,uint32_t*l,uint64_t*bg,uint64_t*seq,uint32_t*end,uint32_t*off,uint32_t*len,struct efs_chunk_entry*obs,int*have){
 (void)end;(void)ino;(void)ci;(void)l;(void)bg;(void)seq;(void)off;(void)len;(void)obs;(void)have;
 stolen++;if(fail_at==stolen)return EFS_ERR_IO;*b=malloc(1);assert(*b);return 1;}
@@ -105,8 +144,8 @@ static struct efs_qlock *append_mu(efs_ino_t ino){assert(ino==42);return &mu;}
 #define append_lock_try(i,op,w) ({struct efs_qlock *q_=append_mu(i);if(w)efs_buf_pressure_watch(q_,1);int r_=efs_qlock_trylock(q_,i,op);if(!r_&&(w))efs_buf_pressure_watch(q_,0);r_;})
 #define append_unlock(i) efs_buf_pressure_unlock(append_mu(i))
 
-'''+fn(w,'report_dirty_ino_complete')+fn(w,'efs_client_report_dirty_ino')+fn(w,'efs_client_report_pressure_ino')+'static int dcache_truncate_skips(efs_ino_t i, uint32_t c) { (void)i; (void)c; return 0; } /* K490: not a truncate */\n'+fn(w,'dcache_flush_ino_pass')+fn(w,'efs_dcache_flush_pressure_ino')+fn(f,'pressure_flush_locked')+fn(f,'fuse_pressure_flush')+r'''
-static void reset(void){stolen=drained=reports=fail_at=waits=whole_flushes=foreground=wait_ends=0;held=1;whole_fail=1;deadline=200;}
+'''+fn(w,'report_dirty_ino_complete')+fn(w,'efs_client_report_dirty_ino')+fn(w,'efs_client_report_pressure_ino')+'static int dcache_truncate_skips(efs_ino_t i, uint32_t c) { (void)i; (void)c; return 0; } /* K490: not a truncate */\n'+fn(w,'dcache_prepare_pressure')+fn(w,'dcache_flush_ino_pass')+fn(w,'efs_dcache_flush_pressure_ino')+fn(f,'pressure_flush_locked')+fn(f,'fuse_pressure_flush')+r'''
+static void reset(void){room=parallel=0;stolen=drained=reports=fail_at=waits=whole_flushes=foreground=wait_ends=0;held=1;whole_fail=1;deadline=200;}
 int main(void){
 reset();assert(!fuse_pressure_flush(42));assert(stolen==EFS_WRITE_PIPELINE&&drained==1&&reports==1&&deadline==200&&held&&!waits&&!whole_flushes);
 assert(!scope_now&&wait_ends==1); /* its REPORT ran in the scope, which is left */
@@ -120,6 +159,24 @@ reset();fail_at=7;assert(fuse_pressure_flush(42)==EFS_ERR_IO&&stolen==7&&drained
 assert(!pthread_mutex_trylock(&mu.m));pthread_mutex_unlock(&mu.m);
 reset();pthread_mutex_lock(&mu.m);assert(fuse_pressure_flush(42)==FUSE_PRESSURE_CONTENDED&&!stolen&&!reports&&deadline==200);pthread_mutex_unlock(&mu.m);
 reset();deadline=1;assert(fuse_pressure_flush(42)==EFS_ERR_BUSY&&!stolen&&!reports&&deadline==1);
+/* An ordinary full overwrite and a budget-constrained cohort use the serial path. */
+entry=(struct dcache_ent){.dirty=1,.data=1,.own=1,.base_gen=EFS_CHUNK_BASE_UNCOND};
+reset();room=1;assert(!fuse_pressure_flush(42)&&stolen==EFS_WRITE_PIPELINE&&!parallel);
+entry.base_gen=0;
+geometry=2*EFS_CHUNK_SIZE;
+reset();room=1;assert(!fuse_pressure_flush(42)&&stolen==EFS_WRITE_PIPELINE&&!parallel);
+geometry=EFS_CHUNK_SIZE;
+reset();assert(!fuse_pressure_flush(42)&&stolen==EFS_WRITE_PIPELINE&&!parallel);
+/* A partial pressure cohort has a fixed size, regardless of completion order.
+ * No recursive full flush. A real failure takes priority over a budget cut. */
+reset();room=1;assert(!fuse_pressure_flush(42)&&parallel&&!stolen&&!drained&&reports==1&&!waits&&!whole_flushes);
+reset();room=1;fail_at=1;assert(fuse_pressure_flush(42)==EFS_ERR_DRAIN_BUDGET&&parallel&&reports==1);
+reset();room=1;fail_at=2;assert(fuse_pressure_flush(42)==EFS_ERR_IO&&parallel&&!reports);
+reset();room=1;fail_at=3;assert(fuse_pressure_flush(42)==EFS_ERR_NOMEM&&parallel&&reports==1);
+reset();room=1;fail_at=4;assert(fuse_pressure_flush(42)==EFS_ERR_BUSY&&parallel&&!reports);
+reset();room=1;fail_at=5;assert(fuse_pressure_flush(42)==EFS_ERR_STALE&&parallel&&!reports);
+reset();room=1;fail_at=6;assert(!fuse_pressure_flush(42)&&parallel&&reports==1);
+reset();room=1;assert(!dcache_flush_ino_pass(42,0)&&stolen==100&&drained==1&&!parallel);
 /* A real fsync still waits and flushes held units before success. */
 reset();foreground=1;whole_fail=0;assert(efs_client_report_dirty_ino(42,1)==EFS_OK);
 assert(reports==2&&waits==1&&whole_flushes==1&&!held&&deadline==200&&!wait_ends);

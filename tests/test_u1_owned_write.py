@@ -39,7 +39,9 @@ def block(text, name):
 # Retain support for U1_WORKER_SOURCE baseline mutants without a parked path.
 parked_upload = ''
 if 'struct parked_put {' in v:
-    parked_upload = block(v, 'parked_put') + r"""
+    if 'int pressure_take;' in v:
+        parked_upload = '#define TEST_PRESSURE_TAKE\n'
+    parked_upload += block(v, 'parked_put') + r"""
 #define TEST_PARKED_WORKER
 static int drain, marks, admission_rc;
 void efs_buf_drain_enter(void){assert(!drain);drain=1;}
@@ -52,7 +54,12 @@ void put_win_marked(efs_ino_t i,uint32_t c,uint64_t seq){
 static int dcache_put_now_budgeted(efs_ino_t i,uint32_t c,const uint8_t *p,uint32_t n,
  uint64_t bg,uint64_t q,uint32_t end,uint32_t off,uint32_t len,
  const struct efs_chunk_entry *obs,struct parked_put *park){
- assert(drain&&efs_put_background&&park&&park->job->flush_buf==p);
+ assert(drain&&park&&park->job->flush_buf==p);
+#ifdef TEST_PRESSURE_TAKE
+ assert(efs_put_background==!park->job->pressure_take);
+#else
+ assert(efs_put_background);
+#endif
  if(!park->queued){park->queued=1;return EFS_OK;}
  park->queued=0;
  if(admission_rc)return admission_rc;
@@ -289,6 +296,30 @@ int main(void){
   if(denied)assert(g_dcache.e[0].dirty); /* K252: accepted, retry on flush */
   else {assert(last_order==order);exact(sent,'B');}
  }
+#endif
+#ifdef TEST_PRESSURE_TAKE
+ /* Pressure jobs keep the flush's admission class, close one window
+  * after resumption and return a refused PUT to the pressure owner. */
+ for(int denied=0;denied<=1;denied++){
+  reset();marks=0;admission_rc=denied?EFS_ERR_IO:EFS_OK;
+  g_dcache.e[0].base_gen=7;own_set(&g_dcache.e[0],0,16);
+  struct chunk_put_job held={.ino=7,.pressure_take=1};
+  struct parked_put park={.job=&held};held.park=&park;
+  chunk_put_worker(&held);
+  assert(held.take_rc==1&&park.queued&&!held.deferred&&held.flush_buf&&held.flush_seq);
+  assert(!drain&&!efs_put_background&&!marks&&!puts&&windows==1&&g_dcache.e[0].snapshots==1);
+  uint64_t order=held.flush_seq;
+  chunk_put_worker(&held);
+  assert(held.take_rc==1&&!park.queued&&!held.flush_buf&&held.flush_seq==order);
+  assert(!drain&&!efs_put_background&&held.rc==admission_rc&&!windows&&!g_dcache.e[0].snapshots);
+  assert(puts==!denied&&marks==!denied&&g_dcache.e[0].dirty==denied);
+  exact(g_dcache.e[0].data,'A');
+  if(!denied){assert(last_order==order);exact(sent,'A');}
+ }
+ reset();alloc_failure=1;
+ struct chunk_put_job failed_take={.ino=7,.pressure_take=1};
+ chunk_put_worker(&failed_take);
+ assert(failed_take.take_rc==EFS_ERR_NOMEM&&!puts&&!windows&&g_dcache.e[0].dirty);
 #endif
  legacy_tests(0);legacy_tests(1);legacy_tests(2);legacy_tests(3);
  free(g_dcache.e[0].data);g_dcache.e[0].data=NULL;free(p);

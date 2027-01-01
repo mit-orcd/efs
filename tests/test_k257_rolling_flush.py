@@ -49,6 +49,7 @@ int efs_client_rpc_past_deadline(void){return deadline&&efs_wait_now_ms()>=deadl
 static uint64_t report_clock_ms(void){return efs_wait_now_ms();}
 int efs_buf_pressure_alloc_scope(int p){int old=pressure;pressure=p;return old;}
 int efs_buf_pressure_alloc_active(void){return pressure;}
+struct efs_buf_pressure_waiter *efs_buf_pressure_behalf(struct efs_buf_pressure_waiter *w){(void)w;abort();}
 void efs_client_put_cohort_enter(struct efs_put_admit_cohort *c){assert(c);}
 void efs_client_put_cohort_leave(void){}
 static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
@@ -66,6 +67,7 @@ static uint64_t g_puts_done;
 static void dcache_ensure(void){}
 static unsigned who(efs_ino_t ino){assert(ino==42||ino==43);return (unsigned)(ino-42);}
 static int keys(uint32_t **out){*out=malloc(count*sizeof(**out));assert(*out);for(unsigned i=0;i<count;i++)(*out)[i]=i;return (int)count;}
+#define dcache_prepare_pressure(...) 0 /* foreground flush only */
 __attribute__((unused)) static int dcache_dirty_cis_of(efs_ino_t ino,uint32_t **out){(void)ino;return keys(out);}
 struct put_win_flush {efs_ino_t ino;};
 __attribute__((unused)) static int put_win_flush_keys(struct put_win_flush *r,uint32_t **out){(void)r;return keys(out);}

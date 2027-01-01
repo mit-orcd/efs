@@ -145,9 +145,9 @@ static void pressure_changed_locked(int progress)
                           admissible_locked(head, w, w->bytes, w->metadata) ||
                           (w->scratch && scratch_room_locked())))) {
             w->changed = 1;
-            /* t_pressure_owner is left out of `foreign` only, not of `changed`.
-             * put_pool_thread carries no owner and a replay PUT does not raise
-             * g_puts_done, so replay progress is invisible to `published` (K170). */
+            /* Workers preparing a pressure cohort or a replay can wake
+             * their owner without counting those events as foreign.
+             * A replay PUT still does not raise g_puts_done (K170). */
             if (w != t_pressure_waiter && w != t_pressure_owner)
                 w->foreign = 1; /* another thread's event: the waiter's own pass did not make it */
             wake = 1;
@@ -218,8 +218,9 @@ void efs_buf_pressure_need(uint64_t bytes, uint64_t metadata)
     }
     pthread_mutex_unlock(&g_bp_mu);
 }
-/* A replay thread names the waiter of the pass it works for, so what it frees is not taken for
- * another thread's event. Dereferenced only under g_bp_mu; the submitter joins its threads first. */
+/* A replay or pressure worker names its submitter's waiter so a free
+ * belongs to that pass. The submitter waits for every worker to finish
+ * before ending its wait. Dereference only under g_bp_mu. */
 struct efs_buf_pressure_waiter *efs_buf_pressure_self(void) { return t_pressure_waiter; }
 struct efs_buf_pressure_waiter *efs_buf_pressure_behalf(struct efs_buf_pressure_waiter *w)
 {
@@ -528,6 +529,22 @@ int efs_buf_should_drain(void)
     int drain = g_live >= g_hard / 8;
     pthread_mutex_unlock(&g_bp_mu);
     return drain;
+}
+
+/* A pressure worker can have both its snapshot and a merge base live.
+ * Leave capacity for the parity reserve and one more serial copy. This is
+ * a scheduling hint. Each allocation still enforces the budget under lock. */
+int efs_buf_drain_batch_fits(uint32_t n)
+{
+    if (n < 2 || n > EFS_WRITE_PIPELINE)
+        return 0;
+    pthread_once(&g_bp_once, buf_init);
+    pthread_mutex_lock(&g_bp_mu);
+    uint64_t need = (2ull * n + 1) * EFS_CHUNK_SIZE + parity_reserve_locked();
+    int fits = need <= g_hard + g_drain &&
+               g_live + g_reserved <= g_hard + g_drain - need;
+    pthread_mutex_unlock(&g_bp_mu);
+    return fits;
 }
 
 void efs_buf_drain_enter(void) { t_drain++; }
