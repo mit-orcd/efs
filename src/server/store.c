@@ -1185,13 +1185,27 @@ int server_delete_fragment_if_sum(struct efsd_server *s, struct efs_export *ex,
     frag_retire_key[rb][frag_retire_epoch[rb] % FRAG_RETIRE_RING] =
         fragment_retire_key(ex->id, ino, chunk_index, fragment_index);
     __atomic_store_n(&frag_retire_epoch[rb], frag_retire_epoch[rb] + 1, __ATOMIC_RELEASE);
-    /* K355: try the remembered root, then the writer's hash home, and stop
-     * once the dead fragment is removed. Known duplicates keep the full scan. */
+    /* K355: a location hint cannot prove uniqueness across restart or
+     * cache eviction. Only a positive, unique inventory entry can. */
+    struct frag_idx_entry key = frag_idx_key(ex->id, ino, chunk_index, fragment_index,
+                                              efs_tls_chunk_gen);
     uint32_t gc_order[EFS_MAX_STORAGE_PATHS], gc_cached = n;
-    int gc_fast = n > 1 && n <= EFS_MAX_STORAGE_PATHS;
-    int gc_removed = 0;
+    int gc_fast = 0, gc_removed = 0;
+    uint64_t debit = 0;
+    if (n > 1 && n <= EFS_MAX_STORAGE_PATHS && up_enabled(s)) {
+        pthread_rwlock_rdlock(&up_lock);
+        if (up_enabled(s) && up_cap) {
+            uint32_t entry = up_tab[up_slot(up_tab, up_cap, &key)].root1;
+            if (entry && entry <= n && !(entry & UP_DUPLICATE)) {
+                gc_fast = 1;
+                gc_cached = entry - 1;
+            }
+        }
+        pthread_rwlock_unlock(&up_lock);
+    }
     if (gc_fast) {
-        if (frag_gc_lookup(ex, ino, chunk_index, fragment_index, &gc_cached) < 0)
+        uint32_t hint = gc_cached;
+        if (frag_gc_lookup(ex, ino, chunk_index, fragment_index, &hint) < 0 || hint != gc_cached)
             gc_fast = 0;
         else {
             uint32_t k = 0;
@@ -1285,24 +1299,30 @@ int server_delete_fragment_if_sum(struct efsd_server *s, struct efs_export *ex,
         __atomic_store_n(&s->gc_last_delete_us,
                          (uint64_t)now.tv_sec * 1000000u + now.tv_nsec / 1000,
                          __ATOMIC_RELAXED);
-        if (!efs_ino_is_meta_table(ino) && payload) {
-            pthread_mutex_lock(&s->lock);
-            struct efs_node *ln = server_local_node(s);
-            if (ln)
-                ln->used = ln->used >= payload ? ln->used - payload : 0;
-            server_quota_freed(s, payload);
-            pthread_mutex_unlock(&s->lock);
-            server_usage_mark_dirty(s);
-        }
+        if (!efs_ino_is_meta_table(ino))
+            debit += payload;
         gc_removed = 1;
         rc = t_gc_defer_sync ? EFS_OK : fragment_parent_sync(s, path);
         if (rc != EFS_OK)
             break;
-        if (gc_fast) {
+        if (gc_fast && ri == gc_cached) {
             t_gc_deleted_root = ri + 1;
             break;
         }
     }
+    /* Startup charged every physical file. Debit the sum once, including
+     * unlinks completed before a sync error. Retrying an absence costs zero. */
+    if (debit) {
+        pthread_mutex_lock(&s->lock);
+        struct efs_node *ln = server_local_node(s);
+        if (ln)
+            ln->used = ln->used >= debit ? ln->used - debit : 0;
+        server_quota_freed(s, debit);
+        pthread_mutex_unlock(&s->lock);
+        server_usage_mark_dirty(s);
+    }
+    if (rc == EFS_OK && !live && gc_removed)
+        up_drop(s, &key, 1);
     /* Nothing was removed: a retry of an earlier unlink must still make that
      * unlink durable before it is acknowledged. */
     if (gc_fast && rc == EFS_OK && !gc_removed && !t_gc_defer_sync) {
@@ -3343,10 +3363,6 @@ static void *shard_io_thread(void *arg)
         if (a->excl)
             flags |= O_EXCL;
         int fd = server_frag_open(a->path, flags, 0644);
-        if (fd < 0 && errno == EEXIST && a->excl) {
-            a->result = EFS_ERR_EXIST; /* caller: overwrite, do not charge */
-            return NULL;
-        }
         if (fd < 0 && errno == ENOENT && a->no_create) {
             a->result = EFS_ERR_NOT_FOUND; /* caller: charge quota + create */
             return NULL;
@@ -3356,6 +3372,10 @@ static void *shard_io_thread(void *arg)
              * An observed missing pathname requires a real mkdir walk. */
             make_dir_for_file_hint(a->path, 1);
             fd = server_frag_open(a->path, flags, 0644);
+        }
+        if (fd < 0 && errno == EEXIST && a->excl) {
+            a->result = EFS_ERR_EXIST; /* existing on first attempt or after mkdir */
+            return NULL;
         }
         if (fd < 0 && a->excl && up_enabled(a->s) &&
             (errno == EIO || errno == EACCES || errno == EPERM ||
@@ -3374,18 +3394,24 @@ static void *shard_io_thread(void *arg)
                     fragment_path_at(a->s, root, &ex, (efs_ino_t)k.ino, k.ci, k.fi,
                                      candidate, sizeof(candidate));
                     if (strlen(candidate) >= sizeof(a->path)) continue;
-                    up_note(a->s, k, root);
                     fd = server_frag_open(candidate, flags, 0644);
                     if (fd < 0 && errno == ENOENT) {
                         make_dir_for_file_hint(candidate, 1);
                         fd = server_frag_open(candidate, flags, 0644);
                     }
-                    if (fd >= 0) {
+                    if (fd >= 0 || errno == EEXIST) {
                         strcpy(a->path, candidate);
                         efs_tls_write_root = (int)root;
 #ifndef EFS_BENCH_BUILD
                         a->sync_root = put_sync_root_for(a->s, a->path);
 #endif
+                        if (fd < 0) {
+                            /* The caller retries this existing file without
+                             * O_CREAT or another charge. Never try root N+1. */
+                            a->result = EFS_ERR_EXIST;
+                            return NULL;
+                        }
+                        up_note(a->s, k, root);
                         frag_gc_note_write(&ex, (efs_ino_t)k.ino, k.ci, k.fi, root);
                         frag_loc_note(ex.id, (efs_ino_t)k.ino, k.ci, k.fi, k.gen, root);
                         frag_idx_note(a->s, k, root);

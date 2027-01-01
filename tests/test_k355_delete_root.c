@@ -10,6 +10,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 
 static int counting;
 static unsigned opens, dirs;
@@ -70,8 +71,37 @@ int main(void)
  efs_sum(old,EFS_FRAGMENT_SIZE,so);efs_sum(fresh,EFS_FRAGMENT_SIZE,sf);
  int fails=0;unsigned reached=0;efs_ino_t ino=20000;
 
+ /* A separate process writes two copies and an unrelated survivor.
+  * The restart has no writer hints. Both copies count in the inventory. */
+ s.storage_path_count=2;
+ pid_t child=fork();
+ assert(child>=0);
+ if(!child){
+  put(&s,&ex,11001,112,0,old,so);
+  put(&s,&ex,11001,112,1,old,so);
+  put(&s,&ex,11002,113,0,fresh,sf);
+  _exit(0);
+ }
+ int status;
+ assert(waitpid(child,&status,0)==child && WIFEXITED(status) && !WEXITSTATUS(status));
+ s.nodes[0].used=server_compute_local_usage(&s);
+ assert(s.nodes[0].used==3*EFS_FRAGMENT_SIZE);
+ for(int pass=0;pass<2;pass++){
+  efs_tls_chunk_gen=112;
+  assert(!server_delete_fragment_if_sum(&s,&ex,11001,0,0,so));
+  assert(s.nodes[0].used==EFS_FRAGMENT_SIZE && s.gc_removed_fragments==2);
+  for(unsigned r=0;r<2;r++){
+   char p[8192];fragment_path_at(&s,r,&ex,11001,0,0,p,sizeof(p));
+   assert(access(p,F_OK)<0 && errno==ENOENT);
+  }
+ }
+ assert(server_compute_local_usage(&s)==EFS_FRAGMENT_SIZE);
+ puts("K355 duplicate restart: removed both, retry preserved unrelated charge PASS");
+
  for(unsigned c=0;c<3;c++){
   uint32_t n=counts[c];s.storage_path_count=n;
+  /* A complete inventory permits a fast delete of a known single copy. */
+  assert(server_compute_local_usage(&s)!=UINT64_MAX);
   /* 0: cached at home; 1: cold at home; 2: cached away from home;
    * 3: cold away from home, which may need the fallback scan. */
   for(int mode=0;mode<4;mode++)for(int durability=0;durability<2;durability++){
