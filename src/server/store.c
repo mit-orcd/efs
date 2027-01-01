@@ -389,7 +389,7 @@ static void fragment_path_at(struct efsd_server *s, uint32_t root_idx,
         path_append_frag(path + n, chunk_index, fragment_index);
 }
 
-/* K391: complete location index built from the startup inventory. */
+/* K391: location index built from the startup inventory. */
 static int up_lookup(struct efsd_server *s, struct efs_export *ex, efs_ino_t ino,
                      uint32_t ci, uint32_t fi, int *result);
 static void up_recovered(struct efsd_server *s);
@@ -474,6 +474,14 @@ static void frag_gc_note_write(const struct efs_export *ex, efs_ino_t ino, uint3
  * frag_loc_cache, entries are not displaced by other fragments or generations.
  * The index is only a hint: every read is verified, and a missing entry falls
  * back to the ordinary scan. Out of memory leaves the ordinary scan in use. */
+/* K391 and K505 each keep at most 40 MiB of slots. Leave at least a
+ * quarter empty for bounded linear probing, even at the last growth. */
+#ifndef FRAG_INDEX_MAX_SLOTS /* small table in test_k505_read_root */
+#define FRAG_INDEX_MAX_SLOTS 1048576u
+#endif
+_Static_assert(FRAG_INDEX_MAX_SLOTS >= 1024 &&
+               !(FRAG_INDEX_MAX_SLOTS & (FRAG_INDEX_MAX_SLOTS - 1)), "location table size");
+
 struct frag_idx_entry {
     uint64_t hash, ino, gen;
     uint32_t eid, ci, fi, root1;
@@ -516,7 +524,7 @@ static size_t frag_idx_find(const struct frag_idx_entry *k)
 
 static int frag_idx_resize(size_t cap)
 {
-    if (cap > SIZE_MAX / sizeof(*frag_idx)) return -1;
+    if (cap > FRAG_INDEX_MAX_SLOTS || cap > SIZE_MAX / sizeof(*frag_idx)) return -1;
     struct frag_idx_entry *next = calloc(cap, sizeof(*next));
     if (!next) return -1;
     for (size_t i = 0; i < frag_idx_cap; i++) {
@@ -669,13 +677,15 @@ static void frag_idx_forget_path(struct efsd_server *s, const char *path)
     errno = saved;
 }
 
-/* K391: unlike the read hints, this index records every fragment of a server
- * whose startup inventory completed. An absent entry proves absence only
- * while the index remains complete; allocation failure disables it. */
+/* K391: an absent entry proves absence only while the inventory remains
+ * complete. At capacity keep existing keys and their duplicate marks.
+ * Never admit a previously skipped key as unique after a deletion frees a
+ * slot: it could have had another copy in the original inventory. */
 #define UP_DUPLICATE 0x80000000u
 static pthread_rwlock_t up_lock = PTHREAD_RWLOCK_INITIALIZER;
 static struct frag_idx_entry *up_tab;
 static size_t up_cap, up_count;
+static int up_partial, up_limit_logged; /* under up_lock */
 /* Readers can reject a disabled index before taking up_lock. Keep all
  * access to this published state atomic, including inside the lock.
  * up_tab, up_cap, up_count and up_scanning are protected by up_lock. */
@@ -705,16 +715,28 @@ static void up_note(struct efsd_server *s, struct frag_idx_entry k, uint32_t roo
     if (__atomic_load_n(&up_owner, __ATOMIC_ACQUIRE) != s ||
         __atomic_load_n(&up_failed, __ATOMIC_ACQUIRE)) return;
     pthread_rwlock_rdlock(&up_lock);
-    int same = 0;
+    int skip = 0;
     if (__atomic_load_n(&up_owner, __ATOMIC_ACQUIRE) == s && up_cap) {
-        size_t i = up_slot(up_tab, up_cap, &k);
-        same = up_tab[i].root1 && (up_tab[i].root1 & ~UP_DUPLICATE) == root + 1;
+        uint32_t old = up_tab[up_slot(up_tab, up_cap, &k)].root1;
+        skip = old ? (old & ~UP_DUPLICATE) == root + 1 : up_partial;
     }
     pthread_rwlock_unlock(&up_lock);
-    if (same) return;
+    if (skip) return;
     pthread_rwlock_wrlock(&up_lock);
     if (__atomic_load_n(&up_owner, __ATOMIC_ACQUIRE) == s && !__atomic_load_n(&up_failed, __ATOMIC_ACQUIRE)) {
-        if (!up_cap || (up_count + 1) > up_cap - up_cap / 4) {
+        size_t i = up_cap ? up_slot(up_tab, up_cap, &k) : 0;
+        uint32_t old = up_cap ? up_tab[i].root1 : 0;
+        if (!old && (up_partial || (up_cap == FRAG_INDEX_MAX_SLOTS &&
+                                    up_count >= up_cap - up_cap / 4))) {
+            int log_limit = !up_limit_logged;
+            up_partial = up_limit_logged = 1;
+            pthread_rwlock_unlock(&up_lock);
+            if (log_limit)
+                efs_telemetry_log(0, "store: upload index full at %u slots, scanning storage paths on misses\n",
+                                  FRAG_INDEX_MAX_SLOTS);
+            return;
+        }
+        if (!old && up_count >= up_cap - up_cap / 4) {
             size_t cap = up_cap ? up_cap * 2 : 1024;
             struct frag_idx_entry *next = cap > up_cap && cap <= SIZE_MAX / sizeof(*next)
                 ? calloc(cap, sizeof(*next)) : NULL;
@@ -724,11 +746,10 @@ static void up_note(struct efsd_server *s, struct frag_idx_entry k, uint32_t roo
                     if (up_tab[i].root1)
                         next[up_slot(next, cap, &up_tab[i])] = up_tab[i];
                 free(up_tab); up_tab = next; up_cap = cap;
+                i = up_slot(up_tab, up_cap, &k);
             }
         }
         if (!__atomic_load_n(&up_failed, __ATOMIC_ACQUIRE)) {
-            size_t i = up_slot(up_tab, up_cap, &k);
-            uint32_t old = up_tab[i].root1;
             if (!old) up_count++;
             k.root1 = root + 1;
             if (old && ((old & ~UP_DUPLICATE) != root + 1 || (old & UP_DUPLICATE)))
@@ -785,6 +806,7 @@ static int up_lookup(struct efsd_server *s, struct efs_export *ex, efs_ino_t ino
         size_t i = up_slot(up_tab, up_cap, &k);
         entry = up_tab[i].root1;
     }
+    if (!entry && up_partial) active = 0;
     pthread_rwlock_unlock(&up_lock);
     if (!active) return 0;
     char path[8192];
@@ -830,6 +852,7 @@ static void up_inventory_begin(struct efsd_server *s)
             __atomic_load_n(&up_failed, __ATOMIC_ACQUIRE)) {
             __atomic_store_n(&up_active, 0, __ATOMIC_RELEASE);
             free(up_tab); up_tab = NULL; up_cap = up_count = 0;
+            up_partial = 0;
             __atomic_store_n(&up_roots, s->storage_path_count, __ATOMIC_RELEASE);
             __atomic_store_n(&up_bad, 0, __ATOMIC_RELEASE);
             __atomic_store_n(&up_failed, 0, __ATOMIC_RELEASE);
