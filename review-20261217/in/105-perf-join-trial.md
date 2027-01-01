@@ -151,6 +151,7 @@ mounted tests, not run).
 - The list ran at 1df310c250, where the new harness FAILED (compile). Its 6/6 pass is a by-name run of the
   fixed file; the full `make -i test` was not repeated after 3f1fbeeb02 and 87fe83e584 (test files only).
 - `make docs-check` on the Mac at the branch: 5 of 6 pass; `links` fails on two d173 status pages (missing
-  `scripts/evidence/rdma-staging/*` and a grok review), not on files of this task.
+  `scripts/evidence/rdma-staging/*` and a grok review). Both pages come from the perf branch, which does not
+  hold those targets either; cons does not have the pages.
 - Not run: any mount, sanitizers, RDMA tests beyond what `make test` holds, the manual and long targets.
 - Logs on fcstor012, node-local: /tmp/efs-join1-erbmi1/{head,cons,astra}.test.log, *.build.log, progress.log.
