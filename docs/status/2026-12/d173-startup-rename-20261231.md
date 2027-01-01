@@ -1,6 +1,6 @@
 # D173 · Startup and rename at 500 million files
 
-> This report describes `astra/meta-105` at `f78b666bb8`. The IOR branch carries the report only. The KV experiments and their instrumentation remain upstream.
+> This report describes `astra/meta-105` at `f78b666bb8` with the run order corrected in `0ce03e8615`. The IOR branch carries the report only. The KV experiments and their instrumentation remain upstream.
 
 **Startup.** The eager filter builder scanned nearly the entire store after every restart.
 Building reopened L1 filters on demand cut median filter input from 188.64 to 1.95 GiB
@@ -173,9 +173,10 @@ the servers. Use at most four jobs. Record user CPU stacks at 199 Hz on all four
 Correlate open, queue and finish records by voter and segment within one open lifetime.
 
 Each build ran TCP/TCP, RDMA/TCP, RDMA/RDMA and TCP/RDMA in that order. TCP used
-25 Gb Ethernet and RDMA used 200 Gb InfiniBand. Restart once per pair. Run both
-leaders on voter 1, then split groups 0 and 2 across voters 1 and 3. Use 32 client
-threads, one warm-up and five timed rounds per layout. Per round run 65,536 lookups,
+25 Gb Ethernet and RDMA used 200 Gb InfiniBand. Restart once per pair. Both
+leaders ran on voter 1 together, or groups 0 and 2 ran on voters 1 and 3 when split.
+TCP/TCP and RDMA/RDMA ran together first. Mixed pairs ran split first. Use 32
+client threads, one warm-up and five timed rounds per layout. Per round run 65,536 lookups,
 65,536 getattr calls, 128 listings of 1,000 names and 2,048 each of create, rename,
 unlink and mkdir. Reads sample a fixed ten-million-file subset. These are repeated
 rounds on a changing store. Cache state, compaction and the fixed order can bias results.
