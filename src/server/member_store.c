@@ -693,18 +693,18 @@ static int dir_empty(int rootfd, const char *name, char *first, size_t firstlen)
 }
 
 /* Refuse corrupt, foreign or multi-root records. These are the single-root
- * layouts from storage_roots.c (format 1) and store.c (EFSDUR03). */
+ * layouts from storage_roots.c (format 1) and store.c (EFSDUR04, 208 bytes: put_sync_record_put()). */
 static int single_root_record(int rootfd, const char *name, int marker)
 {
-    uint8_t b[201], hash[32];
+    uint8_t b[209], hash[32];
     int fd = openat(rootfd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0)
         return 0;
     ssize_t got = read(fd, b, sizeof(b));
     close(fd);
     if (!marker)
-        return got == 200 && !memcmp(b, "EFSDUR03", 8) && get64(b + 48) == 1 && !get64(b + 184) &&
-               get64(b + 192) == efs_crc32(b, 192);
+        return got == 208 && !memcmp(b, "EFSDUR04", 8) && get64(b + 48) == 1 && !get64(b + 184) &&
+               get64(b + 200) == efs_crc32(b, 200);
     if (got != 128 || memcmp(b, "EFSENG01", 8) || b[8] != 1 || memcmp(b + 16, b + 32, 16) ||
         efs_load_be32(b + 48) != 0 || efs_load_be32(b + 52) != 1)
         return 0;
