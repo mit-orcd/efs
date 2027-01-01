@@ -1,8 +1,12 @@
 # level2-105 RDMA rows, fstor007 or node9900 (RDMA_DEV=mlx5_0 there): split of paths.list for one host (rows.sh format). Same commands; see paths.list for the comments.
-w-flush-rdma|EFS_TRANSPORT=rdma python3 tests/test_k273_write_past_append.py
+w-flush-rdma|EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV python3 tests/test_k273_write_past_append.py
 park-rdma|EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV EFS_TEST_HOST=$RDMA_IP python3 tests/test_k249_slot_put_mounted.py
 rd-buf-rdma|EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV EFS_TEST_HOST=$RDMA_IP python3 tests/test_k559_mounted.py
 md-rpc-rdma|EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV EFS_TEST_HOST=$RDMA_IP python3 tests/test_k684_mounted.py
 create-rdma|EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV EFS_TEST_HOST=$RDMA_IP RENAME_LAYOUT=hashed python3 scripts/evidence/rename-over-dir/window.py even create
 full-rdma|EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV EFS_TEST_HOST=$RDMA_IP python3 tests/test_k625_refused_append.py
 member-stop-rdma|EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV EFS_TEST_HOST=$RDMA_IP K106_TRANSPORT=rdma MEMBER_PROOF=1 python3 scripts/evidence/member-fault-102/held_put.py stop
+paths-io-rdma|EFS_RDMA_DEV=$RDMA_DEV EFS_TEST_HOST=$RDMA_IP python3 $L105/paths_io.py . $RUNDIR --transport rdma
+readdir-rdma|EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV python3 tests/test_k522_rewind_mounted.py
+restart-rdma-4|EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV python3 tests/test_r6_k383_mounted_restart.py --members 4
+restart-rdma-6|EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV python3 tests/test_r6_k383_mounted_restart.py --members 6

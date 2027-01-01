@@ -11,4 +11,4 @@ restart-tcp-6|EFS_TRANSPORT=tcp python3 tests/test_r6_k383_mounted_restart.py --
 unmount-term|EFS_TRANSPORT=tcp python3 tests/test_k614_second_signal.py TERM
 unmount-hup|EFS_TRANSPORT=tcp python3 tests/test_k614_second_signal.py HUP
 member-stop-tcp|EFS_TRANSPORT=tcp MEMBER_PROOF=1 python3 scripts/evidence/member-fault-102/held_put.py stop
-K109|EFS_TRANSPORT=tcp python3 tests/test_k109_stalled_member_unmount.py
+paths-io-tcp|python3 $L105/paths_io.py . $RUNDIR --transport tcp

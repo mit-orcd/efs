@@ -6,7 +6,9 @@ Three members, one mount. O_DIRECT and plain write() and read() in 64 KiB, 1 MiB
 64 MiB, fsync(); every byte compared before an unmount and again by a new mount reading plainly and another reading with
 O_DIRECT. A tree of 300 files in nested directories, part unlinked and renamed, a directory renamed: readdir, stat and
 the directory totals (.efs/.query stats) against the expected values before and after a remount. Over rdma the members'
-io-stats RDMA data bytes must grow by at least the payload written and read, else NOTRUN."""
+io-stats RDMA data bytes must grow by at least the payload written and read, else NOTRUN.
+Not covered: segmented RDMA messages. The chunk is 128 KiB, so a data fragment is 64 KiB and fits one frame (physical
+86016 in the mount log); tests/test_rdma_segmented.c covers segmentation."""
 import errno, json, mmap, os, re, stat, sys, tempfile, time
 from pathlib import Path
 
