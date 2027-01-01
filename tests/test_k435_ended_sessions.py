@@ -20,7 +20,7 @@ sys.path.insert(0, str(root / "tests/live"))
 import k33_daemons as k
 import ticket_put
 
-HELLO = struct.pack(">IB", 25, 165) + b'EFSP' + struct.pack('=IQQ', 33, 2, 0)  # EFS_PROTOCOL_VERSION
+HELLO = struct.pack(">IB", 25, 165) + b'EFSP' + struct.pack('=IQQ', 35, 2, 0)  # EFS_PROTOCOL_VERSION
 
 
 def exact(sock, n):
