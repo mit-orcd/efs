@@ -1,0 +1,120 @@
+--- a/src/client/write.c
++++ b/src/client/write.c
+@@ -7473,2 +7473,2 @@
+-/* The worker owns this record until it queues the ticket. Only the original
+- * shard resumes it, after leaving the worker's wait and allocation scopes.
++/* The worker owns this record until it leaves both wait and allocation
++ * scopes. Only then can a peer resume a job behind another active PUT.
+@@ -13689,5 +13689,13 @@
+-    /* An inline answer belongs to the submitting worker until it has
+-     * dropped all scopes and counted the admission. Once released, avoid
+-     * waiting behind a different PUT when a peer can resume immediately.
+-     * Move the shutdown obligation with the job. Never block on two locks. */
+-    if (p->released && (sh->running || sh->ready)) {
++    int offer = p->released && (sh->running || sh->ready);
++    int home = p->shard;
++    if (sh->last) sh->last->next = p;
++    else sh->ready = p;
++    sh->last = p;
++    if (offer)
++        __atomic_fetch_or(&park_offers, 1ull << home, __ATOMIC_RELAXED);
++    pthread_cond_signal(&sh->cv);
++    pthread_mutex_unlock(&sh->mu);
++
++    /* The owner still drains every unclaimed answer. Nudge one sleeper
++     * if the owner is busy. The job may have been freed by now. */
++    if (offer) {
+@@ -13696 +13704 @@
+-            __typeof__(sh) peer = &g_put_sh[(p->shard + k) % n];
++            __typeof__(sh) peer = &g_put_sh[(home + k) % n];
+@@ -13700,9 +13708,3 @@
+-            if (!peer->running && !peer->ready && !peer->count &&
+-                !__atomic_load_n(&g_put_pool.shutdown, __ATOMIC_ACQUIRE)) {
+-                sh->pending--;
+-                peer->pending++;
+-                __atomic_store_n(&peer->idle, 0, __ATOMIC_RELAXED);
+-                pthread_mutex_unlock(&sh->mu);
+-                sh = peer;
+-                break;
+-            }
++            int wake = __atomic_exchange_n(&peer->sleeping, 0, __ATOMIC_RELAXED);
++            if (wake)
++                pthread_cond_signal(&peer->cv);
+@@ -13710,9 +13712,3 @@
+-        }
+-    }
+-    if (sh->last) sh->last->next = p;
+-    else sh->ready = p;
+-    sh->last = p;
+-    if (sh->running && p->released)
+-        __atomic_fetch_or(&park_offers, 1ull << p->shard, __ATOMIC_RELAXED);
+-    pthread_cond_signal(&sh->cv);
+-    pthread_mutex_unlock(&sh->mu);
++            if (wake) break;
++        }
++    }
+@@ -13760 +13756,2 @@
+-        __atomic_fetch_and(&park_offers, ~(1ull << si), __ATOMIC_RELAXED);
++        if (__atomic_load_n(&park_offers, __ATOMIC_RELAXED) & (1ull << si))
++            __atomic_fetch_and(&park_offers, ~(1ull << si), __ATOMIC_RELAXED);
+@@ -13771,2 +13768,4 @@
+-    for (; offers; offers &= offers - 1) {
+-        int i = __builtin_ctzll(offers);
++    while (offers) {
++        uint64_t ahead = offers >> si;
++        int i = ahead ? si + __builtin_ctzll(ahead) : __builtin_ctzll(offers);
++        offers &= ~(1ull << i);
+@@ -13793,7 +13792,11 @@
+-        /* At the global limit, an additional synchronous admission could
+-         * pin this worker behind its own replies for another entire RPC.
+-         * Drain one of its outstanding admissions first. A shard without
+-         * an outstanding callback can still take the synchronous fallback. */
+-        while (!(job = sh->ready ? park_take(si) : park_help(si)) &&
+-               (!sh->count ||
+-               (sh->pending && __atomic_load_n(&park_waiting, __ATOMIC_RELAXED) >= PUT_PARK_LIMIT))) {
++        /* Keep local admissions moving. At capacity, prefer a released
++         * answer to blocking in a synchronous admission. Never block a
++         * worker behind an outstanding callback of its own. */
++        job = NULL;
++        while (!sh->ready) {
++            int full = __atomic_load_n(&park_waiting, __ATOMIC_RELAXED) >= PUT_PARK_LIMIT;
++            if (sh->count && !full)
++                break;
++            job = park_help(si);
++            if (job || (sh->count && !sh->pending))
++                break;
+@@ -13808,0 +13812,2 @@
++        if (sh->ready)
++            job = park_take(si);
+--- a/tests/test_put_pool_budget.py
++++ b/tests/test_put_pool_budget.py
+@@ -238,0 +239,26 @@
++ if(which==19){
++  /* Model a reply burst with no sleeping worker. The first job is still
++   * unwinding, the second has already released its admission. Preserve
++   * FIFO order and do not pick up the first job before it is safe. */
++  __typeof__(g_put_sh[0]) *owner=&g_put_sh[0];
++  struct chunk_put_job jobs[2]={{.ci=101},{.ci=102}};
++  struct parked_put a={.job=&jobs[0]},b={.job=&jobs[1],.released=1};
++  assert(!pthread_mutex_init(&owner->mu,NULL));
++  assert(!pthread_cond_init(&owner->cv,NULL));
++  owner->running=1;owner->pending=1;
++  park_answer(&a.admission,EFS_OK);
++  park_answer(&b.admission,EFS_ERR_IO);
++  assert(!park_help(1) && owner->ready==&a && owner->last==&b);
++  pthread_mutex_lock(&owner->mu);
++  owner->pending++;a.released=1;owner->running=0;
++  pthread_mutex_unlock(&owner->mu);
++  assert(!park_help(1)); /* the owner can drain it now */
++  pthread_mutex_lock(&owner->mu);
++  owner->running=1;
++  assert(park_take(0)==&jobs[0]);
++  pthread_mutex_unlock(&owner->mu);
++  assert(park_help(1)==&jobs[1] && b.batch==EFS_ERR_IO);
++  assert(!park_help(2) && !park_offers && !owner->pending && !owner->ready && !owner->last);
++  pthread_cond_destroy(&owner->cv);pthread_mutex_destroy(&owner->mu);
++  return;
++ }
+@@ -463 +489 @@
+- for(unsigned i=0;i<19;i++) {pid_t p=fork();assert(p>=0);if(!p){alarm(CHILD_S);scenario(i);_exit(0);}int status;assert(waitpid(p,&status,0)==p&&WIFEXITED(status)&&!WEXITSTATUS(status));}
++ for(unsigned i=0;i<20;i++) {pid_t p=fork();assert(p>=0);if(!p){alarm(CHILD_S);scenario(i);_exit(0);}int status;assert(waitpid(p,&status,0)==p&&WIFEXITED(status)&&!WEXITSTATUS(status));}

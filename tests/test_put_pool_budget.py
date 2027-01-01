@@ -21,7 +21,7 @@ code=r'''
 #include <unistd.h>
 #include <sys/wait.h>
 #include <time.h>
-'''+linehooks.C+block('put_batch')+block('chunk_put_job')+'\n'+s[a:b]+r'''
+'''+linehooks.C+block('put_batch')+block('chunk_put_job')+'\n'+block('parked_put')+'\n'+s[a:b]+r'''
 #undef PUT_POOL_QDEPTH
 #define PUT_POOL_QDEPTH 1
 static __thread uint64_t deadline;
@@ -63,12 +63,35 @@ static void tell(int what) {
  UNTIL(__atomic_load_n(&did,__ATOMIC_ACQUIRE)>before);
 }
 static uint64_t expect_absolute;static unsigned saw_absolute;
+static struct parked_put *held_admit;
+static unsigned resumed;
 static void *chunk_put_worker(void *p) {
  /* In a wait scope no 30 s deadline is put on a job; without one it is. */
  struct chunk_put_job *j=p;const struct efs_wait_scope *in=efs_wait_current();
  assert((in?!deadline:deadline!=0)&&!efs_client_rpc_past_deadline());
  if(in){assert(in->absolute_ms==expect_absolute);if(expect_absolute)__sync_fetch_and_add(&saw_absolute,1);}
+ assert(t_pressure_owner == j->pressure_owner);
  __sync_fetch_and_add(&writes,1);
+ if(j->ci==101 || j->ci==102 || j->ci==103) {
+  struct parked_put *a=j->park;
+  assert(a && a->job==j);
+  assert(efs_wait_record()==j->rec && efs_buf_pressure_alloc_active()==j->pressure_alloc);
+  if(a->queued) {
+   a->queued=0;j->rc=a->batch;
+   __atomic_fetch_add(&resumed,1,__ATOMIC_RELEASE);
+  } else if(j->ci==103) {
+   /* The real sender can reply before async_start returns to set queued. */
+   assert(__atomic_load_n(&writes,__ATOMIC_ACQUIRE)==1);
+   a->admission.done(&a->admission,EFS_ERR_IO);
+   held_job();
+   a->queued=1;
+  } else {
+   a->queued=1;
+   if(j->ci==101)__atomic_store_n(&held_admit,a,__ATOMIC_RELEASE);
+   else a->admission.done(&a->admission,EFS_OK); /* answer during submission */
+  }
+  return NULL;
+ }
  if(j->ci==100){held_job();j->rc=EFS_OK;return NULL;}
  if(j->flush_len){
   assert(efs_buf_pressure_alloc_active()==(int)j->ci);
@@ -86,7 +109,12 @@ static int test_create(pthread_t *t,const pthread_attr_t *a,void *(*f)(void *),v
 #define pthread_create test_create
 '''+fn('put_pool_thread')+r'''
 static pthread_mutex_t g_put_init=PTHREAD_MUTEX_INITIALIZER;
-'''+fn('put_pool_ensure')+fn('put_shard_has_room')+fn('put_pool_pick')+fn('put_pool_submit')+fn('put_pool_done')+fn('put_pool_run')+block('flush_pipe')+r'''
+'''+fn('put_pool_ensure')+fn('put_shard_has_room')+r'''
+static __thread unsigned claim_attempts;
+#define __atomic_compare_exchange_n(...) (++claim_attempts, __atomic_compare_exchange_n(__VA_ARGS__))
+'''+fn('put_pool_pick')+r'''
+#undef __atomic_compare_exchange_n
+'''+fn('put_pool_submit')+fn('put_pool_done')+fn('put_pool_run')+block('flush_pipe')+r'''
 static int dcache_flush_complete(struct chunk_put_job *j,uint8_t **p,uint32_t n){(void)p;(void)n;return j->rc;}
 '''+'static void flush_pipe_unsent(efs_ino_t i,uint32_t c,uint8_t *b,uint32_t l,uint64_t s){(void)i;(void)c;(void)b;(void)l;(void)s;abort();}\n'+fn('flush_pipe_retire')+'static void put_pool_start(struct chunk_put_job *j,struct put_batch *bp){(void)j;(void)bp;abort();}\n'+fn('flush_pipe_start')+fn('flush_pipe_reap')+fn('flush_pipe_drain')+r'''
 static int dcache_flush_ino_pass(efs_ino_t ino,uint32_t limit){(void)ino;assert(limit==EFS_WRITE_PIPELINE);assert(efs_buf_pressure_alloc_active());return EFS_ERR_DRAIN_BUDGET;}
@@ -209,6 +237,124 @@ static void *submit_killed(void *p) {
  efs_wait_scope_leave(&s);return NULL;
 }
 static void scenario(unsigned which) {
+ if(which==19){
+  /* Model a reply burst with no sleeping worker. The first job is still
+   * unwinding, the second has already released its admission. Preserve
+   * FIFO order and do not pick up the first job before it is safe. */
+  __typeof__(g_put_sh[0]) *owner=&g_put_sh[0];
+  struct chunk_put_job jobs[2]={{.ci=101},{.ci=102}};
+  struct parked_put a={.job=&jobs[0]},b={.job=&jobs[1],.released=1};
+  assert(!pthread_mutex_init(&owner->mu,NULL));
+  assert(!pthread_cond_init(&owner->cv,NULL));
+  owner->running=1;owner->pending=1;
+  park_answer(&a.admission,EFS_OK);
+  park_answer(&b.admission,EFS_ERR_IO);
+  assert(!park_help(1) && owner->ready==&a && owner->last==&b);
+  pthread_mutex_lock(&owner->mu);
+  owner->pending++;a.released=1;owner->running=0;
+  pthread_mutex_unlock(&owner->mu);
+  assert(!park_help(1)); /* the owner can drain it now */
+  pthread_mutex_lock(&owner->mu);
+  owner->running=1;
+  assert(park_take(0)==&jobs[0]);
+  assert(park_offer(0) && park_offers==1);
+  pthread_mutex_unlock(&owner->mu);
+  assert(park_help(1)==&jobs[1] && b.batch==EFS_ERR_IO);
+  assert(!park_help(2) && !park_offers && !owner->pending && !owner->ready && !owner->last);
+  pthread_cond_destroy(&owner->cv);pthread_mutex_destroy(&owner->mu);
+  return;
+ }
+ if(which==17 || which==18){
+  /* 17: the original worker is held in its next job when a reply comes.
+   * 18: it is still submitting the very job that the reply is for. */
+  struct put_batch bp={.mu=PTHREAD_MUTEX_INITIALIZER,.cv=PTHREAD_COND_INITIALIZER,
+                       .remaining=which==17?2:1,.each=1};
+  struct chunk_put_job jobs[2]={{.ci=which==17?101:103},{.ci=100}};
+  struct efs_wait_scope s;
+  expect_absolute=efs_wait_now_ms()+100000;
+  efs_wait_scope_enter(&s,expect_absolute);
+  assert(!put_pool_ensure() && g_put_pool.nworkers>1);
+  assert(!efs_buf_pressure_alloc_scope(1));
+  put_pool_submit(&jobs[0],&bp,0,0);
+  assert(efs_buf_pressure_alloc_scope(0)==1);
+  if(which==17){
+   UNTIL(({pthread_mutex_lock(&g_put_sh[0].mu);
+    int parked=g_put_sh[0].pending==1;
+    pthread_mutex_unlock(&g_put_sh[0].mu);parked;}));
+   /* Force just this submission onto shard zero, then restore the idle
+    * pool before delivering the reply. No other producer competes here. */
+   for(int i=1;i<g_put_pool.nworkers;i++)__atomic_store_n(&g_put_sh[i].idle,0,__ATOMIC_RELAXED);
+   put_pool_submit(&jobs[1],&bp,0,0);
+   for(int i=1;i<g_put_pool.nworkers;i++)__atomic_store_n(&g_put_sh[i].idle,1,__ATOMIC_RELAXED);
+   tell(1);
+   pthread_mutex_lock(&g_put_sh[0].mu);
+   assert(g_put_sh[0].busy.rec==efs_wait_record() && g_put_sh[0].pending==1);
+   pthread_mutex_unlock(&g_put_sh[0].mu);
+   struct parked_put *a=__atomic_load_n(&held_admit,__ATOMIC_ACQUIRE);
+   assert(a && a->shard==0);
+   a->admission.done(&a->admission,EFS_OK);
+   /* Only a helper can finish this before the held job is released. */
+   assert(put_pool_done(jobs,3,&bp,1)==1);
+   assert(jobs[0].rc==EFS_OK && !jobs[0].park);
+  }else{
+   tell(1); /* the early callback has returned but queued is still unset */
+   for(int i=1;i<g_put_pool.nworkers;i++){
+    pthread_mutex_lock(&g_put_sh[i].mu);
+    assert(!g_put_sh[i].ready && !g_put_sh[i].pending && !g_put_sh[i].busy.rec);
+    pthread_mutex_unlock(&g_put_sh[i].mu);
+   }
+   assert(!put_pool_done(jobs,1,&bp,0) && !__atomic_load_n(&resumed,__ATOMIC_ACQUIRE));
+  }
+  tell(3);
+  uint64_t last=which==17?2:1;
+  assert(put_pool_done(jobs,last,&bp,1)==last);
+  assert(!bp.remaining && !park_waiting && resumed==1 && !jobs[0].park);
+  assert(writes==(which==17?3u:2u) && saw_absolute==writes);
+  assert(cohort_in==writes-1 && cohort_out==cohort_in);
+  assert(which==17?jobs[1].rc==EFS_OK:jobs[0].rc==EFS_ERR_IO);
+  efs_wait_scope_leave(&s);
+  pthread_cond_destroy(&bp.cv);pthread_mutex_destroy(&bp.mu);
+  goto shutdown;
+ }
+ if(which==16){
+  /* Simulate the other shards using all but one slot. Do not pin this
+   * worker in a fallback behind its outstanding callback. */
+  static struct sub u;u.n=2;u.jobs[0].ci=101;u.jobs[1].ci=102;
+  park_waiting=PUT_PARK_LIMIT-1;
+  assert(!put_pool_ensure());int actual=g_put_pool.nworkers;g_put_pool.nworkers=1;
+  assert(!pthread_create(&u.t,NULL,submit,&u));
+  UNTIL(({pthread_mutex_lock(&g_put_sh[0].mu);
+   int there=g_put_sh[0].pending==1&&g_put_sh[0].count==1;
+   pthread_mutex_unlock(&g_put_sh[0].mu);there;}));
+  struct parked_put *a=__atomic_load_n(&held_admit,__ATOMIC_ACQUIRE);
+  assert(a);
+  a->admission.done(&a->admission,EFS_OK);
+  assert(!pthread_join(u.t,NULL));
+  assert(u.jobs[0].rc==EFS_OK && u.jobs[1].rc==EFS_OK && resumed==2);
+  assert(park_waiting==PUT_PARK_LIMIT-1);
+  g_put_pool.nworkers=actual;
+  goto shutdown;
+ }
+ if(which==15){
+  struct parked_put *slots[PUT_PARK_LIMIT];
+  for(unsigned i=0;i<PUT_PARK_LIMIT;i++){slots[i]=park_reserve(NULL,0);assert(slots[i]);}
+  assert(!park_reserve(NULL,0));
+  for(unsigned i=0;i<PUT_PARK_LIMIT;i++){free(slots[i]);--park_waiting;}
+  static struct sub u;u.n=2;u.jobs[0].ci=101;u.jobs[1].ci=102;
+  assert(!put_pool_ensure());int actual=g_put_pool.nworkers;g_put_pool.nworkers=1;
+  assert(!pthread_create(&u.t,NULL,submit,&u));
+  UNTIL(__atomic_load_n(&resumed,__ATOMIC_ACQUIRE)==1);
+  assert(!__atomic_load_n(&u.done,__ATOMIC_ACQUIRE));
+  struct parked_put *a=__atomic_load_n(&held_admit,__ATOMIC_ACQUIRE);
+  assert(a);
+  __atomic_store_n(&g_put_pool.shutdown,1,__ATOMIC_RELEASE);
+  a->admission.done(&a->admission,EFS_ERR_IO);
+  assert(!pthread_join(u.t,NULL));
+  assert(u.jobs[0].rc==EFS_ERR_IO && u.jobs[1].rc==EFS_OK);
+  assert(!park_waiting && writes==4 && resumed==2 && cohort_in==2 && cohort_out==2);
+  g_put_pool.nworkers=actual;
+  goto shutdown;
+ }
  if(which==12){ /* a job still queued when its operation is cancelled is not started; the one in the worker ends */
   static struct sub u;u.n=2;u.jobs[0].ci=100;u.jobs[1].ci=1;
   assert(!put_pool_ensure());int actual=g_put_pool.nworkers;g_put_pool.nworkers=1;
@@ -275,7 +421,12 @@ static void scenario(unsigned which) {
   assert(!put_pool_ensure());
   int c1,c2,a=put_pool_pick(0,&c1),b=put_pool_pick(0,&c2);
   if(a==b){fprintf(stderr,"FAIL: two picks took the same idle worker %d\n",a);_exit(1);}
-  assert(c1&&c2);
+  assert(c1&&c2 && claim_attempts==2);
+  /* A saturated pool still falls back to the round-robin shard, without
+   * trying to write the cache line of every known-busy worker. */
+  for(int i=0;i<g_put_pool.nworkers;i++)
+   __atomic_store_n(&g_put_sh[i].idle,0,__ATOMIC_RELAXED);
+  assert(put_pool_pick(1,&c1)==1 && !c1 && claim_attempts==2);
   __atomic_store_n(&g_put_sh[a].idle,1,__ATOMIC_RELAXED);__atomic_store_n(&g_put_sh[b].idle,1,__ATOMIC_RELAXED);
   __atomic_store_n(&g_put_pool.shutdown,1,__ATOMIC_RELEASE);
   for(int i=0;i<g_put_pool.nworkers;i++){pthread_mutex_lock(&g_put_sh[i].mu);pthread_cond_broadcast(&g_put_sh[i].cv);pthread_mutex_unlock(&g_put_sh[i].mu);}
@@ -288,6 +439,11 @@ static void scenario(unsigned which) {
   assert(!efs_buf_pressure_alloc_active());
   assert(efs_dcache_flush_pressure_ino(1)==EFS_ERR_DRAIN_BUDGET);
   assert(!efs_buf_pressure_alloc_active());
+  struct efs_buf_pressure_waiter waiter = {0};
+  for(int i=0;i<4;i++)jobs[i].pressure_owner=&waiter;
+  assert(!put_pool_run(jobs,4));
+  for(int i=0;i<4;i++)jobs[i].pressure_owner=NULL;
+  assert(!put_pool_run(jobs,4));
   /* Real queued workers: budget and true malloc failures in one cohort. */
   assert(!efs_buf_pressure_alloc_scope(1));
   for(int pass=0;pass<2;pass++){
@@ -333,9 +489,11 @@ shutdown:
  __atomic_store_n(&g_put_pool.shutdown,1,__ATOMIC_RELEASE);
  for(int i=0;i<g_put_pool.nworkers;i++) {pthread_mutex_lock(&g_put_sh[i].mu);pthread_cond_broadcast(&g_put_sh[i].cv);pthread_mutex_unlock(&g_put_sh[i].mu);}
  for(int i=0;i<g_put_pool.nworkers;i++)assert(!pthread_join(g_put_pool.tids[i],NULL));
+ if(which==17 || which==18)for(int i=0;i<g_put_pool.nworkers;i++)
+  assert(!g_put_sh[i].pending && !g_put_sh[i].ready && !g_put_sh[i].last && !g_put_sh[i].busy.rec);
 }
 int main(void) {
- for(unsigned i=0;i<15;i++) {pid_t p=fork();assert(p>=0);if(!p){alarm(CHILD_S);scenario(i);_exit(0);}int status;assert(waitpid(p,&status,0)==p&&WIFEXITED(status)&&!WEXITSTATUS(status));}
+ for(unsigned i=0;i<20;i++) {pid_t p=fork();assert(p>=0);if(!p){alarm(CHILD_S);scenario(i);_exit(0);}int status;assert(waitpid(p,&status,0)==p&&WIFEXITED(status)&&!WEXITSTATUS(status));}
  return 0;
 }
 '''

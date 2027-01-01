@@ -49,7 +49,7 @@ struct efs_rdma_conn {
     uint32_t cur_len, max_frame;
     int64_t assembly_end_us;
     uint64_t ctrl_rx, rx_frames, rx_bytes, assembly_peak, app_rx, logical_rx,
-             reposted_data, tcp_app_rx;
+             reposted_data, advertised_data, tcp_app_rx;
     struct efs_rmsg_credits credits;
     struct efs_rmsg_rx messages;
     uint8_t recv_bufs[2][128];

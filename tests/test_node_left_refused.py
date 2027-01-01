@@ -66,7 +66,7 @@ int efs_conn_send_msg(struct efs_conn *c, uint8_t t, const void *p, uint32_t n)
 int efs_rdma_trace_on(void) { return 0; }
 int efs_conn_wait_request(struct efs_conn *c) { (void)c; return EFS_CONN_TCP; }
 int efs_rdma_message_wait(struct efs_rdma_conn *rc, int ms) { (void)rc; (void)ms; abort(); }
-void *efs_rdma_message_frame(struct efs_rdma_conn *rc, uint32_t *len) { (void)rc; (void)len; abort(); }
+void *efs_rdma_message_frame(struct efs_rdma_conn *rc, uint32_t *len, void **p) { (void)p; (void)rc; (void)len; abort(); }
 void efs_rdma_message_release(struct efs_rdma_conn *rc) { (void)rc; abort(); }
 uint32_t efs_rdma_max_frame(struct efs_rdma_conn *rc) { (void)rc; abort(); }
 int efs_recv_all(int fd, void *buf, size_t len)

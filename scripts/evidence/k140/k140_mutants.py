@@ -13,7 +13,7 @@ M = [
  ('seal at epoch == floor is skipped (epoch<=sfloor)', 'sfloor);\n    if(rc==EFS_OK && epoch<sfloor){', 'sfloor);\n    if(rc==EFS_OK && epoch<=sfloor){'),
  ('replayed seal acts on a floor whose directories are not synced', 'if(rc==EFS_OK && epoch<sfloor)rc=session_floor_durable', 'if(0)rc=session_floor_durable'),
  ('startup sweep acts on an unsynced floor', 'if(rc==EFS_OK)rc=session_floor_durable((unsigned)(mu-put_session_mu),path,uuid,floor);\n        if(rc==EFS_OK)removed', 'if(rc==EFS_OK)removed'),
- ('startup sweep removes nothing', 'removed|=stream_sweep_entry(dir,e->d_name,floor);\n        pthread_mutex_unlock', 'pthread_mutex_unlock'),
+ ('startup sweep removes nothing', 'removed|=stream_sweep_entry(dir,e->d_name,floor);\n        pthread_rwlock_unlock', 'pthread_rwlock_unlock'),
 ]
 bad = 0
 for name, old, new in M:

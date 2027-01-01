@@ -1598,6 +1598,52 @@ static void test_view_export_past_u32(void)
     rmtree(g_dir);
 }
 
+/* Exercise the part of an export that emits no records. The live sender
+ * still needs to observe stop while walking the other group's keys. */
+static int stop_export(void *ctx)
+{
+    unsigned *polls = ctx;
+    return ++*polls == 3;
+}
+
+static void test_view_export_stop(void)
+{
+    char path[600], tmp[610], saved[4] = {0};
+    struct efs_kv_lsm_view *view = NULL;
+    unsigned polls = 0;
+
+    rmtree(g_dir);
+    struct efs_kv *kv = open_store(EFS_KV_LSM_NOSYNC, 0);
+    CHECK(kv != NULL, "stop export open");
+    if (!kv) return;
+    for (unsigned i = 1; i <= 4096; ++i)
+        CHECK(put_ino(kv, 2, i, "other") == EFS_OK, "other group key");
+    CHECK(efs_kv_lsm_flush(kv) == EFS_OK, "flush before stop");
+    CHECK(efs_kv_lsm_view_pin(kv, &view) == EFS_OK && view, "pin before stop");
+    snprintf(path, sizeof(path), "%s/published.bin", g_dir);
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    FILE *f = fopen(path, "wb");
+    CHECK(f && fwrite("old", 1, 3, f) == 3, "previous image");
+    if (f) fclose(f);
+    if (view) {
+        CHECK(efs_kv_lsm_view_export_until_stop(view, EFS_RAFT_GROUP_SHARD, path,
+                                                stop_export, &polls) == EFS_ERR_BUSY &&
+              polls == 3, "stop during filtered scan");
+        CHECK(access(tmp, F_OK) == -1 && errno == ENOENT, "no unfinished image");
+        f = fopen(path, "rb");
+        CHECK(f && fread(saved, 1, sizeof(saved), f) == 3 && !memcmp(saved, "old", 3),
+              "stop preserves previous image");
+        if (f) fclose(f);
+        CHECK(efs_kv_lsm_view_export(view, EFS_RAFT_GROUP_SHARD, path) == EFS_OK,
+              "same view exports after cancellation");
+        struct stat st;
+        CHECK(!stat(path, &st) && st.st_size == KV_IMG_HDR, "empty group image");
+        efs_kv_lsm_view_unpin(view);
+    }
+    efs_kv_lsm_close(kv);
+    rmtree(g_dir);
+}
+
 static void test_view_export_overlap(void)
 {
     struct efs_kv_lsm_cfg cfg;
@@ -1632,6 +1678,16 @@ static void test_view_export_overlap(void)
     CHECK(efs_kv_lsm_view_pin(kv, &view) == EFS_OK && view, "pin");
     snprintf(path, sizeof(path), "%s/snap.bin", g_dir);
     if (view) {
+        /* Fewer than 1024 input keys. The second poll is the last check
+         * before fsync, after the nonempty image header was written. */
+        unsigned polls = 1;
+        char tmp[610];
+        snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+        CHECK(efs_kv_lsm_view_export_until_stop(view, EFS_RAFT_GROUP_SHARD, path,
+                                                stop_export, &polls) == EFS_ERR_BUSY &&
+              polls == 3, "stop before image publication");
+        CHECK(access(path, F_OK) == -1 && errno == ENOENT, "no incomplete image");
+        CHECK(access(tmp, F_OK) == -1 && errno == ENOENT, "no incomplete temporary file");
         CHECK(efs_kv_lsm_view_export(view, EFS_RAFT_GROUP_SHARD, path) == EFS_OK,
               "view export");
         efs_kv_lsm_view_unpin(view);
@@ -2661,6 +2717,7 @@ int main(int argc, char **argv)
     RUN(test_sync_hold);
     RUN(test_partitioned_flush);
     RUN(test_view_export_overlap);
+    RUN(test_view_export_stop);
     RUN(test_view_export_past_u32);
     RUN(test_flush_with_unapplied_wal);
 

@@ -1,0 +1,10 @@
+--- a/src/client/write.c
++++ b/src/client/write.c
+@@ -13663 +13663 @@
+-#define PUT_PARK_LIMIT (2u * EFS_WRITE_PIPELINE)
++#define PUT_PARK_LIMIT (3u * EFS_WRITE_PIPELINE)
+--- a/src/client/put_ticket_owner.c
++++ b/src/client/put_ticket_owner.c
+@@ -533 +533 @@
+-    struct admit_slot slots[2 * EFS_WRITE_PIPELINE], *available;
++    struct admit_slot slots[3 * EFS_WRITE_PIPELINE], *available;

@@ -3,13 +3,14 @@
 #include <stdint.h>
 #include <stddef.h>
 
-/* Candidate protocol, not enabled by the verbs adapter yet. All wire integers
+/* RDMA segment and setup protocol. All wire integers
  * are big endian. Address/GID negotiation is independent of this version. */
-#define EFS_RMSG_VERSION 1u
+#define EFS_RMSG_VERSION 2u
 #define EFS_RMSG_ENVELOPE 32u
 #define EFS_RMSG_DATA 1u
 #define EFS_RMSG_CREDIT 2u
 #define EFS_RMSG_FINAL 1u
+#define EFS_RMSG_RETURN 2u /* DATA carries the low word of cumulative reposts */
 #define EFS_RMSG_QUEUE_MAX 4u
 
 #define EFS_RMSG_SETUP_BYTES 72u
@@ -33,7 +34,7 @@ struct efs_rmsg_header {
     uint8_t kind;
     uint16_t flags;
     uint64_t id; /* DATA: message sequence; CREDIT: cumulative reposts */
-    uint32_t total, offset, length;
+    uint32_t total, offset, length, returned_low;
 };
 int efs_rmsg_encode(uint8_t out[EFS_RMSG_ENVELOPE],
                     const struct efs_rmsg_header *h);
@@ -50,7 +51,10 @@ struct efs_rmsg_budget { uint64_t limit, used; };
  * header), len is the whole message's length, and the body is already in the
  * caller's buffer: frame+len is NOT readable. */
 struct efs_rmsg_view {
-    uint8_t *frame; uint32_t len;
+    /* Only the five-byte header is guaranteed contiguous at frame. The
+     * payload begins separately. For a direct view it ends before body. */
+    uint8_t *frame, *payload;
+    uint32_t len;
     uint32_t body_len; void *body;
     uint8_t head[6 + EFS_RMSG_PLACE_HDR];
     uint8_t *mem;  /* what alloc returned; frame may lie inside it */
@@ -61,12 +65,14 @@ struct efs_rmsg_rx {
     uint64_t limit, used, last_id;
     uint32_t physical_cap, logical_cap, active_total, received;
     unsigned capacity, count, head;
-    int broken;
+    int broken, active_put;
     uint8_t *active, *active_mem;
     uint32_t active_held;
     void *place; /* set only by efs_rmsg_rx_place */
     uint32_t place_hdr, place_len;
     struct efs_rmsg_view queue[EFS_RMSG_QUEUE_MAX];
+    /* One aligned area per queued view. Never loan a physical receive. */
+    uint64_t small[EFS_RMSG_QUEUE_MAX][64];
     void *(*alloc)(size_t);
     void (*dealloc)(void *);
 };
@@ -96,5 +102,6 @@ struct efs_rmsg_credits { uint64_t sent, returned; uint32_t capacity; };
 int efs_rmsg_credit_init(struct efs_rmsg_credits *c, uint32_t peer_receives,
                          uint32_t local_receives);
 int efs_rmsg_credit_take(struct efs_rmsg_credits *c);
+int efs_rmsg_credit_low(struct efs_rmsg_credits *c, uint32_t low);
 int efs_rmsg_credit_return(struct efs_rmsg_credits *c, uint64_t cumulative);
 #endif

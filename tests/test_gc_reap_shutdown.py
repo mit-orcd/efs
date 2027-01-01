@@ -37,6 +37,7 @@ struct efs_raft_host {struct efs_kv *kv;struct server *s;int gc_running,running;
 struct reap_times {uint64_t scan,sweep,fence,done;};
 '''+ctx+r'''
 #define NI 3
+static unsigned burst,claimed,selected;
 static unsigned remaining[NI][64]; /* chunk rows left per (inode, lane) */
 static unsigned per_lane,proposals,remote,multi_entries,fenced,reaped,stop_after,refuse;
 static int hosted;
@@ -54,7 +55,14 @@ static int reap_scan_cb(void *u,const uint8_t *k,uint32_t n,const uint8_t *v,uin
 static int host_gc_scan_work(struct efs_raft_host *h,const uint8_t *p,uint32_t n,const uint8_t *start,uint32_t slen,
  int (*cb)(void *,const uint8_t *,uint32_t,const uint8_t *,uint32_t),void *u,uint8_t *last,uint32_t *last_len,uint32_t cap) {
  (void)h;(void)p;(void)n;(void)cb;(void)start;(void)slen;(void)last;(void)cap;*last_len=0;
- struct reap_scan_ctx *c=u;c->n=NI;
+ struct reap_scan_ctx *c=u;
+ if(burst){
+  for(unsigned i=claimed;i<burst;i++){
+   int j=c->n++;c->ino[j]=1001+2*i;c->gen[j]=7;c->lanes[j]=0;
+  }
+  return 0;
+ }
+ c->n=NI;
  for(int i=0;i<NI;i++){c->ino[i]=42+i;c->gen[i]=7;c->lanes[i]=i==2?0:UINT64_MAX;memset(c->keys[i],i,REAP_KEY_LEN);}
  return 0;
 }
@@ -95,6 +103,15 @@ static int host_gc_propose(struct efs_raft_host *h,uint8_t group,const uint8_t *
   assert(off==len);return EFS_OK;
  }
  assert(cmd[0]==EFS_MD_CMD_REAP_MULTI);
+ if(burst){
+  assert(group==0 && len==3+17*count);
+  if(h->s->member_mode==EFS_MEMBER_MODE_METADATA)assert(count<=64);
+  for(unsigned i=0;i<count;i++,off+=17){
+   assert(rd64(cmd+off)==1001+2*claimed && rd64(cmd+off+8)==7 && !cmd[off+16]);
+   claimed++;
+  }
+  return EFS_OK;
+ }
  for(uint32_t k=0;k<count;k++){efs_ino_t ino=rd64(cmd+off);
   assert(efs_raft_shard_group(efs_kv_inode_shard(ino))==group);
   for(int lane=0;lane<64;lane++)assert(remaining[ix(ino)][lane]==UINT32_MAX);
@@ -103,10 +120,15 @@ static int host_gc_propose(struct efs_raft_host *h,uint8_t group,const uint8_t *
 }
 static void host_gc_inode_nodes_batch(struct efs_raft_host *h,const efs_ino_t *inos,const uint64_t *gens,uint32_t n,uint8_t *ok) {
  assert(__atomic_load_n(&h->gc_running,__ATOMIC_ACQUIRE));
+ if(burst){
+  assert(n==burst && !fenced);
+  memset(ok,1,n);fenced=n;return;
+ }
  for(uint32_t i=0;i<n;i++){assert(gens[i]==7);for(int lane=0;lane<64;lane++)assert(remaining[ix(inos[i])][lane]==UINT32_MAX);
   ok[i]=inos[i]!=refuse;fenced++;}
 }
 int efs_meta_reap_select(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,struct efs_meta_reap_key *keys,uint32_t *n) {
+ if(burst){selected++;*n=0;return EFS_OK;}
  (void)kv;(void)ino;assert(gen==7);memset(keys,0,sizeof(*keys));keys[0].len=3;*n=1;return 0;
 }
 '''+s[a:b]+r'''
@@ -146,6 +168,18 @@ int main(void) {
    pass(&h);assert(reaped==3);
   }
  }
+ /* A metadata-only pass still drains a full scan. A stop after one
+  * replicated batch leaves all other markers visible on the next scan. */
+ server.member_mode=EFS_MEMBER_MODE_METADATA;
+ burst=129;stop_after=1;reset(0);pass(&h);
+ assert(!h.gc_running && selected==64 && claimed==64 && !fenced);
+ h.gc_running=1;stop_after=UINT32_MAX;pass(&h);
+ assert(claimed==129 && selected==129 && proposals==3 && !fenced);
+ burst=REAP_SCAN_MAX;claimed=selected=0;reset(0);pass(&h);
+ assert(claimed==burst && selected==burst && proposals==8 && !fenced);
+ /* With storage, keep the one handoff and the original byte bound. */
+ server.member_mode=0;claimed=selected=0;reset(0);pass(&h);
+ assert(claimed==burst && selected==burst && proposals==1 && fenced==burst);
  puts("GC batched reaper: per-group multi sweeps, read-back completion, per-item handoff, bounded rounds, shutdown keeps markers PASS");
 }
 '''

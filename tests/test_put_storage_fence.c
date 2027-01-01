@@ -33,7 +33,7 @@ int main(void)
     pthread_t thread;assert(!pthread_create(&thread,NULL,fencer,NULL));
     pthread_mutex_lock(&progress_mu);while(!started)pthread_cond_wait(&progress_cv,&progress_mu);assert(!finished);pthread_mutex_unlock(&progress_mu);
     /* A fence cannot seal while the old write owns the guard. */
-    char path[EFS_MAX_PATH+80];pthread_mutex_t *mu;uint32_t floor=99;
+    char path[EFS_MAX_PATH+80];pthread_rwlock_t *mu;uint32_t floor=99;
     assert(!storage_fence_path(&server,uuid,path,&mu));assert(!storage_fence_read(path,uuid,&floor)&&!floor);
     server_put_session_end(&guard);server_put_session_end(&guard);assert(!pthread_join(thread,NULL));assert(finished&&!fence_rc);
     assert(server_put_session_begin(&server,uuid,1,&guard)==EFS_ERR_STALE&&!guard.locked);

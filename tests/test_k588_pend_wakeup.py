@@ -70,10 +70,13 @@ common = r'''
 #define EFS_CONN_RDMA 1
 #define EFS_RMSG_DATA 1u
 #define EFS_RMSG_CREDIT 2u
-struct efs_rmsg_header { unsigned kind, id, total; };
+#define EFS_RMSG_RETURN 2u
+#define EFS_RMSG_FINAL 1u
+struct efs_rmsg_header { unsigned kind, id, total, flags, returned_low; };
+struct credits { unsigned capacity; };
 struct messages { int active, ready; size_t used; };
 struct efs_rdma_conn {
-''' + fields + r'''    int broken, cur_buf, tcp_fd, credits;
+''' + fields + r'''    int broken, cur_buf, tcp_fd; struct credits credits;
     uint32_t cur_len, max_frame;
     int64_t assembly_end_us;
     uint64_t reposted_data, advertised_data, rx_frames, rx_bytes, ctrl_rx, app_rx, logical_rx,
@@ -91,9 +94,10 @@ static int64_t now_us(void) {
 }
 static int reap_or_dead(struct efs_rdma_conn *rc) { (void)rc; return 0; }
 static int efs_rmsg_decode(struct efs_rmsg_header *h, const void *p, uint32_t n) {
-    (void)p; (void)n; h->kind = EFS_RMSG_DATA; h->id = 0; h->total = 1; return 0;
+    (void)p; (void)n; h->kind = EFS_RMSG_DATA; h->id = 0; h->total = 1; h->flags = EFS_RMSG_FINAL; h->returned_low = 0; return 0;
 }
-static int efs_rmsg_credit_return(int *c, unsigned id) { (void)c; (void)id; return 0; }
+static int efs_rmsg_credit_low(struct credits *c, unsigned v) { (void)c; (void)v; return -1; }
+static int efs_rmsg_credit_return(struct credits *c, unsigned id) { (void)c; (void)id; return 0; }
 static int efs_rmsg_rx_feed(struct messages *m, const void *p, uint32_t n) { (void)p; (void)n; m->ready = 1; return 1; }
 static void *efs_rmsg_rx_peek(struct messages *m) { return m->ready ? m : NULL; }
 static int efs_rdma_recv_repost(struct efs_rdma_conn *rc) { popped(rc->cur_len); return 0; }

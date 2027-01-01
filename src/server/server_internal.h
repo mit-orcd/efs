@@ -191,11 +191,14 @@ struct efsd_server {
 /* Global server instance used by worker threads. */
 extern struct efsd_server *g_server;
 /* Local storage barrier only, never a session or ticket admission permit.
- * A future ticketed receiver must obtain fresh authoritative ADMITTED proof,
+ * The ticketed receiver must obtain fresh authoritative ADMITTED proof,
  * then hold this guard through the complete disk write. FENCE_LOC waits for
  * old guarded writes before sealing reject_below, and cannot ACK a failed seal.
  * UUID floors are retained until a durable admission-retirement policy exists. */
-struct efs_put_storage_guard { void *locked; };
+struct efs_put_storage_guard {
+    pthread_rwlock_t *locked; /* shared session stripe */
+    pthread_mutex_t *slot;    /* ticketed fragment only */
+};
 int server_put_session_begin(struct efsd_server *, const uint8_t uuid[16],
                              uint32_t epoch, struct efs_put_storage_guard *);
 void server_put_session_end(struct efs_put_storage_guard *);
@@ -248,6 +251,9 @@ void server_raft_host_forward_dual(uint8_t type, const void *req, uint32_t len, 
 int server_put_session_recover_tmp(struct efsd_server *, const char *name);
 void server_put_stream_sweep_all(struct efsd_server *);
 int server_put_session_floor(struct efsd_server *, const uint8_t uuid[16], uint32_t *floor);
+/* Ticketed stores also serialize retries of the same physical slot. */
+int server_put_fragment_begin(struct efsd_server *, const struct efs_put_ticket *,
+                              uint32_t fi, struct efs_put_storage_guard *);
 /* K133 per-stream sequence floor (put_fence.c). begin: the session check of
  * server_put_session_begin plus STALE for seq <= the stream's sealed floor;
  * the guard is held across the store. seal raises the floor durably (a lower

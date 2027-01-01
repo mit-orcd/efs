@@ -362,6 +362,7 @@ static void own_enter(void)
 #endif
 }
 static uint64_t own_takes; /* uploads the flush thread took itself */
+#define dcache_prepare_pressure(...) 0 /* foreground flush only */
 static int dcache_dirty_cis_of(efs_ino_t ino, uint32_t **out)
 {
     if (pthread_equal(pthread_self(), flush_thread)) ++lists;

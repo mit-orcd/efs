@@ -1,0 +1,25 @@
+transport,rep,case,wall_MiBs,ior_MiBs,source,shared,other_work,rc,client,leader_0,leader_2,term_0,term_2,cluster,run,matches_start,matches_end
+tcp,1,easy_write,977.5598873507552,1007.73,31dfb330cdfd,fcstor003,"K380 journal loss and replay, round 2 builds, checks and private clusters",0,fcstor003,fcstor007,fcstor007,1,1,2e1c85c9a0059e6e,128-tcp-1,3,5
+tcp,1,easy_read,2543.343811962294,2722.8,31dfb330cdfd,fcstor003,"K380 journal loss and replay, round 2 builds, checks and private clusters",0,fcstor003,fcstor007,fcstor007,1,1,2e1c85c9a0059e6e,128-tcp-1,3,5
+tcp,1,hard_write,44.06895630820051,44.24,31dfb330cdfd,fcstor003,"K380 journal loss and replay, round 2 builds, checks and private clusters",0,fcstor003,fcstor007,fcstor007,1,1,2e1c85c9a0059e6e,128-tcp-1,3,5
+tcp,1,hard_read,460.69209919722965,476.02,31dfb330cdfd,fcstor003,"K380 journal loss and replay, round 2 builds, checks and private clusters",0,fcstor003,fcstor007,fcstor007,1,1,2e1c85c9a0059e6e,128-tcp-1,3,5
+rdma,1,easy_write,966.0221411279665,992.47,31dfb330cdfd,fcstor003,"K380 journal loss and replay, round 2 builds, checks and private clusters",0,fcstor003,fcstor007,fcstor007,1,2,be06962e6c78a4c2,128-rdma-1,6,1
+rdma,1,easy_read,6216.579926604876,7471.0,31dfb330cdfd,fcstor003,"K380 journal loss and replay, round 2 builds, checks and private clusters",0,fcstor003,fcstor007,fcstor007,1,2,be06962e6c78a4c2,128-rdma-1,6,1
+rdma,1,hard_write,55.516401134881555,55.8,31dfb330cdfd,fcstor003,"K380 journal loss and replay, round 2 builds, checks and private clusters",0,fcstor003,fcstor007,fcstor007,1,2,be06962e6c78a4c2,128-rdma-1,6,1
+rdma,1,hard_read,826.4075282535281,878.87,31dfb330cdfd,fcstor003,"K380 journal loss and replay, round 2 builds, checks and private clusters",0,fcstor003,fcstor007,fcstor007,1,2,be06962e6c78a4c2,128-rdma-1,6,1
+rdma,2,easy_write,954.7055593731556,983.43,31dfb330cdfd,fcstor003,"K380 journal loss and replay, round 2 builds, checks and private clusters",0,fcstor003,fcstor007,fcstor007,1,2,8cceb8e67109dfa3,128-rdma-2,5,3
+rdma,2,easy_read,5777.688476335525,7064.58,31dfb330cdfd,fcstor003,"K380 journal loss and replay, round 2 builds, checks and private clusters",0,fcstor003,fcstor007,fcstor007,1,2,8cceb8e67109dfa3,128-rdma-2,5,3
+rdma,2,hard_write,54.49944194930985,54.73,31dfb330cdfd,fcstor003,"K380 journal loss and replay, round 2 builds, checks and private clusters",0,fcstor003,fcstor007,fcstor007,1,2,8cceb8e67109dfa3,128-rdma-2,5,3
+rdma,2,hard_read,1074.6277195510963,1182.99,31dfb330cdfd,fcstor003,"K380 journal loss and replay, round 2 builds, checks and private clusters",0,fcstor003,fcstor007,fcstor007,1,2,8cceb8e67109dfa3,128-rdma-2,5,3
+tcp,2,easy_write,954.7728528951168,984.56,31dfb330cdfd,fcstor003,"K380 journal loss and replay, round 2 builds, checks and private clusters",0,fcstor003,fcstor007,fcstor007,1,1,84b40dc25f76077d,128-tcp-2,4,6
+tcp,2,easy_read,2504.414143318721,2684.42,31dfb330cdfd,fcstor003,"K380 journal loss and replay, round 2 builds, checks and private clusters",0,fcstor003,fcstor007,fcstor007,1,1,84b40dc25f76077d,128-tcp-2,4,6
+tcp,2,hard_write,39.678575178663074,39.81,31dfb330cdfd,fcstor003,"K380 journal loss and replay, round 2 builds, checks and private clusters",0,fcstor003,fcstor007,fcstor007,1,1,84b40dc25f76077d,128-tcp-2,4,6
+tcp,2,hard_read,442.95617286829537,458.51,31dfb330cdfd,fcstor003,"K380 journal loss and replay, round 2 builds, checks and private clusters",0,fcstor003,fcstor007,fcstor007,1,1,84b40dc25f76077d,128-tcp-2,4,6
+tcp,3,easy_write,954.9809044270145,984.23,31dfb330cdfd,fcstor003,"K380 journal loss and replay, round 2 builds, checks and private clusters",0,fcstor003,fcstor007,fcstor007,1,1,f28207bbbfe13c6b,128-tcp-3,3,3
+tcp,3,easy_read,2503.7161894673736,2709.75,31dfb330cdfd,fcstor003,"K380 journal loss and replay, round 2 builds, checks and private clusters",0,fcstor003,fcstor007,fcstor007,1,1,f28207bbbfe13c6b,128-tcp-3,3,3
+tcp,3,hard_write,72.32378934353643,72.73,31dfb330cdfd,fcstor003,"K380 journal loss and replay, round 2 builds, checks and private clusters",0,fcstor003,fcstor007,fcstor007,1,1,f28207bbbfe13c6b,128-tcp-3,3,3
+tcp,3,hard_read,627.3313342936642,663.47,31dfb330cdfd,fcstor003,"K380 journal loss and replay, round 2 builds, checks and private clusters",0,fcstor003,fcstor007,fcstor007,1,1,f28207bbbfe13c6b,128-tcp-3,3,3
+rdma,3,easy_write,932.9839610599065,958.09,31dfb330cdfd,fcstor003,"K380 journal loss and replay, round 2 builds, checks and private clusters",0,fcstor003,fcstor007,fcstor007,1,1,2dca9a8421ee8142,128-rdma-3,3,4
+rdma,3,easy_read,6725.192493282821,8055.26,31dfb330cdfd,fcstor003,"K380 journal loss and replay, round 2 builds, checks and private clusters",0,fcstor003,fcstor007,fcstor007,1,1,2dca9a8421ee8142,128-rdma-3,3,4
+rdma,3,hard_write,67.31805495861693,67.67,31dfb330cdfd,fcstor003,"K380 journal loss and replay, round 2 builds, checks and private clusters",0,fcstor003,fcstor007,fcstor007,1,1,2dca9a8421ee8142,128-rdma-3,3,4
+rdma,3,hard_read,999.9597749343193,1089.57,31dfb330cdfd,fcstor003,"K380 journal loss and replay, round 2 builds, checks and private clusters",0,fcstor003,fcstor007,fcstor007,1,1,2dca9a8421ee8142,128-rdma-3,3,4

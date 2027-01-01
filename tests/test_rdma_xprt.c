@@ -161,13 +161,19 @@ int main(void)
         uint32_t olen = 0;
         uint8_t rt = 0;
         CHECK(sizeof(cr) + 5 > EFS_RDMA_INLINE_MAX, "CREATE exceeds INLINE");
-        CHECK(efs_conn_send_msg(cli, EFS_MSG_INODE_CREATE, &cr, sizeof(cr)) == 0,
+        /* Keep this a non-inline transfer after name and target packing. */
+        cr.flags = EFS_CREATE_F_SYMLINK;
+        cr.target_len = sizeof(cr.target) - 1;
+        memset(cr.target, 'z', cr.target_len);
+        uint8_t request[sizeof(cr) + EFS_OPID_WIRE_LEN] = {0};
+        memcpy(request, &cr, sizeof(cr));
+        CHECK(efs_conn_send_msg(cli, EFS_MSG_INODE_CREATE, request, sizeof(request)) == 0,
               "send CREATE-sized after quiet gap");
         CHECK(efs_conn_recv_msg(cli, &rt, (void **)&out, &olen) == 0,
               "recv CREATE-sized echo");
-        CHECK(rt == EFS_MSG_INODE_CREATE && olen == sizeof(cr),
+        CHECK(rt == EFS_MSG_INODE_CREATE && olen == sizeof(request),
               "CREATE-sized echo hdr");
-        CHECK(memcmp(&cr, out, olen) == 0, "CREATE-sized echo payload");
+        CHECK(memcmp(request, out, olen) == 0, "CREATE-sized echo payload");
         free(out);
     }
 

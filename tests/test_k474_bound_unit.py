@@ -7,6 +7,7 @@ flush's copies still come from the drain part, and a further write() drains and 
 append stage took and did not hand to an entry is freed and its charge returned. (job) At a full pool the write-back job of
 a write() that waits holding its reservation gets its record from it: no EIO, no latch."""
 from pathlib import Path
+from put_worker_slice import inline_upload
 import re, shlex, subprocess, tempfile
 from sanitize_env import cflags, wrap, timeout
 here = Path(__file__).resolve().parent
@@ -71,7 +72,7 @@ static int steal_and_put(struct wb_job *j){(void)j;return 1;}
 /* the real run over the real patch; the load is never reached: the body is cached */
 static int dcache_load_and_patch(efs_ino_t i,uint32_t c,uint32_t o,const uint8_t *p,uint32_t n,uint32_t cs){(void)cs;return dcache_patch(i,c,o,p,n);}
 ''' + sl('static int dcache_try_patch_run(') + r'''
-''' + sl('static void *chunk_put_worker(void *arg)\n{').replace('chunk_put_job', 'wb_job') + r'''
+''' + inline_upload(clientw, 'wb_job') + sl('static void *chunk_put_worker(void *arg)\n{').replace('chunk_put_job', 'wb_job') + r'''
 static void *held_b[NINO*PIPE],*held_r[64];static int nb,nr;
 static void *fill(void *a){(void)a;while((held_b[nb]=efs_buf_alloc(CH)))nb++;while(nr<64&&(held_r[nr]=efs_buf_record_alloc(OWN)))nr++;return NULL;}
 static void *job_thread(void *a){chunk_put_worker(a);assert(!efs_buf_credit_self());return NULL;}

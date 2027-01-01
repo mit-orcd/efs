@@ -155,7 +155,7 @@ int main(int argc, char **argv)
     const uint8_t *frags[EFS_NUM_FRAGMENTS] = {frag0, frag0, frag0};
     static const uint8_t cs[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
     struct efs_put_ticket ticket;
-    int rc = put_fragments_parallel_body(2, 0, nodes, frags, 1, cs, 0, 0, &ticket);
+    int rc = put_fragments_parallel_body(2, 0, nodes, frags, 1, cs, 0, 0, &ticket, NULL);
     printf("mode=%d runs=%u admits=%u refusals=%llu rc=%d last=%u,%u,%u\n", mode, runs, admits,
            (unsigned long long)g_put_refusals, rc, last_nodes[0], last_nodes[1], last_nodes[2]);
     if (mode == 0) {

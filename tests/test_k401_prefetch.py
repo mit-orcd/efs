@@ -58,8 +58,11 @@ static uint32_t data_chunk_size(void){return CS;}
 static uint64_t file_size;
 static unsigned char cached[1u<<20];   /* by chunk */
 static unsigned long fetched,demand;
+static unsigned allocations, copies;
+static int dirty, putting, spans, pull_first, published;
 static uint8_t zero[CS];
-int efs_client_rpc_past_deadline(void){return 0;}
+static int expired;
+int efs_client_rpc_past_deadline(void){return expired;}
 void efs_client_lock_dir(efs_ino_t i){(void)i;}
 void efs_client_unlock_dir(efs_ino_t i){(void)i;}
 void efs_client_stage_touch(efs_ino_t i){(void)i;}
@@ -95,7 +98,7 @@ static int slow_leader; /* a pull that the read path makes waits 20 ms */
 static void pulled(void){sync_pulls++;if(slow_leader){struct timespec w={0,20000000};nanosleep(&w,NULL);}}
 int efs_export_get_chunk(struct efs_export*e,efs_ino_t i,uint32_t ci,struct efs_chunk_entry*r){(void)e;
  if(unmapped&&!known[ci])return EFS_ERR_NOT_FOUND;
- if(r){memset(r,0,sizeof(*r));r->ino=i;r->chunk_index=ci;r->generation=1;r->read_view.count=1;}return EFS_OK;}
+ if(r){memset(r,0,sizeof(*r));r->ino=i;r->chunk_index=ci;r->generation=1;r->read_view.count=1;if(ci==1){r->ndelta=spans;r->pull_first=pull_first;}}return EFS_OK;}
 int efs_client_pull_chunks_range(efs_ino_t i,uint32_t a,uint32_t b){(void)i;(void)a;(void)b;return EFS_OK;}
 int efs_client_pull_chunks_range_mine(efs_ino_t i,uint32_t a,uint32_t b,uint32_t base,uint32_t n,struct efs_chunk_entry*m,uint64_t*hits){(void)base;(void)n;(void)m;*hits=0;return efs_client_pull_chunks_range(i,a,b);} /* K485 */
 int efs_dcache_own_aside(efs_ino_t i,uint32_t c,uint32_t n,uint8_t**a){(void)i;(void)c;(void)n;*a=NULL;return EFS_OK;} /* K485 */
@@ -103,21 +106,25 @@ int efs_client_pull_layout_miss(efs_ino_t i,uint32_t a,uint32_t b){(void)i;(void
  for(uint32_t c=a;c<a+16&&c<(1u<<20);c++)known[c]=1;
  return EFS_OK;}
 int efs_client_ino_has_unpublished_data(efs_ino_t i){(void)i;return 0;}
-int efs_dcache_has(efs_ino_t i,uint32_t c){(void)i;(void)c;return 0;}
+int efs_dcache_has(efs_ino_t i,uint32_t c){(void)i;return c==1&&dirty;}
 int efs_dcache_copy(efs_ino_t i,uint32_t c,uint32_t o,uint8_t*p,uint32_t n){(void)i;(void)c;(void)o;(void)p;(void)n;return -1;}
 int efs_dcache_copy_unpub(efs_ino_t i,uint32_t c,uint32_t o,uint8_t*p,uint32_t n){(void)i;(void)c;(void)o;(void)p;(void)n;return -1;}
 int efs_dcache_copy_kept(efs_ino_t i,uint32_t c,uint32_t o,uint8_t*p,uint32_t n){(void)i;(void)c;(void)o;(void)p;(void)n;return -1;}
 int efs_dcache_put_win_wait(efs_ino_t i,uint32_t cs,uint64_t o,uint64_t n){(void)i;(void)cs;(void)o;(void)n;return 0;}
-int efs_rdcache_copy(efs_ino_t i,uint32_t c,uint32_t o,uint8_t*p,uint32_t n){(void)i;(void)o;if(!cached[c])return -1;memset(p,0,n);return 0;}
+int efs_rdcache_copy(efs_ino_t i,uint32_t c,uint32_t o,uint8_t*p,uint32_t n){(void)i;if(!cached[c]||(c==1&&(pull_first||(spans&&!published))))return -1;
+ copies++;for(uint32_t k=0;k<n;k++)p[k]=(uint8_t)(c+o+k);return 0;}
 static int rdcache_hit(efs_ino_t i,uint32_t c){(void)i;return cached[c];}
 static int rdcache_ready(efs_ino_t i,uint32_t c,uint32_t n){(void)i;(void)n;return cached[c];}
-void*efs_rdcache_pin(efs_ino_t i,uint32_t c,uint32_t n,const uint8_t**p){(void)i;(void)n;*p=zero;return cached[c]?zero:NULL;}
+void*efs_rdcache_pin(efs_ino_t i,uint32_t c,uint32_t n,int single,const uint8_t**p){
+ (void)i;(void)n;if(c==1&&spans&&(!single||!published))return NULL;*p=zero;return cached[c]?zero:NULL;}
 void efs_rdcache_unpin(void*p){(void)p;}
 static uint8_t*rdcache_steal_body(uint32_t n){(void)n;return NULL;}
-void*efs_buf_alloc_prefetch(uint32_t n){return malloc(n);}
-static void*demand_read_alloc(uint32_t n){return malloc(n);}
-/* K473: no PUT window is ever open in this model (test_k473_read_path.py covers them). */
-#define put_win_open_in(i,a,b) 0
+static int no_body;
+static unsigned bodies;
+void*efs_buf_alloc_prefetch(uint32_t n){bodies++;return no_body?NULL:malloc(n);}
+static void*demand_read_alloc(uint32_t n){allocations++;return malloc(n);}
+/* K473: simulate a window on the second slice for the straddle test. */
+#define put_win_open_in(i,a,b) (putting&&(a)<=1&&(b)>=1)
 static int read_wait_misses(efs_ino_t i,uint64_t o,size_t n){(void)i;(void)o;(void)n;return 0;}
 static __attribute__((unused)) int read_lost_fetch(efs_ino_t i,uint32_t c,int rc,uint64_t k,uint64_t m){(void)i;(void)c;(void)rc;(void)k;(void)m;return 0;}
 static __attribute__((unused)) uint64_t put_win_mark(void){return 0;}
@@ -145,12 +152,17 @@ static void map_asked_done(efs_ino_t,uint32_t);
 uint64_t efs_client_rpc_deadline_ms(void){return 0;}
 void efs_client_rpc_set_deadline_ms(uint64_t d){(void)d;}
 static uint64_t get_budget_deadline(void){return 1;}
-static void chunk_get_worker(struct chunk_get_job*j){(void)j;abort();}
+static void chunk_get_worker(struct chunk_get_job*j){take(j->ci);j->rc=EFS_OK;}
 ''' + fn('static void *get_job_run(') + r'''
+static int defer_data,refuse_data;
+static struct chunk_get_job *held_data;
 static int get_pool_try_submit(struct chunk_get_job*j){
  if(j->map_end){uint32_t g=j->ci/EFS_CHUNK_GROUP_SIZE;map_jobs++;
   if(late){if(g<4096&&++waiting[g]>most_waiting)most_waiting=waiting[g];}
-  else{for(uint32_t c=j->ci;c<j->map_end&&c<(1u<<20);c++)known[c]=1;get_job_run(j);}}else take(j->ci);
+  else{for(uint32_t c=j->ci;c<j->map_end&&c<(1u<<20);c++)known[c]=1;get_job_run(j);}}
+ else if(refuse_data)return -1;
+ else if(defer_data&&!held_data){held_data=j;return 0;}
+ else get_job_run(j);
  free(j->chunk);free(j);return 0;}
 static void get_pool_run(struct chunk_get_job*j,uint32_t n){for(uint32_t i=0;i<n;i++){
  if(j[i].attr){j[i].rc=efs_client_rpc_getattr(0,j[i].ino,j[i].attr);continue;}
@@ -476,9 +488,53 @@ static void table(void){
  rng=401;random_reads("#",8192,CS,1,0);row("random-128k");
  rng=401;random_reads("#",8192,8*CS,1,0);row("random-1m");
 }
+/* An earlier window has queued its fetch but the worker has yet to start.
+ * Refusal, allocation failure, expiry and completion must all allow retry. */
+static void queued_data(void){
+ fresh(1);bodies=0;
+ no_job=1;prefetch_ahead(100,0,CS,0,0);no_job=0;
+ no_body=1;prefetch_ahead(100,0,CS,0,0);no_body=0;
+ refuse_data=1;prefetch_ahead(100,0,CS,0,0);refuse_data=0;
+ defer_data=1;prefetch_ahead(100,0,CS,0,0);defer_data=0;
+ assert(held_data && bodies==3);
+ prefetch_ahead(100,0,CS,0,0);
+ assert(!fetched && bodies==3);
+ /* Inode 3169 hashes to the same slot. Its fetch must not clear 100's mark. */
+ prefetch_ahead(3169,0,CS,0,0);assert(fetched==1 && bodies==4);
+ cached[0]=0;prefetch_ahead(100,0,CS,0,0);assert(fetched==1 && bodies==4);
+ expired=1;get_job_run(held_data);expired=0;
+ assert(held_data->rc==EFS_ERR_BUSY);
+ free(held_data->chunk);free(held_data);held_data=NULL;
+ prefetch_ahead(100,0,CS,0,0);
+ cached[0]=0;prefetch_ahead(100,0,CS,0,0);
+ assert(fetched==3 && bodies==6);
+}
+/* A short straddle takes both slices under the snapshot, or restarts
+ * the whole batch. The model worker supplies zeros on the slow path. */
+static void straddle(void){
+ const uint32_t off=2*47008, len=47008;
+ fresh(2);cached[0]=cached[1]=1;copies=allocations=0;flap=1;
+ do_read(0,off,len);
+ assert(!flap&&copies==4&&!allocations);
+ for(uint32_t k=0;k<len;k++)
+  assert((uint8_t)buf[k]==(uint8_t)((off+k)/CS+(off+k)%CS));
+ int *guards[]={&dirty,&putting,&spans,&pull_first};
+ for(unsigned n=0;n<sizeof(guards)/sizeof(*guards);n++){
+  *guards[n]=1;copies=allocations=0;do_read(0,off,len);
+  assert(copies==(unsigned)(spans||pull_first)&&allocations==2);*guards[n]=0;
+ }
+ spans=published=1;copies=allocations=0;do_read(0,off,len);
+ assert(copies==2&&!allocations);spans=published=0;
+ cached[1]=0;copies=allocations=0;
+ do_read(0,off,len);
+ assert(copies==1&&allocations==2);
+ for(uint32_t k=0;k<len;k++)assert(!buf[k]);
+}
 int main(void){
  pthread_mutex_init(&g_client.idx_mu,NULL);
  if(getenv("EFS_K401_TABLE")){table();return 0;}
+ queued_data();
+ straddle();
  random_reads("random 128 KiB, aligned, 1 GiB file",8192,CS,1,0);
  random_reads("random 128 KiB, aligned, 128 GiB file",1u<<20,CS,1,0);
  random_reads("random 128 KiB, unaligned, 128 GiB file",1u<<20,CS,0,0);

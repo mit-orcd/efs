@@ -61,7 +61,7 @@ int efs_rdma_reply_fd(struct efs_rdma_conn *rc) { (void)rc; abort(); }
 void efs_rdma_tcp_violation(struct efs_rdma_conn *rc) { (void)rc; abort(); }
 int efs_rdma_message_ready(struct efs_rdma_conn *rc) { (void)rc; abort(); }
 int efs_rdma_message_wait(struct efs_rdma_conn *rc, int timeout_ms) { (void)rc; (void)timeout_ms; abort(); }
-void *efs_rdma_message_frame(struct efs_rdma_conn *rc, uint32_t *len) { (void)rc; (void)len; abort(); }
+void *efs_rdma_message_frame(struct efs_rdma_conn *rc, uint32_t *len, void **p) { (void)p; (void)rc; (void)len; abort(); }
 void efs_rdma_message_release(struct efs_rdma_conn *rc) { (void)rc; abort(); }
 /* K594: protocol.c calls these three too; no RDMA channel here. */
 int efs_rdma_send_quiesce(struct efs_rdma_conn *rc) { (void)rc; abort(); }

@@ -488,7 +488,9 @@ static void limited(uint64_t features, uint64_t declared, uint8_t msg, int want)
     efs_declare_member(7);
     CHECK(srv && efs_send_msg(sv[0], EFS_MSG_CLIENT_HELLO, &h, sizeof(h)) == 0, "declare");
     CHECK(serve_one(srv, &g, NULL) == EFS_GATE_ANSWERED, "accepted");
-    CHECK(efs_send_msg(sv[0], msg, NULL, 0) == 0, "request");
+    struct efs_msg_inode_lookup lookup = {0};
+    CHECK(efs_send_msg(sv[0], msg, &lookup, msg == EFS_MSG_INODE_LOOKUP ? sizeof(lookup) : 0)
+          == 0, "request");
     CHECK(serve_one(srv, &g, NULL) == want, "served or refused by what the connection named");
     efs_conn_destroy(srv);
     close(sv[0]);
@@ -505,7 +507,8 @@ static void limited_after_formation(void)
     CHECK(srv && efs_send_msg(sv[0], EFS_MSG_CLIENT_HELLO, &h, sizeof(h)) == 0, "declare");
     CHECK(serve_one(srv, &g, NULL) == EFS_GATE_ANSWERED, "accepted before formation");
     efs_declare_member(7);
-    CHECK(efs_send_msg(sv[0], EFS_MSG_INODE_LOOKUP, NULL, 0) == 0, "request");
+    struct efs_msg_inode_lookup lookup = {0};
+    CHECK(efs_send_msg(sv[0], EFS_MSG_INODE_LOOKUP, &lookup, sizeof(lookup)) == 0, "request");
     CHECK(serve_one(srv, &g, NULL) == EFS_GATE_REFUSE, "a connection declared before formation is refused after it");
     efs_conn_destroy(srv);
     close(sv[0]);

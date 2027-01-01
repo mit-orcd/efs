@@ -1,0 +1,16 @@
+--- a/src/client/write.c
++++ b/src/client/write.c
+@@ -13801,0 +13802 @@
++    int helped = 0;
+@@ -13806,3 +13807,3 @@
+-        /* Local replies first. Otherwise admit fresh work while there is
+-         * capacity. When full, drain an answer before blocking on another
+-         * RPC if this shard still has outstanding admissions. */
++        /* Resume local replies first. Give a busy peer a turn, but
++         * start a local job between steals if there is room. At capacity
++         * drain a reply before blocking behind an admission of our own. */
+@@ -13812 +13813 @@
+-            if (sh->count && !full)
++            if (sh->count && !full && helped)
+@@ -13824,0 +13826 @@
++        helped = job != NULL;

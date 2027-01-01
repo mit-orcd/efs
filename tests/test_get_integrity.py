@@ -5,7 +5,7 @@ Builds the production fragment readers of src/client/read.c (the chunk
 fetch, the paired data GET, parity reconstruction, retries, span overlays
 and packed segment reads) against fake storage nodes that answer over real
 efs framing on socketpairs (the TCP receive code, efs_conn_recv_msg_into).
-With an RDMA device the chunk GET cases run again over RDMA, where a data
+With an RDMA device chunk GET and span cases run again over RDMA, where a data
 fragment is received straight into the caller's buffer (K270) and a flipped
 byte must still be refused; without one that part prints NOTRUN.
 Each node can corrupt or substitute its reply at a chosen point: a payload
@@ -536,8 +536,9 @@ int main(void)
         use_rdma = 1;
         assert(!direct_replies);
         chunk_get_cases();
+        span_cases();
         assert(direct_replies);
-        printf("chunk GET over RDMA, %u replies received directly: PASS\n", direct_replies);
+        printf("chunk GET and span overlays over RDMA, %u replies received directly: PASS\n", direct_replies);
     } else {
         puts("NOTRUN: GET integrity over RDMA: no usable RDMA device");
     }

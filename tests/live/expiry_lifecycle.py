@@ -22,10 +22,10 @@ def exact(s,n):
         out+=part
     return out
 
-HELLO=struct.pack('>IB',25,165)+b'EFSP'+struct.pack('=IQQ',33,2,0)  # CLIENT_HELLO, EFS_PROTOCOL_VERSION 33
+HELLO=struct.pack('>IB',25,165)+b'EFSP'+struct.pack('=IQQ',35,2,0)  # CLIENT_HELLO, EFS_PROTOCOL_VERSION 35
 def declare(sock):
     sock.sendall(HELLO);n=struct.unpack('>I',exact(sock,4))[0];reply=exact(sock,n)
-    assert n==17 and reply[0]==166 and struct.unpack('=iI',reply[1:9])==(0,33),('declaration refused',reply)
+    assert n==17 and reply[0]==166 and struct.unpack('=iI',reply[1:9])==(0,35),('declaration refused',reply)
 
 
 CLI=Path(__file__).resolve().parents[2]/'efs-mgmt'

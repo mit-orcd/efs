@@ -111,7 +111,7 @@ static void k598_put(const char *path, const uint8_t *rec)
     k598_copies = 0;
     assert(efs_rmsg_rx_feed(&rx, wire, EFS_RMSG_ENVELOPE + total) == 1);
     uint8_t *frame = efs_rmsg_rx_peek(&rx)->frame;
-    void *payload = NULL; uint32_t payload_len = 0, nlen = total - 4;
+    void *payload = efs_rmsg_rx_peek(&rx)->payload; uint32_t payload_len = 0, nlen = total - 4;
     uint8_t type = 0; int rdma_frame = 0;
 #define memmove k598_memmove
 #include "k598_dispatch.inc"

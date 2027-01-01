@@ -397,6 +397,8 @@ int efs_meta_reap_select(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
     return EFS_OK;
 }
 
+static int reap_finish(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, int append_empty);
+
 int efs_meta_apply_reap_batch(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
                                const struct efs_meta_reap_key *keys, uint32_t n)
 {
@@ -433,12 +435,17 @@ int efs_meta_apply_reap_batch(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
     rc=efs_meta_reap_select(kv,ino,gen,remaining,&count);
     if (rc != EFS_OK) return rc;
     if (count) return EFS_ERR_BUSY;
-    /* No append rows remain: historical finalization performs only empty
-     * prefix scans and fixed cursor/marker/inode cleanup. */
-    return efs_meta_apply_reap_done(kv,ino,gen);
+    /* Both prefixes were just checked in this serialized apply, after the
+     * exact deletes. Never infer emptiness from the proposed key count. */
+    return reap_finish(kv, ino, gen, 1);
 }
 
 int efs_meta_apply_reap_done(struct efs_kv *kv, efs_ino_t ino, uint64_t gen)
+{
+    return reap_finish(kv, ino, gen, 0);
+}
+
+static int reap_finish(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, int append_empty)
 {
     struct efs_meta_row row;
     struct efs_kv_item it[8];
@@ -477,6 +484,8 @@ int efs_meta_apply_reap_done(struct efs_kv *kv, efs_ino_t ino, uint64_t gen)
     } else if (rc != EFS_ERR_NOT_FOUND) {
         return rc;
     }
+    if (append_empty)
+        goto finish;
     /* Leftover append reservations of a killed appender. Bounded batches;
      * each batch's deletes make the next scan progress. */
     for (;;) {
@@ -521,6 +530,7 @@ int efs_meta_apply_reap_done(struct efs_kv *kv, efs_ino_t ino, uint64_t gen)
             if (!rp.full) break;
         }
     }
+finish:
     rc = efs_kv_key_append_cur(ish, ino, gen, k_cur, &kc);
     if (rc == EFS_OK)
         rc = efs_kv_key_reap(efs_kv_anchor_shard(ish), ino, k_reap, &kr);

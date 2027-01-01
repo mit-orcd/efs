@@ -84,6 +84,8 @@ int efs_export_get_chunk(struct efs_export*e,efs_ino_t i,uint32_t ci,struct efs_
 int efs_dcache_copy_unpub(efs_ino_t i,uint32_t c,uint32_t o,uint8_t*p,uint32_t n){(void)i;(void)c;(void)o;(void)p;(void)n;return -1;}
 int efs_dcache_copy_kept(efs_ino_t i,uint32_t c,uint32_t o,uint8_t*p,uint32_t n){(void)i;(void)c;(void)o;(void)p;(void)n;return -1;}
 static int read_wait_misses(efs_ino_t i,uint64_t o,size_t n){(void)i;(void)o;(void)n;return 0;} /* test_k473_read_path.py */
+#define put_win_open_in(i,a,b) 0
+int efs_dcache_has(efs_ino_t i,uint32_t c){(void)i;(void)c;return hit_d;}
 static __attribute__((unused)) int read_lost_fetch(efs_ino_t i,uint32_t c,int rc,uint64_t k,uint64_t m){(void)i;(void)c;(void)rc;(void)k;(void)m;return 0;}
 static __attribute__((unused)) uint64_t put_win_mark(void){return 0;}
 static uint64_t rdcache_map_gen(efs_ino_t i,uint32_t c){(void)i;(void)c;return 0;}

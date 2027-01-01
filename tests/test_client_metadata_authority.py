@@ -187,3 +187,62 @@ except BaseException:
 else:
     import shutil
     shutil.rmtree(d)
+
+# A collision can only discard a hint. Check real production slots and
+# invalidation epochs independently of the namespace adapters above.
+if args.case in ('all','unlink'):
+    rpc=(root/'src/client/inode_rpc.c').read_text()
+    hints=rpc[rpc.index('#define VIC_BITS'):rpc.index('/* The victim of `name`')]
+    fixture=r'''
+#include "efs/protocol.h"
+#include <assert.h>
+#include <pthread.h>
+#include <sys/stat.h>
+static void efs_client_published_note(efs_ino_t i,uint64_t e,uint64_t s){(void)i;(void)e;(void)s;}
+''' + hints + r'''
+int main(void) {
+    struct efs_inode r={.ino=1,.generation=3,.revision=4,.mode=S_IFREG,.size=8,.nlink=1};
+    struct efs_victim v;
+    const efs_ino_t first=r.ino;
+    vic_note(&r);
+    assert(efs_client_victim_known(first,1,&v) && v.ino==first && v.generation==3 &&
+           v.revision==4 && v.size==8 && v.nlink==1);
+    for (r.ino=2;r.ino < VIC_SLOTS*8u;r.ino++)
+        if (vic_slot(r.ino)==vic_slot(first)) break;
+    assert(r.ino<VIC_SLOTS*8u);
+    vic_note(&r);
+    assert(!efs_client_victim_known(first,1,&v));
+    assert(efs_client_victim_known(r.ino,1,&v) && v.ino==r.ino);
+    vic_mut(first);
+    assert(!efs_client_victim_known(r.ino,1,&v));
+    r.revision=0;
+    vic_note(&r);
+    assert(!efs_client_victim_known(r.ino,1,&v));
+    r.revision=3;
+    for(unsigned i=1;i<=2048;i++){
+        r.ino=((uint64_t)i<<12)|7;
+        vic_note(&r);
+    }
+    unsigned kept=0;
+    for(unsigned i=1;i<=2048;i++){
+        r.ino=((uint64_t)i<<12)|7;
+        if(efs_client_victim_known(r.ino,1,&v)){
+            assert(v.ino==r.ino && v.revision==3);
+            kept++;
+        }
+        vic_mut(r.ino);
+        assert(!efs_client_victim_known(r.ino,1,&v));
+    }
+    assert(kept>=1800);
+    return 0;
+}
+'''
+    with tempfile.TemporaryDirectory(prefix='efs-victim-') as folder:
+        source=Path(folder)/'hints.c'
+        source.write_text(fixture)
+        exe=source.with_suffix('')
+        subprocess.run(shlex.split(os.environ.get('CC','cc')) +
+            ['-std=gnu11','-Werror','-Wall','-Wextra','-pthread','-I'+str(root/'include'),
+             str(source),'-o',str(exe)],check=True)
+        subprocess.run([str(exe)],check=True,timeout=10)
+    print('Unlink victim hints: burst, collision, invalidation, revision PASS')

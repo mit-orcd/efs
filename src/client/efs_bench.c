@@ -1542,7 +1542,7 @@ static int fill_capacity_ok(unsigned cap)
 
 /* Limit the exclusive end independently of the per-job file count.
  * Leave room to round the final parent up to its full capacity. */
-enum { FILL_ID_LIMIT = 1u << 28 };
+enum { FILL_ID_LIMIT = 1u << 29 };
 
 static int fill_range_ok(unsigned start, unsigned count)
 {
@@ -1552,7 +1552,11 @@ static int fill_range_ok(unsigned start, unsigned count)
 static int fill_check(void)
 {
     struct fill_batch last = {.cap=50000, .first=267600000/50000, .dirs=2};
+    struct fill_batch final = {.cap=50000, .first=517600000/50000, .dirs=2};
     if (!fill_range_ok(267600000, 100000) ||
+        !fill_range_ok(268400000, 100000) ||
+        !fill_range_ok(517600000, 100000) ||
+        fill_number(&final, 99999) != 517699999 ||
         fill_number(&last, 99999) != 267699999 ||
         !fill_range_ok(FILL_ID_LIMIT - 1, 1) ||
         fill_range_ok(FILL_ID_LIMIT - 1, 2) ||

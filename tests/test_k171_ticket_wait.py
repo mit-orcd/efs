@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """K171: an admission waits for a ledger slot or for its full lane-shard stream
 on the settle that makes room, not on a 20 ms sleep; one queued behind another
-thread's ticket batch waits while that sender moves.
+thread's ticket batch waits while that sender moves. A second batch can
+finish while the first RPC is blocked, without borrowing its tickets.
 
 The ticket owner is compiled into the test with a stopped clock and with a
 settle period of ten minutes, so only the events themselves lead to a settle or
@@ -91,10 +92,20 @@ static uint64_t retire_in_refusal; /* retired before the refusal arrives */
 static void forget(struct efs_put_ticket t){settle_forget(&t,1,1,1);}
 static struct efs_put_ticket early;
 EXCHANGE
+#if BATCH_CASES
+enum { OVERLAP_QUEUE = 8 };
+static uint64_t overlap_first;
+static unsigned overlap_calls, allow_reply[2];
+static uint64_t reject_single, partial_first;
+#endif
 static int real_requests; /* K397: go through rpc_put_ticket itself */
 int efs_client_rpc_put_ticket(const struct efs_put_ticket *t,int probe,uint32_t *state)
 {
  assert(!probe);*state=0;
+#if BATCH_CASES
+ assert(!overlap_first); /* the two successful batches never fall back to singles */
+ if(reject_single){assert(t->id.seq==reject_single);reject_single=0;return EFS_ERR_IO;}
+#endif
  if(real_requests)return rpc_put_ticket(t,1,0,state);
  if(t->id.seq==__atomic_load_n(&refuse_seq,__ATOMIC_ACQUIRE)){
   __atomic_add_fetch(&refused_rpcs,1,__ATOMIC_ACQ_REL);
@@ -119,6 +130,29 @@ int efs_client_rpc_put_ticket_settle(const struct efs_put_ticket *t,uint32_t n,u
 static int batch_held,batch_release,batch_pulse;static uint32_t batch_n;
 int efs_client_rpc_put_ticket_batch(const struct efs_put_ticket *t,uint32_t n,int settle,uint32_t *mask)
 {(void)t;
+#if BATCH_CASES
+ if(!settle && partial_first){
+  assert(!efs_client_rpc_past_deadline());
+  assert(n==2 && t[0].id.seq==partial_first && t[1].id.seq==partial_first+2);
+  /* Mark the sparse, filtered batch before sending. The cancelled middle
+   * ticket must remain eligible for local removal with no settlement. */
+  pthread_mutex_lock(&g_ledger.mu);
+  for(unsigned i=0;i<3;i++){
+   struct ledger_entry *entry=ledger_find(partial_first+i);
+   assert(entry && !!entry->sent==(i!=1));
+  }
+  pthread_mutex_unlock(&g_ledger.mu);
+  *mask=2;return EFS_OK;
+ }
+ if(!settle && overlap_first){
+  unsigned call=__atomic_fetch_add(&overlap_calls,1,__ATOMIC_ACQ_REL);
+  assert(call<2 && n==OVERLAP_QUEUE);
+  for(uint32_t i=0;i<n;i++)
+   assert(t[i].id.seq==overlap_first+call*n+i);
+  UNTIL(__atomic_load_n(&allow_reply[call],__ATOMIC_ACQUIRE));
+  *mask=(uint32_t)((1ull<<n)-1);return EFS_OK;
+ }
+#endif
  if(!settle){ /* an admission batch: answered when the test says */
   batch_n=n;__atomic_store_n(&batch_held,1,__ATOMIC_RELEASE);
   while(!__atomic_load_n(&batch_release,__ATOMIC_ACQUIRE)){
@@ -290,6 +324,182 @@ static void a_queued_ticket_follows_its_sender(void){
  __atomic_store_n(&batch_release,1,__ATOMIC_RELEASE);
  finish(&a);finish(&b);assert(a.rc==EFS_OK && b.rc==EFS_OK && g_ledger.n==7);
 }
+/* Order entry on queue depth. The last arrival can trigger the next RPC. */
+static void queue_batch(struct caller *batch,struct efs_put_admit_cohort *cohort){
+ for(unsigned i=0;i<OVERLAP_QUEUE;i++){
+  batch[i].scoped=1;batch[i].cohort=cohort;
+  assert(!pthread_create(&batch[i].th,NULL,call,&batch[i]));
+  if(i+1<OVERLAP_QUEUE)UNTIL(queued()==i+1);
+ }
+}
+/* One stream, one group. The second RPC must run before the first returns. */
+static void two_batches_finish_in_reverse(void){
+ empty();
+ overlap_first=next_seq;
+ struct efs_put_admit_cohort hold={0};
+ struct caller first[OVERLAP_QUEUE]={0},next[OVERLAP_QUEUE]={0},late[OVERLAP_QUEUE]={0};
+ efs_client_put_cohort_enter(&hold);
+ queue_batch(first,&hold);
+ UNTIL(queued()==OVERLAP_QUEUE); /* no second sender during linger */
+ efs_client_put_cohort_leave();
+ UNTIL(__atomic_load_n(&overlap_calls,__ATOMIC_ACQUIRE)==1);
+ queue_batch(next,NULL);
+ UNTIL(__atomic_load_n(&overlap_calls,__ATOMIC_ACQUIRE)==2);
+ assert(!queued());
+ /* Both senders own their callers' slots. Even a full threshold of late
+  * arrivals cannot start a third RPC. Only those unsent tickets may leave. */
+ queue_batch(late,NULL);
+ UNTIL(queued()==OVERLAP_QUEUE);
+ answered(EFS_WAIT_B_MS,0);
+ for(unsigned i=0;i<OVERLAP_QUEUE;i++){
+  finish(&late[i]);assert(late[i].rc==EFS_ERR_BUSY);
+  assert(!DONE(first[i]) && !DONE(next[i]));
+ }
+ assert(!queued());
+ __atomic_store_n(&allow_reply[1],1,__ATOMIC_RELEASE);
+ for(unsigned i=0;i<OVERLAP_QUEUE;i++){
+  finish(&next[i]);assert(next[i].rc==EFS_OK && !DONE(first[i]));
+ }
+ __atomic_store_n(&allow_reply[0],1,__ATOMIC_RELEASE);
+ for(unsigned i=0;i<OVERLAP_QUEUE;i++){finish(&first[i]);assert(first[i].rc==EFS_OK);}
+ assert(!queued() && g_ledger.n==2*OVERLAP_QUEUE && overlap_calls==2);
+ overlap_first=0;
+}
+/* No caller remains in the admission function while either RPC is stopped.
+ * A callback can take the queue lock (a sender must have released it). */
+struct parked { struct efs_put_async op; int batch,called; };
+static void resume(struct efs_put_async *a,int result){
+ struct parked *p=(struct parked *)a;
+ (void)queued();
+ p->batch=result;
+ assert(!__atomic_exchange_n(&p->called,1,__ATOMIC_ACQ_REL));
+}
+static void park(struct parked *p,struct efs_put_admit_cohort *cohort){
+ p->op.done=resume;
+ efs_client_put_cohort_enter(cohort);
+ int rc;
+ assert(efs_client_put_async_start(&p->op,4097,0,nodes,(const uint8_t (*)[EFS_SUM_SIZE])cks,32,0,0,&rc));
+ efs_client_put_cohort_leave();
+}
+static int complete_parked(struct parked *p){
+ UNTIL(__atomic_load_n(&p->called,__ATOMIC_ACQUIRE));
+ return efs_client_put_async_finish(&p->op,p->batch);
+}
+/* A queued job has no sleeping pool thread to enforce B. A silent
+ * sender cannot give it a new budget. A sender event renews that wait. */
+static void parked_wait(int pulse){
+ empty();
+ batch_held=batch_release=batch_pulse=0;
+ struct parked first={0},second={0},late={0};
+ struct efs_wait_scope scope;
+ efs_wait_scope_enter(&scope,0);
+ struct efs_put_admit_cohort hold={.running=1};
+ park(&first,&hold);
+ park(&second,&hold);
+ pthread_mutex_lock(&g_admit.mu);
+ assert(hold.running==1);hold.running=0;pthread_cond_broadcast(&g_admit.cv);
+ pthread_mutex_unlock(&g_admit.mu);
+ UNTIL(__atomic_load_n(&batch_held,__ATOMIC_ACQUIRE));
+ park(&late,NULL);
+ assert(queued()==1 && !late.op.deadline && !late.op.absolute_ms);
+ answered(EFS_WAIT_B_MS-1,0);
+ if(pulse){
+  __atomic_store_n(&batch_pulse,1,__ATOMIC_RELEASE);
+  UNTIL(!__atomic_load_n(&batch_pulse,__ATOMIC_ACQUIRE));
+ }
+ answered(2,0);
+ __atomic_store_n(&batch_release,1,__ATOMIC_RELEASE);
+ assert(complete_parked(&first)==EFS_OK && complete_parked(&second)==EFS_OK);
+ assert(complete_parked(&late)==(pulse ? EFS_OK : EFS_ERR_BUSY));
+ assert(late.batch==(pulse ? 0 : EFS_ERR_BUSY));
+ if(!pulse)assert(!ledger_find(late.op.ticket.id.seq));
+ efs_wait_scope_leave(&scope);
+}
+static void parked_replies(void){
+ empty();
+ overlap_first=next_seq;
+ overlap_calls=allow_reply[0]=allow_reply[1]=0;
+ struct parked first[OVERLAP_QUEUE]={0},next[OVERLAP_QUEUE]={0},expired={0};
+ struct efs_wait_scope scope;
+ efs_wait_scope_enter(&scope,0);
+ struct efs_put_admit_cohort hold={.running=1};
+ for(unsigned i=0;i<OVERLAP_QUEUE;i++)park(&first[i],&hold);
+ pthread_mutex_lock(&g_admit.mu);
+ assert(hold.running==1);hold.running=0;pthread_cond_broadcast(&g_admit.cv);
+ pthread_mutex_unlock(&g_admit.mu);
+ UNTIL(__atomic_load_n(&overlap_calls,__ATOMIC_ACQUIRE)==1);
+ for(unsigned i=0;i<OVERLAP_QUEUE;i++)park(&next[i],NULL);
+ UNTIL(__atomic_load_n(&overlap_calls,__ATOMIC_ACQUIRE)==2);
+ deadline=efs_wait_now_ms()+1;
+ park(&expired,NULL);deadline=0;
+ __atomic_add_fetch(&fake_now,1,__ATOMIC_ACQ_REL);
+ __atomic_store_n(&allow_reply[1],1,__ATOMIC_RELEASE);
+ for(unsigned i=0;i<OVERLAP_QUEUE;i++){
+  assert(complete_parked(&next[i])==EFS_OK);
+  assert(!__atomic_load_n(&first[i].called,__ATOMIC_ACQUIRE));
+ }
+ /* The first sender still borrows this operation. An admitted ticket
+  * cancelled before resumption is released for settlement. */
+ efs_wait_cancel(efs_wait_record());
+ __atomic_store_n(&allow_reply[0],1,__ATOMIC_RELEASE);
+ for(unsigned i=0;i<OVERLAP_QUEUE;i++){
+  assert(complete_parked(&first[i])==EFS_ERR_BUSY);
+  struct ledger_entry *e=ledger_find(first[i].op.ticket.id.seq);
+  assert(e && e->sent && !e->putting && e->done);
+ }
+ assert(complete_parked(&expired)==EFS_ERR_BUSY);
+ assert(expired.batch==EFS_ERR_BUSY && !ledger_find(expired.op.ticket.id.seq));
+ efs_wait_scope_leave(&scope);
+ assert(!queued() && overlap_calls==2);
+ overlap_first=0;
+ empty();
+ /* The expired head must not lend its deadline to the live batch.
+  * Filter a second expired ticket and remap the last one's reply bit. */
+ struct parked partial[3]={0},stale={0};
+ hold.running=1;
+ deadline=efs_wait_now_ms()+1;
+ park(&stale,&hold);
+ deadline=0;
+ partial_first=next_seq;
+ park(&partial[0],&hold);
+ deadline=efs_wait_now_ms()+1;
+ park(&partial[1],&hold);
+ deadline=0;
+ park(&partial[2],&hold);
+ __atomic_add_fetch(&fake_now,1,__ATOMIC_ACQ_REL);
+ pthread_mutex_lock(&g_admit.mu);
+ assert(hold.running==1);hold.running=0;pthread_cond_broadcast(&g_admit.cv);
+ pthread_mutex_unlock(&g_admit.mu);
+ assert(complete_parked(&stale)==EFS_ERR_BUSY && !ledger_find(stale.op.ticket.id.seq));
+ reject_single=partial_first;
+ assert(complete_parked(&partial[0])==EFS_ERR_IO && !reject_single);
+ assert(complete_parked(&partial[1])==EFS_ERR_BUSY && !ledger_find(partial_first+1));
+ assert(complete_parked(&partial[2])==EFS_OK && partial[2].batch==1);
+ partial_first=0;
+ empty();
+ /* A singleton retries the already allocated ticket. The final error
+  * leaves no uploading entry and no callback is repeated at shutdown. */
+ struct parked single={0};
+ park(&single,NULL);
+ reject_single=single.op.ticket.id.seq;
+ assert(complete_parked(&single)==EFS_ERR_IO && !reject_single && single.batch==0);
+ struct ledger_entry *e=ledger_find(single.op.ticket.id.seq);
+ assert(e && e->sent && !e->putting && e->done);
+ /* The final foreground places are kept for synchronous flushes. */
+ empty();
+ struct efs_put_ticket t;
+ for(unsigned i=0;i<PUT_STREAM_MARK-2;i++)assert(!admit(0,&t));
+ struct parked crowded={0};int admission;
+ crowded.op.done=resume;
+ assert(!efs_client_put_async_start(&crowded.op,4097,0,nodes,(const uint8_t (*)[EFS_SUM_SIZE])cks,32,0,0,&admission));
+ assert(!crowded.called && admission==EFS_OK);
+ empty();
+ efs_client_put_async_stop();
+ struct parked after={0};int rc;
+ after.op.done=resume;
+ assert(!efs_client_put_async_start(&after.op,4097,0,nodes,(const uint8_t (*)[EFS_SUM_SIZE])cks,32,0,0,&rc));
+ assert(!after.called && rc==EFS_OK);
+}
 #else
 #define OLD 4097u /* one more than a full stream, so one can go and it stays full */
 static struct efs_put_ticket old[OLD], other;
@@ -386,6 +596,12 @@ int main(void){
  puts("K171 ticket ledger: a settled or never-sent ticket wakes the head; first come, first served; B, the thread deadline or one second PASS");
 #elif BATCH_CASES
  a_queued_ticket_follows_its_sender();
+ two_batches_finish_in_reverse();
+ parked_wait(0);
+ parked_wait(1);
+ parked_replies();
+ puts("parked admissions: progress budget, reverse replies, expired head, cancellation, refusal, stream reserve and sync fallback PASS");
+ puts("K171 ticket batch: two concurrent sends, reverse replies, only an unsent ticket can time out PASS");
  puts("K171 ticket batch: a queued ticket follows its sender's progress and the batches ahead, leaves after B unsent, and stays while a sender holds it PASS");
 #else
  a_settle_renews_and_the_retry_is_admitted();

@@ -62,7 +62,7 @@ int main(int argc,char **argv) {
  uint32_t floor=0;assert(!server_put_session_floor(server,uuid,&floor)&&floor==2);
  struct efs_put_storage_guard guard={0};assert(server_put_session_begin(server,uuid,1,&guard)==EFS_ERR_STALE);
  /* A genuinely interrupted seal must still be removed, without changing floor. */
- char path[EFS_MAX_PATH+96];pthread_mutex_t *mu;assert(!storage_fence_path(server,uuid,path,&mu));
+ char path[EFS_MAX_PATH+96];pthread_rwlock_t *mu;assert(!storage_fence_path(server,uuid,path,&mu));
  strcat(path,".tmp.orphan");FILE *f=fopen(path,"wb");assert(f);assert(fputs("partial",f)>=0&&!fclose(f));
  assert(!rv_ledgers()&&access(path,F_OK)&&errno==ENOENT);
  assert(!server_put_session_floor(server,uuid,&floor)&&floor==2);free(server);

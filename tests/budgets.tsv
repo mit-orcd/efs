@@ -800,6 +800,9 @@ python3 tests/test_live_ticketed_put.py	30	1	fast suite, 30 s ceiling	test	harne
 ./tests/test_kv	30	1	fast suite, 30 s ceiling	test	kv	Ordered-KV unit tests, no sockets
 ./tests/test_rdma_xprt	30	1	fast suite, 30 s ceiling	test	common/rdma	RDMA transport smoke test: QP loopback over the local IB device
 ./tests/test_rdma_segmented normal	30	1	fast suite, 30 s ceiling	test	common/rdma	Two processes, unequal physical receive pools [normal]
+./tests/test_rdma_segmented chain	30	1	fast suite, 30 s ceiling	test	common/rdma	Chained RDMA sends and segmented duplex transfers
+./tests/test_rdma_segmented return-pair	30	1	fast suite, 30 s ceiling	test	common/rdma	Return a receive credit in the next message
+./tests/test_rdma_segmented return-four	30	1	fast suite, 30 s ceiling	test	common/rdma	Four messages through two credits
 ./tests/test_rdma_segmented interrupt	30	1	fast suite, 30 s ceiling	test	common/rdma	Two processes, unequal physical receive pools [interrupt]
 ./tests/test_rdma_segmented tcp-violation	30	1	fast suite, 30 s ceiling	test	common/rdma	Two processes, unequal physical receive pools [tcp-violation]
 ./tests/test_rdma_segmented deadline	30	1	fast suite, 30 s ceiling	test	common/rdma	Two processes, unequal physical receive pools [deadline]
@@ -1480,7 +1483,8 @@ python3 tests/test_d173_full_member_only.py	5	1	fast suite, standard placeholder
 python3 tests/test_d173_lifecycle.py	5	1	fast suite, standard placeholder	test	server/efsd,server/raft_host	Storage workers and fragment reclaim stay out of metadata-only lifecycle
 ./tests/test_d173_data_gate	5	1	fast suite, standard placeholder	test	server/handler,server/raft_host	RPC and command guards separate ordinary namespace work from fragment mutations
 ./tests/test_d173_delegation	5	1	fast suite, standard placeholder	test	meta/session,server/metadata_only	A metadata-only member writes no delegation row; a full member still does
-./tests/test_d173_wire	5	1	fast suite, standard placeholder	test	common/protocol	D173: refuse versions 27 through 32 and accept the joined protocol
+./tests/test_d173_wire	5	1	fast suite, standard placeholder	test	common/protocol	D173: refuse versions 27 through 34 and accept protocol 35
+./tests/test_compact_inode	5	1	fast suite, standard placeholder	test	common/protocol	Counted metadata frames and malformed lengths
 ./tests/test_k637_unlink_rollup totals	30	1	fast suite, 30 s ceiling	test	meta/metadata	K637: directory totals after unlink and rename; the rollup times are printed as known red until K637 is repaired
 ./tests/test_k391_restart_upload	30	1	fast suite, 30 s ceiling	test	server/store	K391: uploads after a restart do not walk every storage root
 # Run by name with make test-k670-manual. python3 tests/test_k670_bench_ok.py	30	2	K670: three private daemons and one efs-bench run of 3 s; provisional 30 s, measured time owed	test-long	bench	K670: efs-bench network mode against a port where nothing listens ends with BENCH_FAIL and a nonzero exit	store-scratch

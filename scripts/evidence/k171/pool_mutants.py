@@ -514,9 +514,9 @@ MUTANTS = {
     'window: a direct flush opens none': (PUT, 'if (put_win_open(ino, ci) != EFS_OK) {', 'if (0) {', CALLERS),
     'window: a steal goes on without one': (PUT, 'if (window_rc != EFS_OK) {', 'if (0) {', CALLERS),
     'batch: the sender is not watched': (
-        OWNER, 'efs_watch_set(&g_admit.sender[g], efs_wait_record(), &g_admit.answered);', '(void)0;', TICKET),
+        OWNER, 'efs_watch_set(&g_admit.sender[g][lane], efs_wait_record(), &g_admit.answered);', '(void)0;', TICKET),
     'batch: the sender\'s progress renews nothing': (
-        OWNER, 'efs_progress_merge(&sender, g_admit.sender[g].rec, &g_admit.answered);', '(void)0;', TICKET),
+        OWNER, 'efs_progress_merge(&sender, g_admit.sender[g][i].rec, &g_admit.answered);', '(void)0;', TICKET),
     'batch: a batch ahead renews nothing': (
         OWNER, 'batches = g_admit.batches[g];\n                efs_wait_moved(&wait, efs_wait_now_ms());',
         'batches = g_admit.batches[g];', TICKET),
@@ -531,7 +531,7 @@ MUTANTS = {
     'batch: an answer wakes no scoped ticket': (
         OWNER, 'efs_cv_broadcast(&g_admit.answered);\n        pthread_cond_broadcast', 'pthread_cond_broadcast', TICKET),
     'batch: the sender stays watched': (
-        OWNER, 'efs_watch_drop(&g_admit.sender[g]); /* before', '/* before', TICKET),
+        OWNER, 'efs_watch_drop(&g_admit.sender[g][lane]); /* before', '/* before', TICKET),
     'slots: a waiter leaves no mark': (PUT, 'if (slot == PUB_HELD)\n', 'if (0)\n', SLOTS),
     'slots: every holder reads as waited for': (
         PUT, 'if (pub_slot_holds(i, ino))\n            pub_slots[i].wanted = 1;',

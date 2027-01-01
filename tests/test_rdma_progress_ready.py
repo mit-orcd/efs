@@ -21,6 +21,7 @@ static void pend_drain_efd(struct efs_rdma_conn*c){(void)c;drains++;}
 static void *efs_rmsg_rx_peek(struct messages*m){return m->count?m:0;}
 static int message_progress(struct efs_rdma_conn*c,unsigned n){(void)n;progress_calls++;if(complete){c->messages.count=1;c->n_reaped=c->n_posted;}return 0;}
 static int message_pause(struct efs_rdma_conn*c,int64_t end){(void)c;(void)end;pauses++;return -1;}
+static int send_credit(struct efs_rdma_conn *c){(void)c;return 0;}
 static int retired;
 static int tcp_retired(struct efs_rdma_conn*c){if(retired)c->broken=1;return retired;}
 '''+function('int efs_rdma_send_quiesce(')+function('int efs_rdma_message_ready(')+function('int efs_rdma_message_wait(')+r'''

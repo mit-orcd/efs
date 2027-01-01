@@ -13,6 +13,7 @@ tests/test_u1_flush_direct_mounted.py; ownership details: test_u1_owned_write.py
 """
 import dcache_own
 from pathlib import Path
+from put_worker_slice import inline_upload
 import os
 import re
 import shlex
@@ -130,7 +131,7 @@ static int dcache_put_now(efs_ino_t i,uint32_t c,const uint8_t *p,uint32_t n,uin
 static int dcache_flush_complete(struct chunk_put_job *job,uint8_t **copy,uint32_t len){
  int rc=job->rc;efs_buf_free(*copy,len);*copy=NULL;put_win_close(job->ino,job->ci);return rc;
 }
-''' + fn('src/client/write.c','steal_and_put') + '\n' + fn('src/client/write.c','chunk_put_worker') + r'''
+''' + inline_upload(write) + fn('src/client/write.c','steal_and_put') + '\n' + fn('src/client/write.c','chunk_put_worker') + r'''
 static __attribute__((unused)) void keep_unused(void){(void)dcache_steal_dirty;(void)dcache_flush_complete;(void)dcache_snapshot_done;}
 static int efs_wb_enqueue_owned(efs_ino_t i,uint64_t off,size_t n,char *p,char *base,size_t cap){
  assert(i==7 && off==0 && n==2*CS && cap==n && !base);

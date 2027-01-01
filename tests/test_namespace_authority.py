@@ -5,10 +5,11 @@ import subprocess,tempfile
 import csrc
 root=Path(__file__).resolve().parents[1];s=csrc.module('raft_host')
 f=''
-for name in ['host_session_get_covered','host_session_get','host_session_owner_get','host_session_establish_admit_covered','host_session_establish_admit']:
+for name in ['host_session_get_covered','host_session_get','host_session_owner_get','host_session_admit_verdict','host_session_establish_admit_covered','host_session_establish_admit']:
  a=s.index('static int '+name+'(');f+=s[a:s.index('\n}',a)+2]+'\n'
 code=r'''
 #include "efs/session.h"
+#include "efs/put_ticket.h"
 #include "efs/protocol.h"
 #include "efs/kv_key.h"
 #include "efs/raft.h"

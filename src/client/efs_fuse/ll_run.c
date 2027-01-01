@@ -409,12 +409,8 @@ static void ll_read_body(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
     int n, owned = 0, waits = 0;
     t_req = req;
     ll_t0 = stats_now_ms();
-    /* Zero-copy reply: a chunk-aligned read whose chunks are all in the
-     * read cache goes to the kernel as one writev of the cached images
-     * (fuse_reply_iov; fuse_reply_data would copy a multi-buffer vector
-     * into a fresh allocation in libfuse 3.10). Anything else — a
-     * partial chunk, a miss, a dirty overlay, a span — takes the copy
-     * path below. */
+    /* Reply from pinned whole images or a slice of one. Unaligned
+     * multi-chunk reads take the copy path with local writer tracking. */
     if (efs_client_strict_ino != ino && virt_kind(ino) == 0 && size <= LL_READ_BUF_MAX &&
         !fuse_odirect_unaligned(fi, off, size)) {
         efs_ino_t file = efs_file_ino(fi, (efs_ino_t)ino);

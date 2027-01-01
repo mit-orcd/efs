@@ -53,13 +53,14 @@ static void *server(void *arg)
         }
         if (efs_rdma_message_wait(c->rc, -1)) break;
         uint32_t flen = 0;
-        uint8_t *frame = efs_rdma_message_frame(c->rc, &flen);
+        void *payload = NULL;
+        uint8_t *frame = efs_rdma_message_frame(c->rc, &flen, &payload);
         if (!frame || flen < 5) break;
         uint8_t type = frame[4];
         /* Reply after release, as the handler does once its switch ends. */
         uint8_t body[48];
         uint32_t bl = flen - 5 < sizeof(body) ? flen - 5 : sizeof(body);
-        memcpy(body, frame + 5, bl);
+        memcpy(body, payload, bl);
         efs_rdma_message_release(c->rc);
         if (efs_conn_send_msg(c, type, body, bl)) break;
     }

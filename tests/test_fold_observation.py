@@ -23,6 +23,12 @@ def function(name):
         raise RuntimeError(name)
     return write[match.start():write.index("\n}", match.end()) + 2]
 
+# Exercise the real synchronous installation, without any pool or RPC worker.
+def structure(name):
+    a = write.index("struct " + name + " {")
+    return write[a:write.index("\n};", a) + 3] + "\n"
+
+
 start = write.index("struct dcache_ent {")
 entry = write[start:write.index("\n};", start) + 3]
 source = r'''
@@ -177,9 +183,19 @@ void efs_buf_pressure_renew(void) { ++renews; }
 static int dcache_cut_at_lost(struct dcache_ent *e,uint32_t s){(void)e;(void)s;return 1;} /* no byte given up: test_put_window_callers.py */
 static void put_win_failed(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;} /* K249: no flush of fsync()/close() runs here */
 #define replay_unheard(...) (assert(!"no image here awaits a verdict"), EFS_OK) /* K225: test_k38_stale_span_replay.py */
+#define park_admit(...) (abort(), 0)
+#define park_finish(...) (abort(), EFS_ERR_IO)
+static unsigned finishes, ended;
+void efs_client_op_silent_clear(void) {}
+#define efs_wait_end(...) (++ended)
+int efs_client_put_async_finish(struct efs_put_async *a, int batch) {
+    ++finishes;
+    if (batch) efs_client_put_release(a->ticket.id.seq, 0);
+    return batch;
+}
 /* K38 body-less span replay: covered by test_k38_stale_span_replay.py. */
 static int replay_span_without_body(efs_ino_t ino,uint32_t ci,int absent) { (void)ino;(void)ci;(void)absent;return EFS_OK; }
-''' + ("#define OWN_WHOLE() (slot.whole_seq=1)\n" if "whole_seq" in write else "#define OWN_WHOLE() ((void)0)\n") + "\n".join(function(name) for name in (["dcache_index_set"] if "static void dcache_index_set(" in write else []) + ["chunk_obs_has_live_spans", "chunk_obs_masked",
+''' + structure('chunk_put_job') + structure('parked_put') + ("#define OWN_WHOLE() (slot.whole_seq=1)\n" if "whole_seq" in write else "#define OWN_WHOLE() ((void)0)\n") + "\n".join(function(name) for name in (["dcache_index_set"] if "static void dcache_index_set(" in write else []) + ["chunk_obs_has_live_spans", "chunk_obs_masked",
     "dcache_snapshot_superseded", "dcache_table_stamp", "dcache_newest_stored", "dcache_install_image", "dcache_flush_keep", "replay_busy_step", "replay_seq_undo", "dcache_replay_stale_ex_budgeted",
     "dcache_body_first_put",
     "dcache_put_now_budgeted"]) + r'''
@@ -220,7 +236,17 @@ static void replay_tests(void) {
 static void put_tests(void) {
     for(int i=0;i<2;i++){
         reset();alloc_error=i?EFS_ERR_DRAIN_BUDGET:EFS_ERR_NOMEM;
-        assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,1,CS,0,0,NULL)==alloc_error);
+        assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,1,CS,0,0,NULL,NULL)==alloc_error);
+        /* A queued admission can finish while parity scratch is exhausted.
+         * Preserve a refusal and abandon an admitted but unsendable ticket. */
+        for(int fail=0; fail<2; fail++){
+            struct parked_put pending = {.queued=1, .batch=fail ? EFS_ERR_BUSY : EFS_OK};
+            pending.admission.ticket.id.seq=++puts_sent;
+            finishes=ended=0;
+            assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,1,CS,0,0,NULL,&pending)
+                   == (fail ? EFS_ERR_BUSY : alloc_error));
+            assert(!pending.queued && finishes==1 && ended==1 && released_given_up==puts_sent);
+        }
         alloc_error=0;free(slot.data);
     }
     struct efs_chunk_entry before;
@@ -229,20 +255,20 @@ static void put_tests(void) {
     slot.committed_seq=50;slot.committed_object=200;slot.stored_end=4096;
     memset(slot.data,'N',CS);
     uint8_t *older=malloc(CS);assert(older);memset(older,'O',CS);
-    assert(dcache_put_now_budgeted(1,0,older,CS,EFS_CHUNK_BASE_UNCOND,10,CS,0,0,NULL)==EFS_OK);
+    assert(dcache_put_now_budgeted(1,0,older,CS,EFS_CHUNK_BASE_UNCOND,10,CS,0,0,NULL,NULL)==EFS_OK);
     assert(!replacements && !notes && !dirty_marks && !memcmp(&map,&before,sizeof(map)));
     assert(released_given_up==1 && !released_landed && slot.object_seq==50 && slot.stored_end==4096);
     for(unsigned i=0;i<CS;i++)assert(slot.data[i]=='N');
     free(older);free(slot.data);
     reset();remote.ndelta=EFS_CHUNK_DELTA_MAX;race=1;
-    assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,1,CS,0,0,NULL)==EFS_OK);
+    assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,1,CS,0,0,NULL,NULL)==EFS_OK);
     assert(notes==1 && noted_n==0 && noted_seq==0 && slot.stored_end==CS);free(slot.data);
     reset();map=remote;map.ndelta=EFS_CHUNK_DELTA_MAX;
     /* D25: an UNCOND whole image without a view carries the epoch its slot
      * image was formed at, so the server can refuse one older than a
      * peer's truncate. */
     slot.image_epoch=3;expect_tag=3;noted_tag=0;
-    assert(dcache_put_now_budgeted(1,0,slot.data,CS,EFS_CHUNK_BASE_UNCOND,1,CS,0,0,NULL)==EFS_OK);
+    assert(dcache_put_now_budgeted(1,0,slot.data,CS,EFS_CHUNK_BASE_UNCOND,1,CS,0,0,NULL,NULL)==EFS_OK);
     assert(slot.stored_end==CS);
     assert(notes==1 && noted_n==EFS_CHUNK_DELTA_MAX && noted_seq==9 && noted_tag==3);
     assert(slot.object_publish_epoch==3 && (slot.object_publish_flags & EFS_CHUNK_REC_F_CAPTURED_EPOCH));
@@ -250,7 +276,7 @@ static void put_tests(void) {
     reset();map=remote;before=map;add_error=EFS_ERR_NOMEM;
     slot.object_seq=17;own_set(&slot,100,64);
     memset(slot.data+100,'N',64);
-    assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,1,164,100,64,NULL)==EFS_ERR_STALE);
+    assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,1,164,100,64,NULL,NULL)==EFS_ERR_STALE);
     assert(!slot.stored_end);
     assert(!notes && !dirty_marks && !replacements && !memcmp(&map,&before,sizeof(map)));
     assert(puts_sent==1 && released_given_up==1 && !released_landed); /* span ticket abandoned */
@@ -261,7 +287,7 @@ static void put_tests(void) {
     remote.read_view.count=1;remote.read_view.fence_epoch=6;
     before=remote; /* image fetched against this list, table subsequently grew */
     memcpy(slot.data,remote_bytes,CS);
-    assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,1,164,100,64,&before)==EFS_OK);
+    assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,1,164,100,64,&before,NULL)==EFS_OK);
     assert(slot.stored_end==164); /* the full-image re-PUT keeps the snapshot's end */
     assert(notes==1 && !noted_off && !noted_len && noted_n==1 && noted_seq==9);
     /* K13: the span ticket cannot publish a full image; the same body is
@@ -272,15 +298,15 @@ static void put_tests(void) {
     assert(slot.object_publish_epoch==6 &&
            slot.object_publish_flags==(EFS_CHUNK_REC_F_CAPTURED_EPOCH|EFS_CHUNK_REC_F_FRESH_OBJECT));free(slot.data);
     reset();put_error=EFS_ERR_IO;
-    assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,1,164,100,64,NULL)==EFS_ERR_IO);
+    assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,1,164,100,64,NULL,NULL)==EFS_ERR_IO);
     assert(!slot.stored_end);
     assert(!notes && !dirty_marks && !replacements && !released_landed);free(slot.data);
     /* K171: a refused PUT renews no cache room wait, the body's first stored one does, an upload of it again does not. */
     reset();renews=0;map=remote;before=remote;put_error=EFS_ERR_IO;
-    assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,1,164,100,64,&before)==EFS_ERR_IO && !renews);
+    assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,1,164,100,64,&before,NULL)==EFS_ERR_IO && !renews);
     put_error=0;
-    assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,2,164,100,64,&before)==EFS_OK && renews==1);
-    assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,3,164,100,64,&before)==EFS_OK && renews==1);
+    assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,2,164,100,64,&before,NULL)==EFS_OK && renews==1);
+    assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,3,164,100,64,&before,NULL)==EFS_OK && renews==1);
     assert(slot.object_seq==3);free(slot.data);
 }
 /* K171 rule B (D80): the order the review of Dec 4 named. A newer copy (seq 20) has changed the table and not yet
@@ -290,7 +316,7 @@ static uint8_t *older_body;
 static unsigned older_span; /* 0: a whole image; else a span of the first 64 bytes */
 static void land_older_owned(void) {
     unsigned before=replacements, deltas=map.ndelta;
-    assert(dcache_put_now_budgeted(1,0,older_body,CS,7,10,CS,0,older_span,NULL)==EFS_OK);
+    assert(dcache_put_now_budgeted(1,0,older_body,CS,7,10,CS,0,older_span,NULL,NULL)==EFS_OK);
     assert(replacements==before && map.ndelta==deltas && released_given_up==1 && !released_landed);
     assert(slot.object_seq!=10);
 }
@@ -299,21 +325,21 @@ static void owned_tests(void) {
         reset();slot.snap_seq=20;owned_seq=10;
         older_body=malloc(CS);assert(older_body);memset(older_body,'O',CS);
         between_table_and_record=land_older_owned;
-        assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,20,CS,0,older_span,NULL)==EFS_OK);
+        assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,20,CS,0,older_span,NULL,NULL)==EFS_OK);
         assert(!between_table_and_record && slot.object_seq==20 && released_landed==1);
         free(older_body);free(slot.data);
     }
     /* The point of rule B: a newer copy only taken does not overtake an owned one; it does overtake any other. */
     for(int own=0;own<2;own++) {
         reset();slot.snap_seq=20;owned_seq=own?10:0;
-        assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,10,CS,0,0,NULL)==EFS_OK);
+        assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,10,CS,0,0,NULL,NULL)==EFS_OK);
         assert(replacements==(unsigned)own && slot.object_seq==(own?10u:0u));
         free(slot.data);
     }
     /* K531: above the bound a full image is recorded like an owned one; a span is dropped as before. */
     for(unsigned span=0;span<=64;span+=64) {
         reset();slot.snap_seq=20;owned_seq=0;crowded=1;
-        assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,10,CS,0,span,NULL)==EFS_OK);
+        assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,10,CS,0,span,NULL,NULL)==EFS_OK);
         assert(replacements==(span?0u:1u) && slot.object_seq==(span?0u:10u));
         free(slot.data);
     }

@@ -339,7 +339,7 @@ real = (block('struct read_miss {', 't_miss;\n')[1] + 'static __thread int t_poo
         'return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}\n'
         'int efs_client_session_fenced(void){return 0;}\n' + waiting.replace(block('struct read_miss {', 't_miss;\n')[1], ''))
 handoff = swap(g['code'], g['K559'], real)
-handoff = swap(handoff, 'static void chunk_get_worker(struct chunk_get_job*j){(void)j;abort();}', """
+handoff = swap(handoff, 'static void chunk_get_worker(struct chunk_get_job*j){take(j->ci);j->rc=EFS_OK;}', """
 static uint64_t back_at;static int passes;
 static void chunk_get_worker(struct chunk_get_job*j){
  if(j->ci==1&&efs_wait_now_ms()<back_at){passes++;t_miss.node[0]=7;t_miss.good=1;j->rc=EFS_ERR_NET;return;}

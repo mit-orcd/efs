@@ -35,6 +35,14 @@
 - Invariants: I12–I15, I20–I24 on the client side, per [architecture §4](../../docs/how-it-works/architecture.md#4-invariants) and the FUSE contract [§7.7](../../docs/how-it-works/architecture.md#77-fuse--kernel-interface-contract).
 - Lifetime rules for ACK queues, buffers and stop callbacks are in the comments of their headers; not summarized here.
 
+A pressure flush selects at most `EFS_WRITE_PIPELINE` dirty chunks.
+For 128 KiB chunks, if the first write is a patch, PUT workers can prepare
+the snapshots concurrently. The pool must have room for each snapshot and
+merge base, the parity reserve and a spare copy. A smaller budget keeps
+preparation serial. Each allocation still checks the buffer limit. Workers
+act on behalf of the pressure waiter through admission and completion.
+The flush waits for every submitted job before returning to REPORT.
+
 Pressure flush allocations return an allocation-local reason through
 `efs_buf_alloc_result`. Only `efs_dcache_flush_pressure_ino`,
 `efs_client_report_pressure_ino` and `efs_append_flush_report` (the flush a

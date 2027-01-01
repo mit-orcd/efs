@@ -1,0 +1,13 @@
+source,leg,slots,rep,transport,wall_MiBs,ior_MiBs,GBs,readback_MiBs,verified,shared,other_work,foreign_start,foreign_end
+31dfb330cdfd6f22dc69998ff6130502fe5cba42,128-rdma-ref8,"04,05,06",1,rdma,469.641,476.54,0.49245,6210.948,PASS,fcstor003,"K380 6 member TCP private reclaim journal loss and replay measurement, about 8 min",0,0
+31dfb330cdfd6f22dc69998ff6130502fe5cba42,128-rdma-ref8,"04,05,06",2,rdma,493.734,501.92,0.51772,6213.65,PASS,fcstor003,"K380 6 member TCP private reclaim journal loss and replay measurement, about 8 min",0,0
+31dfb330cdfd6f22dc69998ff6130502fe5cba42,128-rdma-ref8,"04,05,06",3,rdma,493.764,500.65,0.51775,6215.361,PASS,fcstor003,"K380 6 member TCP private reclaim journal loss and replay measurement, about 8 min",0,0
+31dfb330cdfd6f22dc69998ff6130502fe5cba42,128-tcp-ref8-ib,"04,05,06",1,tcp,487.783,494.9,0.51148,5222.053,PASS,fcstor003,"K380 6 member TCP private reclaim journal loss and replay measurement, about 8 min",0,0
+31dfb330cdfd6f22dc69998ff6130502fe5cba42,128-tcp-ref8-ib,"04,05,06",2,tcp,477.824,485.17,0.50104,5394.812,PASS,fcstor003,"K380 6 member TCP private reclaim journal loss and replay measurement, about 8 min",0,0
+31dfb330cdfd6f22dc69998ff6130502fe5cba42,128-tcp-ref8-ib,"04,05,06",3,tcp,483.429,490.4,0.50691,5388.094,PASS,fcstor003,"K380 6 member TCP private reclaim journal loss and replay measurement, about 8 min",0,0
+31dfb330cdfd6f22dc69998ff6130502fe5cba42,128-rdma-alt857,"09,09,09",1,rdma,1418.328,1489.03,1.48723,6211.776,PASS,fcstor003,"K380 6 member TCP private reclaim journal loss and replay measurement, about 8 min",0,0
+31dfb330cdfd6f22dc69998ff6130502fe5cba42,128-rdma-alt857,"09,09,09",2,rdma,1456.197,1518.48,1.52693,6214.033,PASS,fcstor003,"K380 6 member TCP private reclaim journal loss and replay measurement, about 8 min",0,0
+31dfb330cdfd6f22dc69998ff6130502fe5cba42,128-rdma-alt857,"09,09,09",3,rdma,1406.102,1464.82,1.4744,6214.693,PASS,fcstor003,"K380 6 member TCP private reclaim journal loss and replay measurement, about 8 min",0,0
+31dfb330cdfd6f22dc69998ff6130502fe5cba42,128-tcp-alt857-ib,"09,09,09",1,tcp,1326.322,1378.09,1.39075,5389.87,PASS,fcstor003,"K380 6 member TCP private reclaim journal loss and replay measurement, about 8 min",0,0
+31dfb330cdfd6f22dc69998ff6130502fe5cba42,128-tcp-alt857-ib,"09,09,09",2,tcp,1337.068,1396.71,1.40202,5389.781,PASS,fcstor003,"K380 6 member TCP private reclaim journal loss and replay measurement, about 8 min",0,0
+31dfb330cdfd6f22dc69998ff6130502fe5cba42,128-tcp-alt857-ib,"09,09,09",3,tcp,1305.097,1363.63,1.36849,5577.266,PASS,fcstor003,"K380 6 member TCP private reclaim journal loss and replay measurement, about 8 min",0,0

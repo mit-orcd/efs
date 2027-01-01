@@ -9,6 +9,7 @@
 #include "efs/protocol.h"
 #include "efs/opid.h"
 #include "efs/lock.h"
+#include "efs/put_ticket.h"
 #include <pthread.h>
 #include <sys/types.h>
 #include "progress.h"
@@ -71,6 +72,7 @@ struct buf_credit;
 struct buf_credit *efs_buf_credit_self(void);
 struct buf_credit *efs_buf_credit_borrow(struct buf_credit *credit);
 int efs_buf_pressure_alloc_active(void);
+int efs_buf_drain_batch_fits(uint32_t n);
 int efs_buf_pressure_alloc_scope(int active); /* returns previous thread scope */
 void efs_buf_pressure_watch(struct efs_qlock *stripe, int watch);
 void efs_buf_pressure_unlock(struct efs_qlock *stripe);
@@ -508,21 +510,39 @@ int efs_client_put_stream_crowded(efs_ino_t ino, uint32_t ci);
 extern void (*efs_client_put_retired)(void); /* K531: called after a settle retired a ticket */
 /* K531: set round an upload whose failure leaves the chunk dirty for a flush: it keeps off the flush's places. */
 extern __thread int efs_put_background;
-/* K32: admissions group-commit per Raft group (one ADMIT_BATCH entry for
- * every ticket queued while the previous one is in flight). A cohort is a
- * set of concurrently running PUT jobs (one put_pool_run): the thread that
- * sends waits, at most EFS_PUT_ADMIT_LINGER_US, until every running member
- * of its own cohort has queued its ticket or finished without one. The
- * enter/leave calls bracket one job on its worker thread. The linger is a
- * bound, not a promise: a member that reaches admission after it (a
- * descheduled thread, a slow session admit) takes the single ADMIT, one
- * extra entry. Tests that count entries exactly set a longer linger. */
+/* K32: one FIFO per group, up to two ADMIT_BATCH calls in flight.
+ * The first sender waits up to EFS_PUT_ADMIT_LINGER_US for running jobs
+ * in its cohort (one put_pool_run) to queue or finish. Enough queued
+ * tickets can fill a second batch while the first RPC is in progress.
+ * The enter/leave calls bracket one job on its worker thread. A straggler
+ * can take the single ADMIT path. Tests that count entries exactly set
+ * a longer linger. */
 #ifndef EFS_PUT_ADMIT_LINGER_US
 #define EFS_PUT_ADMIT_LINGER_US 1000u
 #endif
 struct efs_put_admit_cohort {
     unsigned running; /* entered, not yet queued or left (under the admit lock) */
 };
+/* Pool jobs own this storage through finish. A queued start returns 1 and
+ * calls done exactly once, possibly before start returns. The callback only
+ * schedules a continuation. Resume with finish in the original operation's
+ * scope, even on cancellation. A 0 return instead gives the final result in rc. */
+struct efs_put_async {
+    struct efs_put_ticket ticket;
+    void (*done)(struct efs_put_async *, int batch);
+    struct efs_progress *rec;
+    struct efs_put_admit_cohort *cohort;
+    uint64_t deadline, absolute_ms;
+#if EFS_PUT_PHASE_DIAGNOSTICS
+    uint64_t answered_ns;
+#endif
+};
+int efs_client_put_async_start(struct efs_put_async *a, efs_ino_t ino, uint32_t ci,
+                               const efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
+                               const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE],
+                               uint32_t frag_len, uint32_t delta_off, uint32_t delta_len, int *rc);
+int efs_client_put_async_finish(struct efs_put_async *a, int batch);
+void efs_client_put_async_stop(void);
 /* Reuse a server-confirmed immutable FileID; does not authorize a PUT. */
 void efs_client_put_fileid_note(efs_ino_t ino, uint64_t generation);
 void efs_client_put_cohort_enter(struct efs_put_admit_cohort *);
@@ -981,7 +1001,7 @@ struct efs_read_seq {
 };
 /* Begin a request on an open file's cursors; NULL ends it, and serves callers with no open file. */
 void efs_read_seq_request(struct efs_read_seq *q);
-/* Zero-copy read: pinned rdcache images for a chunk-aligned range. */
+/* Zero-copy read: a slice of one pinned rdcache image or aligned full images. */
 struct efs_read_ref {
     const uint8_t *data;
     uint32_t len;
@@ -989,7 +1009,7 @@ struct efs_read_ref {
 };
 int efs_client_read_refs(efs_ino_t ino, uint64_t offset, size_t size,
                          struct efs_read_ref *refs, int max_refs);
-void *efs_rdcache_pin(efs_ino_t ino, uint32_t ci, uint32_t len,
+void *efs_rdcache_pin(efs_ino_t ino, uint32_t ci, uint32_t len, int single,
                       const uint8_t **data);
 void efs_rdcache_unpin(void *handle);
 void efs_client_read_pools_stop(void);

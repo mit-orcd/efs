@@ -42,6 +42,20 @@ int main(void)
     assert(kv_seg_has_bloom(s));
     struct kv_buf out = {0};
     uint8_t op;
+    /* Probe every gap before anything has filled the cache. Each request
+     * for I/O is a false positive. Real keys, including tombstones, must
+     * pass the filter in the full value checks below. */
+    unsigned positives = 0;
+    for (unsigned i = 0; i + 1 < N; i++) {
+        uint32_t kl = key_for(2 * i + 1, key);
+        struct kv_seg_io io;
+        int need = 0;
+        int rc = kv_seg_probe(s, key, kl, &out, &op, &need, &io);
+        assert(need ? rc == EFS_OK : rc == EFS_ERR_NOT_FOUND);
+        positives += need;
+    }
+    printf("cold gap false positives %u/%u\n", positives, N - 1);
+    assert(positives < N / 32);
     /* A shared scan's seek caches its block: a later point probe in that
      * block needs no I/O (getattr's reduce-prefix probes re-read it). */
     {

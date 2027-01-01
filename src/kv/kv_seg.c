@@ -65,7 +65,7 @@ struct seg_cslot {
  * probe behaves exactly as before. A false positive only costs the probe. */
 struct seg_bloom {
     uint64_t mask; /* bits - 1, bits a power of two */
-    uint64_t w[];
+    uint64_t w[] __attribute__((aligned(64)));
 };
 #define SEG_BLOOM_K 6
 
@@ -965,12 +965,20 @@ static uint64_t seg_bloom_hash(const uint8_t *k, uint32_t n)
     return h;
 }
 
+/* Keep the six tests in one aligned 512-bit block. The filter is a
+ * power of two and at least 1024 bits. An odd stride visits distinct
+ * positions. Build and probe use exactly the same mapping. */
+static inline uint64_t seg_bloom_bit(const struct seg_bloom *b, uint64_t h, uint32_t i)
+{
+    const uint64_t within = 511;
+    uint64_t base = h & b->mask & ~within;
+    return base | ((h + i * ((h >> 32) | 1)) & within);
+}
+
 static int seg_bloom_may(const struct seg_bloom *b, uint64_t h)
 {
-    uint64_t h1 = h, h2 = (h >> 32) | 1;
-
     for (uint32_t i = 0; i < SEG_BLOOM_K; i++) {
-        uint64_t bit = (h1 + i * h2) & b->mask;
+        uint64_t bit = seg_bloom_bit(b, h, i);
         if (!(b->w[bit >> 6] & (1ULL << (bit & 63))))
             return 0;
     }
@@ -1021,14 +1029,15 @@ static void seg_bloom_build(struct kv_seg *s)
         uint64_t bits = 1024;
         while (bits < n * 10)
             bits <<= 1;
-        struct seg_bloom *b = calloc(1, sizeof(*b) + bits / 8);
-        if (!b)
+        void *storage;
+        if (posix_memalign(&storage, 64, sizeof(struct seg_bloom) + bits / 8) != 0)
             goto out;
+        struct seg_bloom *b = storage;
+        memset(b->w, 0, bits / 8);
         b->mask = bits - 1;
         for (uint64_t i = 0; i < n; i++) {
-            uint64_t h1 = hs[i], h2 = (hs[i] >> 32) | 1;
             for (uint32_t k = 0; k < SEG_BLOOM_K; k++) {
-                uint64_t bit = (h1 + k * h2) & b->mask;
+                uint64_t bit = seg_bloom_bit(b, hs[i], k);
                 b->w[bit >> 6] |= 1ULL << (bit & 63);
             }
         }

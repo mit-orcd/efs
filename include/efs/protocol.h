@@ -515,7 +515,9 @@ struct efs_msg_pack_compact_reply {
  * cluster's identity (K398). */
 /* 28 was 1.0.2. 31 added member mode, the larger node list and message 251 (D173). 32 was 1.0.4: K625's lease-edge
  * bit, with a 16-entry reply window. 33 joins them: every peer must also remember all 32 client replies. */
-#define EFS_PROTOCOL_VERSION 33u
+/* 34 carries counted names and CREATE targets on metadata RPCs. */
+/* 35 makes directory rollups optional in counted inode replies. */
+#define EFS_PROTOCOL_VERSION 35u
 /* features bit: the declaring end is a daemon (peer_pool.c); a client declares 0. */
 #define EFS_HELLO_F_SERVER 1ull
 /* K398: an operator's tool (efs-mgmt, the harnesses): served with cluster 0. Not authentication. */

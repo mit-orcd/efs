@@ -192,8 +192,8 @@ TEST_SRCS += tests/test_d173_tool_refusal.c
 TEST_BINS += tests/test_d173_tool_refusal
 TEST_SRCS += tests/test_d173_hello.c
 TEST_BINS += tests/test_d173_hello
-TEST_SRCS += tests/test_d173_wire.c
-TEST_BINS += tests/test_d173_wire
+TEST_SRCS += tests/test_d173_wire.c tests/test_compact_inode.c
+TEST_BINS += tests/test_d173_wire tests/test_compact_inode
 TEST_SRCS += tests/test_member_view.c
 TEST_BINS += tests/test_member_view
 TEST_SRCS += tests/test_directory_sync_group.c
@@ -1194,11 +1194,14 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_kv_mem_batch_work.py
 	./tests/test_rdma_xprt
 	./tests/test_rdma_segmented normal
+	./tests/test_rdma_segmented chain
 	./tests/test_rdma_segmented interrupt
 	./tests/test_rdma_segmented tcp-violation
 	./tests/test_rdma_segmented deadline
 	./tests/test_rdma_segmented burst
 	./tests/test_rdma_segmented burst-asym
+	./tests/test_rdma_segmented return-pair
+	./tests/test_rdma_segmented return-four
 	./tests/test_rdma_segmented churn
 	python3 tests/test_host_outbox.py
 	python3 tests/test_k367_beat.py
@@ -1454,6 +1457,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_membership
 	./tests/test_d173_identity
 	./tests/test_d173_wire
+	./tests/test_compact_inode
 	./tests/test_d173_data_gate
 	./tests/test_d173_delegation
 	python3 tests/test_d173_lifecycle.py
@@ -1729,6 +1733,9 @@ tests/test_telemetry: tests/test_telemetry.c $(LIB)
 
 tests/test_d173_identity: tests/test_d173_identity.c src/server/member_store.c src/server/member_store.h $(META_LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/server/member_store.c $(META_LIB) $(LDFLAGS)
+
+tests/test_compact_inode: tests/test_compact_inode.c include/efs/compact_inode.h include/efs/protocol.h
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LDFLAGS)
 
 tests/test_d173_wire tests/test_d173_delegation: %: %.c src/server/metadata_only.h $(META_LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< $(META_LIB) $(LDFLAGS)

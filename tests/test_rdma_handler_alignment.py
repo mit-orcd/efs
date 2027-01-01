@@ -26,19 +26,20 @@ struct request { uint64_t export_id, ino, flags; };
 static void check(unsigned length) {
     unsigned char *frame = malloc(length+5); assert(frame);
     struct request expected = {1, 0x123456789abcULL, 7};
-    memcpy(frame+5, &expected, sizeof(expected)); frame[4]=47;
-    void *payload=0; uint32_t payload_len=0,nlen=length+1;
+    void *base=malloc(length); assert(base);
+    memcpy(base, &expected, sizeof(expected)); frame[4]=47;
+    void *payload=base; uint32_t payload_len=0,nlen=length+1;
     uint8_t type=0;int rdma_frame=0;
 ''' + block + r'''
     assert(type==47 && rdma_frame && payload_len==length);
     struct request *request=payload;
     assert(request->export_id==1 && request->ino==expected.ino && request->flags==7);
-    assert(payload==frame); /* same allocation and assembly queue ownership */
+    assert(payload==base); free(base);
     free(frame);
 }
 static void put(void) { /* K598: a PUT is not moved */
     unsigned char *frame = malloc(5+65536); assert(frame); frame[4]=EFS_MSG_PUT_CHUNK; frame[5]=91;
-    void *payload=0; uint32_t payload_len=0,nlen=65536+1; uint8_t type=0; int rdma_frame=0;
+    void *payload=frame+5; uint32_t payload_len=0,nlen=65536+1; uint8_t type=0; int rdma_frame=0;
 ''' + block + r'''
     assert(type==EFS_MSG_PUT_CHUNK && rdma_frame && payload_len==65536);
     assert(payload==frame+5 && frame[5]==91);

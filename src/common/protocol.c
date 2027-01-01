@@ -1,4 +1,5 @@
 #include "efs/protocol.h"
+#include "efs/compact_inode.h"
 #include "efs/telemetry.h"
 #include "efs/wire.h"
 #include "efs/network.h"
@@ -119,8 +120,20 @@ int efs_send_msg_parts(int fd, uint8_t type,
     return send_iov(fd, iov, niov);
 }
 
+/* Keep the maximum-size CREATE scratch off the stack of ordinary RPCs. */
+static __attribute__((noinline)) int send_inode_msg(int fd, uint8_t type,
+                                                    const void *payload, uint32_t payload_len)
+{
+    uint8_t wire[EFS_INODE_WIRE_MAX];
+    if (efs_inode_pack(type, payload, payload_len, wire, &payload_len) != EFS_OK)
+        return EFS_ERR_PROTO;
+    return efs_send_msg_parts(fd, type, wire, payload_len, NULL, 0);
+}
+
 int efs_send_msg(int fd, uint8_t type, const void *payload, uint32_t payload_len)
 {
+    if (efs_inode_body_size(type))
+        return send_inode_msg(fd, type, payload, payload_len);
     return efs_send_msg_parts(fd, type, payload, payload_len, NULL, 0);
 }
 
@@ -176,12 +189,44 @@ int efs_recv_put_reply(int fd, uint8_t *type, uint8_t *status, uint8_t *path, ui
     return EFS_OK;
 }
 
+static int recv_inode_body(uint8_t type, const void *wire, uint32_t len, void **payload, uint32_t *payload_len)
+{
+    uint32_t full = efs_inode_body_size(type);
+    if (payload) *payload = NULL;
+    if (payload_len) *payload_len = 0;
+    void *body = payload ? malloc(full) : NULL;
+    if (payload && !body)
+        return EFS_ERR_NOMEM;
+    int rc = efs_inode_unpack(type, wire, len, body, &full);
+    if (rc == EFS_OK && payload_len)
+        *payload_len = full;
+    if (rc == EFS_OK && payload)
+        *payload = body;
+    else
+        free(body);
+    return rc;
+}
+
+static int recv_drain(int fd, uint32_t n) __attribute__((noinline));
+
+static __attribute__((noinline)) int recv_large_inode(int fd, uint8_t type, uint32_t len,
+                                                      void **payload, uint32_t *payload_len)
+{
+    uint8_t wire[EFS_INODE_WIRE_MAX];
+    if (efs_recv_all(fd, wire, len) != 0)
+        return EFS_ERR_NET;
+    return recv_inode_body(type, wire, len, payload, payload_len);
+}
+
 int efs_recv_msg(int fd, uint8_t *type, void **payload, uint32_t *payload_len)
 {
     uint32_t be;
     uint32_t nlen;
     uint8_t t;
     uint32_t plen;
+    if (type) *type = 0;
+    if (payload) *payload = NULL;
+    if (payload_len) *payload_len = 0;
     if (efs_recv_all(fd, &be, sizeof(be)) != 0)
         return EFS_ERR_NET;
     nlen = ntohl(be);
@@ -195,59 +240,54 @@ int efs_recv_msg(int fd, uint8_t *type, void **payload, uint32_t *payload_len)
         uint8_t raw[2048];
         if (efs_recv_all(fd, raw, nlen) != 0)
             return EFS_ERR_NET;
-        *type = raw[0];
+        t = raw[0];
         plen = nlen - 1;
-        if (payload_len)
-            *payload_len = plen;
-        if (payload) {
-            *payload = NULL;
-            if (plen) {
-                uint8_t *buf = malloc(plen);
-                if (!buf)
+        if (efs_inode_body_size(t)) {
+            int rc = recv_inode_body(t, raw + 1, plen, payload, payload_len);
+            if (rc != EFS_OK)
+                return rc;
+        } else {
+            if (payload && plen) {
+                *payload = malloc(plen);
+                if (!*payload)
                     return EFS_ERR_NOMEM;
-                memcpy(buf, raw + 1, plen);
-                *payload = buf;
+                memcpy(*payload, raw + 1, plen);
             }
+            if (payload_len) *payload_len = plen;
         }
+        if (type) *type = t;
         return EFS_OK;
     }
 
     if (efs_recv_all(fd, &t, 1) != 0)
         return EFS_ERR_NET;
-    *type = t;
-
     plen = nlen - 1;
-    if (payload_len)
-        *payload_len = plen;
-
-    if (plen == 0) {
-        if (payload)
-            *payload = NULL;
-        return EFS_OK;
+    if (efs_inode_body_size(t)) {
+        if (plen > EFS_INODE_WIRE_MAX) {
+            int rc = recv_drain(fd, plen);
+            return rc == EFS_OK ? EFS_ERR_PROTO : rc;
+        }
+        int rc = recv_large_inode(fd, t, plen, payload, payload_len);
+        if (rc == EFS_OK && type) *type = t;
+        return rc;
     }
 
     if (!payload) {
-        /* Drain unread payload. */
-        uint8_t sink[4096];
-        uint32_t left = plen;
-        while (left) {
-            uint32_t n = left > sizeof(sink) ? (uint32_t)sizeof(sink) : left;
-            if (efs_recv_all(fd, sink, n) != 0)
-                return EFS_ERR_NET;
-            left -= n;
+        if (recv_drain(fd, plen) != EFS_OK)
+            return EFS_ERR_NET;
+    } else {
+        /* Payload lands at malloc base — no 64 KiB memmove to strip the type. */
+        uint8_t *buf = malloc(plen);
+        if (!buf)
+            return EFS_ERR_NOMEM;
+        if (efs_recv_all(fd, buf, plen) != 0) {
+            free(buf);
+            return EFS_ERR_NET;
         }
-        return EFS_OK;
+        *payload = buf;
     }
-
-    /* Payload lands at malloc base — no 64 KiB memmove to strip the type. */
-    uint8_t *buf = malloc(plen);
-    if (!buf)
-        return EFS_ERR_NOMEM;
-    if (efs_recv_all(fd, buf, plen) != 0) {
-        free(buf);
-        return EFS_ERR_NET;
-    }
-    *payload = buf;
+    if (type) *type = t;
+    if (payload_len) *payload_len = plen;
     return EFS_OK;
 }
 
@@ -460,9 +500,20 @@ int efs_conn_send_msg_held(struct efs_conn *c, uint8_t type,
     return conn_send_parts(c, type, part1, part1_len, part2, part2_len, 1);
 }
 
+static __attribute__((noinline)) int conn_send_inode_msg(struct efs_conn *c, uint8_t type,
+                                                         const void *payload, uint32_t payload_len)
+{
+    uint8_t wire[EFS_INODE_WIRE_MAX];
+    if (efs_inode_pack(type, payload, payload_len, wire, &payload_len) != EFS_OK)
+        return EFS_ERR_PROTO;
+    return efs_conn_send_msg_parts(c, type, wire, payload_len, NULL, 0);
+}
+
 int efs_conn_send_msg(struct efs_conn *c, uint8_t type, const void *payload,
                       uint32_t payload_len)
 {
+    if (efs_inode_body_size(type))
+        return conn_send_inode_msg(c, type, payload, payload_len);
     return efs_conn_send_msg_parts(c, type, payload, payload_len, NULL, 0);
 }
 
@@ -491,12 +542,14 @@ static int conn_rdma_frame(struct efs_conn *c, uint8_t *type,
         return EFS_ERR_NET;
     }
     uint32_t flen = 0;
-    uint8_t *frame = efs_rdma_message_frame(c->rc, &flen);
+    void *data = NULL;
+    uint8_t *frame = efs_rdma_message_frame(c->rc, &flen, &data);
     if (!frame || flen < 5) {
         efs_rdma_message_release(c->rc);
         return EFS_ERR_PROTO;
     }
-    int rc = efs_wire_frame_decode(frame, flen, type, payload, payload_len);
+    int rc = efs_wire_frame_decode(frame, flen, type, NULL, payload_len);
+    *payload = flen > 5 ? data : NULL;
     if (rc != EFS_OK) {
         efs_rdma_message_release(c->rc);
         return rc;
@@ -522,6 +575,13 @@ int efs_conn_recv_msg(struct efs_conn *c, uint8_t *type, void **payload,
     if (rc != EFS_OK)
         return rc;
     c->last_recv_chan = EFS_CONN_RDMA;
+    if (efs_inode_body_size(*type)) {
+        rc = recv_inode_body(*type, pl, plen, payload, payload_len);
+        efs_rdma_message_release(c->rc);
+        if (rc == EFS_OK)
+            efs_conn_note_ok(c);
+        return rc;
+    }
     if (payload_len)
         *payload_len = plen;
     if (plen == 0 || !payload) {
@@ -532,6 +592,10 @@ int efs_conn_recv_msg(struct efs_conn *c, uint8_t *type, void **payload,
         return EFS_OK;
     }
     *payload = efs_rdma_message_take(c->rc);
+    if (!*payload) {
+        efs_rdma_message_release(c->rc);
+        return EFS_ERR_NOMEM;
+    }
     efs_conn_note_ok(c);
     return EFS_OK;
 }
@@ -689,6 +753,10 @@ int efs_conn_recv_segment_reply(struct efs_conn *c,
     /* Ownership transfer: the fragment stays where the NIC assembled it;
      * the caller hashes it there and frees the buffer. */
     *owned = efs_rdma_message_take(c->rc);
+    if (!*owned) {
+        efs_rdma_message_release(c->rc);
+        return EFS_ERR_NOMEM;
+    }
     efs_conn_note_ok(c);
     return EFS_OK;
 }
@@ -808,25 +876,24 @@ int efs_conn_reply_watch_us(struct efs_conn *c, int budget_us)
     return efs_rdma_reply_fd(c->rc);
 }
 
-/* Only the checked-out PUT owns this buffer. Consume exactly one small frame,
- * leaving any subsequent frame in the socket. Partial TCP delivery must not
- * turn a readiness notification into a blocking recv across the whole quorum. */
+/* Only the checked-out PUT owns this buffer. The fixed reply size lets us
+ * read the length and body together without consuming the next reply. Check
+ * the length as soon as it arrives. A bad length retires the connection.
+ * Keep partial TCP delivery nonblocking so other peers can make progress. */
 int efs_conn_put_reply_watch(struct efs_conn *c, int budget_us)
 {
     if (c->rc)
         return budget_us > 0 ? efs_conn_reply_watch_us(c, budget_us) :
                                efs_conn_reply_watch_quick(c);
+    const size_t target = sizeof(c->put_reply);
     for (;;) {
-        uint32_t target = 4;
         if (c->put_reply_used >= 4) {
             uint32_t be;
             memcpy(&be, c->put_reply, sizeof(be));
-            uint32_t nlen = ntohl(be);
-            if (nlen != 1 + EFS_PUT_REPLY_LEN)
+            if (ntohl(be) != 1 + EFS_PUT_REPLY_LEN)
                 return -1;
-            target += nlen;
         }
-        if (c->put_reply_used == target && target > 4)
+        if (c->put_reply_used == target)
             return EFS_CONN_REPLY_READY;
         if (c->put_reply_used > target)
             return -1;

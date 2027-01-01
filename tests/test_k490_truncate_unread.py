@@ -68,6 +68,7 @@ static int flush_pipe_add(struct flush_pipe *p, efs_ino_t i, uint32_t ci, uint8_
     puts_of[ci]++; free(copy); g_dcache.e[ci].snapshots--; return EFS_OK;
 }
 static int flush_pipe_drain(struct flush_pipe *p) { return p->rc; }
+#define dcache_prepare_pressure(...) 0 /* foreground flush only */
 static int dcache_dirty_cis_of(efs_ino_t i, uint32_t **out) {
     (void)i; int n = 0; *out = malloc(2 * sizeof(**out));
     for (uint32_t c = 0; c < 2; c++) if (g_dcache.e[c].dirty) (*out)[n++] = c;

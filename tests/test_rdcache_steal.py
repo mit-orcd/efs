@@ -75,6 +75,7 @@ static void efs_buf_free(void *p, uint32_t n)
     free(p);
 }
 static uint64_t rdcache_map_gen(efs_ino_t ino, uint32_t ci) { (void)ino; (void)ci; return 7; }
+static uint64_t rdcache_reply_key(efs_ino_t ino,uint32_t ci,int *spans){*spans=0;return rdcache_map_gen(ino,ci);}
 ''' + code + r'''
 static unsigned cached_bodies(void)
 {

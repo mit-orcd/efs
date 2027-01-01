@@ -32,12 +32,12 @@ def exact(s,n):
 def recv(s):
     n,=struct.unpack('!I',exact(s,4)); assert 1<=n<=65536
     body=exact(s,n);return body[0],body[1:]
-def connect(i,version=33):
+def connect(i,version=35):
     s=socket.create_connection((fixture.HOST,c.ports[i]),timeout=5)
     # Native structure ABI, exactly as efs_msg_client_hello on this host.
     frame(s,165,struct.pack('@4sIQQ',b'EFSP',version,2,0))
     tag,body=recv(s);assert tag==166
-    rc,served=struct.unpack('@iI',body[:8]);assert served==33
+    rc,served=struct.unpack('@iI',body[:8]);assert served==35
     return s,rc
 def status(i):
     rc,text=fixture.mgmt(env,'raft-status',c.ep(i));assert not rc,text
@@ -89,12 +89,12 @@ try:
         # Exact-length decoders: one byte short and one byte long are refused
         # with an INVAL reply, never accepted and never left unanswered.
         # READLINK takes struct efs_msg_inode_getattr (u32 export, pad, u64 ino);
-        # LOOKUP takes struct efs_msg_inode_lookup (that header plus char name[256]).
-        for tag,reply_tag,size in ((179,180,16),(43,44,16+256)):
+        # LOOKUP takes struct efs_msg_inode_lookup (a byte count before that header, empty name here).
+        for tag,reply_tag,size in ((179,180,16),(43,44,1+16)):
             for n in (size-1,size+1):
                 with connect(i)[0] as s:
                     frame(s,tag,bytes(n));rtag,rbody=recv(s)
-                    assert rtag==reply_tag and rbody[0]==6,(tag,n,rtag,rbody[:8])  # EFS_INODE_RPC_INVAL
+                    assert rtag==reply_tag and rbody[int(tag==43)]==6,(tag,n,rtag,rbody[:8])  # EFS_INODE_RPC_INVAL
         assert c.alive(i)
         c.wait_log(i,'handler: refused declaration of protocol 0')
         c.wait_log(i,'handler: refused unknown message 255')

@@ -27,8 +27,54 @@ int efs_conn_reply_watch_us(struct efs_conn *c,int b){assert(c->rc && b==24);spi
 int efs_recv_put_reply(int fd,uint8_t *t,uint8_t *s,uint8_t *p,uint64_t *epoch,uint64_t *ack,struct efs_put_full *f){(void)f;(void)ack;(void)epoch;(void)fd;(void)t;(void)s;(void)p;assert(0);return -1;}
 static int conn_rdma_frame(struct efs_conn *c,uint8_t *t,const uint8_t **p,uint32_t *n){(void)c;*t=EFS_MSG_PUT_CHUNK_REPLY;*p=rdma_payload;*n=rdma_len;return 0;}
 void efs_rdma_message_release(struct efs_rdma_conn *c){(void)c;released++;}
+static unsigned recv_calls;
+static ssize_t counted_recv(int fd,void *dst,size_t n,int flags){
+ assert(flags==MSG_DONTWAIT);
+ recv_calls++;
+ return recv(fd,dst,n,flags);
+}
+#define recv counted_recv
 '''+function('efs_conn_recv_put_reply')+function('efs_conn_put_reply_watch')+r'''
+#undef recv
+/* K596: a complete reply costs one receive. A partial header must also
+ * leave the next frame untouched when both tails arrive in one write. */
+static void queued_replies(unsigned split){
+ int fd[2];assert(!socketpair(AF_UNIX,SOCK_STREAM,0,fd));
+ struct efs_conn c={.fd=fd[0]};
+ uint8_t pair[2][5+EFS_PUT_REPLY_LEN]={0};
+ uint32_t be=htonl(1+EFS_PUT_REPLY_LEN);
+ for(unsigned i=0;i<2;i++){
+  memcpy(pair[i],&be,4);
+  pair[i][4]=EFS_MSG_PUT_CHUNK_REPLY;
+  pair[i][5]=EFS_PUT_CHUNK_OK;
+  pair[i][6]=(uint8_t)(i+1);
+ }
+ if(split){
+  assert(write(fd[1],pair,split)==(ssize_t)split);
+  assert(efs_conn_put_reply_watch(&c,0)==fd[0] && c.put_reply_used==split);
+ }
+ size_t rest=sizeof(pair)-split;
+ assert(write(fd[1],(const uint8_t *)pair+split,rest)==(ssize_t)rest);
+ for(unsigned i=0;i<2;i++){
+  unsigned before=recv_calls;
+  assert(efs_conn_put_reply_watch(&c,0)==EFS_CONN_REPLY_READY);
+  assert(efs_conn_put_reply_watch(&c,0)==EFS_CONN_REPLY_READY);
+  assert(recv_calls==before+1);
+  uint8_t path=0;
+  assert(!efs_conn_recv_put_reply(&c,NULL,NULL,&path,NULL,NULL,NULL));
+  assert(path==i+1 && !c.put_reply_used);
+ }
+ /* A complete buffer with a bad length is still a protocol error. */
+ be=htonl(2);memcpy(pair[0],&be,4);
+ assert(write(fd[1],pair[0],sizeof(pair[0]))==(ssize_t)sizeof(pair[0]));
+ assert(efs_conn_put_reply_watch(&c,0)==-1);
+ close(fd[0]);close(fd[1]);
+}
 int main(void){
+ queued_replies(0);
+ queued_replies(3);
+ queued_replies(9);
+ assert(noted==6);noted=0;
  int fd[2];assert(!socketpair(AF_UNIX,SOCK_STREAM,0,fd));struct efs_conn c={.fd=fd[0]};
  for(unsigned size=1+EFS_PUT_REPLY_LEN;size<=1+EFS_PUT_REPLY_LEN;size++){
   uint8_t frame[4+1+EFS_PUT_REPLY_LEN]={0};uint32_t be=htonl(size);memcpy(frame,&be,4);frame[4]=EFS_MSG_PUT_CHUNK_REPLY;frame[5]=EFS_PUT_CHUNK_OK;frame[6]=7;efs_put_epoch_write(frame+7,0x0123456789abcdefULL);efs_put_epoch_write(frame+15,0x0700000000010002ULL);
@@ -93,7 +139,7 @@ int main(void){
   assert(!efs_put_reply_full(wire,&full)&&full.wait==(i0%2)&&full.reclaimed==(i0%2?in.reclaimed:0));
  }
  assert(released==released0+i0);
- puts("PUT TCP frames: bytewise header/body, mandatory verifier, legacy rejection, full-refusal fields (K176), reuse, malformed length, partial EOF and RDMA delegation PASS");return 0;
+ puts("PUT TCP frames: one recv per queued reply (K596), bytewise header/body, mandatory verifier, legacy rejection, full-refusal fields (K176), reuse, malformed length, partial EOF and RDMA delegation PASS");return 0;
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-put-frame-') as d:
