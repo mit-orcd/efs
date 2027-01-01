@@ -1124,9 +1124,27 @@ uint64_t server_fragment_refusals(void)
     return __atomic_load_n(&fragment_refusals, __ATOMIC_RELAXED);
 }
 static uint64_t fragment_read_errors;
-uint64_t server_fragment_read_errors(void)
+static uint64_t server_fragment_read_errors(void)
 {
     return __atomic_load_n(&fragment_read_errors, __ATOMIC_RELAXED);
+}
+/* K677: count every failed read, including repeat probes of the same
+ * root. Suppress only its diagnostic for the next ten seconds. */
+static void fragment_read_error(uint32_t root, const char *path, int err)
+{
+    static uint64_t said_ms[EFS_MAX_STORAGE_PATHS + 1];
+    if (root >= EFS_MAX_STORAGE_PATHS)
+        root = EFS_MAX_STORAGE_PATHS;
+    __atomic_add_fetch(&fragment_read_errors, 1, __ATOMIC_RELAXED);
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t now = (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
+    uint64_t last = __atomic_load_n(&said_ms[root], __ATOMIC_RELAXED);
+    if (last && (now <= last || now - last < 10000))
+        return;
+    if (__atomic_compare_exchange_n(&said_ms[root], &last, now, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+        efs_telemetry_log(0, "store: fragment read error path=%s errno=%d (%s) read_errors=%llu\n",
+                          path, err, strerror(err), (unsigned long long)server_fragment_read_errors());
 }
 static void fragment_refused(const char *op, const char *path, int rc,
                              const char *field, const struct efs_frag_ident *id)
@@ -1872,7 +1890,7 @@ int server_gc_sync_roots(struct efsd_server *s)
 /* rec, when non-NULL, receives the I25 fragment record that starts the
  * 4 KiB tail page at offset want_len; *rec_ok says whether all of its bytes
  * were present. The caller verifies it (efs_frag_verify). O_DIRECT only. */
-static int read_file_bytes(const char *path,
+static int read_file_bytes(uint32_t root, const char *path,
                            uint8_t *buf, uint32_t want_len, uint32_t *got,
                            uint8_t *rec, int *rec_ok)
 {
@@ -1881,9 +1899,7 @@ static int read_file_bytes(const char *path,
         int err = errno;
         if (err == ENOENT)
             return EFS_ERR_NOT_FOUND;
-        __atomic_add_fetch(&fragment_read_errors, 1, __ATOMIC_RELAXED);
-        efs_telemetry_log(0, "store: fragment read error path=%s errno=%d (%s)\n",
-                          path, err, strerror(err));
+        fragment_read_error(root, path, err);
         return EFS_ERR_IO;
     }
     /* One aligned read carries the payload and, when asked, the tail page.
@@ -1935,9 +1951,7 @@ static int read_file_bytes(const char *path,
     free(aligned);
     close(fd);
     if (n < 0) {
-        __atomic_add_fetch(&fragment_read_errors, 1, __ATOMIC_RELAXED);
-        efs_telemetry_log(0, "store: fragment read error path=%s errno=%d (%s)\n",
-                          path, read_err, strerror(read_err));
+        fragment_read_error(root, path, read_err);
         return EFS_ERR_IO;
     }
     return EFS_OK;
@@ -3511,7 +3525,7 @@ static void *shard_io_thread(void *arg)
         a->result = finish_fragment_put(a, fd, written);
     } else {
         uint32_t got = 0;
-        a->result = read_file_bytes(a->path, a->buf, a->len, &got,
+        a->result = read_file_bytes(EFS_MAX_STORAGE_PATHS, a->path, a->buf, a->len, &got,
                                     NULL, NULL);
         if (a->result == EFS_OK && got < a->len)
             memset(a->buf + got, 0, a->len - got);
@@ -3636,7 +3650,7 @@ static int fragment_read_root(struct efsd_server *s, uint32_t root,
     char path[8300];
     fragment_path_at(s, root, ex, ino, chunk_index, fragment_index, path,
                      sizeof(path));
-    int rc = read_file_bytes(path, data, server_frag_len(ex, ino), &got, rec,
+    int rc = read_file_bytes(root, path, data, server_frag_len(ex, ino), &got, rec,
                              &rec_ok);
     if (rc != EFS_OK)
         return rc;
@@ -3725,9 +3739,9 @@ static int read_fragment_verified(struct efsd_server *s, struct efs_export *ex,
             (failed == EFS_ERR_NOT_FOUND && rc != EFS_ERR_NOT_FOUND))
             failed = rc;
     }
-    /* K490/K677: count plain misses separately from drive I/O read errors. */
-    if (failed != EFS_ERR_IO)
-        __atomic_add_fetch(&s->put_lost_finds, 1, __ATOMIC_ACQ_REL);
+    /* K490: no verified copy on any root. Even an I/O failure requires
+     * the client to prove this member's earlier acknowledgements again. */
+    __atomic_add_fetch(&s->put_lost_finds, 1, __ATOMIC_ACQ_REL);
     return failed;
 }
 

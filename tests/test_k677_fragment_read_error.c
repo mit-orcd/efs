@@ -1,6 +1,5 @@
-/* K677: when pread() of a fragment returns -1 with EIO, the server logs
- * "fragment read error" with path and errno, increments its own read-error
- * counter to 1, and leaves the plain-miss counter (put_lost_finds) at 0. */
+/* K677: repeated EIO changes both counters. Only the diagnostic is
+ * rate limited. A plain miss still increments just K490's counter. */
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -31,8 +30,6 @@ static ssize_t k677_pread(int fd, void *buf, size_t n, off_t off)
 #include "../src/server/segment_store.c"
 #include "test_tmpdir.h"
 #undef pread
-
-extern uint64_t server_fragment_read_errors(void) __attribute__((weak));
 
 void server_raft_host_expiry_status(struct efs_expiry_status *out){memset(out,0,sizeof(*out));}
 int64_t server_raft_host_ledger_count(unsigned gi,int kind){(void)gi;(void)kind;return -1;}
@@ -73,7 +70,7 @@ int main(void)
     char path[8192];
     fragment_path_at(&s, 0, &ex, ino, 0, 0, path, sizeof(path));
 
-    uint64_t errs_before = server_fragment_read_errors ? server_fragment_read_errors() : 0;
+    uint64_t errs_before = server_fragment_read_errors();
     assert(s.put_lost_finds == 0);
 
     char logpath[EFS_TEST_PATH];
@@ -89,6 +86,11 @@ int main(void)
     int ok = 0;
     fail_pread = 1;
     int rc = server_read_fragment_with_sum(&s, &ex, ino, 0, 0, out, &len, sum, &ok);
+    assert(rc == EFS_ERR_IO && !ok && s.put_lost_finds == 1);
+    assert(server_fragment_read_errors() == errs_before + 1);
+    len = EFS_FRAGMENT_SIZE;
+    assert(server_read_fragment_with_sum(&s, &ex, ino, 0, 0, out, &len, sum, &ok) == EFS_ERR_IO);
+    assert(!ok && s.put_lost_finds == 2);
     fail_pread = 0;
 
     fflush(stderr);
@@ -115,32 +117,20 @@ int main(void)
         fprintf(stderr, "K677 FAIL: log line missing path or %s: %s\n", err_tok, logbuf);
         return 1;
     }
-    if (!server_fragment_read_errors) {
-        fprintf(stderr, "K677 FAIL: server_fragment_read_errors counter not defined\n");
-        return 1;
-    }
-    uint64_t errs_after = server_fragment_read_errors();
-    if (errs_after - errs_before != 1) {
-        fprintf(stderr, "K677 FAIL: read error counter delta=%llu, want 1\n",
-                (unsigned long long)(errs_after - errs_before));
-        return 1;
-    }
-    if (s.put_lost_finds != 0) {
-        fprintf(stderr, "K677 FAIL: plain miss counter put_lost_finds=%llu, want 0\n",
-                (unsigned long long)s.put_lost_finds);
-        return 1;
-    }
+    const char *line = strstr(logbuf, "fragment read error");
+    assert(line && !strstr(line + 1, "fragment read error"));
+    assert(server_fragment_read_errors() - errs_before == 2);
 
     /* Plain miss increments put_lost_finds, not fragment_read_errors. */
     len = EFS_FRAGMENT_SIZE;
     ok = 0;
     assert(server_read_fragment_with_sum(&s, &ex, 678, 0, 0, out, &len, sum, &ok) == EFS_ERR_NOT_FOUND);
-    assert(s.put_lost_finds == 1);
-    assert(server_fragment_read_errors() - errs_before == 1);
+    assert(s.put_lost_finds == 3);
+    assert(server_fragment_read_errors() - errs_before == 2);
 
     free(body);
     free(out);
-    printf("K677: fragment read error logged with path and %s, read_errors=1, put_lost_finds=0 (plain miss=1) PASS\n",
+    printf("K677: fragment read error logged once with path and %s, read_errors=2, put_lost_finds=2 (with miss=3) PASS\n",
            err_tok);
     return 0;
 }
