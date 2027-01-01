@@ -676,6 +676,9 @@ static void frag_idx_forget_path(struct efsd_server *s, const char *path)
 static pthread_rwlock_t up_lock = PTHREAD_RWLOCK_INITIALIZER;
 static struct frag_idx_entry *up_tab;
 static size_t up_cap, up_count;
+/* Readers can reject a disabled index before taking up_lock. Keep all
+ * access to this published state atomic, including inside the lock.
+ * up_tab, up_cap, up_count and up_scanning are protected by up_lock. */
 static struct efsd_server *up_owner;
 static uint32_t up_roots, up_bad;
 static int up_active, up_failed, up_scanning;
@@ -703,14 +706,14 @@ static void up_note(struct efsd_server *s, struct frag_idx_entry k, uint32_t roo
         __atomic_load_n(&up_failed, __ATOMIC_ACQUIRE)) return;
     pthread_rwlock_rdlock(&up_lock);
     int same = 0;
-    if (up_owner == s && up_cap) {
+    if (__atomic_load_n(&up_owner, __ATOMIC_ACQUIRE) == s && up_cap) {
         size_t i = up_slot(up_tab, up_cap, &k);
         same = up_tab[i].root1 && (up_tab[i].root1 & ~UP_DUPLICATE) == root + 1;
     }
     pthread_rwlock_unlock(&up_lock);
     if (same) return;
     pthread_rwlock_wrlock(&up_lock);
-    if (up_owner == s && !up_failed) {
+    if (__atomic_load_n(&up_owner, __ATOMIC_ACQUIRE) == s && !__atomic_load_n(&up_failed, __ATOMIC_ACQUIRE)) {
         if (!up_cap || (up_count + 1) > up_cap - up_cap / 4) {
             size_t cap = up_cap ? up_cap * 2 : 1024;
             struct frag_idx_entry *next = cap > up_cap && cap <= SIZE_MAX / sizeof(*next)
@@ -723,7 +726,7 @@ static void up_note(struct efsd_server *s, struct frag_idx_entry k, uint32_t roo
                 free(up_tab); up_tab = next; up_cap = cap;
             }
         }
-        if (!up_failed) {
+        if (!__atomic_load_n(&up_failed, __ATOMIC_ACQUIRE)) {
             size_t i = up_slot(up_tab, up_cap, &k);
             uint32_t old = up_tab[i].root1;
             if (!old) up_count++;
@@ -742,7 +745,7 @@ static void up_drop(struct efsd_server *s, const struct frag_idx_entry *k, int a
 {
     if (__atomic_load_n(&up_owner, __ATOMIC_ACQUIRE) != s) return;
     pthread_rwlock_wrlock(&up_lock);
-    if (up_owner == s && up_cap) {
+    if (__atomic_load_n(&up_owner, __ATOMIC_ACQUIRE) == s && up_cap) {
         size_t i = up_slot(up_tab, up_cap, k);
         if (up_tab[i].root1 && (all || !(up_tab[i].root1 & UP_DUPLICATE))) {
             size_t mask = up_cap - 1, j = i;
@@ -766,7 +769,7 @@ static int up_enabled(struct efsd_server *s)
 {
     return __atomic_load_n(&up_active, __ATOMIC_ACQUIRE) &&
            __atomic_load_n(&up_owner, __ATOMIC_ACQUIRE) == s &&
-           s->storage_path_count == up_roots;
+           s->storage_path_count == __atomic_load_n(&up_roots, __ATOMIC_ACQUIRE);
 }
 
 static int up_lookup(struct efsd_server *s, struct efs_export *ex, efs_ino_t ino,
@@ -777,7 +780,7 @@ static int up_lookup(struct efsd_server *s, struct efs_export *ex, efs_ino_t ino
     uint32_t entry = 0;
     int active;
     pthread_rwlock_rdlock(&up_lock);
-    active = up_active && up_owner == s && s->storage_path_count == up_roots;
+    active = up_enabled(s);
     if (active && up_cap) {
         size_t i = up_slot(up_tab, up_cap, &k);
         entry = up_tab[i].root1;
@@ -822,10 +825,12 @@ static void up_inventory_begin(struct efsd_server *s)
     if (up_scanning) {
         up_fail();
     } else if (s->storage_path_count > 1 && !s->fresh_roots) {
-        if (up_owner != s || up_roots != s->storage_path_count || up_failed) {
+        if (__atomic_load_n(&up_owner, __ATOMIC_ACQUIRE) != s ||
+            __atomic_load_n(&up_roots, __ATOMIC_ACQUIRE) != s->storage_path_count ||
+            __atomic_load_n(&up_failed, __ATOMIC_ACQUIRE)) {
             __atomic_store_n(&up_active, 0, __ATOMIC_RELEASE);
             free(up_tab); up_tab = NULL; up_cap = up_count = 0;
-            up_roots = s->storage_path_count;
+            __atomic_store_n(&up_roots, s->storage_path_count, __ATOMIC_RELEASE);
             __atomic_store_n(&up_bad, 0, __ATOMIC_RELEASE);
             __atomic_store_n(&up_failed, 0, __ATOMIC_RELEASE);
             __atomic_store_n(&up_owner, s, __ATOMIC_RELEASE);
@@ -839,9 +844,9 @@ static void up_inventory_end(struct efsd_server *s, int rc)
 {
     pthread_rwlock_wrlock(&up_lock);
     if (up_scanning) up_scanning--;
-    if (up_owner == s) {
+    if (__atomic_load_n(&up_owner, __ATOMIC_ACQUIRE) == s) {
         if (rc != EFS_OK) up_fail();
-        else if (!up_failed && !up_scanning)
+        else if (!__atomic_load_n(&up_failed, __ATOMIC_ACQUIRE) && !up_scanning)
             __atomic_store_n(&up_active, 1, __ATOMIC_RELEASE);
     }
     pthread_rwlock_unlock(&up_lock);
@@ -863,7 +868,7 @@ static void up_forget_path(struct efsd_server *s, const char *path)
         /* Only the recorded root's removal forgets the entry. */
         pthread_rwlock_rdlock(&up_lock);
         int match = 0;
-        if (up_owner == s && up_cap) {
+        if (__atomic_load_n(&up_owner, __ATOMIC_ACQUIRE) == s && up_cap) {
             size_t i = up_slot(up_tab, up_cap, &k);
             uint32_t e = up_tab[i].root1;
             if (e) {
@@ -897,16 +902,20 @@ int server_fragment_path(struct efsd_server *s, struct efs_export *ex,
     }
     fragment_path_at(s, root, ex, ino, chunk_index, fragment_index, path,
                      path_len);
-    /* The GET that follows (verify-after-write, a peer's read-modify-
-     * write) finds the root here instead of probing them in order. */
-    frag_gc_note_write(ex, ino, chunk_index, fragment_index, root);
-    frag_loc_note(ex->id, ino, chunk_index, fragment_index,
-                  efs_tls_chunk_gen, root);
-    frag_idx_note(s, frag_idx_key(ex->id, ino, chunk_index, fragment_index,
-                                  efs_tls_chunk_gen), root);
-    up_note(s, frag_idx_key(ex->id, ino, chunk_index, fragment_index,
-                            efs_tls_chunk_gen), root);
     return 0;
+}
+
+/* Called under the fragment mutex after the write and quota checks.
+ * A displaced write may have selected a different root while opening. */
+static void fragment_write_note(struct efsd_server *s, struct efs_export *ex,
+                                efs_ino_t ino, uint32_t ci, uint32_t fi)
+{
+    uint32_t root = write_root_index(s);
+    struct frag_idx_entry k = frag_idx_key(ex->id, ino, ci, fi, efs_tls_chunk_gen);
+    frag_gc_note_write(ex, ino, ci, fi, root);
+    frag_loc_note(ex->id, ino, ci, fi, efs_tls_chunk_gen, root);
+    frag_idx_note(s, k, root);
+    up_note(s, k, root);
 }
 
 /* Unlink a fragment from every storage root. A leftover .sum from
@@ -3419,10 +3428,6 @@ static void *shard_io_thread(void *arg)
                             a->result = EFS_ERR_EXIST;
                             return NULL;
                         }
-                        up_note(a->s, k, root);
-                        frag_gc_note_write(&ex, (efs_ino_t)k.ino, k.ci, k.fi, root);
-                        frag_loc_note(ex.id, (efs_ino_t)k.ino, k.ci, k.fi, k.gen, root);
-                        frag_idx_note(a->s, k, root);
                         break;
                     }
                     if (errno != EEXIST && errno != ENOENT)
@@ -4259,6 +4264,8 @@ int server_write_fragment_sync(struct efsd_server *s, struct efs_export *ex,
     int rc = server_write_fragment_to_path(s, ex, ino, chunk_index,
                                          fragment_index, data, data_len, path,
                                          NULL);
+    if (rc == EFS_OK)
+        fragment_write_note(s, ex, ino, chunk_index, fragment_index);
     pthread_mutex_unlock(mu);
     pthread_rwlock_unlock(im);
     return rc;
@@ -4292,6 +4299,8 @@ int server_write_fragment_with_sum_sync(struct efsd_server *s, struct efs_export
     int rc = server_write_fragment_to_path(s, ex, ino, chunk_index,
                                          fragment_index, data, data_len, path,
                                          checksum);
+    if (rc == EFS_OK)
+        fragment_write_note(s, ex, ino, chunk_index, fragment_index);
     pthread_mutex_unlock(mu);
     pthread_rwlock_unlock(im);
     return rc;

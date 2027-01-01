@@ -123,6 +123,16 @@ static void child(unsigned roots)
     assert(server_compute_roots_usage(&s, usage) == EFS_OK);
     s.nodes[0].used = 2 * EFS_FRAGMENT_SIZE;
     s.fresh_roots = 0;
+    /* Path construction and a refused PUT must not publish a location. */
+    struct efs_frag_id rejected = key(roots, 20);
+    efs_tls_chunk_gen = 7;
+    efs_tls_write_root = (int)((path_spread_hash(&s, rejected.ino, 0, 0) + 1) % roots);
+    struct frag_idx_entry rk = frag_idx_key(ex.id, rejected.ino, 0, 0, 7);
+    uint32_t where = 0;
+    size_t count = up_count;
+    assert(server_write_fragment_with_sum_sync(&s, &ex, rejected.ino, 0, 0,
+                                               body, EFS_FRAGMENT_SIZE + 1, sum) == EFS_ERR_INVAL);
+    assert(up_count == count && !frag_idx_get(rk, &where));
     s.nwriters = 2;
     assert(!server_writer_pool_start(&s));
 
