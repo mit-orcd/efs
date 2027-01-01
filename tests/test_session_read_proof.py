@@ -12,6 +12,9 @@ park=re.search(r'#define HOST_DELEGATION_PARK_MS \d+\n',s).group(0)
 view=s[view_start:s.index('\n}',s.index('static int host_delegation_view(',view_start))+2]
 c=r'''
 #include "efs/session.h"
+#include "efs/put_ticket.h"
+#include "efs/kv_key.h"
+uint32_t efs_kv_session_shard(const uint8_t id[EFS_OPID_UUID_LEN]){(void)id;return 0;}
 #include "efs/protocol.h"
 #include "efs/raft.h"
 #include <assert.h>

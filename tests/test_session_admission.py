@@ -6,7 +6,7 @@ import csrc
 root=Path(__file__).resolve().parents[1]
 s=csrc.module('raft_host')
 f=''
-for name in ('host_session_owner_get','host_session_establish_admit_covered','host_session_establish_admit'):
+for name in ('host_session_owner_get','host_session_admit_verdict','host_session_establish_admit_covered','host_session_establish_admit'):
  a=s.index('static int '+name+'(');f+='\n'+s[a:s.index('\n}',a)+2]
 for name in ('host_session_owner_view','host_session_cleanup_admit','host_pack_session_cleanup','host_unpack_session_cleanup'):
  a=s.index('static int '+name+'(');f+='\n'+s[a:s.index('\n}',a)+2]

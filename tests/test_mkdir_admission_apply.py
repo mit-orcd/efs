@@ -24,6 +24,7 @@ code=r'''
 #include "efs/telemetry.h"
 #include "efs/meta_cmd.h"
 #include "efs/session.h"
+#include "efs/put_ticket.h"
 #include "efs/kv_key.h"
 #include "efs/kv_lsm.h"
 #include "efs/raft.h"
@@ -56,7 +57,7 @@ int __wrap_efs_meta_apply_mkdir_log_op(struct efs_kv *kv,const struct efs_meta_a
  if(fail_mkdir)return fail_mkdir;
  return __real_efs_meta_apply_mkdir_log_op(kv,at,p,mode,name,ino,layout,q,out);
 }
-'''+constants+'\n'+'\n'.join(fn(n) for n in ('pack_opid_trailer','unpack_opid_trailer','pack_create_cmd','host_mkdir_admission_decode','host_mkdir_admission_apply','apply_create_cmd','host_session_get_covered','host_session_owner_get','host_session_establish_admit_covered','host_session_establish_admit','host_mkdir_admission_admit'))+r'''
+'''+constants+'\n'+'\n'.join(fn(n) for n in ('pack_opid_trailer','unpack_opid_trailer','pack_create_cmd','host_mkdir_admission_decode','host_mkdir_admission_apply','apply_create_cmd','host_session_get_covered','host_session_owner_get','host_session_admit_verdict','host_session_establish_admit_covered','host_session_establish_admit','host_mkdir_admission_admit'))+r'''
 /* Execute the unchanged final submit branch, stubbing only unrelated routes
  * and the ordered proposal primitive. This is not a transport/Raft test. */
 static int submissions;

@@ -18560,14 +18560,28 @@ static int host_session_get_covered(struct efs_raft_host *h, const uint8_t *cmd,
     memcpy(uuid, cmd + 2, EFS_OPID_UUID_LEN);
     if (clen >= HOST_SESS_REG_LEN - 4)
         shard = rd32be(cmd + 18);
+    /* Batch GET: UINT32_MAX, count, then count 32-bit lane shards.
+     * The selector is outside the single-shard and fence-word ranges.
+     * Bit 40 means ALL registered in this one owner record. */
+    uint32_t count = 0;
+    if (shard == UINT32_MAX) {
+        if (clen < HOST_SESS_REG_LEN || group != efs_raft_shard_group(efs_kv_session_shard(uuid)))
+            return EFS_ERR_INVAL;
+        count = rd32be(cmd + 22);
+        if (!count || count > EFS_PUT_TICKET_BATCH_MAX || clen != HOST_SESS_REG_LEN + 4 * count)
+            return EFS_ERR_INVAL;
+        for (uint32_t i = 0; i < count; i++)
+            if (rd32be(cmd + HOST_SESS_REG_LEN + 4 * i) >= EFS_SESSION_BITS)
+                return EFS_ERR_INVAL;
+    }
     rc = (covered&(1u<<group)) ? EFS_OK : host_read_index(h, group, hint);
     if (rc != EFS_OK)
         return rc;
     rc = efs_session_get(h->kv, uuid, &rec);
     if (rc != EFS_OK)
         return rc;
-    /* shard >= 4096: ReadIndex of one 64-bit word of touched[] (35c fence). */
-    if (shard >= EFS_SESSION_BITS) {
+    /* 35c fence: ReadIndex of one 64-bit word of touched[]. */
+    if (!count && shard >= EFS_SESSION_BITS) {
         uint32_t word = shard - EFS_SESSION_BITS;
         int i;
 
@@ -18580,7 +18594,10 @@ static int host_session_get_covered(struct efs_raft_host *h, const uint8_t *cmd,
         return EFS_OK;
     }
     *salt_out = (uint64_t)rec.epoch | ((uint64_t)rec.state << 32);
-    if (efs_session_bit_get(rec.touched, shard))
+    for (uint32_t i = 0; i < count; i++)
+        if (!efs_session_bit_get(rec.touched, rd32be(cmd + HOST_SESS_REG_LEN + 4 * i)))
+            return EFS_OK; /* epoch and state only, registration is missing */
+    if (count || efs_session_bit_get(rec.touched, shard))
         *salt_out |= 1ull << 40;
     return EFS_OK;
 }
@@ -18611,6 +18628,16 @@ static int host_session_owner_get(struct efs_raft_host *h,uint8_t owner,const ui
     return rc==EFS_ERR_NOT_PRIMARY || rc==EFS_ERR_IO ? EFS_ERR_BUSY : rc;
 }
 
+static int host_session_admit_verdict(uint32_t epoch, uint64_t salt)
+{
+    uint32_t current=(uint32_t)salt;
+    uint8_t state=(uint8_t)(salt>>32);
+    if (state==EFS_SESSION_FENCING) return epoch==current ? EFS_ERR_BUSY : EFS_ERR_STALE;
+    if (state!=EFS_SESSION_ACTIVE) return EFS_ERR_PROTO;
+    if (epoch!=current) return EFS_ERR_STALE;
+    return (salt & (1ull<<40)) ? EFS_OK : EFS_ERR_BUSY;
+}
+
 static int host_session_establish_admit_covered(struct efs_raft_host *h,
     const uint8_t *cmd, uint32_t clen, uint8_t group, int *hint,uint8_t covered)
 {
@@ -18624,13 +18651,7 @@ static int host_session_establish_admit_covered(struct efs_raft_host *h,
     uint8_t owner=efs_raft_shard_group(efs_kv_session_shard(cmd+2));
     uint64_t salt=0;
     int rc=host_session_owner_get(h,owner,query,sizeof(query),hint,&salt,covered);
-    if (rc!=EFS_OK) return rc;
-    uint32_t current=(uint32_t)salt;
-    uint8_t state=(uint8_t)(salt>>32);
-    if (state==EFS_SESSION_FENCING) return epoch==current ? EFS_ERR_BUSY : EFS_ERR_STALE;
-    if (state!=EFS_SESSION_ACTIVE) return EFS_ERR_PROTO;
-    if (epoch!=current) return EFS_ERR_STALE;
-    return (salt & (1ull<<40)) ? EFS_OK : EFS_ERR_BUSY;
+    return rc == EFS_OK ? host_session_admit_verdict(epoch, salt) : rc;
 }
 
 static int host_session_establish_admit(struct efs_raft_host *h,
@@ -19113,6 +19134,30 @@ static int host_storage_fence_members(struct efs_raft_host *h,const uint8_t uuid
  * Session GET (sub=0) is a ReadIndex, not a
  * log command: salt carries epoch + state + touched-bit (10.5c-35a). */
 
+/* The decoder requires one UUID and epoch for the entire batch. A fence
+ * beginning after this read has all these registered shards in its frozen
+ * set. Each lane still checks its own ordered rejection floor at apply and
+ * again when proving the result. Never carry the read into another batch. */
+static int host_ticket_batch_admit(struct efs_raft_host *h, const struct efs_put_ticket *tickets,
+                                   const uint32_t *shards, uint32_t ns, int *hint)
+{
+    uint8_t query[HOST_SESS_REG_LEN + 4 * EFS_PUT_TICKET_BATCH_MAX] = {EFS_MD_CMD_SESSION, HOST_SESS_GET};
+    const uint8_t *uuid = tickets[0].id.client_uuid;
+    uint32_t epoch = tickets[0].id.session_epoch;
+    uint8_t owner = efs_raft_shard_group(efs_kv_session_shard(uuid));
+    uint64_t salt = 0;
+
+    if (!epoch || !ns || ns > EFS_PUT_TICKET_BATCH_MAX)
+        return EFS_ERR_INVAL;
+    memcpy(query + 2, uuid, EFS_OPID_UUID_LEN);
+    wr32be(query + 18, UINT32_MAX);
+    wr32be(query + 22, ns);
+    for (uint32_t i = 0; i < ns; i++)
+        wr32be(query + HOST_SESS_REG_LEN + 4 * i, shards[i]);
+    int rc = host_session_owner_get(h, owner, query, HOST_SESS_REG_LEN + 4 * ns, hint, &salt, 0);
+    return rc == EFS_OK ? host_session_admit_verdict(epoch, salt) : rc;
+}
+
 /* K32: the ADMIT_BATCH / SETTLE_BATCH RPC. One entry for many tickets of
  * one group; each ticket's admission or settle proof is exactly the single
  * form's, read after the entry applied (or after a fresh ReadIndex when its
@@ -19126,26 +19171,29 @@ static void host_put_ticket_batch_submit(struct efs_raft_host *h, uint8_t group,
     struct efs_put_ticket tickets[EFS_PUT_TICKET_BATCH_MAX];uint32_t n=0,i,j;
     uint32_t shards[EFS_PUT_TICKET_BATCH_MAX],ns=0;
     rc=host_unpack_ticket_batch(cmd,clen,tickets,&n);
-    for(i=0;rc==EFS_OK && i<n;i++)
-        if(group!=efs_raft_shard_group(efs_kv_lane_shard(tickets[i].ino,tickets[i].ci%EFS_META_LANES)))
+    for(i=0;rc==EFS_OK && i<n;i++) {
+        uint32_t shard=efs_kv_lane_shard(tickets[i].ino,tickets[i].ci%EFS_META_LANES);
+        if(shard>=EFS_SESSION_BITS || group!=efs_raft_shard_group(shard)) {
             rc=EFS_ERR_INVAL;
+            break;
+        }
+        for(j=0;j<ns && shards[j]!=shard;j++);
+        if(j==ns)shards[ns++]=shard;
+    }
     if(rc!=EFS_OK){out->rc=rc;return;}
-    if(!host_hosts(h,group)) {
+    /* Forward the whole operation before admission, as for a single ticket.
+     * A hosted follower would otherwise prove the same session twice. */
+    if(!host_leads_view(h,group)) {
+        if(host_forward_refused(h,group,&out->leader_hint)) {
+            out->rc=EFS_ERR_NOT_PRIMARY;
+            return;
+        }
         rc=host_remote_cmd(h,group,cmd,clen,out,-1);
-        if(rc!=EFS_OK)out->rc=rc;
+        if(rc!=EFS_OK)out->rc=host_submit_stopped?EFS_ERR_NOT_PRIMARY:rc;
         return;
     }
-    for(i=0;i<n;i++) {
-        uint32_t shard=efs_kv_lane_shard(tickets[i].ino,tickets[i].ci%EFS_META_LANES);
-        for(j=0;j<ns && shards[j]!=shard;j++);
-        if(j<ns)continue;
-        shards[ns++]=shard;
-        uint8_t admission[HOST_SESS_REG_LEN]={EFS_MD_CMD_SESSION,EFS_MD_SESS_ESTABLISH};
-        memcpy(admission+2,tickets[0].id.client_uuid,16);
-        wr32be(admission+18,tickets[0].id.session_epoch);wr32be(admission+22,shard);
-        rc=host_session_establish_admit(h,admission,sizeof(admission),group,&hint);
-        if(rc!=EFS_OK){out->rc=rc;out->leader_hint=hint;return;}
-    }
+    rc=host_ticket_batch_admit(h,tickets,shards,ns,&hint);
+    if(rc!=EFS_OK){out->rc=rc;out->leader_hint=hint;return;}
     rc=host_propose_wait_idx(h,group,cmd,clen,&hint,&idx);
     if(rc==EFS_OK || rc==EFS_ERR_BUSY || rc==EFS_ERR_STALE) {
         int proof=rc==EFS_OK && idx?EFS_OK:host_read_index(h,group,&hint);
