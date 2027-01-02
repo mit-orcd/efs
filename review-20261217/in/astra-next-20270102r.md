@@ -10,7 +10,7 @@ This is measurement work on Mike's own file system (EFS) on your own test cluste
 user. No commits, no board messages, no messages to other sessions. Same rules as package Q for hosts
 (only through the tracker at 127.0.0.1:8765, session and agent as before, activity `cluster`, hosts
 shared, give each hold back when its part ends and ask anew for the next part), screens, and reports.
-NEW PORTS: 26600 to 26699 (the earlier range is used up). Members on fcstor012. Mounts on fstor007. Do
+NEW PORTS: 26610 to 26699 (the earlier range is used up; 26600 to 26609 belong to another run). Members on fcstor012. Mounts on fstor007. Do
 not ask for fcstor004, fcstor009 or fcstor011: a large store rests there. Nothing on fcstor010. Run names
 start with astra-r-. Remove nothing on any host; name what you leave in paths.md. After this text you get
 no further answers; if your tooling declines a step, write NOTRUN with the reason in one line, do not try
