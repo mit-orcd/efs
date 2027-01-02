@@ -5,7 +5,7 @@ Three loopback efsd. Member 3's rebuild is accepted. Refused, with nothing renam
 is not started again; the third; and a second while 3 runs but has not taken its images (held by a fault file). Once 3
 has caught up the second is accepted. No mount. NOTRUN states exit 2.
 """
-import os, subprocess, sys, tempfile, time
+import errno, os, subprocess, sys, tempfile, time
 from pathlib import Path
 import k102_cluster as h
 from k102_cluster import k
@@ -44,7 +44,7 @@ try:
         print('the first, its identity cannot be opened: NOTRUN under root')
     else:
         ident.chmod(0)  # not absence: nobody was asked, so nothing may be set aside
-        fails += refused('the first, its identity cannot be opened', 3, ['identity.bin', 'errno'])
+        fails += refused('the first, its identity cannot be opened', 3, ['identity.bin', os.strerror(errno.EACCES)])
         ident.chmod(0o644)
     if fails:
         raise SystemExit(f'FAIL {fails} test_k102_join_rebuild_refused')
