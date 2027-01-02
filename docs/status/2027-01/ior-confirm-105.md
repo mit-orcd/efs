@@ -76,6 +76,21 @@ hard read, TCP over IB: 533.81 -> 2173.20 MiB/s (+307.1 %), 3 members, 16 ranks,
 | TCP over IB | hard write | 43.1, 41.1, 41.1 | 137.0, 125.8, 121.0 | 100.7, 63.1, 39.3 | 133.7, 114.0, 122.6 |
 | TCP over IB | hard read | 453.4, 559.7, 468.2 | 2260.5, 2174.4, 2172.0 | 903.9, 543.8, 523.9 | 2095.6, 2095.3, 2260.8 |
 
+### Direct efs-bench controls (MiB/s)
+
+One transfer per cell, 128 MiB payload, 4 MiB I/O, the tool's own clock, before IOR in each leg.
+
+| Transport | Workers | Operation | Base 1 | Candidate 1 | Base 2 | Candidate 2 |
+|---|---:|---|---:|---:|---:|---:|
+| RDMA | 1 | write | 304.93 | 353.48 | 301.66 | 366.78 |
+| RDMA | 1 | read | 494.69 | 553.30 | 570.14 | 568.08 |
+| RDMA | 8 | write | 284.66 | 349.34 | 285.82 | 330.30 |
+| RDMA | 8 | read | 738.07 | 671.70 | 721.54 | 730.31 |
+| TCP over IB | 1 | write | 383.80 | 557.66 | 391.93 | 541.11 |
+| TCP over IB | 1 | read | 1065.93 | 1045.21 | 1109.92 | 1095.58 |
+| TCP over IB | 8 | write | 405.00 | 612.28 | 405.17 | 662.83 |
+| TCP over IB | 8 | read | 2128.70 | 1743.38 | 1950.26 | 2288.59 |
+
 ## Conditions
 
 | Host | Role | Slot | RDMA endpoint | TCP over IB endpoint |
@@ -121,8 +136,8 @@ sent 12.4 GiB over `ibs1f0`. Every member ended with an orderly shutdown.
 
 ## Builds
 
-Both were built on fcstor008 with `make -j8` from `git archive` of the exact commit's tree, private
-libfuse 3.18.3, before the first drive check. SHA-256:
+Both were built on fcstor008 with `make -j8` from `git archive` of the exact commit's tree, before the
+first drive check, against the existing private libfuse 3.18.3 in `~/efs/libfuse/3.18.3` (not rebuilt). SHA-256:
 
 ~~~text
 Base 7a1711b8fcea
@@ -161,16 +176,17 @@ to 26602, and an empty `/tmp/efs/mounts/ior105` (mode 700) on fcstor003.
 2. Copy `OUT/runs/*` to `~/orcd/scratch/efs/`, and `build.sh` and `drive.sh` to `~/efs/ior105/`.
 3. Send both commits with `send-src.sh`, then run `build.sh` in a screen on a held member.
 4. Run `drive.sh before` in a screen on each member (3,000 MB/s or more on each).
-5. Copy `suites.sh` and `check.py` beside `OUT` and run `suites.sh TRACKER_SESSION_ID` (it hardcodes
-   the `0102` run names). It runs the four suites in order and stops at the first invalid one.
+5. Start a tracker sample on the Mac, once a minute, for the reservations statement:
+   `while :; do date -u +%T; curl -s http://127.0.0.1:8765/api/held; echo; sleep 60; done >held.log`.
+   Then run `scripts/evidence/ior105/suites.sh TRACKER_SESSION_ID` (it hardcodes the `0102` run names). It runs the four suites in order and stops at the first invalid one.
 6. Run `drive.sh after`, release the holds, then
    `table.py c01/fcstor003 c02/fcstor003 c03/fcstor003 c04/fcstor003` on the four `events.jsonl`.
    `table.py --csv comparison.csv` on Astra's CSV reproduces Astra's table.
 
-Cleanup: the screens end by themselves and the mount is removed by the driver. Nothing was deleted.
+Cleanup: the screens end by themselves and the driver unmounts. Nothing was deleted.
 
 Raw data stays on the hosts: `~/orcd/scratch/efs/ior105-c0{1,2,3,4}-0102/`,
 `ior105-{base,cand}-build/`, `ior105-drive-{before,after}-fcstor00{5,7,8}/`, `ior105-direct.py`,
-`~/efs/ior105/`, and the member stores under `/data1/09/ior105-20270102/` (fcstor007) and
+`~/efs/ior105/`, the empty mount directory `/tmp/efs/mounts/ior105` on fcstor003, and the member stores under `/data1/09/ior105-20270102/` (fcstor007) and
 `/data1/06/ior105-20270102/` (fcstor008, fcstor005).
 
