@@ -13,9 +13,18 @@ Draft, not released and not tagged. Every claim names its K row or decision; **G
 
 ## Changes
 
-- **Metadata engine.** 1.0.5.0 starts using the isolated metadata engine (D264). The consolidation branch
-  `astra/consolidate-105` is included in 1.0.5.0 (D266). What the engine changes for an operator is **GAP**. The repairs that came
-  with the consolidation (D266) are listed below. K671 (what was left in 1.0.5) is in 1.0.5.1 (D264).
+- **Metadata engine.** 1.0.5.0 starts using the isolated metadata engine (D264), with the repairs of the consolidation (D266, below).
+  For a cluster that stores files:
+  - Nothing new to configure: the servers start, stop and mount with the same commands and options as in 1.0.4. The stores are new
+    (see above).
+  - The exit record of a server, `mdraft/log/efsd.exit`, has one more field: `metadata_persist=done` after an orderly stop.
+  - K671 (what was left in 1.0.5) is in 1.0.5.1 (D264).
+- **New: a cluster that holds only metadata** ([guide](../using/metadata-only-cluster.md)). `efsd --metadata-only` runs three members with
+  one control directory each and no file data, to try or measure the namespace and Raft alone. It cannot be mounted and cannot store file
+  content. The mode is fixed once a member has joined: a full member cannot become a metadata-only one, or the reverse, and the
+  two do not join one cluster. It is for tests and measurements, not for storing files.
+  On the merged version its unit tests passed (`tests/test_d173_*`); no metadata-only cluster was started on it (`make test-meta-live` is not
+  part of `make test-all`).
 - **EBUSY becomes EIO** ([K517](../status/k/K517.md)). Errno change: a reply that carried `EBUSY` where Linux lists none now returns `EIO`, for readlink(), readdir(), getxattr() and the other calls of the mount, when the servers gave no answer within the call's wait and when a client is stopping. unlink(), rmdir() and rename() are covered too. The one exception is the limit of two `.find` searches, which still returns `EBUSY`. Evidence: a mounted outage run with ten calls PASS, Astra's own run (Astra 107 closing page). The POSIX suites passed over TCP and RDMA in the [level 2 run](../status/2027-01/level2-105-results.md).
 
 ## Repairs from the consolidation (D266)
@@ -78,4 +87,4 @@ Draft, not released and not tagged. Every claim names its K row or decision; **G
 - **Level 2, one full run on the joined head: nothing that blocks.** `make test-all`, both sanitizer lists, the POSIX suites and the
   mounted paths over TCP and RDMA, and one member stopped or stalled. What failed, what did not run and what the run does not show:
   [level 2 result](../status/2027-01/level2-105-results.md).
-- Not tested: power loss and host failure.
+- Not tested: power loss and host failure, and a running metadata-only cluster.
