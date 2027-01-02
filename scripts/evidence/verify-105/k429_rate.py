@@ -2,12 +2,14 @@
 """K429: how often a mount retries a flush when every PUT admission is refused for good.
 
 usage: k429_rate.py TREE WINDOW_S
-TREE is a built source tree with its k429_refuse.<sha>.patch applied (`make efs-fuse efs-mgmt tests/faults/efsd`). Needs FUSE,
-EFS_STORE_ROOT, TMPDIR and, on a fcstor host, EFS_MOUNT_ROOT. Three members, one mount with a 4 MiB flush limit; one
-writer writes 1 MiB at a time until refused, then fsync() and holds the fd for WINDOW_S. The patched client appends one
-byte to <flag>.count per refused admission. Exit 77 (NOTRUN) when no admission was refused in the window or the writer
-did not get more than the limit accepted."""
-import errno, os, subprocess, sys, tempfile, time
+TREE is a built source tree with its k429_refuse.<sha>.patch applied (`make efs-fuse efs-mgmt tests/faults/efsd`). Needs
+FUSE, EFS_STORE_ROOT, TMPDIR and, on a fcstor host, EFS_MOUNT_ROOT. Three members with both metadata leaders placed on
+member 3, one mount on member 1 with a 4 MiB flush limit. One file is written and fsync()ed without error, then the
+refusal starts: one writer writes 1 MiB at a time until refused, fsync()s and holds the fd for WINDOW_S, then close()s.
+The refusal is lifted, the mount stopped and the accepted bytes read back through a new mount. The patched client prints
+its count of refused admissions once a second. Exit 77 (NOTRUN) when no admission was refused in the window or the
+writer did not get more than the limit accepted."""
+import errno, os, re, subprocess, sys, tempfile, time
 from pathlib import Path
 
 tree, window = Path(sys.argv[1]).resolve(), float(sys.argv[2])
@@ -30,8 +32,6 @@ def call(name, fn):
 def main():
     work = Path(tempfile.mkdtemp(prefix='efs-k429-', dir=os.environ['TMPDIR']))
     flag = work / 'refuse'
-    count = Path(f'{flag}.count')
-    refused = lambda: count.stat().st_size if count.exists() else 0
     env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
     env['EFS_TRANSPORT'] = 'tcp'
     c = k.Cluster(work, 'c', (1, 2, 3), env)
@@ -39,24 +39,43 @@ def main():
         for i in (1, 2, 3):
             c.start(i, join=None if i == 1 else 1)
         c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
-        m = k.Mount(c, 1, 'mnt', env=dict(env, EFS_K429_REFUSE=str(flag), EFS_DCACHE_BYTES=str(LIMIT)))
+        k.place_leaders(c, 3, groups=(0, 2), timeout=30)
+        print(f'K429 leaders before={c.leader_placement(1)} mount_member={c.node_id(1)}', flush=True)
+        menv = dict(env, EFS_K429_REFUSE=str(flag), EFS_DCACHE_BYTES=str(LIMIT))
+        m = k.Mount(c, 1, 'mnt', env=menv)
+        good = os.open(m.path / 'good', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        assert os.write(good, os.urandom(MIB)) == MIB
+        os.fsync(good)
+        os.close(good)
+        assert 'k429-count' not in m.text()
         flag.touch()
         fd = os.open(m.path / 'f', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-        accepted, data = 0, os.urandom(MIB)
+        accepted, data, kept = 0, os.urandom(MIB), []
         for _ in range(64):
             n, err = call('write(1 MiB)', lambda: os.write(fd, data))
             if err != 'ok':
                 break
             accepted += n
+            kept.append(data[:n])
         print(f'K429 accepted={accepted} limit={LIMIT}', flush=True)
         call('fsync', lambda: os.fsync(fd) or 'ok')
-        before, t0 = refused(), time.monotonic()
+        t0 = time.monotonic()
         time.sleep(window)
-        after, dt = refused(), time.monotonic() - t0
-        print(f'K429 refused before_window={before} in_window={after - before} window_s={dt:.3f} '
-              f'per_s={(after - before) / dt:.1f}', flush=True)
+        t1 = time.monotonic()
+        seen = [(float(t), int(n), int(ch)) for t, n, ch in
+                re.findall(r'k429-count t=([\d.]+) total=(\d+) chunks=(\d+)', m.text())]
+        inside = [x for x in seen if t0 <= x[0] <= t1]
+        got = inside[-1][1] - inside[0][1] if len(inside) > 1 else 0
+        dt = inside[-1][0] - inside[0][0] if len(inside) > 1 else 0
+        print(f'K429 refused before_window={inside[0][1] if inside else None} in_window={got} span_s={dt:.3f} '
+              f'per_s={got / dt if dt else 0:.1f} distinct_chunks={inside[-1][2] if inside else 0}', flush=True)
+        print(f'K429 leaders after={c.leader_placement(1)}', flush=True)
         call('write after window', lambda: os.write(fd, data))
         call('close', lambda: os.close(fd) or 'ok')
+        flag.unlink()
+        lifted = len(m.text())
+        time.sleep(5)
+        print(f'K429 refusal lifted; last counts: {re.findall(r"k429-count.*", m.text()[lifted:])[-1:]}', flush=True)
         for extra in ([], ['--force-discard']):
             t = time.monotonic()
             r = subprocess.run([str(k.FUSE), '--stop', str(m.path), *extra], capture_output=True, text=True,
@@ -68,9 +87,13 @@ def main():
         m.p.wait(timeout=120)
         print(f'K429 efs-fuse exit={m.p.returncode} mounted={m.mounted()} mount log {m.logp}', flush=True)
         for line in m.text().splitlines():
-            if 'stop-refused' in line or 'UNMOUNT DATA LOSS' in line:
+            if 'stop-refused' in line or 'UNMOUNT DATA LOSS' in line or 'batch' in line.lower():
                 print(f'K429 log: {line[-300:]}', flush=True)
-        if after == before or accepted <= LIMIT:
+        want = b''.join(kept)
+        m2 = k.Mount(c, 1, 'mnt2', env=env)
+        call('read back', lambda: (lambda got_: f'size={len(got_)} accepted={len(want)} prefix_equal={got_[:len(want)] == want}')(
+            (m2.path / 'f').read_bytes()))
+        if not got or accepted <= LIMIT:
             print('K429 NOTRUN: no admission refused in the window, or not more than the limit unsaved')
             return 77
         assert not m.mounted(), 'still mounted'
