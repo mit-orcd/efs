@@ -1910,6 +1910,8 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D273 (Jan 2, 2027): the small findings of Grok's review of 1.0.5.0 go into 1.0.5.1
+Full text: [decisions/2027-01.md](../status/decisions/2027-01.md#d273-jan-2-2027-the-small-findings-of-groks-review-of-1050-go-into-1051)
 ### D272 (Jan 2, 2027): K695 and K696 go into 1.0.7
 Full text: [decisions/2027-01.md](../status/decisions/2027-01.md#d272-jan-2-2027-k695-and-k696-go-into-107)
 ### D271 (Jan 2, 2027): a release tag names three highlights and its notes; the six pushed tags are re-made so

@@ -22,7 +22,7 @@ A row is listed under every release or package in which its Track line places it
 | 1.1 | 11 | 10 |
 | 1.2 | 34 | 34 |
 | 1.4 | 1 | 1 |
-| no release | 552 | 201 |
+| no release | 554 | 203 |
 
 ## 1.0.1 (15)
 
@@ -259,7 +259,7 @@ A row is listed under every release or package in which its Track line places it
 | --- | --- | --- | --- |
 | [K596](../k/K596.md) | OPEN | the mount checks up to seven times for the answers to an upload before it sleeps, and reads one fetched fragment's TCP answer with five recv() calls (cost not measured) | 1.4 |
 
-## no release (552)
+## no release (554)
 
 | Row | State | Title | Release |
 | --- | --- | --- | --- |
@@ -815,3 +815,5 @@ A row is listed under every release or package in which its Track line places it
 | [K691](../k/K691.md) | VERIFIED | test_d173_start_order fails: a killed joiner leaves no durability record where the cell expects one | no release |
 | [K692](../k/K692.md) | OPEN | the take-over of a 1.0.1 store's durability record cannot be reached any more and is still in the source | no release |
 | [K694](../k/K694.md) | VERIFY | after a failed append to the Raft log a proposing thread can wait for good instead of getting EIO | no release |
+| [K697](../k/K697.md) | OPEN | a member whose fragment-location table is full takes the table's write lock on every read of a fragment that is not in it | no release |
+| [K698](../k/K698.md) | OPEN | the mount grows two lists by one element at a time while it prepares a REPORT, one of them under the lock all writers take | no release |

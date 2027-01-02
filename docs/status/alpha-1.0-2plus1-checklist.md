@@ -795,8 +795,10 @@ Historical October 22 legend (retained):
 | K694 | after a failed append to the Raft log a proposing thread can wait for good instead of getting EIO | metadata server, Raft log, missing wake-up after a write error | VERIFY | no | [K694](k/K694.md) |
 | K695 | efs-bench's network mode over RDMA sets up no connection to a formed cluster | benchmark tool; no mount is affected | OPEN | no | [K695](k/K695.md) |
 | K696 | a member whose drive fails to read a fragment answers the client "not found", as if the fragment were not stored | server and client; the answer to a failed drive read | OPEN | no | [K696](k/K696.md) |
+| K697 | a member whose fragment-location table is full takes the table's write lock on every read of a fragment that is not in it | performance, server read path; lock | OPEN | no | [K697](k/K697.md) |
+| K698 | the mount grows two lists by one element at a time while it prepares a REPORT, one of them under the lock all writers take | performance, client write-back; allocation under a lock | OPEN | no | [K698](k/K698.md) |
 
-Current counts: 80 FIXED / 285 VERIFIED / 19 VERIFY / 27 CLOSED / 9 DECIDED / 276 OPEN (696 rows).
+Current counts: 80 FIXED / 285 VERIFIED / 19 VERIFY / 27 CLOSED / 9 DECIDED / 278 OPEN (698 rows).
 <!-- K-REGISTER:END -->
 
 
