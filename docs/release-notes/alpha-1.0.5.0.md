@@ -77,8 +77,8 @@ Draft, not released and not tagged. Every claim names its K row or decision.
   [K568](../status/k/K568.md), [K581](../status/k/K581.md), [K553](../status/k/K553.md): written up, no repair.
 ## Known issues
 
-- **Not decided: stat() and rename() return ENOMEM on a mount that has written many files** ([K693](../status/k/K693.md),
-  open, release not decided; it does not block alpha). With memory free, a client's 8 MiB metadata budget fills with
+- **stat() and rename() return ENOMEM on a mount that has written many files** ([K693](../status/k/K693.md),
+  open; the repair is planned for 1.0.7, D269). With memory free, a client's 8 MiB metadata budget fills with
   directory-cache records left by earlier writes. Nearly all of them are free to go (17,452 of 17,454 at the first error of one run),
   but the clean-up starts only from `write()` and append calls that run short of room. A `stat()` or `rename()` that runs short does
   not start it and fails. Measured at `7a1711b8fcea` with 24 writers that keep every file: 4 to 31 failed calls per run, the first
