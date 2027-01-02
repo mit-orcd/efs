@@ -45,6 +45,8 @@ the link count, mtime and ctime of its 26 directories unchanged after a remount,
 
 - `test_cluster_stop.py` is NOTRUN: it needs cluster scripts that are not copied to the hosts. The POSIX case
   `mmap_write_read` is skipped on both transports (`mmap()` gives ENODEV).
+- No sanitizer entry runs the new RDMA chain and credit code on a hardware device: the ThreadSanitizer list runs over TCP. That
+  code rests on the ten modes of `tests/test_rdma_segmented` and on the RDMA rows.
 - RDMA sends that are split inside a mount are not shown by a mounted row. They rest on the ten modes of
   `tests/test_rdma_segmented`, which passed on mlx5_0.
 - K106 and K109 ran over TCP only. One member stopped with an upload pending passed over both transports.
@@ -57,8 +59,29 @@ the link count, mtime and ctime of its 26 directories unchanged after a remount,
 - `park-tcp` and `park-rdma` gave their driver no arguments and no fault build; repaired. `park-rdma` and `create-rdma` ran changed
   copies of their drivers, since both set TCP themselves: `env.setdefault('EFS_TRANSPORT', 'tcp')` in
   `tests/test_k249_slot_put_mounted.py`, and no `EFS_TRANSPORT` in `scripts/evidence/rename-over-dir/window.py`. All 11 RDMA rows logged
-  `transport rdma: rdma on mlx5_0` for every member and mount, and no TCP.
+  `transport rdma: rdma on mlx5_0` for every member and mount, and no TCP. `diff` of each copy against its original on fstor007
+  shows one changed line and nothing else:
+
+  ```diff
+  # park-rdma: tests/test_k249_slot_put_mounted.py, line 203
+  -    env['EFS_TRANSPORT'] = 'tcp'
+  +    env.setdefault('EFS_TRANSPORT', 'tcp')
+  # create-rdma: scripts/evidence/rename-over-dir/window.py, line 48
+  -    env.update(EFS_TRANSPORT='tcp', **{RH: str(rg)})
+  +    env.update(**{RH: str(rg)})
+  ```
 - `test_efs_build.py` passed alone after a repair of `p1x.sh`'s clone step; the repaired script did not run whole.
+
+## Release run
+
+The two parts level 2 does not hold, on devel `5b7c4a916bc1e65c0bca1541dd390b4140358b6f` (source equal to the tested head):
+
+- **Old stores are refused (D265): PASS**, node9900, January 2, 00:25, TCP. Three members of `v1.0.4-alpha` (`eb7441bb28df`) formed a
+  cluster, wrote 3 files and stopped. `efsd` of 1.0.5.0 exited 1 on each store with "identity.bin is of another version (16, this
+  build reads 19)". Every file of the three stores (63, 63 and 56 entries) kept its mode, size, SHA-256 and mtime. The 1.0.4
+  servers then started again on them and wrote.
+  `EFS_OLD_DIR=<built 1.0.4 tree> python3 scripts/evidence/k398/refuse_old_store.py`; log `/data1/efs/runs/105-r2.out`.
+- **`make docs-check`:** run on the commit that is tagged.
 
 ## Logs and how to repeat
 
