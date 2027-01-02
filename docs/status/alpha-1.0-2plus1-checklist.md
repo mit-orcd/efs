@@ -527,7 +527,7 @@ Historical October 22 legend (retained):
 | K426 | posix_fallocate() past the room claimed by another mount returned 0 on devel where ENOSPC was expected (test_b6_room_claimant, once) | space accounting, cross-mount room claims | FIXED | no | [K426](k/K426.md) |
 | K427 | unlink(), rmdir(), rename(), mkdir() and the first stat() of a file, and read() during a copy, sometimes take one heartbeat (about 50 ms) instead of about 1 ms | metadata and read latency, commit propagation | FIXED | no | [K427](k/K427.md) |
 | K428 | a write ticket the server admitted stays "putting" for good when the client loses the admit answer: 8 to 12 tickets per 4 lost answers outstanding at unmount, never settled | put ticket ledger, client admit path | CLOSED | no | [K428](k/K428.md) |
-| K429 | after the servers refuse an upload for good, the mount retries the failed flush without end and without pause, about 1,260 times a second in the test; the program is correctly told EIO | client flush retry, put admission | VERIFY | no | [K429](k/K429.md) |
+| K429 | after the servers refuse an upload for good, the mount retries the failed flush without end and without pause, about 1,260 times a second in the test; the program is correctly told EIO | client flush retry, put admission | VERIFIED | no | [K429](k/K429.md) |
 | K430 | test_bench_cli fails on a slow disk: its 50 ms data window must hold more than one read | test, timing assumption | FIXED | no | [K430](k/K430.md) |
 | K431 | after its session is fenced, a mount cannot be stopped with client.sh stop or --force-discard; only SIGTERM to efs-fuse ends it | client teardown and the stop tool, after an operator fence | FIXED | no | [K431](k/K431.md) |
 | K432 | efs-fuse refuses to mount with 'cannot establish safe-stop control channel' when $TMPDIR is too long for its control socket path | client mount start, stop-control endpoint | FIXED | no | [K432](k/K432.md) |
@@ -579,7 +579,7 @@ Historical October 22 legend (retained):
 | K478 | truncate(), ftruncate(), fallocate() and utimensat() return EBUSY where Linux returns EIO, after a flush that makes no progress for 30 s | client, error numbers, POSIX | OPEN | no | [K478](k/K478.md) |
 | K479 | fsync() returns 0 with one good copy left when one copy is known to be missing and a second was damaged afterwards without anything reporting it; a later read() returns EIO | metadata and client, durability | OPEN | no | [K479](k/K479.md) |
 | K480 | a member's limit of 4,096 connections is a constant: an operator can neither raise it nor see that it is near | Server, operator's view, scale | OPEN | no | [K480](k/K480.md) |
-| K481 | fsync() on a full store waits 30 s and returns EIO to most callers, where ENOSPC is owed at once | client, error numbers and waits at a full quota | VERIFY | no | [K481](k/K481.md) |
+| K481 | fsync() on a full store waits 30 s and returns EIO to most callers, where ENOSPC is owed at once | client, error numbers and waits at a full quota | VERIFIED | no | [K481](k/K481.md) |
 | K482 | after ftruncate(), read() of a part this mount has just written again returns zeros for up to about 100 ms, with no error | client, read path; read after write | FIXED | yes | [K482](k/K482.md) |
 | K483 | a mount that gets SIGTERM while calls are in flight prints nothing until they have ended, for a minute and more | client, unmount, diagnostics | VERIFIED | no | [K483](k/K483.md) |
 | K484 | a new mount fails at once when the members are at their connection limit, and may tell the operator to upgrade | client, mount start-up, operator's view | FIXED | no | [K484](k/K484.md) |
@@ -796,7 +796,7 @@ Historical October 22 legend (retained):
 | K695 | efs-bench's network mode over RDMA sets up no connection to a formed cluster | benchmark tool; no mount is affected | OPEN | no | [K695](k/K695.md) |
 | K696 | a member whose drive fails to read a fragment answers the client "not found", as if the fragment were not stored | server and client; the answer to a failed drive read | OPEN | no | [K696](k/K696.md) |
 
-Current counts: 80 FIXED / 283 VERIFIED / 21 VERIFY / 27 CLOSED / 9 DECIDED / 276 OPEN (696 rows).
+Current counts: 80 FIXED / 285 VERIFIED / 19 VERIFY / 27 CLOSED / 9 DECIDED / 276 OPEN (696 rows).
 <!-- K-REGISTER:END -->
 
 

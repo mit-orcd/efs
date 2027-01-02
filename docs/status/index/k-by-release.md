@@ -11,7 +11,7 @@ A row is listed under every release or package in which its Track line places it
 | 1.0.3 | 2 | 0 |
 | 1.0.4 | 33 | 33 |
 | 1.0.6 | 2 | 2 |
-| 1.0.7 | 8 | 7 |
+| 1.0.7 | 8 | 6 |
 | 1.0.8 | 5 | 5 |
 | 1.0.9 | 6 | 4 |
 | 1.0.10 | 4 | 4 |
@@ -22,7 +22,7 @@ A row is listed under every release or package in which its Track line places it
 | 1.1 | 11 | 10 |
 | 1.2 | 34 | 34 |
 | 1.4 | 1 | 1 |
-| no release | 552 | 202 |
+| no release | 552 | 201 |
 
 ## 1.0.1 (15)
 
@@ -129,7 +129,7 @@ A row is listed under every release or package in which its Track line places it
 | --- | --- | --- | --- |
 | [K412](../k/K412.md) | OPEN | ftruncate() to the file's current size returns 0 but leaves st_mtime and st_ctime unchanged (Linux advances both) | 1.0.7 |
 | [K478](../k/K478.md) | OPEN | truncate(), ftruncate(), fallocate() and utimensat() return EBUSY where Linux returns EIO, after a flush that makes no progress for 30 s | 1.0.7 |
-| [K481](../k/K481.md) | VERIFY | fsync() on a full store waits 30 s and returns EIO to most callers, where ENOSPC is owed at once | 1.0.7 |
+| [K481](../k/K481.md) | VERIFIED | fsync() on a full store waits 30 s and returns EIO to most callers, where ENOSPC is owed at once | 1.0.7 |
 | [K517](../k/K517.md) | VERIFIED | many calls hand the client's internal "no answer in time" to the program as EBUSY, where Linux has no EBUSY | 1.0.7 |
 | [K526](../k/K526.md) | OPEN | truncate() to a size beyond the largest file returns EIO instead of EFBIG | 1.0.7 |
 | [K693](../k/K693.md) | OPEN | stat() and rename() return ENOMEM on a mount that has written many files, with memory free: an 8 MiB client metadata budget is full | 1.0.7 |
@@ -678,7 +678,7 @@ A row is listed under every release or package in which its Track line places it
 | [K426](../k/K426.md) | FIXED | posix_fallocate() past the room claimed by another mount returned 0 on devel where ENOSPC was expected (test_b6_room_claimant, once) | no release |
 | [K427](../k/K427.md) | FIXED | unlink(), rmdir(), rename(), mkdir() and the first stat() of a file, and read() during a copy, sometimes take one heartbeat (about 50 ms) instead of about 1 ms | no release |
 | [K428](../k/K428.md) | CLOSED | a write ticket the server admitted stays "putting" for good when the client loses the admit answer: 8 to 12 tickets per 4 lost answers outstanding at unmount, never settled | no release |
-| [K429](../k/K429.md) | VERIFY | after the servers refuse an upload for good, the mount retries the failed flush without end and without pause, about 1,260 times a second in the test; the program is correctly told EIO | no release |
+| [K429](../k/K429.md) | VERIFIED | after the servers refuse an upload for good, the mount retries the failed flush without end and without pause, about 1,260 times a second in the test; the program is correctly told EIO | no release |
 | [K430](../k/K430.md) | FIXED | test_bench_cli fails on a slow disk: its 50 ms data window must hold more than one read | no release |
 | [K431](../k/K431.md) | FIXED | after its session is fenced, a mount cannot be stopped with client.sh stop or --force-discard; only SIGTERM to efs-fuse ends it | no release |
 | [K432](../k/K432.md) | FIXED | efs-fuse refuses to mount with 'cannot establish safe-stop control channel' when $TMPDIR is too long for its control socket path | no release |
