@@ -19,5 +19,5 @@ cd "$R/tree" || exit 2
 echo "$(date +%s) start build $(hostname -s)" >>"$R/times.txt"
 make -j16 all tests/faults/efsd tests/faults/symlink-replay-client tests/faults/flock-client tests/faults/fullwait-client >"$R/build.log" 2>&1 || { echo BUILDFAIL; exit 1; }
 echo "$(date +%s) end build $(hostname -s)" >>"$R/times.txt"
-for b in efsd efs-fuse efs-mgmt; do f=$b; [ -x $f ] || f=bin/$b; echo "BUILD $(hostname -s) $($f --version 2>/dev/null | head -1) $(sha256sum $f | cut -c1-16)"; done
+for b in efsd efs-fuse efs-mgmt; do f=$b; [ -x $f ] || f=bin/$b; echo "BUILD $(hostname -s) $(./$f --version 2>/dev/null | head -1) $(sha256sum $f | cut -c1-16)"; done
 ROW_LIMIT=${ROW_LIMIT:-1800} bash "$SD/../level2-104/rows.sh" "$R" "$L"

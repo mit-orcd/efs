@@ -1,4 +1,7 @@
-# 1.0.5.0 level 2 and release run: plan for the joined head (nothing started)
+# 1.0.5.0 level 2 and release run: plan for the joined head
+
+Level 2 ran at `43eac116e879534960188d9a68ce58ce1ae5e3a6`, not at the id in the commands below; results:
+[level2-105-results.md](../../docs/status/2027-01/level2-105-results.md). The release run has not started.
 
 Jan 1, 2027. Replaces the earlier draft of this file. Nothing here starts a run. Of `scripts/evidence/level2-105/`, the
 cells (`*.py`) and `host.sh` ran once as trials on node9900; `p1.sh`, `p2.sh` and `p3.sh` are copies, not run.
