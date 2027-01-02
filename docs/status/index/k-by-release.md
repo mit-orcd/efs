@@ -22,7 +22,7 @@ A row is listed under every release or package in which its Track line places it
 | 1.1 | 11 | 10 |
 | 1.2 | 34 | 34 |
 | 1.4 | 1 | 1 |
-| no release | 554 | 203 |
+| no release | 559 | 208 |
 
 ## 1.0.1 (15)
 
@@ -259,7 +259,7 @@ A row is listed under every release or package in which its Track line places it
 | --- | --- | --- | --- |
 | [K596](../k/K596.md) | OPEN | the mount checks up to seven times for the answers to an upload before it sleeps, and reads one fetched fragment's TCP answer with five recv() calls (cost not measured) | 1.4 |
 
-## no release (554)
+## no release (559)
 
 | Row | State | Title | Release |
 | --- | --- | --- | --- |
@@ -817,3 +817,8 @@ A row is listed under every release or package in which its Track line places it
 | [K694](../k/K694.md) | VERIFY | after a failed append to the Raft log a proposing thread can wait for good instead of getting EIO | no release |
 | [K697](../k/K697.md) | OPEN | a member whose fragment-location table is full takes the table's write lock on every read of a fragment that is not in it | no release |
 | [K698](../k/K698.md) | OPEN | the mount grows two lists by one element at a time while it prepares a REPORT, one of them under the lock all writers take | no release |
+| [K699](../k/K699.md) | OPEN | a server makes room for a message of up to 3 GiB from a connection that has not yet said who it is | no release |
+| [K700](../k/K700.md) | OPEN | an error or a stop while a server saves its list of nodes leaves that file short, and an error is not reported | no release |
+| [K701](../k/K701.md) | OPEN | any user on a server host can read the server's state, log and snapshot files, and temporary files are opened through a link if one is there | no release |
+| [K702](../k/K702.md) | OPEN | the release build does not use the compiler's and linker's protections against memory errors | no release |
+| [K703](../k/K703.md) | OPEN | three test programs put a file path into a shell command, so a path with a quote character runs as a command | no release |

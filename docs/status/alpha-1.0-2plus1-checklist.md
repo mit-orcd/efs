@@ -797,8 +797,13 @@ Historical October 22 legend (retained):
 | K696 | a member whose drive fails to read a fragment answers the client "not found", as if the fragment were not stored | server and client; the answer to a failed drive read | OPEN | no | [K696](k/K696.md) |
 | K697 | a member whose fragment-location table is full takes the table's write lock on every read of a fragment that is not in it | performance, server read path; lock | OPEN | no | [K697](k/K697.md) |
 | K698 | the mount grows two lists by one element at a time while it prepares a REPORT, one of them under the lock all writers take | performance, client write-back; allocation under a lock | OPEN | no | [K698](k/K698.md) |
+| K699 | a server makes room for a message of up to 3 GiB from a connection that has not yet said who it is | server, TCP receive path; limit before the declaration | OPEN | no | [K699](k/K699.md) |
+| K700 | an error or a stop while a server saves its list of nodes leaves that file short, and an error is not reported | server; saving a state file | OPEN | no | [K700](k/K700.md) |
+| K701 | any user on a server host can read the server's state, log and snapshot files, and temporary files are opened through a link if one is there | server and metadata store; file modes and temporary names | OPEN | no | [K701](k/K701.md) |
+| K702 | the release build does not use the compiler's and linker's protections against memory errors | build; compiler and linker flags | OPEN | no | [K702](k/K702.md) |
+| K703 | three test programs put a file path into a shell command, so a path with a quote character runs as a command | test tools only; not efsd, efs-mgmt or the mount | OPEN | no | [K703](k/K703.md) |
 
-Current counts: 80 FIXED / 285 VERIFIED / 19 VERIFY / 27 CLOSED / 9 DECIDED / 278 OPEN (698 rows).
+Current counts: 80 FIXED / 285 VERIFIED / 19 VERIFY / 27 CLOSED / 9 DECIDED / 283 OPEN (703 rows).
 <!-- K-REGISTER:END -->
 
 

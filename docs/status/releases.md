@@ -32,7 +32,7 @@ The isolated metadata engine, faster reads and writes on a mount, and repairs. I
 
 | Package | What it is for | State | Page |
 | --- | --- | --- | --- |
-| 1.0.5.1 (was 1.0.5, [D264](decisions.md)) | Astra's reviewed commits after 1.0.5.0 and the repair of K694 ([D270](decisions.md)). Five small speed changes ([D273](decisions.md)). RDMA speed: K671 is left; three rows were dropped by the 5 % rule, one was not reproduced. | In work since Jan 2, 2027. | [Closing page](2026-12/astra-105-closed-20261229.md) |
+| 1.0.5.1 (was 1.0.5, [D264](decisions.md)) | Astra's reviewed commits after 1.0.5.0 and the repair of K694 ([D270](decisions.md)). Five small speed changes ([D273](decisions.md)) and two server repairs ([D274](decisions.md)). RDMA speed: K671 is left; three rows were dropped by the 5 % rule, one was not reproduced. | In work since Jan 2, 2027. | [Closing page](2026-12/astra-105-closed-20261229.md) |
 | 1.0.6 | Speed on names: a second try of K608, and the unit test of K637. | None now; stays open ([D250](decisions.md)). | [Closing page](2026-12/grok-106-closed-20261229.md) |
 | 1.0.7 | Error numbers and time stamps as Linux gives them: K478, K517, K526, K412, K693 ([D269](decisions.md)), and K695 and K696 ([D272](decisions.md)). | Branch `astra/107`, beside 1.0.4. | [Closing page](2026-12/astra-107-closed-20261229.md) |
 | 1.0.8 | Many readers on one mount: K604, K607, K665, K667; K322 measured only. | Closed Dec 30, 2026; no change kept. Joined after 1.0.4. | [Closing page](2026-12/grok-108-closed-20261230.md) |
