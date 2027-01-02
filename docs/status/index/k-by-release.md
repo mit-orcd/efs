@@ -812,4 +812,4 @@ A row is listed under every release or package in which its Track line places it
 | [K690](../k/K690.md) | OPEN | test_k208_shrink_beside_fsync can report "tested nothing" by chance, so a release run can turn red with no defect | no release |
 | [K691](../k/K691.md) | VERIFIED | test_d173_start_order fails: a killed joiner leaves no durability record where the cell expects one | no release |
 | [K692](../k/K692.md) | OPEN | the take-over of a 1.0.1 store's durability record cannot be reached any more and is still in the source | no release |
-| [K694](../k/K694.md) | OPEN | after a failed append to the Raft log a proposing thread can wait for good instead of getting EIO | no release |
+| [K694](../k/K694.md) | VERIFY | after a failed append to the Raft log a proposing thread can wait for good instead of getting EIO | no release |
