@@ -24,6 +24,10 @@ A speed release with two changes in the mount's reading: K668 and the first part
 
 A repair release: see the notes for what it repairs and what is left. K593 is not in it. Released Dec 30, 2026. [Release notes](../release-notes/alpha-1.0.4.md).
 
+### Alpha 1.0.5.0
+
+The isolated metadata engine, faster reads and writes on a mount, and repairs. It does not open the stores of 1.0.4. Released Jan 2, 2027. [Release notes](../release-notes/alpha-1.0.5.0.md).
+
 ## Packages
 
 | Package | What it is for | State | Page |

@@ -1,6 +1,9 @@
-# efs 1.0.5.0 alpha (draft, not released)
+# EFS alpha 1.0.5.0: release notes
 
-Draft, not released and not tagged. Every claim names its K row or decision.
+**Alpha 1.0.5.0, tag `v1.0.5.0-alpha`.** Use disposable data on a trusted network, as with [alpha 1.0](alpha-1.0.md). It brings the
+isolated metadata engine, faster reads and writes on a mount, and repairs. **It does not open the stores of 1.0.4 or earlier.** The code
+tested is that of commit `5b7c4a916bc1`; the tagged commit has the same source, Makefile and tests and differs in documents and
+measurement scripts only. The [1.0.4 notes](alpha-1.0.4.md) stay true unless this page says otherwise.
 
 ## Upgrading from 1.0.4
 
@@ -96,26 +99,29 @@ Draft, not released and not tagged. Every claim names its K row or decision.
 - **Large sequential writes, small unaligned writes and small unaligned reads on one mount are faster than in the build before the
   performance work** (D267). Large sequential reads are about the same. IOR, medians in MiB/s, from process start to exit:
 
-  | Transport | Case | Before | After | Change |
+  | Transport | Case | Before | 1.0.5.0 | Change |
   |---|---|---:|---:|---:|
-  | RDMA | easy write | 754.50 | 1,462.48 | +93.8 % |
-  | RDMA | easy read | 6,448.71 | 6,714.33 | +4.1 % |
-  | RDMA | hard write | 47.57 | 136.61 | +187.1 % |
-  | RDMA | hard read | 933.76 | 2,564.94 | +174.7 % |
-  | TCP over IB | easy write | 713.23 | 1,382.17 | +93.8 % |
-  | TCP over IB | easy read | 5,568.57 | 5,668.06 | +1.8 % |
-  | TCP over IB | hard write | 40.00 | 131.45 | +228.6 % |
-  | TCP over IB | hard read | 515.48 | 2,134.11 | +314.0 % |
+  | RDMA | easy write | 759.69 | 1,436.62 | +89.1 % |
+  | RDMA | easy read | 6,707.63 | 6,716.73 | +0.1 % |
+  | RDMA | hard write | 50.14 | 135.65 | +170.6 % |
+  | RDMA | hard read | 1,044.73 | 2,565.00 | +145.5 % |
+  | TCP over IB | easy write | 717.88 | 1,411.91 | +96.7 % |
+  | TCP over IB | easy read | 5,567.68 | 5,769.23 | +3.6 % |
+  | TCP over IB | hard write | 42.13 | 124.19 | +194.8 % |
+  | TCP over IB | hard read | 533.81 | 2,173.20 | +307.1 % |
 
-  - **Conditions.** Astra's measurement, Jan 1, 2027: three servers, 2+1 protection, 128 KiB chunks, one mount with 16 IOR processes,
-    one NVMe drive per server, trimmed shortly before. One server led both metadata groups. Two suites per build in alternating order, three repetitions each, so six per
-    figure. The servers were reserved for the run; other sessions' builds and tests ran on the host with the mount.
-  - **Builds.** Before is `7a1711b8fcea`, a development build with protocol 33, not 1.0.4. After is `15c3066e45ef`, the performance
-    branch, which is part of 1.0.5.0. The merged version has further changes in the same code and was not measured.
-  - **Spread.** In the easy write, hard write and hard read cases the slowest run after was faster than the fastest run before. In the
-    easy read case it was not, so no gain is claimed there. The figures compare whole builds, not single changes.
-  - Source: `review-20261217/out/astra2-full-efs-three-20261231/ior-confirm/results.md` at `16e1f44f35` on branch
-    `astra/ior-write-path-20261231`.
+  - **Conditions.** Measured Jan 2, 2027: three servers, 2+1 protection, 128 KiB chunks, one mount with 16 IOR processes, one NVMe
+    drive per server, trimmed the same night. One server led both metadata groups. Two suites per build in alternating order, three
+    repetitions each, so six per figure. The servers were reserved for the run. The host with the mount was also reserved for
+    another session's test cluster (K380); how much it used is not known. Every byte was read back and compared after a new mount.
+  - **Builds.** Before is `7a1711b8fcea`, a development build with protocol 33, **not 1.0.4**. 1.0.5.0 is `5b7c4a916bc1`. The figures
+    compare whole builds, not single changes.
+  - **Spread.** In the easy write, hard write and hard read cases the slowest run of 1.0.5.0 was faster than the fastest run before.
+    In the easy read case it was not, so no gain is claimed there. Some runs of the build before were much faster than their
+    neighbours (hard write up to 100.65, hard read up to 1,385.65); why is not known.
+  - All runs, the conditions and how to repeat them: [IOR comparison](../status/2027-01/ior-confirm-105.md). An earlier run on the
+    performance branch alone gave similar gains (Astra, `review-20261217/out/astra2-full-efs-three-20261231/ior-confirm/` on branch
+    `astra/ior-write-path-20261231`).
 
 ## What was tested
 
