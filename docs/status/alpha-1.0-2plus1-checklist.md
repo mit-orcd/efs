@@ -768,14 +768,14 @@ Historical October 22 legend (retained):
 | K667 | one program reading a file in order waits for most reads while twenty other reads on the same open file come between them | performance, a cost the repair brought | OPEN | unstated | [K667](k/K667.md) |
 | K668 | a read() answered from the mount's own cache still asks a server for the file's attributes first: about 100 of 103 µs for 4 KiB | performance, measured | VERIFIED | no | [K668](k/K668.md) |
 | K669 | creating a file sends the create request to the server twice, first only to ask whether it is already known | performance, measured | OPEN | no | [K669](k/K669.md) |
-| K670 | efs-bench over RDMA sets up no connection, and its last line still says BENCH_OK | benchmark tool; no mount is affected | VERIFY | no | [K670](k/K670.md) |
+| K670 | efs-bench ends with the line BENCH_OK after a run that moved no data | benchmark tool; no mount is affected | VERIFY | no | [K670](k/K670.md) |
 | K671 | eight readers are slower on eight files of one directory than on one shared file: 0.764 against 1.404 GiB/s (RDMA, 64 KiB reads) | client read path, many files | OPEN | no | [K671](k/K671.md) |
 | K672 | open() or stat() of a name that is already waiting when the mount learns it is shut out returns EIO only after its full 30 s | client, time to an error on a fenced mount | OPEN | no | [K672](k/K672.md) |
 | K673 | two 2,000-call windows in a directory past 65,536 entries had a server writing about 360 to 400 KB of its find and statistics catalogue per call; three later windows of creates wrote none | metadata database, the .efs query catalogue; drive bytes | OPEN | no | [K673](k/K673.md) |
 | K674 | in efs_export_unlink_name_ex() an `if (ptab != dtab)` has lost its body, so removing a name whose rows share one table runs on into the flat-table path | client metadata table, dead or misleading control flow | VERIFIED | no | [K674](k/K674.md) |
 | K675 | read() on a file the mount has to itself rests on a proof up to 1 s old: a mount shut out while it runs can return older bytes that long, and the mount asks again every second | client and metadata, a better design wanted | OPEN | no | [K675](k/K675.md) |
 | K676 | fallocate() and posix_fallocate() can grow a file one byte past the size at which ftruncate() gives EFBIG | client; error code of a call at the size limit | VERIFIED | no | [K676](k/K676.md) |
-| K677 | a member that fails to read a fragment from its own drive answers "not found" and logs nothing | server; a failed drive read is reported as a missing fragment | VERIFY | no | [K677](k/K677.md) |
+| K677 | a member that fails to read a fragment from its own drive logs nothing and counts it as a plain miss | server; a failed drive read is reported as a missing fragment | VERIFIED | no | [K677](k/K677.md) |
 | K678 | many programs that create files through one mount wait for one of the mount's 16 places for operations in progress | performance; creates from one mount into many directories | OPEN | no | [K678](k/K678.md) |
 | K679 | mkdir() in a directory another process has just removed answers ENOENT, but the server first writes entries to its log, built from a row it never read | server; useless log entries with undefined content; by source and one unit | OPEN | no | [K679](k/K679.md) |
 | K680 | read() calls that wait for silent servers hold the mount's fetch workers and request threads: other calls on that mount wait too | client, read path; waiting time of unrelated calls | OPEN | no | [K680](k/K680.md) |
@@ -793,8 +793,10 @@ Historical October 22 legend (retained):
 | K692 | the take-over of a 1.0.1 store's durability record cannot be reached any more and is still in the source | dead code | OPEN | no | [K692](k/K692.md) |
 | K693 | stat() and rename() return ENOMEM on a mount that has written many files, with memory free: an 8 MiB client metadata budget is full | client, error numbers, resource limit that fills with files written on the mount | OPEN | no | [K693](k/K693.md) |
 | K694 | after a failed append to the Raft log a proposing thread can wait for good instead of getting EIO | metadata server, Raft log, missing wake-up after a write error | OPEN | no | [K694](k/K694.md) |
+| K695 | efs-bench's network mode over RDMA sets up no connection to a formed cluster | benchmark tool; no mount is affected | OPEN | no | [K695](k/K695.md) |
+| K696 | a member whose drive fails to read a fragment answers the client "not found", as if the fragment were not stored | server and client; the answer to a failed drive read | OPEN | no | [K696](k/K696.md) |
 
-Current counts: 80 FIXED / 282 VERIFIED / 21 VERIFY / 27 CLOSED / 9 DECIDED / 275 OPEN (694 rows).
+Current counts: 80 FIXED / 283 VERIFIED / 20 VERIFY / 27 CLOSED / 9 DECIDED / 277 OPEN (696 rows).
 <!-- K-REGISTER:END -->
 
 
