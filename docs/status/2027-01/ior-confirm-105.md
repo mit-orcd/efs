@@ -7,6 +7,13 @@ Astra's method for base against `15c3066e45ef` (branch `astra/ior-write-path-202
 `review-20261217/out/astra2-full-efs-three-20261231/ior-confirm/`). Four suites in the order base,
 candidate, base, candidate measure the whole build change; they cannot isolate single changes.
 
+**Against [D269](../decisions/2027-01.md#d269-jan-2-2027-1050-is-tagged-after-the-ior-run-on-the-merged-version-passes-k693-goes-into-107),
+the tag condition: PASS.** Every readback was right. In easy write, hard write and hard read, on both
+transports, the slowest candidate run is faster than the fastest base run. The easy-read median is above
+the base on both (+0.1%, +3.6%). The conditions held: drives over 3,000 MB/s before and after and
+trimmed, the three server hosts held alone, no suite cut short. The run ended before this session read
+D269; the criteria were set before any figure was known.
+
 ## Result
 
 Throughput in MiB/s, MPI launch through exit. Suite columns are medians of three repetitions; the
