@@ -1,0 +1,3 @@
+# level2-105 K106 and K109, a free fcstor003-006 host (mount host): split of paths.list for one host (rows.sh format). Same commands; see paths.list for the comments.
+K106|for i in $(seq 1 30); do K106_QUOTA=16G python3 tests/test_k106_halt_fsync_live.py || exit $?; done
+K109|EFS_TRANSPORT=tcp python3 tests/test_k109_stalled_member_unmount.py

@@ -1,0 +1,44 @@
+# level2-105 rows: "name|command", run in order by rows.sh in the built tree. Needs RDMA_DEV and RDMA_IP for the rdma rows.
+# Transport: each TCP row sets EFS_TRANSPORT=tcp (host.sh exports it); RDMA rows set EFS_TRANSPORT=rdma.
+# RDMA rows without EFS_TEST_HOST run on 127.0.0.1 with EFS_RDMA_DEV (trial on node9900 at 1373b33dc8). K109 has no RDMA
+# form: its driver sets EFS_TRANSPORT=tcp. $L105 and $RUNDIR are exported by host.sh.
+# buffered write and flush
+w-flush-tcp|EFS_TRANSPORT=tcp python3 tests/test_k273_write_past_append.py
+w-flush-rdma|EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV python3 tests/test_k273_write_past_append.py
+# parked PUTs (a mounted slot PUT; the park itself is the unit tests/test_k176_flush_park.py)
+park-tcp|EFS_TRANSPORT=tcp python3 tests/test_k249_slot_put_mounted.py
+park-rdma|EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV EFS_TEST_HOST=$RDMA_IP python3 tests/test_k249_slot_put_mounted.py
+# direct and buffered read (rd-buf: a read waits for silent members)
+rd-buf-tcp|EFS_TRANSPORT=tcp python3 tests/test_k559_mounted.py
+rd-buf-rdma|EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV EFS_TEST_HOST=$RDMA_IP python3 tests/test_k559_mounted.py
+# metadata RPCs (read side: metadata server slow with the file's size) and create
+md-rpc-tcp|EFS_TRANSPORT=tcp python3 tests/test_k684_mounted.py
+md-rpc-rdma|EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV EFS_TEST_HOST=$RDMA_IP python3 tests/test_k684_mounted.py
+create-tcp|RENAME_LAYOUT=hashed python3 scripts/evidence/rename-over-dir/window.py even create
+create-rdma|EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV EFS_TEST_HOST=$RDMA_IP RENAME_LAYOUT=hashed python3 scripts/evidence/rename-over-dir/window.py even create
+# directory listing on a mount (readdir after removals)
+readdir-tcp|EFS_TRANSPORT=tcp python3 tests/test_k522_rewind_mounted.py
+readdir-rdma|EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV python3 tests/test_k522_rewind_mounted.py
+# full store: a refused append at the last close
+full-tcp|EFS_TRANSPORT=tcp python3 tests/test_k625_refused_append.py
+full-rdma|EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV EFS_TEST_HOST=$RDMA_IP python3 tests/test_k625_refused_append.py
+# member restart and store open on a mount (store open of 1.0.4 stores is the release run's refusal cell)
+restart-tcp-4|EFS_TRANSPORT=tcp python3 tests/test_r6_k383_mounted_restart.py --members 4
+restart-tcp-6|EFS_TRANSPORT=tcp python3 tests/test_r6_k383_mounted_restart.py --members 6
+restart-rdma-4|EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV python3 tests/test_r6_k383_mounted_restart.py --members 4
+restart-rdma-6|EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV python3 tests/test_r6_k383_mounted_restart.py --members 6
+# unmount: a second SIGTERM and SIGHUP while efs-fuse finishes its unmount
+unmount-term|EFS_TRANSPORT=tcp python3 tests/test_k614_second_signal.py TERM
+unmount-hup|EFS_TRANSPORT=tcp python3 tests/test_k614_second_signal.py HUP
+# one member stopped while it holds a fragment PUT (fault build, 3 members)
+member-stop-tcp|EFS_TRANSPORT=tcp MEMBER_PROOF=1 python3 scripts/evidence/member-fault-102/held_put.py stop
+member-stop-rdma|EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV EFS_TEST_HOST=$RDMA_IP K106_TRANSPORT=rdma MEMBER_PROOF=1 python3 scripts/evidence/member-fault-102/held_put.py stop
+# K106 (30 runs of the live halt-fsync test, quota 16G) and K109 (clean unmount beside a stalled member)
+K106|for i in $(seq 1 30); do K106_QUOTA=16G python3 tests/test_k106_halt_fsync_live.py || exit $?; done
+K109|EFS_TRANSPORT=tcp python3 tests/test_k109_stalled_member_unmount.py
+# O_DIRECT and plain I/O, directory totals, RDMA byte counters
+paths-io-tcp|python3 $L105/paths_io.py . $RUNDIR --transport tcp
+paths-io-rdma|EFS_RDMA_DEV=$RDMA_DEV EFS_TEST_HOST=$RDMA_IP python3 $L105/paths_io.py . $RUNDIR --transport rdma
+# held COMMIT (K683) and unmount during writes with efs-fuse under tsan
+commit-hold|python3 $L105/commit_hold.py . $RUNDIR
+tsan-unmount|python3 $L105/tsan_unmount.py . $RUNDIR

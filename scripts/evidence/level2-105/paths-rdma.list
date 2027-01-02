@@ -1,0 +1,17 @@
+# level2-105 RDMA rows, fstor007 or node9900 (RDMA_DEV=mlx5_0 there): split of paths.list for one host (rows.sh format). Same commands; see paths.list for the comments.
+w-flush-rdma|EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV python3 tests/test_k273_write_past_append.py
+# the driver needs an EFS_FAULTS client (own tree) and sets TCP itself: in that copy only its line becomes a default; 77 is NOTRUN
+park-rdma|F=$RUNDIR/ftree; mkdir $F && git -C ~/orcd/scratch/efs/efs-src.git archive src/${EFS_GIT_ID}-tree | tar -x -C $F && sed -i "s/env\['EFS_TRANSPORT'\] = 'tcp'/env.setdefault('EFS_TRANSPORT', 'tcp')/" $F/tests/test_k249_slot_put_mounted.py && [ $(grep -c "env.setdefault('EFS_TRANSPORT', 'tcp')" $F/tests/test_k249_slot_put_mounted.py) = 1 ] && grep -n "env.setdefault('EFS_TRANSPORT'" $F/tests/test_k249_slot_put_mounted.py && make -C $F -j16 fault-gate-bins >$RUNDIR/fbuild.log 2>&1 && EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV EFS_TEST_HOST=$RDMA_IP python3 $F/tests/test_k249_slot_put_mounted.py --work $TMPDIR/efs-K249-w --out $RUNDIR/park-out --build-root $F --source-id $EFS_SOURCE_ID
+rd-buf-rdma|EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV EFS_TEST_HOST=$RDMA_IP python3 tests/test_k559_mounted.py
+md-rpc-rdma|EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV EFS_TEST_HOST=$RDMA_IP python3 tests/test_k684_mounted.py
+# window.py sets TCP itself: a copy beside it without that one setting
+create-rdma|W=scripts/evidence/rename-over-dir/window; sed "s/EFS_TRANSPORT='tcp', //" $W.py >${W}_rdma.py; diff $W.py ${W}_rdma.py >$RUNDIR/window.diff; cat $RUNDIR/window.diff; [ $(grep -c "^>" $RUNDIR/window.diff) = 1 ] && EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV EFS_TEST_HOST=$RDMA_IP RENAME_LAYOUT=hashed python3 ${W}_rdma.py even create
+full-rdma|EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV EFS_TEST_HOST=$RDMA_IP python3 tests/test_k625_refused_append.py
+member-stop-rdma|EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV EFS_TEST_HOST=$RDMA_IP K106_TRANSPORT=rdma MEMBER_PROOF=1 python3 scripts/evidence/member-fault-102/held_put.py stop
+paths-io-rdma|EFS_RDMA_DEV=$RDMA_DEV EFS_TEST_HOST=$RDMA_IP python3 $L105/paths_io.py . $RUNDIR --transport rdma
+readdir-rdma|EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV python3 tests/test_k522_rewind_mounted.py
+restart-rdma-4|EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV python3 tests/test_r6_k383_mounted_restart.py --members 4
+restart-rdma-6|EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV python3 tests/test_r6_k383_mounted_restart.py --members 6
+# TCP, here because they need gdb to attach (ptrace_scope=0; node9900 and node9901 refuse)
+unmount-term|EFS_TRANSPORT=tcp python3 tests/test_k614_second_signal.py TERM
+unmount-hup|EFS_TRANSPORT=tcp python3 tests/test_k614_second_signal.py HUP
