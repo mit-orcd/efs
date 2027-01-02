@@ -29,6 +29,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D272 (Jan 2, 2027): K695 and K696 go into 1.0.7
+Full text: [decisions/2027-01.md](decisions/2027-01.md#d272-jan-2-2027-k695-and-k696-go-into-107)
+## D271 (Jan 2, 2027): a release tag names three highlights and its notes; the six pushed tags are re-made so
+Full text: [decisions/2027-01.md](decisions/2027-01.md#d271-jan-2-2027-a-release-tag-names-three-highlights-and-its-notes-the-six-pushed-tags-are-re-made-so)
 ## D270 (Jan 2, 2027): the join of Astra's reviewed commits and the repair of K694 go into 1.0.5.1
 Full text: [decisions/2027-01.md](decisions/2027-01.md#d270-jan-2-2027-the-join-of-astras-reviewed-commits-and-the-repair-of-k694-go-into-1051)
 ## D269 (Jan 2, 2027): 1.0.5.0 is tagged after the IOR run on the merged version passes; K693 goes into 1.0.7

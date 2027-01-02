@@ -333,6 +333,56 @@ static void test_nested_hold_wait(void)
     rmtree(g_dir);
 }
 
+/* No sync runs if the final owner fails to write. Earlier waiters must
+ * still see the failure and must never publish their deferred entries. */
+static void test_nested_hold_append_error(void)
+{
+    struct efs_raft_disk *d = efs_raft_disk_open(g_dir, EFS_RAFT_DISK_SYNC);
+    CHECK(d != NULL, "open failed-append test log");
+    if (!d) return;
+    struct efs_raft_store *s = efs_raft_disk_group(d, EFS_RAFT_GROUP_SHARD);
+    CHECK(efs_raft_disk_sync_hold(d) == EFS_OK, "first hold");
+    CHECK(efs_raft_disk_sync_hold(d) == EFS_OK, "last hold");
+    CHECK(st_append(s, 1, 1, "pending") == EFS_OK, "append under hold");
+    struct release_wait_test t = { .disk = d };
+    pthread_t thread;
+    int created = pthread_create(&thread, NULL, release_wait_thread, &t);
+    CHECK(!created, "start deferred waiter");
+    if (!created) {
+        unsigned i;
+        for (i = 0; i < 1000 && efs_raft_disk_sync_depth(d) != 1; i++)
+            usleep(1000);
+        CHECK(efs_raft_disk_sync_depth(d) == 1, "first owner is waiting");
+        pthread_mutex_lock(&d->mu);
+        int fd = d->fd;
+        d->fd = -1;
+        pthread_mutex_unlock(&d->mu);
+        int rc = st_append(s, 2, 1, "refused");
+        pthread_mutex_lock(&d->mu);
+        d->fd = fd;
+        pthread_mutex_unlock(&d->mu);
+        CHECK(rc == EFS_ERR_IO, "last append fails");
+        CHECK(efs_raft_disk_sync_release(d) == EFS_ERR_IO, "last release sees failed log");
+        for (i = 0; i < 1000 && !__atomic_load_n(&t.done, __ATOMIC_ACQUIRE); i++)
+            usleep(1000);
+        if (!__atomic_load_n(&t.done, __ATOMIC_ACQUIRE)) {
+            CHECK(0, "append failure did not wake the deferred waiter");
+            pthread_mutex_lock(&d->mu);
+            pthread_cond_broadcast(&d->cv); /* let a failing test finish */
+            pthread_mutex_unlock(&d->mu);
+        }
+        pthread_join(thread, NULL);
+        CHECK(t.rc == EFS_ERR_IO, "earlier waiter sees failed log");
+        CHECK(efs_raft_disk_sync_depth(d) == 0, "both holds released");
+        CHECK(s->durable_index(s) == 0, "neither entry is durable");
+    } else {
+        (void)efs_raft_disk_sync_release(d);
+        (void)efs_raft_disk_sync_release(d);
+    }
+    efs_raft_disk_close(d);
+    rmtree(g_dir);
+}
+
 /* --- durability ------------------------------------------------------ */
 
 static void test_reopen(void)
@@ -1442,6 +1492,7 @@ int main(int argc, char **argv)
     RUN(test_matches_mem);
     RUN(test_hold_covers_batch);
     RUN(test_nested_hold_wait);
+    RUN(test_nested_hold_append_error);
     RUN(test_reopen);
     RUN(test_truncate_persists);
     RUN(test_torn_tail);
