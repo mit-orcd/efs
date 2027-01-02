@@ -792,11 +792,11 @@ Historical October 22 legend (retained):
 | K691 | test_d173_start_order fails: a killed joiner leaves no durability record where the cell expects one | start of a server after an interrupted join; cause unknown, test or product | VERIFIED | yes | [K691](k/K691.md) |
 | K692 | the take-over of a 1.0.1 store's durability record cannot be reached any more and is still in the source | dead code | OPEN | no | [K692](k/K692.md) |
 | K693 | stat() and rename() return ENOMEM on a mount that has written many files, with memory free: an 8 MiB client metadata budget is full | client, error numbers, resource limit that fills with files written on the mount | OPEN | no | [K693](k/K693.md) |
-| K694 | after a failed append to the Raft log a proposing thread can wait for good instead of getting EIO | metadata server, Raft log, missing wake-up after a write error | OPEN | no | [K694](k/K694.md) |
+| K694 | after a failed append to the Raft log a proposing thread can wait for good instead of getting EIO | metadata server, Raft log, missing wake-up after a write error | VERIFY | no | [K694](k/K694.md) |
 | K695 | efs-bench's network mode over RDMA sets up no connection to a formed cluster | benchmark tool; no mount is affected | OPEN | no | [K695](k/K695.md) |
 | K696 | a member whose drive fails to read a fragment answers the client "not found", as if the fragment were not stored | server and client; the answer to a failed drive read | OPEN | no | [K696](k/K696.md) |
 
-Current counts: 80 FIXED / 283 VERIFIED / 20 VERIFY / 27 CLOSED / 9 DECIDED / 277 OPEN (696 rows).
+Current counts: 80 FIXED / 283 VERIFIED / 21 VERIFY / 27 CLOSED / 9 DECIDED / 276 OPEN (696 rows).
 <!-- K-REGISTER:END -->
 
 

@@ -280,6 +280,7 @@ static int log_write_locked(struct efs_raft_disk *d, uint8_t type,
     rc = write_all(d->fd, d->rec, len, d->bytes);
     if (rc != EFS_OK) {
         d->io_failed = 1;
+        pthread_cond_broadcast(&d->cv); /* K694: no sync will follow to wake release_wait */
         return rc;
     }
     d->bytes += len;

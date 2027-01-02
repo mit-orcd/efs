@@ -368,3 +368,4 @@ K676	c	-	-	-	-	tcp	0	0
 K408	c	-	-	-	-	tcp	0	0
 K530	c	-	-	-	-	tcp	0	0
 K517	c	-	-	-	-	tcp	0	0
+K694	b	G	test_raft_store	-	-	tcp	3	30
