@@ -11,7 +11,7 @@ A row is listed under every release or package in which its Track line places it
 | 1.0.3 | 2 | 0 |
 | 1.0.4 | 33 | 33 |
 | 1.0.6 | 2 | 2 |
-| 1.0.7 | 6 | 5 |
+| 1.0.7 | 8 | 7 |
 | 1.0.8 | 5 | 5 |
 | 1.0.9 | 6 | 4 |
 | 1.0.10 | 4 | 4 |
@@ -22,7 +22,7 @@ A row is listed under every release or package in which its Track line places it
 | 1.1 | 11 | 10 |
 | 1.2 | 34 | 34 |
 | 1.4 | 1 | 1 |
-| no release | 554 | 204 |
+| no release | 552 | 202 |
 
 ## 1.0.1 (15)
 
@@ -123,7 +123,7 @@ A row is listed under every release or package in which its Track line places it
 | [K608](../k/K608.md) | OPEN | rename() in one directory makes several requests one after another and asks the server for the parent directory twice | 1.0.6 |
 | [K637](../k/K637.md) | OPEN | `unlink()` and rename into another directory make the client rescan every entry of the directory and of each ancestor | 1.0.6 |
 
-## 1.0.7 (6)
+## 1.0.7 (8)
 
 | Row | State | Title | Release |
 | --- | --- | --- | --- |
@@ -133,6 +133,8 @@ A row is listed under every release or package in which its Track line places it
 | [K517](../k/K517.md) | VERIFIED | many calls hand the client's internal "no answer in time" to the program as EBUSY, where Linux has no EBUSY | 1.0.7 |
 | [K526](../k/K526.md) | OPEN | truncate() to a size beyond the largest file returns EIO instead of EFBIG | 1.0.7 |
 | [K693](../k/K693.md) | OPEN | stat() and rename() return ENOMEM on a mount that has written many files, with memory free: an 8 MiB client metadata budget is full | 1.0.7 |
+| [K695](../k/K695.md) | OPEN | efs-bench's network mode over RDMA sets up no connection to a formed cluster | 1.0.7 |
+| [K696](../k/K696.md) | OPEN | a member whose drive fails to read a fragment answers the client "not found", as if the fragment were not stored | 1.0.7 |
 
 ## 1.0.8 (5)
 
@@ -257,7 +259,7 @@ A row is listed under every release or package in which its Track line places it
 | --- | --- | --- | --- |
 | [K596](../k/K596.md) | OPEN | the mount checks up to seven times for the answers to an upload before it sleeps, and reads one fetched fragment's TCP answer with five recv() calls (cost not measured) | 1.4 |
 
-## no release (554)
+## no release (552)
 
 | Row | State | Title | Release |
 | --- | --- | --- | --- |
@@ -813,5 +815,3 @@ A row is listed under every release or package in which its Track line places it
 | [K691](../k/K691.md) | VERIFIED | test_d173_start_order fails: a killed joiner leaves no durability record where the cell expects one | no release |
 | [K692](../k/K692.md) | OPEN | the take-over of a 1.0.1 store's durability record cannot be reached any more and is still in the source | no release |
 | [K694](../k/K694.md) | VERIFY | after a failed append to the Raft log a proposing thread can wait for good instead of getting EIO | no release |
-| [K695](../k/K695.md) | OPEN | efs-bench's network mode over RDMA sets up no connection to a formed cluster | no release |
-| [K696](../k/K696.md) | OPEN | a member whose drive fails to read a fragment answers the client "not found", as if the fragment were not stored | no release |
