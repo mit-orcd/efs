@@ -149,7 +149,10 @@ The drivers, settings, slot map and workloads are otherwise Astra's.
 
 ## Repeat
 
-Scripts are in `scripts/evidence/ior105/`. Needs the Astra branch locally, the shared ORCD socket and
+Scripts: [stage.py](../../../scripts/evidence/ior105/stage.py),
+[build.sh](../../../scripts/evidence/ior105/build.sh), [drive.sh](../../../scripts/evidence/ior105/drive.sh),
+[suites.sh](../../../scripts/evidence/ior105/suites.sh), [check.py](../../../scripts/evidence/ior105/check.py),
+[table.py](../../../scripts/evidence/ior105/table.py). Needs the Astra branch locally, the shared ORCD socket and
 tracker holds on the four hosts (three members `performance`, fcstor003 `cluster`), free ports 26600
 to 26602, and an empty `/tmp/efs/mounts/ior105` (mode 700) on fcstor003.
 
