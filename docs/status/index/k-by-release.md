@@ -22,7 +22,7 @@ A row is listed under every release or package in which its Track line places it
 | 1.1 | 11 | 10 |
 | 1.2 | 34 | 34 |
 | 1.4 | 1 | 1 |
-| no release | 551 | 202 |
+| no release | 554 | 204 |
 
 ## 1.0.1 (15)
 
@@ -257,7 +257,7 @@ A row is listed under every release or package in which its Track line places it
 | --- | --- | --- | --- |
 | [K596](../k/K596.md) | OPEN | the mount checks up to seven times for the answers to an upload before it sleeps, and reads one fetched fragment's TCP answer with five recv() calls (cost not measured) | 1.4 |
 
-## no release (551)
+## no release (554)
 
 | Row | State | Title | Release |
 | --- | --- | --- | --- |
@@ -795,12 +795,12 @@ A row is listed under every release or package in which its Track line places it
 | [K660](../k/K660.md) | OPEN | a server applies a write from a client that holds no right to the file: publish with grant 0 is accepted, setattr asks no grant | no release |
 | [K661](../k/K661.md) | OPEN | a plain raft-resync merges into a damaged store and keeps what it wrongly shows, and nothing says why the store could not be read | no release |
 | [K666](../k/K666.md) | OPEN | raft-status does not count the REPORT records a server refused | no release |
-| [K670](../k/K670.md) | VERIFY | efs-bench over RDMA sets up no connection, and its last line still says BENCH_OK | no release |
+| [K670](../k/K670.md) | VERIFY | efs-bench ends with the line BENCH_OK after a run that moved no data | no release |
 | [K671](../k/K671.md) | OPEN | eight readers are slower on eight files of one directory than on one shared file: 0.764 against 1.404 GiB/s (RDMA, 64 KiB reads) | no release |
 | [K672](../k/K672.md) | OPEN | open() or stat() of a name that is already waiting when the mount learns it is shut out returns EIO only after its full 30 s | no release |
 | [K673](../k/K673.md) | OPEN | two 2,000-call windows in a directory past 65,536 entries had a server writing about 360 to 400 KB of its find and statistics catalogue per call; three later windows of creates wrote none | no release |
 | [K674](../k/K674.md) | VERIFIED | in efs_export_unlink_name_ex() an `if (ptab != dtab)` has lost its body, so removing a name whose rows share one table runs on into the flat-table path | no release |
-| [K677](../k/K677.md) | VERIFY | a member that fails to read a fragment from its own drive answers "not found" and logs nothing | no release |
+| [K677](../k/K677.md) | VERIFIED | a member that fails to read a fragment from its own drive logs nothing and counts it as a plain miss | no release |
 | [K678](../k/K678.md) | OPEN | many programs that create files through one mount wait for one of the mount's 16 places for operations in progress | no release |
 | [K680](../k/K680.md) | OPEN | read() calls that wait for silent servers hold the mount's fetch workers and request threads: other calls on that mount wait too | no release |
 | [K683](../k/K683.md) | VERIFIED | fsync() takes 60 s when a server takes no connection any more and stops while it holds the call's COMMIT | no release |
@@ -812,3 +812,6 @@ A row is listed under every release or package in which its Track line places it
 | [K690](../k/K690.md) | OPEN | test_k208_shrink_beside_fsync can report "tested nothing" by chance, so a release run can turn red with no defect | no release |
 | [K691](../k/K691.md) | VERIFIED | test_d173_start_order fails: a killed joiner leaves no durability record where the cell expects one | no release |
 | [K692](../k/K692.md) | OPEN | the take-over of a 1.0.1 store's durability record cannot be reached any more and is still in the source | no release |
+| [K694](../k/K694.md) | OPEN | after a failed append to the Raft log a proposing thread can wait for good instead of getting EIO | no release |
+| [K695](../k/K695.md) | OPEN | efs-bench's network mode over RDMA sets up no connection to a formed cluster | no release |
+| [K696](../k/K696.md) | OPEN | a member whose drive fails to read a fragment answers the client "not found", as if the fragment were not stored | no release |
