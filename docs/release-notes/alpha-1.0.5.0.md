@@ -15,9 +15,9 @@ Draft, not released and not tagged. Every claim names its K row or decision; **G
 
 - **Metadata engine.** 1.0.5.0 starts using the isolated metadata engine (D264), with the repairs of the consolidation (D266, below).
   For a cluster that stores files:
-  - Nothing new to configure: the servers start, stop and mount with the same commands and options as in 1.0.4. The stores are new
+  - Nothing new to configure: servers and mounts start and stop with the same commands and options as in 1.0.4. The stores are new
     (see above).
-  - The exit record of a server, `mdraft/log/efsd.exit`, has one more field: `metadata_persist=done` after an orderly stop.
+  - The exit record of a server, `log/efsd.exit` under its storage root, has one more field: `metadata_persist=done` after an orderly stop.
   - K671 (what was left in 1.0.5) is in 1.0.5.1 (D264).
 - **New: a cluster that holds only metadata** ([guide](../using/metadata-only-cluster.md)). `efsd --metadata-only` runs three members with
   one control directory each and no file data, to try or measure the namespace and Raft alone. It cannot be mounted and cannot store file
