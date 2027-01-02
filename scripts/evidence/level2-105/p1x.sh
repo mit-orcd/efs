@@ -34,6 +34,6 @@ vg=$HOME/.local/valgrind-3.28.0
 for t in rdma_memcheck leak_gate; do run $t $R/tree "PATH=$vg/bin:\$PATH CPATH=$vg/include python3 tests/test_$t.py"; done
 run faultbuild $R/faults "make -j16 fault-gate-bins"
 for t in k252_mounted k249_close_slot_put; do run $t $R/faults "python3 tests/test_$t.py"; done
-if git clone -q ~/orcd/scratch/efs/efs-src.git $R/clone && (cd $R/clone && git checkout -q "$(git -c user.name=level2 -c user.email=level2@localhost commit-tree origin/src/$C-tree -m "tree of $C")"); then
+if git clone -q ~/orcd/scratch/efs/efs-src.git $R/clone && (cd $R/clone && git checkout -q origin/src/$C-tree); then
     run efs_build $R/clone "python3 tests/test_efs_build.py"; else echo "efs_build CLONEFAIL"; fi
 echo P1XDONE
