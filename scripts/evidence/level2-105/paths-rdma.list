@@ -12,3 +12,6 @@ paths-io-rdma|EFS_RDMA_DEV=$RDMA_DEV EFS_TEST_HOST=$RDMA_IP python3 $L105/paths_
 readdir-rdma|EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV python3 tests/test_k522_rewind_mounted.py
 restart-rdma-4|EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV python3 tests/test_r6_k383_mounted_restart.py --members 4
 restart-rdma-6|EFS_TRANSPORT=rdma EFS_RDMA_DEV=$RDMA_DEV python3 tests/test_r6_k383_mounted_restart.py --members 6
+# TCP, here because they need gdb to attach (ptrace_scope=0; node9900 and node9901 refuse)
+unmount-term|EFS_TRANSPORT=tcp python3 tests/test_k614_second_signal.py TERM
+unmount-hup|EFS_TRANSPORT=tcp python3 tests/test_k614_second_signal.py HUP
