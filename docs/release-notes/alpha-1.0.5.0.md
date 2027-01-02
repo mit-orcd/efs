@@ -1,6 +1,6 @@
 # efs 1.0.5.0 alpha (draft, not released)
 
-Draft, not released and not tagged. Every claim names its K row or decision; **GAP** marks what is not written yet.
+Draft, not released and not tagged. Every claim names its K row or decision.
 
 ## Upgrading from 1.0.4
 
@@ -30,7 +30,8 @@ Draft, not released and not tagged. Every claim names its K row or decision; **G
 ## Repairs from the consolidation (D266)
 
 - **Full store, flush refused.** The exact refusal of a snapshot reaches the `fsync()` or `close()` that waits on it, and the
-  owner keeps its retry. The 30 s wait that ends in `EIO` is not re-timed after the change. ([K481](../status/k/K481.md))
+  owner keeps its retry. The 30 s wait that ends in `EIO` is not re-timed after the change: a full-store run returned `ENOSPC`, its time was not
+  recorded. ([K481](../status/k/K481.md))
 - **Placement after three "full" answers.** A `write()` or `fsync()` no longer returns `ENOSPC` when three servers
   answered full while another server that was not asked still has room; the next placement is tried, and a silent
   server renews no mark. ([K413](../status/k/K413.md))
@@ -39,19 +40,19 @@ Draft, not released and not tagged. Every claim names its K row or decision; **G
   the held-commit case (TCP, three members, one stopped during `fsync()`) returned 0 after 5.4 s with equal bytes; the
   refused-dial branch is covered by its unit only. ([K683](../status/k/K683.md))
 - **Fragment read errors on a member.** A member that cannot read a fragment from its drive logs the error with its path
-  and errno and counts it apart from "not found". ([K677](../status/k/K677.md))
+  and errno and counts it apart from "not found". The client that asked is still told "not found". ([K677](../status/k/K677.md))
 - **Fragment longer than written.** Its bytes are read as before, and the extra length is reported once in the log
   rather than on every read. ([K592](../status/k/K592.md))
 - **Background flush after a refusal for good.** A mount whose uploads a server refused for good parks its retry until
   progress (a successful store or a foreground write), instead of retrying without a pause. The rate of the retry
   before the repair is not re-measured. ([K429](../status/k/K429.md))
 - **`efs-bench` with no server.** Network mode against a port with no listener prints `BENCH_FAIL` and exits 1; it no
-  longer prints success. ([K670](../status/k/K670.md))
+  longer prints success. Over RDMA, network mode still sets up no connection to a formed cluster. ([K670](../status/k/K670.md))
 - **Removing a name that shares a table.** A name removed from a table shared with other rows no longer runs on into the
   flat-table path. ([K674](../status/k/K674.md))
 - **Stop with calls in flight.** A mount that gets SIGTERM while calls are in flight now reports the number of active FUSE callbacks once; before, it printed nothing for a minute and more. ([K483](../status/k/K483.md); Astra's own Linux unit run)
 - **`fallocate()` at the file size ceiling.** `fallocate()` and `posix_fallocate()` past the size at which `ftruncate()` gives `EFBIG` now fail with `EFBIG` and grow nothing; before, the file could grow one byte past it. ([K676](../status/k/K676.md); Astra's own unit and mounted runs)
-- **Timed waits on a wall clock.** Metrics, staging eviction, ticket admission and writeback drain now wait on a monotonic clock: a clock stepped by the system no longer shifts these five waits. ([K408](../status/k/K408.md); Astra's own run: 27 units, TSan and ASan PASS)
+- **Timed waits on a wall clock.** Metrics, staging eviction, ticket admission and writeback drain now wait on a monotonic clock: a clock stepped by the system no longer shifts these five waits. Other waits still use the wall clock; the row stays open. ([K408](../status/k/K408.md); Astra's own run: 27 units, TSan and ASan PASS)
 - **Invalid qualification modes (test tool, not the file system).** The qualification driver refuses two unsupported test-only modes before dispatch and exits with usage, status 2. ([K530](../status/k/K530.md); Astra's own unit run)
 - **Still open from the consolidation.** These rows have a repair on devel but are not shown to be repaired, or a revert removed it:
   [K271](../status/k/K271.md) and [K356](../status/k/K356.md) and [K608](../status/k/K608.md) (their perf commits are reverted on devel);
@@ -78,9 +79,29 @@ Draft, not released and not tagged. Every claim names its K row or decision; **G
 
 ## Performance
 
-- **GAP: performance lines.** The performance code is in (D267), but it is not yet measured on the joined head, so no figure is
-  stated here. Its gains are to
-  be written from the finished series on physical hosts, with the conditions of each figure.
+- **Large sequential writes, small unaligned writes and small unaligned reads on one mount are faster than in the build before the
+  performance work** (D267). Large sequential reads are about the same. IOR, medians in MiB/s, from process start to exit:
+
+  | Transport | Case | Before | After | Change |
+  |---|---|---:|---:|---:|
+  | RDMA | easy write | 754.50 | 1,462.48 | +93.8 % |
+  | RDMA | easy read | 6,448.71 | 6,714.33 | +4.1 % |
+  | RDMA | hard write | 47.57 | 136.61 | +187.1 % |
+  | RDMA | hard read | 933.76 | 2,564.94 | +174.7 % |
+  | TCP over IB | easy write | 713.23 | 1,382.17 | +93.8 % |
+  | TCP over IB | easy read | 5,568.57 | 5,668.06 | +1.8 % |
+  | TCP over IB | hard write | 40.00 | 131.45 | +228.6 % |
+  | TCP over IB | hard read | 515.48 | 2,134.11 | +314.0 % |
+
+  - **Conditions.** Astra's measurement, Jan 1, 2027: three servers, 2+1 protection, 128 KiB chunks, one mount with 16 IOR processes,
+    one NVMe drive per server, trimmed shortly before. Two suites per build in alternating order, three repetitions each, so six per
+    figure. The servers were reserved for the run; the host with the mount was shared with other work.
+  - **Builds.** Before is `7a1711b8fcea`, a development build with protocol 33, not 1.0.4. After is `15c3066e45ef`, the performance
+    branch, which is part of 1.0.5.0. The merged version has further changes in the same code and was not measured.
+  - **Spread.** In the easy write, hard write and hard read cases the slowest run after was faster than the fastest run before. In the
+    easy read case it was not, so no gain is claimed there. The figures compare whole builds, not single changes.
+  - Source: `review-20261217/out/astra2-full-efs-three-20261231/ior-confirm/results.md` at `16e1f44f35` on branch
+    `astra/ior-write-path-20261231`.
 
 ## What was tested
 
