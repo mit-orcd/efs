@@ -114,6 +114,24 @@ issues and coordinates with fable wuestions"):
 - C. The worker fixes the issue as a change at level 1. Its regression test is the test that found the issue. The
   repair joins the group it was found in, or the next one.
 
+### The release tag
+
+Mike's rule of Jan 2, 2027, typed in the reviewer's session and relayed: "each tag should also have a 3 bullet point very brief summary" of the
+release's highlights, and a pointer to the release notes for the details. It holds from `v1.0.5.1-alpha` on. The text of an annotated tag:
+
+```text
+EFS alpha <version>
+
+- <highlight>
+- <highlight>
+- <highlight>
+
+Details: docs/release-notes/alpha-<version>.md
+```
+
+The bullets say nothing that the notes do not say. The reviewer reads the tag's text with the notes before the go for the tag. A tag is made and
+pushed on Mike's word only.
+
 ### The chain of Dec 19, 2026 (replaced)
 
 Kept for the record. Per change: (1) the fix, its regression test and `make test`; (2) `make test-long` and the four
