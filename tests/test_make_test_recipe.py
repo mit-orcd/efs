@@ -18,7 +18,6 @@ pass silently.
 # Python tests the recipe does not run, each with its reason.
 NOT_WIRED = {
     'tests/test_k670_bench_ok.py': 'K670 three-daemon bench, consolidation exceeded 1750 s. Run by name with make test-k670-manual',
-    'tests/test_k147_placement_cap.py': 'K413 fourth placement and last reply, by hand pending repair: python3 tests/test_k147_placement_cap.py',
     'tests/test_k435_ended_sessions.py': 'K435 mounted restart test with private stores: make test-k435-manual',
     'tests/test_k486_other_copies.py': 'K486 manual missing-copy check, pending repair: make test-k486-manual',
     'tests/test_k102_take_over_101.py': 'D265: a 1.0.1 store is declined at open (identity 16), so the take-over of its durability record (store.c) cannot be reached',
