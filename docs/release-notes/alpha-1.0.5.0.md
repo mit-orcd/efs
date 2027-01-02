@@ -78,13 +78,13 @@ Draft, not released and not tagged. Every claim names its K row or decision.
 ## Known issues
 
 - **Not decided: stat() and rename() return ENOMEM on a mount that has written many files** ([K693](../status/k/K693.md),
-  open, release not decided; it does not block alpha). With memory free, a client's 8 MiB metadata budget fills: after
-  397,413 files it was held by 17,459 linked directory-cache records of 480 bytes, and the mount's own clean-up ran and released none
-  (one run). Why they stay is not yet known. Measured at `7a1711b8fcea` with 24 writers that keep every
-  file: 4 to 31 failed calls per run, the first after 212,304 to 742,269 files written. `rename()` stops at its lookup, so
-  no data is affected and the same call works later. The application
-  can do nothing about it; waiting, `sync` and deleting files do not help, unmounting and mounting again does
-  (one run).
+  open, release not decided; it does not block alpha). With memory free, a client's 8 MiB metadata budget fills with
+  directory-cache records left by earlier writes. Nearly all of them are free to go (17,452 of 17,454 at the first error of one run),
+  but the clean-up starts only from `write()` and append calls that run short of room. A `stat()` or `rename()` that runs short does
+  not start it and fails. Measured at `7a1711b8fcea` with 24 writers that keep every file: 4 to 31 failed calls per run, the first
+  after 212,304 to 742,269 files written. `rename()` stops at its lookup, so no data is affected.
+  Workaround: write a larger file on that mount (in one run a 64 MiB write cleared it), or unmount and mount again (one run). Waiting,
+  `sync` and deleting files do not help.
 - **A `write()` split by the kernel can mix with another mount's `O_APPEND` write()** ([K388](../status/k/K388.md), open).
   A `write()` of more than 1 MiB, or from an unaligned buffer, can be sent as several requests; against another mount's
   `O_APPEND` write() to the same file, bytes are lost or records torn, and all calls return success. This is a stated
