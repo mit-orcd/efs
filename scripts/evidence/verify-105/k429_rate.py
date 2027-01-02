@@ -7,8 +7,8 @@ FUSE, EFS_STORE_ROOT, TMPDIR and, on a fcstor host, EFS_MOUNT_ROOT. Three member
 member 3, one mount on member 1 with a 4 MiB flush limit. One file is written and fsync()ed without error, then the
 refusal starts: one writer writes 1 MiB at a time until refused, fsync()s and holds the fd for WINDOW_S, then close()s.
 The refusal is lifted, the mount stopped and the accepted bytes read back through a new mount. The patched client prints
-its count of refused admissions once a second. Exit 77 (NOTRUN) when no admission was refused in the window or the
-writer did not get more than the limit accepted."""
+its count of refused admissions once a second. Exit 77 (NOTRUN) when no admission was refused at all, the window holds fewer than two counts, or the
+writer did not get more than the limit accepted. A window count of 0 after refusals is a result."""
 import errno, os, re, subprocess, sys, tempfile, time
 from pathlib import Path
 
@@ -59,15 +59,17 @@ def main():
             kept.append(data[:n])
         print(f'K429 accepted={accepted} limit={LIMIT}', flush=True)
         call('fsync', lambda: os.fsync(fd) or 'ok')
+        counts = lambda: [(float(t), int(n), int(ch)) for t, n, ch in
+                          re.findall(r'k429-count t=([\d.]+) total=(\d+) chunks=(\d+)', m.text())]
+        time.sleep(1.1)   # one print after fsync() returned
+        print(f'K429 refused by the end of fsync: {counts()[-1][1] if counts() else 0}', flush=True)
         t0 = time.monotonic()
         time.sleep(window)
         t1 = time.monotonic()
-        seen = [(float(t), int(n), int(ch)) for t, n, ch in
-                re.findall(r'k429-count t=([\d.]+) total=(\d+) chunks=(\d+)', m.text())]
-        inside = [x for x in seen if t0 <= x[0] <= t1]
+        inside = [x for x in counts() if t0 <= x[0] <= t1]
         got = inside[-1][1] - inside[0][1] if len(inside) > 1 else 0
         dt = inside[-1][0] - inside[0][0] if len(inside) > 1 else 0
-        print(f'K429 refused before_window={inside[0][1] if inside else None} in_window={got} span_s={dt:.3f} '
+        print(f'K429 window first_total={inside[0][1] if inside else None} in_window={got} span_s={dt:.3f} '
               f'per_s={got / dt if dt else 0:.1f} distinct_chunks={inside[-1][2] if inside else 0}', flush=True)
         print(f'K429 leaders after={c.leader_placement(1)}', flush=True)
         call('write after window', lambda: os.write(fd, data))
@@ -78,10 +80,10 @@ def main():
         print(f'K429 refusal lifted; last counts: {re.findall(r"k429-count.*", m.text()[lifted:])[-1:]}', flush=True)
         for extra in ([], ['--force-discard']):
             t = time.monotonic()
-            r = subprocess.run([str(k.FUSE), '--stop', str(m.path), *extra], capture_output=True, text=True,
-                               timeout=700)
-            print(f'K429 --stop {" ".join(extra)} rc={r.returncode} {time.monotonic() - t:.1f}s '
-                  f'{(r.stdout + r.stderr).strip()[-300:]}', flush=True)
+            r = subprocess.run(['bash', 'scripts/client.sh', 'stop', *extra, str(m.path)], cwd=tree, env=menv,
+                               capture_output=True, text=True, timeout=700)
+            print(f'K429 client.sh stop {" ".join(extra)} rc={r.returncode} {time.monotonic() - t:.1f}s '
+                  f'{(r.stdout + r.stderr).strip()[-400:]}', flush=True)
             if not r.returncode:
                 break
         m.p.wait(timeout=120)
@@ -93,8 +95,10 @@ def main():
         m2 = k.Mount(c, 1, 'mnt2', env=env)
         call('read back', lambda: (lambda got_: f'size={len(got_)} accepted={len(want)} prefix_equal={got_[:len(want)] == want}')(
             (m2.path / 'f').read_bytes()))
-        if not got or accepted <= LIMIT:
-            print('K429 NOTRUN: no admission refused in the window, or not more than the limit unsaved')
+        total = counts()[-1][1] if counts() else 0
+        print(f'K429 refused in all={total}', flush=True)
+        if not total or len(inside) < 2 or accepted <= LIMIT:
+            print('K429 NOTRUN: no admission refused, no count in the window, or not more than the limit unsaved')
             return 77
         assert not m.mounted(), 'still mounted'
         return 0
