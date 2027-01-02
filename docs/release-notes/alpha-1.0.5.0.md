@@ -128,5 +128,10 @@ measurement scripts only. The [1.0.4 notes](alpha-1.0.4.md) stay true unless thi
 - **Level 2, one full run on the joined head: nothing that blocks.** `make test-all`, both sanitizer lists, the POSIX suites and the
   mounted paths over TCP and RDMA, and one member stopped or stalled. What failed, what did not run and what the run does not show:
   [level 2 result](../status/2027-01/level2-105-results.md).
+- **Stores of 1.0.4, one run on the merged version: refused as intended** (D265). On the three stores of a 1.0.4 cluster the new `efsd`
+  exited 1 with the identity message above and left every file unchanged. The 1.0.4 servers then started on them again, and the
+  cluster took writes.
+- **Speed, the IOR comparison on the merged version: PASS** by the rule of D269 (see Performance;
+  [IOR comparison](../status/2027-01/ior-confirm-105.md)).
 - **Metadata-only cluster, one run on the merged version: PASS** (see Changes).
 - Not tested: power loss and host failure, and a metadata-only cluster over RDMA or on three hosts.
