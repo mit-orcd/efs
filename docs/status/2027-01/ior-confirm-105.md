@@ -119,21 +119,24 @@ end of the runs, was `astra-109`, K380 (six-member TCP private reclaim journal l
 cluster activity). Its actual CPU use is unknown. The driver saw no matching EFS, gate or IOR process
 at any of its eight observation points in any leg (64 observations, all 0).
 
-| Suite | Build | First event UTC | Last event UTC |
-|---|---|---|---|
-| c01 | base | 06:22:09 | 06:31:18 |
-| c02 | candidate | 06:32:41 | 06:36:53 |
-| c03 | base | 06:38:07 | 06:46:03 |
-| c04 | candidate | 06:46:38 | 06:50:52 |
+All four suites that were run are reported here; none was NOTRUN or repeated. Leaders are the member
+leading each metadata group on RDMA and on TCP, checked before and after every phase.
+
+| Suite | Build | First event UTC | Last event UTC | Group 0 leader | Group 2 leader |
+|---|---|---|---|---|---|
+| c01 | base | 06:22:09 | 06:31:18 | fcstor007 | fcstor007 |
+| c02 | candidate | 06:32:41 | 06:36:53 | fcstor007 | fcstor007 |
+| c03 | base | 06:38:07 | 06:46:03 | fcstor007 | fcstor007 |
+| c04 | candidate | 06:46:38 | 06:50:52 | fcstor007 | fcstor007 |
 
 **Drive checks**, one 10 GiB direct write per member, MB/s, before c01 and after c04. The nightly TRIM
 had finished successfully between 03:07 and 03:10 UTC; none was run for this comparison.
 
-| Host | Slot | Before | After |
-|---|---|---:|---:|
-| fcstor007 | 09 | 4031.0 | 3892.0 |
-| fcstor008 | 06 | 4040.5 | 4042.8 |
-| fcstor005 | 06 | 4048.9 | 4026.5 |
+| Host | Slot | Before | After | Last TRIM finished (UTC, 2 January) |
+|---|---|---:|---:|---|
+| fcstor007 | 09 | 4031.0 | 3892.0 | 03:07:26 |
+| fcstor008 | 06 | 4040.5 | 4042.8 | 03:07:23 |
+| fcstor005 | 06 | 4048.9 | 4026.5 | 03:09:30 |
 
 **Checks.** All four suites: both legs completed, 96 IOR phases and 32 efs-bench transfers in total, 48
 readback scans that compared every byte after a remount, three members up with full protection at the
