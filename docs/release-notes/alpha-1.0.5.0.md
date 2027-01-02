@@ -10,6 +10,7 @@ Draft, not released and not tagged. Every claim names its K row or decision.
 - **The protocol number is 35** (1.0.4: 32; `include/efs/protocol.h`).
   As in 1.0.4: stop every mount and every server, install 1.0.5.0 everywhere, then start the servers and mount again.
   There is no rolling upgrade and no mixed cluster.
+- **The RDMA segment version is 2** (1.0.4: 1; `include/efs/rdma_message.h`). An older build is turned away over RDMA too.
 
 ## Changes
 
@@ -23,8 +24,19 @@ Draft, not released and not tagged. Every claim names its K row or decision.
   one control directory each and no file data, to try or measure the namespace and Raft alone. It cannot be mounted and cannot store file
   content. The mode is fixed once a member has joined: a full member cannot become a metadata-only one, or the reverse, and the
   two do not join one cluster. It is for tests and measurements, not for storing files.
-  On the merged version its unit tests passed (`tests/test_d173_*`); no metadata-only cluster was started on it (`make test-meta-live` is not
-  part of `make test-all`).
+  On the merged version its unit tests passed, and one cluster of three `efsd --metadata-only` members was run on one host over TCP
+  (`tests/test_d173_cycle.py`): start, create names, stop all, start again, stop one member, create more, start it again. Every name was
+  found with the same inode number, all three members held the same rows, and every stop was orderly. The longer cases of
+  `make test-meta-live` (kill, leader transfer, snapshot image, spread directory, missing membership) were not run on it.
+- **Performance code** (D267; figures under [Performance](#performance)).
+  - Client, writes: an upload that waits for a server's permission is parked, and its worker goes on with other uploads. Partial
+    writes are prepared in parallel.
+  - Client, reads: a read is answered from the cache when the cached copy matches the file's current map, and the same read-ahead is
+    not asked for twice.
+  - RDMA: segments are sent in chains, and receive credits return with the data.
+  - Servers: independent uploads share a session, and a batch of upload requests proves its session once.
+  - Errno: a parked upload on a full cluster ends with `ENOSPC`, not `EIO` (`tests/test_k176_parked_full.py`, a unit with stand-ins for
+    the servers).
 - **EBUSY becomes EIO** ([K517](../status/k/K517.md)). Errno change: a reply that carried `EBUSY` where Linux lists none now returns `EIO`, for readlink(), readdir(), getxattr() and the other calls of the mount, when the servers gave no answer within the call's wait and when a client is stopping. unlink(), rmdir() and rename() are covered too. The one exception is the limit of two `.find` searches, which still returns `EBUSY`. Evidence: a mounted outage run with ten calls PASS, Astra's own run (Astra 107 closing page). The POSIX suites passed over TCP and RDMA in the [level 2 run](../status/2027-01/level2-105-results.md).
 
 ## Repairs from the consolidation (D266)
@@ -36,9 +48,10 @@ Draft, not released and not tagged. Every claim names its K row or decision.
   answered full while another server that was not asked still has room; the next placement is tried, and a silent
   server renews no mark. ([K413](../status/k/K413.md))
 - **`fsync()` with a refused connection.** A server that refuses a new connection while it holds a `fsync()` commit
-  no longer holds the call for 60 s: the wait is cut on a fresh refusal, and a queued reply is still used. One run of
-  the held-commit case (TCP, three members, one stopped during `fsync()`) returned 0 after 5.4 s with equal bytes; the
-  refused-dial branch is covered by its unit only. ([K683](../status/k/K683.md))
+  no longer holds the call for 60 s: the wait is cut on a fresh refusal, and a queued reply is still used. In the
+  [level 2 run](../status/2027-01/level2-105-results.md) the held-commit case (TCP, three members, one stopped during `fsync()`)
+  returned 0 after 5.0 s, with equal bytes on both mounts. The refused-dial branch is covered by its unit only, and nothing of this was
+  measured over RDMA. ([K683](../status/k/K683.md))
 - **Fragment read errors on a member.** A member that cannot read a fragment from its drive logs the error with its path
   and errno and counts it apart from "not found". The client that asked is still told "not found". ([K677](../status/k/K677.md))
 - **Fragment longer than written.** Its bytes are read as before, and the extra length is reported once in the log
@@ -65,8 +78,9 @@ Draft, not released and not tagged. Every claim names its K row or decision.
 ## Known issues
 
 - **Not decided: stat() and rename() return ENOMEM on a mount that has written many files** ([K693](../status/k/K693.md),
-  open, release not decided; it does not block alpha). With memory free, a client's 8 MiB metadata budget fills, because
-  collision nodes of the write path stay charged after reuse. Measured at `7a1711b8fcea` with 24 writers that keep every
+  open, release not decided; it does not block alpha). With memory free, a client's 8 MiB metadata budget fills: after
+  397,413 files it was held by 17,459 linked directory-cache records of 480 bytes, and the mount's own clean-up ran and released none
+  (one run). Why they stay is not yet known. Measured at `7a1711b8fcea` with 24 writers that keep every
   file: 4 to 31 failed calls per run, the first after 212,304 to 742,269 files written. `rename()` stops at its lookup, so
   no data is affected and the same call works later. The application
   can do nothing about it; waiting, `sync` and deleting files do not help, unmounting and mounting again does
@@ -94,8 +108,8 @@ Draft, not released and not tagged. Every claim names its K row or decision.
   | TCP over IB | hard read | 515.48 | 2,134.11 | +314.0 % |
 
   - **Conditions.** Astra's measurement, Jan 1, 2027: three servers, 2+1 protection, 128 KiB chunks, one mount with 16 IOR processes,
-    one NVMe drive per server, trimmed shortly before. Two suites per build in alternating order, three repetitions each, so six per
-    figure. The servers were reserved for the run; the host with the mount was shared with other work.
+    one NVMe drive per server, trimmed shortly before. One server led both metadata groups. Two suites per build in alternating order, three repetitions each, so six per
+    figure. The servers were reserved for the run; other sessions' builds and tests ran on the host with the mount.
   - **Builds.** Before is `7a1711b8fcea`, a development build with protocol 33, not 1.0.4. After is `15c3066e45ef`, the performance
     branch, which is part of 1.0.5.0. The merged version has further changes in the same code and was not measured.
   - **Spread.** In the easy write, hard write and hard read cases the slowest run after was faster than the fastest run before. In the
@@ -108,4 +122,5 @@ Draft, not released and not tagged. Every claim names its K row or decision.
 - **Level 2, one full run on the joined head: nothing that blocks.** `make test-all`, both sanitizer lists, the POSIX suites and the
   mounted paths over TCP and RDMA, and one member stopped or stalled. What failed, what did not run and what the run does not show:
   [level 2 result](../status/2027-01/level2-105-results.md).
-- Not tested: power loss and host failure, and a running metadata-only cluster.
+- **Metadata-only cluster, one run on the merged version: PASS** (see Changes).
+- Not tested: power loss and host failure, and a metadata-only cluster over RDMA or on three hosts.

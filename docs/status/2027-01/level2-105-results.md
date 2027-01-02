@@ -90,3 +90,15 @@ Commands: the plan page named in [level2-105-scripts.md](level2-105-scripts.md),
 - node9900: `/data1/efs/runs/gp1-43eac1-230845`, `l2-tcp-43eac1`, `l2-tcp-43eac1-k106`, `l2b-ptcp`, `l2b-prdma`, `l2b-cells`
 - fstor007: `/data1/efs/runs/l2a-rdma`, `l2a-p1x`
 - Shared home: `~/orcd/scratch/efs/gate101/43eac116e879/p1/230845`, `p2/234244`, `p3/231004`
+
+## Metadata-only cluster (Jan 2, after the merge)
+
+Asked for by the reviewer, because the mode is new in 1.0.5.0 (D264). One run at `5b7c4a916bc1` on node9900, three
+`efsd --metadata-only` members on 127.0.0.1, TCP, 7 s: **PASS**.
+
+- Start, create 4 names, stop all, start again, stop member 3, create 4 more, start member 3. All 8 names kept their inode number.
+- At the end both groups had equal rows on all three members (group 0: 42, group 2: 24). One row added to a copy was detected.
+- All seven stops: `outcome=orderly`, `metadata_persist=done`.
+- Not run: the other cases of `make test-meta-live` (kill, transfer, image, spread, membership, inspect) and the `efsd-meta` binary.
+- Repeat, in a built tree: `EFS_STORE_ROOT=DIR TMPDIR=DIR2 EFS_TRANSPORT=tcp EFS_EVIDENCE_PORTS=24345-24347 python3 -E -B -u tests/test_d173_cycle.py --binary efsd --base 24345`.
+  Kept on node9900: `/data1/efs/runs/105-meta`, output `/data1/efs/runs/105-meta.out`.
